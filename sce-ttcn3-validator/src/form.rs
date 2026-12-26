@@ -17,8 +17,10 @@
 //! the `encode` attribute of its encoding, and the line records of a
 //! content-line codec (E1, docs/adr/0102, sections 1.4 and 4); the octets
 //! message type of a bound its named octetstring, once, for the first port
-//! type that lists it (E1, amendment of 2026-12-23); a codec function is
-//! declared for a type a system port carries alone; an import of the
+//! type that lists it (E1, amendment of 2026-12-23), and the record of octets
+//! no codec reads, once, for the first port type that takes octets in, and on
+//! the list of each that does (E1, E3, amendment of 2026-12-26); a codec
+//! function is declared for a type a system port carries alone; an import of the
 //! behaviour module names a consumer's module the suite binds a codec message
 //! type to, and every such module is imported (E16); a function runs on its
 //! component, in the `system` of its configuration where a map of a PTC of
@@ -368,7 +370,9 @@ fn same_number(a: &str, b: &str) -> bool {
 /// a boolean and a variant by their names.
 fn same_literal(ty: &TypeExpr, document: &str, written: &str) -> bool {
     match ty {
-        TypeExpr::UniversalCharstring => charstring(written).as_deref() == Some(document),
+        TypeExpr::Charstring | TypeExpr::UniversalCharstring => {
+            charstring(written).as_deref() == Some(document)
+        }
         TypeExpr::Octetstring => written
             .strip_prefix('\'')
             .and_then(|octets| octets.strip_suffix("'O"))
@@ -455,7 +459,14 @@ impl<'d> Forms<'d> {
             (Kind::Types, Rule::E1) => self.types(found),
             (Kind::Template, Rule::E2) => self.template(found),
             (Kind::PortType, Rule::E3) => self.port_type(found),
-            (Kind::PortType, Rule::E1) => self.octets_type(found),
+            (Kind::PortType, Rule::E1) => match found {
+                Found::Definition(Definition::Type { name, .. })
+                    if name == types::UNREADABLE_OCTETS =>
+                {
+                    self.unreadable_octets(found)
+                }
+                _ => self.octets_type(found),
+            },
             (Kind::Component, Rule::E4) | (Kind::Configuration, Rule::E14) => match found {
                 Found::Definition(Definition::ComponentType { name, .. }) => {
                     named("the component type", name, &unit(self.document))
@@ -938,7 +949,46 @@ impl<'d> Forms<'d> {
         }
     }
 
-    /// A message port type, its messages and its map parameters (E3).
+    /// The record of octets no codec reads, which the types module declares for
+    /// the first port type that takes octets in (E1, docs/adr/0102, amendment of
+    /// 2026-12-26): the name of the type they were to be of, and the octets. It
+    /// is no message type, so it has no attribute and no codec function.
+    fn unreadable_octets(&self, found: Found<'_>) -> Held {
+        if !self.documents.declares_unreadable(self.document) {
+            return Err(format!(
+                "{} takes no octets in, or a port type before it does, and the types module \
+                 declares {} once",
+                self.document.name,
+                types::UNREADABLE_OCTETS
+            ));
+        }
+        let field = |ty: TypeExpr, name: &str| Field {
+            ty,
+            name: name.to_string(),
+            optional: false,
+        };
+        let owed = [
+            field(TypeExpr::Charstring, "message_type"),
+            field(TypeExpr::Octetstring, "octets"),
+        ];
+        match found {
+            Found::Definition(Definition::Type {
+                body: TypeBody::Record(fields),
+                encode: None,
+                ..
+            }) if *fields == owed => Ok(()),
+            _ => wrong(
+                found,
+                &format!(
+                    "the record {} of a charstring message_type and an octetstring octets",
+                    types::UNREADABLE_OCTETS
+                ),
+            ),
+        }
+    }
+
+    /// A message port type, its messages and its map parameters (E3), and last
+    /// the record of octets no codec reads, where it takes octets in.
     fn port_type(&self, found: Found<'_>) -> Held {
         let Found::Definition(Definition::PortType {
             name,
@@ -970,6 +1020,12 @@ impl<'d> Forms<'d> {
             owed.push(Message {
                 direction: message.direction.clone(),
                 ty: TypeExpr::Named(name),
+            });
+        }
+        if self.document.takes_octets() {
+            owed.push(Message {
+                direction: "in".to_string(),
+                ty: TypeExpr::Named(types::UNREADABLE_OCTETS.to_string()),
             });
         }
         if *messages != owed {

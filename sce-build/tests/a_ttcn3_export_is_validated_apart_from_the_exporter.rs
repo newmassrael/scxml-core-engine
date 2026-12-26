@@ -62,6 +62,7 @@ fn suites() -> Vec<PathBuf> {
         manifest_dir().join("tests/fixtures/ttcn3_export/cookie_suite.scxml"),
         keepalive_suite(),
         octets_message_suite(),
+        unreadable_octets_suite(),
         link_suite(),
         manifest_dir().join("tests/fixtures/test_profile/bench/bench_suite.scxml"),
     ]
@@ -81,6 +82,13 @@ fn keepalive_suite() -> PathBuf {
 
 fn octets_message_suite() -> PathBuf {
     manifest_dir().join("tests/fixtures/test_profile/octets_message/octets_message_suite.scxml")
+}
+
+/// The suite whose system port takes in octets its codec may not read
+/// (docs/adr/0102, amendment of 2026-12-26).
+fn unreadable_octets_suite() -> PathBuf {
+    manifest_dir()
+        .join("tests/fixtures/test_profile/unreadable_octets/unreadable_octets_suite.scxml")
 }
 
 /// The function of the job suite's tester, and the place of the `alt` of its
@@ -676,6 +684,124 @@ fn an_octets_message_type_of_another_length_is_found() {
     assert_eq!(codes(&found), ["form"], "{}", lines(&found));
     assert!(
         lines(&found).contains("its length is (0 .. 17)"),
+        "{}",
+        lines(&found)
+    );
+}
+
+/// docs/adr/0102, amendment of 2026-12-26: the validator reads from the
+/// documents which port types take octets in, and holds the record of those no
+/// codec reads to them: a port type that leaves it out, one that lists it and
+/// takes no octets in, a record with another field, one declared for a port type
+/// that declares none, and none declared at all, are each found.
+#[test]
+fn the_record_of_unread_octets_is_held_to_the_port_types() {
+    let suite = octets_message_suite();
+    let export = exported(&suite);
+    let changed = |types: (&str, &str), behaviour: (&str, &str)| {
+        let change = |text: &str, (from, to): (&str, &str)| {
+            let changed = text.replacen(from, to, 1);
+            assert!(
+                from.is_empty() || changed != text,
+                "the export holds {from:?}"
+            );
+            changed
+        };
+        violations(
+            &suite,
+            &change(&export.types_module, types),
+            &change(&export.behaviour_module, behaviour),
+            &export.witness,
+        )
+    };
+    for (what, types, behaviour) in [
+        (
+            "a port type that leaves it out",
+            ("", ""),
+            (
+                "  inout octets_16;\n  in unreadable_octets;\n",
+                "  inout octets_16;\n",
+            ),
+        ),
+        (
+            "a port type that sends octets and takes none in",
+            ("", ""),
+            (
+                "  in octets_message_ack;\n",
+                "  in octets_message_ack;\n  in unreadable_octets;\n",
+            ),
+        ),
+        (
+            "a record that does not say of which type the octets were to be",
+            ("  charstring message_type,\n", ""),
+            ("", ""),
+        ),
+        (
+            "a record of a text of another kind",
+            (
+                "  charstring message_type,",
+                "  universal charstring message_type,",
+            ),
+            ("", ""),
+        ),
+    ] {
+        let found = changed(types, behaviour);
+        assert_eq!(codes(&found), ["form"], "{what}: {}", lines(&found));
+    }
+
+    // Declared for the port type before the one that takes octets in first.
+    let mut witness = witness_of(&export);
+    let entry = |witness: &serde_json::Value, document: &str| {
+        witness["entries"]
+            .as_array()
+            .expect("entries")
+            .iter()
+            .position(|entry| entry["construct"]["document"] == document && entry["rule"] == "E1")
+            .unwrap_or_else(|| panic!("no entry of {document} by E1"))
+    };
+    let echo = entry(&witness, "octets_message_echo_port.scxml");
+    let place = witness["entries"][echo]["produced"][0].clone();
+    assert_eq!(
+        place["path"],
+        serde_json::json!([{"type": "unreadable_octets"}])
+    );
+    witness["entries"]
+        .as_array_mut()
+        .expect("entries")
+        .remove(echo);
+    let dropped = serde_json::to_string_pretty(&witness).expect("a witness is JSON");
+    let found = violations(
+        &suite,
+        &export.types_module,
+        &export.behaviour_module,
+        &dropped,
+    );
+    assert_eq!(
+        codes(&found),
+        ["construct-missing", "place-unnamed"],
+        "{}",
+        lines(&found)
+    );
+    let aux = entry(&witness, "octets_message_aux_port.scxml");
+    witness["entries"][aux]["produced"]
+        .as_array_mut()
+        .expect("produced")
+        .push(place);
+    let moved = serde_json::to_string_pretty(&witness).expect("a witness is JSON");
+    let found = violations(
+        &suite,
+        &export.types_module,
+        &export.behaviour_module,
+        &moved,
+    );
+    assert_eq!(
+        codes(&found),
+        ["construct-missing", "form"],
+        "{}",
+        lines(&found)
+    );
+    assert!(
+        lines(&found).contains("octets_message_aux_port.scxml takes no octets in"),
         "{}",
         lines(&found)
     );

@@ -476,6 +476,23 @@ impl Document {
         }
     }
 
+    /// Whether the document is a port type that takes octets in, which a codec
+    /// may not read (docs/adr/0102, amendment of 2026-12-26): a message it
+    /// lists as `in` or `inout` is of a codec it imports, or of the octets
+    /// message type.
+    pub fn takes_octets(&self) -> bool {
+        let Form::PortType { messages, .. } = &self.form else {
+            return false;
+        };
+        messages.iter().any(|message| {
+            message.direction != "out"
+                && (message.octets().is_some()
+                    || self.imports.iter().any(|import| {
+                        import.alias == message.ty && import.kind == DocumentKind::Codec.as_attr()
+                    }))
+        })
+    }
+
     /// The document this one imports as `alias`, of `kind`, once read.
     fn target(&self, alias: &str, kind: DocumentKind) -> Option<usize> {
         self.imports
@@ -576,7 +593,7 @@ impl Documents {
     /// The facts one document fixes about another: which test cases the
     /// suite executes and the configurations they run in, which components a
     /// configuration holds, and which port type declares each octets message
-    /// type.
+    /// type and the record of octets no codec reads.
     fn settle(&mut self) {
         let suite = &self.documents[0];
         let cases: BTreeSet<usize> = suite
@@ -609,7 +626,9 @@ impl Documents {
             .documents
             .iter()
             .enumerate()
-            .filter(|(_, document)| self.declared_octets(document).is_some())
+            .filter(|(_, document)| {
+                self.declared_octets(document).is_some() || self.declares_unreadable(document)
+            })
             .map(|(index, _)| index)
             .collect();
         for (index, document) in self.documents.iter_mut().enumerate() {
@@ -679,6 +698,17 @@ impl Documents {
             .filter(|listing| listing.octets().as_ref() == Some(&name))
             .min_by_key(|listing| (crate::form::unit(listing), listing.name.as_str()))?;
         (first.name == document.name).then_some(name)
+    }
+
+    /// Whether `document` is the port type the types module declares the record
+    /// of octets no codec reads for (docs/adr/0102, amendment of 2026-12-26):
+    /// the first, by its unit name, that takes octets in.
+    pub fn declares_unreadable(&self, document: &Document) -> bool {
+        self.documents
+            .iter()
+            .filter(|taking| taking.takes_octets())
+            .min_by_key(|taking| (crate::form::unit(taking), taking.name.as_str()))
+            .is_some_and(|first| first.name == document.name)
     }
 
     /// Whether a port type the suite reaches lists the octets message type

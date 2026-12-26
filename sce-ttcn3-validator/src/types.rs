@@ -108,6 +108,11 @@ pub fn octets_name(max: &str) -> Option<String> {
     (max > 0).then(|| format!("octets_{max}"))
 }
 
+/// The name of the record of octets no codec reads (docs/adr/0102, amendment
+/// of 2026-12-26), which the types module of a suite declares once where a port
+/// type of the suite takes octets in.
+pub const UNREADABLE_OCTETS: &str = "unreadable_octets";
+
 /// The octets message type a template of the written type `text` is of where
 /// a port type lists it: the one of the bound N of `bytes[N]`. `None` for
 /// every other type.

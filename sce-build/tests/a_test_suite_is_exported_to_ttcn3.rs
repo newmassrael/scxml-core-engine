@@ -94,6 +94,13 @@ fn octets_message_suite() -> PathBuf {
     manifest_dir().join("tests/fixtures/test_profile/octets_message/octets_message_suite.scxml")
 }
 
+/// The suite whose system port takes in octets its codec may not read
+/// (docs/adr/0102, amendment of 2026-12-26).
+fn unreadable_octets_suite() -> PathBuf {
+    manifest_dir()
+        .join("tests/fixtures/test_profile/unreadable_octets/unreadable_octets_suite.scxml")
+}
+
 /// Every suite of the fixtures the export is held to.
 fn suites() -> Vec<PathBuf> {
     vec![
@@ -107,6 +114,7 @@ fn suites() -> Vec<PathBuf> {
         cookie_suite(),
         keepalive_suite(),
         octets_message_suite(),
+        unreadable_octets_suite(),
         link_suite(),
         bench_suite(),
     ]
@@ -175,6 +183,15 @@ type integer int8 (-128 .. 127);
 type integer int16 (-32768 .. 32767);
 type integer int32 (-2147483648 .. 2147483647);
 type integer int64 (-9223372036854775808 .. 9223372036854775807);
+";
+
+/// The record of octets no codec reads, which the types module of every suite
+/// with a port type that takes octets in declares once (docs/adr/0102,
+/// amendment of 2026-12-26).
+const UNREADABLE_OCTETS: &str = "type record unreadable_octets {
+  charstring message_type,
+  octetstring octets
+}
 ";
 
 /// The comment that opens the codec functions of every types module.
@@ -609,6 +626,7 @@ type record codecs_tag {{
   uint8 level optional
 }} with {{ encode \"sce-cbor/2\" }}
 
+{UNREADABLE_OCTETS}
 {CODEC_COMMENT}{}{}
 }}",
         header("codecs_suite"),
@@ -629,6 +647,7 @@ type record codecs_tag {{
   in codecs_note;
   out codecs_tag;
   in codecs_beacon;
+  in unreadable_octets;
 }"
     );
     assert_eq!(
@@ -727,7 +746,8 @@ type record codecs_tag {{
 /// option's, the arm's union and its tag, the catch-all's record, the
 /// pong's and the mood, nor the records, unions and tags of the envelope's,
 /// the batch's and the bundle's views, nor the packed message's view, the
-/// parcel's, its tally's and the mark's, and declares no codec function; the
+/// parcel's, its tally's and the mark's, and declares no codec function; it
+/// writes the record of octets no codec reads, which is of no consumer; the
 /// behaviour module imports the module and names each codec type by its
 /// view's name.
 #[test]
@@ -735,7 +755,10 @@ fn a_suite_that_binds_every_codec_writes_none_of_their_closure() {
     let export = exported(&codec_message_suite());
     assert_eq!(
         export.types_module,
-        format!("{}{INTEGER_TYPES}\n}}", header("codec_message_suite"))
+        format!(
+            "{}{INTEGER_TYPES}\n{UNREADABLE_OCTETS}\n}}",
+            header("codec_message_suite")
+        )
     );
     let manifest = manifest_of(&export);
     let mut bound: Vec<(&str, &str)> = manifest["types"]
@@ -807,6 +830,7 @@ fn a_suite_that_binds_every_codec_writes_none_of_their_closure() {
   inout codec_message_bundle;
   inout codec_message_packed;
   inout codec_message_parcel;
+  in unreadable_octets;
 }"
     );
 }
@@ -882,8 +906,9 @@ fn a_template_of_a_tagged_value_names_no_field_the_arm_of_its_body_says() {
 /// `fixtures/test_profile/octets_message` reaches three port types that list
 /// the octets message type of the bound 16. The types module declares it once, a
 /// named octetstring subtype, with its codec functions, whose binding encodes
-/// it as itself; each port type lists it by its name, one of them both ways,
-/// and the template of `bytes[16]` the tester sends and the listener receives
+/// it as itself; each port type lists it by its name, one of them both ways and
+/// so with the record of octets past the bound, which the two that send it alone
+/// do not list; and the template of `bytes[16]` the tester sends and the listener receives
 /// is of it.
 #[test]
 fn the_octets_message_type_of_one_bound_is_declared_once() {
@@ -896,6 +921,7 @@ type record octets_message_ack {{
   uint8 count
 }}
 
+{UNREADABLE_OCTETS}
 {CODEC_COMMENT}{}{}
 }}",
         header("octets_message_suite"),
@@ -920,6 +946,7 @@ type record octets_message_ack {{
         definition(&export.port_types, "octets_message_echo_port"),
         "type port octets_message_echo_port message {
   inout octets_16;
+  in unreadable_octets;
 }"
     );
     assert_eq!(
@@ -947,6 +974,107 @@ type record octets_message_ack {{
             "binding": {"kind": "octets"}
         })
     );
+}
+
+/// docs/adr/0102, amendment of 2026-12-26: a port type that takes in a message
+/// of a codec lists last the record of octets the codec does not read, which the
+/// types module declares, the codec bound to a consumer's module though it is;
+/// it is no message type, so it has no codec functions and travels under no
+/// event, and its octets have no bound. No receive with a template names it,
+/// and a receive any is the `p.receive` that takes it as it takes any message.
+#[test]
+fn octets_no_codec_reads_are_a_record_the_port_type_takes_in() {
+    let export = exported(&unreadable_octets_suite());
+    assert_eq!(
+        export.types_module,
+        format!(
+            "{}{INTEGER_TYPES}\n{UNREADABLE_OCTETS}\n}}",
+            header("unreadable_octets_suite")
+        )
+    );
+    assert_eq!(names(&export.port_types), ["unreadable_octets_port"]);
+    assert_eq!(
+        definition(&export.port_types, "unreadable_octets_port"),
+        "type port unreadable_octets_port message {
+  in unreadable_octets_frame;
+  in unreadable_octets;
+}"
+    );
+    let listener = definition(&export.functions, "f_unreadable_octets_listener");
+    assert!(
+        listener.contains(
+            "  label listening;
+  alt {
+    [] sut.receive(unreadable_octets_living) {
+      setverdict(pass);
+      return;
+    }
+    [] sut.receive {
+      goto stepping;
+    }
+"
+        ),
+        "{listener}"
+    );
+    assert_eq!(
+        definition(&export.templates, "unreadable_octets_any_frame"),
+        "template unreadable_octets_frame unreadable_octets_any_frame := ?;"
+    );
+
+    let manifest = manifest_of(&export);
+    let stated = manifest["types"]
+        .as_array()
+        .expect("types")
+        .iter()
+        .find(|ty| ty["name"] == "unreadable_octets")
+        .expect("the manifest states the record");
+    assert_eq!(
+        stated,
+        &serde_json::json!({
+            "kind": "record",
+            "name": "unreadable_octets",
+            "fields": [
+                {"name": "message_type", "type": {"kind": "charstring"}, "optional": false},
+                {"name": "octets", "type": {"kind": "octetstring"}, "optional": false}
+            ]
+        })
+    );
+    let functions: Vec<&serde_json::Value> = manifest["codec"]
+        .as_array()
+        .expect("codec")
+        .iter()
+        .map(|function| &function["type"])
+        .collect();
+    assert_eq!(functions, ["unreadable_octets_frame"]);
+
+    let witness = witness_of(&export);
+    let declared: Vec<&serde_json::Value> = entries(&witness)
+        .iter()
+        .filter(|entry| {
+            entry["produced"].as_array().is_some_and(|places| {
+                places.iter().any(|place| {
+                    place["path"] == serde_json::json!([{"type": "unreadable_octets"}])
+                })
+            })
+        })
+        .collect();
+    assert_eq!(declared.len(), 1, "{declared:?}");
+    assert_eq!(declared[0]["rule"], "E1");
+    assert_eq!(
+        declared[0]["construct"]["document"],
+        "unreadable_octets_port.scxml"
+    );
+}
+
+/// A suite whose ports take in the messages of event schemas alone, which cross
+/// as their values, has no record of octets no codec reads: neither its types
+/// module nor a port type names one.
+#[test]
+fn a_suite_that_takes_no_octets_in_has_no_record_of_them() {
+    let export = exported(&job_suite());
+    for text in [&export.types_module, &export.behaviour_module] {
+        assert!(!text.contains("unreadable_octets"), "{text}");
+    }
 }
 
 /// Two exports of one suite are one export, byte for byte
@@ -2644,6 +2772,43 @@ fn a_name_another_definition_holds_is_refused_by_name() {
     assert!(
         record["message"].as_str().is_some_and(|m| m
             .contains("the record 'uint8' is one TTCN-3 identifier with the integer type 'uint8'")),
+        "{record}"
+    );
+}
+
+/// docs/adr/0102, amendment of 2026-12-26: a document whose record would have the
+/// name of the record of octets no codec reads is refused at the document, where
+/// a port type of the suite takes octets in.
+#[test]
+fn a_record_named_as_the_record_of_unread_octets_is_refused_by_name() {
+    let dir = scratch();
+    let fixtures = manifest_dir().join("tests/fixtures/test_profile/octets_message");
+    let mut renamed = 0;
+    for entry in std::fs::read_dir(&fixtures).expect("the fixtures are listed") {
+        let path = entry.expect("a file of the fixtures").path();
+        let stem = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .expect("a document has a stem");
+        let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {stem}: {e}"));
+        let changed = text.replace("octets_message_ack.scxml", "unreadable_octets.scxml");
+        renamed += usize::from(changed != text);
+        let stem = match stem {
+            "octets_message_ack" => "unreadable_octets",
+            kept => kept,
+        };
+        write(dir.path(), stem, &changed);
+    }
+    assert!(renamed > 0, "no document of the suite reads the record");
+    let record = refusal(&dir.path().join("octets_message_suite.scxml"));
+    assert_eq!(record["code"], "test-profile/export-name", "{record}");
+    assert_eq!(record["actual"], "unreadable_octets", "{record}");
+    assert_eq!(file_of(&record), "unreadable_octets.scxml", "{record}");
+    assert!(
+        message_of(&record).contains(
+            "the record 'unreadable_octets' is one TTCN-3 identifier with the record of octets \
+             no codec reads 'unreadable_octets'"
+        ),
         "{record}"
     );
 }
