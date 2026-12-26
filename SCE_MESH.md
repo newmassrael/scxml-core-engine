@@ -5077,11 +5077,12 @@ What no document can judge the server refuses without telling the machine. It as
 
 Of the target and the headers, the first at fault in the order method, path, query, `If-Match`, `If-None-Match`, `Content-Type` is the answer. A precondition nobody can read is refused and never left out, since a request without it is another request.
 
-After these the machine is told, and the answer is the machine's, whatever its status. The server gives one of its own in three cases more:
+After these the machine is told, and the answer is the machine's, whatever its status. The server gives one of its own in four cases more:
 
 - `503` where no answer can come any more: the write that would hold the run was refused, or the session was dropped before it was made. The client is told at once.
 - `503` where the machine said nothing within `answer_ms`.
 - `500` where the machine's answer is one no HTTP message can say: a status outside `200` to `599`, an entity tag that is none, a value no header holds, a list of values that is no JSON text, a body without a media type or under a status that has none (`204`, `205`, `304`). The machine is told as of every send that failed (`error.communication`).
+- `500` where no session of the machine can take the request, now or when it comes again: what the store holds of the session cannot be read, or the request lacks the key the deployment tells the sessions apart by. The machine is told nothing, and the host reads why.
 
 A client that got `503` after its request was told does not know whether it was carried out, and learns it by asking again. The client is never answered before what the machine did is kept: a machine that checkpoints hands its answer to the server only once the write that holds the run is durable (§10.11).
 

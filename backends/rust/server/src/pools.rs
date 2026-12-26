@@ -369,6 +369,13 @@ fn failure_of(machine: &str, failed: &Failed) -> (Level, String) {
                  none HTTP can say: {reason}"
             ),
         ),
+        Failed::Refused { reason } => (
+            Level::Error,
+            format!(
+                "{machine}: a request over HTTP was answered 500, since no session of the machine \
+                 can take it: {reason}"
+            ),
+        ),
     }
 }
 
@@ -545,7 +552,8 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     /// A line of a failed request names the machine, the status and the reason, and no more is told
-    /// of it. Red if a machine's own `5xx` is told as an answer nobody could be given.
+    /// of it. Red if a machine's own `5xx` is told as an answer nobody could be given, or a request
+    /// no session took as an answer of the machine's.
     #[test]
     fn a_request_that_failed_is_a_line_of_its_machine() {
         let (level, line) = failure_of("directory", &Failed::Answered { status: 507 });
@@ -564,6 +572,18 @@ mod tests {
         assert!(
             line.starts_with("directory: ") && line.ends_with(": its status is 99"),
             "{line}"
+        );
+        let (level, line) = failure_of(
+            "directory",
+            &Failed::Refused {
+                reason: "the checkpoint cannot be read".to_string(),
+            },
+        );
+        assert_eq!(level, Level::Error);
+        assert_eq!(
+            line,
+            "directory: a request over HTTP was answered 500, since no session of the machine can \
+             take it: the checkpoint cannot be read"
         );
     }
 
