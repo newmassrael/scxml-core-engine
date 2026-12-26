@@ -2925,6 +2925,10 @@ add_executable(integration_tests
     # docs/adr/0084, D8: the same for the Interpreter, whose owner is the thread
     # running its macrosteps; it reads inbox_probe.scxml as written.
     integration/WhatAnotherThreadPostsEntersThroughTheInboxTest.cpp
+    # What a host's thread reads of the Interpreter's machine while the
+    # scheduler's drives it; `cpp-thread-safe-suites` runs it under
+    # ThreadSanitizer.
+    integration/ARunIsReadWhileAnotherThreadDrivesItTest.cpp
     integration/NativeActionAotTest.cpp
     # NL→IR Item C1 Path A: the typed `_event.data` view read out of the data
     # wire every producer but the generated inject seam fills. A gate of its

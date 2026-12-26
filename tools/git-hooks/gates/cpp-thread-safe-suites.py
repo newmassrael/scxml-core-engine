@@ -7,9 +7,10 @@
 # The suites that run the engine across threads, in the configuration of
 # `cpp-thread-safe` (SCE_THREAD_SAFE=ON, under ThreadSanitizer) and a tree of
 # their own: the C++ W3C programs and the interactive suite (the ctest label
-# `w3c_cpp`), and the BasicHTTP processor's integration cases, whose skips
-# under ThreadSanitizer are gone. scripts/gates/cpp-thread-safe-suites.sh says
-# why each and why not in `cpp-thread-safe`'s tree.
+# `w3c_cpp`), the BasicHTTP processor's integration cases, whose skips
+# under ThreadSanitizer are gone, and what a host reads of an Interpreter's
+# run while another thread drives it. scripts/gates/cpp-thread-safe-suites.sh
+# says why each and why not in `cpp-thread-safe`'s tree.
 #
 # `cost_s` is an ESTIMATE, not a stopwatch reading, and the slug is absent
 # from COST_MEASURED for that reason: the 70.0 min median of w3c-tests.yml,

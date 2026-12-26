@@ -91,6 +91,16 @@ struct InterpreterPolicy {
  * order they arrived. No input waits for
  * a macrostep. `start`, `stop` and the destructor, which cannot be posted, wait
  * for one another thread is running.
+ *
+ * A host cannot know when the scheduler's thread drives the machine, so where the
+ * machine is and where its run ended are read from any thread too:
+ * `getCurrentState`, `getActiveStates`, `isStateActive`, `isRunning`,
+ * `isInFinalState` and `terminalState` each answer a value of their own, taken
+ * under the lock the drive writes it under (`isRunning` is atomic). The end of a
+ * run is published whole and before the machine says it has stopped: a host that
+ * reads `isInFinalState()` true, or `isRunning()` false of a run that ended in a
+ * top-level `<final>`, reads in `terminalState()` the final of that same end, for
+ * as long as no other run is started.
  */
 class StateMachine : public std::enable_shared_from_this<StateMachine> {
 public:
@@ -361,7 +371,8 @@ public:
      * @brief Whether the run has ended at a top-level `<final>`
      *        (§scxml-D-enterStates)
      * @return true once a top-level `<final>` has been entered — the same
-     *         answer as `terminalState().has_value()`
+     *         answer as `terminalState().has_value()`, which names that final
+     *         from then on until the next run starts
      */
     bool isInFinalState() const;
 
@@ -1142,7 +1153,9 @@ private:
     bool topLevelFinalReached_ = false;
 
     /// §scxml-D-enterStates: the top-level `<final>` the run ended in; set on
-    /// entering it, cleared when a run starts.
+    /// entering it, cleared when a run starts (`publishEnd`). Guarded by
+    /// `hierarchyManagerMutex_`: the scheduler's thread enters the final of a run
+    /// that a delayed send ends, while the host asks where the run ended.
     std::optional<std::string> terminalState_;
 
     // Last executed transition tracking (for interactive visualizer)
@@ -1339,8 +1352,11 @@ private:
     void raiseHostInvokeEvent(const std::string &name, const std::string &data, const std::string &invokeId,
                               const std::optional<Core::EventOrigin> &origin);
 
-    // W3C SCXML: Thread safety for StateHierarchyManager access from JSEngine worker thread
-    mutable std::mutex hierarchyManagerMutex_;  // Protects hierarchyManager_ read access
+    // Where the machine is and where its run ended, read on a script engine's
+    // worker and on a host's thread while another thread drives the machine:
+    // the reads of `hierarchyManager_`, and `terminalState_` read or written.
+    // Held for the access alone, and nothing is called back under it.
+    mutable std::mutex hierarchyManagerMutex_;
 
     // Statistics
     mutable Statistics stats_;
@@ -1398,6 +1414,13 @@ private:
     void cancelInvokesOf(const std::string &state);
     void enterStateInMicrostep(const std::string &state, bool isDefaultEntry);
     void enterFinalState(const std::string &finalState);
+    /// Say where the run ended, or, as a run starts, that it has not. The lock and
+    /// the order are one decision. The value is written whole under the lock its
+    /// readers take, and BEFORE `isRunning_` changes, which a reader asks without
+    /// a lock: so no reader finds a run over and its end missing, and none finds a
+    /// run going that has the end of the last one. The donedata of the final is
+    /// stashed before this too, so it is there for whoever has read the end.
+    void publishEnd(std::optional<std::string> terminalState);
     void raiseInternal(const std::string &eventName, const std::string &eventData,
                        std::optional<ScriptValue> typedData);
     void executeTransitionContent(const Transition &transition);

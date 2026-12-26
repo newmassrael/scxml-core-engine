@@ -6,8 +6,9 @@
 #
 # The suites that run the engine across threads, built thread-safe
 # (SCE_THREAD_SAFE) and run under ThreadSanitizer: the C++ W3C programs and the
-# interactive suite (the ctest label `w3c_cpp`), and the integration cases of
-# the BasicHTTP processor.
+# interactive suite (the ctest label `w3c_cpp`), the integration cases of the
+# BasicHTTP processor, and what a host reads of an Interpreter's run while the
+# scheduler's thread drives it.
 #
 # WHY THESE. ThreadSanitizer ran none of them in any lane. Each of the
 # BasicHTTP cases (an in-process listener on a thread of its own, posting into
@@ -22,7 +23,9 @@
 # with a scheduler thread, a BasicHTTP listener and the queue they post into;
 # the integration cases are the processor's own:
 #   EventSchedulingTest.W3C_Test513_*, EventSchedulingTest.W3CHttpTestServer_*,
-#   HttpEventTargetTest.* and SCXMLEventTest.SendActionExternalTarget*.
+#   HttpEventTargetTest.* and SCXMLEventTest.SendActionExternalTarget*
+# and ARunIsReadWhileAnotherThreadDrivesIt.*, whose race a W3C program reached in
+# about every third run of this gate and those cases reach in every one.
 #
 # WHY A TREE OF ITS OWN, and not `cpp-thread-safe`'s: the same configuration
 # (`sce_gate_thread_safe_tree` in lib.sh says why), with the test families
@@ -61,8 +64,8 @@ if [[ -S /var/run/nscd/socket ]]; then
     sce_gate_step "WARNING: nscd answers name lookups on this machine; a crash in getaddrinfo below is glibc bz 16743, not a race of the engine"
 fi
 
-# ── The BasicHTTP processor's integration cases ─────────────────────────
-INTEGRATION_FILTER="EventSchedulingTest.W3C_Test513_*:EventSchedulingTest.W3CHttpTestServer_*:HttpEventTargetTest.*:SCXMLEventTest.SendActionExternalTarget*"
+# ── The integration cases ───────────────────────────────────────────────
+INTEGRATION_FILTER="ARunIsReadWhileAnotherThreadDrivesIt.*:EventSchedulingTest.W3C_Test513_*:EventSchedulingTest.W3CHttpTestServer_*:HttpEventTargetTest.*:SCXMLEventTest.SendActionExternalTarget*"
 sce_gate_step "building integration_tests"
 sce_gate_build "$BUILD_DIR" --target integration_tests \
     || sce_gate_fail "integration_tests build"
@@ -76,12 +79,13 @@ PROGRAM="$BUILD_DIR/tests/integration_tests"
 # this machine starts no ThreadSanitizer program at all.
 sce_gate_tsan_start "$PROGRAM" "$SCRATCH/list.txt" --gtest_filter="$INTEGRATION_FILTER"
 
-# Thirteen cases are what the filter selected when it was written (two of
-# EventSchedulingTest, nine of HttpEventTargetTest, two of SCXMLEventTest); a
-# shorter list is a case renamed out of the filter.
+# Fourteen cases are what the filter selected when it was written (one of
+# ARunIsReadWhileAnotherThreadDrivesIt, two of EventSchedulingTest, nine of
+# HttpEventTargetTest, two of SCXMLEventTest); a shorter list is a case renamed
+# out of the filter.
 listed="$(grep -c '^  [A-Za-z_]' "$SCRATCH/list.txt" || true)"
-(( ${listed:-0} >= 13 )) \
-    || sce_gate_fail "$PROGRAM lists ${listed:-0} case(s) for $INTEGRATION_FILTER, where thirteen were written"
+(( ${listed:-0} >= 14 )) \
+    || sce_gate_fail "$PROGRAM lists ${listed:-0} case(s) for $INTEGRATION_FILTER, where fourteen were written"
 
 sce_gate_step "running $listed integration case(s) under ThreadSanitizer"
 LOG="$SCRATCH/integration.log"
@@ -99,7 +103,7 @@ sce_gate_tested --log "$LOG" -- ${SCE_GATE_RUN_UNDER[@]+"${SCE_GATE_RUN_UNDER[@]
       --fixture-exclude-setup '^sce_built$' \
       --verbose --no-tests=error || ctest_status=$?
 (( ctest_status == 0 )) \
-    || sce_gate_fail "the BasicHTTP processor's integration cases failed, or ThreadSanitizer reported a race (above)"
+    || sce_gate_fail "an integration case failed, or ThreadSanitizer reported a race (above)"
 
 # Every case the program listed passed: a case GoogleTest skipped ends the
 # program with zero too, and the count of passed cases tells the two apart.
@@ -107,7 +111,7 @@ passed="$(sed -n 's/.*\[  PASSED  \] \([0-9][0-9]*\) tests\{0,1\}\..*/\1/p' "$LO
 passed="${passed##*$'\n'}"
 (( ${passed:-0} == listed )) \
     || sce_gate_fail "IntegrationTests passed ${passed:-0} of the $listed case(s) the filter selects; the rest were skipped or not run"
-sce_gate_step "$passed integration case(s) of the BasicHTTP processor passed under ThreadSanitizer"
+sce_gate_step "$passed integration case(s) passed under ThreadSanitizer"
 
 # ── The C++ W3C programs and the interactive suite ──────────────────────
 # Counted before anything of them is built, as `w3c-cpp` counts them: 200 test
