@@ -33,10 +33,16 @@
 #
 # A figure not measured yet reads `unmeasured`, and the script prints what it
 # measured, as the lines to pin, and fails.
+#
+# PINNED 2026-12-26: every figure, as the script measured them on the commit
+# that ends a walk at a refusal without judging how its chain ended
+# (docs/adr/0225, D7, fourteenth amendment). The commit before it read 3692,
+# 990 and 504 at the MCU's profile and 6150, 1357 and 757 at the consumer's: a
+# loop the compiler held twice stands once.
 
 # The toolchain the figures were measured with. Not enforced; the script prints
 # it beside its own on a red, so that a figure only the compiler moved says so.
-MEASURED_WITH=unmeasured
+MEASURED_WITH='rustc 1.100.0 (0ef1bc386 2026-11-09)'
 
 # How far a figure may stand from its pin. A site that makes its rule of its
 # parts costs its read some tens of bytes more, and the message has several, so
@@ -44,11 +50,11 @@ MEASURED_WITH=unmeasured
 TOLERANCE_BYTES=32
 
 # thumbv7em-none-eabihf, opt-level s, lto.
-MESSAGE_READS_MCU=unmeasured
-MESSAGE_WALK_MCU=unmeasured
-MESSAGE_JUDGE_MCU=unmeasured
+MESSAGE_READS_MCU=3628
+MESSAGE_WALK_MCU=976
+MESSAGE_JUDGE_MCU=504
 
 # x86_64-unknown-linux-gnu, opt-level 3, fat lto.
-MESSAGE_READS_CONSUMER=unmeasured
-MESSAGE_WALK_CONSUMER=unmeasured
-MESSAGE_JUDGE_CONSUMER=unmeasured
+MESSAGE_READS_CONSUMER=5599
+MESSAGE_WALK_CONSUMER=1294
+MESSAGE_JUDGE_CONSUMER=757
