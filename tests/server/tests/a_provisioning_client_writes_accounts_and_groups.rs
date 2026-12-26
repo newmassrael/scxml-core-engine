@@ -1082,6 +1082,7 @@ fn a_query_names_resources_by_their_attributes() {
     );
 
     for filter in [
+        "",
         "userName sw \"a\"",
         "userName pr",
         "userName eq \"a\" or userName eq \"b\"",
