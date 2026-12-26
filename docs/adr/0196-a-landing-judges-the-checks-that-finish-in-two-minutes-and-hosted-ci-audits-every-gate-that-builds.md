@@ -356,3 +356,72 @@ was not done in time. Only a violation refuses.
 
 **What it does not find.** A red that comes of main having moved since the branch left it, or of the trees the derive
 writes, is still found in the queue.
+
+## Amendment, 2026-12-26: the compile of the workspace is two commands, so that it needs less memory at once
+
+On the landing of item 1039 the unit of `workspace-compiles` ran for 18 minutes and waited 31 for a place. It asks
+for its declared 18 GiB and its share of a batch, 20,228 MB, and few build machines can give one run that much. So
+its size costs a landing more than its length.
+
+**What it needs it needs for one crate.** A check of the workspace compiles the library of `sce-build` in three
+forms. Read on 2026-12-26, with `scripts/measure_compile_peaks.py` on two cores and the commands below:
+
+| compile | peak, MB | from, s | to, s | peak at, s |
+|---|---|---|---|---|
+| `sce-build`, built for the build scripts that link it | 9,867 | 98 | 487 | 376 |
+| `sce-build`, checked | 4,775 | 166 | 330 | 328 |
+| `sce-rust-tests`, checked, after the build | 4,851 | 799 | 868 | 866 |
+| `sce-build`, checked with its unit tests, second command | 6,404 | 153 | 294 | 290 |
+| `sce-rust-tests`, with its unit tests, second command | 4,619 | 13 | 93 | 91 |
+| `sce-rust-scenarios`, with its unit tests, second command | 3,028 | 121 | 166 | 165 |
+
+No other compile took 3,200 MB. One command, `cargo check --workspace --all-targets`, starts the three forms as soon
+as what they depend on is there. It needed 14,194 to 15,842 MB on eight cores, and 14,509 where at most seven
+compiled at once.
+
+**So the gate's script runs two commands, one after the other.** `cargo check --workspace --lib --bins --examples`
+compiles what no test is part of, the build with it. `cargo check --workspace --all-targets`, the command there was,
+finds that done and compiles the tests, and it alone answers the gate's question. On two cores the first needed
+11,078 MB and the second 8,558.
+
+The first asks for the examples because cargo turns on the features the dev-dependencies ask for only where a target
+that may use them is asked for. Without one, 17 packages resolve to other features than in the second command, and
+they and all that depends on them would be compiled twice. As it stands the two took 2,616 s of processor time,
+where the one command had taken 2,448 on an earlier tree.
+
+**What it rests on, and what would break it.** The plain check still starts beside the build. It was over 46 s
+before the build's code generation reached its peak. A check that is not over by then adds its 4,775 MB to the
+build's 9,867: a slower front end of the check does it, or a faster one of the build, or more cores for its code
+generation. The second command rests on the same: its three largest came nearly one after another, and are 14,051 MB
+together.
+
+A total does not say which of this happened. The peaks of the one command were explained equally well by the build
+beside the plain check and by the build beside the unit tests. So one asks the program that names what stood at the
+peak:
+
+```
+python3 scripts/measure_compile_peaks.py
+```
+
+It runs the commands it reads out of the gate's script, in an empty target directory, and prints for each what the
+run needed, what stood there at that moment, and the start, peak and end of the largest compiles. It needs as much
+memory as the unit, and as many cores to say anything of the unit. No lane runs it. A test holds its own cases and
+that it reads the script as it stands (`the_probe_of_the_workspace_compile_passes_its_own_cases`).
+
+**The declared memory stays 18 GiB until the unit is read on its eight cores,** since a unit that ends at its
+declared figure is a red that is not run again. After that it is the reading with 2 GB above it.
+
+**What was not taken.**
+
+- **Fewer compiles at once.** A lint of `sce-build` alone needed 7,094 MB with one compile at a time, 10,218 with
+  two, and a check of it 10,623 with six. What counts is which two stand together, and only one compile at a time
+  would bound that, which puts 2,448 s in a row.
+- **Two units.** The one without `sce-build` still builds its library, for the build scripts, which is the largest
+  compile there is. Both would compile the dependencies they share, or wait for each other in one target directory.
+
+**What is given up.** An error in a test is found after the first command and not beside it. An error in a library
+ends the gate before the tests are compiled, so the errors those have are not in the same log.
+
+**How long it stands.** ADR 0245 cuts `sce-build` into crates and gives the largest compile 8 GB after its first
+landing, 5 after its second and under 2 after its third. The order of the two commands buys less with each, and the
+number of compiles at once begins to count. The program above says when one command does.
