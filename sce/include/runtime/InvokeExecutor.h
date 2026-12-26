@@ -9,9 +9,11 @@
 #include "scripting/IScriptEngine.h"
 #include <deque>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace SCE {
@@ -197,7 +199,25 @@ private:
         std::string scxmlContent;    // SCXML content for snapshot restoration
     };
 
+    // Which sessions there are and which of them are active is written by the
+    // thread that drives the machine and read from any other one (what
+    // `StateMachine::getInvokedChildren` answers), so it is written and handed
+    // out under this lock. The driving thread alone adds, ends and lets go of a
+    // session, so it reads what it wrote without the lock and keeps a reference
+    // to a session past it.
+    //
+    // Never held while a session is started, stopped or let go of: each runs the
+    // child's content, which hands events to its parent and may wait for another
+    // thread's drive. Taken after `InvokeExecutor::handlersMutex_` where both are.
+    // Declared before the sessions, which are let go of before it is.
+    mutable std::mutex sessionsMutex_;
     std::unordered_map<std::string, InvokeSession> activeSessions_;
+
+    /// Track @p session; the reference stays good until `releaseSession`.
+    InvokeSession &keepSession(const std::string &invokeid, InvokeSession session);
+
+    /// Take the session of @p invokeid out of the tracked ones, then let go of it.
+    void releaseSession(const std::string &invokeid);
 
     // W3C SCXML Test 252: Track cancelled invoke child sessions to filter their events
     // Bounded FIFO cache to prevent memory leak while maintaining safety for queued events
@@ -474,11 +494,31 @@ private:
     // §scxml-6.4.3: Parent StateMachine weak_ptr for completion callback state checking (thread-safe)
     std::weak_ptr<StateMachine> parentStateMachine_;
 
+    // What is invoked is written by the thread that drives the machine and read
+    // from any other one (what `StateMachine::getInvokedChildren` answers), so the
+    // two maps below are read and written under this lock. Never held while a
+    // handler starts, cancels or is let go of: each runs a child's content or a
+    // host's invoker, which hands events to this machine and may wait for another
+    // thread's drive. Declared before the maps, which are let go of before it is.
+    mutable std::mutex handlersMutex_;
+
     // Track invoke sessions by parent session (for cancellation on state exit)
     std::unordered_map<std::string, std::vector<std::string>> sessionInvokes_;
 
     // Track handlers by invokeid for cancellation
     std::unordered_map<std::string, std::shared_ptr<IInvokeHandler>> invokeHandlers_;
+
+    /// Track @p handler under @p invokeid, before it starts anything.
+    void keepHandler(const std::string &invokeid, std::shared_ptr<IInvokeHandler> handler);
+
+    /// Take the handler of @p invokeid out of the tracked ones, then let go of it.
+    void releaseHandler(const std::string &invokeid);
+
+    /// Take every handler out of the tracked ones, then let go of them.
+    void releaseAllHandlers();
+
+    /// The tracked handlers as they are now, to call one by one without the lock.
+    std::vector<std::pair<std::string, std::shared_ptr<IInvokeHandler>>> trackedHandlers() const;
 
     std::string generateInvokeId(const std::string &stateId = "") const;
     void cleanupInvoke(const std::string &invokeid);

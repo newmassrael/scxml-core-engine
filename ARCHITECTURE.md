@@ -1448,9 +1448,9 @@ itself. Its raiser posts a raise from another thread rather than queue it
 hands a host no inbox handle and refuses no call; `start`, `stop` and the
 destructor, which cannot be posted, wait for a drive another thread is running.
 A host cannot know when its scheduler's thread drives it, so what a host reads of
-it (where it is, where its run ended, what its drives recorded) is answered on any
-thread, a copy taken under the lock the drive writes it under
-(`StateMachine.h`).
+it (where it is, where its run ended, what its drives recorded, which children it
+has invoked) is answered on any thread, a copy taken under the lock the drive
+writes it under (`StateMachine.h`).
 
 **The invariant.** A macrostep runs to completion: no input is observed in the
 middle of one (§scxml-C-1). Every engine holds it by the same mechanism.
