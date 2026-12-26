@@ -19,8 +19,9 @@
 # A variable is an `OwnedBytes<N>` (docs/adr/0086, section 7.4), whose bound is its type's,
 # and every write goes through `Checked::held`: a generator that skipped the bound would
 # write a vector into it, which does not compile. So the bound is taken away where the
-# type holds it, in `Bounded::make`, for a byte string alone. A variable is lent through
-# the view of its storage (`bytes_storage`), not through `scalar_view`.
+# type holds it, in what each `Bounded::make` of a list asks first, for a byte string
+# alone. A variable is lent through the view of its storage (`bytes_storage`), not
+# through `scalar_view`.
 #
 # Anchors are literal slices of the source; an edit that moves one is reported
 # INCONCLUSIVE with the anchor quoted, never as a pass.

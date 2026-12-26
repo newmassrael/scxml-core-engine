@@ -450,6 +450,17 @@ target_include_directories(bounded_runtime_test PRIVATE "${RUNTIME_INCLUDE_DIR}"
 target_compile_options(bounded_runtime_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
 add_test(NAME bounded_runtime COMMAND bounded_runtime_test)
 
+# The runtime's in-place list on its own and under a `Bounded`
+# (sce/forge/inline_list.h, docs/adr/0086 section 16.12), at C++17 and under the
+# same blanket -Werror. The program counts its own allocations: a value held in
+# place makes none, and one past its bound is refused before a copy of it is made,
+# over a list that grows as over one that does not.
+add_executable(inline_list_runtime_test "${CMAKE_CURRENT_SOURCE_DIR}/inline_list_runtime_test.cpp")
+set_target_properties(inline_list_runtime_test PROPERTIES CXX_STANDARD 17)
+target_include_directories(inline_list_runtime_test PRIVATE "${RUNTIME_INCLUDE_DIR}")
+target_compile_options(inline_list_runtime_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+add_test(NAME inline_list_runtime COMMAND inline_list_runtime_test)
+
 # The runtime's ranged integer on its own (sce/forge/ranged.h, docs/adr/0172 D1a),
 # at C++17 and under the same blanket -Werror: that no number becomes one unchecked
 # is asserted at compile time, and what `from` admits at each edge of a range at run

@@ -27,6 +27,12 @@
 // at a literal by `literal`, whose length the compiler judges against the
 // bound, and is read wherever the list it holds is expected, read only.
 //
+// The list may lie in the value itself: an `InlineList` (sce/forge/inline_list.h)
+// holds the bound's room and allocates nothing (docs/adr/0086, section 16.12).
+// What a `Bounded` answers does not depend on which list it holds: `make`
+// judges the elements before it copies one, so what is refused is refused at the
+// same count, and costs no allocation, whichever holds them.
+//
 // This mirrors the Rust runtime's `Bounded` (backends/rust/forge-runtime,
 // `bounded.rs`), so the two languages' codecs hold the same refinement, and
 // the owned forms mirror `sce-portable-bytes`' `SceString`, `SceBytes` and
@@ -37,6 +43,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <string>
@@ -45,6 +52,7 @@
 #include <utility>
 #include <vector>
 
+#include "sce/forge/inline_list.h"
 #include "sce/forge/span.h"
 #include "sce/forge/utf8.h"
 
@@ -76,18 +84,35 @@ template <typename L>
 struct MakesCopies<L, std::void_t<decltype(L(std::declval<std::size_t>(), std::declval<typename L::value_type>()))>>
     : std::true_type {};
 
-/// Whether `L` is made from the iterators of `M`: an owning list made as a
-/// copy of what another list holds. The construction is asked of
-/// `std::is_constructible` and not written in the specialization: GCC 8 reports
-/// one a view refuses there as an error, and does not leave the specialization
-/// out.
+/// An in-place list owns its elements; it makes the fewest from a count its type
+/// has room for.
+template <typename T, std::size_t N> struct MakesCopies<InlineList<T, N>> : std::true_type {};
+
+/// Whether `L` is an in-place list of the element type `M` holds.
+template <typename L, typename M> struct HoldsElementsOf : std::false_type {};
+
+template <typename T, std::size_t N, typename M>
+struct HoldsElementsOf<InlineList<T, N>, M> : std::is_same<typename M::value_type, T> {};
+
+/// Whether `L` has room for `Max` elements: an in-place list where its own room
+/// is as large, and any other always.
+template <typename L, std::size_t Max> struct HasRoomFor : std::true_type {};
+
+template <typename T, std::size_t N, std::size_t Max>
+struct HasRoomFor<InlineList<T, N>, Max> : std::bool_constant<(Max <= N)> {};
+
+/// Whether `L` is made from the iterators of `M`, or in place from its elements:
+/// an owning list made as a copy of what another list holds. The construction is
+/// asked of `std::is_constructible` and not written in the specialization: GCC 8
+/// reports one a view refuses there as an error, and does not leave the
+/// specialization out.
 template <typename L, typename M, typename = void> struct CopiesFrom : std::false_type {};
 
 template <typename L, typename M>
 struct CopiesFrom<L, M,
                   std::void_t<decltype(std::declval<const M &>().begin()), decltype(std::declval<const M &>().end())>>
-    : std::is_constructible<L, decltype(std::declval<const M &>().begin()), decltype(std::declval<const M &>().end())> {
-};
+    : std::disjunction<HoldsElementsOf<L, M>, std::is_constructible<L, decltype(std::declval<const M &>().begin()),
+                                                                    decltype(std::declval<const M &>().end())>> {};
 
 /// Whether `L` is a text: a list of `char`, which a `Bounded` holds only where
 /// it is well-formed UTF-8, as a codec's `string` field is (docs/adr/0077 §3).
@@ -96,6 +121,57 @@ template <typename L, typename = void> struct IsText : std::false_type {};
 
 template <typename L>
 struct IsText<L, std::void_t<typename L::value_type>> : std::is_same<std::remove_cv_t<typename L::value_type>, char> {};
+
+/// The view of the elements `L` holds: a text's is a string view.
+template <typename L>
+using ViewOf = std::conditional_t<IsText<L>::value, std::string_view, Span<const typename L::value_type>>;
+
+/// Whether a `V` is viewed as elements a list `L` holds.
+template <typename L, typename V> struct IsViewedAs : std::is_convertible<const V &, ViewOf<L>> {};
+
+template <typename L, std::size_t N> struct IsViewedAs<L, InlineText<N>> : IsText<L> {};
+
+/// The elements of `value`, viewed as those a list `L` holds.
+template <typename L, typename V> constexpr ViewOf<L> viewed(const V &value) {
+    if constexpr (IsInlineList<V>::value) {
+        return ViewOf<L>(value.data(), value.size());
+    } else {
+        return value;
+    }
+}
+
+/// Whether `L` takes what a list `L2` holds with no call that says so, and
+/// `quietly`, whether it then throws nothing: a view of a list, a list that
+/// grows out of its like, and an in-place list out of one of another room, whose
+/// elements the bounds of the two say it has room for.
+template <typename L, typename L2> struct Takes : std::is_convertible<const L2 &, L> {
+    static constexpr bool quietly = std::is_nothrow_constructible<L, const L2 &>::value;
+};
+
+template <typename T, std::size_t N, std::size_t N2>
+struct Takes<InlineList<T, N>, InlineList<T, N2>> : std::true_type {
+    static constexpr bool quietly =
+        std::is_nothrow_default_constructible<T>::value && std::is_nothrow_copy_assignable<T>::value;
+};
+
+template <std::size_t N> struct Takes<std::string_view, InlineText<N>> : std::true_type {
+    static constexpr bool quietly = true;
+};
+
+/// The list `L` of what `from` holds, whose bounds say that `L` has room for
+/// it: viewed, held as it is, or copied, made where the caller holds it.
+template <typename L, typename L2, std::size_t Max2, std::size_t Min2>
+constexpr L listOf(const Bounded<L2, Max2, Min2> &from) noexcept(Takes<L, L2>::quietly) {
+    if constexpr (IsInlineList<L>::value) {
+        return L(from);
+    } else if constexpr (std::is_convertible<const L2 &, L>::value) {
+        return from.inner();
+    } else if constexpr (std::is_same<L, std::string_view>::value) {
+        return L(from.data(), from.size());
+    } else {
+        return L(from.begin(), from.end());
+    }
+}
 
 /// Whether a list whose bounds are `Max2` and `Min2` lies within `Max` and `Min`.
 template <std::size_t Max, std::size_t Min, std::size_t Max2, std::size_t Min2>
@@ -155,6 +231,7 @@ struct IsContiguous<T,
 template <typename L, std::size_t Max, std::size_t Min>
 class Bounded : public Detail::LendsItsList<Bounded<L, Max, Min>, L, Detail::MakesCopies<L>::value> {
     static_assert(Min <= Max, "the bounds admit no list");
+    static_assert(Detail::HasRoomFor<L, Max>::value, "an in-place list has room for the most its bounds admit");
 
 public:
     /// The list it holds.
@@ -179,16 +256,36 @@ public:
     /// elements or more than `Max`, or is a text that is not well-formed
     /// UTF-8.
     [[nodiscard]] static constexpr std::optional<Bounded>
-    make(L list) noexcept(std::is_nothrow_move_constructible<L>::value) {
-        if (!admits(static_cast<std::size_t>(list.size()))) {
+    make(L &&list) noexcept(std::is_nothrow_move_constructible<L>::value) {
+        if (!holds(list)) {
             return std::nullopt;
         }
-        if constexpr (Detail::IsText<L>::value) {
-            if (!is_well_formed_utf8(list.data(), static_cast<std::size_t>(list.size()))) {
-                return std::nullopt;
-            }
-        }
         return Bounded(Checked{}, std::move(list));
+    }
+
+    /// A copy of `list` held to the bounds, or nothing where it lies outside
+    /// them: it is judged first, so what is refused is not copied.
+    [[nodiscard]] static constexpr std::optional<Bounded>
+    make(const L &list) noexcept(std::is_nothrow_copy_constructible<L>::value &&
+                                 std::is_nothrow_move_constructible<L>::value) {
+        if (!holds(list)) {
+            return std::nullopt;
+        }
+        return Bounded(Checked{}, list);
+    }
+
+    /// A copy of the elements of `elements`, whatever holds them in a row, in a
+    /// list that owns them, or nothing where they lie outside the bounds: they
+    /// are viewed and judged first, so what is refused is not copied and nothing
+    /// is allocated for it.
+    template <typename V, typename M = L,
+              std::enable_if_t<std::conjunction<Detail::MakesCopies<M>, Detail::IsViewedAs<M, V>>::value, int> = 0>
+    [[nodiscard]] static constexpr std::optional<Bounded> make(const V &elements) {
+        const std::optional<Viewed> judged = Viewed::make(Detail::viewed<L>(elements));
+        if (!judged.has_value()) {
+            return std::nullopt;
+        }
+        return std::optional<Bounded>(std::in_place, *judged);
     }
 
     /// The text of the string literal `text`, held in a text that owns it: its
@@ -200,11 +297,11 @@ public:
     /// generator writes only well-formed UTF-8.
     template <std::size_t K, typename M = L,
               std::enable_if_t<Detail::IsText<M>::value && Detail::MakesCopies<M>::value, int> = 0>
-    [[nodiscard]] static Bounded literal(const char (&text)[K]) {
+    [[nodiscard]] static constexpr Bounded literal(const char (&text)[K]) {
         static_assert(K >= 1, "a string literal ends with the zero that is no byte of its text");
         static_assert(K - 1 <= Max, "the literal is longer than the bound its place holds");
         static_assert(Min <= K - 1, "the literal is shorter than the fewest its place holds");
-        return Bounded(Checked{}, L(text, K - 1));
+        return Bounded(Viewed(typename Viewed::Checked{}, View(std::data(text), K - 1U)));
     }
 
     /// The `K` elements of `items`, held in a list that owns them: `K` is judged
@@ -214,30 +311,27 @@ public:
     /// starts at the default, which holds none.
     template <std::size_t K, typename M = L,
               std::enable_if_t<!Detail::IsText<M>::value && Detail::MakesCopies<M>::value, int> = 0>
-    [[nodiscard]] static Bounded literal(const value_type (&items)[K]) {
+    [[nodiscard]] static constexpr Bounded literal(const value_type (&items)[K]) {
         static_assert(K <= Max, "the literal holds more elements than the bound its place holds");
         static_assert(Min <= K, "the literal holds fewer elements than the fewest its place holds");
-        return Bounded(Checked{}, L(items, items + K));
+        return Bounded(Viewed(typename Viewed::Checked{}, View(std::data(items), K)));
     }
 
     /// The list a `Bounded` within these bounds holds, viewed or held as it
     /// is: the bounds are its type's, so nothing is checked.
     template <
         typename L2, std::size_t Max2, std::size_t Min2,
-        std::enable_if_t<Detail::WithinBounds<Max, Min, Max2, Min2>::value && std::is_convertible<const L2 &, L>::value,
-                         int> = 0>
-    constexpr Bounded(const Bounded<L2, Max2, Min2> &other) noexcept(
-        std::is_nothrow_constructible<L, const L2 &>::value)
-        : list_(other.inner()) {}
+        std::enable_if_t<Detail::WithinBounds<Max, Min, Max2, Min2>::value && Detail::Takes<L, L2>::value, int> = 0>
+    constexpr Bounded(const Bounded<L2, Max2, Min2> &other) noexcept(Detail::Takes<L, L2>::quietly)
+        : list_(Detail::listOf<L>(other)) {}
 
     /// A copy of the elements a `Bounded` within these bounds holds, made in a
     /// list that owns them: explicit, since it copies.
     template <typename L2, std::size_t Max2, std::size_t Min2,
-              std::enable_if_t<Detail::WithinBounds<Max, Min, Max2, Min2>::value &&
-                                   !std::is_convertible<const L2 &, L>::value && Detail::CopiesFrom<L, L2>::value,
+              std::enable_if_t<Detail::WithinBounds<Max, Min, Max2, Min2>::value && !Detail::Takes<L, L2>::value &&
+                                   Detail::CopiesFrom<L, L2>::value,
                                int> = 0>
-    constexpr explicit Bounded(const Bounded<L2, Max2, Min2> &other)
-        : list_(other.inner().begin(), other.inner().end()) {}
+    constexpr explicit Bounded(const Bounded<L2, Max2, Min2> &other) : list_(Detail::listOf<L>(other)) {}
 
     /// The list.
     [[nodiscard]] constexpr const L &inner() const noexcept {
@@ -291,8 +385,12 @@ public:
         if (size() >= Max) {
             return false;
         }
-        list_.push_back(std::forward<V>(value));
-        return true;
+        if constexpr (Detail::IsInlineList<L>::value) {
+            return list_.push(std::forward<V>(value));
+        } else {
+            list_.push_back(std::forward<V>(value));
+            return true;
+        }
     }
 
     /// Hold no element: what a machine's `<sce:clear>` does to a list, which
@@ -315,10 +413,31 @@ public:
     }
 
 private:
+    /// A list made of what another holds within these bounds is made through the
+    /// view of it, which is a `Bounded` as well.
+    template <typename L2, std::size_t Max2, std::size_t Min2> friend class Bounded;
+
     struct Checked {};
+
+    /// The view of the elements it holds, and that view within its bounds.
+    using View = Detail::ViewOf<L>;
+    using Viewed = Bounded<View, Max, Min>;
 
     constexpr Bounded(Checked, L list) noexcept(std::is_nothrow_move_constructible<L>::value)
         : list_(std::move(list)) {}
+
+    /// Whether `list` lies within the bounds, and is well-formed UTF-8 where it
+    /// is a text.
+    static constexpr bool holds(const L &list) noexcept {
+        if (!admits(static_cast<std::size_t>(list.size()))) {
+            return false;
+        }
+        if constexpr (Detail::IsText<L>::value) {
+            return is_well_formed_utf8(list.data(), static_cast<std::size_t>(list.size()));
+        } else {
+            return true;
+        }
+    }
 
     /// Whether a list of `count` elements lies within the bounds.
     static constexpr bool admits(std::size_t count) noexcept {
@@ -332,6 +451,8 @@ private:
     static constexpr L fewest() {
         if constexpr (Min == 0) {
             return L();
+        } else if constexpr (Detail::IsInlineList<L>::value) {
+            return L(std::integral_constant<std::size_t, Min>{});
         } else {
             return L(Min, typename L::value_type{});
         }

@@ -209,11 +209,12 @@ constexpr const L &plainOf(const Bounded<L, Max, Min> &value) noexcept {
 /// bytes for a text, which must also be well-formed UTF-8, and in bytes or
 /// elements otherwise — and `B`'s default, holding none, with a capacity
 /// failure recorded in `f` where it does not, which the statement around it
-/// never uses (docs/adr/0086, section 7.4). The value is never cut to fit. What
+/// never uses (docs/adr/0086, section 7.4). The value is never cut to fit, and
+/// is judged before it is copied, so one past the bound allocates nothing. What
 /// every write of a machine's bounded place goes through, so a machine holds
 /// the same value wherever it runs.
 template <typename B, typename V> B held(AlgorithmFailure &f, const V &value) {
-    auto made = B::make(typename B::list_type(Detail::plainOf(value)));
+    auto made = B::make(Detail::plainOf(value));
     if (!made.has_value()) {
         f.fail(AlgorithmError::CapacityExceeded);
         return B{};
@@ -800,7 +801,7 @@ namespace Proven {
 /// is whole; a value that breaks the proof stops the program rather than be
 /// cut or emptied, as a broken proof does in every runtime that prints one.
 template <typename B, typename V> B held(const V &value) {
-    auto made = B::make(typename B::list_type(Checked::Detail::plainOf(value)));
+    auto made = B::make(Checked::Detail::plainOf(value));
     if (!made.has_value()) {
         std::abort();
     }
