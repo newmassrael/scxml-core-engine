@@ -256,8 +256,9 @@ pub(super) fn held_default<'p, 'm>(plan: &'p EncodePlan<'m>) -> Option<&'p ArmDi
 /// The tag of the arm the body holds is compared whole, not masked to the
 /// flag's bits as a carrier takes it ([`rust_tag_bits`]): a catch-all that holds
 /// a tag past those bits is not the arm they name, and a mask would say it is.
-/// The two numbers are of the types of two codecs' tags, either of which may be
-/// the wider, and are compared in that one.
+/// It is the byte its caller hands it, as every body's is that a flag inside the
+/// tag dispatches, so no tag of the codec is narrower: the two are compared in
+/// the codec's type.
 pub(super) fn default_pair_item(
     plan: &EncodePlan<'_>,
     imports: &[ImportContext],
@@ -270,17 +271,11 @@ pub(super) fn default_pair_item(
     let body_source = format!("{}::{}Form", import.module, import.type_name);
     let body_wire = format!("{}::{}", import.module, wire_name(&import.type_name));
     let flag = dispatch.flag;
-    let (own, held) = (codec_totality::tag_type(plan.model), body_tag(import));
-    let (own_ty, held_ty) = (rust_type(&own), rust_type(&held));
-    let compared_ty = if held.int_bit_width() > own.int_bit_width() {
-        held_ty
-    } else {
-        own_ty
-    };
+    let own_ty = rust_type(&codec_totality::tag_type(plan.model));
+    let held_ty = rust_type(&body_tag(import));
     let mask = format!("0x{:X}", flag_bits(0, flag.width));
     let named = rust_bit_extract("tag.get()", flag.bit, flag.width, &mask, own_ty, own_ty);
-    let named = rust_widened(&named, own_ty, compared_ty);
-    let said = rust_widened(&format!("{body_wire}::tag_of(&body)"), held_ty, compared_ty);
+    let said = rust_widened(&format!("{body_wire}::tag_of(&body)"), held_ty, own_ty);
     let derives = crate::rust_derive_policy::RustDeriveCategory::CodecVariantEnum.derives_attr();
     Some(format!(
         "/// The default arm of `{struct_name}`: a tag no arm names and the body it\n\

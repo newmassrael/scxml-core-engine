@@ -2515,6 +2515,11 @@ Cross-doc constraints (parent-local validator):
 - The flag carrier field must precede the embed field in the parent's
   `<datamodel>` declaration order →
   `codec/variant-dispatch-carrier-after-embed`.
+- A flag inside the parent's own variant tag, where an `<sce:arm>` or the
+  `<sce:default>` uses the import, dispatches a body whose tag its caller
+  supplies. A body that reads a tag of its own (`tag=` on its
+  `<sce:variant>`) is refused there (docs/adr/0100 §1.2) →
+  `validation/attribute-rule-violated`.
 
 Multi-bit dispatch: B5-ν inversion preserves B5-β's bit-range width
 semantics. A `flag="X.Y"` form on a 3-bit flag dispatches over 8

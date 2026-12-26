@@ -4868,6 +4868,17 @@ pub struct CodecVariant {
 }
 
 impl CodecVariant {
+    /// The tag the variant reads from its own bytes, as `tag=` spells it: a
+    /// field, or `field.flag` for a flag of one or of the byte it peeks. `None`
+    /// for a variant whose tag its caller supplies.
+    pub fn own_tag(&self) -> Option<String> {
+        let field = self.tag_field.as_ref()?;
+        Some(match &self.tag_flag {
+            Some(flag) => format!("{field}.{flag}"),
+            None => field.clone(),
+        })
+    }
+
     /// The refusals in force in every build: those that name no feature
     /// (docs/adr/0100 §2.2), with their ordinals.
     pub fn unconditional_refusals(&self) -> impl Iterator<Item = (usize, &VariantRefusal)> {

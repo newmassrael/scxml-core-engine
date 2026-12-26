@@ -17,7 +17,4 @@ before, and written as before of every value a frame holds.
   `Make{Codec}VariantDefault` answers `false`: such an arm is one no tag of the parent names.
 - **Make the body with the tag the flag has**: `(tag >> bit) & mask`, the number the decode hands it. A body made that
   way, as one a decode read, is the half of a pair as before.
-- **A body that reads a tag of its own** (`tag=` on its `<sce:variant>`) is held alike at such a default arm. Of a frame
-  whose two tags agree in the flag's bits and differ above them, C11 now reads a value its encode refuses, and Kotlin's
-  decode throws, as both did of one whose tags differ in the bits.
 - Rust and Python refused both pairs before. Swift does not print such a codec.

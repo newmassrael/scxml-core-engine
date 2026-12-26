@@ -18730,7 +18730,7 @@ fn render_codec(
     // `<sce:variant-dispatch>` import-site declaration. Walks parent's
     // embed fields and resolves each import's EmbedDispatch (if any)
     // against parent's own fields/flags — see function doc-comment for
-    // the 5 checks plus the no-dispatch + no-default-arm gate.
+    // the checks and the no-dispatch + no-default-arm gate.
     validate_cross_codec_variant_dispatch(m, imports)?;
 
     // A `<sce:tlv-chain entry-id="…">` names a flag or a field of the entry
@@ -26229,16 +26229,20 @@ pub(crate) fn chain_identifier_masks(
 ///    (declaration order matches wire order; carrier-first convention). A
 ///    variant is the codec's suffix, so every carrier precedes an arm.
 /// 6. A flag inside the variant's own tag, at an arm or at the default arm,
-///    takes its bits from the tag: each value it takes there, in a known
-///    arm's tag or in a tag the default arm is admitted with, names an arm of
-///    the body, or the body has a `<sce:default>`
+///    picks the arm of a body whose tag its caller supplies. A body that reads
+///    a tag of its own there is refused (`validation/attribute-rule-violated`):
+///    a known arm holds the one arm of its body the bits name, read where the
+///    body's tag stands.
+/// 7. The flag takes its bits from the tag there: each value it takes, in a
+///    known arm's tag or in a tag the default arm is admitted with, names an
+///    arm of the body, or the body has a `<sce:default>`
 ///    (`codec/variant-dispatch-arm-tag-unmatched`).
 ///
 /// Additionally: if an import targets a variant codec and the
 /// import carries NO `<sce:variant-dispatch>`, the imported codec MUST
 /// have a `default="true"` arm — otherwise the parent's decode cannot
 /// deterministically select an arm — at an arm as at an embed.
-fn validate_cross_codec_variant_dispatch(
+pub(crate) fn validate_cross_codec_variant_dispatch(
     parent: &CodecModel,
     imports: &[ImportContext],
 ) -> Result<(), ForgeError> {
@@ -26446,10 +26450,37 @@ fn validate_cross_codec_variant_dispatch(
         }
 
         // (6) A flag inside the variant's own tag, at an arm or the default
-        // arm: the values the tag gives it name arms of the body.
+        // arm, picks the arm of a body whose tag its caller supplies. A body
+        // that reads its own would lose that tag at a known arm, which holds
+        // the body's one arm the bits name.
         let Some(partition) = &partition else {
             continue;
         };
+        let bits = partition.dispatch_bits(&body_use.site, carrier_name, flag_def);
+        match bits {
+            Some(DispatchBits::Known { .. } | DispatchBits::Held) => {}
+            Some(DispatchBits::Derived) | None => continue,
+        }
+        if let Some(own_tag) = imp.codec_variant.as_ref().and_then(|v| v.own_tag()) {
+            return Err(
+                ForgeError::Validation(Box::new(ValidationError::AttributeRuleViolated {
+                    element: format!("<sce:variant-dispatch> of the import '{embed_alias}'"),
+                    attr: "flag".into(),
+                    value: dispatch.flag_source.clone(),
+                    rule: format!(
+                        "a flag outside the tag '{carrier_name}' of the codec '{}': at {} that tag \
+                         picks the arm of a body whose tag its caller supplies, and the codec '{}' \
+                         reads a tag of its own, '{own_tag}'",
+                        parent.name,
+                        body_use.site.label(),
+                        imp.document_name
+                    ),
+                }))
+                .at_line(dispatch.line),
+            );
+        }
+
+        // (7) The values the tag gives the flag name arms of the body.
         if imp.codec_variant_has_catch_all {
             continue;
         }
@@ -26459,7 +26490,7 @@ fn validate_cross_codec_variant_dispatch(
             .flatten()
             .map(|arm| arm.value)
             .collect();
-        let unmatched = match partition.dispatch_bits(&body_use.site, carrier_name, flag_def) {
+        let unmatched = match bits {
             Some(DispatchBits::Known { value }) => (!named.contains(&value)).then_some(value),
             Some(DispatchBits::Held) => partition.default_unmatched(flag_def, &named),
             Some(DispatchBits::Derived) | None => None,

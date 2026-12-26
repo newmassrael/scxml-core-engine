@@ -479,30 +479,23 @@ fn a_carrier_takes_the_bits_of_the_tag_of_an_arms_body_in_its_type() {
 }
 
 /// A default arm whose body is handed bits of the tag compares the tag of the
-/// arm its body holds, whole, with those bits, in the wider of the two types.
+/// arm its body holds, a byte its caller hands it, whole with those bits, in
+/// the type of the tag they are of.
 ///
 /// Turns red where `default_pair_item` of `rust_source.rs` converts the body's
-/// tag without asking which type is the wider, or masks it.
+/// tag without asking whether its type is the narrower, or masks it.
 #[test]
-fn a_default_arms_pair_compares_its_bodys_whole_tag_in_the_wider_type() {
-    for (tag, held) in tags() {
-        for bits in WIDTHS {
-            let code = rust_of_a_parent(tag, inside_the_tag("w_parent", bits));
-            let wide = held.max(bits);
-            assert_prints(
-                &code,
-                &format!(
-                    "if {} == {} {{",
-                    widened("super::w_child::WChildWire::tag_of(&body)", held, wide),
-                    if bits == wide {
-                        "(tag.get() >> 5) & 0x3".to_string()
-                    } else {
-                        format!("u{wide}::from((tag.get() >> 5) & 0x3)")
-                    }
-                ),
-                &format!("a tag of {bits} bits that holds a body whose tag has {held}"),
-            );
-        }
+fn a_default_arms_pair_compares_its_bodys_whole_tag_in_the_type_of_its_own() {
+    for bits in WIDTHS {
+        let code = rust_of_a_parent(None, inside_the_tag("w_parent", bits));
+        assert_prints(
+            &code,
+            &format!(
+                "if {} == (tag.get() >> 5) & 0x3 {{",
+                widened("super::w_child::WChildWire::tag_of(&body)", 8, bits),
+            ),
+            &format!("a tag of {bits} bits that hands its body two of them"),
+        );
     }
 }
 
@@ -510,8 +503,9 @@ fn a_default_arms_pair_compares_its_bodys_whole_tag_in_the_wider_type() {
 /// as a consumer compiles them, and write of the body's tag what the flag
 /// holds: its low bits, whatever the bits above them are. The body says the
 /// flag, so a frame whose flag is another number is written with the body's; an
-/// arm of another body leaves the flag as the value has it. A default arm that
-/// is handed bits of the tag holds a body whose whole tag is those bits, and
+/// arm of another body leaves the flag as the value has it. A codec whose tag
+/// has sixteen bits and hands two of them to a body as its tag, a byte, compiles
+/// beside them: its default arm holds a body whose whole tag is those bits, and
 /// none whose tag has them for its low bits and is another number.
 ///
 /// Turns red where a site prints the conversion of a `u16` to a `u8` that
@@ -527,7 +521,12 @@ fn a_rust_carrier_narrower_than_its_bodys_tag_holds_the_low_bits_of_it() {
     let mut documents = body_documents(Some(16));
     documents.push(("w_embed", embedding("w_embed", 8, 5, 2)));
     documents.push(("w_arm", at_an_arm("w_arm", 8)));
-    documents.push(("w_pair", inside_the_tag("w_pair", 8)));
+    // The body the pair holds takes its tag from its caller, so it is a document
+    // of its own beside the one above.
+    let handed = |text: String| text.replace("w_child", "w_handed");
+    let (_, body) = body_documents(None).pop().expect("the body comes last");
+    documents.push(("w_handed", handed(body)));
+    documents.push(("w_pair", handed(inside_the_tag("w_pair", 16))));
     let mut program = String::new();
     for (name, _) in &documents {
         let code = generated(name, &documents, false);
@@ -547,10 +546,9 @@ macro_rules! rewritten {
     }};
 }
 
-/// The body whose tag is `kind`.
-fn body(kind: u16) -> w_child::WChild {
-    let [high, low] = kind.to_be_bytes();
-    w_child::WChild::decode(&mut SceCursor::new(&[high, low, 0x09])).expect("a body")
+/// The body its caller hands the tag `tag`.
+fn body(tag: u8) -> w_handed::WHanded {
+    w_handed::WHanded::decode(&mut SceCursor::new(&[0x09]), tag).expect("a body")
 }
 
 fn main() {
@@ -577,14 +575,14 @@ fn main() {
     }
     assert_eq!(rewritten!(w_arm::WArm, [0x60, 0x09]), [0x60, 0x09]);
 
-    // The tag 0x42 names the arm 2 of its body, and the flag beside the tag is
-    // the value's own.
-    let frame = [0xC2, 0x00, 0x02, 0x09];
+    // The tag 0x1242 hands its body 2, and the flag beside the tag is the
+    // value's own.
+    let frame = [0x12, 0xC2, 0x09];
     assert_eq!(rewritten!(w_pair::WPair, frame), frame);
-    let tag = w_pair::WPairUnknownTag::new(0x42).expect("no arm names 0x42");
-    assert!(w_pair::WPairDefaultArm::new(tag, &body(0x0002)).is_some());
-    assert!(w_pair::WPairDefaultArm::new(tag, &body(0x0003)).is_none());
-    assert!(w_pair::WPairDefaultArm::new(tag, &body(0x0102)).is_none());
+    let tag = w_pair::WPairUnknownTag::new(0x1242).expect("no arm names 0x1242");
+    assert!(w_pair::WPairDefaultArm::new(tag, &body(2)).is_some());
+    assert!(w_pair::WPairDefaultArm::new(tag, &body(3)).is_none());
+    assert!(w_pair::WPairDefaultArm::new(tag, &body(6)).is_none());
 }
 "#;
     let dir = tempfile::tempdir().expect("a scratch folder");

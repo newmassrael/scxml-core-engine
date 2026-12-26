@@ -7046,6 +7046,11 @@ pub fn compile_forge_from_parsed(
             .map_err(|e| Located::in_file(e, label.diagnostic_label))?;
         forge::generator::validate_cross_codec_chain_entry_id_unfixed(m, &import_ctx)
             .map_err(|e| Located::in_file(e, label.diagnostic_label))?;
+        // docs/adr/0100 §1.2: a dispatch names a flag that can say each arm of
+        // the body it is of. A backend that prints none refuses the document
+        // for that alone, so the rules are asked of it here.
+        forge::generator::validate_cross_codec_variant_dispatch(m, &import_ctx)
+            .map_err(|e| Located::in_file(e, label.diagnostic_label))?;
         forge::codec_totality::check(m, &import_ctx)
             .map_err(|e| Located::in_file(e, label.diagnostic_label))?;
         // A text a grammar reads (docs/adr/0163), held to its checks above, is

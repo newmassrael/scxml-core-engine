@@ -220,6 +220,16 @@ document under two aliases. A list or a chain of a caller-tag codec is not chang
     bits for its low ones, and its frame reads back as a catch-all of the tag 3, which is another value. The mask of the
     rule above is of a flag outside the tag, which takes what bits it has of the arm's tag; inside the tag the bits are
     the tag's, and name an arm by its number.
+  - Amendment of 2026-12-26: the body is one whose tag its caller supplies. One that reads a tag of its own (`tag=` on
+    its `<sce:variant>`, a peeked byte included) is refused at such a use, on the dispatch
+    (`validation/attribute-rule-violated`). Its own bytes say its arm, and the two rules above lose those bytes or say
+    the arm twice. A known arm's body is the one arm the bits name, read right after the tag: with the arm 0x42 of a
+    two-bit flag of 2 and a body whose `uint16` tag `kind` comes first, the frame `42 00 02 09` was read as that arm
+    with the payload 0x00, the first byte of `kind`, and two bytes were left for what follows, on every lane that
+    prints the dispatch. A default arm's frame holds two tags that can disagree: `43 00 03 09` gave a body of the tag 3
+    beside bits that are 2, which Rust, Go and C++ held and wrote back, C11 held and refused to write, and Kotlin and
+    Python threw on. A dispatch outside the tag and one at an embed stand for such a body as for the other: the flag is
+    derived from the arm the body holds, whichever tag it was read by.
   - The body's caller-tag variant must cover the values the flag takes in the tags that reach that use. For the
     default arm these are the tags no arm names and no refusal in force covers; the check is made in the world where
     no refusal's feature is on, whose set holds every other world's (ADR 0057 §1, monotonicity). A value it does not

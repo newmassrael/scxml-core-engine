@@ -6,7 +6,8 @@
 //! one validator with the codes the embed has always had. A dispatched flag
 //! outside the variant's tag is derived from the arm the body holds; one inside
 //! it takes its bits from the tag, and a value of them the body names no arm
-//! for is `codec/variant-dispatch-arm-tag-unmatched`. A backend that does not
+//! for is `codec/variant-dispatch-arm-tag-unmatched`; the body it hands them to
+//! takes its tag from its caller, and one that reads its own is refused. A backend that does not
 //! print a dispatch at an arm refuses it by name; the others print it.
 
 use sce_build::forge::codec_roles::{CodecRoles, Derivation, ElementId};
@@ -666,6 +667,131 @@ fn a_dispatch_inside_the_tag_at_a_known_arm_names_an_arm_of_its_body() {
             assert_eq!(value, 3);
         }
         other => panic!("expected codec/variant-dispatch-arm-tag-unmatched, got {other:?}"),
+    }
+}
+
+/// The body of [`body_by_enc`] with a catch-all, whose variant reads `tag`, a
+/// tag of its own, from `own`, the element before it.
+fn body_by_own_tag(own: &str, tag: &str) -> String {
+    let body = body_by_enc(r#"<sce:default type="reserved"/>"#);
+    let tagged = body.replace(
+        "<sce:variant>",
+        &format!(r#"{own}<sce:variant tag="{tag}">"#),
+    );
+    assert_ne!(tagged, body, "the body's variant is written here");
+    tagged
+}
+
+/// A tag that is a whole field of the body, and one that is a flag of a field.
+const OWN_TAGS: [(&str, &str); 2] = [
+    (
+        r#"<sce:field id="kind" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>"#,
+        "kind",
+    ),
+    (
+        r#"<sce:flags id="kind" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="enc" bit="0" width="2"/>
+    </sce:flags>"#,
+        "kind.enc",
+    ),
+];
+
+/// A flag inside the tag picks the arm of a body whose tag its caller supplies.
+/// One that reads a tag of its own is refused there on every lane: at a known
+/// arm, which holds the one arm of its body the bits name, the body's tag would
+/// be read as that arm's first byte, and at the default arm the frame would
+/// hold two tags that can disagree. The refusal names the import, the flag, the
+/// use and the body's tag, a field, a flag of one or a byte it peeks.
+///
+/// Turns red where `validate_cross_codec_variant_dispatch` lets such a body
+/// through at a known arm or at the default arm, or reads it after a body with a
+/// catch-all is passed, and where a lane answers before it.
+#[test]
+fn a_dispatch_inside_the_tag_is_of_a_body_whose_tag_its_caller_supplies() {
+    let refused = |docs: &Documents, text: &str, at: &str, own_tag: &str| {
+        for &lang in Language::ALL {
+            match validation(compile(docs, "push_ext_entry", text, lang)) {
+                ValidationError::AttributeRuleViolated {
+                    element,
+                    attr,
+                    value,
+                    rule,
+                } => {
+                    assert_eq!(
+                        (attr.as_str(), value.as_str()),
+                        ("flag", "header.enc"),
+                        "{lang:?}"
+                    );
+                    assert!(
+                        element.starts_with("<sce:variant-dispatch> of the import '"),
+                        "{lang:?}: {element}"
+                    );
+                    assert!(
+                        rule.contains(
+                            "a flag outside the tag 'header' of the codec 'push_ext_entry'"
+                        ) && rule.contains(&format!("at {at} that tag"))
+                            && rule.ends_with(&format!("reads a tag of its own, '{own_tag}'")),
+                        "{lang:?}: {rule}"
+                    );
+                }
+                other => panic!("{lang:?}: expected the dispatch refused, got {other:?}"),
+            }
+        }
+    };
+    let known = entry(r#"<sce:arm value="0x62" type="known_body"/>"#);
+    let docs = Documents::new("own_tag_inside");
+    for (own, tag) in OWN_TAGS {
+        docs.write("ext_body_by_enc", &body_by_own_tag(own, tag));
+        refused(&docs, &known, "<arm 0x62>", tag);
+        refused(&docs, &entry(""), "<default>", tag);
+    }
+
+    // The byte a body peeks is its own tag too.
+    let resources = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/resources");
+    let peeked = "codec_variant_default_marker";
+    for name in [
+        peeked,
+        "codec_default_marker_arm_a",
+        "codec_default_marker_arm_b",
+    ] {
+        let text = std::fs::read_to_string(resources.join(format!("{name}.scxml")))
+            .unwrap_or_else(|e| panic!("read {name}: {e}"));
+        docs.write(name, &text);
+    }
+    let text = known.replace("ext_body_by_enc", peeked);
+    refused(&docs, &text, "<arm 0x62>", "peek.kind");
+}
+
+/// A body that reads a tag of its own is dispatched on a flag outside the tag
+/// as one whose caller supplies it, and is held inside the tag with no dispatch.
+///
+/// Turns red where `validate_cross_codec_variant_dispatch` refuses a body that
+/// reads its own tag at a use whose flag the tag does not cover.
+#[test]
+fn a_body_that_reads_its_own_tag_is_dispatched_outside_the_tag_alone() {
+    let docs = Documents::new("own_tag_outside");
+    let undispatched = entry("").replace(r#"<sce:variant-dispatch flag="header.enc"/>"#, "");
+    for (own, tag) in OWN_TAGS {
+        docs.write("ext_body_by_enc", &body_by_own_tag(own, tag));
+        for (name, text) in [
+            ("dispatch_at_arm", &dispatch_at_arm(HDR, AT_ARM, AT_DEFAULT)),
+            ("push_ext_entry", &undispatched),
+        ] {
+            for &lang in Language::ALL {
+                match lang {
+                    Language::Swift => {
+                        refused_by_name(compile(&docs, name, text, lang));
+                    }
+                    Language::Rust
+                    | Language::Cpp
+                    | Language::C11
+                    | Language::Go
+                    | Language::Kotlin
+                    | Language::Python => compile(&docs, name, text, lang)
+                        .unwrap_or_else(|e| panic!("{name} by '{tag}' on {lang:?}: {e:?}")),
+                }
+            }
+        }
     }
 }
 
