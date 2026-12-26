@@ -8,6 +8,9 @@
 //! `codec/constraint-on-derived-element` for every language, placed at the row
 //! of the element and naming both declarations; the same document with an
 //! element of its own for the second declaration is generated.
+//!
+//! Nor does a flag of a carrier that a declaration derives whole state a number
+//! of its own with `value=` (docs/adr/0100 §1.1): no value presents it.
 
 use sce_build::forge::error::{ForgeError, Located, ValidationError};
 use sce_build::generator::Language;
@@ -398,6 +401,87 @@ fn counted_by(count: &str) -> String {
     <sce:repeat id="items" type="one" sce:byte="3" count="{count}" max-count="4"/>"#
         ),
     )
+}
+
+/// A codec whose header holds the flags `low` and `high`, and `content`, whose
+/// measure the header or a flag of it is.
+fn measured(content: &str) -> String {
+    codec(
+        false,
+        &format!(
+            r#"<sce:flags id="head" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="low" bit="0" width="4"/>
+      <sce:flag name="high" bit="4" width="4" value="0x3"/>
+    </sce:flags>
+    {content}"#
+        ),
+    )
+}
+
+/// A carrier that is a length, a count or the encoded length of a body whole is
+/// written from what it measures, so a number that `value=` states of a flag of
+/// it is in no frame. Every language refuses it, at the flag, naming what
+/// measures the carrier. Where the measure is another flag of the header, the
+/// value presents the header, and `value=` is what it starts from.
+///
+/// Turns red where `covered_flags` of `codec_roles.rs` asks the tag alone, or
+/// `validate_codec_covered_flags_state_no_value` of the parser is not called.
+#[test]
+fn a_flag_of_a_carrier_that_is_a_measure_states_no_value() {
+    let bytes = |length: &str| {
+        measured(&format!(
+            r#"<sce:field id="data" sce:type="bytes" sce:byte="1" sce:bit-size="length-ref"
+               sce:length-field="{length}" sce:max-size="8"/>"#
+        ))
+    };
+    let whole = [
+        (bytes("head"), "the length of 'data' (sce:length-field)"),
+        (
+            measured(
+                r#"<sce:repeat id="items" type="one" sce:byte="1" count="head" max-count="4"/>"#,
+            ),
+            "the count of 'items' (count=)",
+        ),
+        (
+            measured(r#"<sce:embed id="held" type="one" sce:byte="1" sce:length-from="head"/>"#),
+            "the encoded length of 'held' (sce:length-from)",
+        ),
+    ];
+    let docs = Documents::new("stated");
+    for (text, by) in &whole {
+        let row = text
+            .lines()
+            .position(|line| line.contains(r#"name="high""#))
+            .expect("the document has the flag");
+        for &lang in Language::ALL {
+            let Err(located) = docs.compile(text, lang) else {
+                panic!("{lang:?} generated a codec whose flag states a number no frame holds");
+            };
+            assert_eq!(
+                located.location.line.map(|at| at as usize),
+                Some(row + 1),
+                "{lang:?} places the refusal at the flag"
+            );
+            let refused = located.error.to_string();
+            let rule = format!(
+                "'head.high' lies inside 'head', which is {by}: the encode writes every bit of \
+                 it, and no value presents one"
+            );
+            assert!(refused.contains(&rule), "{lang:?}: {refused}");
+            assert!(
+                matches!(
+                    located.error,
+                    ForgeError::Validation(ref boxed) if matches!(
+                        **boxed,
+                        ValidationError::AttributeRuleViolated { .. }
+                    )
+                ),
+                "{lang:?}: {refused}"
+            );
+        }
+    }
+    docs.compile(&bytes("head.low"), Language::Rust)
+        .expect("the value presents a header one flag of which is a length");
 }
 
 /// A number is the length of a byte string or the count of a list. Two lists of

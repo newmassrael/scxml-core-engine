@@ -192,8 +192,12 @@ Amendment of 2026-12-26: such a tag covers every flag of its field, and each has
 roles had derived the field from the arm and left its flags to the value, which presents none of the field: a gate on
 one derived it a second time, into a carrier no value holds. So a one-flag gate on one is a check of the gate against
 the tag, an input a held codec says of one is held to the tag, and a dispatch of an embedded body, a length, a count
-and the end of a chain on one are `codec/constraint-on-derived-element`. Its `value=` stays as it was: the encode never
-wrote it, and a document that states one is not refused.
+and the end of a chain on one are `codec/constraint-on-derived-element`. `value=` on one is
+`validation/attribute-rule-violated` as on a covered flag above, and so it is on a flag of a carrier that is a length
+(`sce:length-field`), a count (`count=`) or an encoded length (`sce:length-from`) whole: a bit the encode writes from
+another declaration is in no value, and the number stated there was in no frame. The rule is one, asked of the roles by
+the parser. A flag that is itself the tag, or itself a length, is a bit of a carrier the value presents, and `value=` is
+what that carrier starts from, as before.
 
 #### 1.2 A dispatch on an import holds wherever the import is used
 
