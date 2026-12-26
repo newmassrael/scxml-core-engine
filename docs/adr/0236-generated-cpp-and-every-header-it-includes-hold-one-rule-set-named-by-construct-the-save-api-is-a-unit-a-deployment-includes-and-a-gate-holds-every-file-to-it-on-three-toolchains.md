@@ -15,6 +15,8 @@
   generated once and named by its path).
 - Amended: 2026-12-26 (D6: three gates in place of one, an image of the rule set's own, the order they land in, and one
   table of which gate holds which class).
+- Amended: 2026-12-26 (D1: a deployment may name a variable or a payload that grows, within its bound; ADR 0086 section
+  16.12 holds the storage of C++ values, the refusal of a payload past the stack, and the count of what it refuses).
 
 ## Context
 
@@ -51,7 +53,7 @@ check (T) or a construct query (Q, D6 item 3).
 
 | Construct (finding class) | The rule | Held by |
 |---|---|---|
-| dynamic allocation | Nothing is allocated once a machine is built: a text, a byte string or a list a document bounds is held in the fixed-capacity type of its bound (ADR 0086 section 7.4); an event's payload and an algorithm's result included | P, R; the allocation count of D6 item 4 |
+| dynamic allocation | Nothing is allocated once a machine is built: a text, a byte string or a list a document bounds is held in the fixed-capacity type of its bound (ADR 0086 section 7.4); an event's payload and an algorithm's result included. What a deployment names `grown` may allocate, and never past its bound (ADR 0086 section 16.12) | P, R; the allocation count of D6 item 4 |
 | missing parentheses | Every operand of `&&`, `||` and of a bitwise or shift operator that is itself a binary operation is parenthesised | P, R; T `readability-math-missing-parentheses`, Q |
 | char used as number | A `char` is a character: compared with a character literal or converted to `unsigned char` before arithmetic | R; Q |
 | pragma | No `#pragma` | P, R; Q (text) |

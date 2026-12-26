@@ -26,8 +26,11 @@
   of a link a machine is only driven with is no input of its slot (section 8, item 7). Amended again on 2026-12-22,
   under the owner's standing rule, at a downstream consumer's report: a build script that names no class builds for
   its target's, and no value a Rust machine holds whole in a frame passes the stack it runs on (section 16.11).
-- Date: 2026-11-03; amended 2026-11-04, 2026-11-06, 2026-11-08, 2026-11-28, 2026-12-03, 2026-12-06, 2026-12-08 and
-  2026-12-22; section 16 accepted 2026-11-29
+  Amended again on 2026-12-26, at a downstream consumer's request: a C++ machine holds a text, a byte string and a
+  list in place, a deployment names what may grow, and a payload past the stack is refused as Rust's is (section
+  16.12).
+- Date: 2026-11-03; amended 2026-11-04, 2026-11-06, 2026-11-08, 2026-11-28, 2026-12-03, 2026-12-06, 2026-12-08,
+  2026-12-22 and 2026-12-26; section 16 accepted 2026-11-29
 - Amended by: ADR 0108 D1 and D7 (2026-11-19): section 1's grammar gains `map<K, T>[B]` and `set<K>[B]`, whose
   key is a fixed-width integer, `bool`, an enum, a bounded text or byte string, or a record whose every field is
   a key (`validation/map-key-type`), whose bracket states no lower count, and which no event schema's field holds
@@ -1767,9 +1770,9 @@ the lanes that held it unbounded (16.7).
    on an `mcu` machine. C11 has fixed and lent storage alone (ADR 0110), so a C11 machine deployed on an application
    processor reserves the declared bound of each collection whole, as it does on a microcontroller: the residue of a
    lane with no heap, which a list, a text or a byte string lent to it would narrow (16.3, item 4). The lanes of a
-   host with a heap grow (ADR 0108 D4, "Storage"): Kotlin, Go, Python, Swift and the Interpreter, and C++, whose
-   bounded types grow over `std::vector` and `std::string` (`SCE::Forge::Bounded<std::vector<T>, N>`,
-   `backends/cpp/forge-runtime/include/sce/forge/bounded.h`).
+   host with a heap grow (ADR 0108 D4, "Storage"): Kotlin, Go, Python, Swift and the Interpreter. C++ was counted
+   among them; since 2026-12-26 its bounded types hold their elements in place, and grow only where the deployment
+   names it (16.12).
 3. **The bound is a quota, the same on every storage.** At its bound a collection answers what its type says it
    answers there, on every storage, and never holds more. A map's put answers `full` (ADR 0108 D4). A statechart's
    append raises `error.execution`, or writes `full`, `dropped` or `evicted` into the outcome it names (ADR 0157
@@ -2172,9 +2175,9 @@ whole in a frame and passes the stack is refused, and what only some uses hold w
    the least stack a hosted Rust program gives a thread it starts.
 6. **Only Rust chooses between fixed and grown storage by class, so only Rust is held here.** A C11 machine holds
    every collection fixed (ADR 0110) and is written into a slot its host places, its initialisation writing through
-   a pointer, so no frame holds it whole, and its payloads are held in its slot (section 8.5). C++, Go, Kotlin,
-   Python, Swift and the Interpreter hold every collection on the heap, so no value they hold in a frame grows with
-   a bound.
+   a pointer, so no frame holds it whole, and its payloads are held in its slot (section 8.5). Go, Kotlin, Python,
+   Swift and the Interpreter hold every collection on the heap, so no value they hold in a frame grows with a bound.
+   C++ was counted among these; it holds its values in place since 2026-12-26 and is held to the stack by 16.12.
 7. **What the measure does not read yet.** The storage the deployment names for one variable
    (`machines.<m>.variables.<variable>.storage`, 16.1 item 2) is not implemented; when it lands the measure reads
    each variable's storage from it, as the generator will. A `no_std` machine's internal and delayed-send queues
@@ -2190,6 +2193,105 @@ target and for one with no system), the doc tests of `backends/rust/scenarios/sr
 `sce-build/tests/a_deployment_chooses_where_a_machine_keeps_its_collections.rs`, the measure's own tests in
 `sce-build/src/forge/inline_size.rs`, and `a_target_with_no_system_or_an_rtos_is_a_microcontroller` and
 `a_platform_states_the_stack_its_threads_are_given` in `sce-build/src/mesh/deploy.rs`.
+
+#### 16.12 C++ holds a bounded value in place, and a deployment names what may grow (amended 2026-12-26)
+
+Amended on 2026-12-26 at a downstream consumer's request, beside ADR 0236.
+
+**What did not hold.** Item 2 of 16.1 counted C++ among the lanes that grow, and item 6 of 16.11 rested on it. ADR 0236
+D1, the later record, holds generated C++ to allocating nothing once a machine is built, an event's payload and an
+algorithm's result included. A type that grows over `std::vector` and `std::string` allocates when it is first written,
+so the two records contradict each other, and the later one states the property that was asked for.
+
+**Decision.**
+
+1. **The storage of a C++ text, byte string and list is a parameter with no default,** as item 1 of 16.3 gives Rust:
+   `OwnedText`, `OwnedBytes` and `OwnedList` take `Inline` or `Heap`, and a record a schema unit declares takes the
+   parameter where it holds one of them. `Inline` is an array of the bound with a count
+   (`backends/cpp/forge-runtime/include/sce/forge/inline_list.h`), `Heap` the `std::string` or `std::vector` of before.
+   There is no second bounded type: `Bounded<L, Max, Min>` holds either list, and answers alike over both. The elements
+   of an array have a default value, and a copy and a comparison read the ones held and no other. C++ lowers no map and
+   no set yet (ADR 0108, landing 8), so nothing is decided of theirs.
+2. **A value is held in place unless the deployment names it `grown`.** A variable is named by
+   `machines.<m>.variables.<variable>.storage` (16.1, item 2), and a payload by `machines.<m>.events.<event>.storage`;
+   what is named grown grows at every depth. The C++ lane reads both, and a deployment that writes either for a lane
+   that does not read it is refused by name, since a key that is ignored would let a deployment believe what is not so.
+   The platform's class chooses nothing for C++: a class that made each hosted machine grow would take the property from
+   the deployments that asked for it. A machine generated with no deployment is held in place whole.
+3. **A value that may grow is still bounded.** `make` takes a view and judges its count before it copies, and `push`
+   judges it before it appends, so a grown value refuses an element past its bound without allocating for it. At the
+   bound both storages answer what 16.1, item 3 says, so naming one changes no run.
+4. **What stands on one stack at once is held to the stack budget, and what passes it is refused by name.** The budget
+   is the whole stack of a thread, so no one value is compared with it alone. The generator sums what can stand at the
+   same moment:
+   - the payload of an event, once: the host's own value, whose frame may call the step that takes the event. The raise
+     takes each field by reference and builds the payload in the storage the event's carrier holds, the queue moves a
+     pointer to it, and a delivery read from JSON is read into the machine's own field, so none of them adds a copy;
+   - twice the widest value a handler makes, be it a payload's or a variable's: the value it converts for the place it
+     assigns, and the temporary an optional value or the case of a union is filled from. A value nested deeper is
+     written where it stands, and a value of the place's own type is assigned from where it is held;
+   - the deepest chain of algorithms the machine calls, each with its variables and its result;
+   - 64 KiB for the frames of the engine and of its host.
+   A sum past the budget is refused as `codegen/inline-value-over-stack-budget`, which names the machine, the widest
+   value of the sum (a payload with its largest field, or a variable) with its type and so its bound, the bytes of each
+   part, the budget, and the key that lets that value grow. The measure of a value is item 2 of 16.11's, except that a
+   text of a schema of entries counts at its bound, being held in place too. An algorithm is held to the same budget by
+   its own chain and the same 64 KiB; no deployment names an algorithm and none can let its values grow, so its refusal
+   says that its owner narrows the bound. The 64 KiB are chosen and not measured: the test that runs a machine on a
+   thread of the budget exactly is what holds them, and frames that need more raise the number.
+5. **With no `platform.stack_budget` a C++ machine is held to 512 KiB.** Item 5 of 16.11 takes the least stack a thread
+   a hosted program starts is given, and that number is the language's: Rust's library gives every thread it starts 2
+   MiB, and C++'s leaves it to the platform. By their documentation macOS gives a second thread 512 KiB, Windows 1 MiB,
+   and glibc the limit of the process, 8 MiB as most systems set it. musl gives 128 KiB, which is below the default, so
+   a deployment on it sets `platform.stack_budget` itself, as does any whose threads have less than 512 KiB.
+6. **A machine past the budget is written, and is held where its host places it.** C++ builds an object where it is
+   declared, so nothing generated needs a machine to cross a frame: no function of a generated unit or of the engine
+   returns a machine by value, and none makes a second one to assign over the first. Its header says how many bytes the
+   machine reserves at least, and that one past the budget belongs in static storage, in an object on the heap or in
+   another object, and not in a function's own variables. That last is the host's to keep; no refusal could see it.
+7. **What stays as it is, and where it closes.** The engine's queues carry a payload in a `std::any`, which allocates
+   for one of any size: that is the step of the engine's header (ADR 0236, step 7). A codec's record keeps the grown
+   form, bounded as its field states: five of the 356 codecs in the tree, the mesh's, own from 16 to 48 MiB, which no
+   frame holds, and a codec is generated with no machine whose deployment could name them.
+
+**What the budget refuses today: at most twelve machines of 994 and seven algorithms of 257, none of them the C++
+lane's.** Counted on 2026-12-26 over every statechart and every algorithm the tree tracks, from the documents by the
+rules of items 1 and 4 and not by the generator, whose own measure the test below repeats the count with. A document
+does not say which values a handler converts, so the count takes the widest variable for one, converted or not, and is
+an upper bound.
+
+| Budget | Machines refused, at most | Algorithms refused |
+|---|---|---|
+| 2 MiB | 2 | 0 |
+| 1 MiB | 5 | 0 |
+| 512 KiB | 12 | 7 |
+| 256 KiB | 15 | 8 |
+| 128 KiB | 16 | 11 |
+
+The twelve hold a text, a byte string, a list or a map of 262,140 bytes or more, and were written for wide values: nine
+fixtures of C11, two of which Rust runs too, two of the formal models, and `built_where_it_lives` of Rust, whose payload
+`shelf.held` alone reserves 2,097,156 bytes. The seven algorithms are C11's too. No C++ build names any of the nineteen.
+Of the machines the scenarios replay, `record_list` sums most: a payload of 8,413 bytes, a variable of 77,824 twice, a
+chain of algorithms of 143,406 and the 64 KiB, 373,003 bytes in all. The widest payload of the host features' machines
+reserves 20,564 bytes (`host.http.exchange.request`). The examples of the documentation, 17 documents, import no payload
+schema. The variables of seven machines pass 512 KiB together, none of them named by a C++ build; item 6 is what they
+would meet.
+
+**What the steps below leave.** The gate of ADR 0236 counts the places of generated C++ that allocate, by class and by
+file. Its count after the last step is written here from its run; until then this section claims none.
+
+**Order of work.** Each step lands alone, with a test that fails without it: the in-place lists; the engine's headers
+taking a span where they take `const std::vector<State> &`; the lists the policy answers the engine with, a constant
+table where the document fixes them and an in-place list of its states otherwise; an algorithm's results; the payloads,
+with the two keys, the budget and the refusal. A result or a payload a host reads changes its type, which is an entry of
+`docs/migration/` in the commit that changes it.
+
+Held by tests: an in-place list, text and byte string filled to its bound allocates nothing, and one past it is refused
+on both storages alike (red where either copies before it counts); a payload and a variable whose sum passes the budget
+are each refused with the parts of the sum and the key, and generated with that key written; either key is refused for a
+lane that does not read it; a machine whose sum is the budget is raised, read and answered on a thread of exactly that
+stack (red where a copy more stands than item 4 counts, or the 64 KiB do not hold the frames); every machine and
+algorithm of the C++ lane fits the default budget; no function of a generated machine returns one by value.
 
 ## Landing order
 
