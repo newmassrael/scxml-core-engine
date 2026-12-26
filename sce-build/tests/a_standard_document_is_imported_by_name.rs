@@ -444,6 +444,25 @@ fn reads_a_text_by_a_grammar(content: &str) -> bool {
     })
 }
 
+/// Whether a standard statechart is asked over HTTP (`transport: http_api`, docs/adr/0238, step
+/// 8). What a request holds is past every stack, so such a machine is one of an application
+/// processor, which keeps it on the heap, and its deployment places it on one.
+fn is_asked_over_http(content: &str) -> bool {
+    let document = roxmltree::Document::parse(content).expect("a standard document parses");
+    document.descendants().any(|node| {
+        node.has_tag_name(("http://www.w3.org/2005/07/scxml", "transition"))
+            && node.attribute("event") == Some("service.request.http")
+    })
+}
+
+/// A standard statechart, and what of it a backend is asked with.
+#[derive(Debug, PartialEq)]
+struct Statechart {
+    name: String,
+    by_a_grammar: bool,
+    over_http: bool,
+}
+
 /// Every standard statechart generates by its library name, the name a parent
 /// invokes it by (`sce:std/shared/record_list.scxml`) or a deployment names as
 /// its machine (`sce:std/scim/provider.scxml`), with the standard documents it
@@ -452,20 +471,34 @@ fn reads_a_text_by_a_grammar(content: &str) -> bool {
 /// refuses it, itself the lane the refusal names.
 #[test]
 fn every_standard_statechart_generates_by_its_name_on_every_backend() {
-    let statecharts: Vec<(String, bool)> = sce_build::forge::stdlib::documents()
+    let statecharts: Vec<Statechart> = sce_build::forge::stdlib::documents()
         .filter(|(_, content)| is_statechart(content))
-        .map(|(name, content)| (name, reads_a_text_by_a_grammar(content)))
+        .map(|(name, content)| Statechart {
+            name,
+            by_a_grammar: reads_a_text_by_a_grammar(content),
+            over_http: is_asked_over_http(content),
+        })
         .collect();
-    for (held, by_a_grammar) in [
-        ("sce:std/shared/record_list.scxml", false),
-        ("sce:std/scim/provider.scxml", true),
+    for (held, by_a_grammar, over_http) in [
+        ("sce:std/shared/record_list.scxml", false, false),
+        ("sce:std/scim/provider.scxml", true, true),
     ] {
+        let held = Statechart {
+            name: held.to_string(),
+            by_a_grammar,
+            over_http,
+        };
         assert!(
-            statecharts.contains(&(held.to_string(), by_a_grammar)),
-            "{held} is in the library: {statecharts:?}"
+            statecharts.contains(&held),
+            "{held:?} is in the library: {statecharts:?}"
         );
     }
-    for (name, by_a_grammar) in &statecharts {
+    for Statechart {
+        name,
+        by_a_grammar,
+        over_http,
+    } in &statecharts
+    {
         for language in emitting(ForgeKind::Statechart) {
             let out = tempfile::tempdir().expect("tempdir");
             let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_sce-codegen"));
@@ -476,6 +509,9 @@ fn every_standard_statechart_generates_by_its_name_on_every_backend() {
                 .current_dir(repo_root());
             if matches!(language, Language::Go) {
                 command.args(["--go-module-prefix", "example.com/consumer/generated"]);
+            }
+            if *over_http {
+                command.args(["--platform-class", "ap"]);
             }
             let run = command.output().expect("sce-codegen runs");
             let said = String::from_utf8_lossy(&run.stderr);

@@ -71,7 +71,11 @@ fn is_static_statechart(text: &str) -> bool {
 /// that is there in a spelling this reader does not know fails rather than
 /// reads as a machine that does not save: a reader that missed it would pass on
 /// a library none of whose shapes it held.
-fn rust_shape(document: &str) -> Option<String> {
+///
+/// `class` is the platform class it is generated for: a machine asked over HTTP
+/// is one of an application processor ([`platform_class`]). The shape is of the
+/// document, whatever class its machine is generated for.
+fn rust_shape(document: &str, class: &[&str]) -> Option<String> {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!(
         "standard-shape-{}-{}",
         std::process::id(),
@@ -89,6 +93,7 @@ fn rust_shape(document: &str) -> Option<String> {
             dir.to_str().unwrap(),
             "--error-format=json",
         ])
+        .args(class)
         .current_dir(repo_root())
         .output()
         .expect("spawn sce-codegen");
@@ -118,6 +123,17 @@ fn rust_shape(document: &str) -> Option<String> {
         + FIRST.len();
     let len = text[start..].find('"').expect("the shape ends");
     Some(text[start..start + len].to_string())
+}
+
+/// The class a standard statechart is generated for, where it needs one: a
+/// machine asked over HTTP (docs/adr/0238, step 8) is told a request past every
+/// stack, so it keeps its collections on the heap.
+fn platform_class(text: &str) -> &'static [&'static str] {
+    if text.contains(r#"event="service.request.http""#) {
+        &["--platform-class", "ap"]
+    } else {
+        &[]
+    }
 }
 
 /// The pins, by path.
@@ -162,7 +178,7 @@ fn a_standard_statechart_that_saves_keeps_its_shape() {
         if !is_static_statechart(&text) {
             continue;
         }
-        if let Some(shape) = rust_shape(document) {
+        if let Some(shape) = rust_shape(document, platform_class(&text)) {
             saving.insert(document.clone(), shape);
         }
     }
