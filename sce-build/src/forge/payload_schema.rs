@@ -585,9 +585,11 @@ mod tests {
 
     /// Every event schema of the conformance fixtures that has a grammar,
     /// with the payload schema the build writes for it, and the names of
-    /// those that have none, each refused for an open enum or for a map or a
+    /// those that have none, each refused for an open enum, for a map or a
     /// set its record holds, which has no wire form (docs/adr/0108, D13 item
-    /// 2). A fixture is named by its path from the crate's directory.
+    /// 2), or for a JSON object of no schema, whose bounds a grammar does not
+    /// count (docs/adr/0163, the amendment of 2026-12-25, A5). A fixture is
+    /// named by its path from the crate's directory.
     fn fixture_schemas() -> (Vec<(String, PayloadSchema)>, Vec<String>) {
         let mut written = Vec::new();
         let mut refused = Vec::new();
@@ -604,9 +606,11 @@ mod tests {
                 match of_document(&path) {
                     None => {}
                     Some(Ok(schema)) => written.push((name, schema)),
-                    Some(Err(GrammarError::OpenEnum { .. } | GrammarError::NoWireForm { .. })) => {
-                        refused.push(name)
-                    }
+                    Some(Err(
+                        GrammarError::OpenEnum { .. }
+                        | GrammarError::NoWireForm { .. }
+                        | GrammarError::JsonObjectUncounted { .. },
+                    )) => refused.push(name),
                     Some(Err(other)) => panic!("{name} has no payload schema: {other}"),
                 }
             }
