@@ -60,6 +60,7 @@ pub mod rust_runtime;
 pub mod rust_source;
 pub mod shared_set;
 pub mod source_lexing;
+pub mod sourced;
 pub mod string_literal;
 pub mod template_registration;
 pub mod third_party;

@@ -19,7 +19,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use common::sourced::{sourced_by, Sourced};
 use tempfile::{tempdir, TempDir};
+
+mod common;
 
 /// The fixture's generator, answering the two commands the script asks.
 const GENERATOR: &str = r#"#!/usr/bin/env bash
@@ -102,39 +105,16 @@ fn make_executable(path: &Path) {
 fn make_executable(_path: &Path) {}
 
 /// The files `text`, the checkout's file `file`, sources, as paths of the
-/// checkout. The two spellings the scripts use are read: a path under
-/// `$REPO_ROOT`, and a file beside the sourcing one. Any other spelling
-/// fails here, naming the line, rather than leaving a sourced file out of the
-/// fixture.
-fn sourced_by(file: &str, text: &str) -> Vec<String> {
-    const BESIDE: &str = "\"$(dirname \"${BASH_SOURCE[0]}\")/";
-    const UNDER_ROOT: &str = "\"$REPO_ROOT/";
-    let dir = Path::new(file)
-        .parent()
-        .and_then(Path::to_str)
-        .unwrap_or_default();
-    text.lines()
-        .filter_map(|line| {
-            let line = line.trim_start();
-            let argument = line
-                .strip_prefix("source ")
-                .or_else(|| line.strip_prefix(". "))?
-                .trim_start();
-            let (base, rest) = if let Some(rest) = argument.strip_prefix(BESIDE) {
-                (dir, rest)
-            } else if let Some(rest) = argument.strip_prefix(UNDER_ROOT) {
-                ("", rest)
-            } else {
-                panic!("{file}: a source this fixture cannot place: {line}")
-            };
-            let (name, _) = rest
-                .split_once('"')
-                .unwrap_or_else(|| panic!("{file}: an unclosed quote: {line}"));
-            Some(if base.is_empty() {
-                name.to_string()
-            } else {
-                format!("{base}/{name}")
-            })
+/// checkout. A line that names no file of it, or whose file its text does not
+/// decide, fails here rather than leaving a sourced file out of the fixture.
+fn sourced_files(file: &str, text: &str) -> Vec<String> {
+    sourced_by(file, text)
+        .into_iter()
+        .map(|sourced| match sourced {
+            Sourced::InCheckout(path) => path,
+            Sourced::OfTheMachine(word) | Sourced::Undecided(word) => {
+                panic!("{file}: a source this fixture cannot place: {word}")
+            }
         })
         .collect()
 }
@@ -146,7 +126,7 @@ fn sourced_closure(entry: &str) -> Vec<String> {
     let mut next = 0;
     while let Some(file) = files.get(next).cloned() {
         let text = read(&repo_root().join(&file));
-        for sourced in sourced_by(&file, &text) {
+        for sourced in sourced_files(&file, &text) {
             if !files.contains(&sourced) {
                 files.push(sourced);
             }
@@ -338,24 +318,12 @@ fn a_tree_the_base_cannot_materialize_is_named_and_the_render_goes_on() {
     assert!(read(&out.join("beta.patch")).contains("+two"));
 }
 
-/// Both spellings of a sourced file are placed in the checkout, beside the
-/// sourcing file or under its root, and a comment that reads like one is not
-/// a source.
-#[test]
-fn a_sourced_file_is_placed_where_the_script_finds_it() {
-    let text = "source \"$REPO_ROOT/scripts/lib/a.sh\"\n    . \"$(dirname \"${BASH_SOURCE[0]}\")/b.sh\"\n# source \"$ELSEWHERE/c.sh\"\n";
-
-    let sourced = sourced_by("scripts/lib/x.sh", text);
-
-    assert_eq!(sourced, vec!["scripts/lib/a.sh", "scripts/lib/b.sh"]);
-}
-
 /// A spelling the fixture cannot place fails, rather than leaving the file
 /// out of the fixture.
 #[test]
 #[should_panic(expected = "a source this fixture cannot place")]
 fn a_source_the_fixture_cannot_place_fails() {
-    sourced_by("scripts/x.sh", "source \"$ELSEWHERE/c.sh\"\n");
+    sourced_files("scripts/x.sh", "source \"$ELSEWHERE/c.sh\"\n");
 }
 
 /// The fixture holds what the script reaches through its locator: the locator
