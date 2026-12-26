@@ -15383,13 +15383,12 @@ entries, and the walk of both.
   holds, and one whose chain placed by identity keeps an identity in a field
   named `entries`.
 
-## Appendix — `DiagnosticCode` index (771 codes)
+## Appendix — `DiagnosticCode` index
 
 This appendix is the **drift-guarded coverage target** for the
 `acceptance_doc_covers_every_code` test. Every slash-path string in
 `DiagnosticCode::as_str` appears in exactly one of the two tables
-below, and the count in the heading is the length of
-`ALL_DIAGNOSTIC_CODES`, which the same test reads. The prose
+below. The prose
 sections §1–§3 above reference a subset of these codes inline, but
 the appendix is the coverage contract.
 
@@ -16234,14 +16233,12 @@ whose rows leave it as a view's value for a viewer, is refused where no properti
 
 ## Maintenance
 
-- When a new `DiagnosticCode` variant is added, the compile-time
-  guard `all_diagnostic_codes_is_exhaustive` fires first (in
-  `sce-build/src/forge/diagnostic.rs`). Add the variant to
-  `ALL_DIAGNOSTIC_CODES`, then place its slash-path in exactly one
-  of the two appendix tables and move the count in the appendix
-  heading. The `acceptance_doc_covers_every_code` runtime check will
-  otherwise fail with the specific missing code name, or with the
-  heading it expected.
+- When a new `DiagnosticCode` variant is added, the test
+  `all_diagnostic_codes_is_exhaustive` (in
+  `sce-build/src/forge/diagnostic.rs`) names it until it is in
+  `ALL_DIAGNOSTIC_CODES`. Then place its slash-path in exactly one
+  of the two appendix tables. The `acceptance_doc_covers_every_code`
+  test will otherwise fail with the specific missing code name.
 - If a code's *classification* changes (boundary ↔ diagnostic-only),
   move the row between tables. `acceptance_doc_covers_every_code`
   asserts exactly one appendix row per code, so duplication or
