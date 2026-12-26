@@ -298,10 +298,12 @@ install_inputs = ["scripts/install_rust.sh"]
 
 # THE NIGHTLY, `SCE_RUST_NIGHTLY` in scripts/lib/rust_toolchains.sh: Miri and ThreadSanitizer over
 # the queue runtime (`forge-rust`, and the mutation casefiles that declare it, which `mutation-rounds`
-# runs), and the standard library rebuilt from rust-src with atomics for the threaded emscripten tree
-# (`w3c-wasm`, `cpp-suite-wasm`). A nightly's cargo prints its own version and the date of its commit,
-# not the date of the channel, so `check` asks only that it is a nightly; the version is held by the
-# store's key.
+# runs), the standard library rebuilt from rust-src with atomics for the threaded emscripten tree
+# (`w3c-wasm`, `cpp-suite-wasm`), and the next trait solver, under which one case of
+# `forge_conformance` compiles a set (`forge-goldens`, which the action that writes the goldens is
+# named by too, and `workspace-tests`). A nightly's cargo prints its own version and the date of its
+# commit, not the date of the channel, so `check` asks only that it is a nightly; the version is held
+# by the store's key.
 [platform.linux.tools.rust-nightly]
 version_file = "scripts/lib/rust_toolchains.sh"
 version_pattern = '^SCE_RUST_NIGHTLY="(nightly-[0-9-]+)"'
@@ -310,7 +312,7 @@ check = "nightly"
 prefix_link = "~/.local/rust/{version}"
 install = "RUSTUP_HOME={scratch}/rh CARGO_HOME={scratch}/ch bash scripts/install_rust.sh {version} {prefix} -c miri -c rust-src -t wasm32-unknown-emscripten"
 install_inputs = ["scripts/install_rust.sh"]
-needed_by = ["forge-rust", "mutation-rounds", "w3c-wasm", "cpp-suite-wasm"]
+needed_by = ["forge-rust", "mutation-rounds", "w3c-wasm", "cpp-suite-wasm", "forge-goldens", "workspace-tests"]
 
 # THE RELEASE EACH PACKAGE DECLARES: `rust-version` builds every workspace package with exactly the
 # release its `rust-version` names, the oldest one it admits (`1.87` is 1.87.0). The versions are

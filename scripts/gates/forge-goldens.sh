@@ -28,6 +28,11 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 # target the runtimes' build declares.
 sce_gate_require_jdk "$SCE_REPO_ROOT/backends/kotlin/forge-runtime/build.gradle.kts"
 
+# One case compiles the chain sets under the nightly the gates pin as well, and
+# finds it by its place (`pinned_nightly_bin` in the test).
+source "$SCE_REPO_ROOT/scripts/lib/rust_toolchains.sh"
+sce_gate_require_rust "$SCE_RUST_NIGHTLY"
+
 sce_gate_run_suite "the forge conformance goldens" \
     cargo test --profile dev -p sce-build --features cli --test forge_conformance
 

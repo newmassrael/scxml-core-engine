@@ -40,8 +40,10 @@ SCE_RUST_RELEASE="$(sed -nE 's/^channel = "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' \
 
 # The nightly, pinned by date, for what only a nightly does: the queue runtime
 # under Miri and ThreadSanitizer (`forge-rust`, and the mutation casefiles that
-# read `scripts/lib/queue_sanitizer.sh`), and the standard library rebuilt with
-# atomics for the threaded emscripten tree (`scripts/lib/wasm_rust.sh`).
+# read `scripts/lib/queue_sanitizer.sh`), the standard library rebuilt with
+# atomics for the threaded emscripten tree (`scripts/lib/wasm_rust.sh`), and the
+# next trait solver, under which one case of `forge_conformance` compiles a set
+# (`forge-goldens`, `workspace-tests`).
 # `[platform.linux.tools.rust-nightly]` in bx.toml reads it from this line, and
 # so does cmake/SCEBuildLowering.cmake, so it stays a plain `NAME="value"`
 # assignment. One nightly for both: two pins of one date would be two tables at
