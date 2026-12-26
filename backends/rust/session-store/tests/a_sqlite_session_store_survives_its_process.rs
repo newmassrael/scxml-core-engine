@@ -2906,8 +2906,8 @@ mod versions {
 mod exchanges {
     use rusqlite::Connection;
     use sce_rust_session_store::{
-        ExchangeStore, FactIdentity, Identity, Keeping, KeptRequest, OperationIdentity, QueueStore,
-        SessionStore, SqliteStore, Write, LATEST_MOMENT,
+        ExchangeStore, FactIdentity, HeldLease, Identity, Keeping, KeptIdentity, KeptRequest,
+        OperationIdentity, QueueStore, SessionStore, SqliteStore, Write, LATEST_MOMENT,
     };
 
     use super::{LAYOUT, WITHOUT_LAYOUT_20, WITHOUT_LAYOUT_22};
@@ -2959,7 +2959,7 @@ mod exchanges {
             );
             assert_eq!(store.kept_request(&FIRST).expect("a read"), None);
             assert_eq!(
-                store.keep_request(&FIRST, &first()).expect("a keep"),
+                store.keep_request(&FIRST, None, &first()).expect("a keep"),
                 Keeping::Kept
             );
         }
@@ -2968,6 +2968,7 @@ mod exchanges {
             reopened
                 .keep_request(
                     &FIRST,
+                    None,
                     &KeptRequest {
                         request: b"POST evaluated again".to_vec(),
                         kept_ms: 1_700_000_005_000,
@@ -3004,7 +3005,7 @@ mod exchanges {
         let scratch = Scratch::new("exchange-layout-21");
         {
             let store = SqliteStore::open(scratch.database()).expect("making the store");
-            store.keep_request(&FIRST, &first()).expect("a keep");
+            store.keep_request(&FIRST, None, &first()).expect("a keep");
         }
         {
             let connection =
@@ -3040,7 +3041,7 @@ mod exchanges {
             let store = SqliteStore::open(scratch.database()).expect("opening the file again");
             assert_eq!(store.kept_request(&entry).expect("a read"), None);
             assert_eq!(
-                store.keep_request(&entry, &first()).expect("a keep"),
+                store.keep_request(&entry, None, &first()).expect("a keep"),
                 Keeping::Kept
             );
         }
@@ -3067,8 +3068,55 @@ mod exchanges {
         assert_eq!(
             reopened.kept_request(&FIRST).expect("a read"),
             Some(first()),
-            "an invocation's stays until its session is removed"
+            "an invocation's stays until its end is durable"
         );
+    }
+
+    /// The write that keeps a session past the end of an exchange deletes its request from the
+    /// file, and a process that lost the session's lease meanwhile keeps none again (ADR 0150, the
+    /// amendment of 2026-12-27). Red if the deletion is not made with the write, or the lease is
+    /// not read where the request is kept: a process that was suspended then sends a request a
+    /// second time that its session is done with.
+    #[test]
+    fn a_request_deleted_with_its_calls_end_is_not_kept_again_by_a_process_that_lost_the_session() {
+        let scratch = Scratch::new("exchange-over");
+        let first_process = SqliteStore::open(scratch.database()).expect("a process's store");
+        let lost = first_process
+            .acquire("key-1", "p1", 10, 0)
+            .expect("the first process's lease");
+        let second_process = SqliteStore::open(scratch.database()).expect("another's");
+        let held = second_process
+            .acquire("key-1", "p2", LATEST_MOMENT, 10)
+            .expect("the lease that ran out, taken over");
+        let under = |fence| {
+            Some(HeldLease {
+                key: "key-1",
+                fence,
+            })
+        };
+        assert_eq!(
+            second_process
+                .keep_request(&FIRST, under(held.fence), &first())
+                .expect("a keep"),
+            Keeping::Kept
+        );
+        second_process
+            .write(
+                "key-1",
+                &Write {
+                    over: &[KeptIdentity::of(&FIRST)],
+                    ..Write::put(b"past the exchange", None, 0, held.fence)
+                },
+            )
+            .expect("the write that keeps its end");
+        assert_eq!(first_process.kept_request(&FIRST).expect("a read"), None);
+        assert_eq!(
+            first_process
+                .keep_request(&FIRST, under(lost.fence), &first())
+                .expect("the late keep"),
+            Keeping::Superseded
+        );
+        assert_eq!(second_process.kept_request(&FIRST).expect("a read"), None);
     }
 }
 

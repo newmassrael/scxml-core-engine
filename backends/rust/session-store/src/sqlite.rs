@@ -1338,6 +1338,9 @@ fn write_in(
             )?
             .execute((position, machine))?;
     }
+    for operation in write.over {
+        delete_request(connection, &operation.identity())?;
+    }
     let appended = append_in(connection, machine, write.outbox, write.now_ms)?;
     // ADR 0243, D2: the observations before the facts, so a stream a write observes is one its
     // facts cannot be appended under ([`journal_in`]).
@@ -2341,10 +2344,17 @@ impl ExchangeStore for SqliteStore {
     fn keep_request(
         &self,
         identity: &OperationIdentity<'_>,
+        under: Option<HeldLease<'_>>,
         request: &KeptRequest,
     ) -> Result<Keeping, Failure> {
         let mut connection = self.writing()?;
         let transaction = begin(&mut connection)?;
+        if let Some(lease) = under {
+            let holding = holding(&transaction, &self.machine, lease.key)?;
+            if !rules::admits_keep(holding.as_ref(), lease.fence) {
+                return Ok(Keeping::Superseded);
+            }
+        }
         if let Some(held) = kept_request_of(&transaction, identity)? {
             return Ok(Keeping::Held(held));
         }
@@ -2455,6 +2465,40 @@ impl ExchangeStore for SqliteStore {
         transaction.commit()?;
         Ok(changed == 1)
     }
+}
+
+/// Delete the request `connection` keeps under `identity`, if it keeps one.
+fn delete_request(
+    connection: &Connection,
+    identity: &OperationIdentity<'_>,
+) -> rusqlite::Result<()> {
+    match identity {
+        OperationIdentity::Invocation(identity) => connection
+            .prepare_cached(
+                "DELETE FROM exchange_requests \
+                 WHERE session = ?1 AND incarnation = ?2 AND invoke = ?3 AND start = ?4",
+            )?
+            .execute((
+                identity.session,
+                identity.kept_incarnation(),
+                identity.invoke,
+                identity.start,
+            ))?,
+        OperationIdentity::Fact(fact) => connection
+            .prepare_cached(
+                "DELETE FROM fact_requests \
+                 WHERE store = ?1 AND position = ?2 AND machine = ?3 AND seam = ?4 \
+                 AND operation = ?5",
+            )?
+            .execute((
+                fact.store,
+                fact.position,
+                fact.machine,
+                fact.seam,
+                fact.operation,
+            ))?,
+    };
+    Ok(())
 }
 
 /// A row of `exchange_requests` as a listing reads it: the session, the

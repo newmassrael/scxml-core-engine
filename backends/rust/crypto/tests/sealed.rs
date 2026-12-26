@@ -746,6 +746,8 @@ mod exchanges_in_memory {
             handles_share_the_requests,
             a_removal_of_a_session_deletes_its_identities_requests,
             a_write_that_leaves_an_entry_deletes_its_requests,
+            a_write_deletes_the_requests_of_the_operations_it_names,
+            a_request_is_kept_only_under_the_lease_held,
         ]
     );
 }
@@ -763,6 +765,8 @@ mod exchanges_on_sqlite {
             handles_share_the_requests,
             a_removal_of_a_session_deletes_its_identities_requests,
             a_write_that_leaves_an_entry_deletes_its_requests,
+            a_write_deletes_the_requests_of_the_operations_it_names,
+            a_request_is_kept_only_under_the_lease_held,
         ]
     );
 }
@@ -820,7 +824,7 @@ mod exchanges_sealed {
         let store = harness.sealed();
         assert_eq!(
             store
-                .keep_request(&FIRST, &request(b"POST a pizza for alice", 1_000))
+                .keep_request(&FIRST, None, &request(b"POST a pizza for alice", 1_000))
                 .expect("a keep"),
             Keeping::Kept
         );
@@ -849,7 +853,7 @@ mod exchanges_sealed {
         let harness = on_sqlite("exchange-moved");
         let store = harness.sealed();
         store
-            .keep_request(&FIRST, &request(b"first", 1))
+            .keep_request(&FIRST, None, &request(b"first", 1))
             .expect("a keep");
         let inner = store.inner();
         let indexed_first = inner
@@ -865,7 +869,7 @@ mod exchanges_sealed {
         });
         assert_eq!(
             inner
-                .keep_request(&second_entry, &indexed_first.1)
+                .keep_request(&second_entry, None, &indexed_first.1)
                 .expect("the record copied under another identity"),
             Keeping::Kept
         );
@@ -887,7 +891,11 @@ mod exchanges_sealed {
         let harness = on_sqlite("exchange-entry");
         let store = harness.sealed();
         store
-            .keep_request(&carried(7), &request(b"POST a pizza for alice", 1_000))
+            .keep_request(
+                &carried(7),
+                None,
+                &request(b"POST a pizza for alice", 1_000),
+            )
             .expect("a keep for an entry");
         let medium = harness.0.every_byte();
         assert!(
@@ -918,7 +926,7 @@ mod exchanges_sealed {
             assert_eq!(
                 store
                     .inner()
-                    .keep_request(&moved, &record)
+                    .keep_request(&moved, None, &record)
                     .expect("the record copied under another identity"),
                 Keeping::Kept
             );
@@ -934,13 +942,13 @@ mod exchanges_sealed {
         let harness = on_sqlite("exchange-reseal");
         let first = harness.sealed();
         first
-            .keep_request(&FIRST, &request(b"1", 10))
+            .keep_request(&FIRST, None, &request(b"1", 10))
             .expect("a request");
         first
-            .keep_request(&SECOND, &request(b"2", 20))
+            .keep_request(&SECOND, None, &request(b"2", 20))
             .expect("another");
         first
-            .keep_request(&carried(7), &request(b"3", 30))
+            .keep_request(&carried(7), None, &request(b"3", 30))
             .expect("one for an entry");
         drop(first);
         let rotated = Sealed::new(

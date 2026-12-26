@@ -18,7 +18,7 @@ use sce_rust_mesh::generated::pattern_kind::PatternKind;
 use sce_rust_mesh::pool::{Pool, PoolConfig};
 use sce_rust_mesh::served::{Served, SessionHost};
 use sce_rust_runtime::Engine;
-use sce_rust_session_store::{MemoryStore, SessionStore};
+use sce_rust_session_store::{MemoryStore, SessionStore, Tenure};
 use sce_server_suite::clock::WallClock;
 use sce_server_suite::ledger::{key_data, pooled, CLIENT, PIPE};
 use sce_server_suite::machines::generated::server_answers_later_sm::ServerAnswersLaterPolicy;
@@ -39,13 +39,13 @@ struct Bare;
 impl SessionHost<ServerAnswersLaterPolicy> for Bare {
     fn build_policy<'s>(
         &self,
-        _key: &str,
+        _tenure: &Arc<Tenure>,
         slot: &'s mut MaybeUninit<ServerAnswersLaterPolicy>,
     ) -> Result<&'s mut ServerAnswersLaterPolicy, String> {
         Ok(ServerAnswersLaterPolicy::new_in_place(slot))
     }
 
-    fn register(&self, _key: &str, _engine: &mut Engine<ServerAnswersLaterPolicy>) {}
+    fn register(&self, _tenure: &Arc<Tenure>, _engine: &mut Engine<ServerAnswersLaterPolicy>) {}
 }
 
 type AnswersPool = Pool<Served<ServerAnswersLaterPolicy, Bare>, Recording, WallClock>;

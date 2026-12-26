@@ -52,7 +52,7 @@ use sce_rust_mesh::router::{PeerConfig, Responders, Router};
 use sce_rust_mesh::rpc::MESH_EVENT_PARAM;
 use sce_rust_runtime::saved_state::{SavedInvokes, SavedState};
 use sce_rust_runtime::HostInvokeRequest;
-use sce_rust_session_store::{MembershipStore, Revocation, SqliteStore};
+use sce_rust_session_store::{MembershipStore, Revocation, SqliteStore, Tenure};
 use sce_server_suite::clock::WallClock;
 use sce_server_suite::ledger::{self, take_data, taken_by_key, Ledgers, HTTPS, TAKE, TAKEN};
 use sce_server_suite::scratch::Scratch;
@@ -554,7 +554,7 @@ impl SessionFactory<MailboxTransport, WallClock> for Witnesses {
 
     fn start(
         &self,
-        _key: &str,
+        _tenure: &Arc<Tenure>,
         _endpoint: &SessionEndpoint<MailboxTransport, WallClock>,
         _wall_now_ms: u64,
     ) -> Result<Witness, String> {
@@ -565,7 +565,7 @@ impl SessionFactory<MailboxTransport, WallClock> for Witnesses {
 
     fn restore(
         &self,
-        _key: &str,
+        _tenure: &Arc<Tenure>,
         _state: &SavedState,
         _endpoint: &SessionEndpoint<MailboxTransport, WallClock>,
         _wall_now_ms: u64,

@@ -2,13 +2,15 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
 //! What each session of a machine is given: its policy, the operations of the reference host, and
-//! the runner of its seams' calls that wait.
+//! the runner of its seams' calls that wait. The last two keep what they keep for the session in
+//! the tenure its pool holds it in (docs/adr/0150, the amendment of 2026-12-27).
 
 use std::mem::MaybeUninit;
 use std::sync::Arc;
 
 use sce_rust_host_features::{
-    serve, HttpRequest, HttpResponse, SeamCallQueue, Shared, Transport, TransportFailure,
+    serve_under, HttpRequest, HttpResponse, SeamCallQueue, Shared, Tenure, Transport,
+    TransportFailure,
 };
 use sce_rust_host_http::NetworkTransport;
 use sce_rust_mesh::served::SessionHost;
@@ -56,21 +58,21 @@ where
 {
     fn build_policy<'s>(
         &self,
-        _key: &str,
+        _tenure: &Arc<Tenure>,
         slot: &'s mut MaybeUninit<P>,
     ) -> Result<&'s mut P, String> {
         (self.build)(slot)
     }
 
-    fn register(&self, key: &str, engine: &mut Engine<P>) {
+    fn register(&self, tenure: &Arc<Tenure>, engine: &mut Engine<P>) {
         if let Some(host) = &self.operations {
-            serve(engine, host);
+            serve_under(engine, host, tenure);
         }
         if let Some(calls) = &self.calls {
-            engine.serve_seam_calls(calls.clone());
+            engine.serve_seam_calls(calls.under(tenure));
             // docs/adr/0243, D1: the answer is posted to the engine's inbox, and only a run of
             // the session takes it out.
-            let (pace, key) = (Arc::clone(&self.pace), key.to_string());
+            let (pace, key) = (Arc::clone(&self.pace), tenure.key().to_string());
             engine
                 .inbox()
                 .wake_with(Some(Arc::new(move || pace.run(&key))));

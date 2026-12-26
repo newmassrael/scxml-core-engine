@@ -50,7 +50,7 @@ use sce_rust_mesh::pool::{SessionEndpoint, SessionFactory, SessionMachine};
 use sce_rust_mesh::router::{PeerConfig, Responders};
 use sce_rust_runtime::json::{self, Value};
 use sce_rust_runtime::saved_state::{SavedAct, SavedHostSend, SavedSend, SavedState};
-use sce_rust_session_store::{SessionStore, SqliteStore};
+use sce_rust_session_store::{SessionStore, SqliteStore, Tenure};
 
 use crate::shape;
 
@@ -422,24 +422,24 @@ where
 
     fn start(
         &self,
-        key: &str,
+        tenure: &Arc<Tenure>,
         endpoint: &SessionEndpoint<T, E>,
         _wall_now_ms: u64,
     ) -> Result<Ledger<T, E>, String> {
         self.started.fetch_add(1, Ordering::SeqCst);
-        Ok(self.build(key, Held::default(), endpoint))
+        Ok(self.build(tenure.key(), Held::default(), endpoint))
     }
 
     fn restore(
         &self,
-        key: &str,
+        tenure: &Arc<Tenure>,
         state: &SavedState,
         endpoint: &SessionEndpoint<T, E>,
         _wall_now_ms: u64,
     ) -> Result<Ledger<T, E>, String> {
         let held = Held::from_state(state)?;
         self.restored.fetch_add(1, Ordering::SeqCst);
-        Ok(self.build(key, held, endpoint))
+        Ok(self.build(tenure.key(), held, endpoint))
     }
 }
 

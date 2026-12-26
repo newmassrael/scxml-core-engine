@@ -51,7 +51,9 @@ mod host {
     use sce_rust_mesh::pool::{Pool, PoolConfig};
     use sce_rust_mesh::served::{Served, SessionHost};
     use sce_rust_runtime::Engine;
-    use sce_rust_session_store::{MembershipStore, MemoryStore, PublishingStore, Revocation};
+    use sce_rust_session_store::{
+        MembershipStore, MemoryStore, PublishingStore, Revocation, Tenure,
+    };
     use tokio::net::TcpListener;
 
     /// The freshness step every request is held to, as the echo server's.
@@ -67,13 +69,13 @@ mod host {
     impl SessionHost<KitServerPolicy> for Kit {
         fn build_policy<'s>(
             &self,
-            _key: &str,
+            _tenure: &Arc<Tenure>,
             slot: &'s mut MaybeUninit<KitServerPolicy>,
         ) -> Result<&'s mut KitServerPolicy, String> {
             Ok(KitServerPolicy::new_in_place(slot))
         }
 
-        fn register(&self, _key: &str, _engine: &mut Engine<KitServerPolicy>) {}
+        fn register(&self, _tenure: &Arc<Tenure>, _engine: &mut Engine<KitServerPolicy>) {}
     }
 
     /// The wall clock, in milliseconds since the Unix epoch.

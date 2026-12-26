@@ -898,9 +898,10 @@ engine, `sce-rust-mesh`'s pool, `sce-rust-session-store`'s `exchanges` and its l
    the names the deployment's documents give, a position and the store's own identity.
 5. **The write that leaves an entry names it** (`Write::left`). The pool names the entry before the one a session
    takes, of a journal some call of its document is made for (`StatePolicy::CARRIES`), and the last one of each where
-   the session ends; the store deletes what the machine's calls for it kept, in that transaction. "Kept until answered"
-   needs no more: until that write every start is the same operation, and an answer that was given and not yet written
-   is asked again and answered from the server's record.
+   the session ends; the store deletes what the machine's calls for it kept, in that transaction. An entry left while a
+   call for it is still in hand, one whose deadline passed, is named by a later write (ADR 0150, its amendment of
+   2026-12-27). "Kept until answered" needs no more: until that write every start is the same operation, and an answer
+   that was given and not yet written is asked again and answered from the server's record.
 6. **The world hands the host the identity it was handed.** `CallIdentity::read` reads the bytes back and
    `ReferenceHost::exchange_for` makes the exchange of ADR 0150 D3 under it, refused, kept, keyed, retried and answered
    as one a document starts. The key is the tag of those very bytes (`idempotency_message`), so the runtime, which

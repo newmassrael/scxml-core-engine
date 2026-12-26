@@ -23,11 +23,11 @@
 
 use std::mem::MaybeUninit;
 use std::path::Path;
-use std::sync::PoisonError;
+use std::sync::{Arc, PoisonError};
 
 use sce_rust_crypto::secret_file;
 
-use sce_rust_host_features::{serve, CoseKeys, TrustedKey};
+use sce_rust_host_features::{serve, CoseKeys, Tenure, TrustedKey};
 use sce_rust_mesh::peers::Machine;
 use sce_rust_mesh::served::SessionHost;
 use sce_rust_runtime::json::{self, Value};
@@ -211,13 +211,13 @@ impl UpgradeHost {
 impl SessionHost<ServerUpgrade1Policy> for UpgradeHost {
     fn build_policy<'s>(
         &self,
-        _key: &str,
+        _tenure: &Arc<Tenure>,
         slot: &'s mut MaybeUninit<ServerUpgrade1Policy>,
     ) -> Result<&'s mut ServerUpgrade1Policy, String> {
         Ok(ServerUpgrade1Policy::new_in_place(slot))
     }
 
-    fn register(&self, _key: &str, engine: &mut Engine<ServerUpgrade1Policy>) {
+    fn register(&self, _tenure: &Arc<Tenure>, engine: &mut Engine<ServerUpgrade1Policy>) {
         serve(engine, &self.host);
     }
 }
@@ -225,13 +225,13 @@ impl SessionHost<ServerUpgrade1Policy> for UpgradeHost {
 impl SessionHost<ServerUpgrade2Policy> for UpgradeHost {
     fn build_policy<'s>(
         &self,
-        _key: &str,
+        _tenure: &Arc<Tenure>,
         slot: &'s mut MaybeUninit<ServerUpgrade2Policy>,
     ) -> Result<&'s mut ServerUpgrade2Policy, String> {
         Ok(ServerUpgrade2Policy::new_in_place(slot))
     }
 
-    fn register(&self, _key: &str, engine: &mut Engine<ServerUpgrade2Policy>) {
+    fn register(&self, _tenure: &Arc<Tenure>, engine: &mut Engine<ServerUpgrade2Policy>) {
         serve(engine, &self.host);
     }
 }

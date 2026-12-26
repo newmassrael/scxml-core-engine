@@ -102,7 +102,7 @@ impl SessionFactory<Wire, Clock> for Tellers {
 
     fn start(
         &self,
-        _key: &str,
+        _tenure: &Arc<Tenure>,
         _endpoint: &SessionEndpoint<Wire, Clock>,
         _wall_now_ms: u64,
     ) -> Result<Teller, String> {
@@ -115,7 +115,7 @@ impl SessionFactory<Wire, Clock> for Tellers {
 
     fn restore(
         &self,
-        _key: &str,
+        _tenure: &Arc<Tenure>,
         state: &SavedState,
         _endpoint: &SessionEndpoint<Wire, Clock>,
         _wall_now_ms: u64,

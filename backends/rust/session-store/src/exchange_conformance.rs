@@ -23,6 +23,11 @@
 //! * [`a_removal_of_a_session_deletes_its_identities_requests`]: for a store that keeps the
 //!   sessions too, the removal of a session deletes the requests of the sessions it names, and no
 //!   other.
+//! * [`a_write_deletes_the_requests_of_the_operations_it_names`]: for a store that keeps the
+//!   sessions too, a write deletes the request of each operation its session is done with, and no
+//!   other.
+//! * [`a_request_is_kept_only_under_the_lease_held`]: for a store that keeps the sessions too, a
+//!   keep made under a lease that is not the one held on its key keeps nothing.
 //! * [`a_write_that_leaves_an_entry_deletes_its_requests`]: for a store that keeps the sessions and
 //!   the journal's identity, the write that leaves an entry deletes the requests its machine's calls
 //!   for that entry of this store kept, and no other.
@@ -33,7 +38,7 @@ use crate::exchanges::{
     ExchangeStore, FactIdentity, Keeping, KeptIdentity, KeptRequest, OperationIdentity,
 };
 use crate::kv::Identity;
-use crate::{QueueStore, SessionStore, Write, LATEST_MOMENT};
+use crate::{HeldLease, QueueStore, SessionStore, Write, LATEST_MOMENT};
 
 /// What gives the functions of this module their store.
 pub trait ExchangeHarness {
@@ -102,14 +107,18 @@ pub fn a_request_is_kept_once_under_its_identity(harness: &impl ExchangeHarness)
     assert_eq!(kept(&store, &first), None, "nothing is kept before a keep");
     assert_eq!(
         store
-            .keep_request(&first, &request(b"POST /items", 1_000))
+            .keep_request(&first, None, &request(b"POST /items", 1_000))
             .expect("the first start"),
         Keeping::Kept
     );
     assert_eq!(kept(&store, &first), Some(request(b"POST /items", 1_000)));
     assert_eq!(
         store
-            .keep_request(&first, &request(b"POST /items with other data", 9_000))
+            .keep_request(
+                &first,
+                None,
+                &request(b"POST /items with other data", 9_000)
+            )
             .expect("the start repeated"),
         Keeping::Held(request(b"POST /items", 1_000)),
         "a repeat is answered the request the first start kept"
@@ -122,7 +131,7 @@ pub fn a_request_is_kept_once_under_its_identity(harness: &impl ExchangeHarness)
     let next = identity("s-1", "post", 2);
     assert_eq!(
         store
-            .keep_request(&next, &request(b"POST /items again", 2_000))
+            .keep_request(&next, None, &request(b"POST /items again", 2_000))
             .expect("the next start"),
         Keeping::Kept,
         "another start is another identity"
@@ -130,7 +139,7 @@ pub fn a_request_is_kept_once_under_its_identity(harness: &impl ExchangeHarness)
     let made_again = made_again("s-1", "post", 1);
     assert_eq!(
         store
-            .keep_request(&made_again, &request(b"POST /other", 3_000))
+            .keep_request(&made_again, None, &request(b"POST /other", 3_000))
             .expect("the session made again"),
         Keeping::Kept,
         "an identity under another incarnation is another identity"
@@ -150,7 +159,7 @@ pub fn a_call_made_for_an_entry_keeps_one_request(harness: &impl ExchangeHarness
     let first = carried("store-1", 7, "order_out");
     assert_eq!(
         store
-            .keep_request(&first.into(), &request(b"POST /items", 1_000))
+            .keep_request(&first.into(), None, &request(b"POST /items", 1_000))
             .expect("the first start"),
         Keeping::Kept
     );
@@ -158,6 +167,7 @@ pub fn a_call_made_for_an_entry_keeps_one_request(harness: &impl ExchangeHarness
         store
             .keep_request(
                 &first.into(),
+                None,
                 &request(b"POST /items evaluated again", 9_000)
             )
             .expect("the document's next start"),
@@ -180,7 +190,7 @@ pub fn a_call_made_for_an_entry_keeps_one_request(harness: &impl ExchangeHarness
     for (n, other) in others.iter().enumerate() {
         assert_eq!(
             store
-                .keep_request(&(*other).into(), &request(&[n as u8], n as u64))
+                .keep_request(&(*other).into(), None, &request(&[n as u8], n as u64))
                 .expect("a start of another operation"),
             Keeping::Kept,
             "{other:?} is another operation"
@@ -217,7 +227,7 @@ pub fn the_requests_are_listed_a_page_at_a_time(harness: &impl ExchangeHarness) 
     .enumerate()
     {
         store
-            .keep_request(start, &request(&[n as u8], n as u64))
+            .keep_request(start, None, &request(&[n as u8], n as u64))
             .expect("a keep");
     }
     let order: Vec<KeptIdentity> = [
@@ -262,7 +272,7 @@ pub fn a_request_is_replaced_only_from_the_bytes_it_holds(harness: &impl Exchang
     let store = harness.handle();
     let first = identity("s-1", "post", 1);
     store
-        .keep_request(&first, &request(b"held", 5_000))
+        .keep_request(&first, None, &request(b"held", 5_000))
         .expect("a keep");
     assert!(!store
         .reseal_request(&first, b"other", b"new")
@@ -282,7 +292,7 @@ pub fn a_request_is_replaced_only_from_the_bytes_it_holds(harness: &impl Exchang
 
     let entry = carried("store-1", 7, "order_out").into();
     store
-        .keep_request(&entry, &request(b"held", 6_000))
+        .keep_request(&entry, None, &request(b"held", 6_000))
         .expect("a keep for an entry");
     assert!(!store
         .reseal_request(&entry, b"other", b"new")
@@ -299,11 +309,11 @@ pub fn handles_share_the_requests(harness: &impl ExchangeHarness) {
     let reader = harness.handle();
     let first = identity("s-1", "post", 1);
     writer
-        .keep_request(&first, &request(b"POST", 1))
+        .keep_request(&first, None, &request(b"POST", 1))
         .expect("a keep");
     assert_eq!(
         reader
-            .keep_request(&first, &request(b"POST again", 2))
+            .keep_request(&first, None, &request(b"POST again", 2))
             .expect("the repeat on another handle"),
         Keeping::Held(request(b"POST", 1))
     );
@@ -322,7 +332,7 @@ where
     let other = identity("root-2", "post", 1);
     for start in [root, child, other] {
         store
-            .keep_request(&start, &request(b"POST", 1))
+            .keep_request(&start, None, &request(b"POST", 1))
             .expect("a keep under an identity");
     }
     let lease = store
@@ -386,7 +396,7 @@ where
     let elsewhere = carried("another-store", 7, &machine);
     for call in [left, posted, next, of_another, elsewhere] {
         store
-            .keep_request(&call.into(), &request(b"POST", 1))
+            .keep_request(&call.into(), None, &request(b"POST", 1))
             .expect("a keep for an entry");
     }
     let lease = store
@@ -431,4 +441,144 @@ where
         .expect("the removal");
     assert_eq!(kept(&store, &next.into()), None, "the last entry it took");
     assert!(kept(&store, &of_another.into()).is_some());
+}
+
+/// A write deletes the request of each operation it names, in its transaction, whether it keeps the
+/// session or removes it, and no other's.
+pub fn a_write_deletes_the_requests_of_the_operations_it_names<H>(harness: &H)
+where
+    H: ExchangeHarness,
+    H::Store: SessionStore,
+{
+    let store = harness.handle();
+    let ended = identity("root-1", "post", 1);
+    let of_a_child = made_again("root-1.on.1.child", "post", 1);
+    let carried_out = carried("store-1", 7, "order_out").into();
+    let running = identity("root-1", "post", 2);
+    let another_call = carried("store-1", 8, "order_out").into();
+    let last = [running, another_call];
+    for operation in [ended, of_a_child, carried_out, running, another_call] {
+        store
+            .keep_request(&operation, None, &request(b"POST", 1))
+            .expect("a keep under an identity");
+    }
+    let lease = store
+        .acquire("key-1", "owner", LATEST_MOMENT, 0)
+        .expect("a lease");
+    let version = store
+        .write(
+            "key-1",
+            &Write {
+                over: &[ended, of_a_child, carried_out].map(|of| KeptIdentity::of(&of)),
+                ..Write::put(b"state", None, 0, lease.fence)
+            },
+        )
+        .expect("the write that keeps what the operations came to")
+        .version;
+    for operation in [ended, of_a_child, carried_out] {
+        assert_eq!(kept(&store, &operation), None, "{operation:?} is over");
+    }
+    for operation in last {
+        assert_eq!(
+            kept(&store, &operation),
+            Some(request(b"POST", 1)),
+            "{operation:?} was not named"
+        );
+    }
+    let stale = store.write(
+        "key-1",
+        &Write {
+            over: &last.map(|of| KeptIdentity::of(&of)),
+            ..Write::put(b"state", None, version + 1, lease.fence)
+        },
+    );
+    assert!(stale.is_err(), "a write from another version");
+    for operation in last {
+        assert!(
+            kept(&store, &operation).is_some(),
+            "a write that was refused deletes nothing"
+        );
+    }
+    store
+        .write(
+            "key-1",
+            &Write {
+                over: &last.map(|of| KeptIdentity::of(&of)),
+                ..Write::delete(version, lease.fence)
+            },
+        )
+        .expect("the removal");
+    for operation in last {
+        assert_eq!(kept(&store, &operation), None, "{operation:?} is over");
+    }
+}
+
+/// A keep made under a lease is refused, keeping nothing and saying nothing of what is kept, once
+/// the lease is not the one held on its key: superseded by another, or given up. A process that
+/// lost its session does not keep a request again that the session's holder deleted.
+pub fn a_request_is_kept_only_under_the_lease_held<H>(harness: &H)
+where
+    H: ExchangeHarness,
+    H::Store: SessionStore,
+{
+    let store = harness.handle();
+    let first = identity("root-1", "post", 1);
+    let next = identity("root-1", "post", 2);
+    let under = |fence| {
+        Some(HeldLease {
+            key: "key-1",
+            fence,
+        })
+    };
+    assert_eq!(
+        store
+            .keep_request(&first, under(1), &request(b"POST", 1))
+            .expect("a keep under a lease never granted"),
+        Keeping::Superseded
+    );
+    let lost = store.acquire("key-1", "p1", 10, 0).expect("a lease").fence;
+    let held = store
+        .acquire("key-1", "p2", LATEST_MOMENT, 10)
+        .expect("the lease that ran out, taken over")
+        .fence;
+    let elsewhere = store
+        .acquire("key-2", "p1", LATEST_MOMENT, 10)
+        .expect("a lease on another key")
+        .fence;
+    for fence in [lost, elsewhere] {
+        assert_eq!(
+            store
+                .keep_request(&first, under(fence), &request(b"POST", 1))
+                .expect("a keep under a lease that is not the key's"),
+            Keeping::Superseded
+        );
+    }
+    assert_eq!(kept(&store, &first), None, "nothing was kept");
+    assert_eq!(
+        store
+            .keep_request(&first, under(held), &request(b"POST", 1))
+            .expect("a keep under the lease held"),
+        Keeping::Kept
+    );
+    assert_eq!(
+        store
+            .keep_request(&first, under(held), &request(b"POST again", 2))
+            .expect("a repeat under the lease held"),
+        Keeping::Held(request(b"POST", 1))
+    );
+    assert_eq!(
+        store
+            .keep_request(&first, under(lost), &request(b"POST again", 2))
+            .expect("a repeat under the lease lost"),
+        Keeping::Superseded,
+        "a holder that is gone is told to send nothing"
+    );
+    store.release("key-1", held).expect("the lease given up");
+    assert_eq!(
+        store
+            .keep_request(&next, under(held), &request(b"POST", 1))
+            .expect("a keep under a lease given up"),
+        Keeping::Superseded
+    );
+    assert_eq!(kept(&store, &next), None);
 }

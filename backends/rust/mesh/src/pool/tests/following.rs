@@ -110,7 +110,7 @@ impl SessionFactory<Wire, Clock> for Viewers {
 
     fn start(
         &self,
-        _key: &str,
+        _tenure: &Arc<Tenure>,
         _endpoint: &SessionEndpoint<Wire, Clock>,
         _wall_now_ms: u64,
     ) -> Result<Viewer, String> {
@@ -123,7 +123,7 @@ impl SessionFactory<Wire, Clock> for Viewers {
 
     fn restore(
         &self,
-        _key: &str,
+        _tenure: &Arc<Tenure>,
         state: &SavedState,
         _endpoint: &SessionEndpoint<Wire, Clock>,
         _wall_now_ms: u64,
@@ -547,7 +547,7 @@ impl SessionFactory<Wire, Clock> for Clerks {
 
     fn start(
         &self,
-        _key: &str,
+        _tenure: &Arc<Tenure>,
         _endpoint: &SessionEndpoint<Wire, Clock>,
         _wall_now_ms: u64,
     ) -> Result<Clerk, String> {
@@ -556,7 +556,7 @@ impl SessionFactory<Wire, Clock> for Clerks {
 
     fn restore(
         &self,
-        _key: &str,
+        _tenure: &Arc<Tenure>,
         _state: &SavedState,
         _endpoint: &SessionEndpoint<Wire, Clock>,
         _wall_now_ms: u64,
@@ -719,7 +719,7 @@ impl SessionFactory<Wire, Clock> for Overviews {
 
     fn start(
         &self,
-        _key: &str,
+        _tenure: &Arc<Tenure>,
         _endpoint: &SessionEndpoint<Wire, Clock>,
         _wall_now_ms: u64,
     ) -> Result<Overview, String> {
@@ -728,7 +728,7 @@ impl SessionFactory<Wire, Clock> for Overviews {
 
     fn restore(
         &self,
-        _key: &str,
+        _tenure: &Arc<Tenure>,
         state: &SavedState,
         _endpoint: &SessionEndpoint<Wire, Clock>,
         _wall_now_ms: u64,

@@ -18,6 +18,12 @@ use crate::outbox::{Write, Written};
 use crate::WriteError;
 
 /// One item of a batch: a session's write, or a client's acknowledgement of its outbox.
+#[allow(
+    clippy::large_enum_variant,
+    reason = "most items of a batch are writes, the larger of the two, and an item lives in the \
+              slice of one commit alone: a write behind a pointer would save the few \
+              acknowledgements their room and cost every write a place of its own"
+)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Batched<'a> {
     /// What [`SessionStore::write`](crate::SessionStore::write) does with `write` to the session

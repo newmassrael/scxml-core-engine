@@ -82,10 +82,10 @@ pub use sce_rust_crypto::random::{RandomSource, ScriptedRandom, SystemRandom};
 pub use sce_rust_runtime::AnswerSchema;
 pub use sce_rust_session_store::{
     AuditStore, CredentialStore, ExchangeStore, Failure as StoreFailure, JournalStore, KvStore,
-    MemoryCredentials, MemoryStore, OutboundCredentialStore, TokenRow, TokenStore,
+    MemoryCredentials, MemoryStore, OutboundCredentialStore, Tenure, TokenRow, TokenStore,
 };
 pub use seam_calls::{SeamCallQueue, SeamCallThreads};
-pub use serve::{serve, Shared};
+pub use serve::{serve, serve_under, Shared};
 
 /// The operation that generates a text (docs/SCE_HOST_FEATURES.md, section 6).
 pub const MODEL_GENERATE: &str = "sce-host-model-generate";
@@ -226,18 +226,22 @@ pub(crate) enum Asked {
 /// invocation's `_sce_deadline_ms` left it when it started
 /// (`sce_rust_runtime::HostInvokeRequest::deadline_ms`), `None` for no
 /// deadline: what an operation that waits within its run reads its bound from
-/// (docs/adr/0150, D6).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Ask {
+/// (docs/adr/0150, D6). `tenure` is the holding of the session that makes it,
+/// `None` for a session no lease is held on: what the host keeps for the
+/// invocation is kept in it.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Ask<'a> {
     pub(crate) asked: Asked,
     pub(crate) deadline_ms: Option<u64>,
+    pub(crate) tenure: Option<&'a Tenure>,
 }
 
-impl Ask {
-    /// A first start with no deadline.
-    pub(crate) const FIRST: Ask = Ask {
+impl Ask<'_> {
+    /// A first start with no deadline, of a session no lease is held on.
+    pub(crate) const FIRST: Self = Ask {
         asked: Asked::First,
         deadline_ms: None,
+        tenure: None,
     };
 }
 
@@ -670,8 +674,10 @@ impl<T: Transport> ReferenceHost<T> {
 
     /// Keep the request of each outbound exchange in `store` from here on: the
     /// store the program keeps its sessions' checkpoints in, so that a restore
-    /// finds a request wherever it finds the checkpoint (docs/adr/0150, D6). A
-    /// request is kept until its session is removed.
+    /// finds a request wherever it finds the checkpoint (docs/adr/0150, D6). For
+    /// a session a pool holds in a [`Tenure`], a request is kept until the write
+    /// that keeps the end of its exchange (its amendment of 2026-12-27), and for
+    /// any other until its session is removed.
     pub fn set_exchange_store(&mut self, store: Arc<dyn ExchangeStore>) {
         self.exchanges = store;
     }
@@ -745,7 +751,7 @@ impl<T: Transport> ReferenceHost<T> {
     ) -> Option<Outcome> {
         let ask = Ask {
             asked: Asked::Restarted,
-            deadline_ms: None,
+            ..Ask::FIRST
         };
         Some(
             self.begin_as(operation, invocation, params, None, ask)?
@@ -784,6 +790,12 @@ impl<T: Transport> ReferenceHost<T> {
     /// entry. `deadline_ms` is what the call may wait within, the exchange
     /// making no wait that would end past it.
     ///
+    /// `tenure` is the holding of the session that makes the call, which its
+    /// pool hands the factory of its machine (docs/adr/0150, the amendment of
+    /// 2026-12-27): the request is kept under the session's lease, and a call
+    /// whose session another process took over completes `unavailable` and is
+    /// not sent. `None` is for a session no lease is held on.
+    ///
     /// `None` for a host given no policy ([`Self::set_exchange_policy`]), which
     /// serves no exchange. A transport that has not answered is
     /// [`Outcome::Hold`], which leaves a world nothing to answer its body with:
@@ -791,6 +803,7 @@ impl<T: Transport> ReferenceHost<T> {
     pub fn exchange_for(
         &mut self,
         call: &CallIdentity,
+        tenure: Option<&Tenure>,
         params: &Params,
         deadline_ms: Option<u64>,
     ) -> Option<Outcome> {
@@ -805,7 +818,7 @@ impl<T: Transport> ReferenceHost<T> {
             sce_rust_runtime::sce_log_info!("{HTTP_EXCHANGE} {id}: fails {code}, injected");
             failure(HTTP_EXCHANGE, code)
         } else {
-            exchange::perform(self, &call.operation(), &id, params, deadline_ms)
+            exchange::perform(self, &call.operation(), tenure, &id, params, deadline_ms)
         };
         report_to(self.metrics.as_ref(), HTTP_EXCHANGE, &outcome, began);
         Some(outcome)
@@ -865,7 +878,7 @@ impl<T: Transport> ReferenceHost<T> {
         invocation: &Invocation,
         params: &Params,
         acting: Option<&sce_rust_runtime::Principal>,
-        ask: Ask,
+        ask: Ask<'_>,
     ) -> Option<Begun> {
         if !self.serves(operation) {
             return None;
@@ -886,7 +899,7 @@ impl<T: Transport> ReferenceHost<T> {
         invocation: &Invocation,
         params: &Params,
         acting: Option<&sce_rust_runtime::Principal>,
-        ask: Ask,
+        ask: Ask<'_>,
         began: Instant,
     ) -> Begun {
         let id = invocation.id.as_str();
@@ -918,7 +931,7 @@ impl<T: Transport> ReferenceHost<T> {
         invocation: &Invocation,
         params: &Params,
         acting: Option<&sce_rust_runtime::Principal>,
-        ask: Ask,
+        ask: Ask<'_>,
         began: Instant,
     ) -> Begun {
         let id = invocation.id.as_str();
@@ -1007,7 +1020,7 @@ impl<T: Transport> ReferenceHost<T> {
             ),
             exchange::HTTP_EXCHANGE => {
                 let identity = invocation.identity().into();
-                exchange::perform(self, &identity, id, params, ask.deadline_ms)
+                exchange::perform(self, &identity, ask.tenure, id, params, ask.deadline_ms)
             }
             MODEL_GENERATE => model::generate(self, id, params),
             signing_or_sealing if cose::OPERATIONS.contains(&signing_or_sealing) => {

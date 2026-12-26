@@ -43,7 +43,7 @@ use sce_rust_runtime::{
 };
 use sce_rust_session_store::{
     ExchangeStore, Fact, FactData, JournalStore, KeptIdentity, MemoryStore, SessionStore, Stream,
-    Write,
+    Tenure, Write,
 };
 use sce_rust_tests::integration::carrying_seam::carry_outcome::CarryOutcome;
 use sce_rust_tests::integration::carrying_seam::outside::{
@@ -158,6 +158,8 @@ impl sce_rust_host_features::Transport for Wire {
 /// The world of the seam: the exchange of one process's host.
 struct Exchanging {
     host: ReferenceHost<Wire>,
+    /// The holding of the session whose calls it makes.
+    tenure: Arc<Tenure>,
     /// How many times the worlds of every process were asked, which each
     /// request one evaluates states, so the bytes a later start sends say which
     /// start wrote them.
@@ -189,7 +191,10 @@ impl OutsideWorld for Exchanging {
         .into_iter()
         .map(|(name, value)| (name.to_string(), value.to_string()))
         .collect();
-        let Some(Outcome::Done(record)) = self.host.exchange_for(&asked, &request, None) else {
+        let answered = self
+            .host
+            .exchange_for(&asked, Some(&self.tenure), &request, None);
+        let Some(Outcome::Done(record)) = answered else {
             panic!("the host serves the exchange and answers it")
         };
         let record: Value = serde_json::from_str(&record).expect("a result record is JSON");
@@ -384,14 +389,14 @@ impl World {
         }
     }
 
-    /// The host of a process: over the world's key store, exchange store, server
-    /// and clock.
-    fn host(&self) -> Host {
+    /// The host of the session a process holds in `tenure`: over the world's key
+    /// store, exchange store, server and clock.
+    fn host(&self, tenure: &Arc<Tenure>) -> Host {
         let mut host = ReferenceHost::new(
             Box::new(Arc::clone(&self.host_clock)),
             Wire(Arc::clone(&self.server)),
         );
-        host.set_exchange_store(Arc::new(self.store.clone()));
+        host.set_exchange_store(Arc::new(self.store.of_machine(ORDER_OUT)));
         host.set_keyring(Keyring::new(
             Box::new(self.keys.clone()),
             Box::new(KeyEncryptionKey::new([7; 32])),
@@ -402,6 +407,7 @@ impl World {
                 Posting,
                 Exchanging {
                     host,
+                    tenure: Arc::clone(tenure),
                     asked: Arc::clone(&self.asked),
                 },
                 still as fn() -> u64,
@@ -530,13 +536,13 @@ struct Carrying {
 impl SessionHost<Policy> for Carrying {
     fn build_policy<'s>(
         &self,
-        _key: &str,
+        tenure: &Arc<Tenure>,
         slot: &'s mut MaybeUninit<Policy>,
     ) -> Result<&'s mut Policy, String> {
-        Ok(Policy::new_in_place(slot, self.world.host()))
+        Ok(Policy::new_in_place(slot, self.world.host(tenure)))
     }
 
-    fn register(&self, _key: &str, engine: &mut Engine<Policy>) {
+    fn register(&self, _tenure: &Arc<Tenure>, engine: &mut Engine<Policy>) {
         engine.serve_seam_calls(self.runner.clone());
     }
 }
@@ -774,9 +780,11 @@ fn a_fact_past_the_window_is_asked_no_more() {
 fn a_call_made_for_no_entry_taken_is_not_started() {
     assert_eq!(<Policy as StatePolicy>::CARRIES, [ORDERS]);
     let world = World::new();
+    let tenure = Arc::new(Tenure::new("carrier-root", 1));
     let runner = Holding::default();
     let mut engine = Engine::new(
-        Policy::new_with_identity("carrier-root", [0x5C; 16], world.host()).expect("an Nmtoken"),
+        Policy::new_with_identity("carrier-root", [0x5C; 16], world.host(&tenure))
+            .expect("an Nmtoken"),
     );
     engine.set_clock(SceClock::Manual(0));
     engine.serve_seam_calls(runner.clone());

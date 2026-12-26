@@ -16,8 +16,8 @@
 use sce_forge_runtime::cbor::{read_bytes, read_text, write_array_head, write_bytes, write_text};
 use sce_rust_session_store::{
     AcquireError, Append, Appended, Batched, Change, Committed, Decided, Due, Enqueue, Expiry,
-    Fact, Failure, FailureKind, HeldLease, Journal, Lease, LeaseError, NoValues, Note, Observed,
-    Outbox, PersonKey, SessionStore, Stored, Under, Write, WriteError, Written,
+    Fact, Failure, FailureKind, HeldLease, Journal, KeptIdentity, Lease, LeaseError, NoValues,
+    Note, Observed, Outbox, PersonKey, SessionStore, Stored, Under, Write, WriteError, Written,
 };
 use zeroize::Zeroizing;
 
@@ -55,8 +55,10 @@ fn session_of(plaintext: &[u8]) -> Result<(String, Vec<u8>), SealError> {
 /// the changes of other systems it observes (ADR 0243, D2), each to be sealed at its position
 /// (module `journal`), the envelopes it queues, to be sealed at
 /// theirs (module `queue`), the entries of the sessions a removal ends, as the wrapped store keeps
-/// their identities (module `kv`), the incarnations the write was made under, each with its
-/// member's entry, and the entries of the persons whose delegations it ends (module `membership`).
+/// their identities (module `kv`), the operations the session is done with, by the identities it
+/// keeps their requests under (module `exchanges`), the incarnations the write was made under,
+/// each with its member's entry, and the entries of the persons whose delegations it ends (module
+/// `membership`).
 struct SealedWrite<'s, S> {
     entry: String,
     record: Option<Vec<u8>>,
@@ -65,6 +67,7 @@ struct SealedWrite<'s, S> {
     observed: Vec<SealedObserved<'s, S>>,
     queue: Vec<SealedEnqueue<'s, S>>,
     ended: Vec<String>,
+    over: Vec<KeptIdentity>,
     under: Vec<(String, u64)>,
     revoked: Vec<String>,
 }
@@ -121,7 +124,8 @@ impl<S: SessionStore> SealedWrite<'_, S> {
     }
 
     /// The write the wrapped store is given: `write`, with the session's record, `appends`, `facts`,
-    /// `observed`, `queue`, `ended`, `under` and `revoked` in place of what it names in the clear.
+    /// `observed`, `queue`, `ended`, `over`, `under` and `revoked` in place of what it names in the
+    /// clear.
     fn given<'a>(&'a self, write: &Write<'a>, held: Held<'a>) -> Write<'a> {
         let change = match (write.change, &self.record) {
             (Change::Keep { earliest_due, .. }, Some(record)) => Change::Keep {
@@ -140,6 +144,7 @@ impl<S: SessionStore> SealedWrite<'_, S> {
             observed: held.observed,
             queue: held.queue,
             sessions: held.ended,
+            over: &self.over,
             under: held.under,
             revoked: held.revoked,
             ..*write
@@ -163,7 +168,9 @@ struct Held<'a> {
 /// An item of a batch as the wrapped store keeps it, with what it names in the clear.
 enum SealedItem<'a, S> {
     Write {
-        held: SealedWrite<'a, S>,
+        /// Boxed, since a write holds far more than an acknowledgement and a batch holds its items
+        /// by value.
+        held: Box<SealedWrite<'a, S>>,
         write: &'a Write<'a>,
     },
     /// An acknowledgement of the outbox of the client whose entry is `client`.
@@ -235,6 +242,11 @@ impl<S: SessionStore> Sealed<S> {
                 .iter()
                 .map(|session| self.digest_of(session))
                 .collect(),
+            over: write
+                .over
+                .iter()
+                .map(|operation| self.indexed_operation(&operation.identity()))
+                .collect(),
             under: write
                 .under
                 .iter()
@@ -254,7 +266,7 @@ impl<S: SessionStore> Sealed<S> {
     fn seal_item<'a>(&'a self, item: &'a Batched<'a>) -> Result<SealedItem<'a, S>, Failure> {
         Ok(match item {
             Batched::Write { key, write } => SealedItem::Write {
-                held: self.seal_write(key, write)?,
+                held: Box::new(self.seal_write(key, write)?),
                 write,
             },
             Batched::Acknowledge {

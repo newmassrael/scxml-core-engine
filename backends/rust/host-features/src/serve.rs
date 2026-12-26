@@ -6,8 +6,10 @@
 use std::sync::{Arc, Mutex};
 
 use sce_rust_runtime::{Engine, HostInvokeEvent, HostInvokeResponse, StatePolicy};
+use sce_rust_session_store::KeptIdentity;
 
-use crate::{Ask, Asked, Invocation, Outcome, Params, ReferenceHost, Transport, TYPES};
+use crate::exchange::HTTP_EXCHANGE;
+use crate::{Ask, Asked, Invocation, Outcome, Params, ReferenceHost, Tenure, Transport, TYPES};
 
 /// A host the engine's invokers and its embedding both hold.
 pub type Shared<T> = Arc<Mutex<ReferenceHost<T>>>;
@@ -30,9 +32,36 @@ pub type Shared<T> = Arc<Mutex<ReferenceHost<T>>>;
 /// finished, so a password's hash or verification, which a start begins and
 /// does not compute ([`crate::Begun::Started`]), is computed on the session's
 /// thread while every other session reaches the host (docs/adr/0183, D7).
+///
+/// For a session no lease is held on: a host that runs its sessions in a pool,
+/// which hands each its [`Tenure`], serves them by [`serve_under`].
 pub fn serve<P: StatePolicy, T: Transport + Send + 'static>(
     engine: &mut Engine<P>,
     host: &Shared<T>,
+) {
+    serve_in(engine, host, None);
+}
+
+/// [`serve`], for the session its process holds in `tenure` (docs/adr/0150, the
+/// amendment of 2026-12-27): the request of an outbound exchange is kept under
+/// the session's lease, and the tenure is told when the start is in hand, so
+/// the pool deletes the request with the checkpoint that holds the exchange's
+/// end. The host's exchanges are kept in the store that keeps the session, by
+/// the handle of its machine ([`ReferenceHost::set_exchange_store`]): another
+/// holds no lease on it, and would refuse every exchange.
+pub fn serve_under<P: StatePolicy, T: Transport + Send + 'static>(
+    engine: &mut Engine<P>,
+    host: &Shared<T>,
+    tenure: &Arc<Tenure>,
+) {
+    serve_in(engine, host, Some(tenure));
+}
+
+/// [`serve`], or [`serve_under`] for a session held in `tenure`.
+fn serve_in<P: StatePolicy, T: Transport + Send + 'static>(
+    engine: &mut Engine<P>,
+    host: &Shared<T>,
+    tenure: Option<&Arc<Tenure>>,
 ) {
     let served: Vec<&'static str> = {
         let host = host.lock().expect("the host is not left mid-update");
@@ -43,6 +72,7 @@ pub fn serve<P: StatePolicy, T: Transport + Send + 'static>(
     };
     for operation in served {
         let host = Arc::clone(host);
+        let tenure = tenure.cloned();
         // docs/adr/0116, D7: the person the run that starts it acts for, lent for
         // the call, which the audit log records its work as done for.
         engine.register_invoker_for(operation, move |event, acting| match event {
@@ -59,6 +89,16 @@ pub fn serve<P: StatePolicy, T: Transport + Send + 'static>(
                     incarnation: request.incarnation,
                     ..Invocation::new(&request.session_id, &request.invoke_id, request.start)
                 };
+                // docs/adr/0150, the amendment of 2026-12-27: in hand until this start is
+                // answered, or held by a transport that sends nothing more for it.
+                let _in_hand =
+                    tenure
+                        .as_ref()
+                        .filter(|_| operation == HTTP_EXCHANGE)
+                        .map(|tenure| {
+                            let exchange = KeptIdentity::of(&invocation.identity().into());
+                            tenure.begin(exchange, request.restarted)
+                        });
                 let ask = Ask {
                     asked: if request.restarted {
                         Asked::Restarted
@@ -66,6 +106,7 @@ pub fn serve<P: StatePolicy, T: Transport + Send + 'static>(
                         Asked::First
                     },
                     deadline_ms: request.deadline_ms,
+                    tenure: tenure.as_deref(),
                 };
                 // The guard is a temporary of this statement, so the lock is
                 // let go before the work a password's start began is computed.

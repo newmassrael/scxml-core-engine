@@ -15,6 +15,9 @@
 //!   the store's identity, the position, and the names of a machine, a seam and an operation, which
 //!   the deployment's documents give and no value of a session is. Its value is the record of the
 //!   payload `[request]`, sealed for the same store and the whole identity ([`fact_entry`]).
+//! - The lease a request is kept under is named to the wrapped store by its key's entry, under which
+//!   that store holds it, and an operation a write is done with by the identity its request is kept
+//!   under there.
 //! - The wrapped store orders its requests by their entries, which say nothing of the identities'
 //!   order, so a listing (`requests_after`) opens every request the store holds and orders the
 //!   identities they hold: its cost grows with the store. A host lists them only for a re-seal
@@ -26,7 +29,7 @@ use sce_forge_runtime::cbor::{
     read_bytes, read_text, write_array_head, write_bytes, write_text, write_uint,
 };
 use sce_rust_session_store::{
-    ExchangeStore, FactIdentity, Failure, Identity, Keeping, KeptIdentity, KeptRequest,
+    ExchangeStore, FactIdentity, Failure, HeldLease, Identity, Keeping, KeptIdentity, KeptRequest,
     OperationIdentity,
 };
 use zeroize::Zeroizing;
@@ -120,7 +123,7 @@ fn sealed_for(indexed: &OperationIdentity<'_>) -> Vec<u8> {
 
 impl<S> Sealed<S> {
     /// The identity the wrapped store keeps `identity`'s request under.
-    fn indexed_operation(&self, identity: &OperationIdentity<'_>) -> KeptIdentity {
+    pub(super) fn indexed_operation(&self, identity: &OperationIdentity<'_>) -> KeptIdentity {
         match identity {
             OperationIdentity::Invocation(identity) => KeptIdentity::of(
                 &OperationIdentity::Invocation(self.indexed_identity(identity).identity()),
@@ -255,15 +258,24 @@ impl<S: ExchangeStore> ExchangeStore for Sealed<S> {
     fn keep_request(
         &self,
         identity: &OperationIdentity<'_>,
+        under: Option<HeldLease<'_>>,
         request: &KeptRequest,
     ) -> Result<Keeping, Failure> {
         let indexed = self.indexed_operation(identity);
+        let entry = under.map(|lease| (self.digest_of(lease.key), lease.fence));
+        let under = entry
+            .as_ref()
+            .map(|(key, fence)| HeldLease { key, fence: *fence });
         let sealed = KeptRequest {
             request: self.seal_request(identity, &indexed.identity(), &request.request)?,
             kept_ms: request.kept_ms,
         };
-        match self.inner.keep_request(&indexed.identity(), &sealed)? {
+        match self
+            .inner
+            .keep_request(&indexed.identity(), under, &sealed)?
+        {
             Keeping::Kept => Ok(Keeping::Kept),
+            Keeping::Superseded => Ok(Keeping::Superseded),
             Keeping::Held(held) => Ok(Keeping::Held(KeptRequest {
                 request: self.open_request(identity, &indexed.identity(), &held.request)?,
                 kept_ms: held.kept_ms,

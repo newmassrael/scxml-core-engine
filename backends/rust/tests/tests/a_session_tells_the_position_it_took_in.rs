@@ -34,7 +34,7 @@ use sce_rust_mesh::router::{PeerConfig, Responders};
 use sce_rust_mesh::served::{Served, SessionHost};
 use sce_rust_runtime::json::Value;
 use sce_rust_runtime::{record_cbor, Engine, SceClock, StatePolicy};
-use sce_rust_session_store::{Fact, FactData, JournalStore, MemoryStore};
+use sce_rust_session_store::{Fact, FactData, JournalStore, MemoryStore, Tenure};
 use sce_rust_tests::integration::a_session_tells_the_position_it_took_in::ASessionTellsThePositionItTookInPolicy as Policy;
 
 /// The follower's name in its deployment, which its session is kept under.
@@ -202,13 +202,13 @@ struct Telling;
 impl SessionHost<Policy> for Telling {
     fn build_policy<'s>(
         &self,
-        _key: &str,
+        _tenure: &Arc<Tenure>,
         slot: &'s mut MaybeUninit<Policy>,
     ) -> Result<&'s mut Policy, String> {
         Ok(Policy::new_in_place(slot))
     }
 
-    fn register(&self, _key: &str, _engine: &mut Engine<Policy>) {}
+    fn register(&self, _tenure: &Arc<Tenure>, _engine: &mut Engine<Policy>) {}
 }
 
 /// One process that serves the follower. Dropped where it stands, it is killed:

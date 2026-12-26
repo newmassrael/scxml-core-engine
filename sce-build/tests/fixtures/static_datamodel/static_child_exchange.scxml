@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  datamodel="sce-static" (docs/SCE_ACCEPTED_SUBSET.md §2.12, §2.15; the
+  standard host features, docs/SCE_HOST_FEATURES.md, section 1, "Identity", and
+  section 5; docs/adr/0150, D6): a child session that asks the host for one
+  keyed exchange, in a tree whose parent starts the child again under the id the
+  document gives it. `static_child_calls` asks the same of a conditional write,
+  on every backend; the exchange is Rust's.
+
+  `host.http.exchange.request` starts `worker` with the event's `body`, which
+  posts it once under an `Idempotency-Key` and ends. Two rounds are two
+  operations, so they send two bodies under two keys. The body is handed by a
+  <param>, which the Interpreter's lowering holds to the child's bound; a
+  `namelist` it would refuse before it came to the child, whose exchange is what
+  no lane but Rust serves.
+
+    rounds    how many times `worker` ended
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="idle" datamodel="sce-static" name="static_child_exchange">
+  <sce:import kind="event-schema" src="sce:std/host/http_exchange_request.scxml" as="HttpExchangeRequest"/>
+  <datamodel>
+    <data id="body" sce:type="string[16384]" expr="''"/>
+    <data id="rounds" sce:type="uint32" expr="0" sce:direction="out"/>
+  </datamodel>
+
+  <state id="idle">
+    <transition event="host.http.exchange.request" target="working">
+      <assign location="body" expr="_event.data.body"/>
+    </transition>
+  </state>
+
+  <state id="working">
+    <invoke type="scxml" id="worker">
+      <param name="body" expr="body"/>
+      <content>
+        <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+               version="1.0" initial="sending" datamodel="sce-static">
+          <sce:import kind="event-schema" src="sce:std/host/http_exchange_request.scxml" as="HttpExchangeRequest"/>
+          <sce:import kind="event-schema" src="sce:std/host/http_exchange_result.scxml" as="HttpExchangeResult"/>
+          <datamodel>
+            <data id="body" sce:type="string[16384]" expr="''"/>
+          </datamodel>
+          <state id="sending">
+            <invoke type="sce-host-http-exchange" id="post" sce:request="HttpExchangeRequest" sce:result="HttpExchangeResult">
+              <param name="method" expr="'POST'"/>
+              <param name="url" expr="'https://api.example.com/orders'"/>
+              <param name="headers" expr="'Content-Type: text/plain'"/>
+              <param name="body" expr="body"/>
+              <param name="retry_max" expr="0"/>
+              <param name="retry_initial_ms" expr="100"/>
+              <param name="retry_max_ms" expr="1000"/>
+              <param name="retry_multiplier_milli" expr="2000"/>
+              <param name="idempotent" expr="true"/>
+              <param name="credential" expr="''"/>
+              <param name="_sce_deadline_ms" expr="5000"/>
+            </invoke>
+            <transition event="done.invoke.post" target="sent"/>
+            <transition event="error.invoke.post" target="sent"/>
+            <transition event="error.execution" target="sent"/>
+          </state>
+          <final id="sent"/>
+        </scxml>
+      </content>
+    </invoke>
+    <transition event="done.invoke.worker" target="idle">
+      <assign location="rounds" expr="rounds + 1"/>
+    </transition>
+  </state>
+</scxml>

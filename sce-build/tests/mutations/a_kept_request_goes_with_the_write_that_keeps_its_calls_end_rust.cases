@@ -1,0 +1,73 @@
+# Mutation cases for the request a host keeps for an invocation of a pooled
+# session (docs/adr/0150, the amendment of 2026-12-27): the write that keeps the
+# invocation's end deletes it, once what ran it has returned, and a process that
+# lost the session keeps none for it.
+#
+# Run with
+# `scripts/mutate sce-build/tests/mutations/a_kept_request_goes_with_the_write_that_keeps_its_calls_end_rust.cases`.
+#
+# The oracle is the pool, run with a machine that makes calls whose bodies the
+# test lets return: the rule is the store's, the tenure's, the saved state's and
+# the pool's together, and a case below takes one part of it out. The first
+# leaves the requests of ended calls where they are, as every version before did.
+# The second deletes the request of a call whose body still runs, and the third
+# lets go of the session of one, after which nothing deletes it. The fourth
+# leaves the requests of the calls a removed session made in a child that ended,
+# where the removal is the first write of the session. The fifth keeps a request
+# for a process that lost the session, and the sixth takes a call for running
+# while another start of its `<invoke>` runs.
+#
+# Anchors are literal slices of the source; an edit that moves one is
+# reported INCONCLUSIVE with the anchor quoted, never as a pass.
+
+mutation_tests -p sce-rust-mesh --lib pool::tests::keeping
+mutation_targets backends/rust/mesh/src/pool.rs
+mutation_targets backends/rust/session-store/src/tenure.rs
+mutation_targets backends/rust/session-store/src/rules.rs
+mutation_targets backends/rust/runtime/src/saved_state.rs
+mutation_oracles backends/rust/mesh/src/pool/tests/keeping.rs
+
+mutation_case "no write names an operation that is over" <<'PY'
+edit("backends/rust/mesh/src/pool.rs",
+     r'''            .over(|operation| started_again(operation, &state, &carried));''',
+     r'''            .over(|operation| {
+                started_again(operation, &state, &carried) || carried.len() < usize::MAX
+            });''')
+PY
+
+mutation_case "an operation in hand is over all the same" <<'PY'
+edit("backends/rust/session-store/src/tenure.rs",
+     r'''                told.kept && told.in_hand == 0 && !goes_on(&operation.identity())''',
+     r'''                told.kept && !goes_on(&operation.identity())''')
+PY
+
+mutation_case "a session is let go of with a call in hand" <<'PY'
+edit("backends/rust/mesh/src/pool.rs",
+     r'''            && !session.tenure.has_one_in_hand()''',
+     r'''''')
+PY
+
+mutation_case "a removal of a session never saved leaves what its children kept" <<'PY'
+edit("backends/rust/mesh/src/pool.rs",
+     r'''                && left.is_empty()
+                && over.is_empty();''',
+     r'''                && left.is_empty();''')
+PY
+
+mutation_case "a request is kept whoever holds the session" <<'PY'
+edit("backends/rust/session-store/src/rules.rs",
+     r'''    lease::is_held(holding.map(|held| held.fence), fence)
+}
+
+/// Whether the lease of fence `fence` may be renewed''',
+     r'''    holding.is_none_or(|held| held.fence >= fence)
+}
+
+/// Whether the lease of fence `fence` may be renewed''')
+PY
+
+mutation_case "a call runs while any start of its invoke does" <<'PY'
+edit("backends/rust/runtime/src/saved_state.rs",
+     r'''                .any(|running| running.invoke_id == invoke && running.start == start);''',
+     r'''                .any(|running| running.invoke_id == invoke && running.start >= start);''')
+PY

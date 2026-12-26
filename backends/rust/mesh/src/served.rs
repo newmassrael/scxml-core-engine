@@ -24,7 +24,11 @@
 //! 2. A start builds the engine, sets the clock, registers the session's
 //!    endpoint (`endpoint::register`) and then the host's operations, and
 //!    only then initializes, so that what the initial configuration sends or
-//!    starts reaches both.
+//!    starts reaches both. The host is handed the tenure the pool holds the
+//!    session in with each of the two (docs/adr/0150, the amendment of
+//!    2026-12-27), so that what it keeps for the session's operations is kept
+//!    under the session's lease and deleted with the checkpoint that holds
+//!    their end.
 //! 3. A restore carries the saved state into this version of the document
 //!    (`PersistentPolicy::restore_boxed`, which applies the migration the
 //!    document declares), and registers the endpoint and the host's operations
@@ -45,12 +49,14 @@
 use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::{String, ToString};
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 
 use sce_rust_runtime::saved_state::{PersistentPolicy, SavedState, StateRefusal};
 use sce_rust_runtime::{Engine, SceClock};
+use sce_rust_session_store::Tenure;
 
 use crate::endpoint::{self, EngineCall, Environment, SharedEndpoint, Transport};
 use crate::pool::{SessionEndpoint, SessionFactory, SessionMachine};
@@ -66,9 +72,14 @@ pub const TICKS_PER_RUN: usize = 64;
 ///
 /// Both calls are made for a start and for a restore alike, so a session is
 /// built around the same values and serves the same operations whether it was
-/// started in this process or restored from the store.
+/// started in this process or restored from the store. Each names the session
+/// by the tenure its pool holds it in ([`Tenure::key`]), which is one for the
+/// two calls of a session and another when the session is loaded again: a host
+/// whose operations keep requests hands it to what serves them (the reference
+/// host's `serve_under`, the runner of its seams' calls, the world an exchange
+/// is made in).
 pub trait SessionHost<P: PersistentPolicy>: Send + Sync {
-    /// Build in `slot` the policy the machine of `key` is built around: the
+    /// Build in `slot` the policy the machine of `tenure`'s session is built around: the
     /// generated `<Machine>Policy::new_in_place(slot)`, or one given the values
     /// its deployment supplies. The slot is the policy field of the box the
     /// session's engine is built in, so no copy of the machine is made on a
@@ -76,15 +87,15 @@ pub trait SessionHost<P: PersistentPolicy>: Send + Sync {
     /// built; the pool serves no session for the key then.
     fn build_policy<'s>(
         &self,
-        key: &str,
+        tenure: &Arc<Tenure>,
         slot: &'s mut MaybeUninit<P>,
     ) -> Result<&'s mut P, String>;
 
-    /// Register on `engine`, the machine of `key`, the host operations the
+    /// Register on `engine`, the machine of `tenure`'s session, the host operations the
     /// deployment serves it (`Engine::register_invoker`, an event processor):
     /// called after its Mesh endpoint is registered and before it takes its
     /// first event.
-    fn register(&self, key: &str, engine: &mut Engine<P>);
+    fn register(&self, tenure: &Arc<Tenure>, engine: &mut Engine<P>);
 }
 
 /// The [`SessionFactory`] of a generated machine whose policy is `P`, built
@@ -133,35 +144,39 @@ where
 
     fn start(
         &self,
-        key: &str,
+        tenure: &Arc<Tenure>,
         endpoint: &SessionEndpoint<T, E>,
         wall_now_ms: u64,
     ) -> Result<ServedMachine<P>, String> {
         ServedMachine::start(
-            key,
-            |slot| self.host.build_policy(key, slot),
+            tenure.key(),
+            |slot| self.host.build_policy(tenure, slot),
             endpoint,
-            |engine| self.host.register(key, engine),
+            |engine| self.host.register(tenure, engine),
             wall_now_ms,
         )
     }
 
     fn restore(
         &self,
-        key: &str,
+        tenure: &Arc<Tenure>,
         state: &SavedState,
         endpoint: &SessionEndpoint<T, E>,
         wall_now_ms: u64,
     ) -> Result<ServedMachine<P>, String> {
         let mut engine = P::restore_boxed(
-            |slot| self.host.build_policy(key, slot).map_err(StateRefusal::new),
+            |slot| {
+                self.host
+                    .build_policy(tenure, slot)
+                    .map_err(StateRefusal::new)
+            },
             state,
             SceClock::Manual(wall_now_ms.saturating_mul(1_000)),
             wall_now_ms,
         )
         .map_err(|refusal| refusal.reason().to_string())?;
         endpoint::register(&mut engine, endpoint);
-        self.host.register(key, &mut engine);
+        self.host.register(tenure, &mut engine);
         Ok(ServedMachine { engine })
     }
 }

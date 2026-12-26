@@ -141,7 +141,7 @@ impl SessionFactory<Wire, Clock> for Pullers {
 
     fn start(
         &self,
-        _key: &str,
+        _tenure: &Arc<Tenure>,
         _endpoint: &SessionEndpoint<Wire, Clock>,
         _wall_now_ms: u64,
     ) -> Result<Puller, String> {
@@ -154,7 +154,7 @@ impl SessionFactory<Wire, Clock> for Pullers {
 
     fn restore(
         &self,
-        _key: &str,
+        _tenure: &Arc<Tenure>,
         _state: &SavedState,
         _endpoint: &SessionEndpoint<Wire, Clock>,
         _wall_now_ms: u64,

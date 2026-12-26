@@ -43,8 +43,8 @@ use std::time::{Duration, Instant};
 use sce_rust_metrics::{Histogram, Metrics};
 use sce_rust_session_store::{
     ActorName, Address, Append, Batched, Change, Committed, Decided, Edit, Enqueue, Fact, FactData,
-    Failure, FailureKind, Generation, Journal, Markers, Observed, PersonKey, Published, Read, Row,
-    SessionStore, Under, ValueWrite, Write, WriteError, Written,
+    Failure, FailureKind, Generation, Journal, KeptIdentity, Markers, Observed, PersonKey,
+    Published, Read, Row, SessionStore, Under, ValueWrite, Write, WriteError, Written,
 };
 
 /// The committer of one store. See the module documentation.
@@ -117,6 +117,8 @@ pub(crate) struct HeldWrite {
     sessions: Vec<String>,
     /// The entries of the journal the session left (docs/adr/0243, D6), by their positions.
     left: Vec<u64>,
+    /// The operations the session is done with (docs/adr/0150, the amendment of 2026-12-27).
+    over: Vec<KeptIdentity>,
     /// The incarnations the write was made under (docs/adr/0113, D5), each with its member's name.
     under: Vec<(String, u64)>,
     /// What it does to the changelogs of the session's values (docs/adr/0152, D2).
@@ -382,6 +384,7 @@ impl HeldWrite {
             now_ms: write.now_ms,
             sessions: write.sessions.iter().map(|id| id.to_string()).collect(),
             left: write.left.to_vec(),
+            over: write.over.to_vec(),
             under: write
                 .under
                 .iter()
@@ -542,6 +545,7 @@ impl HeldWrite {
             now_ms: self.now_ms,
             sessions: given.ended,
             left: &self.left,
+            over: &self.over,
             under: given.under,
             values: given.values,
             queue: given.queue,
@@ -1324,6 +1328,7 @@ mod tests {
             store
                 .keep_request(
                     &carried(position),
+                    None,
                     &KeptRequest {
                         request: b"POST".to_vec(),
                         kept_ms: 1,
@@ -1342,6 +1347,52 @@ mod tests {
             .expect("a write that takes the next entry");
         assert_eq!(store.kept_request(&carried(7)).expect("a read"), None);
         assert!(store.kept_request(&carried(8)).expect("a read").is_some());
+    }
+
+    /// docs/adr/0150, the amendment of 2026-12-27: the operations a write says its session is done
+    /// with reach the store through the batch that commits it, which deletes what each kept. Red if
+    /// the committer drops them: the pool forgets them once the write is answered, and their
+    /// requests stay until the session is removed.
+    #[test]
+    fn a_write_handed_to_the_committer_ends_the_operations_it_names() {
+        use sce_rust_session_store::{ExchangeStore, Identity, KeptRequest, OperationIdentity};
+
+        let store = MemoryStore::new();
+        let gated = Arc::new(Gated::over(store.clone()));
+        gated.open();
+        let committer = committer(&gated, Duration::ZERO);
+        let k = lease(&store, "k");
+        let made = |start| {
+            OperationIdentity::Invocation(Identity {
+                session: "s",
+                incarnation: None,
+                invoke: "post",
+                start,
+            })
+        };
+        for start in [1, 2] {
+            store
+                .keep_request(
+                    &made(start),
+                    None,
+                    &KeptRequest {
+                        request: b"POST".to_vec(),
+                        kept_ms: 1,
+                    },
+                )
+                .expect("a keep");
+        }
+        committer
+            .write(
+                "k",
+                &Write {
+                    over: &[KeptIdentity::of(&made(1))],
+                    ..Write::put(b"k", None, 0, k.fence)
+                },
+            )
+            .expect("a write that keeps the first one's end");
+        assert_eq!(store.kept_request(&made(1)).expect("a read"), None);
+        assert!(store.kept_request(&made(2)).expect("a read").is_some());
     }
 
     /// docs/adr/0243, D2: the observations a write gives the committer are appended with it, as it

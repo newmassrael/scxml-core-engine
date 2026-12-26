@@ -30,7 +30,9 @@ use sce_rust_mesh::pool::{Pool, PoolConfig};
 use sce_rust_mesh::router::{PeerConfig, Responders};
 use sce_rust_mesh::served::{Served, SessionHost};
 use sce_rust_runtime::{Engine, RevokedPerson, SceClock};
-use sce_rust_session_store::{Admission, Delegation, MembershipStore, MemoryStore, Person, Terms};
+use sce_rust_session_store::{
+    Admission, Delegation, MembershipStore, MemoryStore, Person, Tenure, Terms,
+};
 use sce_rust_tests::integration::doorkeeper::DoorkeeperPolicy as Policy;
 
 /// The machine's name in its deployment, which its session is kept under.
@@ -206,13 +208,13 @@ struct Serving;
 impl SessionHost<Policy> for Serving {
     fn build_policy<'s>(
         &self,
-        _key: &str,
+        _tenure: &Arc<Tenure>,
         slot: &'s mut MaybeUninit<Policy>,
     ) -> Result<&'s mut Policy, String> {
         Ok(Policy::new_in_place(slot))
     }
 
-    fn register(&self, _key: &str, _engine: &mut Engine<Policy>) {}
+    fn register(&self, _tenure: &Arc<Tenure>, _engine: &mut Engine<Policy>) {}
 }
 
 /// One process that serves the doorkeeper. Dropped where it stands, it is killed:

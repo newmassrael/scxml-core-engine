@@ -109,6 +109,9 @@
   milliseconds its deadline left; section 5, `sce-host-http-exchange`, served
   on Rust, keeps its request before it sends it and repeats it under its
   invocation's key; section 9, the host's store of kept requests.
+- Amended by: ADR 0150 (its amendment of 2026-12-27): section 5, a kept request
+  is deleted with the checkpoint that keeps its invocation's end, and kept only
+  under the lease its session is held by.
 - Amended by: ADR 0150 (D5, step 6 of its order of work): section 5, an
   exchange names a credential the deployment configured, which the host
   presents only to its origins and refreshes, and a document writes no header
@@ -501,10 +504,16 @@ transient outcome is sent again. It is served on Rust (section 7).
 - **The kept request.** Before its first attempt the host keeps the request,
   the document's header lines and body as given, with the time of its clock,
   under the invocation's identity, in the store that keeps the session's
-  checkpoints; it is kept until the session is removed. A start under an
-  identity that has a kept request is a repeat, `restarted` set or not, and
-  sends the kept request, not the one the start hands the host. A repeat of a
-  `POST` or a `PATCH` without a key is not sent and completes `outcome_unknown`.
+  checkpoints. It is deleted by the write that keeps the invocation's end, once
+  what ran it has returned (docs/adr/0150, the amendment of 2026-12-27, which
+  says why no start asks for it after that), or that removes the session; a
+  host that serves an engine no pool holds keeps it until the session is
+  removed. It is kept only for the process that holds the session: a start
+  whose session another process took over completes `unavailable`, nothing
+  sent. A start under an identity that has a kept request is a repeat,
+  `restarted` set or not, and sends the kept request, not the one the start
+  hands the host. A repeat of a `POST` or a `PATCH` without a key is not sent
+  and completes `outcome_unknown`.
 - **The window.** The deployment states `idempotency_window_ms`, how long the
   servers it reaches keep a key, and a host given none does not serve the
   operation. No attempt of a keyed request starts later than that after its
@@ -552,8 +561,8 @@ transient outcome is sent again. It is served on Rust (section 7).
   `Authentication-Info` and `Proxy-Authentication-Info`.
 
 Failure codes besides a fetch's: `unavailable` (the store of kept requests or
-the clock could not be read, or the key ring made no key, before anything was
-sent); `credential_refused` (no credential of the name is configured, or the
+the clock could not be read, the key ring made no key, or the process holds the
+session no more, before anything was sent); `credential_refused` (no credential of the name is configured, or the
 URL's origin is not one it names; nothing was sent); and
 `credential_unavailable` (the credential is not provisioned, or its token
 endpoint refused it, `invalid_grant` among the answers, or did not answer).
@@ -993,7 +1002,8 @@ These are not built, and nothing here stands in for them:
     passwords' hashes (section 17); `set_exchange_store` the store it keeps
     the requests of its exchanges in, in memory until given, and
     `set_exchange_policy` the window and the jitter without which it serves no
-    `sce-host-http-exchange` (section 5); `set_outbound_credentials` the
+    `sce-host-http-exchange` (section 5), a session of a pool served by
+    `serve_under` with the `Tenure` the pool holds it in; `set_outbound_credentials` the
     credentials its exchanges present and `set_outbound_credential_store` the
     store of their secrets, in memory until given, which the operator
     provisions (`provision_credential`, section 5). A

@@ -12,7 +12,7 @@ use super::journal::{SAID, SAID_RECORD};
 use super::*;
 use crate::peers::{FollowedEntry, Follows};
 use sce_rust_session_store::{
-    ExchangeStore, FactIdentity, Keeping, KeptRequest, OperationIdentity,
+    ExchangeStore, FactIdentity, Keeping, KeptIdentity, KeptRequest, Operation, OperationIdentity,
 };
 
 /// The journal the carriers follow.
@@ -25,13 +25,23 @@ const CARRIER: &str = "carriers";
 /// whether a call for that entry had kept its request before.
 type Made = Arc<Mutex<Vec<(u64, bool)>>>;
 
+/// The bodies of the calls the carriers made, as the threads that run them hold them: each start in
+/// hand, while `busy` says that a body returns only when the test lets it.
+#[derive(Default)]
+struct Bodies {
+    busy: bool,
+    running: Vec<Operation>,
+}
+
 /// A follower of the tellers that makes a call for each fact it takes, and makes it again on
 /// `again` from the client; its session ends on `end`. Written by hand in the shape a generated one
 /// has to the pool: the call keeps its request as a host's exchange does, under the identity the
 /// engine names it by.
 struct Carrier {
     store: MemoryStore,
+    tenure: Arc<Tenure>,
     made: Made,
+    bodies: Arc<Mutex<Bodies>>,
     follower: Option<Follower>,
     over: bool,
 }
@@ -56,10 +66,13 @@ impl Carrier {
             .taken
             .get(TELLERS)
             .expect("a call made before an entry was taken");
+        let call = call_for(&follower.store, position);
+        let start = self.tenure.begin(KeptIdentity::of(&call), false);
         let kept = self
-            .store
+            .tenure
             .keep_request(
-                &call_for(&follower.store, position),
+                &self.store,
+                &call,
                 &KeptRequest {
                     request: b"POST /items".to_vec(),
                     kept_ms: 1,
@@ -67,6 +80,10 @@ impl Carrier {
             )
             .expect("a keep");
         lock(&self.made).push((position, matches!(kept, Keeping::Held(_))));
+        let mut bodies = lock(&self.bodies);
+        if bodies.busy {
+            bodies.running.push(start);
+        }
     }
 }
 
@@ -135,13 +152,16 @@ impl SessionMachine for Carrier {
 struct Carriers {
     store: MemoryStore,
     made: Made,
+    bodies: Arc<Mutex<Bodies>>,
 }
 
 impl Carriers {
-    fn carrier(&self) -> Carrier {
+    fn carrier(&self, tenure: &Arc<Tenure>) -> Carrier {
         Carrier {
             store: self.store.clone(),
+            tenure: Arc::clone(tenure),
             made: Arc::clone(&self.made),
+            bodies: Arc::clone(&self.bodies),
             follower: None,
             over: false,
         }
@@ -153,21 +173,21 @@ impl SessionFactory<Wire, Clock> for Carriers {
 
     fn start(
         &self,
-        _key: &str,
+        tenure: &Arc<Tenure>,
         _endpoint: &SessionEndpoint<Wire, Clock>,
         _wall_now_ms: u64,
     ) -> Result<Carrier, String> {
-        Ok(self.carrier())
+        Ok(self.carrier(tenure))
     }
 
     fn restore(
         &self,
-        _key: &str,
+        tenure: &Arc<Tenure>,
         _state: &SavedState,
         _endpoint: &SessionEndpoint<Wire, Clock>,
         _wall_now_ms: u64,
     ) -> Result<Carrier, String> {
-        Ok(self.carrier())
+        Ok(self.carrier(tenure))
     }
 }
 
@@ -188,8 +208,17 @@ const CARRIERS: Machine = Machine {
 };
 
 /// A pool of the carriers kept in `store`, reading its journal, its links up, and the calls they
-/// make.
+/// make, whose bodies return at once.
 fn carriers(store: &MemoryStore, clock: &Clock) -> (Pool<Carriers, Wire, Clock>, Made) {
+    carriers_with(store, clock, &Arc::default())
+}
+
+/// [`carriers`], whose calls' bodies are `bodies`.
+fn carriers_with(
+    store: &MemoryStore,
+    clock: &Clock,
+    bodies: &Arc<Mutex<Bodies>>,
+) -> (Pool<Carriers, Wire, Clock>, Made) {
     let made = Made::default();
     let pool = Pool::new(
         CARRIERS,
@@ -199,8 +228,9 @@ fn carriers(store: &MemoryStore, clock: &Clock) -> (Pool<Carriers, Wire, Clock>,
             renew_every_ms: 3_000,
         },
         Carriers {
-            store: store.clone(),
+            store: store.of_machine(CARRIER),
             made: Arc::clone(&made),
+            bodies: Arc::clone(bodies),
         },
         Arc::new(store.of_machine(CARRIER)),
         Wire::default(),
@@ -285,6 +315,50 @@ fn what_a_call_kept_for_an_entry_is_let_go_of_by_the_write_that_leaves_it() {
 
     tell(&pool, "end", 3);
     assert_eq!(kept(&store), [3], "r1 is over, and r2 stands at its entry");
+    assert!(pool.take_errors().is_empty());
+}
+
+/// docs/adr/0150, the amendment of 2026-12-27: an entry left while the body of a call made for it
+/// still runs keeps what every call for it kept, an earlier process's too, until a write after the
+/// body returned. Red if the write that leaves the entry deletes it: the body, which had read no
+/// request yet, would keep its own and send the change a second time. Red too if the position is
+/// forgotten with that write: what the earlier process kept is then never deleted.
+#[test]
+fn an_entry_left_while_a_call_for_it_is_in_hand_is_let_go_of_once_the_call_returned() {
+    let (store, clock) = (MemoryStore::new(), Clock::new());
+    say(&store, &clock, &[("r1", "a"), ("r1", "b")]);
+    let own = JournalStore::store_identity(&store).expect("the store's identity");
+    let earlier = OperationIdentity::Fact(FactIdentity {
+        store: &own,
+        position: 1,
+        machine: CARRIER,
+        seam: "tracker",
+        operation: "close",
+    });
+    store
+        .keep_request(
+            &earlier,
+            None,
+            &KeptRequest {
+                request: b"DELETE /items".to_vec(),
+                kept_ms: 1,
+            },
+        )
+        .expect("a keep of an earlier process");
+    let bodies = Arc::new(Mutex::new(Bodies {
+        busy: true,
+        running: Vec::new(),
+    }));
+    let (pool, made) = carriers_with(&store, &clock, &bodies);
+    follow_all(&pool);
+    assert_eq!(*lock(&made), [(1, false), (2, false)]);
+    assert_eq!(kept(&store), [1, 2], "the call for the first is in hand");
+    assert!(store.kept_request(&earlier).expect("a read").is_some());
+
+    *lock(&bodies) = Bodies::default();
+    tell(&pool, "again", 1);
+    assert_eq!(kept(&store), [2], "the first entry is let go of");
+    assert_eq!(store.kept_request(&earlier).expect("a read"), None);
     assert!(pool.take_errors().is_empty());
 }
 

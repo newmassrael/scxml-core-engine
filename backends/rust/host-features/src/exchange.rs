@@ -11,6 +11,11 @@
 //!   A start under an identity that has a kept request is a repeat, with
 //!   `restarted` set or not, and sends the kept request, not the one the start
 //!   hands the host; a start under one with none was never sent.
+//! - **It is kept only for the process that holds the session** (the amendment
+//!   of 2026-12-27 to docs/adr/0150): a start made in a [`Tenure`] keeps its
+//!   request under the lease of the session, so one whose session another
+//!   process took over meanwhile keeps none and sends nothing, whatever the
+//!   session's new holder deleted.
 //! - **A call of a seam makes the same exchange under its own identity**
 //!   (docs/adr/0243, D1 and D6; [`ReferenceHost::exchange_for`]): the engine
 //!   hands the seam's world the identity of the call, and the world hands it
@@ -49,7 +54,7 @@ use std::collections::BTreeMap;
 use sce_rust_crypto::idempotency::{idempotency_key, operation_of, IDEMPOTENCY_KEY_FIELD};
 use sce_rust_mesh::generated::retry_jittered::retry_jittered;
 use sce_rust_mesh::generated::retry_next_backoff::retry_next_backoff;
-use sce_rust_session_store::{Keeping, KeptIdentity, KeptRequest, OperationIdentity};
+use sce_rust_session_store::{Keeping, KeptIdentity, KeptRequest, OperationIdentity, Tenure};
 use serde_json::json;
 use zeroize::Zeroize;
 
@@ -293,6 +298,11 @@ impl CallIdentity {
         self.0.identity()
     }
 
+    /// The operation, as a [`Tenure`] is told a start of it begins.
+    pub(crate) fn into_operation(self) -> KeptIdentity {
+        self.0
+    }
+
     /// The call, as the host's log names it.
     pub(crate) fn named(&self) -> String {
         match &self.0 {
@@ -310,10 +320,12 @@ impl CallIdentity {
 
 /// Perform an exchange of `identity`, an operation the host's log names `id`,
 /// whose arguments were accepted, within `deadline_ms` of its start when its
-/// document gave one.
+/// document gave one. Its request is kept in `tenure`, the holding of the
+/// session that makes it; `None` for a session no lease is held on.
 pub(crate) fn perform<T: Transport>(
     host: &mut ReferenceHost<T>,
     identity: &OperationIdentity<'_>,
+    tenure: Option<&Tenure>,
     id: &str,
     params: &Params,
     deadline_ms: Option<u64>,
@@ -331,7 +343,11 @@ pub(crate) fn perform<T: Transport>(
     let Ok(now_ms) = u64::try_from(began.utc_ms) else {
         return failed(UNAVAILABLE, 0);
     };
-    let kept = match host.exchanges.kept_request(identity) {
+    let found = match tenure {
+        Some(tenure) => tenure.kept_request(&*host.exchanges, identity),
+        None => host.exchanges.kept_request(identity),
+    };
+    let kept = match found {
         Ok(kept) => kept,
         Err(why) => {
             sce_rust_runtime::sce_log_info!("{HTTP_EXCHANGE} {id}: no kept request read, {why}");
@@ -360,8 +376,21 @@ pub(crate) fn perform<T: Transport>(
                 request: given.kept(),
                 kept_ms: now_ms,
             };
-            match host.exchanges.keep_request(identity, &keeping) {
+            let kept = match tenure {
+                Some(tenure) => tenure.keep_request(&*host.exchanges, identity, &keeping),
+                None => host.exchanges.keep_request(identity, None, &keeping),
+            };
+            match kept {
                 Ok(Keeping::Kept) => (Some(given), now_ms, false),
+                // The process that holds the session now makes the exchange, or its session is
+                // done with it.
+                Ok(Keeping::Superseded) => {
+                    sce_rust_runtime::sce_log_info!(
+                        "{HTTP_EXCHANGE} {id}: not sent, the session is held by this process no \
+                         more"
+                    );
+                    return failed(UNAVAILABLE, 0);
+                }
                 // Another start of the invocation kept its request first.
                 Ok(Keeping::Held(other)) => (Request::of_kept(&other.request), other.kept_ms, true),
                 Err(why) => {

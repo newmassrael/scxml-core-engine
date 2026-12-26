@@ -1,0 +1,31 @@
+# Mutation cases for the entry of a journal a session leaves while a call made
+# for it is still in hand (docs/adr/0243, D6; docs/adr/0150, the amendment of
+# 2026-12-27): what every call for the entry kept, an earlier process's too, is
+# deleted by the first write after the call returned.
+#
+# Run with
+# `scripts/mutate sce-build/tests/mutations/an_entry_left_with_a_call_in_hand_is_let_go_of_once_it_returned_rust.cases`.
+#
+# The oracles are the pool's tests of a machine that carries entries out. The
+# first case is the write as it was, which names an entry the moment the session
+# leaves it; the second forgets one it held back, so what an earlier process kept
+# for it is never deleted.
+#
+# Anchors are literal slices of the source; an edit that moves one is
+# reported INCONCLUSIVE with the anchor quoted, never as a pass.
+
+mutation_tests -p sce-rust-mesh --lib pool::tests::carrying
+mutation_targets backends/rust/mesh/src/pool.rs
+mutation_oracles backends/rust/mesh/src/pool/tests/carrying.rs
+
+mutation_case "an entry a call is in hand for is let go of at once" <<'PY'
+edit("backends/rust/mesh/src/pool.rs",
+     r'''            .filter(|position| !session.tenure.carries_out(*position))''',
+     r'''            .filter(|position| *position > 0 || !session.tenure.carries_out(*position))''')
+PY
+
+mutation_case "an entry held back is forgotten" <<'PY'
+edit("backends/rust/mesh/src/pool.rs",
+     r'''                    .retain(|position| !sealed.left.contains(position));''',
+     r'''                    .retain(|position| *position == 0 && !sealed.left.contains(position));''')
+PY

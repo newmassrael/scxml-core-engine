@@ -16,6 +16,12 @@
 //! A restore starts each call the saved state held again, under the identity
 //! it had: the threads run it as any other start, and the world below the
 //! seam, handed that identity, is what tells the two starts for one call.
+//!
+//! A call whose start ended may still run, so what the world keeps for it is
+//! not to be deleted yet (docs/adr/0150, the amendment of 2026-12-27): a runner
+//! handed the [`Tenure`] its session is held in ([`SeamCallQueue::under`])
+//! tells it of each start, which is in hand from the moment the engine makes it
+//! until its body has returned or a cancel took it out of the queue.
 
 use std::collections::VecDeque;
 use std::num::NonZeroUsize;
@@ -23,12 +29,22 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 
 use sce_rust_runtime::{SeamCall, SeamCallCancel, SeamCallRunner};
+use sce_rust_session_store::{Operation, Tenure};
+
+use crate::CallIdentity;
+
+/// A call handed to the threads, with the start of its operation in hand for
+/// the tenure its session is held in.
+struct Handed {
+    call: SeamCall,
+    in_hand: Option<Operation>,
+}
 
 /// The calls handed to the threads and not yet begun, and whether the threads
 /// are told to end.
 #[derive(Default)]
 struct Waiting {
-    calls: VecDeque<SeamCall>,
+    calls: VecDeque<Handed>,
     closed: bool,
 }
 
@@ -48,7 +64,7 @@ impl Queue {
 
     /// The next call to run, waiting for one; `None` once the threads are
     /// told to end.
-    fn take_next(&self) -> Option<SeamCall> {
+    fn take_next(&self) -> Option<Handed> {
         let mut waiting = self.waiting();
         loop {
             if let Some(call) = waiting.calls.pop_front() {
@@ -87,10 +103,14 @@ impl SeamCallThreads {
             .map(|_| {
                 let queue = Arc::clone(&queue);
                 std::thread::spawn(move || {
-                    while let Some(call) = queue.take_next() {
+                    while let Some(Handed { call, in_hand }) = queue.take_next() {
+                        let made = call.perform();
+                        // Before the answer is delivered: the run that takes it in saves the
+                        // call's end, and deletes with it what the world kept.
+                        drop(in_hand);
                         // An engine that is gone refuses the answer; the call
                         // ran all the same, which is the world's to know.
-                        let _taken = call.run();
+                        let _taken = made.deliver();
                     }
                 })
             })
@@ -99,9 +119,13 @@ impl SeamCallThreads {
     }
 
     /// A handle that hands the threads each call an engine starts: what the
-    /// host gives the root of a tree (`Engine::serve_seam_calls`).
+    /// host gives the root of a tree (`Engine::serve_seam_calls`), or, for a
+    /// session a pool holds, what [`SeamCallQueue::under`] makes of it.
     pub fn runner(&self) -> SeamCallQueue {
-        SeamCallQueue(Arc::clone(&self.queue))
+        SeamCallQueue {
+            queue: Arc::clone(&self.queue),
+            tenure: None,
+        }
     }
 }
 
@@ -127,25 +151,47 @@ impl core::fmt::Debug for SeamCallThreads {
 
 /// A handle of [`SeamCallThreads`], the runner an engine is given.
 #[derive(Clone)]
-pub struct SeamCallQueue(Arc<Queue>);
+pub struct SeamCallQueue {
+    queue: Arc<Queue>,
+    /// What each start is told to; `None` for a session no lease is held on.
+    tenure: Option<Arc<Tenure>>,
+}
+
+impl SeamCallQueue {
+    /// This handle, for the tree of the session its process holds in `tenure`.
+    #[must_use]
+    pub fn under(&self, tenure: &Arc<Tenure>) -> Self {
+        Self {
+            queue: Arc::clone(&self.queue),
+            tenure: Some(Arc::clone(tenure)),
+        }
+    }
+}
 
 impl SeamCallRunner for SeamCallQueue {
     /// Hand `call` to the threads. Once they are told to end, a call handed
     /// to them is never run: the engine's deadline, or a restore, ends it.
     fn start(&mut self, call: SeamCall) {
-        let mut waiting = self.0.waiting();
+        let in_hand = self.tenure.as_ref().and_then(|tenure| {
+            let operation = CallIdentity::read(call.identity())?.into_operation();
+            Some(tenure.begin(operation, call.restarted()))
+        });
+        let mut waiting = self.queue.waiting();
         if waiting.closed {
             return;
         }
-        waiting.calls.push_back(call);
+        waiting.calls.push_back(Handed { call, in_hand });
         drop(waiting);
-        self.0.handed.notify_one();
+        self.queue.handed.notify_one();
     }
 
     /// Take the start `cancel` names out of the calls not yet begun; one
     /// already running runs out.
     fn cancel(&mut self, cancel: SeamCallCancel) {
-        self.0.waiting().calls.retain(|call| !cancel.names(call));
+        self.queue
+            .waiting()
+            .calls
+            .retain(|handed| !cancel.names(&handed.call));
     }
 }
 

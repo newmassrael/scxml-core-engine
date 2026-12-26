@@ -9,6 +9,8 @@
   the shape and record lineage of every record at every depth with the Rust and C++ restores that grow it (D5); the
   server suite's upgrade under load (ADR 0109, "Conformance") runs on them.
 - Date: 2026-11-22
+- Amended by: ADR 0150 (its amendment of 2026-12-27): both calls of D3's `SessionHost`, and those of a
+  `SessionFactory`, are given the `Tenure` the pool holds the session in, which names its key, in place of the key.
 - Amends (each amended document gains an "Amended by: ADR 0112" line in the landing that moves it):
   - ADR 0107, "a server program is each deployment's": it stays each deployment's, as the composition root
     (configuration, TLS, store, authenticator, clock loop); the adapter that serves a generated machine as a session is

@@ -42,7 +42,8 @@
   after a `401` with `invalid_token`, redeems a rotating refresh token once across the processes that share the
   store, refuses a document's credential headers and leaves a server's `Set-Cookie` out of the result;
   `credential_refused` and `credential_unavailable` join the exchange's and the metrics' failure codes; see
-  "Amendment, 2026-12-22, step 6". Steps 7 to 9 are not built.
+  "Amendment, 2026-12-22, step 6". A kept request deleted by the write that keeps its invocation's end (2026-12-27),
+  on Rust, whose session store alone keeps one; see "Amendment, 2026-12-27". Steps 7 to 9 are not built.
 - Amended by: ADR 0243 (accepted 2026-12-21, step 6 of its order of work), D6: an exchange a call of a seam makes for
   the entry of a journal (`sce:for`) is identified by the entry, the array `["fact", store identity, position, machine,
   seam, operation]`, in place of the identity of its invocation, and its `Idempotency-Key` is drawn from that array.
@@ -139,7 +140,8 @@ holds it and corrects a premise of the brief that built it.
 
 Decided by the main session's delegate when step 5 was built; each item amends D3 or D6 where it says.
 
-1. **A kept request is kept until its session is removed**, not dropped when the invocation ends (D6). The end of an
+1. **A kept request is kept until its session is removed**, not dropped when the invocation ends (D6; amended again by
+   "Amendment, 2026-12-27", which has the pool, that does know when an end is durable, delete it). The end of an
    invocation, its result taken in or its cancellation, is durable only once a checkpoint that records it is: a
    process that stops in between is restored from the checkpoint before, which starts the invocation again under its
    number. A request dropped at the end would make that start a first start, and a keyless `POST` would be sent
@@ -201,6 +203,74 @@ Decided by the main session's delegate when step 6 was built; each item amends D
    names that credential, and is the document's otherwise.
 6. **Only a kind that obtains its token is refreshed on a `401`**: a static bearer token answered `invalid_token`
    has nothing to obtain, and the `401` is the answer.
+
+## Amendment, 2026-12-27: a kept request is deleted by the write that keeps its invocation's end
+
+Decided by the main session's delegate for the worked deployment of ADR 0243 (step 7 of its order of work), whose
+machines never end: item 1 of "Amendment, 2026-12-22" deletes the requests of a session with the session, so a session
+that pulls or carries facts out for as long as its server runs kept the request of every call it ever made. This
+amendment replaces that item.
+
+**The question.** A store may delete the request kept under an operation's identity once no start of the operation can
+come that reads the store after the deletion. Such a start would find no request, take itself for the first, and send
+what it is handed: for a request without a key a second effect; for a keyed one another body under a key the server
+knows, or the same one kept again at a later time, from which the server's window would then be counted.
+
+**The rule.** A process holds a session under a lease, whose number a store never gives twice and only raises (ADR
+0107 D3). Let it write the session under that lease, keeping a checkpoint or removing the session. The write deletes
+the request of an operation, in its transaction, when
+
+- **(a) the session goes on without it.** For an invocation, the checkpoint does not hold that start of it running, in
+  the session or in a child at any depth; for a call made for the entry of a journal (ADR 0243 D6), the session, as
+  the checkpoint keeps it, is past the entry. A session that is removed goes on with none.
+- **(b) no start of it is in hand.** A start is in hand from the moment the engine makes it until what runs it has
+  returned, whether or not the session still waits for it: a call that was cancelled, or whose deadline passed, runs
+  on. The request of one in hand stays, and a later write for which (a) and (b) hold deletes it.
+
+and a store keeps a request only under the lease that is held: the keep names the lease its session is held under, and
+the store refuses it, in the transaction that would keep it, when that lease is not the one held. A start whose keep is
+refused completes `unavailable`, nothing sent.
+
+**Why no start comes after the deletion.** Take a start of the operation that asks the store after the write W deleted
+its request, and the lease it was made under.
+
+1. *A lease before W's.* Its process lost the session. The lease held is W's or a later one, or none, so its keep is
+   refused and it sends nothing.
+2. *W's lease.* Made before W, it had returned by W, by (b), and asks nothing more. Made after W, it is made by an
+   engine that has gone on from the state W kept. An invocation's next start takes the next number of its `<invoke>`, a
+   count that only rises, and a child started again has another session id, which holds the number of the child's own
+   start: it is another operation. A journal's entries are taken in order and each once, so no call is made for one the
+   session is past. A session that was removed starts nothing, and a keep for it is refused from the moment its removal
+   begins, so one in hand then keeps nothing after it.
+3. *A later lease.* Its process restored the session from the checkpoint W kept or a later one. The restore starts again
+   what that checkpoint holds running, which by (a) and 2 is not the operation, and the document's starts after it
+   count on from the numbers it holds. After a removal the session made again draws another incarnation; a follower,
+   whose calls are made for entries, is never removed, since its document declares no top-level `<final>` (ADR 0114 D4).
+
+**What a deletion does not reach.** A start that read or kept its request before W still holds it, and may send it after
+W: a process suspended between the two and resumed later. That is the attempt of a suspended process D6 always
+allowed, and it stays harmless for the same reasons: it is under the key the operation has, no later than the window
+counted from when the request was first kept, and for a request without a key it is the only send, since every other
+start found the request and sent nothing.
+
+**What still stays until the session is removed.** What a process that is killed leaves of the operations no durable
+checkpoint tells of: one started since the last checkpoint that the document does not start again once it is restored,
+and one cancelled whose body still ran. Of a child that ended by then nothing names it at the removal either. So what a
+session keeps grows with the times its process is killed while a call of it is in hand, and no more with its calls. A
+removal that deletes by the root's incarnation would reach these too; it needs an index of the store's, a layout, and is
+not built.
+
+**How it is built** (Rust, D7). `sce_rust_session_store::Tenure` is one process's holding of a session under one lease:
+it is told each start as it begins (`Tenure::begin`), keeps a request under its lease (`ExchangeStore::keep_request`,
+which names a lease and answers `Keeping::Superseded`), and names the operations a write is to delete the requests of
+(`Tenure::over`, `Write::over`). The pool makes one each time it loads a session and hands it to what starts and
+restores the session's machine (`SessionFactory`, `SessionHost`), which hands it to what serves the machine: the
+reference host (`serve_under`), the runner of its seams' calls (`SeamCallQueue::under`), and the world a call makes its
+exchange in (`ReferenceHost::exchange_for`). `SavedState::runs_host_invoke` answers (a) for an invocation; a state of
+format 1 says nothing of its children's, whose requests stay. An engine served outside a pool (`serve`) has no lease and
+nobody to tell its host when an end is durable, so what it keeps is kept as item 1 said. The other operations that keep
+something under an invocation's identity, a put-if's first result (section 3) and an audit append's sequence (section
+15), keep it until their session is removed, as before.
 
 ## Context
 
@@ -490,7 +560,8 @@ issues to a client passes through the statechart to be sent, and so through its 
   checkpoint older than the first start takes the same number): the host sends the kept request, not the one the
   start hands it, whose parameters were evaluated again against restored data. The kept request holds no secret, since
   a credential is a name and its header is written at each attempt (D5); it is sealed at rest under `Sealed`. It is
-  dropped when the invocation ends (its result taken in, or its cancellation). A start under an identity with no kept
+  dropped when the invocation ends (its result taken in, or its cancellation), by the write that makes that end durable
+  ("Amendment, 2026-12-27"). A start under an identity with no kept
   request was never sent, since the keeping precedes the send, and is a first start.
 - **A request without a key is sent at most once across a restore.** A repeat of a POST or a PATCH with `idempotent`
   false, a start under an identity whose kept request exists, is not sent: the operation completes with the failure

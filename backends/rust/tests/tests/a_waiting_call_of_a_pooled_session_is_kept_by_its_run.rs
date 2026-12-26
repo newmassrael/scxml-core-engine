@@ -32,7 +32,7 @@ use sce_rust_mesh::pool::{Pool, PoolConfig};
 use sce_rust_mesh::router::{PeerConfig, Responders};
 use sce_rust_mesh::served::{Served, SessionHost};
 use sce_rust_runtime::{Engine, SeamCall, SeamCallCancel, SeamCallRunner};
-use sce_rust_session_store::{JournalStore, MemoryStore, Stream};
+use sce_rust_session_store::{JournalStore, MemoryStore, Stream, Tenure};
 use sce_rust_tests::integration::pulling_seam::item_changed::ItemChangedPayload;
 use sce_rust_tests::integration::pulling_seam::pull_outcome::PullOutcome;
 use sce_rust_tests::integration::pulling_seam::pulled::PulledPayload;
@@ -156,7 +156,7 @@ struct Watching {
 impl SessionHost<Policy> for Watching {
     fn build_policy<'s>(
         &self,
-        _key: &str,
+        _tenure: &Arc<Tenure>,
         slot: &'s mut MaybeUninit<Policy>,
     ) -> Result<&'s mut Policy, String> {
         let host = Host {
@@ -165,7 +165,7 @@ impl SessionHost<Policy> for Watching {
         Ok(Policy::new_in_place(slot, host))
     }
 
-    fn register(&self, _key: &str, engine: &mut Engine<Policy>) {
+    fn register(&self, _tenure: &Arc<Tenure>, engine: &mut Engine<Policy>) {
         engine.serve_seam_calls(self.runner.clone());
         let woken = Arc::clone(&self.woken);
         engine.inbox().wake_with(Some(Arc::new(move || {

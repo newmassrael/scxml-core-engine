@@ -542,8 +542,8 @@ mod tests {
         SavedAct, SavedHostSend, SavedInvokes, SavedSend, SavedState,
     };
     use sce_rust_session_store::{
-        AcquireError, Due, Failure, Lease, LeaseError, MemoryStore, SessionStore, Stored, Write,
-        WriteError, Written,
+        AcquireError, Due, Failure, Lease, LeaseError, MemoryStore, SessionStore, Stored, Tenure,
+        Write, WriteError, Written,
     };
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Condvar, Mutex, PoisonError};
@@ -737,12 +737,12 @@ mod tests {
 
         fn start(
             &self,
-            key: &str,
+            tenure: &Arc<Tenure>,
             _endpoint: &SessionEndpoint<Outgoing, ServerClock>,
             _wall_now_ms: u64,
         ) -> Result<Reminding, String> {
             Ok(Reminding {
-                key: key.to_string(),
+                key: tenure.key().to_string(),
                 waiting: Vec::new(),
                 made: Arc::clone(&self.0),
             })
@@ -750,13 +750,13 @@ mod tests {
 
         fn restore(
             &self,
-            key: &str,
+            tenure: &Arc<Tenure>,
             state: &SavedState,
             _endpoint: &SessionEndpoint<Outgoing, ServerClock>,
             _wall_now_ms: u64,
         ) -> Result<Reminding, String> {
             Ok(Reminding {
-                key: key.to_string(),
+                key: tenure.key().to_string(),
                 waiting: state.pending.iter().map(|send| send.due).collect(),
                 made: Arc::clone(&self.0),
             })

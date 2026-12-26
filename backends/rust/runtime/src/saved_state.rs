@@ -1737,6 +1737,29 @@ impl SavedState {
                 .any(|invoke| invoke.processor_type == crate::host_processor::SEAM_INVOKE_TYPE)
     }
 
+    /// Whether a restore from this state may start again start `start` of the
+    /// host-run `<invoke>` `invoke` of the session `session`, this one or a child
+    /// at any depth: the state holds it running, or holds nothing of the
+    /// children it lists, as a format-1 state does, so nothing says that one of
+    /// theirs ended. A start this denies that was made before the state was saved
+    /// is never made again: the count of an `<invoke>`'s starts only rises
+    /// ([`Self::host_invoke_starts`]), and a child's id holds the number of its
+    /// own start.
+    pub fn runs_host_invoke(&self, session: &str, invoke: &str, start: u64) -> bool {
+        if self.session_id == session {
+            return self
+                .host_invokes
+                .iter()
+                .any(|running| running.invoke_id == invoke && running.start == start);
+        }
+        match &self.invokes {
+            SavedInvokes::Resumed(children) => children
+                .iter()
+                .any(|child| child.session.runs_host_invoke(session, invoke, start)),
+            SavedInvokes::Restarted(ids) => !ids.is_empty(),
+        }
+    }
+
     /// The most containers the text of the state nests, one inside another: a
     /// variable stands in the session's object and `variables`, and a child's
     /// session in the `invokes` of its parent's, whose own other members nest
@@ -5731,6 +5754,55 @@ mod tests {
         };
         grandchildren[0].session.host_invokes = running(crate::SEAM_INVOKE_TYPE);
         assert!(tree.runs_seam_calls());
+    }
+
+    /// docs/adr/0150, the amendment of 2026-12-27: a start of a host-run
+    /// `<invoke>` is run again by a restore while the state holds that start
+    /// running in the session that made it, at any depth, and by none once the
+    /// state holds another start of it, or no child of that id. A format-1 state
+    /// says nothing of its children's. Red if a start is matched by its
+    /// `<invoke>` alone, whose ended starts' requests then stay while it runs
+    /// again, or if a child's is not looked for, whose request is deleted while
+    /// a restore still starts it.
+    #[test]
+    fn a_start_is_run_again_only_while_the_state_holds_it_running() {
+        let running = |invoke: &str, start| {
+            vec![SavedHostInvoke {
+                invoke_id: invoke.to_string(),
+                start,
+                ..SavedHostInvoke::default()
+            }]
+        };
+        let mut tree = tree();
+        tree.host_invokes = running("post", 2);
+        let root = tree.session_id.clone();
+        assert!(tree.runs_host_invoke(&root, "post", 2));
+        assert!(!tree.runs_host_invoke(&root, "post", 1), "an earlier start");
+        assert!(!tree.runs_host_invoke(&root, "fetch", 2), "another invoke");
+
+        let SavedInvokes::Resumed(children) = &mut tree.invokes else {
+            panic!("the tree runs a child");
+        };
+        let SavedInvokes::Resumed(grandchildren) = &mut children[0].session.invokes else {
+            panic!("the child runs one");
+        };
+        grandchildren[0].session.host_invokes = running("post", 1);
+        let deepest = grandchildren[0].session.session_id.clone();
+        assert!(tree.runs_host_invoke(&deepest, "post", 1));
+        assert!(!tree.runs_host_invoke(&deepest, "post", 2));
+        assert!(!tree.runs_host_invoke("a-child-that-ended", "post", 1));
+
+        let restarted = SavedState {
+            invokes: SavedInvokes::Restarted(vec!["worker".to_string()]),
+            ..session('a', "s", Vec::new())
+        };
+        assert!(!restarted.runs_host_invoke("s", "post", 1));
+        assert!(
+            restarted.runs_host_invoke("s.worker", "post", 1),
+            "not said"
+        );
+        let childless = session('a', "s", Vec::new());
+        assert!(!childless.runs_host_invoke("s.worker", "post", 1));
     }
 
     /// `http://www.w3.org/TR/scxml/#SCXMLEventProcessor`, as a format-3 pair

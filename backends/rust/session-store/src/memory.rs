@@ -520,6 +520,9 @@ impl Records {
                         && write.left.contains(position))
             });
         }
+        for operation in write.over {
+            self.exchange_requests.remove(operation);
+        }
         let appended = self.append(machine, write.outbox, write.now_ms);
         for entry in observed_entries.into_iter().chain(journaled) {
             self.keep_journaled(entry);
@@ -1721,9 +1724,16 @@ impl ExchangeStore for MemoryStore {
     fn keep_request(
         &self,
         identity: &OperationIdentity<'_>,
+        under: Option<HeldLease<'_>>,
         request: &KeptRequest,
     ) -> Result<Keeping, Failure> {
         let mut records = self.records();
+        if let Some(lease) = under {
+            let holding = records.leases.get(&self.session(lease.key));
+            if !rules::admits_keep(holding, lease.fence) {
+                return Ok(Keeping::Superseded);
+            }
+        }
         Ok(
             match records.exchange_requests.entry(KeptIdentity::of(identity)) {
                 Entry::Occupied(held) => Keeping::Held(held.get().clone()),

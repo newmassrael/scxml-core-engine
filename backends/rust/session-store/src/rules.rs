@@ -85,6 +85,13 @@ pub(crate) fn admit_release(holding: Option<&Holding>, fence: u64) -> Result<(),
     }
 }
 
+/// Whether a request may be kept for a session held under the lease of fence `fence`, over a key
+/// whose lease is `holding` (ADR 0150, the amendment of 2026-12-27): only while it is the one held,
+/// as a write of the session may be made only under it.
+pub(crate) fn admits_keep(holding: Option<&Holding>, fence: u64) -> bool {
+    lease::is_held(holding.map(|held| held.fence), fence)
+}
+
 /// Whether the lease of fence `fence` may be renewed at `now_ms`: it is the one held, and it has
 /// not run out.
 pub(crate) fn admit_renew(holding: Option<&Holding>, fence: u64, now_ms: u64) -> Result<(), Lost> {

@@ -31,6 +31,7 @@
 use std::error::Error;
 use std::fmt;
 
+use crate::exchanges::KeptIdentity;
 use crate::journal::{Journal, Observation, Observed};
 use crate::membership::{PersonKey, Under};
 use crate::queue::{Enqueue, Queued};
@@ -178,6 +179,12 @@ pub struct Write<'a> {
     /// write's machine made for such an entry, of this store's journal: no start of one is made
     /// again. A session whose machine makes no such call names none.
     pub left: &'a [u64],
+    /// The operations the session is done with (ADR 0150, the amendment of 2026-12-27): each ended,
+    /// and the state this write keeps starts it again no more, or the write removes the session. A
+    /// store that keeps the requests of outbound exchanges too deletes in the write's transaction
+    /// the one kept under each. Whoever writes names one only once none of its starts may keep a
+    /// request any more ([`crate::Tenure::over`]).
+    pub over: &'a [KeptIdentity],
     /// The incarnations the run this write keeps was made under (ADR 0113, D5; module
     /// [`crate::membership`]): the write is refused whole, writing nothing, unless the store holds
     /// each at [`Self::now_ms`]. A run of no open machine's instance names none.
@@ -225,6 +232,7 @@ impl<'a> Write<'a> {
             now_ms: 0,
             sessions: &[],
             left: &[],
+            over: &[],
             under: &[],
             values: &[],
             queue: &[],
@@ -245,6 +253,7 @@ impl<'a> Write<'a> {
             now_ms: 0,
             sessions: &[],
             left: &[],
+            over: &[],
             under: &[],
             values: &[],
             queue: &[],
@@ -253,8 +262,8 @@ impl<'a> Write<'a> {
     }
 
     /// Whether the write keeps the session's state and nothing beside it: no append, no change of a
-    /// value, no entry left, no incarnation the store is to judge and no person it ends the
-    /// delegations of. A write that is one, of the
+    /// value, no entry left, no operation the session is done with, no incarnation the store is to
+    /// judge and no person it ends the delegations of. A write that is one, of the
     /// state the store holds already, would make nothing durable that was not (ADR 0238, step 8),
     /// so its writer may leave it out. The notes it takes are the writer's to know: it names the
     /// last one told, and not whether an earlier write took it.
@@ -271,6 +280,7 @@ impl<'a> Write<'a> {
             now_ms: _,
             sessions,
             left,
+            over,
             under,
             values,
             queue,
@@ -282,6 +292,7 @@ impl<'a> Write<'a> {
             && observed.is_empty()
             && sessions.is_empty()
             && left.is_empty()
+            && over.is_empty()
             && under.is_empty()
             && values.is_empty()
             && queue.is_empty()
@@ -386,6 +397,12 @@ mod tests {
             issuer: "https://login.example",
             subject: "ada",
         }];
+        let over = [KeptIdentity::Invocation {
+            session: "s".to_string(),
+            incarnation: None,
+            invoke: "work".to_string(),
+            start: 1,
+        }];
         for (said, write) in [
             ("a removal", Write::delete(3, 1)),
             (
@@ -423,6 +440,13 @@ mod tests {
                 "an entry left",
                 Write {
                     left: &[5],
+                    ..alone
+                },
+            ),
+            (
+                "an operation the session is done with",
+                Write {
+                    over: &over,
                     ..alone
                 },
             ),

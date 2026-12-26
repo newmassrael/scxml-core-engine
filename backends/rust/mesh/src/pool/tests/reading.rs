@@ -121,7 +121,7 @@ impl SessionFactory<Wire, Clock> for Deciders {
 
     fn start(
         &self,
-        _key: &str,
+        _tenure: &Arc<Tenure>,
         _endpoint: &SessionEndpoint<Wire, Clock>,
         _wall_now_ms: u64,
     ) -> Result<Decider, String> {
@@ -134,7 +134,7 @@ impl SessionFactory<Wire, Clock> for Deciders {
 
     fn restore(
         &self,
-        _key: &str,
+        _tenure: &Arc<Tenure>,
         state: &SavedState,
         _endpoint: &SessionEndpoint<Wire, Clock>,
         _wall_now_ms: u64,

@@ -26,12 +26,13 @@ use std::num::NonZeroUsize;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
-use sce_rust_host_features::SeamCallThreads;
+use sce_rust_host_features::{SeamCallThreads, Tenure};
 use sce_rust_runtime::saved_state::SavedState;
 use sce_rust_runtime::{
     seam_call_identity, Engine, HostInvokeRequest, SceClock, SeamCall, SeamCallCancel,
     SeamCallOutcome, SeamCallRunner, SEAM_INVOKE_TYPE,
 };
+use sce_rust_session_store::KeptIdentity;
 use sce_rust_tests::integration::waiting_seam_call::lookup::{
     Lookup, LookupCaller, LookupCalls, LookupWorld,
 };
@@ -521,7 +522,10 @@ fn a_child_sessions_call_is_started_again_through_the_runner_of_a_restored_root(
 /// start the call again under the identity it had, and its answer reaches the
 /// restored machine. Red if `SeamCallQueue::start` drops a call it is handed or
 /// runs it on the engine's thread (`tick` would wait on the closed gate), or if
-/// the threads stop taking calls after the first.
+/// the threads stop taking calls after the first. Red too if the tenure the
+/// restored session is held in is not told that a restore made the start
+/// (docs/adr/0150, the amendment of 2026-12-27): what an earlier process kept
+/// for the call would not be deleted with its end.
 #[test]
 fn the_reference_hosts_threads_start_a_call_again_after_a_restore() {
     let threads = SeamCallThreads::new(NonZeroUsize::new(2).expect("two"));
@@ -553,7 +557,8 @@ fn the_reference_hosts_threads_start_a_call_again_after_a_restore() {
         SAVED_AT_MS + 1,
     )
     .expect("restores");
-    engine.serve_seam_calls(threads.runner());
+    let tenure = Arc::new(Tenure::new("asker-1", 1));
+    engine.serve_seam_calls(threads.runner().under(&tenure));
     engine.tick();
     assert_eq!(
         gate.asked(2),
@@ -566,6 +571,65 @@ fn the_reference_hosts_threads_start_a_call_again_after_a_restore() {
         "the answer reaches the restored machine"
     );
     assert_eq!(engine.terminal_state(), Some(AskerState::Answered));
+    assert_eq!(
+        tenure.over(|_| false),
+        [KeptIdentity::Invocation {
+            session: SESSION.to_string(),
+            incarnation: Some(INCARNATION),
+            invoke: "fetch".to_string(),
+            start: 1,
+        }],
+        "the session is done with the call its first process kept for"
+    );
+}
+
+/// docs/adr/0150, the amendment of 2026-12-27: a call is in hand from the
+/// moment the machine starts it until its body returned, though the machine
+/// left the state that made it meanwhile, and one cancelled before a thread
+/// began it is in hand no more. Red if the start is told when a thread takes
+/// it (a call that waits for one would be taken for over), if a cancel of a
+/// call that runs ends it (its body may still keep a request, which nothing
+/// then deletes), or if a call taken out of the queue stays in hand (its
+/// session is then never let go of).
+#[test]
+fn a_call_is_in_hand_until_its_body_returned() {
+    let threads = SeamCallThreads::new(NonZeroUsize::new(1).expect("one"));
+    let gate = Arc::new(Gate::default());
+    let [running, waiting] = ["asker-running", "asker-waiting"].map(|session| {
+        let tenure = Arc::new(Tenure::new(session, 1));
+        let mut engine = Engine::new(
+            Policy::new_with_identity(session, INCARNATION, Host::gated(&gate))
+                .expect("an Nmtoken"),
+        );
+        engine.set_clock(SceClock::Manual(0));
+        engine.serve_seam_calls(threads.runner().under(&tenure));
+        let Ok(()) = engine.initialize();
+        assert!(!tenure.has_one_in_hand());
+        engine.raise_external_by_name("ask", "");
+        engine.tick();
+        assert!(tenure.has_one_in_hand(), "{session} started its call");
+        (engine, tenure)
+    });
+    assert_eq!(
+        gate.asked(1),
+        [identity_in("asker-running")],
+        "the one thread runs the first call, which waits on the world"
+    );
+    for (mut engine, tenure, in_hand) in [
+        (running.0, &running.1, true),
+        (waiting.0, &waiting.1, false),
+    ] {
+        engine.raise_external_by_name("leave", "");
+        engine.tick();
+        assert_eq!(standing_in(&engine), [AskerState::Away]);
+        assert_eq!(tenure.has_one_in_hand(), in_hand);
+    }
+
+    gate.open();
+    // Every call a thread began has returned by then.
+    drop(threads);
+    assert!(!running.1.has_one_in_hand());
+    assert_eq!(gate.asked(1), [identity_in("asker-running")]);
 }
 
 /// The identity of the first start of the call in the session `session`.

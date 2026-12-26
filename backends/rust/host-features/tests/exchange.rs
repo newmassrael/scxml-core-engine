@@ -15,10 +15,11 @@ use sce_rust_crypto::keyring::{Keyring, MemoryKeys};
 use sce_rust_crypto::wrap::KeyEncryptionKey;
 use sce_rust_host_features::{
     CallIdentity, ExchangePolicy, ExchangeStore, HttpRequest, HttpResponse, Invocation,
-    MemoryStore, Outcome, Params, Reading, ReferenceHost, ScriptedClock, Transport,
+    MemoryStore, Outcome, Params, Reading, ReferenceHost, ScriptedClock, Tenure, Transport,
     TransportFailure, HTTP_EXCHANGE,
 };
 use sce_rust_runtime::{seam_call_identity, CarriedEntry, HostInvokeRequest};
+use sce_rust_session_store::SessionStore;
 use serde_json::Value;
 
 /// 2026-01-01T00:00:00Z, the time the scripted clock starts at.
@@ -608,13 +609,14 @@ fn a_call_made_for_an_entry_is_one_operation_whatever_start_makes_it() {
     let once = |body: &str| request("POST", body, 0, true);
     world.script(vec![Step::Answer(503, Vec::new()), Step::LoseResponse]);
     let mut host = world.host();
-    let busy = done(host.exchange_for(&carrying("s-1", 1, 7), &once("item 7"), None));
+    let busy = done(host.exchange_for(&carrying("s-1", 1, 7), None, &once("item 7"), None));
     assert_eq!(busy["status"], 503, "the host's retries are spent");
-    let lost = done(host.exchange_for(&carrying("s-1", 2, 7), &once("evaluated again"), None));
+    let lost =
+        done(host.exchange_for(&carrying("s-1", 2, 7), None, &once("evaluated again"), None));
     assert_eq!(lost["error"], "network");
     drop(host);
     let mut host = world.host();
-    let answered = done(host.exchange_for(&carrying("s-2", 1, 7), &once("made again"), None));
+    let answered = done(host.exchange_for(&carrying("s-2", 1, 7), None, &once("made again"), None));
     assert_eq!(answered["error"], "");
     assert_eq!(answered["status"], CREATED);
     let seen = world.seen();
@@ -628,7 +630,7 @@ fn a_call_made_for_an_entry_is_one_operation_whatever_start_makes_it() {
     assert!(keys.iter().all(|key| *key == keys[0]), "one key: {keys:?}");
     assert_eq!(world.writes(), 1, "applied once");
 
-    let next = done(host.exchange_for(&carrying("s-1", 3, 8), &once("item 8"), None));
+    let next = done(host.exchange_for(&carrying("s-1", 3, 8), None, &once("item 8"), None));
     assert_eq!(next["status"], CREATED);
     let seen = world.seen();
     assert_eq!(seen[3].body, "item 8");
@@ -646,9 +648,9 @@ fn a_call_for_an_entry_past_the_window_sends_nothing() {
     world.script(vec![Step::LoseResponse]);
     let mut host = world.host();
     let item = request("POST", "item 7", 0, true);
-    host.exchange_for(&carrying("s-1", 1, 7), &item, None);
+    host.exchange_for(&carrying("s-1", 1, 7), None, &item, None);
     world.advance(WINDOW_MS + 1);
-    let late = done(host.exchange_for(&carrying("s-1", 2, 7), &item, None));
+    let late = done(host.exchange_for(&carrying("s-1", 2, 7), None, &item, None));
     assert_eq!(late["error"], "outcome_unknown");
     assert_eq!(late["attempts"], 0);
     assert_eq!(world.seen().len(), 1, "nothing sent");
@@ -672,11 +674,41 @@ fn a_call_made_for_no_entry_is_an_exchange_of_its_invocation() {
         ..HostInvokeRequest::default()
     });
     let call = CallIdentity::read(&identity).expect("the engine names a call");
-    let answered = done(host.exchange_for(&call, &once("another"), None));
+    let answered = done(host.exchange_for(&call, None, &once("another"), None));
     assert_eq!(answered["status"], CREATED);
     let seen = world.seen();
     assert_eq!(seen[1].body, "one pizza");
     assert_eq!(key_of(&seen[1]), key_of(&seen[0]));
     assert_eq!(world.writes(), 1);
     assert_eq!(CallIdentity::read(b"not an identity"), None);
+}
+
+/// docs/adr/0150, the amendment of 2026-12-27: the request of a call is kept
+/// under the lease of the session that makes it, so a call whose session
+/// another process took over meanwhile is not sent, where that process deleted
+/// what the call had kept as well as where nothing was. Red if the host keeps
+/// the request whoever holds the session: the server is then asked a second
+/// time for what the session's new holder is done with.
+#[test]
+fn a_call_of_a_session_another_process_took_over_is_not_sent() {
+    let world = World::new();
+    let order = request("POST", "one pizza", 0, false);
+    let lease = |owner: &str, ttl_ms, now_ms| {
+        let lease = world
+            .store
+            .acquire("order-1", owner, ttl_ms, now_ms)
+            .expect("a lease");
+        Tenure::new("order-1", lease.fence)
+    };
+    let lost = lease("p1", 10, 0);
+    let held = lease("p2", 1_000, 10);
+    let mut host = world.host();
+    let late = done(host.exchange_for(&carrying("s-1", 1, 7), Some(&lost), &order, None));
+    assert_eq!(late["error"], "unavailable");
+    assert_eq!(late["attempts"], 0);
+    assert!(world.seen().is_empty(), "nothing sent");
+
+    let made = done(host.exchange_for(&carrying("s-1", 1, 7), Some(&held), &order, None));
+    assert_eq!(made["status"], CREATED);
+    assert_eq!(world.writes(), 1);
 }

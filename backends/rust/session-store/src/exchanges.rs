@@ -16,21 +16,25 @@
 //! - **A request is kept once** ([`ExchangeStore::keep_request`]): a keep under an identity that
 //!   holds one answers that one and writes nothing, so of two starts the first is kept, and a
 //!   repeat learns that it is one in the transaction that decides it.
-//! - **An invocation's is kept until its session is removed** ([`crate::Write::sessions`]), as a
-//!   put-if's first result is: the host cannot tell when the end of an invocation (its result taken
-//!   in, its cancellation) is durable, since a restore from a checkpoint saved before that end starts
-//!   it again under its number, and a request it no longer found would be sent a second time. An
-//!   identity is never reused: a session made again under its id holds another incarnation, and a
-//!   start the document makes takes the next number.
+//! - **An invocation's is kept until its end is durable** ([`crate::Write::over`]): a restore from a
+//!   checkpoint saved before that end starts it again under its number, and a request it no longer
+//!   found would be sent a second time, so the write of the first checkpoint that holds the
+//!   invocation running no more is the one that deletes it, or the one that removes the session
+//!   ([`crate::Write::sessions`]). An identity is never reused: a session made again under its id
+//!   holds another incarnation, a child started again another id, and a start the document makes
+//!   takes the next number.
 //! - **A fact's is kept until its session leaves the fact** ([`crate::Write::left`]): the write that
 //!   keeps the session past the entry, or removes it, is the one after which no start of a call for
 //!   the entry is made again, so the request is deleted in its transaction.
+//! - **A request is kept only for the process that holds the session**, which gives the lease it
+//!   holds it under: one kept after the write that deletes it would be taken for a first, and sent
+//!   a second time (module [`crate::tenure`]).
 //! - **The store never reads it**: the request is the host's bytes, which a sealing store seals
 //!   (`sce_rust_crypto::sealed`). It holds no secret, since a credential is named and its header
 //!   written at each attempt (ADR 0150, D5).
 
 use crate::kv::Identity;
-use crate::Failure;
+use crate::{Failure, HeldLease};
 
 /// The identity of a call a follower makes for the entry of a journal it took last (ADR 0243, D6):
 /// what makes every start of the call for that entry one operation. It holds no session, no
@@ -91,6 +95,10 @@ pub enum Keeping {
     /// A request was kept under the identity before, and is left as it was: this start is a repeat,
     /// which sends that request.
     Held(KeptRequest),
+    /// The lease the keep was made under is not the one held on its key: another process holds the
+    /// session, or none does. Nothing was kept, whether the identity holds a request was not said,
+    /// and the start is to send nothing.
+    Superseded,
 }
 
 /// An identity as a listing of kept requests names it, owning what it holds
@@ -176,9 +184,17 @@ pub trait ExchangeStore: Send + Sync {
     /// Keep `request` under `identity` ([`Keeping::Kept`]), unless a request is kept under it
     /// already, which is answered and left as it was ([`Keeping::Held`]); one transaction decides
     /// which.
+    ///
+    /// `under` is the lease the session the identity is of is held under, on the store that keeps
+    /// it ([`crate::SessionStore::acquire`]), and the same transaction refuses the keep unless its
+    /// fence is that of the lease held on its key ([`Keeping::Superseded`]), as it refuses a write of
+    /// the session; the lease's expiry is not checked, for the reason a write's is not. A host whose
+    /// sessions no lease is held on gives `None`, and deletes no request while one of its processes
+    /// may start the operation again.
     fn keep_request(
         &self,
         identity: &OperationIdentity<'_>,
+        under: Option<HeldLease<'_>>,
         request: &KeptRequest,
     ) -> Result<Keeping, Failure>;
 

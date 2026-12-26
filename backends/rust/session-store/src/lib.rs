@@ -68,9 +68,11 @@
 //! [`ExchangeStore`] (ADR 0150, D6; module [`exchanges`]), by the identity of its invocation, or
 //! of the entry of a journal a follower's call carries out (ADR 0243, D6), so a repeat sends the
 //! bytes the first sent: [`MemoryStore`] in memory, beside its sessions, and `SqliteStore` in the
-//! same file (layouts 20 and 22), held to [`exchange_conformance`]. A removal of a session deletes
-//! the requests of the sessions it ends ([`Write::sessions`]), and the write that keeps a session
-//! past an entry, or removes it, the ones kept for that entry ([`Write::left`]).
+//! same file (layouts 20 and 22), held to [`exchange_conformance`]. The write that keeps
+//! a session past the end of an invocation deletes its request ([`Write::over`]), the one that
+//! keeps a session past an entry, or removes it, the ones kept for that entry ([`Write::left`]),
+//! and a removal those of the sessions it ends ([`Write::sessions`]). A process keeps one only
+//! while it holds the session, under the lease of its tenure (module [`tenure`]).
 //!
 //! The credentials a host presents to the servers its outbound exchanges reach are kept behind
 //! [`OutboundCredentialStore`] (ADR 0150, D5; module [`outbound_credentials`]), by name, each
@@ -175,6 +177,7 @@ mod rules;
 mod sqlite;
 pub mod subscription_conformance;
 pub mod subscriptions;
+pub mod tenure;
 pub mod value_conformance;
 pub mod values;
 
@@ -211,6 +214,7 @@ pub use queue::{Enqueue, NoQueue, Queue, QueueEntry, QueueName, QueuePage, Queue
 #[cfg(feature = "sqlite")]
 pub use sqlite::SqliteStore;
 pub use subscriptions::{Named, Subscribing, Subscription, SubscriptionStore};
+pub use tenure::{Operation, Tenure};
 pub use values::{
     Address, CaughtUp, Changelog, Cursor, Edit, Generation, Markers, NoValues, Owed, Owing,
     Published, Removed, Row, ValueRow, ValueStore, ValueWrite, ValuesRefused,

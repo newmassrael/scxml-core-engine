@@ -1,0 +1,117 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  datamodel="sce-static" (docs/SCE_ACCEPTED_SUBSET.md §2.12, §2.15; the
+  standard host features, docs/SCE_HOST_FEATURES.md, section 1, "Identity", and
+  section 3; docs/adr/0150, D6): a child session and a grandchild, each of which
+  asks the host for one conditional write, in a tree whose parent starts the
+  child again under the id the document gives it.
+
+  `host.kv.put_if.request` starts `worker` with the event's `key` and `value`.
+  `worker` writes `value` under `key` (`keep`), then starts `carrier`, which
+  writes `key` under `value` (`mirror`), each a key that must be absent, and
+  ends. A child counts the starts of its own `<invoke>`s from 1, so both starts
+  of `worker` ask for the first start of `keep`; what tells the two apart is the
+  child's session id, which holds the number of its own start, as each
+  `carrier`'s holds that of its parent. The writes of two rounds are four
+  operations, and a host that took the second round's for the first round's
+  would answer them with what it answered before and write nothing.
+
+    rounds    how many times `worker` ended
+    kept      how many of the writes were answered as written, both levels
+    lost      how many were answered as not written, or failed
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="idle" datamodel="sce-static" name="static_child_calls">
+  <sce:import kind="event-schema" src="sce:std/host/kv_put_if_request.scxml" as="KvPutIfRequest"/>
+  <datamodel>
+    <data id="key" sce:type="string[256]" expr="''"/>
+    <data id="value" sce:type="string[256]" expr="''"/>
+    <data id="rounds" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="kept" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="lost" sce:type="uint32" expr="0" sce:direction="out"/>
+  </datamodel>
+
+  <state id="idle">
+    <transition event="host.kv.put_if.request" target="working">
+      <assign location="key" expr="_event.data.key"/>
+      <assign location="value" expr="_event.data.value"/>
+    </transition>
+  </state>
+
+  <state id="working">
+    <invoke type="scxml" id="worker" namelist="key value">
+      <content>
+        <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+               version="1.0" initial="keeping" datamodel="sce-static">
+          <sce:import kind="event-schema" src="sce:std/host/kv_put_if_request.scxml" as="KvPutIfRequest"/>
+          <sce:import kind="event-schema" src="sce:std/host/kv_put_if_result.scxml" as="KvPutIfResult"/>
+          <datamodel>
+            <data id="key" sce:type="string[256]" expr="''"/>
+            <data id="value" sce:type="string[256]" expr="''"/>
+          </datamodel>
+          <state id="keeping">
+            <invoke type="sce-host-kv-put-if" id="keep" sce:request="KvPutIfRequest" sce:result="KvPutIfResult">
+              <param name="key" expr="key"/>
+              <param name="value" expr="value"/>
+              <param name="expected_version" expr="'0'"/>
+            </invoke>
+            <transition event="done.invoke.keep" cond="_event.data.error === '' &amp;&amp; _event.data.written" target="carrying">
+              <send event="kept" target="#_parent"/>
+            </transition>
+            <transition event="done.invoke.keep" target="carrying">
+              <send event="lost" target="#_parent"/>
+            </transition>
+          </state>
+          <state id="carrying">
+            <invoke type="scxml" id="carrier" namelist="key value">
+              <content>
+                <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                       version="1.0" initial="mirroring" datamodel="sce-static">
+                  <sce:import kind="event-schema" src="sce:std/host/kv_put_if_request.scxml" as="KvPutIfRequest"/>
+                  <sce:import kind="event-schema" src="sce:std/host/kv_put_if_result.scxml" as="KvPutIfResult"/>
+                  <datamodel>
+                    <data id="key" sce:type="string[256]" expr="''"/>
+                    <data id="value" sce:type="string[256]" expr="''"/>
+                  </datamodel>
+                  <state id="mirroring">
+                    <invoke type="sce-host-kv-put-if" id="mirror" sce:request="KvPutIfRequest" sce:result="KvPutIfResult">
+                      <param name="key" expr="value"/>
+                      <param name="value" expr="key"/>
+                      <param name="expected_version" expr="'0'"/>
+                    </invoke>
+                    <transition event="done.invoke.mirror" cond="_event.data.error === '' &amp;&amp; _event.data.written" target="mirrored">
+                      <send event="kept" target="#_parent"/>
+                    </transition>
+                    <transition event="done.invoke.mirror" target="mirrored">
+                      <send event="lost" target="#_parent"/>
+                    </transition>
+                  </state>
+                  <final id="mirrored"/>
+                </scxml>
+              </content>
+            </invoke>
+            <transition event="kept" type="internal">
+              <send event="kept" target="#_parent"/>
+            </transition>
+            <transition event="lost" type="internal">
+              <send event="lost" target="#_parent"/>
+            </transition>
+            <transition event="done.invoke.carrier" target="carried"/>
+          </state>
+          <final id="carried"/>
+        </scxml>
+      </content>
+    </invoke>
+    <transition event="kept" type="internal">
+      <assign location="kept" expr="kept + 1"/>
+    </transition>
+    <transition event="lost" type="internal">
+      <assign location="lost" expr="lost + 1"/>
+    </transition>
+    <transition event="done.invoke.worker" target="idle">
+      <assign location="rounds" expr="rounds + 1"/>
+    </transition>
+  </state>
+</scxml>

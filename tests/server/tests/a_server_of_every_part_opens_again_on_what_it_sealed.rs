@@ -20,6 +20,7 @@ use sce_rust_crypto::ed25519::KeyPair;
 use sce_rust_crypto::secret_file;
 use sce_rust_mesh::https::conformance::TestAuthority;
 use sce_rust_runtime::json::{self, Value};
+use sce_rust_session_store::{ExchangeStore, SqliteStore};
 use sce_server_suite::draw::seed_for;
 use sce_server_suite::process::{Program, ServerOptions, ServerProcess};
 use sce_server_suite::protocol::Report;
@@ -134,7 +135,9 @@ fn text_of(seen: &Seen, name: &str) -> String {
 }
 
 /// Red if a part the declaration names is not put together, if the second life does not open the
-/// store the first sealed, or if the audit log numbers its entries anew.
+/// store the first sealed, or if the audit log numbers its entries anew. Red too if a request the
+/// exchanges kept outlives them (docs/adr/0150, the amendment of 2026-12-27), whose sessions go on:
+/// the host was not handed the holding of the session it serves.
 #[test]
 fn a_server_of_every_part_opens_again_on_what_it_sealed() {
     let scratch = Scratch::new("whole");
@@ -184,6 +187,14 @@ fn a_server_of_every_part_opens_again_on_what_it_sealed() {
         sequences.windows(2).all(|pair| pair[0] < pair[1]),
         "one stream of the audit log grows across the lives: {sequences:?}"
     );
+
+    // Each note's exchange kept its request before it was refused the archive, and the state its
+    // session was saved in is past it.
+    {
+        let store = SqliteStore::open(scratch.store()).expect("the server's store opens");
+        let kept = store.requests_after(None, 16).expect("the kept requests");
+        assert_eq!(kept, []);
+    }
 
     // The store's file, and what its journal left beside it.
     for entry in std::fs::read_dir(scratch.path()).expect("the server's directory") {

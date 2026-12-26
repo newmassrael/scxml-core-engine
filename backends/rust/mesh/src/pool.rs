@@ -243,9 +243,10 @@ use sce_rust_runtime::saved_state::{SavedInvokes, SavedState};
 use sce_rust_runtime::{Follower, ObservedChange, Principal, RevokedPerson};
 use sce_rust_session_store::{
     AcquireError, Actor, Append, Appended, Change, Conflict, Due, Ended, Enqueue, Expired, Fact,
-    FactData, Failure, FailureKind, Held, HeldLease, Journal, JournalStore, LeaseError,
-    MembershipStore, Observed, PersonKey, Published, PublishingStore, QueueStore, Read,
-    SessionStore, Under, Write, WriteError, Written, LATEST_MOMENT,
+    FactData, Failure, FailureKind, Held, HeldLease, Journal, JournalStore, KeptIdentity,
+    LeaseError, MembershipStore, Observed, OperationIdentity, PersonKey, Published,
+    PublishingStore, QueueStore, Read, SessionStore, Tenure, Under, Write, WriteError, Written,
+    LATEST_MOMENT,
 };
 use sha2::{Digest, Sha256};
 
@@ -406,27 +407,34 @@ pub trait SessionMachine: Send {
 pub type SessionEndpoint<T, E> = SharedEndpoint<SessionTransport<T>, E>;
 
 /// How the host builds the machine of a session.
+///
+/// Both calls name the session by the tenure the pool holds it in ([`Tenure::key`]), one for each
+/// time the session is loaded. A host that keeps requests for the session's operations (an
+/// outbound exchange's, docs/adr/0150, D6) keeps them in it, and tells it of each start: the pool
+/// then deletes a request with the checkpoint that holds the end of its operation
+/// ([`Tenure::over`]). One that hands it on to nothing has its requests kept until the session is
+/// removed, or leaves the entry of the journal they were kept for.
 pub trait SessionFactory<T, E>: Send + Sync {
     /// The machine of one session.
     type Machine: SessionMachine;
 
-    /// A machine for `key` started from the document's initial datamodel at
+    /// A machine for `tenure`'s session started from the document's initial datamodel at
     /// `wall_now_ms`, its Mesh sends and requests registered with `endpoint`.
     fn start(
         &self,
-        key: &str,
+        tenure: &Arc<Tenure>,
         endpoint: &SessionEndpoint<T, E>,
         wall_now_ms: u64,
     ) -> Result<Self::Machine, String>;
 
-    /// A machine for `key` standing where `state`, the saved state of the
+    /// A machine for `tenure`'s session standing where `state`, the saved state of the
     /// session's last durable [`Checkpoint`], left one, restored at
     /// `wall_now_ms` (so a send that came due while it was out of memory comes
     /// due now), its Mesh sends and requests registered with `endpoint`. The
     /// pool restores the endpoint from the same checkpoint once this answers.
     fn restore(
         &self,
-        key: &str,
+        tenure: &Arc<Tenure>,
         state: &SavedState,
         endpoint: &SessionEndpoint<T, E>,
         wall_now_ms: u64,
@@ -1124,6 +1132,9 @@ type Stores = (
 struct Live<M, T, E> {
     machine: M,
     endpoint: SessionEndpoint<T, E>,
+    /// The holding of the session under the lease it was loaded with, and what its host kept for
+    /// its operations in it (docs/adr/0150, the amendment of 2026-12-27).
+    tenure: Arc<Tenure>,
     /// The version of the session the store holds, `0` for none yet.
     version: u64,
     /// The number of the last checkpoint the endpoint was sealed or restored
@@ -1172,7 +1183,8 @@ struct Live<M, T, E> {
     revoked: Vec<RevokedPerson>,
     /// The entries it left of the journals its calls carry out (docs/adr/0243, D6), by their
     /// positions, that no durable write left yet: the next write of the session, which keeps the
-    /// position past them, lets go of what those calls kept.
+    /// position past them, lets go of what those calls kept, but for an entry a call is still in
+    /// hand for, which a later write leaves.
     left: Vec<u64>,
     /// For each journal the session follows, the position of the last entry it
     /// took in (docs/adr/0114, D4): written with what it did, in the checkpoint.
@@ -1307,6 +1319,10 @@ struct SealedCheckpoint {
     outgoing: Vec<checkpoint::Append>,
     /// What its write keeps, by which the next checkpoint tells whether it would keep anything else.
     keeping: Kept,
+    /// The entries of the journals it carries out that its write leaves.
+    left: Vec<u64>,
+    /// The operations its write says the session is done with.
+    over: Vec<KeptIdentity>,
 }
 
 /// A session [`Pool::stop`] saves, taken out of its slot, whose lock it keeps: a run that waits for
@@ -3173,13 +3189,16 @@ where
     }
 
     /// Whether `session` holds nothing a later call acts on: its inbox is
-    /// empty, its endpoint is quiet ([`Endpoint::is_quiet`]), and no call of a
+    /// empty, its endpoint is quiet ([`Endpoint::is_quiet`]), no call of a
     /// seam that waits runs whose answer only its machine would take
-    /// ([`SessionMachine::runs_seam_calls`]).
+    /// ([`SessionMachine::runs_seam_calls`]), and none it gave up is still in
+    /// hand, whose request only this tenure deletes
+    /// ([`Tenure::has_one_in_hand`]).
     fn is_quiet(&self, slot: &Slot<F::Machine, T, E>, session: &Live<F::Machine, T, E>) -> bool {
         hold(&slot.inbox).is_empty()
             && lock(&session.endpoint).is_quiet()
             && !session.machine.runs_seam_calls()
+            && !session.tenure.has_one_in_hand()
     }
 
     /// Tell what became of `input`, an envelope for `key` that no session
@@ -3638,7 +3657,7 @@ where
             held.granted(lease.fence, now);
             held.asked_at(lease.fence, monotonic);
         }
-        let built = self.build(key, now);
+        let built = self.build(&Arc::new(Tenure::new(key, lease.fence)), now);
         // Started, restored, or refused for good: the one session is not to be started again by
         // itself. One refused for what passes is.
         if !built.as_ref().is_err_and(Refusal::passes) {
@@ -3656,9 +3675,10 @@ where
         built
     }
 
-    /// The session `key` as its last durable checkpoint holds it, or a new
+    /// The session held in `tenure` as its last durable checkpoint holds it, or a new
     /// one, at `now`.
-    fn build(&self, key: &str, now: u64) -> Result<Live<F::Machine, T, E>, Refusal> {
+    fn build(&self, tenure: &Arc<Tenure>, now: u64) -> Result<Live<F::Machine, T, E>, Refusal> {
+        let key = tenure.key();
         let not_built = |reason: String| {
             self.error(PoolError::NotBuilt {
                 key: key.to_string(),
@@ -3675,8 +3695,8 @@ where
             self.append_held(key, &loaded.checkpoint, now)?;
         }
         let mut machine = match &loaded {
-            Some(loaded) => self.restore(key, &loaded.checkpoint, &endpoint, now),
-            None => self.factory.start(key, &endpoint, now),
+            Some(loaded) => self.restore(tenure, &loaded.checkpoint, &endpoint, now),
+            None => self.factory.start(tenure, &endpoint, now),
         }
         .map_err(not_built)?;
         // docs/adr/0243, D2: the cursors the checkpoint keeps are the ones its next calls read.
@@ -3732,6 +3752,7 @@ where
         Ok(Live {
             machine,
             endpoint,
+            tenure: Arc::clone(tenure),
             version,
             sequence,
             earliest_due,
@@ -4031,14 +4052,14 @@ where
     /// told one may have been lost (SCE_MESH.md section 10.11).
     fn restore(
         &self,
-        key: &str,
+        tenure: &Arc<Tenure>,
         checkpoint: &Checkpoint,
         endpoint: &SessionEndpoint<T, E>,
         now: u64,
     ) -> Result<F::Machine, String> {
         let machine = self
             .factory
-            .restore(key, &checkpoint.state, endpoint, now)?;
+            .restore(tenure, &checkpoint.state, endpoint, now)?;
         lock(endpoint).restore(checkpoint).map_err(|error| {
             alloc::format!("the session's endpoint cannot be restored: {error}")
         })?;
@@ -4553,6 +4574,19 @@ where
             Err(Unplanned::NoValue(reason)) => return Err(not_made(reason)),
             Err(Unplanned::Unread(failure)) => return Err(self.unsaved(key, failure)),
         };
+        // docs/adr/0150, the amendment of 2026-12-27: the operations no restore from this state, and
+        // no later step of the session, starts again, whose requests the write deletes; and
+        // docs/adr/0243, D6, the entries it left, but for one a call is still in hand for.
+        let carried: Vec<u64> = carried_out(&session.machine, &session.followed).collect();
+        let over = session
+            .tenure
+            .over(|operation| started_again(operation, &state, &carried));
+        let left: Vec<u64> = session
+            .left
+            .iter()
+            .copied()
+            .filter(|position| !session.tenure.carries_out(*position))
+            .collect();
         let sequence = session.sequence.saturating_add(1);
         let sealed = {
             let mut endpoint = lock(&session.endpoint);
@@ -4636,7 +4670,8 @@ where
                 notes_through: session.notes_through,
                 now_ms: now,
                 sessions: &[],
-                left: &session.left,
+                left: &left,
+                over: &over,
                 under: &under,
                 values: &changelogs,
                 queue: &enqueues,
@@ -4670,6 +4705,8 @@ where
             outbound,
             outgoing,
             keeping,
+            left,
+            over,
         };
         match write {
             Ok(write) => Ok((sealed, write)),
@@ -4696,7 +4733,10 @@ where
                 session.facts.clear();
                 session.observed.clear();
                 session.revoked.clear();
-                session.left.clear();
+                session
+                    .left
+                    .retain(|position| !sealed.left.contains(position));
+                session.tenure.deleted(&sealed.over);
                 session.under.clear();
                 if let Some(outboxes) = &self.outboxes {
                     let given = sealed.outbound.iter().map(given_of);
@@ -4832,19 +4872,17 @@ where
             // docs/adr/0243, D6: the removal leaves the entries it carries out, the last it took of
             // each journal among them.
             let mut left = finished.left.clone();
-            left.extend(
-                finished
-                    .machine
-                    .carries()
-                    .iter()
-                    .filter_map(|journal| finished.followed.get(*journal)),
-            );
+            left.extend(carried_out(&finished.machine, &finished.followed));
+            // docs/adr/0150, the amendment of 2026-12-27: and it is done with every operation, those
+            // in hand among them, which keep nothing from here on.
+            let over = finished.tenure.end();
             let nothing_kept_by_the_removal = host_sessions.is_empty()
                 && facts.is_empty()
                 && outgoing.is_empty()
                 && observed.is_empty()
                 && revoked.is_empty()
-                && left.is_empty();
+                && left.is_empty()
+                && over.is_empty();
             let removed =
                 if finished.version == 0 && outbound.is_empty() && nothing_kept_by_the_removal {
                     Ok(None)
@@ -4875,6 +4913,7 @@ where
                                 now_ms: now,
                                 sessions: &host_session_ids,
                                 left: &left,
+                                over: &over,
                                 under: &under,
                                 queue: &enqueues,
                                 revoked: &revoked,
@@ -5415,6 +5454,32 @@ fn sessions_with_host_starts<M: SessionMachine>(machine: &M, wall_now_ms: u64) -
     ids
 }
 
+/// The positions of the entries `machine` carries out (`sce:for`, docs/adr/0243, D6): the last its
+/// session took, as `followed` holds it, of each journal its calls are made for.
+fn carried_out<'a, M: SessionMachine>(
+    machine: &'a M,
+    followed: &'a BTreeMap<String, u64>,
+) -> impl Iterator<Item = u64> + 'a {
+    machine
+        .carries()
+        .iter()
+        .filter_map(|journal| followed.get(*journal).copied())
+}
+
+/// Whether a session whose store holds `state` may start `operation` again (docs/adr/0150, the
+/// amendment of 2026-12-27): an invocation the state holds running, which a restore starts again
+/// under its number, and a call made for one of the entries `carried` it carries out, which its
+/// document may start again too. An invocation that ended is started no more: the next start of its
+/// `<invoke>` takes the next number, and a child started again another id.
+fn started_again(operation: &OperationIdentity<'_>, state: &SavedState, carried: &[u64]) -> bool {
+    match operation {
+        OperationIdentity::Invocation(made) => {
+            state.runs_host_invoke(made.session, made.invoke, made.start)
+        }
+        OperationIdentity::Fact(made) => carried.contains(&made.position),
+    }
+}
+
 /// The fence of the lease `slot` holds, if it holds one.
 fn fence_of<M, T, E>(slot: &Slot<M, T, E>) -> Option<u64> {
     hold(&slot.lease).fence()
@@ -5589,6 +5654,7 @@ mod tests {
     mod exchanges;
     mod following;
     mod journal;
+    mod keeping;
     mod opening;
     mod pulling;
     mod queuing;
@@ -6084,7 +6150,7 @@ mod tests {
 
         fn start(
             &self,
-            key: &str,
+            tenure: &Arc<Tenure>,
             endpoint: &SessionEndpoint<Wire, Clock>,
             _wall_now_ms: u64,
         ) -> Result<Room, String> {
@@ -6093,7 +6159,7 @@ mod tests {
                 return Err("its parts are not there".to_string());
             }
             Ok(Room {
-                key: key.to_string(),
+                key: tenure.key().to_string(),
                 members: 0,
                 reminders: Vec::new(),
                 answering: None,
@@ -6105,7 +6171,7 @@ mod tests {
 
         fn restore(
             &self,
-            key: &str,
+            tenure: &Arc<Tenure>,
             state: &SavedState,
             endpoint: &SessionEndpoint<Wire, Clock>,
             _wall_now_ms: u64,
@@ -6113,7 +6179,7 @@ mod tests {
             let (members, reminders) = room_of(state)?;
             self.probe.restored.fetch_add(1, Ordering::SeqCst);
             Ok(Room {
-                key: key.to_string(),
+                key: tenure.key().to_string(),
                 members,
                 reminders,
                 answering: answering_of(state),

@@ -132,7 +132,7 @@ impl SessionFactory<Wire, Clock> for Boards {
 
     fn start(
         &self,
-        _key: &str,
+        _tenure: &Arc<Tenure>,
         endpoint: &SessionEndpoint<Wire, Clock>,
         _wall_now_ms: u64,
     ) -> Result<Board, String> {
@@ -146,7 +146,7 @@ impl SessionFactory<Wire, Clock> for Boards {
 
     fn restore(
         &self,
-        _key: &str,
+        _tenure: &Arc<Tenure>,
         state: &SavedState,
         endpoint: &SessionEndpoint<Wire, Clock>,
         _wall_now_ms: u64,

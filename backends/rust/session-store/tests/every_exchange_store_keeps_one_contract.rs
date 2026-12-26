@@ -19,6 +19,8 @@ macro_rules! kit {
                 handles_share_the_requests,
                 a_removal_of_a_session_deletes_its_identities_requests,
                 a_write_that_leaves_an_entry_deletes_its_requests,
+                a_write_deletes_the_requests_of_the_operations_it_names,
+                a_request_is_kept_only_under_the_lease_held,
             ]
         );
     };
