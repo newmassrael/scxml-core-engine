@@ -79,6 +79,8 @@
   so the profile's runs, and what C3 compares of them, are unchanged. A stopped run has none of the five verdicts and
   no sixth: a verdict judges the system under test by a test case that ended, and a stop says nothing of that system. So
   it writes no `test-case-ended`, and its records are no log C3 compares.
+  Amended 2026-12-26 by ADR 0102: octets the system under test sent that no codec reads are a message of the test case
+  and no fault of the test system, so section 4's `error` is not set for them (`docs/SCE_TEST_PROFILE.md` §2.2).
 - Date: 2026-11-06
 - Scope:
   - a test profile of SCE documents: new forge kinds, new executable content, a verdict model, port and timer
@@ -265,8 +267,9 @@ features of a suite is itself a valid suite.
 - Each component has a local test verdict, initially `none`.
 - `setverdict` follows TTCN-3's overwriting rule: the new local verdict is the greater of the old one and the given
   value, in the order `none < pass < inconclusive < fail`.
-- `error` dominates every other value, and only the runtime sets it. It records a test-system fault: an adapter or
-  codec failure, a dynamic error, a component that does not terminate within its guard timer, or an equivalence or
+- `error` dominates every other value, and only the runtime sets it. It records a test-system fault: an adapter
+  failure, a codec failure of a value (octets of the system under test no codec reads are a message, amended
+  2026-12-26), a dynamic error, a component that does not terminate within its guard timer, or an equivalence or
   codec disagreement under §6.
 - The test case verdict is the greatest over the MTC and all PTCs. The runtime computes it, not the document.
 

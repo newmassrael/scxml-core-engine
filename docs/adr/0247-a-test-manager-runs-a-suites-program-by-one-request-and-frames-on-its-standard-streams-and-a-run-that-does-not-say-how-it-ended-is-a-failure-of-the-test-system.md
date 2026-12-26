@@ -1,7 +1,10 @@
 # ADR 0247 — A test manager runs a suite's program by one request and frames on its standard streams, and a run that does not say how it ended is a failure of the test system
 
 - Status: Accepted (2026-12-26); the answers of the consumers and of the first adapter's author, of 2026-12-25, are
-  worked in and listed at the end
+  worked in and listed at the end.
+  Amended 2026-12-26 by ADR 0102's amendment of that day, before any program writes a frame: octets no codec reads are
+  a message of the test case, so D6 has another example and P13 another word of a codec failure, and a `record` frame
+  says why they could not be read (D8).
 - Date: 2026-12-25
 - Scope: the wire schemas `schemas/sce-test-run-request.v1.schema.json` and
   `schemas/sce-test-run-frame.v1.schema.json` (new) and their rows of `SCE_WIRE_CONTRACTS.md`; the exchanges
@@ -339,8 +342,8 @@ Each has `records` and `crossings`, the counts of the frames above it, and `fail
 `described`, a `check` `accepted`, and any request `refused` (D4).
 
 **The line between the verdict `error` and a failure** is where the cause lies. `error` says that the test case cannot
-be carried out as its documents say: a division by zero, a message to a component that is gone, octets its codec does
-not read, a guard that ran out, a case that waits for nothing. On any sound test bed the same inputs end the same way,
+be carried out as its documents say: a division by zero, a message to a component that is gone, a value its codec does
+not write, a guard that ran out, a case that waits for nothing. On any sound test bed the same inputs end the same way,
 so it is a statement about the test case, and a verdict. A failure of the test system says that this test bed could
 not carry it out now. It says nothing of the test case nor of the system under test, so it is no verdict, and the way
 to answer it is to mend the bed and run again. Both are kept from ever being a pass by being neither of them `pass`,
@@ -643,11 +646,14 @@ alters bytes, which pipes do not do.
 
 ### D8. The records and the crossings are given one at a time, and the log and the trace are put together from them
 
-A `record` holds one record of `sce-test-log.v1`, unchanged. A `crossing` holds one message of `sce-test-trace.v1`,
-unchanged, with its `direction`: an input as the run takes it, an output once the adapter has taken it. The frames
-stand in the order the run made them. The crossing of a sent message stands directly after its `message-sent`, and the
-crossings of the inputs one call returned stand before the `message-detected` of the first of them. The manager puts
-the two documents together:
+A `record` holds one record of `sce-test-log.v1`, unchanged. Where that is the `message-detected` of octets no codec
+reads (ADR 0102, amendment of 2026-12-26), which holds the `octets` whole, the frame says beside it why, in `detail`,
+and no other frame of a `record` has one. It is no member of the record: the log is compared byte for byte with that of
+a run whose codec words its refusals in another way. A `crossing` holds one message of `sce-test-trace.v1`, unchanged,
+with its `direction`: an input as the run takes it, an output once the adapter has taken it. The frames stand in the
+order the run made them. The crossing of a sent message stands directly after its `message-sent`, and the crossings of
+the inputs one call returned stand before the `message-detected` of the first of them. The manager puts the two
+documents together:
 
 - **the trace**: `schema` `sce-test-trace.v1`, the `suite`.`name` of `hello`, the `test_case` of `started`, `inputs`
   the crossings whose direction is `input` and `outputs` those whose direction is `output`, each in their order;
@@ -933,7 +939,8 @@ it is read, and a program that dies has not written the last one.
 > not be carried out as its documents say, and it is a verdict on the test case. The runtime sets it for:
 >
 > - a dynamic error (-4 §8.6.2 d, §9.17.3), among them the send of a template whose `<sce:replace>` replaces octets past
->   the end of its parameter's value (-1 Annex C, `replace`; §11.4), and a codec failure (docs/adr/0102, section 2.3);
+>   the end of its parameter's value (-1 Annex C, `replace`; §11.4), and the codec failure of a value, one the test
+>   case sends or one an input hands (docs/adr/0102, section 2.3; octets no codec reads are a message, §2.2);
 > - the guard of §4.11;
 > - a test case that can never end (as today);
 > - a disagreement under ADR 0091 C3, which the lane records after the run.

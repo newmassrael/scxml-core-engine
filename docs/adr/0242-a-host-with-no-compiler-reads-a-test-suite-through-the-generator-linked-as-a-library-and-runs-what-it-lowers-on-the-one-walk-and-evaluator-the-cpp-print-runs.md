@@ -642,8 +642,8 @@ Each step lands with its own acceptance.
 7. **The C++ print is the image.** `sce-codegen generate` for C++ on the six kinds writes the image as a constant and
    the binding to the runtime of steps 5 and 6. Acceptance: every committed expected log holds on the C++ lane byte for
    byte, those of suites whose system ports carry a codec message type among them, with an `octets` trace holding a
-   frame its codec refuses (`message-detected`, then the `error` of ADR 0102 section 2.3); for each document the
-   printed constant is the image step 4 emits.
+   frame its codec refuses (`message-detected` with the frame's `octets`, which a receive any takes: ADR 0102, amendment
+   of 2026-12-26); for each document the printed constant is the image step 4 emits.
 8. **The library.** The crate of D1 with both entry points, its C header and the test that holds them together, the
    reader function and its root, the seams' registration, the diagnostics. Acceptance: a C++ program given only the
    library and the runtime reads `job_suite` from disk and runs it; for every fixture with a trace, the read run's log

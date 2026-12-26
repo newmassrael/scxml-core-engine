@@ -71,6 +71,12 @@ port is appended to the queue of the port it is connected to (-4 §8.3.3.1, §9.
 appended to the queue of the component port mapped to the system port it arrived on (-4 §8.6.1.2 b). Queues of
 different ports are never merged (ADR 0091 §5).
 
+A message of the SUT that crosses as octets may be one nobody can read: octets their codec refuses, that end before the
+message does or of which some are left, or a frame past the bound of the octets message type (§11.3). It is a message of
+the queue as every other is, with its type's name and its octets in place of a value (ADR 0102, amendment of
+2026-12-26): no template matches it, since there is no value of the type (-1 §22.2.2, NOTE 2), a receive any takes it
+(§4.2), and where no branch does it stays at the head.
+
 A port of the profile is connected to at most one other port, or mapped to one system port. -1 allows one-to-many
 connections; the profile does not (§8.1), because the sender of a message is then always known from the port it
 arrived on, and no receive needs a `from` clause.
@@ -168,7 +174,7 @@ A transition of an alt state is one branch. Its kind is given by one attribute:
 | Branch | Form | Matches on the snapshot when | Adopts |
 |---|---|---|---|
 | receive | `<transition sce:receive="p" sce:test-template="t">` | `p.SNAP-VALUE` is present and matches `t` (§6) | -4 §9.37; -1 §22.2.2 |
-| receive any | `<transition sce:receive="p">` | `p.SNAP-VALUE` is present | -4 §9.37 with no matching specification |
+| receive any | `<transition sce:receive="p">` | `p.SNAP-VALUE` is present, octets no codec reads among them (§2.2) | -4 §9.37 with no matching specification |
 | timeout | `<transition sce:timeout="T">` | `T.SNAP-STATUS == TIMEOUT` | -4 §9.55; -1 §23.6 |
 | done | `<transition event="done.invoke.<id>">` | the PTC the state's `<invoke id="<id>">` created is in the snapshot's `DONE` | -4 §9.16; -1 §21.3.7 |
 
@@ -338,7 +344,8 @@ component's variables (-4 §9.3.2). A `cond` may not read the received message (
 - a test case that can never end: no branch of any component fires on a round's snapshot, and there is no instant to
   advance `NOW` to (§3.3), so every later round would be the same. -4 gives such a run no verdict, because it never
   ends; the profile ends it, and with `error`, because the document did not decide its outcome;
-- a codec or adapter failure;
+- an adapter failure, and a codec failure of a value: one the test case sends, or one an input hands (ADR 0102 §2.3).
+  Octets of the SUT that no codec reads are none: they are a message (§2.2);
 - a disagreement under ADR 0091 C3, which the lane records after the run.
 
 ### 5.3 P14 — The test case verdict
@@ -485,9 +492,9 @@ and each rule names the construct of the semantics above that it preserves.
 
 | # | Profile | TTCN-3 | Rule of the semantics |
 |---|---|---|---|
-| E1 | `event-schema`, `enum`, `union`; a `codec` a document names as a message type; the first `test-port-type`, by its unit name, that lists the octets message type of a bound | types module, per §6.3; a codec as its record view's `type record` with `with { encode "<encoding>" }` and the records the view holds (docs/adr/0102, section 1.4) | §6.3 |
+| E1 | `event-schema`, `enum`, `union`; a `codec` a document names as a message type; the first `test-port-type`, by its unit name, that lists the octets message type of a bound, and the first that takes octets in | types module, per §6.3; a codec as its record view's `type record` with `with { encode "<encoding>" }` and the records the view holds (docs/adr/0102, section 1.4) | §6.3 |
 | E2 | `test-template` | a template, with each mechanism of §6.1 written as -1 writes it, and a `<sce:replace param="p" index="i" value="h"/>` as `replace(p, i, n, 'h'O)`, `n` the octets `h` writes (-1 Annex C) | §6 |
-| E3 | `test-port-type` | a message port type with its `in`, `out`, `inout` lists, stated explicitly, and its `<sce:map-parameter>`s as its `map param` list (-1 §6.2.9) | §2.2 |
+| E3 | `test-port-type` | a message port type with its `in`, `out`, `inout` lists, stated explicitly, `in unreadable_octets` last where it takes octets in (§9.5), and its `<sce:map-parameter>`s as its `map param` list (-1 §6.2.9) | §2.2 |
 | E4 | `test-component` (its declarations) | a component type with its ports, timers and variables | §2.1 |
 | E5 | `test-component` (its statechart) | a function that `runs on` that component type (E6 to E11) | P1–P10 |
 | E6 | an atomic state | a label, then: the checks of its eventless transitions in document order, each a `goto` if taken; then the start of its pending invocations; then an `alt` | P1, P4, P9 |
@@ -615,10 +622,12 @@ three checks:
    (`form`): E1 a type of the document's kind, name, fields, variants or alternatives (a union's in its tag enum's
    order) and its codec functions, declared only for a type a system port carries; of a port type that lists the
    octets message type of a bound first, by its unit name, that type, an `octetstring` of the bound's length, and
-   its codec functions (docs/adr/0102, amendment of 2026-12-23); a codec's record view and its
+   its codec functions (docs/adr/0102, amendment of 2026-12-23); of the one that takes octets in first, the record
+   `unreadable_octets` (its amendment of 2026-12-26); a codec's record view and its
    line records with the fields the validator derives on its own from the codec's entries (the tables of
    docs/adr/0102, sections 4.1 and 4.3), the view with the `encode` attribute of the codec's encoding and format; E2 a template of its name, type and formal parameters; E3 a port type of its
-   messages and their directions and its `map param` list; E4 a component type and its ports, timers and variables by name and type; E5 a
+   messages and their directions, `in unreadable_octets` last exactly where it takes octets in, and its `map param`
+   list; E4 a component type and its ports, timers and variables by name and type; E5 a
    function that runs on its component, in the system of its configuration exactly where a map of a PTC of that
    configuration hands the system adapter something; E6 a label for the atomic state and an `if` for a guarded eventless
    transition; E7 an `alt`; E8 an alternative that receives on the transition's port with its template, or waits
@@ -715,7 +724,8 @@ module, the test log and the witness need no mapping between two names of one th
   of its system component type's scope. The names the export makes are in the same scopes: the eight integer types,
   the modules `S` and `S_Types`, the codec functions and their parameters `msg` and `octets`, each component's
   functions, the module parameter `PICS_<NAME>` of each feature (E15), and the locals of a function, `v_<ptc>` for
-  each PTC it creates and `v_<record>` for each record a branch of it receives into a variable. Where a made name
+  each PTC it creates and `v_<record>` for each record a branch of it receives into a variable; and, in a suite with a
+  port type that takes octets in, the record `unreadable_octets`. Where a made name
   and a written one collide, the written one is refused.
 
 **Types (E1).** The types module holds, in this order:
@@ -735,6 +745,13 @@ module, the test log and the witness need no mapping between two names of one th
   its view holds, is not written: the behaviour module imports that module (E16) and the manifest states the types.
   A codec bound to no module that is neither CBOR nor content-line is refused by name, naming step 8 of
   docs/adr/0102;
+- among them, by its name, where a port type of the suite takes octets in, the record of those no codec reads
+  (docs/adr/0102, amendment of 2026-12-26), `type record unreadable_octets { charstring message_type, octetstring octets
+  }`: the name of the type the octets were to be of, and the octets as they came, whole. A port type takes octets in
+  where a message of its `in` list is of a codec or of the octets message type (§11.3). The test port enqueues one for
+  octets `dec_R` does not read whole or a frame past the bound; no template of the suite is of it, so no receive with a
+  template takes it and a receive any does (§2.2). It is no message type: it travels under no event, has no `encode`
+  attribute and no codec function;
 - for each type a system port of the suite carries, in the order of the types' names, its codec:
   `external function enc_R(in R msg) return octetstring;` and
   `external function dec_R(inout octetstring octets, out R msg) return integer;`. The export declares them and does
@@ -770,9 +787,11 @@ of §6.1 is written as -1 Annex B.1 writes it:
 
 **Port types (E3).** Each port type is `type port P message { d T; … }`, each message in document order with its
 direction, `in`, `out` or `inout`, so its `in` and `out` lists are stated explicitly, as Eclipse Titan requires
-(ADR 0091 answer 1). Where the port type declares map parameters (§11.3), its `map param` list follows, `map param (in T
-name, … );` (-1 §6.2.9), each on its line in document order, the bound of a text or a byte string stated beside it as a
-field's is.
+(ADR 0091 answer 1), and last, where the port type takes octets in, `in unreadable_octets;`, since the queue of a port
+holds values of the types it lists. Every such port type lists it, a component's as well as a system port's, since a
+`map` asks that the component's take in all the system's does (-1 §21.1.1 c). Where the port type declares map
+parameters (§11.3), its `map param` list follows, `map param (in T name, … );` (-1 §6.2.9), each on its line in document
+order, the bound of a text or a byte string stated beside it as a field's is.
 
 **Maps (E11, E14).** A `<sce:map>` is `map(c:p, system:s);`, and one that gives parameters `map(c:p, system:s) param (name
 := value, …);` (-1 §21.1.1): each parameter the port type of `s` declares, by its name (-1 §5.4.2) and in the order that
@@ -1017,12 +1036,12 @@ A port of `job_port` sends and receives a job's status, `job_status.scxml`, and 
 - `<sce:message type="octets" max-size="N">` names the octets message type of the bound N (ADR 0102, amendment of
   2026-12-23): a message that is its octets, at most N of them, which the system adapter is handed as they are
   written and no codec encodes, for a test that sends a frame no codec writes, and which it hands the run as they
-  are and no codec decodes, for a port whose frames no codec reads; a frame past the bound ends the test case with
-  `error`, as one a codec refuses does. `octets` is a reserved type name, read
-  from no import, and `max-size`, a positive integer, is required on it and bounds it alone. Its name is
-  `octets_<N>`: the type of a message of it in the test log, the event it travels under, and the type the types
-  module declares. A template of it is a template of `bytes[N]`, an octets literal or a bytes expression, sent or received on a
-  port whose type lists the octets message type of that bound (§11.5).
+  are and no codec decodes, for a port whose frames no codec reads; a frame past the bound is a message no template
+  matches, whole, as octets a codec refuses are (§2.2). `octets` is a reserved type name, read from no import, and
+  `max-size`, a positive integer, is required on it and bounds it alone. Its name is `octets_<N>`: the type of a message
+  of it in the test log, the event it travels under, and the type the types module declares. A template of it is a
+  template of `bytes[N]`, an octets literal or a bytes expression, sent or received on a port whose type lists the
+  octets message type of that bound (§11.5).
 - The `in` list of a port type is the set of messages with direction `in` or `inout`, and the `out` list is the set
   with `out` or `inout`. §11.6 checks ports against each other by these lists.
 - `<sce:map-parameter id type>`, any number, declares a value the system adapter is handed with a system port of the
@@ -2195,11 +2214,12 @@ its queue before it returns.
 
 A round:
 
-1. Deliver every input of the system adapter and every timer expiry due at `NOW` (§3.2 step 2). An input of a codec
-   type is decoded first, and a value of one handed by the adapter is encoded and then decoded; a codec failure is a
-   dynamic error of the component the system port is mapped to, and nothing more is delivered (docs/adr/0102,
-   sections 2.2 and 2.3). A send of a codec type to a system port is encoded after its `message-sent`, and the
-   sender's codec failure is a dynamic error the same way.
+1. Deliver every input of the system adapter and every timer expiry due at `NOW` (§3.2 step 2), each in its turn. The
+   octets of an input of a codec type are decoded first, and octets it does not read are queued as they came, a message
+   no template matches (§2.2). A value of a codec type handed by the adapter is encoded and then decoded, and a codec
+   failure of either is a dynamic error of the component the system port is mapped to, and nothing more is delivered
+   (docs/adr/0102, sections 2.2 and 2.3, and its amendment of 2026-12-26). A send of a codec type to a system port is
+   encoded after its `message-sent`, and the sender's codec failure is a dynamic error the same way.
 2. Take every waiting component's snapshot, then deliver the snapshot event to each, in that order, skipping a
    component removed or terminated earlier in the round. Once the MTC has terminated, or the run has met a dynamic
    error, nothing more is delivered.
@@ -2290,8 +2310,8 @@ the points of the semantics this table names:
 | `component-created` | `component`, `type` | when the run creates a component, before its machine starts: the MTC as the test case starts, a PTC when the invocation that creates it starts | P9 |
 | `component-killed` | `component` | when the exit of the state that invoked a PTC removes it, whether it still runs or is already done: after that state's `<onexit>`, as the exit cancels the state's invocations (§scxml-D exitStates), and before what the macrostep does next. The kill of a PTC that is not present writes nothing. The removal of every PTC still present when the MTC terminates (P10), when the guard is reached (P11) or when the run ends in error (P13) writes none: it is the end of the test case, which `test-case-ended` records | P9 |
 | `message-sent` | `component`, `port`, `type`, `value` | when a component sends, before the message is appended to the connected port or handed to the system adapter | P6 |
-| `message-detected` | `component`, `port`, `type`, `value` | when the run appends a message of the system adapter to the queue of the port its system port is mapped to, in step 1 of a round (§12.4), after it is decoded and before any snapshot of the round: the component and its port, and the value. Written for every input, an event schema's included; an input that no port maps, or whose component is not present, writes only the dynamic error. TCI names the event `tliMDetected_m` (docs/adr/0102, section 2.4) | §3.2 step 2 |
-| `message-received` | `component`, `port`, `type`, `value` | when a receive branch removes the head of its port, before the branch's content runs: the message was received and matched | P4 step 1 |
+| `message-detected` | `component`, `port`, `type`, and `value` or `octets` | when the run appends a message of the system adapter to the queue of the port its system port is mapped to, in step 1 of a round (§12.4), after it is decoded and before any snapshot of the round: the component and its port, and the value, or the `octets` no codec reads (below). Written for every input, an event schema's included; an input that no port maps, or whose component is not present, writes only the dynamic error. TCI names the event `tliMDetected_m` (docs/adr/0102, section 2.4) | §3.2 step 2 |
+| `message-received` | `component`, `port`, `type`, and `value` or `octets` | when a receive branch removes the head of its port, before the branch's content runs: the message was received and matched, or taken by a receive any, which alone takes `octets` | P4 step 1 |
 | `timer-started` | `component`, `timer`, `duration_us` | at `<sce:start-timer>`, a restart of a running timer included | P7 |
 | `timer-stopped` | `component`, `timer` | at `<sce:stop-timer>` of a running timer. The stop of one that is not running changes nothing and writes nothing | P7 |
 | `timer-timed-out` | `component`, `timer` | when a timeout branch takes its timer, before the branch's content runs. An expiry no branch takes writes nothing | P4 step 1 |
@@ -2334,6 +2354,19 @@ lines of the result keep it.
 types module of the export names it (rule E1, §9.5): the unit name of its `event-schema` document, the stem of the
 document's file in lower snake case. Two records of one shape are then two types in the log, as they are on the TTCN-3
 side.
+
+**Octets no codec reads.** A `message-detected` and a `message-received` hold exactly one of `value` and `octets`:
+`octets` where the message is octets of the SUT no codec reads (§2.2), as they came and whole, however many they are, in
+upper-case hex, two digits each, as the trace writes them. `type` is the type they were to be of:
+
+```json
+{"at":"100","component":"mtc","kind":"message-detected","octets":"0300250104","port":"sut","type":"frame"}
+```
+
+Every other record of a message holds its value. Why the octets could not be read is no part of the log, for the reason
+a dynamic error has none: each side reads with a codec of its own and words a refusal in its own way, so a reason would
+make two codecs that agree a disagreement of C3. It stands in the lines of the result, in the record a sink is handed
+(Rust: `MessageContent::Unreadable`), and in the `record` frame of docs/adr/0247, as its `detail`.
 
 **The value form.** A message's `value` is in the canonical form of the profile's types (§6.3), built from texts, truth
 values, arrays and objects, and `null` for an absent element of a list alone:

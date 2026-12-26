@@ -102,8 +102,9 @@ document a different run. Each is the first place to look when section 7 finds a
    or guard when no branch can fire (§3.3, §12.4). A run is a function of the document and of the inputs the system
    adapter gives with their instants, so it does not depend on how fast the machine is.
 5. **`error` is not `fail`.** The runtime alone sets `error`: a guard that expires, a test case that can never end, a
-   codec or adapter failure, a dynamic error (§5.2). The document cannot set it. An old test whose harness counted
-   its time limit as `fail` ends in `error` when its guard expires (P11).
+   codec or adapter failure, a dynamic error (§5.2). An answer of the system under test nobody can read is none of
+   these: it is a message a receive any takes and no template matches (§2.2). The document cannot set it. An old test
+   whose harness counted its time limit as `fail` ends in `error` when its guard expires (P11).
 
 ## 4. A worked example
 
