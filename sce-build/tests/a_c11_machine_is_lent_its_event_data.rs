@@ -14,11 +14,12 @@
 use std::path::PathBuf;
 use std::process::Command;
 
+/// What the generator writes for `fixture`, into a directory of this call's
+/// own: the tests of this file run at once and more than one generates the same
+/// document, so in a directory they shared one would read a file another had
+/// just begun to write again.
 fn generate(fixture: &str) -> String {
-    let out_dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("a_c11_machine_is_lent_its_event_data")
-        .join(fixture);
-    std::fs::create_dir_all(&out_dir).expect("create scratch dir");
+    let out_dir = tempfile::TempDir::new().expect("create scratch dir");
     let status = Command::new(env!("CARGO_BIN_EXE_sce-codegen"))
         .arg("generate")
         .arg(
@@ -27,7 +28,7 @@ fn generate(fixture: &str) -> String {
                 .join(format!("{fixture}.scxml")),
         )
         .arg("-o")
-        .arg(&out_dir)
+        .arg(out_dir.path())
         .arg("-l")
         .arg("c11")
         .status()
@@ -37,7 +38,7 @@ fn generate(fixture: &str) -> String {
         "sce-codegen generate failed for {fixture}"
     );
     let mut combined = String::new();
-    for entry in std::fs::read_dir(&out_dir).expect("read scratch dir") {
+    for entry in std::fs::read_dir(out_dir.path()).expect("read scratch dir") {
         let path = entry.expect("dir entry").path();
         if path.is_file() {
             combined.push_str(&std::fs::read_to_string(&path).expect("read generated file"));
