@@ -13294,7 +13294,11 @@ The conversion is **codegen-effective** (not documentation-only):
   the language-idiomatic case-converted equivalent — `<id>Phys()`
   for Kotlin, `<Id>Phys()` for Go). The raw struct member retains
   its wire-level integer/float type; the accessor performs the
-  conversion in IEEE-754 double precision.
+  conversion in IEEE-754 double precision. The pair reads and writes
+  that member, so a field whose number the value does not always hold
+  in one has none: a field `sce:present-if` gates, and a length or a
+  count the encode derives, which a Rust value alone holds unless a
+  gate decides its content. A Swift codec prints none.
 * Transform `<data direction="in">` parameters and outputs may also
   declare a quantity. The generated `compute_*` function signature
   is unchanged (the function consumes raw, returns the body
