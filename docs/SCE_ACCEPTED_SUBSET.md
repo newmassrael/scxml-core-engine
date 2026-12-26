@@ -2489,8 +2489,12 @@ address two machines are bound on or whose bindings differ in what one address
 keeps, a peer that proves its name by `install` to one machine and by `key` to
 another, of which one server keeps one pin, a credential without what its kind
 asks or with what it does not read, or presented to a server or obtained at a
-token endpoint that `destinations` does not reach, and `read_every_ms` or `key_pins`
-left out where they are read or written where nothing reads them. The device,
+token endpoint that `destinations` does not reach, `read_every_ms` or `key_pins`
+left out where they are read or written where nothing reads them, and a name
+under the `limits:` of a machine it serves, each named: such a limit is the
+size of a collection whose document asks the deployment for it
+(`source="deploy"`), which no statechart holds, and a named bound is moved by
+the build (section 2.15). The device,
 the machines and the peer tables
 are generated as they are without the key: only
 `sce-codegen orchestrate --deploy <path> --server <name>` reads it further, and

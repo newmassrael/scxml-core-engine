@@ -814,6 +814,19 @@ fn validate_machines<'a>(
                  that is one session declares `sessions: {{ key_from: none }}`"
             )));
         }
+        // Only a collection document that asks the deployment for its size reads a limit, and a
+        // statechart, which is all a server is generated from, holds no collection.
+        if !machine.limits.is_empty() {
+            let mut limits: Vec<&str> = machine.limits.keys().map(String::as_str).collect();
+            limits.sort_unstable();
+            return Err(refuse(format!(
+                "'{name}' writes `{}` under its `limits:`, which nothing of a server reads: a \
+                 machine's limit is the size of a collection whose document asks the deployment \
+                 for it (`source=\"deploy\"`), and a statechart holds none. A named bound of the \
+                 machine's documents is moved by the build (`sce-codegen --limits`)",
+                limits.join("`, `")
+            )));
+        }
         let mut over_store = false;
         for (target, binding) in bindings(machine) {
             if binding.transport == "store" {
@@ -2127,6 +2140,35 @@ topology:
             );
             assert!(refused.reason.contains(says), "{says}: {}", refused.reason);
         }
+    }
+
+    /// ADR 0238, order step 8, item 12: a machine's `limits:` moves no named bound, and nothing a
+    /// server is generated from reads one, so a server's machine that writes some is refused, each
+    /// by its name. A machine no server serves is not: its collections are generated apart. Red if
+    /// a limit nobody reads is taken, which its author believes is held.
+    #[test]
+    fn a_limit_nothing_of_a_server_reads_is_refused_by_name() {
+        let limited = |machine: &str| {
+            let source = format!("        source: {machine}.scxml\n");
+            let yaml = deployment(SERVER);
+            assert!(yaml.contains(&source), "{source}");
+            yaml.replace(
+                &source,
+                &format!("{source}        limits: {{ scim_accounts: 16384, rows: 2 }}\n"),
+            )
+        };
+        parse_deploy_str(&limited("clock")).expect("a machine no server serves");
+        let refused = refusal(&limited("stock"));
+        assert_eq!(
+            (refused.keys.join("."), refused.value.as_deref()),
+            ("machines".to_string(), Some("stock"))
+        );
+        assert!(
+            refused.reason.contains("`rows`, `scim_accounts`")
+                && refused.reason.contains("--limits"),
+            "{}",
+            refused.reason
+        );
     }
 
     /// A refusal stands on the line of the key it is of. Red if its path leads elsewhere, or

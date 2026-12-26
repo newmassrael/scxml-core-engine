@@ -712,7 +712,8 @@ title or an address, is kept and answered to the client, and said nowhere.
 
 **The bounds** are of the build and not of `deploy.yaml`: a machine's variables have the size they were generated with.
 They are named, each with the size the library gives it, and a build moves them in its limits file
-(`sce-codegen --limits FILE`, docs/SCE_ACCEPTED_SUBSET.md section 2.15), `{"v": 1, "limits": {"scim_accounts": 4096}}`:
+(`sce-codegen --limits FILE`, docs/SCE_ACCEPTED_SUBSET.md section 2.15), `{"v": 1, "limits": {"scim_accounts": 4096}}`.
+Written under the `limits:` of a machine of a server, where nothing would read it, a name is refused:
 
 | Bound | Library | What it counts |
 |---|---|---|

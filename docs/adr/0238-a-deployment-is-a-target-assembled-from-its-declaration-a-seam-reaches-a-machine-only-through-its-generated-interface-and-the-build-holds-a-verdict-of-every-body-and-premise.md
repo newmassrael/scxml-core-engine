@@ -655,7 +655,8 @@ documents that it sends.
     `scim_group_members`, `scim_memberships` and `scim_values`, the values one resource has, are named bounds, and so
     are the page of a list and the nodes of an answer. A variable has the size its machine was generated with, so the
     build moves them, in its limits file (`sce-codegen --limits`, ADR 0050): the `limits:` of a machine's entry gives a
-    size to a collection that asks the deployment for one (`source="deploy"`) and to no named bound. A request that
+    size to a collection that asks the deployment for one (`source="deploy"`) and to no named bound, so a machine of
+    a server that writes one, which nothing would read, is refused by the name it wrote (2026-12-27). A request that
     would pass one changes nothing and is answered `507` (RFC 4918 section 11.5), its detail naming the bound; the
     server writes a line saying so to its standard error, without the request's content, and counts the answer by its
     status. Nothing is dropped.
