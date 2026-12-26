@@ -16,9 +16,9 @@
 // could never reach a final state — so done.state.<id>, which waits for every
 // region, never fired. The W3C suite has no fixture that pairs <parallel> with
 // <history>, which is why nothing caught it then. That region layer is gone;
-// completion is now CompletionAlgorithms::isInFinalState over the document's
-// child states, and this is the behaviour pinned where the old unit test
-// pinned the wrapper.
+// completion is now the engine's isInFinalState over the document's rows, whose
+// states hold no pseudo-state, and this is the behaviour pinned where the old
+// unit test pinned the wrapper.
 
 #include "runtime/EventRaiserImpl.h"
 #include "runtime/StateMachine.h"

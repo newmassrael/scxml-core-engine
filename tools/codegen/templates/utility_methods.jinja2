@@ -201,20 +201,16 @@
     // before its definition is complete").
 
 {% if model.has_parallel_states or model.uses_in_predicate %}
-    // W3C SCXML 5.9.2: Check if state is active (for In() predicate), over the
-    // configuration the run store holds. A script engine's worker thread asks
-    // it only while the engine waits for the evaluation that asks.
-    // ARCHITECTURE.md Zero Duplication: Use InPredicateHelper (Single Source of Truth)
+    // W3C SCXML 5.9.2: Check if state is active (for In() predicate): the bit
+    // of the state `stateId` names in the configuration the run store holds,
+    // and false for a text that names none. The name is held to the whole text,
+    // which may hold a NUL its lookup stops at. A script engine's worker thread
+    // asks it only while the engine waits for the evaluation that asks.
     bool isStateActive(const std::string& stateId) const {
-        const ::std::vector<State> active = getActiveStates();
-        // ARCHITECTURE.md: Delegate to InPredicateHelper for shared In() predicate logic
-        const bool result = ::SCE::InPredicateHelper::isStateActive(
-            active,
-            [](State s) { return getStateName(s); },
-            stateId
-        );
-        SCE_LOG_TRACE("AOT isStateActive: '{}' {} in the configuration (size={})",
-                  stateId, result ? "found" : "not found", active.size());
+        const std::optional<State> named = getStateFromName(stateId.c_str());
+        const bool result = named.has_value() && (stateId == getStateName(*named)) &&
+            engineRun_.contains(static_cast<sce_state_id_t>(*named));
+        SCE_LOG_TRACE("AOT isStateActive: '{}' {} in the configuration", stateId, result ? "found" : "not found");
         return result;
     }
 {% endif %}

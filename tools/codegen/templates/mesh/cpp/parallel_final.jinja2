@@ -44,19 +44,17 @@
 {% else %}
                 // SCE_MESH.md §14 rule 12 SinglePartition fallback:
                 // all regions of `<parallel>` live in one partition —
-                // equivalent to monolithic execution — so the legacy
-                // `ParallelCompletionHelper` path applies unchanged.
+                // equivalent to monolithic execution — so the machine asks
+                // for itself, as one with no partition does.
                 // W3C SCXML 3.4: Check if parent's parent (parallel state) is complete
                 // W3C SCXML 3.7.1: Generate done.state event when all regions reach final states
-                // Uses ParallelCompletionHelper (Zero Duplication - shared with Interpreter)
+                // Asked of the one engine's isInFinalState, as the Interpreter asks it
                 {
                     const auto parallelState = State::{{ model.states[state.parent].parent | capitalize }};
                     AOT_DEBUG("Checking parallel state {} completion after region {} final",
                              static_cast<int>(parallelState), "{{ state.parent }}");
 
-                    // W3C SCXML 3.4: Use shared Helper (ARCHITECTURE.md Zero Duplication Principle)
-                    if (::SCE::Core::ParallelCompletionHelper::areAllRegionsInFinal<State, {{ model.name }}Policy>(
-                            parallelState, getActiveStates())) {
+                    if (engineRun_.isInFinalState(ENGINE_TABLES, static_cast<sce_state_id_t>(parallelState))) {
                         AOT_DEBUG("All regions of parallel state {} are complete, generating done.state event",
                                  static_cast<int>(parallelState));
                         engine.raise(typename Engine::EventWithMetadata(Event::Done_state_{{ model.states[state.parent].parent }}));

@@ -112,4 +112,22 @@ TEST(ParallelCurrentStateAotTest, ALeafTargetIsLeftAlone) {
         << sm.getPolicy().getStateName(sm.getCurrentState()) << "`; active: " << describe(sm);
 }
 
+// W3C SCXML 5.9.2: what `In()` asks, over the same configuration: whether the
+// state of that id is active, and false for a text that is no state's id,
+// however it begins.
+TEST(ParallelCurrentStateAotTest, InIsAskedByTheWholeIdOfAState) {
+    Machine sm;
+    EXPECT_EQ(sm.initialize(), std::nullopt);
+
+    sm.processEvent(Machine::Event::Go);
+
+    for (const char *active : {"run", "counter", "within", "drive", "outer", "a"}) {
+        EXPECT_TRUE(sm.getPolicy().isStateActive(active)) << active << "; active: " << describe(sm);
+    }
+    EXPECT_FALSE(sm.getPolicy().isStateActive("b")) << "a state of the document that is not active";
+    EXPECT_FALSE(sm.getPolicy().isStateActive("nowhere")) << "no state of the document";
+    EXPECT_FALSE(sm.getPolicy().isStateActive("")) << "no state has an empty id";
+    EXPECT_FALSE(sm.getPolicy().isStateActive(std::string("a\0b", 3))) << "a longer text that begins with an active id";
+}
+
 }  // namespace SCE::Tests

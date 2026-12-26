@@ -7,24 +7,23 @@
 // The appendix defines it recursively: a compound state is in a final state
 // when one of its `<final>` children is active, a `<parallel>` when EVERY one
 // of its child states is, and nothing else ever is. The helper both C++
-// engines reached asked each region of a `<parallel>` for an active `<final>`
-// child instead. That is the compound case applied to every region, and a
-// region that is itself a `<parallel>` has no `<final>` child to find — so a
-// `<parallel>` holding one could never complete, however far its regions got.
+// engines once reached asked each region of a `<parallel>` for an active
+// `<final>` child instead. That is the compound case applied to every region,
+// and a region that is itself a `<parallel>` has no `<final>` child to find — so
+// a `<parallel>` holding one could never complete, however far its regions got.
 //
-// Both instantiations are exercised: the lambda form the Interpreter uses
-// (string ids) and the policy form the generated code calls
-// (`ParallelCompletionHelper::areAllRegionsInFinal` over an enum). The
-// document-level pair belongs with the seven-channel integration fixtures,
-// once every backend runs the appendix's microstep.
+// The rule is one procedure now, the engine's
+// (backends/c/runtime/include/sce/engine/procedures_final_state.h), which every
+// C11 machine, every generated C++ machine and the Interpreter run over a
+// document's rows. It is asked here in its C++ reading, as a generated machine
+// asks it: of the run store its policy holds.
 
-#include "core/ParallelCompletionHelper.h"
+#include "static/EngineRunStore.h"
 #include "gtest/gtest.h"
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
-#include <map>
-#include <optional>
-#include <string>
 #include <vector>
 
 namespace SCE {
@@ -37,49 +36,9 @@ namespace {
 //     right > rightPending, rightDone (final)
 //
 // `checks` is the region the old helper could never count: a `<parallel>`
-// among the regions of a `<parallel>`.
-
-// ── The Interpreter's instantiation: states are strings ──────────────────────
-
-const std::map<std::string, std::string> kParents = {
-    {"form", "run"},           {"filling", "form"},    {"formDone", "form"},    {"checks", "run"},
-    {"left", "checks"},        {"right", "checks"},    {"leftPending", "left"}, {"leftDone", "left"},
-    {"rightPending", "right"}, {"rightDone", "right"},
-};
-
-std::optional<std::string> parentOf(const std::string &id) {
-    const auto it = kParents.find(id);
-    if (it == kParents.end()) {
-        return std::nullopt;
-    }
-    return it->second;
-}
-
-bool isParallel(const std::string &id) {
-    return id == "run" || id == "checks";
-}
-
-std::vector<std::string> childStates(const std::string &id) {
-    if (id == "run") {
-        return {"form", "checks"};
-    }
-    if (id == "checks") {
-        return {"left", "right"};
-    }
-    return {};
-}
-
-bool isFinal(const std::string &id) {
-    return id == "formDone" || id == "leftDone" || id == "rightDone";
-}
-
-bool inFinal(const std::string &state, const std::vector<std::string> &configuration) {
-    return Core::CompletionAlgorithms::isInFinalState(state, configuration, parentOf, isParallel, childStates, isFinal);
-}
-
-// ── The AOT instantiation: states are an enum ────────────────────────────────
-
-enum class S : uint8_t {
+// among the regions of a `<parallel>`. Each state's enumerator is its position
+// in document order, which is its id in the rows.
+enum class S : std::uint16_t {
     Run,
     Form,
     Filling,
@@ -93,128 +52,86 @@ enum class S : uint8_t {
     RightDone,
 };
 
-struct EnumPolicy {
-    using State = S;
+constexpr std::size_t kStateCount = 11;
 
-    static std::optional<State> getParent(State s) {
-        switch (s) {
-        case S::Form:
-        case S::Checks:
-            return S::Run;
-        case S::Filling:
-        case S::FormDone:
-            return S::Form;
-        case S::Left:
-        case S::Right:
-            return S::Checks;
-        case S::LeftPending:
-        case S::LeftDone:
-            return S::Left;
-        case S::RightPending:
-        case S::RightDone:
-            return S::Right;
-        case S::Run:
-            break;
-        }
-        return std::nullopt;
-    }
+constexpr std::array<sce_state_row_t, kStateCount> kStates{{
+    SCE_STATE_ROW(SCE_ENGINE_ABSENT, SCE_STATE_KIND_PARALLEL, 10U, SCE_ENGINE_ABSENT), /* run */
+    SCE_STATE_ROW(0U, SCE_STATE_KIND_COMPOUND, 3U, 0U),                                /* form */
+    SCE_STATE_ROW(1U, SCE_STATE_KIND_ATOMIC, 2U, SCE_ENGINE_ABSENT),                   /* filling */
+    SCE_STATE_ROW(1U, SCE_STATE_KIND_FINAL, 3U, SCE_ENGINE_ABSENT),                    /* formDone */
+    SCE_STATE_ROW(0U, SCE_STATE_KIND_PARALLEL, 10U, SCE_ENGINE_ABSENT),                /* checks */
+    SCE_STATE_ROW(4U, SCE_STATE_KIND_COMPOUND, 7U, 1U),                                /* left */
+    SCE_STATE_ROW(5U, SCE_STATE_KIND_ATOMIC, 6U, SCE_ENGINE_ABSENT),                   /* leftPending */
+    SCE_STATE_ROW(5U, SCE_STATE_KIND_FINAL, 7U, SCE_ENGINE_ABSENT),                    /* leftDone */
+    SCE_STATE_ROW(4U, SCE_STATE_KIND_COMPOUND, 10U, 2U),                               /* right */
+    SCE_STATE_ROW(8U, SCE_STATE_KIND_ATOMIC, 9U, SCE_ENGINE_ABSENT),                   /* rightPending */
+    SCE_STATE_ROW(8U, SCE_STATE_KIND_FINAL, 10U, SCE_ENGINE_ABSENT),                   /* rightDone */
+}};
 
-    static bool isCompoundState(State s) {
-        return s == S::Form || s == S::Left || s == S::Right;
-    }
+// The initial transitions of form, left and right, and the document's own.
+constexpr std::array<sce_transition_row_t, 4> kTransitions{{
+    SCE_TRANSITION_ROW(1U, SCE_TARGET_STATE(2U), 0U, 0U),
+    SCE_TRANSITION_ROW(5U, SCE_TARGET_STATE(6U), 0U, 0U),
+    SCE_TRANSITION_ROW(8U, SCE_TARGET_STATE(9U), 0U, 0U),
+    SCE_TRANSITION_ROW(SCE_ENGINE_ABSENT, SCE_TARGET_STATE(0U), 0U, 0U),
+}};
 
-    static bool isParallelState(State s) {
-        return s == S::Run || s == S::Checks;
-    }
-
-    static std::vector<State> getChildStates(State s) {
-        switch (s) {
-        case S::Run:
-            return {S::Form, S::Checks};
-        case S::Form:
-            return {S::Filling, S::FormDone};
-        case S::Checks:
-            return {S::Left, S::Right};
-        case S::Left:
-            return {S::LeftPending, S::LeftDone};
-        case S::Right:
-            return {S::RightPending, S::RightDone};
-        default:
-            return {};
-        }
-    }
-
-    static std::vector<State> getParallelRegions(State s) {
-        return isParallelState(s) ? getChildStates(s) : std::vector<State>{};
-    }
-
-    static bool isDescendantOf(State candidate, State ancestor) {
-        for (auto current = getParent(candidate); current.has_value(); current = getParent(current.value())) {
-            if (current.value() == ancestor) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    static int getDocumentOrder(State s) {
-        return static_cast<int>(s);
-    }
-
-    static bool isFinalState(State s) {
-        return s == S::FormDone || s == S::LeftDone || s == S::RightDone;
-    }
+constexpr sce_document_tables_t kTables = {
+    kStates.data(),
+    nullptr,
+    kTransitions.data(),
+    nullptr,
+    static_cast<std::uint16_t>(kStateCount),
+    static_cast<std::uint16_t>(0U),
+    static_cast<std::uint16_t>(kTransitions.size()),
+    static_cast<sce_transition_id_t>(3U),
+    static_cast<sce_event_id_t>(0U),
+    &::SCE::Engine::sce_engine_general_walk,
+    nullptr,
+    nullptr,
+    nullptr,
+    &::SCE::Engine::sce_engine_parallel,
+    nullptr,
+    nullptr,
 };
 
-bool allRegionsFinal(S parallel, const std::vector<S> &configuration) {
-    return Core::ParallelCompletionHelper::areAllRegionsInFinal<S, EnumPolicy>(parallel, configuration);
+bool inFinal(S state, const std::vector<S> &configuration) {
+    Static::EngineRunStore<kStateCount, 0> run;
+    run.enter<S>(configuration);
+    return run.isInFinalState(kTables, static_cast<sce_state_id_t>(state));
 }
 
 }  // namespace
 
-TEST(CompletionAlgorithms, CompoundStateIsFinalWhenAFinalChildIsActive) {
-    EXPECT_TRUE(inFinal("form", {"run", "form", "formDone", "checks", "left", "leftPending", "right", "rightPending"}));
-    EXPECT_FALSE(inFinal("form", {"run", "form", "filling", "checks", "left", "leftPending", "right", "rightPending"}));
+TEST(IsInFinalState, ACompoundStateIsWhenAFinalChildIsActive) {
+    EXPECT_TRUE(inFinal(S::Form,
+                        {S::Run, S::Form, S::FormDone, S::Checks, S::Left, S::LeftPending, S::Right, S::RightPending}));
+    EXPECT_FALSE(
+        inFinal(S::Form, {S::Run, S::Form, S::Filling, S::Checks, S::Left, S::LeftPending, S::Right, S::RightPending}));
 }
 
-TEST(CompletionAlgorithms, NestedParallelIsFinalOnlyWhenEveryRegionIs) {
-    EXPECT_TRUE(inFinal("checks", {"checks", "left", "leftDone", "right", "rightDone"}));
-    EXPECT_FALSE(inFinal("checks", {"checks", "left", "leftDone", "right", "rightPending"}))
+TEST(IsInFinalState, AParallelIsOnlyWhenEveryRegionIs) {
+    EXPECT_TRUE(inFinal(S::Checks, {S::Checks, S::Left, S::LeftDone, S::Right, S::RightDone}));
+    EXPECT_FALSE(inFinal(S::Checks, {S::Checks, S::Left, S::LeftDone, S::Right, S::RightPending}))
         << "one region still pending leaves the <parallel> short of final";
 }
 
-TEST(CompletionAlgorithms, AParallelRegionOfAParallelCounts) {
-    const std::vector<std::string> complete = {"run",  "form",     "formDone", "checks",
-                                               "left", "leftDone", "right",    "rightDone"};
-    EXPECT_TRUE(inFinal("run", complete))
+TEST(IsInFinalState, AParallelRegionOfAParallelCounts) {
+    EXPECT_TRUE(
+        inFinal(S::Run, {S::Run, S::Form, S::FormDone, S::Checks, S::Left, S::LeftDone, S::Right, S::RightDone}))
         << "`checks` has no <final> child of its own; it is final because both of its regions are";
-
-    const std::vector<std::string> checksPending = {"run",  "form",     "formDone", "checks",
-                                                    "left", "leftDone", "right",    "rightPending"};
-    EXPECT_FALSE(inFinal("run", checksPending));
+    EXPECT_FALSE(
+        inFinal(S::Run, {S::Run, S::Form, S::FormDone, S::Checks, S::Left, S::LeftDone, S::Right, S::RightPending}));
+    EXPECT_FALSE(
+        inFinal(S::Run, {S::Run, S::Form, S::Filling, S::Checks, S::Left, S::LeftDone, S::Right, S::RightDone}));
 }
 
-TEST(CompletionAlgorithms, NeitherAnAtomicStateNorAFinalElementIsInAFinalState) {
-    const std::vector<std::string> configuration = {"run",  "form",        "formDone", "checks",
-                                                    "left", "leftPending", "right",    "rightPending"};
-    EXPECT_FALSE(inFinal("leftPending", configuration)) << "an atomic state has no <final> child to be active";
-    EXPECT_FALSE(inFinal("formDone", configuration))
+TEST(IsInFinalState, NeitherAnAtomicStateNorAFinalElementEverIs) {
+    const std::vector<S> configuration = {S::Run,  S::Form,        S::FormDone, S::Checks,
+                                          S::Left, S::LeftPending, S::Right,    S::RightPending};
+    EXPECT_FALSE(inFinal(S::LeftPending, configuration)) << "an atomic state has no <final> child to be active";
+    EXPECT_FALSE(inFinal(S::FormDone, configuration))
         << "being a <final> element is not being IN a final state — the predicate asks about children";
-}
-
-TEST(ParallelCompletionHelper, AParallelRegionOfAParallelCountsForTheGeneratedCode) {
-    EXPECT_TRUE(allRegionsFinal(
-        S::Run, {S::Run, S::Form, S::FormDone, S::Checks, S::Left, S::LeftDone, S::Right, S::RightDone}))
-        << "the form the generated code calls must agree with the appendix on a nested <parallel>";
-    EXPECT_FALSE(allRegionsFinal(
-        S::Run, {S::Run, S::Form, S::FormDone, S::Checks, S::Left, S::LeftDone, S::Right, S::RightPending}));
-    EXPECT_FALSE(allRegionsFinal(
-        S::Run, {S::Run, S::Form, S::Filling, S::Checks, S::Left, S::LeftDone, S::Right, S::RightDone}));
-}
-
-TEST(ParallelCompletionHelper, OnlyAParallelIsAskedAboutItsRegions) {
-    EXPECT_FALSE(allRegionsFinal(S::Form, {S::Run, S::Form, S::FormDone}))
-        << "a compound state has no regions; the question does not apply to it";
 }
 
 }  // namespace SCE

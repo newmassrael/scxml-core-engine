@@ -60,6 +60,13 @@ public:
         return ::SCE::Engine::sce_set_contains(configuration_.data(), state);
     }
 
+    /// Whether `state`, of the document whose rows are `tables`, is in a final
+    /// state: Appendix D's isInFinalState over the configuration, as the
+    /// engine's own procedure answers it for every machine.
+    bool isInFinalState(const sce_document_tables_t &tables, sce_state_id_t state) const noexcept {
+        return ::SCE::Engine::sce_engine_is_in_final_state(&tables, state, configuration_.data());
+    }
+
     /// The configuration, in document order.
     template <typename State> std::vector<State> states() const {
         return members<State>(configuration_.data());

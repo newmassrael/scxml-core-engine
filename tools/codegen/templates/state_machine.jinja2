@@ -294,11 +294,9 @@
 #include "core/EventMatchingHelper.h"
 {% endif %}
 {% if model.has_parallel_states %}
-#include "core/ParallelStateHelper.h"
 #include "core/ParallelTransitionHelper.h"
 #include "core/HierarchicalStateHelper.h"
 #include "core/ConflictResolutionHelper.h"
-#include "core/ParallelCompletionHelper.h"
 {% if model.partition_parallel_roles %}
 // SCE_MESH.md §14 rule 12 / §16.5 — distributed `<parallel>` runtime.
 #include "mesh/MeshEnvelope.h"
@@ -334,7 +332,6 @@
 #include "common/DoneDataHelper.h"
 {% endif %}
 {% endif %}
-#include "common/InPredicateHelper.h"
 {% if model.invokes | mesh_rpc | selectattr('srcexpr') | list | length > 0 %}
 #include <regex>  // SCE_MESH.md §9.5 srcexpr shape check.
 {% endif %}

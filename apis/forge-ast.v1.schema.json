@@ -9057,7 +9057,7 @@
           "type": "string"
         },
         {
-          "description": "All regions of this `<parallel>` live in this same partition — equivalent to a single-process parallel. The template uses the legacy `ParallelCompletionHelper` path (P0 body).",
+          "description": "All regions of this `<parallel>` live in this same partition — equivalent to a single-process parallel. The machine asks the engine's own isInFinalState of it.",
           "enum": [
             "SinglePartition"
           ],

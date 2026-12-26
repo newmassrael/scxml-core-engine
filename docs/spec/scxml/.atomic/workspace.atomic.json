@@ -1619,10 +1619,6 @@
           "kind": "implements"
         },
         {
-          "file": "sce/include/core/ParallelStateHelper.h",
-          "kind": "implements"
-        },
-        {
           "file": "sce/include/core/ParallelTransitionHelper.h",
           "symbol": "computeExitSet",
           "kind": "implements"
@@ -2823,25 +2819,6 @@
       "parent_section": "scxml-3",
       "decision_status": "active",
       "bindings": [
-        {
-          "file": "sce/include/core/ParallelCompletionHelper.h",
-          "symbol": "ParallelCompletionHelper",
-          "kind": "implements"
-        },
-        {
-          "file": "sce/include/core/ParallelCompletionHelper.h",
-          "symbol": "areAllRegionsInFinal",
-          "kind": "implements"
-        },
-        {
-          "file": "sce/include/core/ParallelConfigurationHelper.h",
-          "symbol": "ParallelConfigurationHelper",
-          "kind": "implements"
-        },
-        {
-          "file": "sce/include/core/ParallelStateHelper.h",
-          "kind": "implements"
-        },
         {
           "file": "sce/include/static/StaticExecutionEngine.h",
           "symbol": "checkEventlessTransitions",
@@ -8239,16 +8216,6 @@
       "parent_section": "scxml-5.9",
       "decision_status": "active",
       "bindings": [
-        {
-          "file": "sce/include/common/InPredicateHelper.h",
-          "symbol": "SCE::InPredicateHelper",
-          "kind": "implements"
-        },
-        {
-          "file": "sce/include/common/InPredicateHelper.h",
-          "symbol": "isStateActive",
-          "kind": "implements"
-        },
         {
           "file": "sce/include/scripting/IScriptEngine.h",
           "symbol": "IScriptEngine",
@@ -17782,14 +17749,14 @@
       "decision_status": "active",
       "bindings": [
         {
-          "file": "sce/include/core/ParallelCompletionHelper.h",
-          "symbol": "isInFinalState",
-          "kind": "implements"
-        },
-        {
           "file": "backends/python/runtime/sce_runtime/engine.py",
           "symbol": "is_in_final_state",
           "kind": "references"
+        },
+        {
+          "file": "backends/c/runtime/include/sce/engine/procedures_final_state.h",
+          "symbol": "sce_engine_is_in_final_state",
+          "kind": "implements"
         }
       ],
       "verification_expectation": "by_construction",
@@ -23221,6 +23188,54 @@
       "target_kind": "section",
       "target_id": "scxml-3.3",
       "reason": "the print diagram moved to sce-build/crates/diagram, a crate of its own (docs/adr/0245), with its citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-D-isInFinalState",
+      "reason": "ADR 0086 section 16.12: the header is removed with no reader left; sce_engine_is_in_final_state, bound here, answers it for every C++ machine and the Interpreter"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-3.4",
+      "reason": "ADR 0086 section 16.12: the header is removed with no reader left; a <parallel> completes by the engine's isInFinalState"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-3.4",
+      "reason": "ADR 0086 section 16.12: the header is removed with no reader left; a <parallel> completes by the engine's isInFinalState"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-3.4",
+      "reason": "ADR 0086 section 16.12: the header is removed with no reader left; the engine holds the configuration in the run store"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-3.4",
+      "reason": "ADR 0086 section 16.12: the header is removed with no reader left; the engine enters and exits the regions"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-3.13",
+      "reason": "ADR 0086 section 16.12: the header is removed with no reader left; the engine enters and exits the regions"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-5.9.1",
+      "reason": "ADR 0086 section 16.12: the header is removed with no reader left; In() reads the state's bit in the run store"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-5.9.1",
+      "reason": "ADR 0086 section 16.12: the header is removed with no reader left; In() reads the state's bit in the run store"
     }
   ],
   "frames": {},

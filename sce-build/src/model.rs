@@ -6840,8 +6840,8 @@ pub enum PartitionRole {
     /// envelopes on local region-final entry; holds no tracker.
     NonRoot,
     /// All regions of this `<parallel>` live in this same partition —
-    /// equivalent to a single-process parallel. The template uses the
-    /// legacy `ParallelCompletionHelper` path (P0 body).
+    /// equivalent to a single-process parallel. The machine asks the
+    /// engine's own isInFinalState of it.
     SinglePartition,
 }
 

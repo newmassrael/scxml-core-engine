@@ -12069,8 +12069,7 @@ mod tests {
     /// `onParallelRegionDone` dispatch method; NonRoot emits a
     /// `sendParallelRegionDone` method with a wire-21 envelope
     /// constructor; SinglePartition (empty role map or absent
-    /// partition_context) preserves the legacy
-    /// `ParallelCompletionHelper` path.
+    /// partition_context) asks the engine's own isInFinalState.
     ///
     /// The P0 byte-identical carve-out has retired — `partition_context_present`
     /// alone (role map empty) still reproduces the pre-mesh output
@@ -12272,8 +12271,8 @@ mod tests {
             "NonRoot role must NOT emit the receiver hook — envelopes land on the root"
         );
         assert!(
-            !body.contains("ParallelCompletionHelper::areAllRegionsInFinal"),
-            "NonRoot must not fall back to single-partition legacy completion check"
+            !body.contains("engineRun_.isInFinalState(ENGINE_TABLES, "),
+            "NonRoot must not ask for the completion itself: its root does"
         );
     }
 
@@ -12284,8 +12283,8 @@ mod tests {
         // byte-identical to pre-mesh legacy.
         let body = render_with_role(None);
         assert!(
-            body.contains("ParallelCompletionHelper::areAllRegionsInFinal"),
-            "Default path must emit the legacy single-partition completion check"
+            body.contains("engineRun_.isInFinalState(ENGINE_TABLES, "),
+            "A machine with no partition asks the engine for the completion itself"
         );
         assert!(
             !body.contains("tracker_root_"),
@@ -12300,11 +12299,11 @@ mod tests {
     #[test]
     fn partition_role_single_partition_preserves_legacy_path() {
         // A partitioned machine whose `<parallel>` lives entirely in one
-        // partition (SinglePartition role) still uses the legacy helper.
+        // partition (SinglePartition role) asks the engine for the completion itself.
         let body = render_with_role(Some(crate::model::PartitionRole::SinglePartition));
         assert!(
-            body.contains("ParallelCompletionHelper::areAllRegionsInFinal"),
-            "SinglePartition role must use the legacy completion helper"
+            body.contains("engineRun_.isInFinalState(ENGINE_TABLES, "),
+            "SinglePartition role asks the engine for the completion itself"
         );
         assert!(
             !body.contains("tracker_root_"),
@@ -14250,6 +14249,43 @@ mod tests {
         ] {
             assert!(!header.contains(absent), "no `{absent}` in:\n{header}");
         }
+    }
+
+    /// docs/adr/0086, section 16.12: what a C++ machine's content asks of its
+    /// configuration, it reads in the run store the engine writes: `In()` a bit
+    /// of it, and a `<parallel>`'s completion through the engine's own
+    /// isInFinalState. Red if either goes back to asking for the list of the
+    /// active states, which the machine then declares and nothing in it calls.
+    #[test]
+    fn cpp_machine_reads_in_and_a_parallels_completion_in_its_run_store() {
+        let header = cpp_machine_of(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" initial="p" datamodel="null">
+  <parallel id="p">
+    <state id="a">
+      <state id="a1"><transition event="go" cond="In('b1')" target="a2"/></state>
+      <final id="a2"/>
+    </state>
+    <state id="b">
+      <state id="b1"><transition event="go" target="b2"/></state>
+      <final id="b2"/>
+    </state>
+    <transition event="done.state.p" target="over"/>
+  </parallel>
+  <final id="over"/>
+</scxml>"#,
+        );
+        for written in [
+            "const bool result = named.has_value() && (stateId == getStateName(*named)) &&",
+            "engineRun_.contains(static_cast<sce_state_id_t>(*named));",
+            "if (engineRun_.isInFinalState(ENGINE_TABLES, static_cast<sce_state_id_t>(parallelState))) {",
+        ] {
+            assert!(header.contains(written), "`{written}` in:\n{header}");
+        }
+        assert_eq!(
+            header.matches("getActiveStates()").count(),
+            1,
+            "the active states are declared and nothing in the machine asks for them:\n{header}"
+        );
     }
 
     /// docs/adr/0224: a C11 machine declares its states in document order, so

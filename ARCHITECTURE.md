@@ -1735,8 +1735,6 @@ Helpers distributed across `sce/include/core/` and `sce/include/common/`:
 | `ConflictResolutionHelper` | D.2 | Optimal transition set selection |
 | `ParallelTransitionHelper` (`ExitSetAlgorithms`) | D.2 | `getTransitionDomain` + `computeExitSet` over the configuration, and the union of a microstep's exit sets in exit order |
 | `EntrySetHelper` (`EntrySetAlgorithms`) | D.2, 3.3, 3.6, 3.10 | `computeEntrySet` and its callees: target sets, default entry, history dereference, entry order |
-| `ParallelCompletionHelper` (`CompletionAlgorithms`) | D.2, 3.4 | `isInFinalState`, recursive over a `<parallel>` nested as a region |
-| `ParallelStateHelper` | 3.4 | Parallel region orchestration |
 | `HistoryHelper` | 3.10 | History state recording/restoration |
 | `EntryExitHelper` | 3.7, 3.8 | State entry/exit action execution |
 | `EventMatchingHelper` | 5.9.3 | Event descriptor prefix matching |
@@ -1751,7 +1749,10 @@ walk the document's rows, which the generated policy holds as
 tables name the walk, the row walk where the document's class allows it and
 the general walk otherwise, chosen once in `DocumentTables::of` for C11 and
 C++ alike; the configuration and the histories are the policy's run store
-(`static/EngineRunStore.h`), which the procedures write themselves.
+(`static/EngineRunStore.h`), which the procedures write themselves. A
+machine's content reads the same store: `In()` is one bit of it, and the
+`done.state` of a `<parallel>` asks the engine's own `isInFinalState` over it
+(`EngineRunStore::isInFinalState`), as the Interpreter does.
 
 The Interpreter runs the same procedures over the same rows, built at load
 time from its parsed model (docs/adr/0064, decision 8): `InterpreterDocument`
@@ -1782,7 +1783,7 @@ on the queue it belongs to and taken in turn, never processed where it lands.
 | Category | Helpers | Dependency |
 |----------|---------|------------|
 | Pure validators | AssignHelper, ForeachValidator | stdlib only |
-| Shared computation | StringUtils, SCXMLConstants, EventTypeHelper, InPredicateHelper, EventMetadataHelper, SendHelper, SendSchedulingHelper, NamelistHelper, LogicalTimeScheduler | stdlib + LogMacros |
+| Shared computation | StringUtils, SCXMLConstants, EventTypeHelper, EventMetadataHelper, SendHelper, SendSchedulingHelper, NamelistHelper, LogicalTimeScheduler | stdlib + LogMacros |
 | JSEngine-dependent | GuardHelper, DoneDataHelper, AssignmentExecutionHelper, FinalizeHelper, DataModelInitHelper, DataModelReadHelper | `scripting/IJSExecutionEngine` |
 | Runtime infrastructure | UniqueIdGenerator, UrlEncodingHelper, EventDataHelper, FileLoadingHelper | compiled (.cpp in sce_base/sce_runtime) |
 | Logging | Logger, ILoggerBackend, LogToLogger, DisableStdOut | compiled (.cpp in sce_base) |
@@ -1918,7 +1919,7 @@ Cargo.toml            Workspace (Rust 1.75+, edition 2021)
 
 **Architecture**:
 - **Code Generator**: `sce-codegen generate -l rust` + `templates/rust/*.rs.jinja2`
-- **The microstep, once per program** (ADR 0064): Appendix D's procedures are `backends/rust/runtime/src/helpers/microstep.rs`, a transcription of Appendix D read beside the one C and C++ engine (`backends/c/runtime/include/sce/engine/procedures.h`) and the C++ helpers `EntrySetAlgorithms` / `ExitSetAlgorithms` / `ConflictResolutionAlgorithms` / `CompletionAlgorithms`. No function there is generic over a machine, so a program holding several machines holds one copy:
+- **The microstep, once per program** (ADR 0064): Appendix D's procedures are `backends/rust/runtime/src/helpers/microstep.rs`, a transcription of Appendix D read beside the one C and C++ engine (`backends/c/runtime/include/sce/engine/procedures.h`) and the C++ helpers `EntrySetAlgorithms` / `ExitSetAlgorithms` / `ConflictResolutionAlgorithms`. No function there is generic over a machine, so a program holding several machines holds one copy:
   - The document reaches them as its tables (`helpers::tables::DocumentTables`, one `const` per generated machine), with states numbered in document order. A subtree is a range of ids, entry order is ascending order and exit order descending.
   - A row is as small as its numbers (ADR 0067): ids are 14 bits, with flags and kinds in the two bits above them. A state row is 6 bytes, a transition row 4, and a transition holds its only target itself; the pool holds only lists of more than one target. A document names at most 16,383 states, histories or transitions.
   - The configuration, the history records and every set a microstep builds are bit vectors over those numbers (`helpers::state_set`, `helpers::run_store`). Nothing is sorted, and `get_active_states` lists the configuration in document order.

@@ -29,9 +29,7 @@ namespace SCE::W3C::AotTests {
  * Implementation:
  * - Uses Pure Static approach (direct C++ isStateActive() call)
  * - In() predicate translated to this->isStateActive("s1")
- * - InPredicateHelper::isStateActive() checks active configuration
- * - ARCHITECTURE.md Zero Duplication: Follows established Helper pattern
- *   (SendHelper, GuardHelper, ForeachHelper) for Single Source of Truth
+ * - isStateActive() reads the state's bit in the run store the engine writes
  * - No JSEngine needed - compile-time state ID verification
  */
 struct Test451 : public SimpleAotTest<Test451, 451> {

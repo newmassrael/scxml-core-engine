@@ -31,9 +31,8 @@ namespace SCE::W3C::AotTests {
  *
  * - Static parallel state structure (compile-time parallel regions)
  * - JSEngine for ECMAScript datamodel (Var1 tracking, In() predicate)
- * - Uses Helper functions: ParallelStateHelper (parallel region coordination),
- *   HistoryHelper (history state management), InPredicateHelper (In() evaluation),
- *   GuardHelper (guard evaluation), AssignHelper (Var1 += 1)
+ * - The regions, the history and In() are the one engine's, over the run store
+ * - Uses Helper functions: GuardHelper (guard evaluation), AssignHelper (Var1 += 1)
  *
  * W3C SCXML Features:
  * - Parallel states with multiple regions (W3C SCXML 3.4)

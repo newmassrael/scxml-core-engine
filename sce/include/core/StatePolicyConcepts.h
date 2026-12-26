@@ -455,7 +455,7 @@ struct EventNamingPolicyTrait<P, std::void_t<detail::GetEventNameResult<P>, deta
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Level 3.5: State Naming Policy — state enum → SCXML id string
-// Used by: InPredicateHelper, trace recorders, post-mortem analyzers
+// Used by: In(), trace recorders, post-mortem analyzers
 // ─────────────────────────────────────────────────────────────────────────────
 
 /// State id string resolution capability.
@@ -475,7 +475,7 @@ struct StateNamingPolicyTrait<P, std::void_t<detail::GetStateNameResult<P>>>
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Level 4: Parallel State Policy — parallel state extensions
-// Used by: ParallelStateHelper, ParallelCompletionHelper
+// Used by: a generated machine's own check (state_machine.jinja2)
 // ─────────────────────────────────────────────────────────────────────────────
 
 /// Parallel state navigation and ordering capability.

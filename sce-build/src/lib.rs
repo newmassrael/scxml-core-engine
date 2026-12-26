@@ -14498,8 +14498,8 @@ pub fn inject_partition_context_for(
                     .cloned()
                     .unwrap_or_default();
                 let role = if hosting.len() < 2 {
-                    // Regions live in at most one partition — legacy
-                    // ParallelCompletionHelper path is correct.
+                    // Regions live in at most one partition: the machine
+                    // asks the engine's isInFinalState of them itself.
                     model::PartitionRole::SinglePartition
                 } else if claimed_roots.contains(parallel_id) {
                     model::PartitionRole::Root
