@@ -31,6 +31,7 @@ cargo writes down the absolute path of such a file, so a copy of the checkout at
 """
 
 import argparse
+import gc
 import os
 import subprocess
 import sys
@@ -42,6 +43,7 @@ sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import cut_moves  # noqa: E402
+import rust_modules  # noqa: E402
 from rust_modules import Crate, Unreadable  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -123,10 +125,14 @@ class Site:
     """One back reference."""
 
     def __init__(self, source, reference, target, below, above):
-        self.where = f"{source.path}:{source.line(reference.at)}"
+        self.source, self.at = source, reference.at
         self.kind, self.test = reference.kind, reference.test
         self.module, self.item, self.target = reference.module, reference.item, target
         self.below, self.above = below, above
+
+    @property
+    def where(self):
+        return f"{self.source.path}:{self.source.line(self.at)}"
 
     def __str__(self):
         said = "gives methods to" if self.kind == "impl" else "names"
@@ -182,18 +188,20 @@ def manifest_faults(crate):
 
     A run-time read of the variable is the package a program is run for, and is not one."""
     for source in crate.sources:
+        if OWN_MANIFEST not in source.text:
+            continue
         words = source.words
         for i, word in enumerate(words):
             if word not in ("env", "option_env") or words[i + 1:i + 3] != ["!", "("]:
                 continue
-            if source.text[source.starts[i + 3]:source.ends[i + 3]] != OWN_MANIFEST:
+            if words[i + 3] != OWN_MANIFEST:
                 continue
             item = i
             while item and words[item - 1] not in (";", "{", "}"):
                 item -= 1
             if any(words[at:at + 2] == ["const", PACKAGE_DIR] for at in range(item, i)):
                 continue
-            yield (f"{source.path}:{source.line(source.starts[i])}: `{word}!({OWN_MANIFEST})` is the directory of the "
+            yield (f"{source.path}:{source.line(i)}: `{word}!({OWN_MANIFEST})` is the directory of the "
                    "crate this file is compiled in, and the file may go to another: a unit test names "
                    f"`crate::{PACKAGE_DIR}`, that of the package sce-build in every crate")
 
@@ -482,6 +490,7 @@ name = "sce_far"
 
 
 def self_test():
+    rust_modules.self_test()
     with tempfile.TemporaryDirectory() as at:
         for name, text in CASES.items():
             path = os.path.join(at, name)
@@ -576,6 +585,8 @@ def main():
     asked = parser.parse_args()
     if asked.self_test:
         return self_test()
+    # What is read stays to the end, and the collector, which looks for what does not, walks all of it again and again.
+    gc.disable()
     with open(os.path.join(HERE, "layers.toml"), encoding="utf-8") as text:
         layers = Layers(text.read())
     os.chdir(REPO)

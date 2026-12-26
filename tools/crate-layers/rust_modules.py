@@ -16,24 +16,43 @@ are the files a source compiles in by the path of one.
 
 import os
 import re
+from bisect import bisect_left
+from functools import cached_property
 
-TOKEN = re.compile(
-    r"""
-    (?P<space>\s+)
-  | (?P<line>//[^\n]*)
-  | (?P<block>/\*)
-  | (?P<raw>(?:b|c)?r(?P<hashes>\#*)".*?"(?P=hashes))
-  | (?P<string>(?:b|c)?"(?:[^"\\]|\\.)*")
-  | (?P<char>b?'(?:[^'\\\n]|\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F_]*\}|.))')
-  | (?P<lifetime>'[A-Za-z_]\w*)
-  | (?P<number>\d\w*(?:\.\d\w*)?)
-  | (?P<ident>(?:r\#)?[A-Za-z_]\w*)
-  | (?P<path>::)
-  | (?P<mark>.)
+# How many block comments one may hold, one in the other, and how many `#` a raw string is closed by, as this reader
+# follows them: no regular expression counts either, and a source with more is refused.
+NESTED, HASHES = 4, 8
+
+
+def _comment(holds):
+    """A block comment, which may hold others."""
+    return r"/\*(?:[^*/]++|\*(?!/)|/(?!\*)" + ("|" + _comment(holds - 1) if holds else "") + r")*+\*/"
+
+
+_RAW = "|".join("r" + r"\#" * n + '".*?"' + r"\#" * n for n in range(HASHES + 1))
+# The next word, past the white space and the comments before it. One call of the engine cuts a whole text: the
+# generator's are five million words, and a call for each took more than half of a check somebody waits for.
+WORD = re.compile(
+    rf"""
+    (?: \s++ | //[^\n]*+ | {_comment(NESTED)} )*+
+    (?: r\#(?=[A-Za-z_]) )?
+    (
+        (?:b|c)?"(?:[^"\\]++|\\.)*+"
+      | (?:b|c)?(?:{_RAW})
+      | b?'(?:[^'\\\n]|\\(?:x[0-9a-fA-F]{{2}}|u\{{[0-9a-fA-F_]*\}}|.))'
+      | '[A-Za-z_]\w*+
+      | \d\w*+(?:\.\d\w*+)?
+      | [A-Za-z_]\w*+
+      | ::
+      | /\*
+      | \S
+    )
     """,
     re.X | re.S,
 )
-COMMENT_EDGE = re.compile(r"/\*|\*/")
+# What is written behind a text before it is cut: a line's end, which a comment on the last line runs to, and a word no
+# source holds, so the white space and the comments a text ends with stand before a word as any other.
+END = "\n\0"
 TEST_ONLY = re.compile(r"cfg\((all\()?(\w*[^)]*,)?test[,)]")
 CLOSED_BY = {"(": ")", "[": "]", "{": "}"}
 CLOSES = set(CLOSED_BY.values())
@@ -41,63 +60,54 @@ QUALIFIERS = {"pub", "async", "unsafe", "extern", "default", "const"}
 # The words an expression or a type may stand after. A `::` behind any other word goes on with that word's path.
 BEFORE_A_PATH = {"as", "break", "dyn", "else", "for", "if", "impl", "in", "match", "mut", "ref", "return", "where",
                  "while", "yield"}
-# What a literal is read as: its text names nothing.
-LITERAL = '""'
 # The macros that compile a file in, by a path from the file that writes it.
 COMPILES_IN = {"include", "include_bytes", "include_str"}
+# The words a body is read at. What stands between two of them names nothing and closes nothing.
+TURNS = COMPILES_IN | {"#", "{", "}", ".", "::", "use"}
+MARKED = TURNS | CLOSES | set(CLOSED_BY)
 
 
 class Unreadable(Exception):
     """A source this reader cannot follow, with the file and the place."""
 
 
-def tokens(text):
-    """(texts, starts, ends): every token but white space and comments, each literal as LITERAL."""
-    out, starts, ends = [], [], []
-    at, size = 0, len(text)
-    while at < size:
-        found = TOKEN.match(text, at)
-        kind, start, at = found.lastgroup, at, found.end()
-        if kind in ("space", "line"):
-            continue
-        if kind == "block":
-            depth = 1
-            while depth:
-                edge = COMMENT_EDGE.search(text, at)
-                if edge is None:
-                    raise Unreadable(f"the block comment opened at byte {start} is not closed")
-                depth += 1 if edge.group() == "/*" else -1
-                at = edge.end()
-            continue
-        word = found.group()
-        if kind in ("string", "raw", "char"):
-            word = LITERAL
-        elif word.startswith("r#"):
-            word = word[2:]
-        out.append(word)
-        starts.append(start)
-        ends.append(at)
-    starts.append(size)
-    return out, starts, ends
+def words_of(text):
+    """Every word of a source but its white space and its comments, as it is written, and a raw name without `r#`."""
+    if "r" + "#" * (HASHES + 1) + '"' in text:
+        raise Unreadable(f"a raw string is closed by more than {HASHES} `#`: give HASHES what it needs")
+    words = WORD.findall(text + END)
+    words.pop()
+    if "/*" in words:
+        raise Unreadable(f"a block comment is not closed, or holds more than {NESTED} others one in the other")
+    return words
 
 
-def groups(words):
-    """The index of the token that closes the group each opening token opens."""
+def groups(words, among):
+    """The index of the word that closes the group each opening word opens, the indices of both `among` those given."""
     closes, open_at = {}, []
-    for i, word in enumerate(words):
+    for i in among:
+        word = words[i]
         if word in CLOSED_BY:
             open_at.append(i)
         elif word in CLOSES:
             if not open_at or CLOSED_BY[words[open_at[-1]]] != word:
-                raise Unreadable(f"token {i} ({word}) closes no group")
+                raise Unreadable(f"word {i} ({word}) closes no group")
             closes[open_at.pop()] = i
     if open_at:
-        raise Unreadable(f"token {open_at[-1]} opens a group nothing closes")
+        raise Unreadable(f"word {open_at[-1]} opens a group nothing closes")
     return closes
 
 
-def is_ident(word):
-    return word[0].isalpha() or word[0] == "_"
+is_ident = str.isidentifier
+
+
+def is_literal(word):
+    """Whether a word is a string or a character, whose text names nothing: no other of two marks or more ends so."""
+    return len(word) > 1 and word[-1] in "\"'#"
+
+
+def unquoted(literal):
+    return literal[literal.index('"') + 1:literal.rindex('"')]
 
 
 def paths_of(words):
@@ -126,13 +136,18 @@ class Module:
         self.public = set()  # the items declared `pub`
         self.children = {}  # name -> the child module's path
         self.open = set()   # the child modules declared `pub`
-        self.at = {}        # an item or a child module -> where its declaration starts
+        self.at = {}        # an item or a child module -> the index of the word its declaration starts at
         self.tests = set()  # the items and child modules only a test build has
         self.imports = {}   # name -> the path it is bound to
         self.given = set()  # the imports declared `pub`, and so names of the module to any other crate
-        self.bound = {}     # an import's name -> where it is written
+        self.bound = {}     # an import's name -> the index of the word it is written at
         self.globs = []     # the paths imported by glob
-        self.code = 0       # bytes of its items outside tests, without comments and white space
+        self.held = []      # (words, i, end): its items outside tests
+
+    @property
+    def code(self):
+        """The bytes of its items outside tests, without comments and white space."""
+        return sum(len(word) for words, i, end in self.held for word in words[i:end])
 
 
 class Reference:
@@ -148,14 +163,16 @@ class Reference:
 
 
 class Source:
-    """What one file holds, before a path it writes is followed."""
+    """What one file holds, before a path it writes is followed. Each `at` is the index of a word."""
 
     def __init__(self, path, module, test):
         self.path = path
         with open(path, encoding="utf-8") as text:
             self.text = text.read()
-        self.words, self.starts, self.ends = tokens(self.text)
-        self.closes = groups(self.words)
+        self.words = words_of(self.text)
+        marked = [i for i, word in enumerate(self.words) if word in MARKED]
+        self.closes = groups(self.words, marked)
+        self.turns = [i for i in marked if self.words[i] in TURNS]
         self.modules = {}
         self.elsewhere = []   # (parent module, name, `#[path]` or None, test): a module in another file
         self.references = []
@@ -169,8 +186,13 @@ class Source:
         self.test = test
         self._items(0, len(self.words), module)
 
+    @cached_property
+    def _starts(self):
+        """Where each word stands in the text. Read when a line is asked for: of most sources none is."""
+        return [found.start(1) for found in WORD.finditer(self.text + END)]
+
     def line(self, at):
-        return self.text.count("\n", 0, at) + 1
+        return self.text.count("\n", 0, self._starts[at]) + 1
 
     def _attributes(self, i):
         """(the index after the attributes at i, whether they keep what follows to a test, its `#[path]`)."""
@@ -180,12 +202,11 @@ class Source:
             if self.words[opens] != "[":
                 break
             end = self.closes[opens]
-            body = "".join(self.words[opens + 1:end])
+            body = "".join(word for word in self.words[opens + 1:end] if not is_literal(word))
             if body == "test" or TEST_ONLY.match(body):
                 test = True
-            if body == "path=" + LITERAL:
-                quoted = self.text[self.starts[end - 1]:self.ends[end - 1]]
-                placed = quoted[quoted.index('"') + 1:quoted.rindex('"')]
+            if body == "path=":
+                placed = unquoted(self.words[end - 1])
             i = end + 1
         return i, test, placed
 
@@ -209,7 +230,7 @@ class Source:
                 break
             if words[k] == "extern" and words[k + 1] == "crate":
                 break
-            k += 2 if words[k + 1] == LITERAL else 1
+            k += 2 if is_literal(words[k + 1]) else 1
         return k
 
     def _end(self, i, end, braces):
@@ -228,7 +249,7 @@ class Source:
         return end
 
     def _leaves(self, i, end, prefix, out):
-        """The leaves of a `use` tree, each (the name it binds or '*', the path, where it is written)."""
+        """The leaves of a `use` tree, each (the name it binds or '*', the path, the word it is written at)."""
         path = list(prefix)
         if i < end and self.words[i] == "::":
             path.append("::")
@@ -246,12 +267,12 @@ class Source:
                     start = stop + 1
                 return
             if word == "*":
-                out.append(("*", path, self.starts[last]))
+                out.append(("*", path, last))
                 return
             if word == "as":
                 if path[-1] == "self":
                     path = path[:-1]
-                out.append((self.words[i + 1], path, self.starts[last]))
+                out.append((self.words[i + 1], path, last))
                 return
             if word != "::":
                 path.append(word)
@@ -260,7 +281,7 @@ class Source:
         if path and path[-1] == "self":
             path = path[:-1]
         if path:
-            out.append((path[-1], path, self.starts[last]))
+            out.append((path[-1], path, last))
 
     def _items(self, i, end, path):
         module = self.modules.setdefault(path, Module(path))
@@ -325,7 +346,7 @@ class Source:
             else:
                 stop = k + 1
             if word == "mod" or word != "impl" and name in module.items:
-                module.at.setdefault(name, self.starts[i])
+                module.at.setdefault(name, i)
                 if self.test:
                     module.tests.add(name)
             if public and word == "mod":
@@ -333,7 +354,7 @@ class Source:
             elif public and name in module.items:
                 module.public.add(name)
             if word != "mod" and not self.test:
-                module.code += sum(self.ends[x] - self.starts[x] for x in range(start, stop))
+                module.held.append((words, start, stop))
             if word not in ("use", "mod"):
                 self._body(k, stop, path, name or word)
             self.test = outer
@@ -347,7 +368,7 @@ class Source:
             k, _, _ = self._attributes(k)
             k, seen = self._visibility(k, module)
             if self.words[k + 1:k + 2] == [":"]:
-                self.members.append((module, name, self.words[k], self.starts[k], seen, False))
+                self.members.append((module, name, self.words[k], k, seen, False))
             while k < stop - 1 and self.words[k] != ",":
                 if self.words[k] in CLOSED_BY:
                     k = self.closes[k]
@@ -383,9 +404,9 @@ class Source:
         if not of:
             return "impl"
         if len(halves) == 2:
-            self.traits.append((path, of, self.starts[i], self.test, paths_of(halves[0])))
+            self.traits.append((path, of, i, self.test, paths_of(halves[0])))
         if len(halves) == 1:
-            self.inherent.append((path, of, self.starts[i], self.test))
+            self.inherent.append((path, of, i, self.test))
             while words[k] != "{":
                 k = self.closes[k] + 1 if words[k] in CLOSED_BY else k + 1
             k += 1
@@ -396,8 +417,7 @@ class Source:
                 after, seen = self._visibility(k, path)
                 declares = self._declared(after)
                 if words[declares] in ("fn", "const", "type"):
-                    self.members.append((path, of[-1], words[declares + 1], self.starts[declares], seen,
-                                         words[declares] == "fn"))
+                    self.members.append((path, of[-1], words[declares + 1], declares, seen, words[declares] == "fn"))
                 k = max(self._end(declares, stop - 1, words[declares] == "fn"), k + 1)
         return of[-1]
 
@@ -418,66 +438,65 @@ class Source:
 
     def _body(self, i, end, module, item):
         """Records every path the item writes, the imports of the blocks around it applied."""
-        words, start = self.words, i
+        words, turns, start = self.words, self.turns, i
         scopes, scope_ends = [{}], []
-        while i < end:
-            word = words[i]
-            if word == "#" and i + 1 < end and words[i + 1] == "[":
-                after, test, _ = self._attributes(i)
-                if test and not self.test:
-                    stop = self._attributed(after, end)
-                    self.test = True
-                    self._body(after, stop, module, item)
-                    self.test = False
-                    after = stop
-                i = after
+        for turn in range(bisect_left(turns, i), bisect_left(turns, end)):
+            at = turns[turn]
+            if at < i:  # read with what stands before it
+                continue
+            word = words[at]
+            if word == "#":
+                if words[at + 1] == "[":
+                    i, test, _ = self._attributes(at)
+                    if test and not self.test:
+                        stop = self._attributed(i, end)
+                        self.test = True
+                        self._body(i, stop, module, item)
+                        self.test = False
+                        i = stop
             elif word == "{":
                 scopes.append({})
-                scope_ends.append(self.closes[i])
-                i += 1
+                scope_ends.append(self.closes[at])
             elif word == "}":
-                if scope_ends and scope_ends[-1] == i:
+                if scope_ends and scope_ends[-1] == at:
                     scope_ends.pop()
                     scopes.pop()
-                i += 1
-            elif word == "use" and i > start and words[i - 1] in ("{", "}", ";", "]"):
-                stop = self._end(i, end, False)
-                leaves = []
-                self._leaves(i + 1, stop - 1, [], leaves)
-                for bound, path, at in leaves:
-                    path = in_scope(scopes, path)
-                    if bound != "*":
-                        scopes[-1][bound] = path
-                    self._refer(module, item, "use", path, at)
-                i = stop
-            elif word == "." and i + 1 < end and is_ident(words[i + 1]):
-                called = words[i + 2:i + 3] in (["("], ["::"])
-                self.reached.setdefault(words[i + 1], []).append((module, self.starts[i + 1], called, self.test))
-                i += 2
-            elif word in COMPILES_IN and words[i + 1:i + 4] == ["!", "(", LITERAL]:
-                quoted = self.text[self.starts[i + 3]:self.ends[i + 3]]
-                named = quoted[quoted.index('"') + 1:quoted.rindex('"')]
-                file = os.path.normpath(os.path.join(os.path.dirname(self.path), named))
-                self.compiled.append((file, self.starts[i], self.test))
-                i += 4
-            elif word == "::" and is_ident(words[i + 1]) and self._begins(i):
-                path, k = [word, words[i + 1]], i + 2
-                while words[k] == "::" and is_ident(words[k + 1]):
-                    path.append(words[k + 1])
-                    k += 2
-                self._refer(module, item, "path", path, self.starts[i])
-                i = k
-            elif (is_ident(word) and word not in BEFORE_A_PATH and words[i - 1] != "::"
-                  and words[i + 1:i + 2] == ["::"]):
-                path, k = [word], i + 1
-                while words[k] == "::" and is_ident(words[k + 1]):
-                    path.append(words[k + 1])
-                    k += 2
-                if len(path) > 1:
-                    self._refer(module, item, "path", in_scope(scopes, path), self.starts[i])
-                i = k
-            else:
-                i += 1
+            elif word == "use":
+                if at > start and words[at - 1] in ("{", "}", ";", "]"):
+                    i = self._end(at, end, False)
+                    leaves = []
+                    self._leaves(at + 1, i - 1, [], leaves)
+                    for bound, path, leaf in leaves:
+                        path = in_scope(scopes, path)
+                        if bound != "*":
+                            scopes[-1][bound] = path
+                        self._refer(module, item, "use", path, leaf)
+            elif word == ".":
+                if at + 1 < end and is_ident(words[at + 1]):
+                    called = words[at + 2:at + 3] in (["("], ["::"])
+                    self.reached.setdefault(words[at + 1], []).append((module, at + 1, called, self.test))
+                    i = at + 2
+            elif word == "::":
+                before = words[at - 1]
+                if at > i and is_ident(before) and before not in BEFORE_A_PATH and words[at - 2] != "::":
+                    path, i = self._path([before], at)
+                    if len(path) > 1:
+                        self._refer(module, item, "path", in_scope(scopes, path), at - 1)
+                elif is_ident(words[at + 1]) and self._begins(at):
+                    path, i = self._path([word, words[at + 1]], at + 2)
+                    self._refer(module, item, "path", path, at)
+            elif words[at + 1:at + 3] == ["!", "("] and is_literal(words[at + 3]):
+                file = os.path.normpath(os.path.join(os.path.dirname(self.path), unquoted(words[at + 3])))
+                self.compiled.append((file, at, self.test))
+                i = at + 4
+
+    def _path(self, path, i):
+        """(the path goes on with the names behind each `::` from i, the index after it)."""
+        words = self.words
+        while words[i] == "::" and is_ident(words[i + 1]):
+            path.append(words[i + 1])
+            i += 2
+        return path, i
 
     def _begins(self, i):
         """Whether the `::` at i begins a path, one that starts at a crate, and does not go on with the one before.
@@ -609,3 +628,32 @@ class Crate:
                 if target is not None and target[1] is not None and target[0] != module:
                     through = tuple(t for t in (self.resolve(module, p) for p in written) if t is not None)
                     yield source, Reference(target[0], target[1], "impl", None, at, test, through), (module, target[1])
+
+
+# What a word may hold that reads like something else: a comment in a comment, a quote and a bracket in a literal, a
+# lifetime, a name spelled like a keyword, and a last line that is a comment.
+CASE = """// crate::a
+/* crate::b /* 'c " */ { */ fn r#type<'a>(x: &'a str) -> f64 { f('"', '\\'', b'{', b"\\"}", r##"}"# ("##); 1.5e3 }
+#[path = "a.rs"] mod d; // crate::e"""
+CASE_WORDS = ["fn", "type", "<", "'a", ">", "(", "x", ":", "&", "'a", "str", ")", "-", ">", "f64", "{", "f", "(",
+              "'\"'", ",", "'\\''", ",", "b'{'", ",", 'b"\\"}"', ",", 'r##"}"# ("##', ")", ";", "1.5e3", "}",
+              "#", "[", "path", "=", '"a.rs"', "]", "mod", "d", ";"]
+# What the expression cannot follow is said and never read as something else.
+CASE_REFUSED = {
+    "a comment nothing closes": "fn a() {} /* b",
+    "a comment past the depth": "/* " * (NESTED + 2) + "*/ " * (NESTED + 2),
+    "a raw string past the marks": "r" + "#" * (HASHES + 1) + '"a"' + "#" * (HASHES + 1),
+}
+
+
+def self_test():
+    words = words_of(CASE)
+    assert words == CASE_WORDS, words
+    assert words_of("/* " * (NESTED + 1) + "*/ " * (NESTED + 1) + "a") == ["a"]
+    assert words_of("r" + "#" * HASHES + '"a"' + "#" * HASHES) and words_of("") == [] == words_of("// a")
+    for said, text in CASE_REFUSED.items():
+        try:
+            words = words_of(text)
+        except Unreadable:
+            continue
+        raise AssertionError(f"{said}: {words}")

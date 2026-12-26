@@ -15,10 +15,12 @@
 {
     "workflows": ["crate-layers.yml"],
     "runner_workflow": True,
-    # The checker run directly on a workstation read 8 to 11s over five runs
-    # (2026-12-25), one process on one core, most of it reading the 45 MB of
-    # the crate's source once. The first landing runs replace the figure.
-    "cost_s": 11,
+    # The checker run directly on a workstation read 2.1 to 3.6s over ten runs
+    # (2026-12-26), 2.5 to 3.3s with the sources out of the page cache and 3.8s
+    # at most of six side by side: one process on one core that cuts the 45 MB of
+    # the crate's source into words and walks them. The first landing runs
+    # replace the figure.
+    "cost_s": 4,
     "summary": "no layer of the generator names one above it",
     "cache": True,
     # The crate's Rust sources, the reader, and the file that says which module
@@ -28,9 +30,13 @@
     "commits": [],
     "peak_gb": 1,
     "parallelism": PARALLELISM_SCRIPT,
-    "not_at_submission":
-        "it reads every Rust source of the generator, 45 MB in 8 to 11 s, where a "
-        "gate asked at submission may take 5",
+    "at_submission": {
+        "warm_s": 4,
+        "why": "a branch and the map of the layers conflict in what they mean and "
+               "in no line, so git joins them and no compiler asks: a landing of "
+               "2026-12-26 brought a module nobody had placed, and the queue would "
+               "have said so on the candidate",
+    },
     # Its unit reads the sources, and its self-test writes a small crate into a
     # directory of tempfile's ("The gates that run beside others on a machine" in
     # gate_registry.py).

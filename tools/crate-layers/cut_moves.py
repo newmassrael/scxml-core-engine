@@ -26,7 +26,7 @@ import re
 import tempfile
 from collections import Counter, defaultdict
 
-from rust_modules import tokens
+from rust_modules import words_of
 
 INCLUDED = re.compile(r'(\binclude(?:_str|_bytes)?!\s*\(\s*"|#\[path\s*=\s*")([^"\n]+)(?=")')
 JOINED = re.compile(r'\.join\("src/?"\)')
@@ -238,7 +238,7 @@ class Moves:
             text = self.read(path) or ""
             left = {name for name in names if names[name] not in found and re.search(rf"\b{name}\s*::", text)}
             if left:
-                words, _, _ = tokens(text)
+                words = words_of(text)
                 found |= {names[word] for before, word, after in zip(["", *words], words, words[1:])
                           if word in left and after == "::" and before not in ("::", ".")}
         return found

@@ -391,7 +391,7 @@ still re-runs every gate that uses the program.
 
 ### D9. A gate holds the direction
 
-`tools/crate-layers/crate_layers.py` reads the sources with a reader of its own (584 files in 8 to 11 s, no build),
+`tools/crate-layers/crate_layers.py` reads the sources with a reader of its own (590 files in 2 to 4 s, no build),
 resolves every path, import and `impl` to the item it names, and holds them to `layers.toml`:
 
 - a crate marked `closed` is named by nothing below it, in code or in a unit test. `diagram` is closed today, and
@@ -410,10 +410,11 @@ resolves every path, import and `impl` to the item it names, and holds them to `
 
 It is a gate (`crate-layers`, with its workflow) and not a test of `sce-build`: a test would have to compile the crate,
 15 CPU minutes and 10 GB, to ask a question of its text, and it would belong to one crate where this order makes many.
-It runs in landings and in hosted CI when a source of `sce-build/src`, the map or the reader changes. When a crate is
-cut its entries leave the map, and cargo holds the direction from then on. After the third landing the map holds the
-three layers of the remainder. The same map and reader plan each cut (`--cut`, `--moves`), and the gate runs the cases
-of both.
+It runs in landings and in hosted CI when a source of `sce-build/src`, the map or the reader changes, and before them
+as an item is submitted (ADR 0196): a branch that adds a module and the map of another conflict in no line. When a
+crate is cut its entries leave the map, and cargo holds the direction from then on. After the third landing the map
+holds the three layers of the remainder. The same map and reader plan each cut (`--cut`, `--moves`), and the gate runs
+the cases of both.
 
 ## What must not change, and what holds it
 

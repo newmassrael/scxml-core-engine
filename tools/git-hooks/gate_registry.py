@@ -421,7 +421,10 @@ def judgment_seconds(costs) -> float:
 # 0.347 -> 0.301 on 2026-12-25, for the reason of the falls: `crate-layers` joined
 # the push with 11 measured seconds, so the denominator is 83s against
 # `codegen-build`'s same 25.
-PACED_BUDGET_SHARE_CEILING = 0.301
+# 0.301 -> 0.329 on 2026-12-26, a rise for the reason of 2026-12-07: nothing became
+# paced, the reader of `crate-layers` takes 4s where it took 11, and the denominator
+# is 76s against `codegen-build`'s same 25.
+PACED_BUDGET_SHARE_CEILING = 0.329
 
 # ── When each cost_s was measured ─────────────────────────────────
 #
@@ -569,10 +572,10 @@ COST_MEASURED: dict[str, str] = {
     # `scripts/gate --measure`: the seat the push budget bounds.
     "formal-parse": "2026-12-24",
     "rustdoc-links": "2026-12-04",
-    # 11s, the worst of five runs of the checker itself (`crate_layers.py`, 8 to
-    # 11s) on a workstation, which is all its script does beside the reader's own
-    # cases (0.1s).
-    "crate-layers": "2026-12-25",
+    # 4s, the worst of sixteen runs of the checker itself (`crate_layers.py`, 2.1
+    # to 3.8s, six of them side by side) on a workstation, which is all its script
+    # does beside the reader's own cases (0.1s).
+    "crate-layers": "2026-12-26",
     # `w3c-go` left `PACE_NORMALISED` on 2026-09-02, the third and cleanest.
     # Six runs read 9 10 9 10 10 10 with no cache-filling ramp and no lock
     # contention, against a declared 52 — stale by five times. The lock check

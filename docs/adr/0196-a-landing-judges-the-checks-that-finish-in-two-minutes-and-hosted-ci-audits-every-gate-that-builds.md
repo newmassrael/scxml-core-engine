@@ -334,12 +334,13 @@ five things:
 - a gate that could be a member and is not says why (`not_at_submission`). Silence is refused, so a new gate is asked
   the question when it is written.
 
-Five gates are asked it:
+Six gates are asked it:
 
 | gate | warm | at submission |
 |---|---|---|
 | `http-endpoint-ssot` | 0.2 s | asked. It reads the trees the derive writes, and one not written yet is main's, which names no such number |
 | `web-vendor-licenses` | under 1 s | asked |
+| `crate-layers` | 4 s | asked. A module one branch adds and the map another brings conflict in no line, so nothing before the queue said that the module had no crate |
 | `embed-manifest-stamp` | under 1 s | not asked: it compares the headers with a manifest the derive writes, and would refuse every branch that commits a header and leaves the manifest to the queue, as it should |
 | `license-ssot` | under 1 s | not asked: it asks cmake where each dependency's tree is, which fetches one the store lacks |
 | `spec-snapshot` | 13 s | not asked: over 5 s |
