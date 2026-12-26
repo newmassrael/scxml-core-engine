@@ -183,6 +183,11 @@ pub enum Report {
     Stopped { saved: u64, not_saved: u64 },
 }
 
+/// `text` on one line, as a report holds it: its line breaks are spaces.
+fn on_one_line(text: &str) -> String {
+    text.replace(['\n', '\r'], " ")
+}
+
 impl Report {
     /// The line, without its end.
     pub fn line(&self) -> String {
@@ -198,20 +203,21 @@ impl Report {
                 key,
                 version,
                 fence,
-            } => format!("wrote {key} {version} {fence}"),
+            } => format!("wrote {} {version} {fence}", on_one_line(key)),
             Report::Refused {
                 key,
                 fence,
                 refusal,
-            } => format!("refused {key} {fence} {}", refusal.name()),
-            Report::Waiting { key } => format!("waiting {key}"),
+            } => format!("refused {} {fence} {}", on_one_line(key), refusal.name()),
+            Report::Waiting { key } => format!("waiting {}", on_one_line(key)),
             Report::Halted(halt) => format!("halt {halt}"),
-            Report::Error(text) => format!("error {}", text.replace(['\n', '\r'], " ")),
+            Report::Error(text) => format!("error {}", on_one_line(text)),
             Report::Stopped { saved, not_saved } => format!("stopped {saved} {not_saved}"),
         }
     }
 
-    /// The report `line` is, or `None` for a line that is none.
+    /// The report `line` is, or `None` for a line that is none. A session's key is any text, the
+    /// empty one of a pool of one session among them, so it is what the fields after it leave.
     pub fn parse(line: &str) -> Option<Report> {
         let (word, rest) = line.split_once(' ').unwrap_or((line, ""));
         let mut fields = rest.split(' ').filter(|field| !field.is_empty());
@@ -223,23 +229,31 @@ impl Report {
                 })
                 .collect::<Option<Vec<_>>>()
                 .map(|taken| Report::Ready { taken }),
-            "wrote" => Some(Report::Wrote {
-                key: fields.next()?.to_string(),
-                version: fields.next()?.parse().ok()?,
-                fence: fields.next()?.parse().ok()?,
-            }),
-            "refused" => Some(Report::Refused {
-                key: fields.next()?.to_string(),
-                fence: fields.next()?.parse().ok()?,
-                refusal: match fields.next()? {
-                    "fence" => Refused::Fence,
-                    "version" => Refused::Version,
-                    "incarnation" => Refused::Incarnation,
-                    _ => return None,
-                },
-            }),
+            "wrote" => {
+                let (rest, fence) = rest.rsplit_once(' ')?;
+                let (key, version) = rest.rsplit_once(' ')?;
+                Some(Report::Wrote {
+                    key: key.to_string(),
+                    version: version.parse().ok()?,
+                    fence: fence.parse().ok()?,
+                })
+            }
+            "refused" => {
+                let (rest, refusal) = rest.rsplit_once(' ')?;
+                let (key, fence) = rest.rsplit_once(' ')?;
+                Some(Report::Refused {
+                    key: key.to_string(),
+                    fence: fence.parse().ok()?,
+                    refusal: match refusal {
+                        "fence" => Refused::Fence,
+                        "version" => Refused::Version,
+                        "incarnation" => Refused::Incarnation,
+                        _ => return None,
+                    },
+                })
+            }
             "waiting" => Some(Report::Waiting {
-                key: fields.next()?.to_string(),
+                key: rest.to_string(),
             }),
             "halt" => Halt::parse(rest).map(Report::Halted),
             "error" => Some(Report::Error(rest.to_string())),
@@ -987,6 +1001,24 @@ mod tests {
             Report::Waiting {
                 key: "v0".to_string(),
             },
+            // The one session of a pool that tells none apart has the empty key, and a key read
+            // out of a request is the text the request holds.
+            Report::Wrote {
+                key: String::new(),
+                version: 2,
+                fence: 1,
+            },
+            Report::Wrote {
+                key: "room 7 1 ".to_string(),
+                version: 2,
+                fence: 1,
+            },
+            Report::Refused {
+                key: String::new(),
+                fence: 3,
+                refusal: Refused::Fence,
+            },
+            Report::Waiting { key: String::new() },
             Report::Error("the lease of a session was lost".to_string()),
             Report::Stopped {
                 saved: 12,
@@ -1006,6 +1038,14 @@ mod tests {
             Report::Error("two\nlines".to_string()).line(),
             "error two lines",
             "a report is one line, whatever its text holds"
+        );
+        assert_eq!(
+            Report::Waiting {
+                key: "two\nlines".to_string()
+            }
+            .line(),
+            "waiting two lines",
+            "a report is one line, whatever its key holds"
         );
         assert_eq!(Report::parse("sent 00"), None);
         assert_eq!(Report::parse("halt load:0"), None, "a halt counts from 1");
