@@ -6,8 +6,8 @@
 //!
 //! # What was wrong
 //!
-//! Three rules of this shape — `<sce:repeat>` takes `count` or
-//! `until-eof`, `<sce:decoded>` takes `value`, `hex` or `string`,
+//! Three rules of this shape — `<sce:repeat>` takes `count`, `until-eof` or
+//! `until`, `<sce:decoded>` takes `value`, `hex` or `string`,
 //! `<sce:capacity>` takes `source="deploy" key="…"` or `const` — were
 //! refused as `validation/attribute-rule-violated`, which needs a value,
 //! and each invented one: `<both or neither>`, `2 of value/hex/string
@@ -132,6 +132,10 @@ fn repeat(attributes: &str) -> String {
     )
 }
 
+/// The attributes that say where a `<sce:repeat>` ends, one of them a list's
+/// (SCE_FORGE.md §4.6, docs/adr/0100 §5.1).
+const ENDS_OF_A_REPEAT: [&str; 3] = ["count", "until-eof", "until"];
+
 #[test]
 fn a_repeat_with_both_counts_names_the_second() {
     let document = repeat("\n                count=\"n\"\n                until-eof=\"true\"");
@@ -139,7 +143,7 @@ fn a_repeat_with_both_counts_names_the_second() {
     assert_refused(
         &record,
         &document,
-        &["count", "until-eof"],
+        &ENDS_OF_A_REPEAT,
         Some("until-eof"),
         "until-eof=",
     );
@@ -149,13 +153,7 @@ fn a_repeat_with_both_counts_names_the_second() {
 fn a_repeat_with_neither_count_reports_nothing_at_the_element() {
     let document = repeat("");
     let record = refusal(&document, CODE);
-    assert_refused(
-        &record,
-        &document,
-        &["count", "until-eof"],
-        None,
-        "<sce:repeat",
-    );
+    assert_refused(&record, &document, &ENDS_OF_A_REPEAT, None, "<sce:repeat");
 }
 
 /// `until-eof="false"` is written and asserts nothing, so it stands beside
