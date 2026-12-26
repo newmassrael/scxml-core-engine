@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 //
-//! The one way a suite starts `kotlinc`, and the one classpath a suite runs a
-//! machine on the Kotlin runtime with ([`runtime_classpath`]).
+//! The one way a suite starts `kotlinc`, the one jar a suite compiles generated
+//! forge code against ([`forge_runtime_jar`]), and the one classpath a suite runs
+//! a machine on the Kotlin runtime with ([`runtime_classpath`]).
 //!
-//! A generated Kotlin file is compiled against the runtimes Gradle builds, and
-//! Gradle builds them for the JVM their `jvmToolchain(N)` names. kotlinc left
+//! A generated Kotlin file is compiled against the runtimes, whose Gradle builds
+//! make them for the JVM their `jvmToolchain(N)` names. kotlinc left
 //! to its own default writes JVM 1.8 bytecode, and refuses to inline a
 //! runtime function built for a later target into it ("cannot inline bytecode
 //! built with JVM target 17 into bytecode that is being built with JVM target
@@ -21,6 +22,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::OnceLock;
 
 use super::kotlin_product;
 
@@ -156,4 +158,122 @@ pub fn runtime_classpath() -> Result<Vec<PathBuf>, String> {
 /// for a suite that compiles generated machines against it and runs none.
 pub fn runtime_jar() -> Result<PathBuf, String> {
     runtime_classpath().map(|mut jars| jars.swap_remove(0))
+}
+
+/// The Kotlin forge runtime as one jar, for a suite that compiles or runs
+/// generated code on it: this tree's sources ([`forge_runtime_sources`]),
+/// compiled by the `kotlinc` at `compiler`.
+///
+/// The suite builds it rather than take the one the runtime's Gradle build
+/// makes. That one lies in the module's build directory, which a checkout that
+/// is used again keeps, so it was of whatever tree Gradle last ran on, and a
+/// suite that found it by its place compiled this tree's generated code against
+/// an older runtime ("unresolved reference", for a name the runtime had gained
+/// since). The runtime's sources need nothing but the standard library, so
+/// `kotlinc` alone builds them, and a suite that has it needs no Gradle.
+///
+/// The jar is kept under a name that is the digest of everything it is made
+/// from ([`forge_runtime_key`]), so a run takes it from an earlier one only
+/// where a build would make it again, and no run finds one of other sources.
+///
+/// # Panics
+///
+/// When the compiler does not run or refuses the runtime.
+pub fn forge_runtime_jar(compiler: impl AsRef<Path>) -> PathBuf {
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    BUILT
+        .get_or_init(|| build_forge_runtime(compiler.as_ref()))
+        .clone()
+}
+
+fn build_forge_runtime(compiler: &Path) -> PathBuf {
+    let root = repository_root();
+    let paths = forge_runtime_sources();
+    assert!(
+        paths.len() >= 8,
+        "implausibly few runtime sources ({paths:?}); the scan broke"
+    );
+    let sources: Vec<(String, Vec<u8>)> = paths
+        .iter()
+        .map(|path| {
+            let name = path.strip_prefix(&root).expect("a source is in the tree");
+            let text =
+                std::fs::read(path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+            (name.to_string_lossy().into_owned(), text)
+        })
+        .collect();
+    let kept = Path::new(env!("CARGO_TARGET_TMPDIR")).join("kotlin-forge-runtime");
+    let jar = kept
+        .join(forge_runtime_key(
+            &compiler_version(compiler),
+            &jvm_target_args(),
+            &sources,
+        ))
+        .join("forge-runtime.jar");
+    if jar.is_file() {
+        return jar;
+    }
+    // Built aside and moved into its place whole, so a run beside this one
+    // finds the jar or none, and never a part of it.
+    std::fs::create_dir_all(jar.parent().expect("the jar has a directory"))
+        .expect("create the directory the jar is kept in");
+    let aside = tempfile::tempdir_in(&kept).expect("a scratch directory beside the jar's");
+    let built = aside.path().join("forge-runtime.jar");
+    let output = kotlinc(compiler)
+        .arg("-d")
+        .arg(&built)
+        .args(&paths)
+        .output()
+        .unwrap_or_else(|e| panic!("run {}: {e}", compiler.display()));
+    assert!(
+        output.status.success() && built.is_file(),
+        "the Kotlin forge runtime does not build:\n{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    std::fs::rename(&built, &jar).unwrap_or_else(|e| panic!("keep {}: {e}", jar.display()));
+    jar
+}
+
+/// What the `kotlinc` at `compiler` says of itself: its version and that of the
+/// JVM it runs on.
+fn compiler_version(compiler: &Path) -> String {
+    let output = Command::new(compiler)
+        .arg("-version")
+        .output()
+        .unwrap_or_else(|e| panic!("run {} -version: {e}", compiler.display()));
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        output.status.success() && !said.trim().is_empty(),
+        "{} -version answers no version: {said}",
+        compiler.display()
+    );
+    said
+}
+
+/// The name a forge runtime jar is kept under: the digest of all that decides
+/// it, which is what the compiler says of itself, the arguments it is given and
+/// each source by its path and its text. Each part is preceded by its length,
+/// so no two lists of parts are one text.
+pub fn forge_runtime_key(
+    compiler: &str,
+    arguments: &[String],
+    sources: &[(String, Vec<u8>)],
+) -> String {
+    let mut parts: Vec<&[u8]> = vec![compiler.as_bytes()];
+    parts.extend(arguments.iter().map(|argument| argument.as_bytes()));
+    for (path, text) in sources {
+        parts.push(path.as_bytes());
+        parts.push(text);
+    }
+    let mut whole = Vec::new();
+    for part in parts {
+        whole.extend_from_slice(&(part.len() as u64).to_le_bytes());
+        whole.extend_from_slice(part);
+    }
+    kotlin_product::sha256(&whole)
 }

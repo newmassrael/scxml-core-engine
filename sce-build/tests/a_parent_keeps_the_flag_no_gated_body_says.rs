@@ -620,19 +620,6 @@ fn the_go_parent_writes_back_each_frame() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The Kotlin forge runtime jar, which Gradle builds into the runtime's
-/// `build/libs`, if it has been built.
-fn kotlin_runtime_jar() -> Option<PathBuf> {
-    std::fs::read_dir(backend("backends/kotlin/forge-runtime").join("build/libs"))
-        .ok()?
-        .filter_map(|entry| entry.ok().map(|e| e.path()))
-        .find(|path| {
-            path.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
-                n.starts_with("sce-forge-runtime-kotlin-jvm") && n.ends_with(".jar")
-            })
-        })
-}
-
 /// The Kotlin parent writes back each frame it decoded.
 ///
 /// Turns red where `kotlin_source::encode_source` folds the parent tag
@@ -648,13 +635,7 @@ fn the_kotlin_parent_writes_back_each_frame() {
     let Some(java) = sce_build::toolchain::require_or_skip("java", purpose) else {
         return;
     };
-    let Some(jar) = kotlin_runtime_jar() else {
-        sce_build::toolchain::skipped(
-            "the Kotlin forge runtime jar is not built \
-             (run `./gradlew :sce-forge-runtime-kotlin:jvmJar` from the workspace root)",
-        );
-        return;
-    };
+    let jar = common::kotlin::forge_runtime_jar(&kotlinc);
     let dir = project(Language::Kotlin, "kt", "kt");
     std::fs::write(dir.join("Driver.kt"), KOTLIN_DRIVER).expect("write the driver");
     let sources: Vec<String> = std::fs::read_dir(&dir)

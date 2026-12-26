@@ -85,30 +85,6 @@ fn file_name(stem: &str) -> String {
     )
 }
 
-/// Build the forge runtime a generated file imports (`com.sce.forge.runtime`)
-/// into a jar, once. Its common sources import nothing but the standard library,
-/// so the compiler needs nothing else.
-fn runtime_jar(kotlinc: &Path, scratch: &Path) -> PathBuf {
-    let sources = common::kotlin::forge_runtime_sources();
-    assert!(
-        sources.len() >= 8,
-        "implausibly few runtime sources ({sources:?}); the scan broke"
-    );
-    let jar = scratch.join("forge-runtime.jar");
-    let out = common::kotlin::kotlinc(kotlinc)
-        .arg("-d")
-        .arg(&jar)
-        .args(&sources)
-        .output()
-        .expect("kotlinc runs");
-    assert!(
-        out.status.success() && jar.is_file(),
-        "the forge runtime does not build:\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    jar
-}
-
 #[test]
 fn an_authors_name_never_decides_whether_the_generated_kotlin_of_a_kind_builds() {
     let Some(kotlinc) =
@@ -116,8 +92,7 @@ fn an_authors_name_never_decides_whether_the_generated_kotlin_of_a_kind_builds()
     else {
         return;
     };
-    let scratch = tempfile::tempdir().expect("a scratch directory");
-    let jar = runtime_jar(&kotlinc, scratch.path());
+    let jar = common::kotlin::forge_runtime_jar(&kotlinc);
     run(&Native {
         label: "kotlin",
         language: Language::Kotlin,
