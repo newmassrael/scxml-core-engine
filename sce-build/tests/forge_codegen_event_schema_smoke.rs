@@ -1787,12 +1787,12 @@ fn statechart_native_lowering_kotlin_emits_engine_free_typed_guard() {
         toolchain::skipped("statechart_native_lowering_kotlin compile: kotlinc not on PATH");
         return;
     };
-    let Some(jar) = find_kotlin_runtime_jar() else {
-        toolchain::skipped(
-            "statechart_native_lowering_kotlin compile: runtime jar missing under \
-             backends/kotlin/runtime/build/libs (run `./gradlew :sce-kotlin-runtime:assemble`)",
-        );
-        return;
+    let jar = match common::kotlin::runtime_jar() {
+        Ok(jar) => jar,
+        Err(why) => {
+            toolchain::skipped(&format!("statechart_native_lowering_kotlin compile: {why}"));
+            return;
+        }
     };
     let classes = scratch.join("classes");
     std::fs::create_dir_all(&classes).expect("create classes dir");
@@ -2187,35 +2187,18 @@ fn smoke_go() {
     }
 }
 
-fn find_kotlin_runtime_jar() -> Option<PathBuf> {
-    let libs = repo_root().join("backends/kotlin/runtime/build/libs");
-    let entries = std::fs::read_dir(&libs).ok()?;
-    let mut candidates: Vec<PathBuf> = entries
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| {
-            let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
-            name.starts_with("sce-kotlin-runtime-jvm-")
-                && name.ends_with(".jar")
-                && !name.ends_with("-sources.jar")
-        })
-        .collect();
-    candidates.sort();
-    candidates.pop()
-}
-
 #[test]
 fn smoke_kotlin() {
     let Some(kotlinc) = toolchain::locate("kotlinc") else {
         toolchain::skipped("smoke_kotlin: kotlinc not on PATH");
         return;
     };
-    let Some(jar) = find_kotlin_runtime_jar() else {
-        toolchain::skipped(
-            "smoke_kotlin: runtime jar missing under backends/kotlin/runtime/build/libs \
-             (run `./gradlew :sce-kotlin-runtime:assemble`)",
-        );
-        return;
+    let jar = match common::kotlin::runtime_jar() {
+        Ok(jar) => jar,
+        Err(why) => {
+            toolchain::skipped(&format!("smoke_kotlin: {why}"));
+            return;
+        }
     };
     let scratch = reset_scratch("kotlin");
 

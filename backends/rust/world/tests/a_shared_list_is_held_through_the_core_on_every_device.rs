@@ -24,7 +24,7 @@
 // Properties, not bytes: a run is the same run every time it is run with the same seed, but the
 // group's keys are drawn, so what is asked is what holds of any run.
 //
-// These tests need a JVM, the step server's build (`./gradlew :sce-kotlin-world:installDist`) and
+// These tests need a JVM, the step server's build (`./gradlew :sce-kotlin-world:recordProduct`) and
 // cargo, which builds the core's shared library. Without the JVM or the build they say so and run
 // with bob's device Rust, unless `SCE_REQUIRE_TOOLS` is set, which fails them.
 

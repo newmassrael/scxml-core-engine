@@ -11999,8 +11999,9 @@ settles it as `StaticScenarioTest.kt` does, so in
 `a_kotlin_copy_shares_the_todo_list_with_rust_copies.rs` any of alice, bob and the
 hub is Kotlin, the oracles that read the network judge the mix, and a Kotlin copy
 is held to putting the traffic of a Rust one on the network, line for line. That
-test needs a JVM and `./gradlew :sce-kotlin-world:installDist`; with neither it
-skips unless `SCE_REQUIRE_TOOLS` is set. The same server hosts the standard shared
+test needs a JVM and the server built from the same tree (`./gradlew
+:sce-kotlin-world:recordProduct`); without them it skips unless
+`SCE_REQUIRE_TOOLS` is set. The same server hosts the standard shared
 record list as the copy on a device that holds the list through the peer core of
 ADR 0079: the core runs beside the machine through its C ABI, and a round's every
 exchange with the relay is one more line of the protocol, which the world carries

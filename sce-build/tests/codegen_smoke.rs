@@ -67,9 +67,8 @@ fn sce_codegen_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_sce-codegen"))
 }
 
-/// Workspace root — the parent of `sce-build/`. Used to locate C++
-/// include directories and the Kotlin runtime jar without hardcoding
-/// an absolute path.
+/// Workspace root — the parent of `sce-build/`. Used to locate the
+/// runtimes' include directories without hardcoding an absolute path.
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -753,38 +752,18 @@ fn smoke_go() {
     }
 }
 
-/// Find the runtime classpath jar produced by `:sce-kotlin-runtime:assemble`.
-/// Version is discovered rather than hardcoded so bumping the module
-/// version does not silently break this test.
-fn find_kotlin_runtime_jar() -> Option<PathBuf> {
-    let libs = repo_root().join("backends/kotlin/runtime/build/libs");
-    let entries = std::fs::read_dir(&libs).ok()?;
-    let mut candidates: Vec<PathBuf> = entries
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| {
-            let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
-            name.starts_with("sce-kotlin-runtime-jvm-")
-                && name.ends_with(".jar")
-                && !name.ends_with("-sources.jar")
-        })
-        .collect();
-    candidates.sort();
-    candidates.pop()
-}
-
 #[test]
 fn smoke_kotlin() {
     let Some(kotlinc) = toolchain::locate("kotlinc") else {
         toolchain::skipped("smoke_kotlin: kotlinc not on PATH");
         return;
     };
-    let Some(jar) = find_kotlin_runtime_jar() else {
-        toolchain::skipped(
-            "smoke_kotlin: runtime jar missing under backends/kotlin/runtime/build/libs \
-             (run `./gradlew :sce-kotlin-runtime:assemble`)",
-        );
-        return;
+    let jar = match common::kotlin::runtime_jar() {
+        Ok(jar) => jar,
+        Err(why) => {
+            toolchain::skipped(&format!("smoke_kotlin: {why}"));
+            return;
+        }
     };
     let scratch = reset_scratch("kotlin");
 

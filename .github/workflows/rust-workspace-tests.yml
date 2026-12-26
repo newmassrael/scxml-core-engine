@@ -350,6 +350,9 @@ on:
       - 'scripts/generated_diff.sh'
       - 'scripts/lib/sce_codegen.sh'
       - 'scripts/lib/sce_build_jobs.sh'
+      # What a suite says to build a Kotlin module's jars with where it finds none
+      # of its tree, which `a_refusal_names_a_command_of_this_tree` looks for.
+      - 'scripts/gradlew-on-ci-jdk.sh'
       # The build of the generator that is given to other runs, and the library
       # that keeps a machine's paths out of it, which
       # `codegen_binary_resolution` runs.
@@ -693,6 +696,9 @@ on:
       - 'scripts/generated_diff.sh'
       - 'scripts/lib/sce_codegen.sh'
       - 'scripts/lib/sce_build_jobs.sh'
+      # What a suite says to build a Kotlin module's jars with where it finds none
+      # of its tree, which `a_refusal_names_a_command_of_this_tree` looks for.
+      - 'scripts/gradlew-on-ci-jdk.sh'
       # The build of the generator that is given to other runs, and the library
       # that keeps a machine's paths out of it, which
       # `codegen_binary_resolution` runs.

@@ -67,6 +67,9 @@ sce-rust-peer = { path = "../peer" }
 # afternoon is replayed on as the standard shared record list in this process, written
 # to no file (a_world_run_is_what_every_backend_replays).
 sce-rust-scenarios = { path = "../scenarios" }
+# The digests the record of the Kotlin step server's build is held to
+# (sce-build/tests/common/kotlin_product.rs, which tests/common/kotlin.rs includes).
+sha2 = { workspace = true }
 
 # The machines under `machines/` are generated at build time, in-process, into
 # OUT_DIR (see build.rs); no generated code is committed for this crate.

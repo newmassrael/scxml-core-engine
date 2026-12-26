@@ -36,12 +36,13 @@
 # not depend on what the machine happened to build before. Until 2026-11-08 the
 # lane built these in steps of its own and the gate did not, so a machine that
 # had never built them skipped their cases with a warning and passed: the
-# Kotlin runtime jars (`forge_conformance` puts the forge one on `kotlinc -cp`,
-# the Kotlin smoke tests the other), the runtime's classpath as its build
-# resolved it (`writeJvmRuntimeClasspath`, what a suite that runs a machine on
-# the runtime starts the JVM with), the step server the world simulation
-# starts per Kotlin actor, and the two JVM programs that replay the group key
-# agreement and the peer core over their C ABIs. And the Python the suites
+# Kotlin statechart runtime (the Kotlin smoke tests compile against its jar, and
+# a suite that runs a machine starts the JVM with the classpath its build
+# resolved), the step server the world simulation starts per Kotlin actor, and
+# the two JVM programs that replay the group key agreement and the peer core
+# over their C ABIs. Each module's `recordProduct` builds its own and records
+# the sources it was built from, and a suite takes it only where that record is
+# of this tree (gradle/sce-product-record.gradle.kts). And the Python the suites
 # start is the repository's environment where there is one, as the lane's is
 # a Python with the runtime's Lua binding. In an image, the rev-pinned
 # validator the citation suites drive is put in the image's home too
@@ -91,13 +92,13 @@ sce_gate_tested -- cargo build --profile test --workspace --features "$SCE_WORKS
     --bin sce-codegen --test generator_source_witness \
     || sce_gate_fail "cargo build --profile test --workspace --features $SCE_WORKSPACE_SUITE_FEATURES --bin sce-codegen --test generator_source_witness"
 
-sce_gate_step "building the Kotlin runtime jars and the JVM programs the suites run"
+sce_gate_step "building the Kotlin runtime and the JVM programs the suites run"
 # One task list per line, so `hook_ci_parity` reads each task as the gate's.
-sce_gate_tested -- ./gradlew "${SCE_GATE_GRADLE_ONE_RUN[@]}" --console=plain :sce-forge-runtime-kotlin:jvmJar :sce-kotlin-runtime:jvmJar :sce-kotlin-runtime:writeJvmRuntimeClasspath \
-    || sce_gate_fail "the Kotlin runtime jars did not build"
-sce_gate_tested -- ./gradlew "${SCE_GATE_GRADLE_ONE_RUN[@]}" --console=plain :sce-kotlin-world:installDist \
+sce_gate_tested -- ./gradlew "${SCE_GATE_GRADLE_ONE_RUN[@]}" --console=plain :sce-kotlin-runtime:recordProduct \
+    || sce_gate_fail "the Kotlin runtime did not build"
+sce_gate_tested -- ./gradlew "${SCE_GATE_GRADLE_ONE_RUN[@]}" --console=plain :sce-kotlin-world:recordProduct \
     || sce_gate_fail "the Kotlin step server did not build"
-sce_gate_tested -- ./gradlew "${SCE_GATE_GRADLE_ONE_RUN[@]}" --console=plain :sce-kotlin-mls-replay:installDist :sce-kotlin-peer-replay:installDist \
+sce_gate_tested -- ./gradlew "${SCE_GATE_GRADLE_ONE_RUN[@]}" --console=plain :sce-kotlin-mls-replay:recordProduct :sce-kotlin-peer-replay:recordProduct \
     || sce_gate_fail "the Kotlin replays of the group key agreement and the peer core did not build"
 
 sce_gate_python

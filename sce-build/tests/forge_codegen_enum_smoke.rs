@@ -52,13 +52,6 @@ fn sce_codegen_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_sce-codegen"))
 }
 
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("sce-build manifest dir has parent (workspace root)")
-        .to_path_buf()
-}
-
 fn fixtures_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/enum")
 }
@@ -217,23 +210,6 @@ fn smoke_go() {
     }
 }
 
-fn find_kotlin_runtime_jar() -> Option<PathBuf> {
-    let libs = repo_root().join("backends/kotlin/runtime/build/libs");
-    let entries = std::fs::read_dir(&libs).ok()?;
-    let mut candidates: Vec<PathBuf> = entries
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| {
-            let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
-            name.starts_with("sce-kotlin-runtime-jvm-")
-                && name.ends_with(".jar")
-                && !name.ends_with("-sources.jar")
-        })
-        .collect();
-    candidates.sort();
-    candidates.pop()
-}
-
 #[test]
 fn smoke_kotlin() {
     let Some(kotlinc) = toolchain::locate("kotlinc") else {
@@ -244,12 +220,12 @@ fn smoke_kotlin() {
     // so a runtime jar with the unsigned-type opt-in available is
     // required for kotlinc to accept the source. The existing
     // sce-kotlin-runtime jar carries the right Kotlin stdlib version.
-    let Some(jar) = find_kotlin_runtime_jar() else {
-        toolchain::skipped(
-            "smoke_kotlin: runtime jar missing under backends/kotlin/runtime/build/libs \
-             (run `./gradlew :sce-kotlin-runtime:assemble`)",
-        );
-        return;
+    let jar = match common::kotlin::runtime_jar() {
+        Ok(jar) => jar,
+        Err(why) => {
+            toolchain::skipped(&format!("smoke_kotlin: {why}"));
+            return;
+        }
     };
     let scratch = reset_scratch("kotlin");
 

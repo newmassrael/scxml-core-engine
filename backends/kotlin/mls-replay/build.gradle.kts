@@ -8,9 +8,10 @@
 // commits of the recorded scenario with the membership log as data, and checks that it derives the
 // recorded keys, until the commit that removes it, after which it derives none.
 //
-// A MODULE OF ITS OWN: the Rust test that runs it builds `installDist` and nothing else.
-// Built with `./gradlew :sce-kotlin-mls-replay:installDist`; the Rust test reads the distribution's
-// `lib/` directory.
+// A MODULE OF ITS OWN: the Rust test that runs it needs this distribution and nothing else.
+// Built with `./gradlew :sce-kotlin-mls-replay:recordProduct`, which installs it and records what it
+// was built from; the Rust test takes its jars by that record
+// (gradle/sce-product-record.gradle.kts).
 
 plugins {
     alias(libs.plugins.kotlin.jvm)
@@ -28,6 +29,10 @@ dependencies {
 application {
     mainClass.set("com.sce.mls.ReplayKt")
 }
+
+extra["sceProducts"] = files(tasks.named("installDist"))
+extra["sceProductClasspath"] = "runtimeClasspath"
+apply(from = rootProject.file("gradle/sce-product-record.gradle.kts"))
 
 kotlin {
     jvmToolchain(17)
