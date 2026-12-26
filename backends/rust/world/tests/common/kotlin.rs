@@ -17,6 +17,7 @@ use std::path::PathBuf;
 use sce_build::toolchain;
 use sce_forge_runtime::codec::SceCursor;
 use sce_rust_mesh::generated::envelope::Envelope;
+use sce_rust_runtime::helpers::session_id::{incarnation_text, Incarnation};
 use sce_rust_runtime::saved_state::SavedState;
 use sce_rust_world::external::{ExternalCommand, ExternalMachine};
 use sce_rust_world::{Fate, World};
@@ -83,6 +84,31 @@ pub fn step_server_for(machine: &str) -> Option<ExternalCommand> {
     )
 }
 
+/// The incarnation of the copy `who`, whichever language it is written in: the bytes of its
+/// name. A test fixes a root's incarnation as it fixes its id (docs/adr/0150, the amendment
+/// of 2026-12-21, item 2), and two copies of a world hold two.
+///
+/// # Panics
+///
+/// When the name is longer than an incarnation.
+pub fn incarnation_of(who: &str) -> Incarnation {
+    let mut incarnation = Incarnation::default();
+    incarnation[..who.len()].copy_from_slice(who.as_bytes());
+    incarnation
+}
+
+/// The arguments that give a step server's machine the identity of the root `who` is: its
+/// session's id, which is its name (docs/adr/0045), and its incarnation. A server draws
+/// neither, so it is refused without them.
+pub fn identity(who: &str) -> [String; 4] {
+    [
+        "--session-id".into(),
+        who.into(),
+        "--incarnation".into(),
+        incarnation_text(&incarnation_of(who)),
+    ]
+}
+
 /// The actors of the to-do list: its three copies.
 pub const ACTORS: [&str; 3] = super::COPIES;
 
@@ -121,10 +147,10 @@ impl Cast {
                 ACTORS.contains(who),
                 "{who} is not an actor of the to-do list"
             );
-            // The copy's session is named by the actor, as its Rust copy is named
-            // (`Mix::world`): what the two save is compared as text, and a drawn id
-            // would be one more word in it (docs/adr/0045).
-            let machine = ExternalMachine::spawn(&command.clone().args(["--session-id", who]))
+            // The copy is the root its Rust copy is (`Mix::world`), by id and by
+            // incarnation: what the two save is compared as text, and what either drew
+            // would be in it.
+            let machine = ExternalMachine::spawn(&command.clone().args(identity(who)))
                 .unwrap_or_else(|failure| panic!("the Kotlin step server for {who}: {failure}"));
             assert_eq!(
                 machine.machine(),
@@ -172,7 +198,8 @@ impl Mix<'_> {
             } else {
                 world.add(
                     who,
-                    TodoPeer::new_with_session_id(who).expect("an actor's name is an Nmtoken"),
+                    TodoPeer::new_with_identity(who, incarnation_of(who))
+                        .expect("an actor's name is an Nmtoken"),
                     router,
                 );
             }

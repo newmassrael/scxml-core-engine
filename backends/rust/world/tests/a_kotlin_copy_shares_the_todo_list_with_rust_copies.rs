@@ -300,8 +300,9 @@ fn a_kotlin_copy_sends_and_holds_what_a_rust_copy_does() {
 }
 
 /// A run is a function of its seed, with Kotlin copies as without: the same world run
-/// twice, in processes that are asked to start over, is the same run byte for byte, since
-/// the child reads no clock and draws no number of its own.
+/// twice, in processes that are asked to start over, is the same run byte for byte, what
+/// the network carried and what each copy saves of itself, since the child reads no clock
+/// and draws nothing of its own, its session's identity included.
 #[test]
 fn a_run_with_kotlin_copies_is_the_same_run_each_time() {
     let cast = cast!(&ACTORS);
@@ -309,7 +310,8 @@ fn a_run_with_kotlin_copies_is_the_same_run_each_time() {
     let run = |seed| {
         let mut world = mix.world(seed, 5);
         todo_afternoon(&mut world, seed, true, |world, who| mix.restart(world, who));
-        world.trace()
+        let held = ACTORS.map(|who| mix.save(&mut world, who));
+        (world.trace(), held)
     };
     for seed in 0..3 {
         assert_eq!(run(seed), run(seed), "seed {seed}");

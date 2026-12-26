@@ -47,7 +47,7 @@ use sce_rust_world::external::{ExternalFailure, ExternalMachine};
 use sce_rust_world::{Outcome as Rest, Rng, World};
 use serde_json::{json, Value};
 
-use super::kotlin::step_server_for;
+use super::kotlin::{identity, step_server_for};
 use super::{
     peer, record_copy, record_edit_at, record_variables_of, records_of, Field, RecordList, DUE,
     TITLE,
@@ -159,7 +159,7 @@ pub fn peer_library() -> PathBuf {
 /// start.
 pub fn kotlin_device(name: &str) -> Option<ExternalMachine> {
     let command = step_server_for(MACHINE)?;
-    let machine = ExternalMachine::spawn(&command.args(["--session-id", name]))
+    let machine = ExternalMachine::spawn(&command.args(identity(name)))
         .unwrap_or_else(|failure| panic!("the Kotlin step server for {name}: {failure}"));
     assert_eq!(
         machine.machine(),
