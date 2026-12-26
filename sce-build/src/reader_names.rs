@@ -917,7 +917,11 @@ pub fn c_type_names(language: Language) -> &'static BTreeSet<String> {
         spellings
             .into_iter()
             .map(|(language, spell)| {
-                let mut names = set_of(row_of(TEMPLATE_NAMES.c_type_names, language));
+                // The row's type is said before the row is passed on. Rust 1.88, the oldest this
+                // crate builds with, reads the parameter's type into `row_of` otherwise and asks
+                // for a table of unsized rows.
+                let row: &&[&str] = row_of(TEMPLATE_NAMES.c_type_names, language);
+                let mut names = set_of(row);
                 for ty in crate::forge::model::SceType::SCALAR_ATTR_NAMES
                     .iter()
                     .copied()
