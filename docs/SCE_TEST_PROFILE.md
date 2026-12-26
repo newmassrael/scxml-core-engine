@@ -1434,8 +1434,7 @@ a scalar, `elapsed_limit`, which `job_tester` reads; a `string[N]`; and a `bytes
   the suite, and every `module-parameter` a map of a configuration reached from it names (§11.6), has a declaration
   here with its `id` and type (`test-profile/module-parameter`).
   - `value` may be left out: the document then has no value for it, and whoever runs a test case that reads it gives
-    one (docs/adr/0247, D12). The unit of the suite sets none in its place, and a test case that reads one it is not
-    given ends with `error` (§12.4).
+    one (docs/adr/0247, D12). The unit of the suite sets none in its place, and what a run without one does §12.4 says.
   - `description` says in one sentence what the value is, to the person who gives it. It may be left out, and one that
     says nothing is refused (`validation/empty-value`).
   - `secret="true"` marks a value no document holds: beside a `value` it is refused
@@ -1992,12 +1991,12 @@ suite's test cases as `super::<file>`, a component's machine as `super::<name>_s
   `module_parameters()`, the ids its components read;
 - a test case declares `NAME` and `test_case()`, the `TestCase` of its name, its configuration's tables, its
   configuration's `machine` as the factory of machines, and the module parameters they read;
-- a suite declares `suite()`, the `Suite` of its module parameters at their defaults, each the saved value of its
-  declared type (an integer by its own type's `SavedValue::to_saved`, which writes a 64-bit one as its text; a
-  `bool`, a text and an enum's variant name as the JSON value they are; a byte string by
-  `saved_state::bytes_to_saved`), and of its `<sce:execute>` entries in run order, each with its test case, its guard
-  in microseconds and its selection as a closure over the world's features. The outermost join of a selection is the
-  closure's body and stands bare, every join inside it in parentheses.
+- a suite declares `suite()`, the `Suite` of the features of its feature model, each with the features it requires;
+  of its module parameters (`ModuleParameter`), each with its type, an integer's width, a text's or a byte string's
+  bound or an enum's variants, and with its default in the canonical form of that type (§12.5); and of its
+  `<sce:execute>` entries in run order, each with its test case, its guard in microseconds and its selection as a
+  closure over the world's features. The outermost join of a selection is the closure's body and stands bare, every
+  join inside it in parentheses.
 
 The runner `sce_rust_runtime::test::run_suite` runs the test cases a world selects (§12.4).
 
@@ -2251,10 +2250,27 @@ A suite is run by a library function, with no `main` of its own (C++: `SCE::Test
 it ends rather than returning a list, in one run the caller places, Swift: `runSuite` of `SceTestProfile`): given
 the suite's tables, a world of its features and a factory of system adapters, it runs the test cases the world
 selects, one at a time on the calling thread, in the suite's order (P11), each a fresh run from `NOW = 0` against a fresh adapter,
-and returns each one's result. The caller may give a module parameter another value than the suite's default; a
-value for a parameter the suite does not declare is the caller's mistake and is refused before any test case runs.
-A test case whose components read a module parameter the run has no value for, or for which no adapter is given,
-ends with `error` (P13) before any of its components is created.
+and returns each one's result. A test case for which no adapter is given ends with `error` (P13) before any of its
+components is created.
+
+The caller may give a module parameter another value than the suite's default. A test case whose components read a
+module parameter the run has no value for is refused before any test case runs, with every other value that does not
+fit (docs/adr/0247, D4; Rust: `Suite::judged`, whose refusal is `Refusals`). What does not fit is:
+
+- a feature of the world the suite's feature model does not have, or one whose requirements the world does not have
+  (docs/adr/0057, section 2);
+- a value that is none of its module parameter's type, by its form, its range, its bound or its variant, whether or not
+  a test case that is to run reads the parameter;
+- a value for a parameter the suite does not declare;
+- a parameter a test case that is to run reads, with no value given and no default.
+
+A value is given in the canonical form of its type (§12.5), or on a runner's command line as a literal (§11.4) read to
+the same value. The refusal names the feature or the parameter and says what the suite or the type takes. It never
+repeats a value, which may be a secret (§11.8).
+
+This is so on Rust. The other six runtimes take a value as the saved value of its type. They refuse before any test
+case runs a value for a parameter the suite does not declare, and nothing else: they do not judge the world, and a test
+case whose components read a parameter the run has no value for, or one of another type, ends with `error` (P13).
 
 A suite is also run against recorded input traces (docs/SCE_TTCN3_LANE.md §10), the wire surface
 `schemas/sce-test-trace.v1.schema.json`: each test case the world selects against the trace of its inputs, each input

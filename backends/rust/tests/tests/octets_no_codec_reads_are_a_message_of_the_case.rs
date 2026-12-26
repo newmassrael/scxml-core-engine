@@ -22,8 +22,8 @@
 use std::sync::PoisonError;
 
 use sce_rust_runtime::test::{
-    run_suite, run_suite_with_traces, CaseResult, Crossing, Duration, Features, Instant, LogKind,
-    ModuleParameters, Recorded, RecordingAdapter, SystemAdapter, Verdict,
+    run_suite, run_suite_with_traces, CaseResult, Crossing, Duration, Features, GivenValues,
+    Instant, LogKind, Recorded, RecordingAdapter, SystemAdapter, Verdict,
 };
 use sce_rust_tests::integration::static_datamodel::{
     unreadable_octets_listener_configuration, unreadable_octets_suite,
@@ -114,7 +114,7 @@ fn run(name: &str, frames: &[&[u8]]) -> (CaseResult, Recorded) {
             }
             Some(Box::new(recorder))
         },
-        &ModuleParameters::default(),
+        &GivenValues::default(),
     )
     .expect("the suite declares no module parameter");
     let recorded = record
@@ -275,7 +275,7 @@ fn a_record_of_octets_no_codec_reads_replays_to_its_run() {
             }
             Ok(trace)
         },
-        &ModuleParameters::default(),
+        &GivenValues::default(),
     )
     .expect("the suite declares no module parameter");
     assert_eq!(log_of(&case_of(replayed, LISTENS)), log_of(&case));

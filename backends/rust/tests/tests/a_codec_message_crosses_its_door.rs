@@ -17,8 +17,8 @@ use std::sync::PoisonError;
 
 use sce_rust_runtime::portable::Inline;
 use sce_rust_runtime::test::{
-    run_suite, run_suite_with_traces, CaseResult, Crossing, Features, Instant, LogKind, Message,
-    ModuleParameters, Recorded, RecordingAdapter, SystemAdapter, TraceMessage, TracePayload,
+    run_suite, run_suite_with_traces, CaseResult, Crossing, Features, GivenValues, Instant,
+    LogKind, Message, Recorded, RecordingAdapter, SystemAdapter, TraceMessage, TracePayload,
     Verdict,
 };
 use sce_rust_tests::integration::static_datamodel::{
@@ -215,7 +215,7 @@ fn run(octets: &[u8]) -> Vec<CaseResult> {
         move |_: &str| -> Option<Box<dyn SystemAdapter>> {
             Some(Box::new(Sender::of_octets(&octets)))
         },
-        &ModuleParameters::default(),
+        &GivenValues::default(),
     )
     .expect("the suite declares no module parameter")
 }
@@ -362,7 +362,7 @@ fn recorded(input: Crossing) -> (Vec<CaseResult>, Recorded) {
             record = Some(recorder.record());
             Some(Box::new(recorder))
         },
-        &ModuleParameters::default(),
+        &GivenValues::default(),
     )
     .expect("the suite declares no module parameter");
     let record = record.expect("the case was given its adapter");
@@ -412,7 +412,7 @@ fn a_frame_is_recorded_as_its_octets_and_its_record_replays_to_its_run() {
             &suite,
             &Features::default(),
             |_: &str| Ok(trace.clone()),
-            &ModuleParameters::default(),
+            &GivenValues::default(),
         )
         .expect("the suite declares no module parameter");
         assert_eq!(

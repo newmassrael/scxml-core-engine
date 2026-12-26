@@ -202,7 +202,7 @@ Every backend's runner takes one command line, so the downstream's lane calls th
 | `--trace-dir <dir>` | the directory of the traces, `<test case>.json` each (§10.2) |
 | `--log-dir <dir>` | the directory the logs are written to, made where it is missing: `<test case>.log.json` each, the canonical log's text with nothing after it (TP §12.5) |
 | `--record-dir <dir>` | the directory the records are written to, made where it is missing: `<test case>.json` each, the trace of what crossed the system adapter of the run, its `outputs` given, in its canonical text with nothing after it (§10.2; docs/adr/0102, section 3); none for a test case that ended before its trace was played. In place on Rust; the other six runners refuse it as no option of theirs until step 6 of docs/adr/0102 lands on each |
-| `--world <feature>,...` | the features the world enables, by name, separated by commas; none where it is not given (ADR 0057 §2) |
+| `--world <feature>,...` | the features the world enables, by name, separated by commas, each with every feature it requires; none where it is not given (ADR 0057 §2) |
 | `--module-parameter <id>=<value>` | a module parameter's value, in place of its default where it has one, a literal of its type as the `value` of a `<sce:module-parameter>` writes one (TP §11.4, §11.8); repeated, one per parameter |
 
 The runner runs the test cases the world selects, in the suite's order, and prints `<test case> <verdict>` on a line
@@ -211,8 +211,14 @@ goes to the standard error. A test case whose trace is missing or refused (§10.
 is written, the reason on the standard error. The exit status is 0 when every selected test case ran and its log was written, whatever
 its verdict, since the verdict is the log's; it is 2 when the command line is not this one, a module parameter's value
 is refused (a parameter the suite does not declare, or a literal that is no value of its type), or a log or a record
-cannot be written. The runner is generated per suite as the `main` of the suite's unit, which a crate makes a program with a
-binary target of one line (Rust: `<suite>::main`, over `sce_rust_runtime::test::runner`).
+cannot be written. The Rust runner refuses the same way everything else of the command line that does not fit the suite
+(TP §12.4): a feature of the world the suite does not have or whose requirements the world does not have, and a module
+parameter that a test case the world selects reads, with no value given and no default. It says all of it at once, a
+line for each on the standard error, `module-parameter <id>: <reason>: <what the type takes>` or
+`feature <name>: <reason>: <why>`, the reasons those of docs/adr/0247, D4, and runs no test case. The other six judge no
+world and end a test case that reads such a parameter with `error` (P13). The runner is generated per suite as the
+`main` of the suite's unit, which a crate makes a program with a binary target of one line (Rust: `<suite>::main`,
+over `sce_rust_runtime::test::runner`).
 On Kotlin the program is the class of the suite's unit, `<package>.<Suite>Kt`, whose `main` calls
 `com.sce.runtime.test.runnerMain` (the tests module runs `runtime_suite`'s as `:sce-kotlin-tests:runRuntimeSuite`).
 On C++ it is `SCE::Generated::<Suite>::main(argc, argv)`, over `sce/include/test/Runner.h`, which a one-line `main`
@@ -402,9 +408,10 @@ What is in place, on Rust:
   instant it delivers the inputs due then, in the trace's order (TP §3.2 step 2); it announces the instant of its next
   input, which the runner's clock advances to when it is the earliest of that instant, the next timer expiry and the
   guard (TP §3.3, §12.4); and it records what the components send to the system ports.
-- The runner. `run_suite_with_traces(suite, world, traces, overrides)` runs the test cases a world selects, each
-  against the trace `traces` gives for its name, and returns each one's result and canonical log; a test case whose
-  trace is not given, is of another test case, or does not fit ends with `error` (P13) before it starts, naming why.
+- The runner. `run_suite_with_traces(suite, world, traces, given)` runs the test cases a world selects, with the values
+  `given` holds for the suite's module parameters (TP §12.4), each against the trace `traces` gives for its name, and
+  returns each one's result and canonical log; a test case whose trace is not given, is of another test case, or does
+  not fit ends with `error` (P13) before it starts, naming why.
   The program of §4 is the suite unit's `main`, over `sce_rust_runtime::test::runner`.
 - The recorder. `RecordingAdapter` (`backends/rust/runtime/src/test/recorder.rs`) wraps any system adapter, the
   player or a consumer's live one, and records what crosses it as a trace of the test case (docs/adr/0102, section 3):

@@ -170,7 +170,7 @@ fn hex_digit(digit: u8) -> Option<u8> {
 }
 
 /// The octets `text` spells in upper-case hex, two digits each.
-fn upper_hex(text: &str) -> Option<Vec<u8>> {
+pub(super) fn upper_hex(text: &str) -> Option<Vec<u8>> {
     let pairs = text.as_bytes().chunks_exact(2);
     if !pairs.remainder().is_empty() {
         return None;

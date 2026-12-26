@@ -11060,6 +11060,12 @@ fn validate_and_enrich_imports(
                 };
                 ctx.test_port_type = Some(port_type);
             }
+            // The features a suite's test cases are selected by, which its unit
+            // names in place of the model, that writes none
+            // (docs/SCE_TEST_PROFILE.md §11.8, §12.4).
+            if let forge::model::ForgeDocument::FeatureModel(fm) = &doc {
+                ctx.feature_declarations = fm.declarations();
+            }
             // An imported event-schema is the record type an algorithm's
             // `record:<alias>` names (SCE_FORGE.md §4.12). Its struct name
             // and its fields are captured here, where the schema is in hand,

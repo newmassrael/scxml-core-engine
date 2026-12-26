@@ -137,7 +137,7 @@ pub(super) fn render_test_template_rust(
 
 /// The writers of the canonical form of a value in the test log, in the
 /// profile's Rust runtime (`backends/rust/runtime/src/test/canonical.rs`).
-const CANONICAL: &str = "::sce_rust_runtime::test::canonical";
+pub(super) const CANONICAL: &str = "::sce_rust_runtime::test::canonical";
 
 /// A value the canonical writer reads, in Rust.
 pub(super) struct Canonical {

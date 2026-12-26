@@ -20,8 +20,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use sce_rust_runtime::portable::{Inline, SceBytes};
 use sce_rust_runtime::test::{
-    run_suite, run_suite_with_traces, CaseResult, Crossing, Features, Instant, LogKind, Message,
-    ModuleParameters, Recorded, RecordingAdapter, SystemAdapter, TraceMessage, TracePayload,
+    run_suite, run_suite_with_traces, CaseResult, Crossing, Features, GivenValues, Instant,
+    LogKind, Message, Recorded, RecordingAdapter, SystemAdapter, TraceMessage, TracePayload,
     Verdict,
 };
 use sce_rust_tests::integration::static_datamodel::{
@@ -100,7 +100,7 @@ fn run(name: &str, input: Option<Crossing>) -> (CaseResult, Vec<(String, Crossin
                 }
             }))
         },
-        &ModuleParameters::default(),
+        &GivenValues::default(),
     )
     .expect("the suite declares no module parameter");
     let sent = sent.lock().unwrap_or_else(PoisonError::into_inner).clone();
@@ -307,7 +307,7 @@ fn a_recorded_frame_replays_to_its_run() {
             record = Some(recorder.record());
             Some(Box::new(recorder))
         },
-        &ModuleParameters::default(),
+        &GivenValues::default(),
     )
     .expect("the suite declares no module parameter");
     let recorded: Recorded = record
@@ -342,7 +342,7 @@ fn a_recorded_frame_replays_to_its_run() {
                 }
                 Ok(trace)
             },
-            &ModuleParameters::default(),
+            &GivenValues::default(),
         )
         .expect("the suite declares no module parameter");
         assert_eq!(

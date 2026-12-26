@@ -29,10 +29,12 @@ use sce_rust_runtime::json::Value;
 use sce_rust_runtime::saved_state::SavedValue;
 use sce_rust_runtime::test::{
     canonical, enabled, no_inputs, receives, run_suite, worse, Codecs, ComponentContext,
-    ComponentMachine, Configuration, Crossing, Duration, Endpoint, Execute, Features, Instant,
-    LogKind, MachineFactory, Message, ModuleParameters, Port, Queued, RecordSink, Stop, StoppedRun,
-    Suite, SystemAdapter, TestCase, TestCaseEnd, TestCaseResult, TestCaseRun, TestLogEvent,
-    TestLogRecord, Timer, TimerStatus, UnreadableOctets, Verdict, MTC_NAME,
+    ComponentMachine, Configuration, Crossing, Duration, Endpoint, Execute, Feature, FeatureMisfit,
+    Features, GivenValues, Instant, IntegerType, LogKind, MachineFactory, Message, Misfit,
+    ModuleParameter, ModuleParameterType, ModuleParameters, Port, Queued, RecordSink, Refusal,
+    Stop, StoppedRun, Suite, SystemAdapter, TestCase, TestCaseEnd, TestCaseResult, TestCaseRun,
+    TestLogEvent, TestLogRecord, Timer, TimerStatus, UnreadableOctets, ValueMisfit, Verdict,
+    MTC_NAME,
 };
 
 const SECOND: Duration = 1_000_000;
@@ -884,6 +886,27 @@ mod test_suite_run {
         features.iter().map(|feature| feature.to_string()).collect()
     }
 
+    fn feature(name: &str, requires: &[&str]) -> Feature {
+        Feature {
+            name: name.to_string(),
+            requires: ids(requires),
+        }
+    }
+
+    /// The module parameter `id` of the type `parameter_type`, at the default
+    /// `default` in the canonical form where it has one.
+    fn parameter(
+        id: &str,
+        parameter_type: ModuleParameterType,
+        default: Option<Value>,
+    ) -> ModuleParameter {
+        ModuleParameter {
+            id: id.to_string(),
+            parameter_type,
+            default,
+        }
+    }
+
     fn execute(test_case: TestCase, guard: Option<Duration>) -> Execute {
         Execute {
             test_case,
@@ -899,7 +922,8 @@ mod test_suite_run {
     fn runs_the_test_cases_a_world_selects_in_the_suites_order() {
         let suite = Suite {
             name: "ordered".to_string(),
-            module_parameters: ModuleParameters::default(),
+            features: vec![feature("x", &[]), feature("y", &[])],
+            module_parameters: Vec::new(),
             executes: vec![
                 execute(ends_with("first", "First", Verdict::Pass), None),
                 Execute {
@@ -917,9 +941,9 @@ mod test_suite_run {
             &suite,
             &world(&["y"]),
             tracing(&mut built),
-            &ModuleParameters::default(),
+            &GivenValues::default(),
         )
-        .expect("no override is given");
+        .expect("nothing is asked that does not fit");
         assert_eq!(results.len(), 2);
         assert_eq!(results[0].test_case, "first");
         assert_eq!(results[0].result.verdict, Verdict::Pass);
@@ -946,7 +970,8 @@ mod test_suite_run {
         };
         let suite = Suite {
             name: "guarded".to_string(),
-            module_parameters: ModuleParameters::default(),
+            features: Vec::new(),
+            module_parameters: Vec::new(),
             executes: vec![
                 execute(stuck, Some(5 * SECOND)),
                 execute(ends_with("quick", "Quick", Verdict::Pass), None),
@@ -957,9 +982,9 @@ mod test_suite_run {
             &suite,
             &BTreeSet::new(),
             tracing(&mut built),
-            &ModuleParameters::default(),
+            &GivenValues::default(),
         )
-        .expect("no override is given");
+        .expect("nothing is asked that does not fit");
         assert_eq!(results.len(), 2);
         assert_eq!(results[0].result.verdict, Verdict::Error);
         assert_eq!(
@@ -974,82 +999,213 @@ mod test_suite_run {
         );
     }
 
-    /// -1 §8.2.1: a value the caller gives a module parameter replaces the
-    /// suite's default, and a parameter the suite does not declare cannot be
-    /// given one.
-    #[test]
-    fn an_override_replaces_the_default_of_a_module_parameter_the_suite_declares() {
-        let job = Arc::new(Mutex::new(None));
-        let machines = Machines::default().with("Reader", reads_job(&job));
-        let mut suite = Suite {
+    const UINT32: ModuleParameterType = ModuleParameterType::Integer(IntegerType::Uint32);
+
+    /// The suite whose one test case, `reads`, reads the module parameter
+    /// `job`, a `uint32` at the default `default` where it has one, and hands
+    /// `job` what its component read.
+    fn suite_that_reads_a_job(default: Option<Value>, job: &Arc<Mutex<Option<u32>>>) -> Suite {
+        let machines = Machines::default().with("Reader", reads_job(job));
+        Suite {
             name: "parameters".to_string(),
-            ..Suite::default()
-        };
-        suite.module_parameters.set("job", 7_u32.to_saved());
-        suite.executes.push(execute(
-            TestCase {
-                name: "reads".to_string(),
-                configuration: lone("Reader"),
-                machines: machines.factory(),
-                module_parameters: ids(&["job"]),
-                inputs: no_inputs,
-                codecs: Codecs::NONE,
-            },
-            None,
-        ));
-        let mut built = Vec::new();
-        let results = run_suite(
-            &suite,
-            &BTreeSet::new(),
-            tracing(&mut built),
-            &ModuleParameters::default(),
-        )
-        .expect("no override is given");
-        assert_eq!(results.len(), 1);
-        assert_eq!(results[0].result.verdict, Verdict::Pass);
-        assert_eq!(*job.lock().unwrap(), Some(7), "the default");
-
-        let mut overrides = ModuleParameters::default();
-        overrides.set("job", 9_u32.to_saved());
-        let results = run_suite(&suite, &BTreeSet::new(), tracing(&mut built), &overrides)
-            .expect("the suite declares the override's parameter");
-        assert_eq!(results.len(), 1);
-        assert_eq!(*job.lock().unwrap(), Some(9), "the override");
-
-        let mut stray = ModuleParameters::default();
-        stray.set("limit", 1_u32.to_saved());
-        let refused = run_suite(&suite, &BTreeSet::new(), tracing(&mut built), &stray)
-            .expect_err("an override of an undeclared parameter is refused");
-        assert!(refused.reason().contains("'limit'"), "{refused}");
+            features: Vec::new(),
+            module_parameters: vec![parameter("job", UINT32, default)],
+            executes: vec![execute(
+                TestCase {
+                    name: "reads".to_string(),
+                    configuration: lone("Reader"),
+                    machines: machines.factory(),
+                    module_parameters: ids(&["job"]),
+                    inputs: no_inputs,
+                    codecs: Codecs::NONE,
+                },
+                None,
+            )],
+        }
     }
 
-    /// P13: a test case whose components read a module parameter the run has no
-    /// value for ends with error before anything of it runs, its adapter
-    /// included.
+    /// -1 §8.2.1: a value the caller gives a module parameter replaces the
+    /// suite's default, in the canonical form of its type or as the literal a
+    /// command line holds, and stands where there is no default.
     #[test]
-    fn a_test_case_that_reads_a_module_parameter_with_no_value_is_an_error() {
-        let mut reads = ends_with("reads", "Reader", Verdict::Pass);
-        reads.module_parameters = ids(&["job"]);
-        let suite = Suite {
-            name: "undeclared".to_string(),
-            module_parameters: ModuleParameters::default(),
-            executes: vec![execute(reads, None)],
+    fn a_value_given_stands_in_place_of_the_default_of_a_module_parameter() {
+        let mut nine = GivenValues::default();
+        nine.give("job", canonical::integer(9_u32));
+        let mut eleven = GivenValues::default();
+        eleven.give_literal("job", "11");
+        let seven = Some(canonical::integer(7_u32));
+        for (default, given, read) in [
+            (seven.clone(), GivenValues::default(), 7),
+            (seven, nine.clone(), 9),
+            (None, nine, 9),
+            (None, eleven, 11),
+        ] {
+            let job = Arc::new(Mutex::new(None));
+            let suite = suite_that_reads_a_job(default, &job);
+            let mut built = Vec::new();
+            let results = run_suite(&suite, &BTreeSet::new(), tracing(&mut built), &given)
+                .expect("the value is one of a uint32");
+            assert_eq!(results.len(), 1);
+            assert_eq!(results[0].result.verdict, Verdict::Pass);
+            assert_eq!(*job.lock().unwrap(), Some(read));
+        }
+    }
+
+    /// §12.4, docs/adr/0247, D4: what a run is asked with is judged before its
+    /// first test case, and everything that does not fit is refused at once: a
+    /// feature the world has without what it requires, and one the suite does
+    /// not have; then the module parameters in the suite's order, one that a
+    /// test case reads and nothing gives a value, and each value that is none
+    /// of its type; and last the one the suite does not declare. No adapter is
+    /// built and nothing of any test case runs, not of one nothing is wrong
+    /// with either.
+    #[test]
+    fn everything_that_does_not_fit_the_suite_is_refused_before_any_test_case_runs() {
+        let answers = TestCase {
+            module_parameters: ids(&["answer_limit_ms", "device_address"]),
+            ..ends_with("answers_in_time", "Tester", Verdict::Pass)
         };
+        let suite = Suite {
+            name: "bench".to_string(),
+            features: vec![feature("retry", &[]), feature("retry-twice", &["retry"])],
+            module_parameters: vec![
+                parameter(
+                    "device_address",
+                    ModuleParameterType::Text { bound: 64 },
+                    None,
+                ),
+                parameter("access_key", ModuleParameterType::Bytes { bound: 16 }, None),
+                parameter(
+                    "expected_mode",
+                    ModuleParameterType::Enum {
+                        name: "device_mode".to_string(),
+                        variants: ids(&["idle", "active", "faulted"]),
+                    },
+                    Some(canonical::enumerated("idle")),
+                ),
+                parameter("answer_limit_ms", UINT32, Some(canonical::integer(500_u32))),
+                parameter("unread", UINT32, None),
+            ],
+            executes: vec![
+                execute(ends_with("quick", "Quick", Verdict::Pass), None),
+                execute(answers, None),
+            ],
+        };
+        let mut given = GivenValues::default();
+        given.give("access_key", canonical::text("0AF"));
+        given.give_literal("answer_limit_ms", "-1");
+        given.give("device_addres", canonical::text("bench-3"));
+        given.give("expected_mode", canonical::text("sleeping"));
         let mut built = Vec::new();
+        let refusals = run_suite(
+            &suite,
+            &world(&["retry-twice", "turbo"]),
+            tracing(&mut built),
+            &given,
+        )
+        .expect_err("nearly nothing of it fits");
+        assert!(built.is_empty(), "{built:?}");
+        let refused = |name: &str, misfit: Misfit, detail: &str| Refusal {
+            name: name.to_string(),
+            misfit,
+            detail: detail.to_string(),
+        };
+        let value = Misfit::ModuleParameter;
+        assert_eq!(
+            refusals.all(),
+            [
+                refused(
+                    "retry-twice",
+                    Misfit::Feature(FeatureMisfit::RequirementMissing),
+                    "retry-twice requires retry, which the world does not have"
+                ),
+                refused(
+                    "turbo",
+                    Misfit::Feature(FeatureMisfit::Unknown),
+                    "the suite has no such feature"
+                ),
+                refused(
+                    "device_address",
+                    value(ValueMisfit::Missing),
+                    "answers_in_time reads it and it has no default"
+                ),
+                refused(
+                    "access_key",
+                    value(ValueMisfit::WrongForm),
+                    "octets are written as pairs of upper-case hex digits"
+                ),
+                refused(
+                    "expected_mode",
+                    value(ValueMisfit::NoSuchVariant),
+                    "a device_mode is one of idle, active, faulted"
+                ),
+                refused(
+                    "answer_limit_ms",
+                    value(ValueMisfit::OutOfRange),
+                    "a uint32 is at least 0"
+                ),
+                refused(
+                    "device_addres",
+                    value(ValueMisfit::Unknown),
+                    "the suite declares no such module parameter"
+                ),
+            ]
+        );
+        let said = refusals.to_string();
+        assert_eq!(said.lines().count(), 7, "each on a line of its own: {said}");
+        assert_eq!(
+            said.lines().nth(5),
+            Some("module-parameter answer_limit_ms: out-of-range: a uint32 is at least 0")
+        );
+
+        let mut fitting = GivenValues::default();
+        fitting.give("device_address", canonical::text("bench-3"));
         let results = run_suite(
             &suite,
-            &BTreeSet::new(),
+            &world(&["retry", "retry-twice"]),
             tracing(&mut built),
-            &ModuleParameters::default(),
+            &fitting,
         )
-        .expect("no override is given");
-        assert_eq!(results.len(), 1);
-        assert_eq!(results[0].result.verdict, Verdict::Error);
-        assert_eq!(results[0].result.log.len(), 1);
-        assert!(results[0].result.log[0].detail.contains("'job'"));
-        assert!(
-            built.is_empty(),
-            "no adapter is built for a case that cannot start"
+        .expect("a parameter no test case reads needs no value");
+        assert_eq!(results.len(), 2);
+    }
+
+    /// §12.4: only a test case the world selects has to have its values, and a
+    /// module parameter a test case reads that a hand-written suite does not
+    /// declare is refused as one that has none.
+    #[test]
+    fn a_test_case_the_world_does_not_select_needs_no_value() {
+        let job = Arc::new(Mutex::new(None));
+        let mut suite = suite_that_reads_a_job(None, &job);
+        suite.features = vec![feature("x", &[])];
+        suite.executes[0].selection = Some(selects_x);
+        let none = GivenValues::default();
+        assert_eq!(
+            suite.judged(&world(&[]), &none),
+            Ok(ModuleParameters::default())
+        );
+        let missing = |detail: &str| {
+            vec![Refusal {
+                name: "job".to_string(),
+                misfit: Misfit::ModuleParameter(ValueMisfit::Missing),
+                detail: detail.to_string(),
+            }]
+        };
+        let refused = |suite: &Suite| {
+            suite
+                .judged(&world(&["x"]), &none)
+                .expect_err("the test case reads a value nothing gives")
+                .all()
+                .to_vec()
+        };
+        assert_eq!(
+            refused(&suite),
+            missing("reads reads it and it has no default")
+        );
+        suite.module_parameters.clear();
+        assert_eq!(
+            refused(&suite),
+            missing("a test case reads it and the suite does not declare it")
         );
     }
 
@@ -1058,16 +1214,17 @@ mod test_suite_run {
     fn a_test_case_with_no_system_adapter_is_an_error() {
         let suite = Suite {
             name: "unadapted".to_string(),
-            module_parameters: ModuleParameters::default(),
+            features: Vec::new(),
+            module_parameters: Vec::new(),
             executes: vec![execute(ends_with("only", "Only", Verdict::Pass), None)],
         };
         let results = run_suite(
             &suite,
             &BTreeSet::new(),
             |_: &str| -> Option<Box<dyn SystemAdapter>> { None },
-            &ModuleParameters::default(),
+            &GivenValues::default(),
         )
-        .expect("no override is given");
+        .expect("nothing is asked that does not fit");
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].result.verdict, Verdict::Error);
     }
@@ -1404,7 +1561,8 @@ mod the_test_log {
     fn suite_of(test_case: TestCase) -> Suite {
         Suite {
             name: "logged_suite".to_string(),
-            module_parameters: ModuleParameters::default(),
+            features: Vec::new(),
+            module_parameters: Vec::new(),
             executes: vec![Execute {
                 test_case,
                 guard: None,
@@ -1432,9 +1590,9 @@ mod the_test_log {
             &suite,
             &Features::default(),
             |_: &str| -> Option<Box<dyn SystemAdapter>> { Some(Box::new(TraceAdapter::default())) },
-            &ModuleParameters::default(),
+            &GivenValues::default(),
         )
-        .expect("no override is given");
+        .expect("nothing is asked that does not fit");
         assert_eq!(results.len(), 1);
         assert_eq!(
             results[0].canonical_log(&suite.name),
@@ -1551,9 +1709,9 @@ mod the_test_log {
             &suite,
             &Features::default(),
             |_: &str| -> Option<Box<dyn SystemAdapter>> { None },
-            &ModuleParameters::default(),
+            &GivenValues::default(),
         )
-        .expect("no override is given");
+        .expect("nothing is asked that does not fit");
         assert_eq!(
             results[0].canonical_log(&suite.name),
             concat!(

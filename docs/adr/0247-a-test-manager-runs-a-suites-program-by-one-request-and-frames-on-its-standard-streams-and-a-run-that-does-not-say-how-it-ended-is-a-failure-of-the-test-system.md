@@ -1041,6 +1041,12 @@ Each step is one landing or a few, and is done when its test is green.
    was answered, at `NOW`; a message sent to a link the peer has closed, and one to a link the peer refuses in the
    middle of a run, leave the test case to its verdict; a call of the stop that was taken back is not made, and what
    it held is gone; a run whose manager is killed ends.
+   *In three landings, not with every text in one commit (2026-12-27).* First the values: the types and the defaults of
+   the module parameters and the features in the tables of the unit, and the judgement of D4 before every run of the
+   library and of the command line of §4, with the one sentence of §12.4 it makes true, the one on a value that is
+   missing or does not fit. Then the adapter of D6 with every other text of "What the profile says after this". Then
+   `--managed`. A value nobody gave is thus refused before any test case runs from the first landing on, while a missing
+   adapter ends with `error` until the second.
 4. **The example of a manager**, a program under `examples/` that uses no SCE library: it describes, asks for the
    values, checks, runs the selected cases one process each, stops them, ends the group of each (D13), writes a log
    and a trace for each, and prints a table of the three ends. *Test:* its reader is given every exchange, those of a
