@@ -66,7 +66,7 @@ pub use sce_codegen_build::{write_module_declarations, ModuleDeclaration};
 
 use super::generation::{GenerationError, Generator, READS_FLAG};
 use super::jobs::Jobs;
-use super::materialize::{materialize, remove_unproduced, MaterializeError};
+use super::materialize::{obtain_all, place, remove_unproduced, MaterializeError};
 use super::provenance::{
     self, tree_provenance, GeneratedProvenance, GeneratorRecord, ProvenanceError, PROVENANCE_FILE,
 };
@@ -147,9 +147,10 @@ pub fn serve_generator_runs() {
 /// tree's own `[[format]]` rules. What the trees were made from is recorded
 /// beside them, in [`PROVENANCE_FILE`] of that directory.
 ///
-/// The actions of a tree run side by side on the slots of the jobserver Cargo
-/// hands every build script, so they and what Cargo compiles beside this script
-/// share the machine as Cargo's own jobs do.
+/// The actions of all of them run side by side on the slots of the jobserver
+/// Cargo hands every build script, so they and what Cargo compiles beside this
+/// script share the machine as Cargo's own jobs do. They are started in the
+/// order of `trees`, so the tree with the longest action is named first.
 ///
 /// Both what the script does itself and each run it serves are done on the
 /// stack the generator states ([`crate::stack`]), which the thread of a
@@ -173,22 +174,23 @@ fn write_trees(trees: &[&str]) -> Result<Materialized, BuildScriptError> {
     // is spelled under the same root as the files the runs read.
     let root = generator.root().to_path_buf();
     let into = out_dir.join(TREES_DIRECTORY);
+    let expanded = trees
+        .iter()
+        .map(|name| tree::tree(&root, name)?.expand(&root))
+        .collect::<Result<Vec<ExpandedTree>, ManifestError>>()?;
+    let obtained = obtain_all(&generator, &store, &jobs, &expanded)?;
 
     let mut files = BTreeSet::new();
     let mut watched = BTreeSet::new();
     let mut made = GeneratedProvenance::new(GeneratorRecord::of(generator.identity()));
-    for name in trees {
+    // A tree is placed and cleared of what it no longer writes before the next
+    // is placed: the directories one clears may hold the next one's.
+    for ((name, tree), obtained) in trees.iter().zip(&expanded).zip(obtained) {
         watched.insert(root.join(MANIFEST_DIRECTORY).join(format!("{name}.toml")));
-        let expanded = tree::tree(&root, name)?.expand(&root)?;
-        let report = materialize(&generator, &store, &jobs, &expanded, &into)?;
-        remove_unproduced(&expanded, &into, &report)?;
+        let report = place(&generator, &store, tree, obtained, &into)?;
+        remove_unproduced(tree, &into, &report)?;
         made.record(tree_provenance(name, None, &report, &into)?);
-        watched.extend(watched_paths(
-            &root,
-            &expanded,
-            &report.reads,
-            &report.absent,
-        ));
+        watched.extend(watched_paths(&root, tree, &report.reads, &report.absent));
         files.extend(report.files);
     }
     // The trees of this build and no other: written whole, so a tree the

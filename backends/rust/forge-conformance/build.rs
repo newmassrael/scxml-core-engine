@@ -30,19 +30,60 @@
 // consumer's build — none of which read a byte of it. Here it runs only
 // when these tests are built.
 
+use sce_build::action::jobs::Jobs;
 use sce_build::forge::body_reads::{BodyReadSites, ColdCodecs, InlineDecode};
 use sce_build::forge::cross_print::CrossLowering;
+use sce_build::forge::shared_bodies::SharedItem;
 use sce_build::parser::SCXMLParser;
 use sce_build::{
     analyzer, compile_forge_with_imports,
-    conformance::{self, Manifest},
+    conformance::{self, Fixture, Manifest},
     emit_carried_children, emit_model_artifacts,
     generator::Language,
     host_processor_analyzer, load_forge_source, CarriedChildRun, DocumentLabel, EmittedChild,
     ForgeCompileOptions, ModelEmitOptions, RunDigest,
 };
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::num::NonZeroUsize;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+/// One generation of this script, which runs beside the others: it reads
+/// documents and answers what it made of them, and writes nothing, prints
+/// nothing and reads nothing another one makes. What it refuses it panics with,
+/// naming its document.
+type Generation<'a> = Box<dyn Fn() -> Generated + Sync + 'a>;
+
+/// What a [`Generation`] made, which `main` writes and tells Cargo of in the
+/// order the generations were asked for, whichever ended first.
+struct Generated {
+    /// The files it read that no watch of a whole directory covers.
+    watched: Vec<PathBuf>,
+    /// The files it made, in the order to write them.
+    files: Vec<(PathBuf, String)>,
+    /// What the steps after the generations read of a fixture of the catalog.
+    fixture: Option<GeneratedFixture>,
+}
+
+/// A fixture of the catalog as Steps 2b and 7 read it.
+struct GeneratedFixture {
+    /// Its sweep, of a codec the source round trip drives plainly.
+    sweep: Option<SourceSweep>,
+    /// The modules its generation wrote.
+    modules: Vec<String>,
+    /// Its two forms of docs/adr/0180, D8.
+    forms: Vec<GeneratedForm>,
+}
+
+/// A fixture in one of the two forms of docs/adr/0180, D8.
+struct GeneratedForm {
+    /// The form's name, which is its directory's.
+    form: &'static str,
+    /// The bodies its codecs share.
+    shared: Vec<SharedItem>,
+    /// Its modules: the file, the module's name and its code.
+    modules: Vec<(PathBuf, String, String)>,
+}
 
 fn main() {
     // The library goes as deep as a document asks of it, and the thread of a
@@ -51,6 +92,9 @@ fn main() {
 }
 
 fn script() {
+    // First: Cargo names its jobserver by descriptors this process was started
+    // with, which are looked for before a file is opened.
+    let jobs = Jobs::of_environment(NonZeroUsize::MIN);
     let out_dir = std::env::var("OUT_DIR").expect("OUT_DIR not set by cargo");
     let manifest_dir =
         std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR not set by cargo");
@@ -97,12 +141,28 @@ fn script() {
     //
     // Every codec has a source interface (ADR 0058), and its `encode` is the one
     // that reads it. `forge_source_round_trip` reads what Step 7 records here.
-    let options = ForgeCompileOptions {
+    let options = Arc::new(ForgeCompileOptions {
         views: true,
         ..ForgeCompileOptions::default()
-    };
-    let mut sweeps: Vec<SourceSweep> = Vec::new();
-    let mut codec_modules: Vec<String> = Vec::new();
+    });
+    // A fixture Rust refuses by name is not scheduled for it, and the harness
+    // rendered in Step 3 does not ask for its code: the one answer the
+    // harness and every other language's build read (a codec whose lines are
+    // records waits on each backend, docs/adr/0014).
+    let written = jobs
+        .in_order(&manifest.fixtures, |fixture| {
+            let written =
+                conformance::lang_supports_fixture(fixture, Language::Rust, &resource_dir)
+                    .unwrap_or_else(|e| panic!("schedule {}: {e}", fixture.name));
+            Ok::<_, std::io::Error>(written)
+        })
+        .unwrap_or_else(|e| panic!("schedule the catalog: {e}"));
+    let scheduled: Vec<&Fixture> = manifest
+        .fixtures
+        .iter()
+        .zip(written)
+        .filter_map(|(fixture, written)| written.then_some(fixture))
+        .collect();
 
     // Step 2b input: the catalog read as one set with a list of hot roots that
     // names no codec (docs/adr/0180, D1, D8), so every codec is off the hot
@@ -110,21 +170,16 @@ fn script() {
     // once with every codec a table where a table states its forms
     // (`ColdCodecs::Tables`). `forge_table_differential` holds the two to one
     // answer and `forge_table_round_trip` holds the tables to their frames.
-    let documents: Vec<String> = manifest
-        .fixtures
+    let documents: Vec<String> = scheduled
         .iter()
-        .filter(|fixture| {
-            conformance::lang_supports_fixture(fixture, Language::Rust, &resource_dir)
-                .unwrap_or_else(|e| panic!("schedule {}: {e}", fixture.name))
-        })
         .map(|fixture| fixture.document_path(&resource_dir).display().to_string())
         .collect();
     let sites = BodyReadSites::of_documents(&documents, &[], |_| true);
     let none_hot = sites
         .hot_codecs(core::iter::empty::<&str>())
         .unwrap_or_else(|e| panic!("a list that names no codec is a list: {e}"));
-    let table_forms_dir = Path::new(&out_dir).join("table_forms");
-    let table_form_options: Vec<(&str, ForgeCompileOptions)> = [
+    let table_forms_dir = Path::new(&out_dir).join(TABLE_FORMS);
+    let table_form_options: Vec<(&'static str, ForgeCompileOptions)> = [
         ("printed", ColdCodecs::Printed),
         ("tables", ColdCodecs::Tables),
     ]
@@ -144,173 +199,30 @@ fn script() {
         )
     })
     .collect();
-    // The modules of both forms by name, and the codecs whose value states its
-    // layout in the table form.
-    let mut form_codes: BTreeMap<String, String> = BTreeMap::new();
-    let mut laid_out: BTreeSet<String> = BTreeSet::new();
-    // The bodies each form's codecs share, which the form's module of shared
-    // bodies holds beside its codec modules (docs/adr/0225, D6).
-    let mut form_shared: BTreeMap<&str, Vec<sce_build::forge::shared_bodies::SharedItem>> =
-        BTreeMap::new();
-
-    for fixture in &manifest.fixtures {
-        // A fixture Rust refuses by name is not scheduled for it, and the harness
-        // rendered in Step 3 does not ask for its code: the one answer the
-        // harness and every other language's build read (a codec whose lines are
-        // records waits on each backend, docs/adr/0014).
-        if !conformance::lang_supports_fixture(fixture, Language::Rust, &resource_dir)
-            .unwrap_or_else(|e| panic!("schedule {}: {e}", fixture.name))
-        {
-            continue;
-        }
-        // Where the manifest says — `<name>.scxml` here, or a standard
-        // document it names by `sce:std/...` — asked of the one answer
-        // every language's build uses.
-        let scxml_path = fixture.document_path(&resource_dir);
-        let base_dir = scxml_path
-            .parent()
-            .map_or_else(|| resource_dir.clone(), std::path::Path::to_path_buf);
-        // A document the catalog names outside the resources (an algorithm
-        // of the statechart fixtures, docs/adr/0108 step 7b) is an input of
-        // its own, which the watch of the resources does not cover.
-        if !sce_build::forge::stdlib::names_standard(&scxml_path) {
-            println!("cargo:rerun-if-changed={}", scxml_path.display());
-        }
-
-        // Read + expand. Handing raw bytes to the compiler generates a
-        // fixture with its templated nodes missing, and says nothing.
-        //
-        // The label is the one `FixtureDocument::label` gives: the compile
-        // gate of `conformance.rs` compiles these same fixtures under it, and
-        // it names the unit the compile writes, which the harness includes.
-        // Two producers of one fixture must not disagree about what to call
-        // it.
-        let loaded = load_forge_source(&scxml_path, &[])
-            .unwrap_or_else(|e| panic!("expand {}: {e}", scxml_path.display()));
-
-        // Template and XInclude targets are inputs to this build; without
-        // them a fixture's template can be edited and the generated code
-        // stays stale with nothing reporting it.
-        for dep in &loaded.deps {
-            println!("cargo:rerun-if-changed={}", dep.display());
-        }
-
-        // A fixture that gives its document arguments runs the instance they
-        // make (docs/adr/0166, D6): they are in force for both compiles of
-        // it, as `generate` puts the command line's in force, and the unit the
-        // compile writes is the one the fixture is named for.
-        let document = fixture.document(&resource_dir);
-        let label = document
-            .label(&fixture.name)
-            .unwrap_or_else(|e| panic!("label of {}: {e}", fixture.name));
-        let _arguments = document
-            .scope()
-            .unwrap_or_else(|e| panic!("arguments of {}: {e}", fixture.name));
-        let output =
-            compile_forge_with_imports(loaded.text(), label, Language::Rust, &base_dir, &options)
-                .unwrap_or_else(|e| panic!("sce-build codegen failed for {}: {e}", fixture.name));
-        // The harness rendered in Step 3 includes the unit from this file.
-        let included = conformance::rust_unit_file(&fixture.name);
-        assert!(
-            output
-                .files
-                .iter()
-                .any(|(filename, _)| *filename == included),
-            "the harness includes {included} for {}, and its compile writes {:?}",
-            fixture.name,
-            output
-                .files
-                .iter()
-                .map(|(filename, _)| filename)
-                .collect::<Vec<_>>()
-        );
-
-        // Step 2b: the same document in the two forms of docs/adr/0180, D8, each
-        // in a directory of its own.
-        for (form, form_options) in &table_form_options {
-            let generated = compile_forge_with_imports(
-                loaded.text(),
-                label,
-                Language::Rust,
-                &base_dir,
-                form_options,
-            )
-            .unwrap_or_else(|e| {
-                panic!(
-                    "sce-build codegen ({form}) failed for {}: {e}",
-                    fixture.name
-                )
-            });
-            form_shared
-                .entry(*form)
-                .or_default()
-                .extend(generated.shared);
-            for (filename, code) in generated.files {
-                let Some(stem) = filename
-                    .strip_suffix(".rs")
-                    .filter(|stem| !stem.ends_with("_test"))
-                else {
-                    continue;
-                };
-                if *form == "tables" && code.contains(TABLE_IMPL) {
-                    laid_out.insert(stem.to_string());
-                }
-                form_codes
-                    .entry(stem.to_string())
-                    .or_default()
-                    .push_str(&code);
-                let target = table_forms_dir.join(form).join(&filename);
-                std::fs::write(&target, strip_inner_doc(&code))
-                    .unwrap_or_else(|e| panic!("write {}: {e}", target.display()));
-            }
-        }
-
-        // Step 7 input: a codec with a source interface is swept against its own
-        // `encode`, from the frames its document holds as test vectors.
-        let source_trait = format!(
-            "pub trait {}Source",
-            sce_build::filters::to_pascal_case(fixture.name.clone())
-        );
-        let has_source = output
-            .files
-            .iter()
-            .any(|(_, code)| code.contains(&source_trait));
-        if let Some(mut sweep) = codec_sweep(&fixture.name, loaded.text()) {
-            if has_source && sweep.plain {
-                (sweep.view, sweep.owned, sweep.value) = forms(&output.files, &fixture.name);
-                sweeps.push(sweep);
-            }
-        }
-        // Every file the catalog generates is a module of the sweep, whatever it
-        // is: a codec names the enums and the codecs it imports as siblings. A
-        // codec's test sidecar is the exception; it is a test of its own and
-        // names its codec by `use super::*`.
-        codec_modules.extend(output.files.iter().filter_map(|(filename, _)| {
-            filename
-                .strip_suffix(".rs")
-                .filter(|stem| !stem.ends_with("_test"))
-                .map(str::to_string)
+    // Every generation of this script, in the order its files are written: the
+    // catalog's fixtures here, and what the steps below ask for. They run side
+    // by side once all are gathered (`Jobs`).
+    let mut generations: Vec<Generation> = Vec::new();
+    for fixture in scheduled {
+        let (resource_dir, out_dir) = (&resource_dir, Path::new(&out_dir));
+        let (options, form_options) = (&options, &table_form_options);
+        generations.push(Box::new(move || {
+            generate_fixture(fixture, resource_dir, out_dir, options, form_options)
         }));
-
-        for (filename, code) in output.files {
-            let target = Path::new(&out_dir).join(&filename);
-            // The numerical-conformance harness `include!()`s each fixture
-            // inside a parent `mod {}`, where a leading `#![doc = "SCE-MAP:
-            // ..."]` inner attribute is illegal — strip it (same lossless
-            // treatment Step 4 applies; the trace info survives as the
-            // sibling `// SCE-MAP:` comment line).
-            std::fs::write(&target, strip_inner_doc(&code))
-                .unwrap_or_else(|e| panic!("write {}: {e}", target.display()));
-        }
     }
 
     // Step 3: render the cross-language test harness from the shared template.
-    let harness =
-        conformance::render_harness(&manifest, Language::Rust, &template_base, &resource_dir)
-            .unwrap_or_else(|e| panic!("render conformance harness: {e}"));
-    let harness_path = Path::new(&out_dir).join(conformance::harness_filename(Language::Rust));
-    std::fs::write(&harness_path, harness.source)
-        .unwrap_or_else(|e| panic!("write {}: {e}", harness_path.display()));
+    generations.push(Box::new(|| {
+        let harness =
+            conformance::render_harness(&manifest, Language::Rust, &template_base, &resource_dir)
+                .unwrap_or_else(|e| panic!("render conformance harness: {e}"));
+        let target = Path::new(&out_dir).join(conformance::harness_filename(Language::Rust));
+        Generated {
+            watched: Vec::new(),
+            files: vec![(target, harness.source)],
+            fixture: None,
+        }
+    }));
 
     // Step 4: RFC variant-default-uniformity Rust runtime round-
     // trip — generate the 3 default-marker fixtures outside the
@@ -328,6 +240,7 @@ fn script() {
     // `// SCE-MAP:` comment on the following line of the generated
     // source, so the stripped attribute carries no unique information.
     generate_stripped_fixtures(
+        &mut generations,
         &[
             "codec_default_marker_arm_a",
             "codec_default_marker_arm_b",
@@ -346,6 +259,7 @@ fn script() {
     // their locator leaf) here for an explicit runtime round-trip +
     // overflow assertion in `forge_nested_round_trip.rs`.
     generate_stripped_fixtures(
+        &mut generations,
         &[
             "codec_zenoh_locator",
             "codec_nested_body",
@@ -366,6 +280,7 @@ fn script() {
     // and so do the locked and sequential rings of a queue that drops, evicts or
     // closes, or that one context owns (ADR 0157 D3).
     generate_stripped_fixtures(
+        &mut generations,
         &[
             "queue_conformance_event",
             "queue_conformance_spsc",
@@ -382,35 +297,6 @@ fn script() {
         &options,
     );
 
-    // Step 7: the sweeps of `forge_source_round_trip`, one for each codec of the
-    // catalog whose generated file holds a source interface (docs/adr/0058),
-    // gathered in Step 2: a codec whose shape the round trip holds is one the
-    // catalog lists, with its byte cases (docs/adr/0081 §5).
-    codec_modules.sort();
-    codec_modules.dedup();
-    write_source_sweeps(&out_dir, &codec_modules, &sweeps);
-    // Step 2b output: each form's module of the bodies its codecs share
-    // (docs/adr/0225, D6), a module of the form whichever codec names it; the
-    // two forms' trees; and one line for each codec the table form lays out,
-    // of those the sweeps drive.
-    for (form, form_options) in &table_form_options {
-        let items = form_shared.remove(form).unwrap_or_default();
-        let module = sce_build::compile_rust_shared_bodies(&items, form_options)
-            .unwrap_or_else(|e| panic!("the shared bodies of the {form} form print: {e}"));
-        let code: String = module.files.into_iter().map(|(_, text)| text).collect();
-        let stem = sce_build::forge::shared_bodies::MODULE;
-        form_codes
-            .entry(stem.to_string())
-            .or_default()
-            .push_str(&code);
-        let target = table_forms_dir
-            .join(form)
-            .join(sce_build::forge::shared_bodies::file_name());
-        std::fs::write(&target, strip_inner_doc(&code))
-            .unwrap_or_else(|e| panic!("write {}: {e}", target.display()));
-    }
-    write_table_forms(&table_forms_dir, &sweeps, &laid_out, &form_codes);
-
     // The documents of this crate's own tests that the catalog does not list.
     let source_fixtures = Path::new(&manifest_dir).join("fixtures");
     println!("cargo:rerun-if-changed={}", source_fixtures.display());
@@ -422,6 +308,7 @@ fn script() {
     // gated arms are compiled, and `forge_feature_gated_arm.rs` decodes the
     // same frames in either build.
     generate_stripped_fixtures(
+        &mut generations,
         &[
             "codec_feature_gated_arm",
             "codec_feature_gated_arm_no_catch_all",
@@ -441,6 +328,7 @@ fn script() {
     // knows the marker, and `forge_chain_gated_marker.rs` reads the same
     // frames in either build.
     generate_stripped_fixtures(
+        &mut generations,
         &["codec_chain_has_gated_marker"],
         &source_fixtures,
         &out_dir,
@@ -454,6 +342,7 @@ fn script() {
     // chain as its list, and the value of a query written after no marker.
     // `forge_chain_kept.rs` holds each to the frames of the twin.
     generate_stripped_fixtures(
+        &mut generations,
         &[
             "codec_chain_kept",
             "codec_chain_kept_listed",
@@ -475,6 +364,7 @@ fn script() {
     // words read by the runtime's interpreter in `crossed_table`, which
     // `forge_crossed_arm_by_table.rs` reads (section H of the amendment).
     generate_stripped_fixtures(
+        &mut generations,
         &[
             "codec_crossed_put",
             "codec_crossed_query",
@@ -482,22 +372,23 @@ fn script() {
         ],
         &source_fixtures,
         &out_dir,
-        &ForgeCompileOptions {
+        &Arc::new(ForgeCompileOptions {
             cross_lowering: CrossLowering::Printed,
-            ..options.clone()
-        },
+            ..ForgeCompileOptions::clone(&options)
+        }),
     );
     let crossed_table = Path::new(&out_dir).join("crossed_table");
     std::fs::create_dir_all(&crossed_table)
         .unwrap_or_else(|e| panic!("create {}: {e}", crossed_table.display()));
     generate_stripped_fixtures(
+        &mut generations,
         &["codec_crossed_request"],
         &source_fixtures,
         &crossed_table.display().to_string(),
-        &ForgeCompileOptions {
+        &Arc::new(ForgeCompileOptions {
             cross_lowering: CrossLowering::Table,
-            ..options.clone()
-        },
+            ..ForgeCompileOptions::clone(&options)
+        }),
     );
 
     // Step 7b'''': a writer that reads its source where it lies (docs/adr/0232).
@@ -509,6 +400,7 @@ fn script() {
     // `forge_in_place_writer.rs` holds each twin's bytes and counts to the
     // catalog's.
     generate_in_place_twins(
+        &mut generations,
         &[
             "codec_zenoh_put",
             "codec_zenoh_del",
@@ -527,6 +419,7 @@ fn script() {
     // whether the arm is compiled, and `forge_feature_gated_group.rs` decodes
     // the same frames in either build.
     generate_stripped_fixtures(
+        &mut generations,
         &["codec_feature_gated_zbuf"],
         &source_fixtures,
         &out_dir,
@@ -538,6 +431,7 @@ fn script() {
     // while bytes remain; `forge_chain_within_length.rs` reads the view with a
     // chain hook and holds the hook to every entry of that chain.
     generate_stripped_fixtures(
+        &mut generations,
         &["codec_chain_within_length"],
         &source_fixtures,
         &out_dir,
@@ -557,6 +451,7 @@ fn script() {
         .expect("canonicalize sce-build/tests/fixtures/cbor_codec");
     println!("cargo:rerun-if-changed={}", record_list_fixtures.display());
     generate_stripped_fixtures(
+        &mut generations,
         &["cbor_causal_entry", "codec_cbor_record_list"],
         &record_list_fixtures,
         &out_dir,
@@ -569,6 +464,7 @@ fn script() {
     // `forge_cbor_sealed.rs` includes as sibling modules and holds to the bytes
     // that tell an absent byte string from an empty one.
     generate_stripped_fixtures(
+        &mut generations,
         &["cbor_sealed_spot", "cbor_sealed_entry", "codec_cbor_sealed"],
         &record_list_fixtures,
         &out_dir,
@@ -588,6 +484,7 @@ fn script() {
         .expect("canonicalize tests/forge/conformance/codec_cbor_composed");
     println!("cargo:rerun-if-changed={}", composed_fixtures.display());
     generate_stripped_fixtures(
+        &mut generations,
         &[
             "cbor_composed_level",
             "cbor_composed_color",
@@ -613,6 +510,7 @@ fn script() {
     // the static datamodel fixtures' own schema, generated beside the codec
     // that names it through `use super::schema_cose_note;`.
     generate_stripped_fixtures(
+        &mut generations,
         &[
             "cbor_payload_leaves",
             "codec_cbor_payload_leaves",
@@ -626,7 +524,13 @@ fn script() {
         .join("../../../sce-build/tests/fixtures/static_datamodel")
         .canonicalize()
         .expect("canonicalize sce-build/tests/fixtures/static_datamodel");
-    generate_stripped_fixtures(&["schema_cose_note"], &static_fixtures, &out_dir, &options);
+    generate_stripped_fixtures(
+        &mut generations,
+        &["schema_cose_note"],
+        &static_fixtures,
+        &out_dir,
+        &options,
+    );
 
     // Step 7d: the CBOR codecs the pin of docs/adr/0101 step 0 captures
     // (tests/forge/cbor_pin), with every document they import, into a
@@ -635,7 +539,7 @@ fn script() {
     // requires and nothing else enables: the capture asks for it
     // (scripts/capture_cbor_pin.sh).
     if std::env::var_os("CARGO_FEATURE_CBOR_PIN").is_some() {
-        generate_cbor_pin_documents(&manifest_dir, &out_dir, &options);
+        generate_cbor_pin_documents(&mut generations, &manifest_dir, &out_dir, &options);
     }
 
     // Step 8: broadcast-log kind (ADR 0062). The generator's output for a log is a
@@ -648,6 +552,7 @@ fn script() {
     // deploy key, resolved against `BROADCAST_LOG_DEPLOY`.
     let in_resources = |name: &str| resource_dir.join(format!("{name}.scxml"));
     generate_broadcast_log_set(
+        &mut generations,
         &[
             "broadcast_log_conformance_event",
             "broadcast_log_conformance_record",
@@ -670,6 +575,7 @@ fn script() {
     // reads every document there, and these are not its).
     let element = in_resources("broadcast_log_conformance_event");
     generate_broadcast_log_set(
+        &mut generations,
         &[
             element.clone(),
             source_fixtures.join("broadcast_log_conformance_narrow.scxml"),
@@ -678,6 +584,7 @@ fn script() {
         &out_dir,
     );
     generate_broadcast_log_set(
+        &mut generations,
         &[
             element,
             source_fixtures.join("broadcast_log_conformance_ownership.scxml"),
@@ -699,6 +606,7 @@ fn script() {
         .expect("canonicalize tests/forge/conformance/broadcast_log_context");
     println!("cargo:rerun-if-changed={}", context_fixtures.display());
     generate_broadcast_log_set(
+        &mut generations,
         &[
             "broadcast_log_conformance_flagged_event",
             "broadcast_log_conformance_flagged",
@@ -708,6 +616,7 @@ fn script() {
         &out_dir,
     );
     generate_broadcast_log_set(
+        &mut generations,
         &[
             "broadcast_log_conformance_choice_small",
             "broadcast_log_conformance_choice_large",
@@ -730,6 +639,7 @@ fn script() {
         .expect("canonicalize tests/forge/conformance/broadcast_log_text");
     println!("cargo:rerun-if-changed={}", text_fixtures.display());
     generate_broadcast_log_set(
+        &mut generations,
         &[
             "broadcast_log_conformance_text_event",
             "broadcast_log_conformance_text",
@@ -775,6 +685,7 @@ fn script() {
         .expect("canonicalize tests/forge/conformance/link_events");
     println!("cargo:rerun-if-changed={}", link_fixtures.display());
     generate_stripped_fixtures(
+        &mut generations,
         &[
             "link_events_frame",
             "link_events_query",
@@ -833,6 +744,7 @@ fn script() {
         .expect("canonicalize tests/forge/conformance/buffer_pool");
     println!("cargo:rerun-if-changed={}", pool_fixtures.display());
     generate_stripped_fixtures(
+        &mut generations,
         &["pool_conformance_owner", "pool_conformance_shared"],
         &pool_fixtures,
         &out_dir,
@@ -855,10 +767,11 @@ fn script() {
     std::fs::create_dir_all(&view_dir)
         .unwrap_or_else(|e| panic!("create {}: {e}", view_dir.display()));
     generate_stripped_fixtures(
+        &mut generations,
         VIEW_DOCUMENTS,
         &view_fixtures,
         view_dir.to_str().expect("OUT_DIR is UTF-8"),
-        &ForgeCompileOptions::default(),
+        &Arc::default(),
     );
 
     // Step 12: the door of the handles a host holds of what a machine keeps
@@ -872,6 +785,7 @@ fn script() {
     let rust_templates = template_base.join(Language::Rust.template_subdir());
     println!("cargo:rerun-if-changed={}", rust_templates.display());
     generate_statechart_module(
+        &mut generations,
         "link_events_subscribers",
         &link_fixtures,
         &rust_templates,
@@ -887,6 +801,7 @@ fn script() {
     // The C11 machine of the same document is driven the same way by
     // backends/c/tests/integration/test_a_machine_dials_the_links_it_imports.c.
     generate_statechart_module(
+        &mut generations,
         "link_events_dialer",
         &link_fixtures,
         &rust_templates,
@@ -901,6 +816,7 @@ fn script() {
     // the drive, each event processed in the pump's call, and off it, posted
     // into the engine's inbox.
     generate_statechart_module(
+        &mut generations,
         "link_events_sessions",
         &link_fixtures,
         &rust_templates,
@@ -913,6 +829,7 @@ fn script() {
     // form, the name and the tag slices of the slot the pump decoded the frame
     // in; `forge_link_events.rs` holds what it keeps of them past the slot.
     generate_statechart_module(
+        &mut generations,
         "link_events_notes",
         &link_fixtures,
         &rust_templates,
@@ -929,7 +846,13 @@ fn script() {
     // the note came in on. `forge_link_events.rs` drives each on the host its
     // own text records its calls with.
     for machine in ["link_events_relay", "link_events_teller"] {
-        generate_statechart_module(machine, &link_fixtures, &rust_templates, &out_dir);
+        generate_statechart_module(
+            &mut generations,
+            machine,
+            &link_fixtures,
+            &rust_templates,
+            &out_dir,
+        );
     }
 
     // Step 16: a machine that is told what its link refused (docs/adr/0111,
@@ -940,6 +863,7 @@ fn script() {
     // each a value of the machine's own enum, and the framer's value where
     // the framer read it.
     generate_statechart_module(
+        &mut generations,
         "link_events_auditor",
         &link_fixtures,
         &rust_templates,
@@ -954,6 +878,7 @@ fn script() {
     // posts into has no bound, so it takes every event and the machine is
     // never told one was lost.
     generate_statechart_module(
+        &mut generations,
         "link_events_signalled",
         &link_fixtures,
         &rust_templates,
@@ -969,6 +894,7 @@ fn script() {
     // document is driven the same way by
     // backends/c/tests/integration/test_a_machine_reads_the_listener_an_instance_came_in_on.c.
     generate_statechart_module(
+        &mut generations,
         "link_events_server",
         &link_fixtures,
         &rust_templates,
@@ -983,6 +909,7 @@ fn script() {
     // each as its host, which hands the value to the instance's own `send`,
     // and reads what a send that fails raises.
     generate_statechart_module(
+        &mut generations,
         "link_events_speaker",
         &link_fixtures,
         &rust_templates,
@@ -1000,6 +927,7 @@ fn script() {
     // (backends/c/tests/integration/test_a_machine_talks_to_itself_over_a_loopback_link.c,
     // sce-build/tests/a_machine_talks_to_itself_the_same_in_every_lane.rs).
     generate_statechart_module(
+        &mut generations,
         "link_events_talker",
         &link_fixtures,
         &rust_templates,
@@ -1017,6 +945,7 @@ fn script() {
     // host to close instances (`<sce:link-close>`, D3, as amended 2026-12-14),
     // which the test's dialer records and completes.
     generate_statechart_module(
+        &mut generations,
         "link_events_keepalive",
         &link_fixtures,
         &rust_templates,
@@ -1042,6 +971,7 @@ fn script() {
     // that is vertices and arcs at once. The membership `graph_acl` holds is
     // the catalog's `acl_edge`, which Steps 1-2 wrote.
     generate_stripped_fixtures(
+        &mut generations,
         &[
             "graph_cases_integer_link",
             "graph_cases_integer_up",
@@ -1050,10 +980,16 @@ fn script() {
         ],
         &graph_fixtures,
         &out_dir,
-        &ForgeCompileOptions::default(),
+        &Arc::default(),
     );
     for machine in ["graph_cases_integer", "graph_cases_text", "graph_acl"] {
-        generate_statechart_module(machine, &graph_fixtures, &rust_templates, &out_dir);
+        generate_statechart_module(
+            &mut generations,
+            machine,
+            &graph_fixtures,
+            &rust_templates,
+            &out_dir,
+        );
     }
 
     // Step 22: a machine whose posted events hold the slot of their frame
@@ -1064,6 +1000,7 @@ fn script() {
     // where they lie. `forge_link_events.rs` holds the slot to the life of
     // those views.
     generate_statechart_module(
+        &mut generations,
         "link_events_keeper",
         &link_fixtures,
         &rust_templates,
@@ -1080,6 +1017,7 @@ fn script() {
     // `forge_link_events.rs` holds the duty's bytes to the slot the wire wrote
     // them in.
     generate_statechart_module(
+        &mut generations,
         "link_events_carrier",
         &link_fixtures,
         &rust_templates,
@@ -1096,6 +1034,7 @@ fn script() {
     // `a_machine_receives_a_row_far_larger_than_its_stack.rs` runs it on a
     // stack far smaller than the bound.
     generate_statechart_module(
+        &mut generations,
         "link_events_copier",
         &link_fixtures,
         &rust_templates,
@@ -1112,6 +1051,7 @@ fn script() {
     // `a_machine_that_reads_the_wire_receives_a_row_far_larger_than_its_stack.rs`
     // runs it on a stack far smaller than the bound.
     generate_statechart_module(
+        &mut generations,
         "link_events_forwarder",
         &link_fixtures,
         &rust_templates,
@@ -1128,6 +1068,7 @@ fn script() {
     // a step and a pump's call of each of its rows, and of the rows of
     // `link_events_carrier` of Step 23.
     generate_stripped_fixtures(
+        &mut generations,
         &[
             "stream_peer_header",
             "stream_peer_short",
@@ -1139,6 +1080,7 @@ fn script() {
         &options,
     );
     generate_statechart_module(
+        &mut generations,
         "stream_peer_server",
         &link_fixtures,
         &rust_templates,
@@ -1155,8 +1097,251 @@ fn script() {
     // the one machine's host to the other's and holds every slot to the pool's
     // book.
     for machine in ["link_events_lender", "link_events_gate"] {
-        generate_statechart_module(machine, &link_fixtures, &rust_templates, &out_dir);
+        generate_statechart_module(
+            &mut generations,
+            machine,
+            &link_fixtures,
+            &rust_templates,
+            &out_dir,
+        );
     }
+
+    // Every generation the steps above asked for, side by side on the slots
+    // Cargo's jobserver gives, and what they made written in the order they
+    // were asked for: of two that make one file, the later one's stands.
+    let made = jobs
+        .in_order(&generations, |generate| Ok::<_, std::io::Error>(generate()))
+        .unwrap_or_else(|e| panic!("run the generations of this script: {e}"));
+    let mut sweeps: Vec<SourceSweep> = Vec::new();
+    let mut codec_modules: Vec<String> = Vec::new();
+    // The modules of both forms by name, and the codecs whose value states its
+    // layout in the table form.
+    let mut form_codes: BTreeMap<String, String> = BTreeMap::new();
+    let mut laid_out: BTreeSet<String> = BTreeSet::new();
+    // The bodies each form's codecs share, which the form's module of shared
+    // bodies holds beside its codec modules (docs/adr/0225, D6).
+    let mut form_shared: BTreeMap<&str, Vec<SharedItem>> = BTreeMap::new();
+    for generated in made {
+        for path in &generated.watched {
+            println!("cargo:rerun-if-changed={}", path.display());
+        }
+        for (target, code) in &generated.files {
+            write_file(target, code);
+        }
+        let Some(fixture) = generated.fixture else {
+            continue;
+        };
+        sweeps.extend(fixture.sweep);
+        codec_modules.extend(fixture.modules);
+        for GeneratedForm {
+            form,
+            shared,
+            modules,
+        } in fixture.forms
+        {
+            form_shared.entry(form).or_default().extend(shared);
+            for (target, stem, code) in modules {
+                write_file(&target, &code);
+                if form == "tables" && code.contains(TABLE_IMPL) {
+                    laid_out.insert(stem.clone());
+                }
+                form_codes.entry(stem).or_default().push_str(&code);
+            }
+        }
+    }
+
+    // Step 7: the sweeps of `forge_source_round_trip`, one for each codec of the
+    // catalog whose generated file holds a source interface (docs/adr/0058),
+    // gathered from Step 2: a codec whose shape the round trip holds is one the
+    // catalog lists, with its byte cases (docs/adr/0081 §5).
+    codec_modules.sort();
+    codec_modules.dedup();
+    write_source_sweeps(&out_dir, &codec_modules, &sweeps);
+    // Step 2b output: each form's module of the bodies its codecs share
+    // (docs/adr/0225, D6), a module of the form whichever codec names it; the
+    // two forms' trees; and one line for each codec the table form lays out,
+    // of those the sweeps drive.
+    for (form, form_options) in &table_form_options {
+        let items = form_shared.remove(form).unwrap_or_default();
+        let module = sce_build::compile_rust_shared_bodies(&items, form_options)
+            .unwrap_or_else(|e| panic!("the shared bodies of the {form} form print: {e}"));
+        let code: String = module.files.into_iter().map(|(_, text)| text).collect();
+        let stem = sce_build::forge::shared_bodies::MODULE;
+        form_codes
+            .entry(stem.to_string())
+            .or_default()
+            .push_str(&code);
+        let target = table_forms_dir
+            .join(form)
+            .join(sce_build::forge::shared_bodies::file_name());
+        write_file(&target, &strip_inner_doc(&code));
+    }
+    write_table_forms(&table_forms_dir, &sweeps, &laid_out, &form_codes);
+}
+
+/// Write `text` to `target`.
+fn write_file(target: &Path, text: &str) {
+    std::fs::write(target, text).unwrap_or_else(|e| panic!("write {}: {e}", target.display()));
+}
+
+/// The directory of `OUT_DIR` the two forms of docs/adr/0180, D8 are written to.
+const TABLE_FORMS: &str = "table_forms";
+
+/// The catalog's `fixture`: its Rust with `options`, for `out_dir`, and its two
+/// forms with each of `form_options`, for a directory each
+/// (docs/adr/0180, D8).
+fn generate_fixture(
+    fixture: &Fixture,
+    resource_dir: &Path,
+    out_dir: &Path,
+    options: &ForgeCompileOptions,
+    form_options: &[(&'static str, ForgeCompileOptions)],
+) -> Generated {
+    // Where the manifest says — `<name>.scxml` here, or a standard document it
+    // names by `sce:std/...` — asked of the one answer every language's build
+    // uses.
+    let scxml_path = fixture.document_path(resource_dir);
+    let base_dir = scxml_path
+        .parent()
+        .map_or_else(|| resource_dir.to_path_buf(), Path::to_path_buf);
+    // A document the catalog names outside the resources (an algorithm of the
+    // statechart fixtures, docs/adr/0108 step 7b) is an input of its own, which
+    // the watch of the resources does not cover.
+    let mut watched = Vec::new();
+    if !sce_build::forge::stdlib::names_standard(&scxml_path) {
+        watched.push(scxml_path.clone());
+    }
+
+    // Read + expand. Handing raw bytes to the compiler generates a fixture with
+    // its templated nodes missing, and says nothing.
+    //
+    // The label is the one `FixtureDocument::label` gives: the compile gate of
+    // `conformance.rs` compiles these same fixtures under it, and it names the
+    // unit the compile writes, which the harness includes. Two producers of one
+    // fixture must not disagree about what to call it.
+    let loaded = load_forge_source(&scxml_path, &[])
+        .unwrap_or_else(|e| panic!("expand {}: {e}", scxml_path.display()));
+
+    // Template and XInclude targets are inputs to this build; without them a
+    // fixture's template can be edited and the generated code stays stale with
+    // nothing reporting it.
+    watched.extend(loaded.deps.iter().cloned());
+
+    // A fixture that gives its document arguments runs the instance they make
+    // (docs/adr/0166, D6): they are in force for every compile of it, as
+    // `generate` puts the command line's in force, and the unit the compile
+    // writes is the one the fixture is named for.
+    let document = fixture.document(resource_dir);
+    let label = document
+        .label(&fixture.name)
+        .unwrap_or_else(|e| panic!("label of {}: {e}", fixture.name));
+    let _arguments = document
+        .scope()
+        .unwrap_or_else(|e| panic!("arguments of {}: {e}", fixture.name));
+    let output =
+        compile_forge_with_imports(loaded.text(), label, Language::Rust, &base_dir, options)
+            .unwrap_or_else(|e| panic!("sce-build codegen failed for {}: {e}", fixture.name));
+    // The harness rendered in Step 3 includes the unit from this file.
+    let included = conformance::rust_unit_file(&fixture.name);
+    assert!(
+        output
+            .files
+            .iter()
+            .any(|(filename, _)| *filename == included),
+        "the harness includes {included} for {}, and its compile writes {:?}",
+        fixture.name,
+        output
+            .files
+            .iter()
+            .map(|(filename, _)| filename)
+            .collect::<Vec<_>>()
+    );
+
+    // Step 2b: the same document in the two forms of docs/adr/0180, D8, each in
+    // a directory of its own.
+    let forms = form_options
+        .iter()
+        .map(|(form, form_options)| {
+            let generated = compile_forge_with_imports(
+                loaded.text(),
+                label,
+                Language::Rust,
+                &base_dir,
+                form_options,
+            )
+            .unwrap_or_else(|e| {
+                panic!(
+                    "sce-build codegen ({form}) failed for {}: {e}",
+                    fixture.name
+                )
+            });
+            let dir = out_dir.join(TABLE_FORMS).join(form);
+            GeneratedForm {
+                form,
+                shared: generated.shared,
+                modules: generated
+                    .files
+                    .iter()
+                    .filter_map(|(filename, code)| {
+                        let stem = module_of(filename)?.to_string();
+                        Some((dir.join(filename), stem, strip_inner_doc(code)))
+                    })
+                    .collect(),
+            }
+        })
+        .collect();
+
+    // Step 7 input: a codec with a source interface is swept against its own
+    // `encode`, from the frames its document holds as test vectors.
+    let source_trait = format!(
+        "pub trait {}Source",
+        sce_build::filters::to_pascal_case(fixture.name.clone())
+    );
+    let has_source = output
+        .files
+        .iter()
+        .any(|(_, code)| code.contains(&source_trait));
+    let sweep = codec_sweep(&fixture.name, loaded.text())
+        .filter(|sweep| has_source && sweep.plain)
+        .map(|mut sweep| {
+            (sweep.view, sweep.owned, sweep.value) = value_forms(&output.files, &fixture.name);
+            sweep
+        });
+
+    Generated {
+        watched,
+        // The numerical-conformance harness `include!()`s each fixture inside a
+        // parent `mod {}`, where a leading `#![doc = "SCE-MAP: ..."]` inner
+        // attribute is illegal — strip it (same lossless treatment Step 4
+        // applies; the trace info survives as the sibling `// SCE-MAP:` comment
+        // line).
+        files: output
+            .files
+            .iter()
+            .map(|(filename, code)| (out_dir.join(filename), strip_inner_doc(code)))
+            .collect(),
+        fixture: Some(GeneratedFixture {
+            sweep,
+            // Every file the catalog generates is a module of the sweep, whatever
+            // it is: a codec names the enums and the codecs it imports as
+            // siblings.
+            modules: output
+                .files
+                .iter()
+                .filter_map(|(filename, _)| module_of(filename).map(str::to_string))
+                .collect(),
+            forms,
+        }),
+    }
+}
+
+/// The module the generated file `filename` is included as beside its
+/// siblings. A codec's test sidecar is none: it is a test of its own and names
+/// its codec by `use super::*`.
+fn module_of(filename: &str) -> Option<&str> {
+    filename
+        .strip_suffix(".rs")
+        .filter(|stem| !stem.ends_with("_test"))
 }
 
 /// Generate the statechart `name` of `dir` to Rust into
@@ -1166,8 +1351,31 @@ fn script() {
 /// (`<invoke><content>`) is a machine of its own, written beside it as the
 /// module `<stem>_sm` the parent's machine reaches it by
 /// (`super::<stem>_sm`), as a run of `generate` writes it beside the parent's.
-fn generate_statechart_module(name: &str, dir: &Path, template_dir: &Path, out_dir: &str) {
+///
+/// Asked for here, and run with the others of `generations`.
+fn generate_statechart_module(
+    generations: &mut Vec<Generation>,
+    name: &'static str,
+    dir: &Path,
+    template_dir: &Path,
+    out_dir: &str,
+) {
     let document = dir.join(format!("{name}.scxml"));
+    let template_dir = template_dir.to_path_buf();
+    let target = Path::new(out_dir).join(format!("{name}_machine.rs"));
+    generations.push(Box::new(move || Generated {
+        watched: Vec::new(),
+        files: vec![(
+            target.clone(),
+            statechart_module(name, &document, &template_dir),
+        )],
+        fixture: None,
+    }));
+}
+
+/// The text [`generate_statechart_module`] writes for the statechart `name`
+/// at `document`.
+fn statechart_module(name: &str, document: &Path, template_dir: &Path) -> String {
     let document = document.to_str().expect("a path of text");
     let mut model = SCXMLParser::new()
         .parse_file(document)
@@ -1218,8 +1426,7 @@ fn generate_statechart_module(name: &str, dir: &Path, template_dir: &Path, out_d
         };
         modules.push_str(&format!("pub mod {}_sm {{\n{machine}\n}}\n", child.stem));
     }
-    let target = Path::new(out_dir).join(format!("{name}_machine.rs"));
-    std::fs::write(&target, modules).unwrap_or_else(|e| panic!("write {}: {e}", target.display()));
+    modules
 }
 
 /// The documents of Step 11: the records first, then the views that read and
@@ -1472,7 +1679,7 @@ impl SourceSweep {
 
 /// The forms the generated `files` of the codec `name` hold: whether a view
 /// type of its own and an owned type, and the value type a sweep names.
-fn forms(files: &[(String, String)], name: &str) -> (bool, bool, String) {
+fn value_forms(files: &[(String, String)], name: &str) -> (bool, bool, String) {
     let ty = sce_build::filters::to_pascal_case(name.to_string());
     let (view, owned) = (
         format!("pub struct {ty}View"),
@@ -1704,33 +1911,48 @@ fn write_table_forms(
 /// Generate each named forge SCXML to Rust into `OUT_DIR`, stripping the
 /// inner attributes so the result can be `include!()`-ed inside a parent
 /// `mod {}` by the round-trip integration tests.
+///
+/// Asked for here, one generation for each name, and run with the others of
+/// `generations`.
 fn generate_stripped_fixtures(
-    names: &[&str],
+    generations: &mut Vec<Generation>,
+    names: &[&'static str],
     resource_dir: &Path,
     out_dir: &str,
-    options: &ForgeCompileOptions,
+    options: &Arc<ForgeCompileOptions>,
 ) {
-    for name in names {
-        let scxml_path = resource_dir.join(format!("{name}.scxml"));
-        let loaded = load_forge_source(&scxml_path, &[])
-            .unwrap_or_else(|e| panic!("expand {}: {e}", scxml_path.display()));
-        for dep in &loaded.deps {
-            println!("cargo:rerun-if-changed={}", dep.display());
-        }
-        let output = compile_forge_with_imports(
-            loaded.text(),
-            DocumentLabel::symmetric(name),
-            Language::Rust,
-            resource_dir,
-            options,
-        )
-        .unwrap_or_else(|e| panic!("sce-build codegen failed for {name}: {e}"));
-        for (filename, code) in &output.files {
-            let target = Path::new(out_dir).join(filename);
-            std::fs::write(&target, strip_inner_attributes(code))
-                .unwrap_or_else(|e| panic!("write {}: {e}", target.display()));
-        }
+    for &name in names {
+        let resource_dir = resource_dir.to_path_buf();
+        let out_dir = PathBuf::from(out_dir);
+        let options = Arc::clone(options);
+        generations.push(Box::new(move || {
+            let scxml_path = resource_dir.join(format!("{name}.scxml"));
+            let loaded = load_forge_source(&scxml_path, &[])
+                .unwrap_or_else(|e| panic!("expand {}: {e}", scxml_path.display()));
+            let output = compile_forge_with_imports(
+                loaded.text(),
+                DocumentLabel::symmetric(name),
+                Language::Rust,
+                &resource_dir,
+                &options,
+            )
+            .unwrap_or_else(|e| panic!("sce-build codegen failed for {name}: {e}"));
+            Generated {
+                watched: loaded.deps,
+                files: stripped_into(&out_dir, &output.files),
+                fixture: None,
+            }
+        }));
     }
+}
+
+/// The generated `files` as files of `dir` a parent `mod {}` includes
+/// ([`strip_inner_attributes`]).
+fn stripped_into(dir: &Path, files: &[(String, String)]) -> Vec<(PathBuf, String)> {
+    files
+        .iter()
+        .map(|(filename, code)| (dir.join(filename), strip_inner_attributes(code)))
+        .collect()
 }
 
 /// The statement that makes a codec's twin of [`generate_in_place_twins`]
@@ -1749,10 +1971,11 @@ const IN_PLACE_ROOT: (&str, &str) = (
 /// by the names the documents give: a codec read where it lies holds only
 /// codecs read where they lie.
 fn generate_in_place_twins(
-    names: &[&str],
+    generations: &mut Vec<Generation>,
+    names: &[&'static str],
     resource_dir: &Path,
     out_dir: &str,
-    options: &ForgeCompileOptions,
+    options: &Arc<ForgeCompileOptions>,
 ) {
     let documents = Path::new(out_dir).join("in_place_documents");
     let modules = Path::new(out_dir).join("in_place");
@@ -1760,8 +1983,8 @@ fn generate_in_place_twins(
         std::fs::create_dir_all(dir).unwrap_or_else(|e| panic!("create {}: {e}", dir.display()));
     }
     let (kind, stated) = IN_PLACE_ROOT;
-    // Every twin is written before any is compiled: a twin imports the twins
-    // of the codecs its document imports.
+    // Every twin is written here, before any generation runs: a twin imports the
+    // twins of the codecs its document imports.
     for name in names {
         let scxml_path = resource_dir.join(format!("{name}.scxml"));
         let loaded = load_forge_source(&scxml_path, &[])
@@ -1775,26 +1998,29 @@ fn generate_in_place_twins(
             "{name} states its kind once, on its root"
         );
         let target = documents.join(format!("{name}.scxml"));
-        std::fs::write(&target, loaded.text().replacen(kind, stated, 1))
-            .unwrap_or_else(|e| panic!("write {}: {e}", target.display()));
+        write_file(&target, &loaded.text().replacen(kind, stated, 1));
     }
-    for name in names {
-        let twin = documents.join(format!("{name}.scxml"));
-        let text = std::fs::read_to_string(&twin)
-            .unwrap_or_else(|e| panic!("read {}: {e}", twin.display()));
-        let output = compile_forge_with_imports(
-            &text,
-            DocumentLabel::symmetric(name),
-            Language::Rust,
-            &documents,
-            options,
-        )
-        .unwrap_or_else(|e| panic!("sce-build codegen failed for the in-place {name}: {e}"));
-        for (filename, code) in &output.files {
-            let target = modules.join(filename);
-            std::fs::write(&target, strip_inner_attributes(code))
-                .unwrap_or_else(|e| panic!("write {}: {e}", target.display()));
-        }
+    for &name in names {
+        let (documents, modules) = (documents.clone(), modules.clone());
+        let options = Arc::clone(options);
+        generations.push(Box::new(move || {
+            let twin = documents.join(format!("{name}.scxml"));
+            let text = std::fs::read_to_string(&twin)
+                .unwrap_or_else(|e| panic!("read {}: {e}", twin.display()));
+            let output = compile_forge_with_imports(
+                &text,
+                DocumentLabel::symmetric(name),
+                Language::Rust,
+                &documents,
+                &options,
+            )
+            .unwrap_or_else(|e| panic!("sce-build codegen failed for the in-place {name}: {e}"));
+            Generated {
+                watched: Vec::new(),
+                files: stripped_into(&modules, &output.files),
+                fixture: None,
+            }
+        }));
     }
 }
 
@@ -1838,7 +2064,12 @@ const CBOR_PIN_DOCUMENTS: &[(&str, &[&str])] = &[
 
 /// Generate [`CBOR_PIN_DOCUMENTS`] to Rust into `OUT_DIR/cbor_pin`, apart from
 /// the catalog's fixtures, some of which carry the same names.
-fn generate_cbor_pin_documents(manifest_dir: &str, out_dir: &str, options: &ForgeCompileOptions) {
+fn generate_cbor_pin_documents(
+    generations: &mut Vec<Generation>,
+    manifest_dir: &str,
+    out_dir: &str,
+    options: &Arc<ForgeCompileOptions>,
+) {
     let root = Path::new(manifest_dir)
         .join("../../..")
         .canonicalize()
@@ -1853,7 +2084,7 @@ fn generate_cbor_pin_documents(manifest_dir: &str, out_dir: &str, options: &Forg
             .canonicalize()
             .unwrap_or_else(|e| panic!("canonicalize {directory}: {e}"));
         println!("cargo:rerun-if-changed={}", directory.display());
-        generate_stripped_fixtures(names, &directory, pin_out, options);
+        generate_stripped_fixtures(generations, names, &directory, pin_out, options);
     }
 }
 
@@ -1913,8 +2144,30 @@ topology:
 /// encoded size of its element, read from the element document, a retention
 /// that is a deploy key, and the atomics of the target the deploy names. Only the
 /// set compile resolves them (`ForgeCompileOptions::broadcast_log_resolutions`).
-fn generate_broadcast_log_set(paths: &[std::path::PathBuf], deploy_text: &str, out_dir: &str) {
-    let documents: Vec<&Path> = paths.iter().map(std::path::PathBuf::as_path).collect();
+///
+/// Asked for here, and run with the others of `generations`.
+fn generate_broadcast_log_set(
+    generations: &mut Vec<Generation>,
+    paths: &[PathBuf],
+    deploy_text: &'static str,
+    out_dir: &str,
+) {
+    let paths = paths.to_vec();
+    let out_dir = PathBuf::from(out_dir);
+    generations.push(Box::new(move || Generated {
+        watched: Vec::new(),
+        files: broadcast_log_set(&paths, deploy_text, &out_dir),
+        fixture: None,
+    }));
+}
+
+/// The files [`generate_broadcast_log_set`] writes for its set.
+fn broadcast_log_set(
+    paths: &[PathBuf],
+    deploy_text: &str,
+    out_dir: &Path,
+) -> Vec<(PathBuf, String)> {
+    let documents: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
     let deploy = sce_build::mesh::deploy::parse_deploy_str(deploy_text)
         .unwrap_or_else(|e| panic!("parse the broadcast-log deploy: {e:?}"));
     let options = ForgeCompileOptions {
@@ -1930,18 +2183,13 @@ fn generate_broadcast_log_set(paths: &[std::path::PathBuf], deploy_text: &str, o
         Some(&deploy),
     )
     .unwrap_or_else(|e| panic!("sce-build codegen failed for the broadcast-log set: {e}"));
-    for (basename, output) in outputs {
-        // The deploy's own artifacts (a scheduler, a session runtime) are named
-        // after the machine and not after a document; they are not this test's.
-        if !basename.ends_with(".scxml") {
-            continue;
-        }
-        for (filename, code) in &output.files {
-            let target = Path::new(out_dir).join(filename);
-            std::fs::write(&target, strip_inner_attributes(code))
-                .unwrap_or_else(|e| panic!("write {}: {e}", target.display()));
-        }
-    }
+    // The deploy's own artifacts (a scheduler, a session runtime) are named
+    // after the machine and not after a document; they are not this test's.
+    outputs
+        .iter()
+        .filter(|(basename, _)| basename.ends_with(".scxml"))
+        .flat_map(|(_, output)| stripped_into(out_dir, &output.files))
+        .collect()
 }
 
 /// Drop every inner attribute line (`#![doc = ...]`, and the `#![allow(...)]`

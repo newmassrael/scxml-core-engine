@@ -16,7 +16,8 @@
 //! nothing is placed before the last of them ended: each reads the checkout as
 //! it stood before the tree, so the tree does not depend on which of them
 //! ended first. What was placed, recorded and refused follows the order of the
-//! manifest.
+//! manifest. Several trees written together are one such list
+//! ([`obtain_all`]), and placed in their order.
 
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -195,23 +196,67 @@ pub fn materialize(
     tree: &ExpandedTree,
     into: &Path,
 ) -> Result<Report, MaterializeError> {
+    let mut obtained = obtain_all(generator, store, jobs, std::slice::from_ref(tree))?;
+    let obtained = obtained.pop().expect("one answer for one tree");
+    place(generator, store, tree, obtained, into)
+}
+
+/// What the actions of one tree wrote, in the order of its manifest, and
+/// nothing of it placed yet ([`place`]): `None` for a member the backend
+/// declined by name.
+pub struct Obtained(Vec<Option<(Produced, Contents)>>);
+
+/// The actions of each of `trees`, through `store`, as many at once as `jobs`
+/// says, whichever tree they are of: a tree that is one long action has the
+/// next one's beside it. Nothing is placed, so each action reads the checkout
+/// as it stood before the first of the trees. The refusal reported is the
+/// first in the order of the trees and of each manifest.
+pub fn obtain_all(
+    generator: &Generator,
+    store: &dyn ContentStore,
+    jobs: &Jobs,
+    trees: &[ExpandedTree],
+) -> Result<Vec<Obtained>, MaterializeError> {
+    let actions: Vec<(&ExpandedTree, &PlacedGeneration)> = trees
+        .iter()
+        .flat_map(|tree| tree.generations.iter().map(move |action| (tree, action)))
+        .collect();
+    let mut obtained = jobs
+        .in_order(&actions, |(tree, placed_generation)| {
+            match obtain(generator, store, &tree.name, placed_generation) {
+                Ok(obtained) => Ok(Some(obtained)),
+                // The backend declines the member by name: it lowers some of
+                // what the set holds and says which, so the member is not the
+                // tree's.
+                Err(MaterializeError::Generation {
+                    source:
+                        GenerationError::Refused {
+                            status: UNSUPPORTED_FEATURE,
+                            ..
+                        },
+                    ..
+                }) if placed_generation.skip_unsupported => Ok(None),
+                Err(error) => Err(error),
+            }
+        })?
+        .into_iter();
+    Ok(trees
+        .iter()
+        .map(|tree| Obtained(obtained.by_ref().take(tree.generations.len()).collect()))
+        .collect())
+}
+
+/// Write `tree` into `into` from what its actions wrote ([`obtain_all`]): the
+/// files it keeps where its manifest places them, then its indexes, then its
+/// format passes.
+pub fn place(
+    generator: &Generator,
+    store: &dyn ContentStore,
+    tree: &ExpandedTree,
+    Obtained(mut obtained): Obtained,
+    into: &Path,
+) -> Result<Report, MaterializeError> {
     let name = || tree.name.clone();
-    let mut obtained = jobs.in_order(&tree.generations, |placed_generation| {
-        match obtain(generator, store, &tree.name, placed_generation) {
-            Ok(obtained) => Ok(Some(obtained)),
-            // The backend declines the member by name: it lowers some of what
-            // the set holds and says which, so the member is not the tree's.
-            Err(MaterializeError::Generation {
-                source:
-                    GenerationError::Refused {
-                        status: UNSUPPORTED_FEATURE,
-                        ..
-                    },
-                ..
-            }) if placed_generation.skip_unsupported => Ok(None),
-            Err(error) => Err(error),
-        }
-    })?;
     let mut report = Report::default();
     let mut placed: BTreeMap<String, (Digest, String)> = BTreeMap::new();
     for (placed_generation, obtained) in tree.generations.iter().zip(&mut obtained) {
@@ -1199,6 +1244,24 @@ mod tests {
         esac\n\
         printf %s \"$4\" > \"$5/$4.txt\"\n";
 
+    /// A stand-in generator called as [`DOES_WHAT_ITS_NAME_SAYS`] is, whose run
+    /// of `waits` ends after one of `b` has begun, or is refused where none
+    /// begins.
+    #[cfg(unix)]
+    const WAITS_FOR_THE_OTHER_TREE: &str = "#!/bin/sh\n\
+        : > \"$2\" || exit 1\n\
+        case \"$4\" in\n\
+        b) : > \"${0%/*}/b-began\" ;;\n\
+        waits)\n\
+        tries=0\n\
+        until [ -e \"${0%/*}/b-began\" ]; do\n\
+        tries=$((tries + 1))\n\
+        if [ \"$tries\" -gt 600 ]; then echo \"b did not begin beside it\" >&2; exit 3; fi\n\
+        sleep 0.1\n\
+        done ;;\n\
+        esac\n\
+        printf %s \"$4\" > \"$5/$4.txt\"\n";
+
     /// A tree and what is said of it are the same however many of its actions
     /// run at once, the one that ends last first in the manifest here, and the
     /// actions that ran beside one another are answered by the cache after.
@@ -1234,6 +1297,38 @@ mod tests {
         let again = made("cache-4", 4, "again");
         assert_eq!((again.hits, again.runs), (3, 1));
         assert_eq!(again.actions, one.actions);
+    }
+
+    /// The actions of several trees run beside one another, a tree of one long
+    /// action with the next one's, and each tree is what it is alone.
+    #[cfg(unix)]
+    #[test]
+    fn the_actions_of_several_trees_are_one_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let generator = a_generator(dir.path(), WAITS_FOR_THE_OTHER_TREE);
+        let store = crate::action::store::LocalStore::at(dir.path().join("cache"));
+        let trees = [
+            a_tree_of("long", &[&["probe", "waits", "{out}"]]),
+            a_tree_of(
+                "short",
+                &[&["probe", "a", "{out}"], &["probe", "b", "{out}"]],
+            ),
+        ];
+        let obtained = obtain_all(&generator, &store, &at_once(2), &trees).unwrap();
+        let written: Vec<BTreeSet<String>> = trees
+            .iter()
+            .zip(obtained)
+            .map(|(tree, obtained)| {
+                let into = dir.path().join(&tree.name);
+                place(&generator, &store, tree, obtained, &into)
+                    .unwrap()
+                    .files
+            })
+            .collect();
+        let files = |names: &[&str]| -> BTreeSet<String> {
+            names.iter().map(|name| format!("gen/{name}.txt")).collect()
+        };
+        assert_eq!(written, [files(&["waits"]), files(&["a", "b"])]);
     }
 
     /// The generation a tree is refused for is the first refused one of the

@@ -15,11 +15,18 @@
 //! What is made does not depend on any of it: [`Jobs::in_order`] answers in the
 //! order of what it was given, and the refusal it reports is the first in that
 //! order, whatever ran beside it and whichever ended first.
+//!
+//! Whoever starts the generator many times over does it here: a tree, whose
+//! runs are processes, and a build script that generates its documents in its
+//! own process (`backends/rust/forge-conformance/build.rs`), whose runs are
+//! threads. A thread is kept for the items after its first, since the generator
+//! holds some of what it has read by the thread that read it: the compiled
+//! schema of a document, and the facts of the documents it imports.
 
 use std::io;
 use std::num::NonZeroUsize;
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
-use std::sync::{mpsc, OnceLock};
+use std::sync::{mpsc, Mutex, OnceLock, PoisonError};
 use std::thread;
 
 use jobserver::{Acquired, Client, FromEnvErrorKind, HelperThread};
@@ -76,6 +83,10 @@ impl Jobs {
     /// to its turn between two items and not after the last. After a refusal no
     /// other item is started; those before the refused one were started before
     /// it, so waiting for what runs is enough to know which refusal comes first.
+    /// A `work` that panics refuses its item, and the panic is the caller's.
+    ///
+    /// Where no token comes, the items are worked on one after another in the
+    /// slot the process has.
     pub fn in_order<T, R, E>(
         &self,
         items: &[T],
@@ -88,9 +99,17 @@ impl Jobs {
     {
         let own = self.own.get();
         let work = &work;
-        let mut answers: Vec<Option<Result<R, E>>> = items.iter().map(|_| None).collect();
+        let mut answers: Vec<Option<thread::Result<Result<R, E>>>> =
+            items.iter().map(|_| None).collect();
         let mut unserved = None;
+        // The index of each item started, for whichever thread is free.
+        let (give, given) = mpsc::channel::<usize>();
+        let given = &Mutex::new(given);
         thread::scope(|scope| {
+            // Dropped before the threads are waited for, which end as nothing
+            // more can be given to them.
+            let give = give;
+            let mut threads = 0;
             let (sender, events) = mpsc::channel();
             let mut helper: Option<HelperThread> = None;
             let mut tokens: Vec<Acquired> = Vec::new();
@@ -98,13 +117,23 @@ impl Jobs {
             let (mut asked, mut ending) = (false, false);
             loop {
                 while !ending && started < items.len() && running < own + tokens.len() {
-                    let (index, item, sender) = (started, &items[started], sender.clone());
-                    crate::stack::spawn_scoped(scope, move || {
-                        let answer = catch_unwind(AssertUnwindSafe(|| work(item)));
-                        // Refused only when the thread that started this one is
-                        // unwinding, and nobody reads the answer.
-                        let _ = sender.send(Event::Ended(index, answer));
-                    });
+                    if threads == running {
+                        let sender = sender.clone();
+                        let turns = move || loop {
+                            let next = given.lock().unwrap_or_else(PoisonError::into_inner).recv();
+                            let Ok(index) = next else { break };
+                            let answer = catch_unwind(AssertUnwindSafe(|| work(&items[index])));
+                            // Refused only when the thread that started this one
+                            // is unwinding, and nobody reads the answer.
+                            let _ = sender.send(Event::Ended(index, answer));
+                        };
+                        // On the stack the generator works on, since a job may
+                        // generate a document in this process.
+                        crate::stack::spawn_scoped(scope, turns);
+                        threads += 1;
+                    }
+                    give.send(started)
+                        .expect("this function holds the other end");
                     started += 1;
                     running += 1;
                 }
@@ -126,13 +155,12 @@ impl Jobs {
                     break;
                 }
                 match events.recv().expect("this thread holds a sender") {
-                    Event::Ended(index, Ok(answer)) => {
+                    Event::Ended(index, answer) => {
                         running -= 1;
                         tokens.truncate(running.saturating_sub(own));
-                        ending |= answer.is_err();
+                        ending |= !matches!(answer, Ok(Ok(_)));
                         answers[index] = Some(answer);
                     }
-                    Event::Ended(_, Err(panic)) => resume_unwind(panic),
                     Event::Token(Ok(token)) => {
                         asked = false;
                         tokens.push(token);
@@ -148,6 +176,7 @@ impl Jobs {
         let answered = answers
             .into_iter()
             .flatten()
+            .map(|answer| answer.unwrap_or_else(|panic| resume_unwind(panic)))
             .collect::<Result<Vec<R>, E>>()?;
         match unserved {
             Some(error) if answered.len() < items.len() => Err(io::Error::new(
@@ -221,8 +250,8 @@ fn jobserver_of_environment() -> Option<Client> {
 mod tests {
     use super::*;
 
-    use std::collections::BTreeSet;
-    use std::sync::{Condvar, Mutex};
+    use std::collections::{BTreeSet, HashSet};
+    use std::sync::Condvar;
     use std::time::Duration;
 
     fn count(jobs: usize) -> Jobs {
@@ -422,6 +451,50 @@ mod tests {
         assert_eq!(held.unwrap(), [1]);
         let held = jobs.in_order(&[(); 0], |()| client.available());
         assert!(held.unwrap().is_empty());
+    }
+
+    /// Of a refusal and a panic the first in the order of the items is the
+    /// caller's, also when the other came first.
+    #[test]
+    fn a_panic_comes_in_the_order_of_the_items() {
+        let watch = Watch::default();
+        let caught = catch_unwind(AssertUnwindSafe(|| {
+            count(3).in_order(&[0, 1, 2, 3], |&job| {
+                watch.run(job, |seen| job == 2 || seen.ended.contains(&2));
+                assert_ne!(job, 1, "job 1 fails");
+                match job {
+                    2 => Err(io::Error::other("job 2 is refused")),
+                    _ => Ok(job),
+                }
+            })
+        }));
+        assert!(caught.is_err(), "job 1 comes before job 2: {caught:?}");
+
+        let watch = Watch::default();
+        let answers = count(3).in_order(&[0, 1, 2, 3], |&job| {
+            watch.run(job, |seen| job == 2 || seen.ended.contains(&2));
+            assert_ne!(job, 2, "job 2 fails");
+            match job {
+                1 => Err(io::Error::other("job 1 is refused")),
+                _ => Ok(job),
+            }
+        });
+        assert_eq!(answers.unwrap_err().to_string(), "job 1 is refused");
+    }
+
+    /// A thread is kept for the items after its first, so what it has read
+    /// serves them: as many threads as slots, however many items.
+    #[test]
+    fn a_thread_is_kept_for_the_items_after_its_first() {
+        let items: Vec<usize> = (0..50).collect();
+        let used = Mutex::new(HashSet::new());
+        let answers = count(3).in_order(&items, |&job| {
+            used.lock().unwrap().insert(thread::current().id());
+            Ok::<_, io::Error>(job)
+        });
+        assert_eq!(answers.unwrap(), items);
+        let used = used.lock().unwrap().len();
+        assert!((1..=3).contains(&used), "{used} threads for three slots");
     }
 
     /// A job that panics is the caller's panic, after what ran beside it.

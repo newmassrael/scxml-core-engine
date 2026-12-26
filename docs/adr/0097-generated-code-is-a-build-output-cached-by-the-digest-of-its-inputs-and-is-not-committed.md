@@ -1703,6 +1703,49 @@ tools its derive does not run.
 
 *Rollback*: revert. The derive asks for the five tools again.
 
+## Amendment (2026-12-26): what a build script generates runs side by side, whatever makes it
+
+The amendment of this day on the actions of a tree left two things one after another: the trees of one build script, and
+what a build script generates in its own process. The build script of `sce-forge-conformance` is the second: 1,341
+generations of the conformance catalog, one after another on one thread. In a landing of 2026-12-26 it ended the command
+that builds what the workspace's own code needs, 233 s of it with nothing beside it to run.
+
+- **The actions of all the trees of one script are one list** (`obtain_all` in
+  `sce-build/crates/facade/action/materialize.rs`), started in the order the script names the trees. A tree that is one
+  action (`rust-w3c`) has the next one's beside it. Nothing is placed before the last action of the last tree has ended.
+  Then each tree is placed and cleared of what it no longer writes, in turn (`place`), since two trees may write into
+  one directory.
+- **A script that generates in its own process takes the same slots** (`Jobs::in_order`), and its runs are threads. The
+  script of `sce-forge-conformance` says first what is to be generated, in the order it generated it before. A run
+  answers with the files it made and the paths it read, and neither writes a file nor prints an instruction to Cargo.
+  Those are folded in the order of the list after the last run, so none of them depends on which run ended first.
+- **A thread is kept for the items after its first.** The generator holds by the thread what it has read: the compiled
+  schema of a document, and the facts of the documents it imports. The stack of a thread is the one the generator
+  states for all it does (docs/adr/0245, the amendment of 2026-12-27).
+- **A run that panics is a refusal like any other.** Of a refusal and a panic the first in the order of the list is the
+  one the build ends with, by its own message.
+- **On a small machine.** A script has one slot by running and asks for one more at a time, never in place of its own.
+  Where no token comes it works its list off one item after another, as before this amendment. Of two slots Cargo has
+  two jobs at most, and what its scripts run is counted among them. A token goes back between two items, so a compiler
+  that waits for one has its turn. A thread that waits for a run of the generator takes no slot beside that run's.
+- **What holds it.** In `sce-build/crates/facade/action/jobs.rs` `a_panic_comes_in_the_order_of_the_items`,
+  `a_thread_is_kept_for_the_items_after_its_first` and `a_jobserver_that_gives_nothing_leaves_the_process_its_own_slot`;
+  in `materialize.rs` beside it `the_actions_of_several_trees_are_one_list`.
+
+Still one after another: in the script of `sce-forge-conformance` the reading of which documents call a body, about 2 s
+of processor time, and the writing of the files; the format passes, which run over what was placed; and the build script
+of `sce-rust-world`, which generates by the calls a consumer's build script makes, and those print to Cargo as they
+return.
+
+Measured 2026-12-26 on a machine other builds shared, given one slot: the 1,525 files the script of
+`sce-forge-conformance` writes are byte for byte those it wrote before, and it takes the processor time it took, 126 s
+and 127 s. So what it gains is what the slots beside its own give it. What a test that writes trees and starts the
+generator gains by the amendments of this day together: the tests of
+`a_static_datamodel_holds_every_variable_to_a_type` took 2,210 s and used one processor of the twelve they were given,
+and take 467 s on two.
+
+*Rollback*: revert. The bytes are the same.
+
 ## References
 
 - `scripts/regen_all_committed_trees.sh`, `scripts/lib/sce_generated_tree.sh`, `bx.toml` `[actions.regen-*]` and
