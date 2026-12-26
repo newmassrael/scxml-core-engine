@@ -327,13 +327,6 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
             ("written_against_problems", 2),
         ],
     ),
-    // The properties and exploration documents the operator names on the command line,
-    // read whole before they are parsed as documents of their kinds.
-    (
-        "crates/formal/src/formal/properties.rs",
-        Why::Operator,
-        &[("read_text", 1)],
-    ),
     // The quantities manifest the operator names, the documents, modules, configurations
     // and recorded runs it declares beside it (ADR 0119).
     (
