@@ -620,6 +620,183 @@ fn main() {
     }
 }
 
+/// docs/adr/0225, D7, seventeenth amendment: one document generated in two sets
+/// that number the codecs of their bodies differently has one site for its
+/// chain in both, and the place of a set's codec among those of either is
+/// another codec's in the other. Each reads by its own set as the set says; a
+/// read of one handed the set of the other refuses the entry by name, whether
+/// the view keeps the body or not, and no codec reads the body.
+///
+/// A set written by hand is of no generation. One that names no body reads
+/// every chain of both by its document's codec, as the document's own set does,
+/// whether a cursor carries it or the read names it as its admission: the set
+/// here refuses the bytes a body leaves unread, which the other codec would.
+///
+/// Turns red where `codecs_numbered_from` of the runtime answers one number for
+/// every list of codecs, which reads the body by whichever codec stands at the
+/// place there, where `SetBody::number_among` answers a number of another list
+/// as a body that names no codec, where `ChainAdmit::known_body` refuses under a
+/// set that names no body, or where `admission_set_items` of
+/// `rust_view.rs` makes the set's body of other bodies than the chain's.
+#[test]
+fn a_set_of_another_generation_is_refused_and_not_read_by_its_number() {
+    if !shared_set::rustc_present() {
+        return;
+    }
+    const UNIT: &str = "codec_zenoh_ext_unit";
+    // Named before every other codec, so a generation that holds it numbers
+    // the codecs after it one higher.
+    const FIRST: &str = "codec_a_first_body";
+    let imports = format!(
+        r#"<sce:import src="{BODY}.scxml" kind="codec" as="zint_body"/>
+  <sce:import src="{UNIT}.scxml" kind="codec" as="unit_body"/>
+  <sce:admission-set name="other">
+    <sce:body chain="extensions" id="0x1" codec="unit_body"/>
+  </sce:admission-set>"#
+    );
+    let mut fewer = documents(&[]);
+    for codec in [BODY, UNIT] {
+        let text = std::fs::read_to_string(resources().join(format!("{codec}.scxml")))
+            .expect("the body's codec is a fixture of the tree");
+        fewer.push((codec.to_string(), text));
+    }
+    for (name, keep) in [("codec_asks", ""), ("codec_keeps", r#" keep="kept_one""#)] {
+        fewer.push((
+            name.to_string(),
+            chain_codec_importing(
+                name,
+                &imports,
+                &format!(r#"<sce:known id="0x1" mandatory="false" body="zint_body"{keep}/>"#),
+            ),
+        ));
+    }
+    let mut more = fewer.clone();
+    more.push((
+        FIRST.to_string(),
+        format!(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="{FIRST}">
+  <datamodel>
+    <sce:field id="value" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+  </datamodel>
+</scxml>"#
+        ),
+    ));
+    more.push((
+        "codec_reads_first".to_string(),
+        chain_codec_importing(
+            "codec_reads_first",
+            &format!(r#"<sce:import src="{FIRST}.scxml" kind="codec" as="first_body"/>"#),
+            r#"<sce:known id="0x1" mandatory="false" body="first_body"/>"#,
+        ),
+    ));
+    let dir = tempfile::tempdir().expect("a scratch folder");
+    let generation = |name: &str, set: &[(String, String)]| {
+        let folder = dir.path().join(name);
+        std::fs::create_dir_all(&folder).expect("a folder of the generation");
+        let mut text = String::new();
+        for (module, code) in generated(&folder, set, true).modules() {
+            writeln!(text, "pub mod {module} {{\n{code}\n}}").expect("write a module");
+        }
+        text
+    };
+    let (fewer, more) = (generation("fewer", &fewer), generation("more", &more));
+    // The codec the set names, the unit, stands at the place 0 of the one and
+    // 1 of the other.
+    let numbers = |text: &str, codecs: &[&str]| {
+        let named: Vec<String> = codecs.iter().map(|codec| format!("\"{codec}\"")).collect();
+        let list = format!("constCODECS:&'static[&'staticstr]=&[{}", named.join(","));
+        text.split_whitespace().collect::<String>().contains(&list)
+    };
+    assert!(numbers(&fewer, &[UNIT, BODY]), "{fewer}");
+    assert!(numbers(&more, &[FIRST, UNIT, BODY]), "{more}");
+    // The kind byte, an entry of 0x1 whose body is one ZInt, the trailer: the
+    // unit reads none of the body, and either codec admits it.
+    let printed = probe(
+        &dir.path().join("build"),
+        &[("fewer", &fewer), ("more", &more)],
+        r#"
+use ::sce_forge_runtime::codec::{AdmissionSet, ByDocument, BySet};
+
+const FRAME: [u8; 4] = [0x00, 0x01, 0x05, 0x07];
+
+static BY_HAND: AdmissionSet = AdmissionSet {
+    refuse_unknown_mandatory: true,
+    refuse_unknown: true,
+    refuse_reserved: true,
+    refuse_unread_body: true,
+    bodies: &[],
+};
+
+macro_rules! read {
+    ($view:ty, $set:expr) => {{
+        let mut cursor = SceCursor::new(&FRAME).admitting($set);
+        let read = verdict(<$view>::decode(&mut cursor));
+        format!("{read} {:?}", cursor.refused().map(|refused| refused.1.why))
+    }};
+}
+
+macro_rules! read_by {
+    ($view:ty, $admission:expr) => {{
+        let mut cursor = SceCursor::new(&FRAME);
+        let read = cursor.read_frame_by($admission, &mut (), |reader, hook| {
+            <$view>::read_with(reader, hook)
+        });
+        let read = verdict(read);
+        format!("{read} {:?}", cursor.refused().map(|refused| refused.1.why))
+    }};
+}
+
+macro_rules! by_hand {
+    ($($view:ty),* $(,)?) => {
+        $(
+            println!("by hand {}", read!($view, &BY_HAND));
+            println!("by hand {}", read_by!($view, BySet(&BY_HAND)));
+            println!("by document {}", read_by!($view, ByDocument));
+        )*
+    };
+}
+
+fn main() {
+    println!(
+        "{}",
+        fewer::codec_asks::ADMISSION_OTHER.bodies[0].site
+            == more::codec_asks::ADMISSION_OTHER.bodies[0].site
+    );
+    println!("own {}", read!(fewer::codec_asks::CodecAsksView, &fewer::codec_asks::ADMISSION_OTHER));
+    println!("own {}", read!(more::codec_asks::CodecAsksView, &more::codec_asks::ADMISSION_OTHER));
+    println!("own {}", read!(fewer::codec_keeps::CodecKeepsView, &fewer::codec_keeps::ADMISSION_OTHER));
+    println!("asks {}", read!(fewer::codec_asks::CodecAsksView, &more::codec_asks::ADMISSION_OTHER));
+    println!("asks {}", read!(more::codec_asks::CodecAsksView, &fewer::codec_asks::ADMISSION_OTHER));
+    println!("keeps {}", read!(fewer::codec_keeps::CodecKeepsView, &more::codec_keeps::ADMISSION_OTHER));
+    println!("keeps {}", read!(more::codec_keeps::CodecKeepsView, &fewer::codec_keeps::ADMISSION_OTHER));
+    by_hand!(
+        fewer::codec_asks::CodecAsksView,
+        fewer::codec_keeps::CodecKeepsView,
+        more::codec_asks::CodecAsksView,
+        more::codec_keeps::CodecKeepsView,
+        more::codec_reads_first::CodecReadsFirstView,
+    );
+}
+"#,
+    );
+    let refused = "ChainEntryRefused Some(ForeignSetBody)";
+    let mut expected = vec![
+        "true".to_string(),
+        "own ok None".to_string(),
+        "own ok None".to_string(),
+        "own ok None".to_string(),
+        format!("asks {refused}"),
+        format!("asks {refused}"),
+        format!("keeps {refused}"),
+        format!("keeps {refused}"),
+    ];
+    for _chain in 0..5 {
+        expected.extend(["by hand", "by hand", "by document"].map(|by| format!("{by} ok None")));
+    }
+    assert_eq!(printed, expected);
+}
+
 /// The walk of [`BODY`], at which each chain's bodies read the body of 0x1.
 const BODY_WALK: &str = "super::codec_zenoh_ext_zint::CodecZenohExtZintWalk";
 

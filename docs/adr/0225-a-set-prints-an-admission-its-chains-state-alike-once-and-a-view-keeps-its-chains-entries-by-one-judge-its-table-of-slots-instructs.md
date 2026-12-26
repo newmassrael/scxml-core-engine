@@ -63,6 +63,9 @@
   rule by value, so no constant of a chain holds an address; a set two of whose chains are one number is refused on
   every backend, and one function answers the names; at a downstream consumer's request to have the relocated data of
   its chains gone).
+- Amended: 2026-12-27 (D7, seventeenth amendment: a set's body names its codec by a number over the codecs of every
+  generation, and a read none of whose codecs has it refuses the entry by name, where it read the body by whichever
+  codec stood at the place).
 - Amended: 2026-12-26 (D4 and D6: arms that know other identities are read by one body; what a chain knows and what a
   view keeps of it are handed to the shape's read, and a read that names a codec some builds leave out is shared by
   none, at a downstream consumer's request for one read of its undeclarations alike). Amended 2026-12-27: what the
@@ -836,17 +839,17 @@ the walks larger than the judgement and the three reads of a body were (1,695 an
   `codec_number(<B as ChainBodies>::CODECS, "<document>")`, the place of the document's name among the codecs of the
   chain's bodies, evaluated with the set's `static`, `NO_PLACE` where that list holds no codec of the name, which
   reads as a set that names none, as before. `ChainAdmit::known_body` takes `NUMBERS` alone, compares no name, and
-  asks the set (`AdmissionSet::body_number`, `#[inline(never)]`) only where it names a body; the set compares the
-  identity, an integer, before the site. The site is compared by its names there, where the identity is the
-  entry's: a number of the site would be a field of `ChainSite`, a value a consumer's hook writes and matches (the
-  site is itself the number since the sixteenth amendment, and compared as one).
+  asks the set (`AdmissionSet::body_number`, `body_of` since the seventeenth amendment, `#[inline(never)]`) only where
+  it names a body; the set compares the identity, an integer, before the site. The site is compared by its names there,
+  where the identity is the entry's: a number of the site would be a field of `ChainSite`, a value a consumer's hook
+  writes and matches (the site is itself the number since the sixteenth amendment, and compared as one).
 - **What the probe reads.** `scripts/codec_frame_probe.sh` reads, besides the bodies set, the walks set
   (`codec_walks_*`): the shapes of the consumer's chains, read by a hook whose `ChainHook::entry` notes each entry
   and whose `BodyHook`s look at nothing (`Observer`). `SCE_PROBE_DUMP=1` prints the disassembly of the walks, the
   judgement, `known_body`, `judge_entry_body` and each `read_known_body` at both profiles.
 - **What it costs.** A hand-written walk calls `rule.admission()` and `ChainAdmit::admit` in place of
   `Admits::admit`, and keeps by `rule.placed(rank)` in place of the runs `places()` answered. A `SetBody` written
-  by hand names its codec's number (`codec_number`).
+  by hand names its codec's number (`codec_number`; since the seventeenth amendment it is made by `SetBody::of`).
 
 No verdict moves, and no byte a codec reads or writes.
 
@@ -1512,8 +1515,72 @@ generated.
 
 No verdict moves, and no byte a codec reads or writes.
 
+Seventeenth amendment of 2026-12-27: a set's body held the number of a codec and not among which codecs it is one. A
+generation numbers the codecs its chains over one entry codec read bodies by in the order of their documents' names, so
+a codec that joins the set moves the number of each after it. One document generated in two sets, both compiled into
+one program, has one site for its chain in both. A set of the one named on a read of the other then named whichever
+codec had that number there, and the body was read by it and admitted or refused by its verdict, without a word. It has
+been so since the sixth amendment; the sixteenth made it wider, since two chains of one number are one site too.
+
+- **A set's body names its codec by a number over the codecs of every generation.** The codecs a type of bodies reads by
+  (`ChainBodies::CODECS`) are numbered from a number of their own, the digest of the list: the 64-bit FNV-1a of the
+  names in the order of their places, each ended by a zero byte, folded into 32 bits (`codecs_numbered_from`),
+  evaluated in constants alone. A codec's number is that one and its place in the list. A `SetBody` holds it where it
+  held the place alone, and is made by `SetBody::of::<B>(site, id, "<document>")`: the field is private, so no set
+  states a number of no list. It is 16 bytes, as it was: the number stands in the room the alignment of the identity
+  left beside the place.
+- **A read refuses the entry it cannot understand.** `SetBody::number_among::<B>` takes the number the read's own codecs
+  are numbered from, a constant of its type, off the set's. What is left is the place where it is less than the length
+  of the list, no codec where it is that length (a name the list does not hold, which reads as a set that names none, as
+  before), and else a number of another list, `Refusal::ForeignSetBody`. `ChainAdmit::known_body` records it as the
+  entry's refusal, so the frame is refused (`CodecError::ChainEntryRefused`), the entry is not shown, no codec reads the
+  body and no view keeps it. An entry the set names no codec for is read as before.
+- **What it costs.** No byte of data. A read by the document's own set (`ByDocument`) holds no set and compares nothing;
+  one by a set that names no body asks it nothing; and a program whose documents' sets name no body holds none of it
+  (`CHOSEN_BY_SETS`, the seventh amendment). The read of a body whose codec its set names finds it out of line as
+  before (`AdmissionSet::body_of`), and makes one subtraction before the comparison it made. No image was measured with
+  it.
+- **Why the read of a body is the place.** Nobody knows a pair of a set and a codec before it. A set is a value
+  wherever it is handed over: `BySet` holds one, and so does a cursor that admits by one (`SceCursor::admitting`), and
+  what is read by it is known where it is read. A frame may hold codecs of several lists, and one read by a set whose
+  bodies are of another chain is read right.
+- **Rust alone states a number.** A set's body holds the read of its codec itself on every other backend.
+- **What stays open.** Two lists of codecs whose digests lie closer to each other than their length: a set of the one is
+  then read by a codec of the other, at odds of the length of the list in 2^32 for each pair of lists, where two
+  sites are one at odds of one in 2^32. Two generations whose codecs are the same in the same order, two different
+  chains of which come to one number: the case the sixteenth amendment leaves open, with its remedy, naming the codecs
+  of both to one `check`. And a read none of whose own documents' sets names a body, handed a set that does: such a
+  read asks no set (the seventh amendment), and reads the body by its document's codec. One document states the same
+  sets in every generation, so this takes a document that changed between the two, or a set built by hand.
+
+A verdict moves: a body a set of another generation names a codec for is refused by name, where it was judged by
+whichever codec stood at the place. No byte a codec reads or writes moves.
+
 ## Alternatives
 
+- **A digest of 64 bits of the codecs beside the place, in each `SetBody` (D7, seventeenth amendment, the form first
+  written).** Rejected: a `SetBody` is 24 bytes by it, 8 more for each body a set names, and the lookup is handed
+  another two words. It refuses what the number refuses, at smaller odds of taking one list for another; the chain of
+  the same body is named by a number of 32 bits already.
+- **One digest for each set, compared once where the set is handed to the read (D7, seventeenth amendment).** Rejected:
+  where a set is handed to a cursor or to a read, no codec is known, and the first that is known is the one whose decode
+  begins, so the comparison would be made once for each frame, whether it holds a chain or not, and not for the rare
+  body such a set names. And one digest for a set whose chains read by several lists is one of the whole generation: a
+  set whose list for the chain read is the same would be refused for another list's difference.
+- **The generation as a type of the set, so that a wrong pair does not compile (D7, seventeenth amendment).** Rejected:
+  a refusal by the compiler is worth more than one at run time, but the type reaches only a read that names its
+  admission as a type. For a set handed to a cursor it would be a parameter of the cursor and of the reader, so of the
+  signature of every generated read and of every function of the runtime that is handed one, an instance of each for
+  each generation a program holds. It would save no byte of data, and the one subtraction. A type can still be added
+  to `BySet` beside the number.
+- **Look the codec up by its name, or by a digest of its name, where the body is read (D7, seventeenth amendment).**
+  Rejected: the set of another generation would then be read by the codec of that name here, but each body read would
+  search the names, and a name says that a codec is called so and not that it reads the bytes the other generation's
+  does.
+- **Put the names of the chains into the digest of the list as well (D7, seventeenth amendment).** Rejected: a set reads
+  right wherever the codecs are the same, whichever chains read by them, and would be refused there.
+- **Read the body as under a set that names no codec for it (D7, seventeenth amendment).** Rejected: the set says that
+  the document's codec is not the one to read it by, and nobody would learn that the set was not followed.
 - **The place of the chain among the chains of its set, as the site (D7, sixteenth amendment; the form of the
   request).** Rejected: two codecs generated by runs of their own would both say 0, as every codec whose set is not
   known would, and a chain that joins the set would move the numbers of the others.
@@ -1892,9 +1959,18 @@ No verdict moves, and no byte a codec reads or writes.
 - `sce-build/tests/a_set_reads_the_views_of_one_shape_by_one_body.rs` and the two tests of a set of arms name the codec
   of each entry by `shared_bodies::chain_site_name`; `backends/rust/forge-conformance`'s `forge_chain_admission_sets` asks
   each codec generated alone for its own chain and for the other's.
+- `backends/rust/forge-runtime/src/chain.rs`, `tests` (D7, seventeenth amendment): a set whose number none of the
+  read's codecs has refuses the entry, and no codec reads the body, for a hook that looks at a body and for one that
+  looks at none (`a_set_that_numbers_other_codecs_is_refused_and_no_codec_reads_the_body`).
+- `sce-build/tests/a_set_prints_an_admission_its_chains_state_alike_once.rs` (D7, seventeenth amendment): compiled, one
+  document generated in two sets that number its codecs differently is read by each under its own set, and refused
+  under the other's; a set written by hand that names no body, which is of no generation, reads every chain of both as
+  the document's own does (`a_set_of_another_generation_is_refused_and_not_read_by_its_number`).
 
 ## Consequences
 
+- Every generated Rust codec whose document names a set that reads a body by a codec moves (D7, seventeenth amendment):
+  the body is `SetBody::of` its chain's bodies.
 - Every generated Rust codec with a chain moves (D7, sixteenth amendment): its site's constant is a number, its rule
   and its tables hold the site by value, and a codec generated alone prints `chain_site_name`. A set with a chain prints
   that function in its module of shared bodies, once. A hook that read `site.codec` or `site.field` asks the function.

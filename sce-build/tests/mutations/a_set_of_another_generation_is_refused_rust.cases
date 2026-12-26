@@ -1,0 +1,72 @@
+# Mutation cases for "a set of another generation is refused" (docs/adr/0225, D7,
+# seventeenth amendment).
+#
+# Run with
+# `scripts/mutate sce-build/tests/mutations/a_set_of_another_generation_is_refused_rust.cases`.
+#
+# A set that reads a body by a codec of its own names the codec by a number over the
+# codecs of every generation: the one its generation's list is numbered from, and the
+# codec's place in it. A read none of whose own codecs has the number refuses the
+# entry by name and reads the body by none. Each case below takes one part of that away. The oracle generates one document in
+# two sets that number its codecs differently, compiles both with rustc into one
+# program, and reads a frame of each under its own set and under the other's.
+#
+# Anchors are literal slices of the source; an edit that moves one is reported
+# INCONCLUSIVE with the anchor quoted, never as a pass.
+
+mutation_tests -p sce-build --test a_set_prints_an_admission_its_chains_state_alike_once
+mutation_targets backends/rust/forge-runtime/src/chain.rs
+mutation_targets backends/rust/forge-runtime/src/records.rs
+mutation_targets sce-build/src/forge/generator/rust_view.rs
+mutation_oracles sce-build/tests/a_set_prints_an_admission_its_chains_state_alike_once.rs
+
+# Killed by each read under the other generation's set: the body is read by whichever
+# codec stands at the place there, as it was before the number said whose place it is.
+mutation_case "the codecs of every generation are numbered from one number" <<'PY'
+edit("backends/rust/forge-runtime/src/chain.rs",
+     r'''    (digest >> 32) as u32 ^ digest as u32''',
+     r'''    ((digest >> 32) as u32 ^ digest as u32) & 0''')
+PY
+
+# Killed by the same reads: the body is read by the document's codec, and nothing says
+# that the set was not followed.
+mutation_case "a set of another generation is read as one that names no codec" <<'PY'
+edit("backends/rust/forge-runtime/src/records.rs",
+     r'''        } else if place == codecs {
+            Ok(None)
+        } else {
+            Err(Refusal::ForeignSetBody)
+        }''',
+     r'''        } else {
+            Ok(None)
+        }''')
+PY
+
+# Killed by the same reads: the entry is shown with its body unread.
+mutation_case "the refusal of a set of another generation is recorded nowhere" <<'PY'
+edit("backends/rust/forge-runtime/src/chain.rs",
+     r'''                    self.record_refusal(reader, site, id, why.into());
+                    return None;''',
+     r'''                    let _ = why;
+                    return None;''')
+PY
+
+# Killed by the reads under the set written by hand and by the document's own, which
+# name no body and are of no generation.
+mutation_case "a set that names no body is refused as one of another generation" <<'PY'
+edit("backends/rust/forge-runtime/src/chain.rs",
+     r'''        let chosen = if !B::CHOSEN_BY_SETS || set.bodies.is_empty() {''',
+     r'''        let chosen = if !B::CHOSEN_BY_SETS {''')
+edit("backends/rust/forge-runtime/src/chain.rs",
+     r'''            match named.map_or(Ok(None), SetBody::number_among::<B>) {''',
+     r'''            match named.map_or(Err(Refusal::ForeignSetBody), SetBody::number_among::<B>) {''')
+PY
+
+# Killed by the reads under a set of their own generation, which refuse it.
+mutation_case "a set's body is made of other bodies than its chain's" <<'PY'
+edit("sce-build/src/forge/generator/rust_view.rs",
+     r'''                    .map_or(NO_BODIES, |plan| plan.bodies.as_str());
+                bodies.push(format!(''',
+     r'''                    .map_or(NO_BODIES, |_| NO_BODIES);
+                bodies.push(format!(''')
+PY

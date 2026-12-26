@@ -32,8 +32,8 @@
 use core::marker::PhantomData;
 
 use crate::chain::{
-    walk_chain_with, Admits, ChainBodiesShown, ChainSiteRule, EntryCarriers, HoldsFirst, KeepsOf,
-    Kept,
+    codec_number, codecs_numbered_from, walk_chain_with, Admits, ChainBodies, ChainBodiesShown,
+    ChainSiteRule, EntryCarriers, HoldsFirst, KeepsOf, Kept, NO_PLACE,
 };
 use crate::codec::CodecError;
 use crate::law::Judge;
@@ -187,46 +187,92 @@ impl AdmissionSet {
         }
     }
 
-    /// The number of the codec this set reads the body of an entry of the
-    /// known identity `id` of the chain at `site` by, among the codecs of the
-    /// bodies of the chain's entry codec ([`crate::codec::ChainBodies::CODECS`]),
-    /// if it names one: a number its `static` holds ([`SetBody::number`]),
-    /// which the read of the chain's bodies reads the body by
-    /// ([`crate::codec::ChainAdmit::known_body`]), so no name of a codec is
+    /// What this set reads the body of an entry of the known identity `id` of
+    /// the chain at `site` by, if it reads it by a codec of its own: the
+    /// number its `static` holds of the codec, which the read of the chain's
+    /// bodies takes for one of its codecs ([`SetBody::number_among`],
+    /// [`crate::codec::ChainAdmit::known_body`]), so no name of a codec is
     /// compared: the identity and the site are each an integer. Out of line,
     /// and asked only of a set that names a body.
     #[inline(never)]
-    pub fn body_number(&self, site: ChainSite, id: u64) -> Option<u8> {
+    pub fn body_of(&self, site: ChainSite, id: u64) -> Option<&'static SetBody> {
         self.bodies
             .iter()
             .find(|body| body.id == id && body.site == site)
-            .map(|body| body.number)
     }
 }
 
 /// A known identity whose body a set reads by a codec of its own
 /// (`<sce:body>` of an `<sce:admission-set>`, docs/adr/0199, amendment of
 /// 2026-12-10): the chain, the identity, whole, as the chain's admission knows
-/// it, and the number of the codec among those the bodies of the chain's entry
-/// codec read by. The body is the bytes the document's body starts at, and the
-/// generated bodies of the chain's entry codec read it by that codec where the
-/// set names it ([`AdmissionSet::body_number`], docs/adr/0225, D7, amendment
-/// of 2026-12-20), judged as the document's codec's read would be: its refusal
-/// is the entry's, and the bytes it leaves unread are refused where the set
-/// refuses them. Data alone: no read is a value of it, so a set is numbers.
+/// it, and the codec, a number. The body is the bytes the document's body
+/// starts at, and the generated bodies of the chain's entry codec read it by
+/// that codec where the set names it ([`AdmissionSet::body_of`],
+/// docs/adr/0225, D7, amendment of 2026-12-20), judged as the document's
+/// codec's read would be: its refusal is the entry's, and the bytes it leaves
+/// unread are refused where the set refuses them. Data alone: no read is a
+/// value of it, so a set is numbers.
+///
+/// The number is the codec's over the codecs of every set of documents, not
+/// its place among those of its own: that place is a codec of the generation
+/// that printed the set and another codec, or none, of any other. Made by
+/// [`SetBody::of`] alone, so no set states a number of no codec, and read by
+/// [`SetBody::number_among`], which refuses one that is no codec's of the
+/// read's (docs/adr/0225, D7, seventeenth amendment).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SetBody {
     /// The chain whose identity it is.
     pub site: ChainSite,
     /// The identity, one the chain knows.
     pub id: u64,
-    /// The number of the codec the body is read by among the codecs of the
-    /// bodies of the chain's entry codec ([`crate::codec::ChainBodies::CODECS`]),
-    /// which the generated set holds as the number of its document's name
-    /// there ([`crate::codec::codec_number`]), resolved where its `static` is
-    /// evaluated; [`crate::codec::NO_PLACE`] where they number none, which
-    /// reads the body as a set that names none.
-    pub number: u8,
+    /// The codec the body is read by: the number the codecs of the bodies of
+    /// the chain's entry codec ([`crate::codec::ChainBodies::CODECS`]) are
+    /// numbered from ([`crate::codec::codecs_numbered_from`]) and its place
+    /// among them ([`crate::codec::codec_number`]), the place after the last
+    /// where they hold none of its name, which reads the body as a set that
+    /// names none. Evaluated where the set's `static` is.
+    codec: u32,
+}
+
+impl SetBody {
+    /// The body of the known identity `id` of the chain at `site`, read by the
+    /// codec whose document is named `codec` among the codecs of `B`, the
+    /// bodies the chain is read by: what a generated set is printed with, and
+    /// what a set built by hand names a codec by.
+    pub const fn of<B: ChainBodies>(site: ChainSite, id: u64, codec: &str) -> Self {
+        let place = match codec_number(B::CODECS, codec) {
+            NO_PLACE => B::CODECS.len() as u32,
+            place => place as u32,
+        };
+        Self {
+            site,
+            id,
+            codec: codecs_numbered_from(B::CODECS).wrapping_add(place),
+        }
+    }
+
+    /// The number among the codecs of `B`, the bodies a read reads the chain
+    /// by, of the codec this body names, `Ok(None)` where it names none of
+    /// them by name ([`SetBody::of`]): what a read of the body reads it by
+    /// ([`crate::codec::ChainAdmit::known_body`]). Two integers are compared,
+    /// the one the codecs of `B` are numbered from a constant of the read.
+    ///
+    /// [`Refusal::ForeignSetBody`] where the number is of no place among
+    /// them, as one a set of another generation states whose codecs are
+    /// others: which codec it means is not known here.
+    #[inline]
+    pub const fn number_among<B: ChainBodies>(&self) -> Result<Option<u8>, Refusal> {
+        let from = const { codecs_numbered_from(B::CODECS) };
+        let place = self.codec.wrapping_sub(from);
+        let codecs = B::CODECS.len() as u32;
+        if place < codecs {
+            Ok(Some(place as u8))
+        } else if place == codecs {
+            Ok(None)
+        } else {
+            Err(Refusal::ForeignSetBody)
+        }
+    }
 }
 
 impl Default for AdmissionSet {
@@ -255,6 +301,11 @@ pub enum Refusal {
     MalformedBody(CodecError),
     /// The known identity's body left bytes unread, and the set refuses them.
     UnreadBody,
+    /// The set names a codec for the known identity's body by a number none of
+    /// the read's own codecs has, as a set another generation of the documents
+    /// printed may: which codec it means is not known here, so none reads the
+    /// body (docs/adr/0225, D7, seventeenth amendment).
+    ForeignSetBody,
 }
 
 /// An entry a chain's admission refused, as the cursor of the read answers it

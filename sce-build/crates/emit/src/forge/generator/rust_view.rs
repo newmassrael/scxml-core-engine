@@ -2163,9 +2163,11 @@ pub(super) fn admission_set_name(set: &str) -> String {
 /// D2), each body it reads by a codec of
 /// its own (amendment of 2026-12-10) numbered by the codec's document among
 /// the codecs of the bodies the chain's plan in `chain_bodies` reads by
-/// ([`chain_bodies`], `ChainBodies::CODECS`), the runtime's `codec_number`
-/// of that name, evaluated where the `static` is: the read of a body compares
-/// no name (docs/adr/0225, D7, sixth amendment). `imports` are
+/// ([`chain_bodies`], `ChainBodies::CODECS`), the runtime's `SetBody::of`
+/// those bodies, evaluated where the `static` is: the read of a body compares
+/// no name (docs/adr/0225, D7, sixth amendment), and a read of another
+/// generation of the document refuses the number, which is none of its codecs'
+/// (seventeenth amendment). `imports` are
 /// the document's imports, those it names only as a body's codec among them.
 /// Empty where it names none.
 pub(super) fn admission_set_items(
@@ -2197,9 +2199,7 @@ pub(super) fn admission_set_items(
                     .find(|plan| plan.field == body.chain)
                     .map_or(NO_BODIES, |plan| plan.bodies.as_str());
                 bodies.push(format!(
-                    "{RUNTIME_CODEC}::SetBody {{ site: {site}, id: {id:#x}, number: \
-                     {RUNTIME_CODEC}::codec_number(<{reads} as {RUNTIME_CODEC}::ChainBodies>::CODECS, \
-                     \"{codec}\") }}",
+                    "{RUNTIME_CODEC}::SetBody::of::<{reads}>({site}, {id:#x}, \"{codec}\")",
                     site = chain_site_name(&m.name, &body.chain),
                     id = read.id,
                     codec = read.document,

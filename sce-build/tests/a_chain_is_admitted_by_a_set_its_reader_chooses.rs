@@ -1123,9 +1123,8 @@ fn a_view_read_by_its_table_is_ruled_where_a_set_reads_a_body_of_it() {
     for said in [
         "as usize].kept_by_rank::<2>(&[(0x11, 0)])".to_string(),
         format!(
-            "{RUNTIME}SetBody {{ site: PUSH_MESSAGE_EXTS_SITE, id: 0x11, \
-             number: {RUNTIME}codec_number(<{SET_BODIES} as {RUNTIME}ChainBodies>::CODECS, \
-             \"codec_zenoh_ext_zint\") }}"
+            "{RUNTIME}SetBody::of::<{SET_BODIES}>(PUSH_MESSAGE_EXTS_SITE, 0x11, \
+             \"codec_zenoh_ext_zint\")"
         ),
         "if entry_of.0 == PUSH_MESSAGE_EXTS_SITE {".to_string(),
     ] {
@@ -1732,8 +1731,9 @@ fn a_set_body_of_no_chain_no_known_identity_or_no_body_codec_is_refused() {
 
 /// docs/adr/0199, amendment of 2026-12-10: a set's body is a `SetBody` of the
 /// set's `static`, at the chain's site and the identity whole, numbering the
-/// codec by its document among the chain's bodies' codecs where the `static`
-/// is evaluated (docs/adr/0225, D7, sixth amendment), so a read
+/// codec by its document among the chain's bodies' codecs, of the one type
+/// `SetBody::of` is handed, where the `static` is evaluated (docs/adr/0225,
+/// D7, sixth and seventeenth amendments), so a read
 /// compares no name; the chain's bodies read it by that codec's walk
 /// where the reader carries the set, and nothing reads it where the document
 /// names no codec for it and the reader carries another set (docs/adr/0225,
@@ -1760,9 +1760,8 @@ fn rust_prints_a_sets_bodies_and_rules_the_chain_it_reads_a_body_of() {
             "pub static ADMISSION_AUDIT: {RUNTIME}AdmissionSet = {RUNTIME}AdmissionSet {{ \
              refuse_unknown_mandatory: true, refuse_unknown: false, refuse_reserved: false, \
              refuse_unread_body: true, \
-             bodies: &[ {RUNTIME}SetBody {{ site: PUSH_MESSAGE_EXTS_SITE, id: 0x11, \
-             number: {RUNTIME}codec_number(<PushMessageBodies as {RUNTIME}ChainBodies>::CODECS, \
-             \"codec_zenoh_ext_zint\") }}, \
+             bodies: &[ {RUNTIME}SetBody::of::<PushMessageBodies>(PUSH_MESSAGE_EXTS_SITE, 0x11, \
+             \"codec_zenoh_ext_zint\"), \
              ], }};"
         ),
         "const CODECS: &'static [&'static str] = &[\"codec_zenoh_ext_zint\"];".to_string(),

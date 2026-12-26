@@ -594,7 +594,7 @@ WALKS_WALK='^sce_forge_runtime::chain::walk_chain_with::<.*::Observer, '
 # The straight read out of line and the three reads of the chain of one identity
 # are printed beside them, the site that reads one entry in place among them. So
 # is every function of the two reads of the message.
-READ_FUNCTIONS='^sce_forge_runtime::chain::(walk_chain_with|walk_chain_by_document|judge_entry_body|read_entry_body|read_known_body)::<|^<sce_forge_runtime::chain::ChainAdmit>::(admit_judged|rank_counted|known_body)(::<.*>)?$|^<sce_forge_runtime::records::AdmissionSet>::body_number$|^sce_codec_frame_(sole|message)_[a-z_]+_decode$|::MessageObserver[,>]'
+READ_FUNCTIONS='^sce_forge_runtime::chain::(walk_chain_with|walk_chain_by_document|judge_entry_body|read_entry_body|read_known_body)::<|^<sce_forge_runtime::chain::ChainAdmit>::(admit_judged|rank_counted|known_body)(::<.*>)?$|^<sce_forge_runtime::records::AdmissionSet>::body_of$|^sce_codec_frame_(sole|message)_[a-z_]+_decode$|::MessageObserver[,>]'
 # The two reads of the message of many chains, both handed `MessageObserver`
 # (docs/adr/0225, D7, eleventh amendment). Read plain, its chains are walked by
 # one instance of the walker. Read by the document's own set, whose hook is
