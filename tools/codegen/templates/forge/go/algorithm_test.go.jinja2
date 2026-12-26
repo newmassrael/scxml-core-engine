@@ -31,7 +31,7 @@ import "testing"
 
 {% for tv in test_vectors %}
 func TestVector{{ name_pascal }}L{{ tv.source_line }}(t *testing.T) {
-{% if may_fail %}
+{% if answers_failure %}
     // SCE_FORGE.md §3.4.1: a row expects a value, so a failure fails it.
     actual, err := {{ primary_symbol }}({{ tv.args }})
     if err != nil {

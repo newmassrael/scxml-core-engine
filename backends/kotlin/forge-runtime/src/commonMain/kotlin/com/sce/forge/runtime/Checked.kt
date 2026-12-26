@@ -33,8 +33,10 @@ public enum class AlgorithmError(
     DivideByZero("divide-by-zero"),
 
     /**
-     * An append to a list past its declared bound ([SceChecked.roomFor]), or a
-     * string or a list past the bound its variable declares
+     * An append past the declared bound of a list ([SceChecked.roomFor]), of a
+     * byte string or of a text ([SceChecked.addAll], [SceChecked.addText],
+     * [SceChecked.addCodePoint]), or a string or a list past the bound of the
+     * variable it is put in or of the return it is handed back by
      * ([SceChecked.bounded], [SceChecked.within]). The failure has one name on
      * every backend (SCE_FORGE.md Section 4.12).
      */
@@ -109,8 +111,8 @@ public object SceChecked {
 
     /**
      * [value] when it holds no more than [capacity] UTF-8 bytes — the bound a
-     * string variable of a `sce-static` machine declares — and a capacity
-     * failure otherwise. Counted in bytes, as every backend counts them, and not
+     * string variable of a `sce-static` machine or the text an algorithm
+     * returns declares — and a capacity failure otherwise. Counted in bytes, as every backend counts them, and not
      * in the UTF-16 units this platform's strings are made of, so a machine holds
      * the same value wherever it runs.
      */
@@ -160,12 +162,13 @@ public object SceChecked {
     }
 
     /**
-     * [value], for an append to an algorithm's list that holds [size] elements
-     * of at most [capacity], where it has room for one more; a capacity failure
-     * otherwise (SCE_FORGE.md Section 4.12). The list's bound is part of its
-     * type, so the append fails here where a bounded backend's would, though
-     * the list could grow. The element is computed before it is handed here,
-     * so an element that fails is the failure the append reports.
+     * [value], for an append to an algorithm's list, or of one byte to the byte
+     * string it builds, that holds [size] elements of at most [capacity], where
+     * it has room for one more; a capacity failure otherwise (SCE_FORGE.md
+     * Section 4.12). The list's bound is part of its type, so the append fails
+     * here where a bounded backend's would, though the list could grow. The
+     * element is computed before it is handed here, so an element that fails is
+     * the failure the append reports.
      */
     public fun <T> roomFor(size: Int, capacity: Int, value: T): T {
         if (size >= capacity) fail(AlgorithmError.CapacityExceeded)
@@ -359,12 +362,29 @@ public object SceChecked {
     // reader (`getUInt`, …) rather than an overload of `at`.
     public fun index(i: Long, size: Int): Int = inside(i, size)
 
-    // The append of a `may-fail` body to a text buffer (docs/adr/0184, D3),
-    // which checks the code point: one that is no Unicode scalar value fails out
-    // of range, with nothing appended.
-    public fun addCodePoint(buf: SceByteBuf, c: UInt) {
+    // The appends to [buf], the byte string or the text an algorithm builds of
+    // at most `capacity` bytes: each made whole where the buffer has room for all
+    // of it, and a capacity failure with nothing appended where it has not
+    // (SCE_FORGE.md Section 4.12). The bound is part of the type of what is
+    // built, so the append fails here where a bounded backend's would, though
+    // the buffer could grow.
+    public fun addAll(buf: SceByteBuf, capacity: Int, bytes: ByteArray) {
+        if (bytes.size > capacity - buf.size) fail(AlgorithmError.CapacityExceeded)
+        buf.addAll(bytes)
+    }
+
+    // The append of a text: its UTF-8 bytes.
+    public fun addText(buf: SceByteBuf, capacity: Int, text: String): Unit =
+        addAll(buf, capacity, text.encodeToByteArray())
+
+    // The append of a code point to a text buffer (docs/adr/0184, D3): its UTF-8
+    // encoding. One that is no Unicode scalar value fails out of range; a body
+    // that does not declare `may-fail` appends only one the build proved a scalar
+    // value, so there the capacity failure is the only one.
+    public fun addCodePoint(buf: SceByteBuf, capacity: Int, c: UInt) {
         if (!SceByteBuf.isScalar(c)) fail(AlgorithmError.OutOfRange)
-        buf.addCodePoint(c)
+        if (SceByteBuf.utf8Size(c) > capacity - buf.size) fail(AlgorithmError.CapacityExceeded)
+        buf.addScalar(c)
     }
 
     public fun at(xs: ByteArray, i: Long): Byte = xs[inside(i, xs.size)]

@@ -822,19 +822,17 @@ pub const ALGORITHM_BUFFER_CALL_BACKENDS: &[Language] = &[Language::Rust];
 /// answers it in a result as Rust does; the runtime's
 /// `SCE::Forge::Checked::appendText` and `appendCodePoint` append whole or not
 /// at all, in a body that declares `may-fail` and in one that does not.
-/// Go builds it in the `[]byte` it builds a byte string in, growing as that
-/// does, and returns its bytes as a `string`; the runtime's
-/// `scealgorithm.AppendCodePoint` encodes a code point and
-/// `scealgorithm.AppendScalar` checks it. Kotlin builds it in the `SceByteBuf`
-/// a byte string is built in and returns it through `SceByteBuf.toText`; the
-/// buffer's `addCodePoint` encodes a code point and
-/// `SceChecked.addCodePoint` checks it. Python builds it in the `bytearray` a
-/// byte string is built in and returns its bytes decoded; the runtime's
-/// `sce_algorithm.append_code_point` encodes a code point and
-/// `sce_algorithm.append_scalar` checks it. Swift builds it in the `[UInt8]` a
-/// byte string is built in and returns it as the `String` its bytes decode to;
-/// the runtime's `TextBuffer.appendCodePoint` encodes a code point and
-/// `Checked.appendCodePoint` checks it.
+/// Go, Kotlin, Python and Swift build it in the buffer each builds a byte
+/// string in, whose type states no bound: the runtime is handed the bound with
+/// each append and makes it whole or not at all, and the text is answered
+/// beside its failure whether or not the algorithm declares `may-fail`. Go
+/// builds it in a `[]byte`, through `scealgorithm.AppendBytes` and
+/// `AppendCodePoint`, and returns its bytes as a `string`. Kotlin builds it in a
+/// `SceByteBuf`, through `SceChecked.addText` and `addCodePoint`, and returns it
+/// by `SceByteBuf.toText`. Python builds it in a `bytearray`, through
+/// `sce_algorithm.append_text` and `append_code_point`, and returns its bytes
+/// decoded. Swift builds it in a `[UInt8]`, through `Checked.appendText` and
+/// `appendCodePoint`, and returns the `String` its bytes decode to.
 pub const ALGORITHM_TEXT_BUFFER_BACKENDS: &[Language] = &[
     Language::Rust,
     Language::C11,

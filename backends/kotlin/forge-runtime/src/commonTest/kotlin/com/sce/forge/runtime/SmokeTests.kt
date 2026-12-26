@@ -116,8 +116,9 @@ class SmokeTests {
 
     @Test
     fun byteBufGrowsPastItsInitialCapacity() {
-        // SCE_FORGE.md 4.12: Kotlin is a growable backend — exceeding the
-        // declared capacity must widen the buffer, never truncate or throw.
+        // The buffer itself states no bound: its capacity is the size it starts
+        // at, and an append past it widens the buffer. The bound of what an
+        // algorithm builds is held by the append (`SceChecked.addAll`).
         val b = SceByteBuf(2)
         for (i in 0 until 9) b.add(i.toByte())
         assertEquals(9, b.size)
@@ -135,13 +136,14 @@ class SmokeTests {
     }
 
     @Test
-    fun byteBufAppendsACodePointAsItsUtf8Bytes() {
-        // docs/adr/0184, D3: one to four bytes, read back as the text they encode.
+    fun checkedCodePointIsAppendedAsItsUtf8Bytes() {
+        // docs/adr/0184, D3: one to four bytes, read back as the text they encode,
+        // the last of them on the bound of ten.
         val b = SceByteBuf(0)
-        b.addCodePoint(0x41u)
-        b.addCodePoint(0xE9u)
-        b.addCodePoint(0x20ACu)
-        b.addCodePoint(0x10FFFFu)
+        SceChecked.addCodePoint(b, 10, 0x41u)
+        SceChecked.addCodePoint(b, 10, 0xE9u)
+        SceChecked.addCodePoint(b, 10, 0x20ACu)
+        SceChecked.addCodePoint(b, 10, 0x10FFFFu)
         val expected = byteArrayOf(
             0x41, 0xC3.toByte(), 0xA9.toByte(), 0xE2.toByte(), 0x82.toByte(), 0xAC.toByte(),
             0xF4.toByte(), 0x8F.toByte(), 0xBF.toByte(), 0xBF.toByte(),
@@ -154,25 +156,41 @@ class SmokeTests {
     }
 
     @Test
-    fun byteBufAppendsTheReplacementCharacterForANonScalar() {
-        val b = SceByteBuf(0)
-        b.addCodePoint(0xD800u)
-        b.addCodePoint(0x110000u)
-        val replacement = byteArrayOf(0xEF.toByte(), 0xBF.toByte(), 0xBD.toByte())
-        assertTrue((replacement + replacement).contentEquals(b.toByteArray()))
-    }
-
-    @Test
     fun checkedCodePointFailsOutOfRangeAndAppendsNothing() {
         val b = SceByteBuf(0)
         for (c in listOf(0xD800u, 0xDFFFu, 0x110000u, UInt.MAX_VALUE)) {
-            val failure = assertFailsWith<AlgorithmFailure> { SceChecked.addCodePoint(b, c) }
+            val failure = assertFailsWith<AlgorithmFailure> { SceChecked.addCodePoint(b, 6, c) }
             assertEquals(AlgorithmError.OutOfRange, failure.error)
         }
         assertEquals(0, b.size)
-        SceChecked.addCodePoint(b, 0xD7FFu)
-        SceChecked.addCodePoint(b, 0xE000u)
+        SceChecked.addCodePoint(b, 6, 0xD7FFu)
+        SceChecked.addCodePoint(b, 6, 0xE000u)
         assertEquals(6, b.size)
+    }
+
+    @Test
+    fun checkedAppendsAreMadeWholeOrNotAtAll() {
+        // docs/adr/0184, D1: what is built lies within the bound of what is
+        // returned. The euro sign is three bytes: it ends on the bound, and lies
+        // across one a byte short.
+        val text = SceByteBuf(5)
+        SceChecked.addText(text, 5, "K-")
+        SceChecked.addText(text, 5, "\u20ac")
+        SceChecked.addText(text, 5, "")
+        assertEquals("K-\u20ac", text.toText())
+        val past: List<(SceByteBuf) -> Unit> = listOf(
+            { b -> SceChecked.addText(b, 7, "\u20ac") },
+            { b -> SceChecked.addCodePoint(b, 7, 0x20ACu) },
+            { b -> SceChecked.addAll(b, 7, byteArrayOf(1, 2, 3)) },
+            { b -> b.add(SceChecked.roomFor(b.size, 5, 1.toByte())) },
+        )
+        for (append in past) {
+            val failure = assertFailsWith<AlgorithmFailure> { append(text) }
+            assertEquals(AlgorithmError.CapacityExceeded, failure.error)
+            assertEquals(5, text.size)
+        }
+        SceChecked.addAll(text, 7, byteArrayOf(1, 2))
+        assertEquals(7, text.size)
     }
 
     @Test

@@ -28,7 +28,7 @@ class {{ name_pascal }}TestVectors {
 {% for tv in test_vectors %}
     @Test
     fun testVector{{ name_pascal }}L{{ tv.source_line }}() {
-{% if may_fail %}
+{% if answers_failure %}
         val actual: {{ return_type }} = when (val result = {{ primary_symbol }}({{ tv.args }})) {
             is com.sce.forge.runtime.AlgorithmResult.Ok -> result.value
             is com.sce.forge.runtime.AlgorithmResult.Failed -> throw AssertionError(

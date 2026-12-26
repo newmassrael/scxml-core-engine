@@ -81,19 +81,6 @@ pub(super) fn refuse_waiting_in_c11(m: &SeamModel) -> Result<(), ForgeError> {
     }
 }
 
-/// The name a refusal calls a lane by.
-fn language_name(language: Language) -> &'static str {
-    match language {
-        Language::Rust => "Rust",
-        Language::C11 => "C11",
-        Language::Cpp => "C++",
-        Language::Kotlin => "Kotlin",
-        Language::Go => "Go",
-        Language::Python => "Python",
-        Language::Swift => "Swift",
-    }
-}
-
 /// The names one scope of the generated interface holds, each with what took
 /// it, so that a second taker, or a word the language reserves, is refused by
 /// name.
@@ -114,7 +101,7 @@ impl<'m> Scope<'m> {
 
     /// Take `name` for `what`.
     pub(super) fn take(&mut self, name: &str, what: String) -> Result<(), ForgeError> {
-        let language = language_name(self.language);
+        let language = self.language.display_name();
         if crate::reader_names::is_reserved_word(self.language, name) {
             return Err(refused(
                 self.seam,

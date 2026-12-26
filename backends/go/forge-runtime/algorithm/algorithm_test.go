@@ -242,10 +242,10 @@ func TestAReadingThatFoundNothingIsOutOfRange(t *testing.T) {
 	}
 }
 
-// A code point is appended as its UTF-8 bytes, one to four; one that is no
-// scalar value is U+FFFD where nothing checks it, and an out-of-range failure
-// with nothing appended where a may-fail body checks it (docs/adr/0184, D3).
-func TestACodePointIsAppendedAsItsUTF8Bytes(t *testing.T) {
+// A code point is appended as its UTF-8 bytes, one to four, whole or not at all
+// within the bound of what is built; one that is no scalar value is an
+// out-of-range failure with nothing appended (docs/adr/0184, D1 and D3).
+func TestACodePointIsAppendedWholeOrNotAtAll(t *testing.T) {
 	cases := []struct {
 		code uint32
 		want []byte
@@ -256,24 +256,57 @@ func TestACodePointIsAppendedAsItsUTF8Bytes(t *testing.T) {
 		{0xD7FF, []byte{0xED, 0x9F, 0xBF}},
 		{0xE000, []byte{0xEE, 0x80, 0x80}},
 		{0x10FFFF, []byte{0xF4, 0x8F, 0xBF, 0xBF}},
-		{0xD800, []byte{0xEF, 0xBF, 0xBD}},
-		{0x110000, []byte{0xEF, 0xBF, 0xBD}},
-		{math.MaxUint32, []byte{0xEF, 0xBF, 0xBD}},
 	}
 	for _, c := range cases {
-		if got := AppendCodePoint([]byte("K-"), c.code); !bytes.Equal(got, append([]byte("K-"), c.want...)) {
-			t.Errorf("AppendCodePoint(%#x) = % x, want K- then % x", c.code, got, c.want)
+		longest := uint32(2 + len(c.want))
+		var f Failure
+		got := AppendCodePoint(&f, []byte("K-"), longest, c.code)
+		if f.Failed() || !bytes.Equal(got, append([]byte("K-"), c.want...)) {
+			t.Errorf("AppendCodePoint(%d, %#x) = % x with failure %v, want K- then % x",
+				longest, c.code, got, f.Err(), c.want)
+		}
+		got = AppendCodePoint(&f, []byte("K-"), longest-1, c.code)
+		if f.Err() != CapacityExceeded || string(got) != "K-" {
+			t.Errorf("AppendCodePoint(%d, %#x) = %q with failure %v, want K- and capacity-exceeded",
+				longest-1, c.code, got, f.Err())
 		}
 	}
 	for _, code := range []uint32{0xD800, 0xDFFF, 0x110000, math.MaxUint32} {
 		var f Failure
-		got := AppendScalar(&f, []byte("K-"), code)
-		if !f.Failed() || f.Err() != OutOfRange || string(got) != "K-" {
-			t.Errorf("AppendScalar(%#x) = %q with failure %v, want K- and out-of-range", code, got, f.Err())
+		got := AppendCodePoint(&f, []byte("K-"), 16, code)
+		if f.Err() != OutOfRange || string(got) != "K-" {
+			t.Errorf("AppendCodePoint(%#x) = %q with failure %v, want K- and out-of-range", code, got, f.Err())
 		}
 	}
+}
+
+// The bytes of a text and of a byte string are appended whole or not at all
+// within the bound of what is built, and nothing is appended past a failure
+// already recorded (SCE_FORGE.md §4.12). The euro sign is three bytes: it ends
+// on the bound, and lies across one a byte short.
+func TestBytesAreAppendedWholeOrNotAtAll(t *testing.T) {
 	var f Failure
-	if got := AppendScalar(&f, nil, 0x20AC); f.Failed() || !bytes.Equal(got, []byte{0xE2, 0x82, 0xAC}) {
-		t.Errorf("AppendScalar(0x20ac) = % x with failure %v, want the euro sign", got, f.Err())
+	text := AppendBytes(&f, []byte("K-"), 5, "\u20ac")
+	text = AppendBytes(&f, text, 5, "")
+	if f.Failed() || string(text) != "K-\u20ac" {
+		t.Errorf("a text that ends on the bound is %q with failure %v, want K- and the euro sign", text, f.Err())
+	}
+	if got := AppendBytes(&f, text, 7, "\u20ac"); f.Err() != CapacityExceeded || len(got) != 5 {
+		t.Errorf("a text across the bound is %q with failure %v, want it refused whole", got, f.Err())
+	}
+	if got := AppendBytes(&f, text, 16, "a"); len(got) != 5 {
+		t.Errorf("an append after a failure is %q, want nothing appended", got)
+	}
+	if got := AppendCodePoint(&f, text, 16, 0x41); len(got) != 5 {
+		t.Errorf("a code point after a failure is %q, want nothing appended", got)
+	}
+
+	var g Failure
+	data := AppendBytes(&g, []byte{1}, 3, []byte{2, 3})
+	if g.Failed() || !bytes.Equal(data, []byte{1, 2, 3}) {
+		t.Errorf("a byte string that ends on the bound is % x with failure %v", data, g.Err())
+	}
+	if got := AppendBytes(&g, data, 4, []byte{4, 5}); g.Err() != CapacityExceeded || len(got) != 3 {
+		t.Errorf("a byte string across the bound is % x with failure %v, want it refused whole", got, g.Err())
 	}
 }

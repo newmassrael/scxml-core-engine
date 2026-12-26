@@ -17,10 +17,12 @@
    struct whose tags are the schema's field ids, and the payload is filled
    from it field by field; `fields` carries each field's Go name, derived
    from the schema document when the harness renders. #}
-{# A `may-fail` algorithm (SCE_FORGE.md §3.4.1) returns `(value, error)`. A
+{# A `may-fail` algorithm (SCE_FORGE.md §3.4.1), and any that returns a text
+   (docs/adr/0184, D1), returns `(value, error)` (`answers_failure`). A
    case that names a failure (`"fails": "overflow"`) carries no `expected`;
    it is judged by the error's contract name before anything reads
    `expected`, and every other case reads the value. #}
+{% set answers_failure = f.may_fail or f.output.type == "string" %}
 {% set call %}{{ f.name }}.{{ f.function }}({% for arg_ty in f.args %}arg{{ loop.index0 }}{% if not loop.last %}, {% endif %}{% endfor %}){% endset %}
 {# The values of a record's field, of an enum and of a union (docs/adr/0092:
    the unit's value struct, built from the wire's object the oracle writes by
@@ -99,7 +101,7 @@
 		unmarshalOrFatal(t, c.Args[{{ loop.index0 }}], &arg{{ loop.index0 }}, "{{ f.name }} arg{{ loop.index0 }}")
 {% endif %}
 {% endfor %}
-{% if f.may_fail %}
+{% if answers_failure %}
 		returned, err := {{ call }}
 		if c.Fails != nil {
 			if err == nil || err.Error() != *c.Fails {
@@ -119,7 +121,7 @@
 {% endfor %}
 		}
 		unmarshalOrFatal(t, c.Expected, &expected, "{{ f.name }} expected")
-		actual := {% if f.may_fail %}returned{% else %}{{ call }}{% endif %}
+		actual := {% if answers_failure %}returned{% else %}{{ call }}{% endif %}
 
 {% for fld in f.output.fields %}
 		if actual.{{ fld.ident }} != {{ values.field_value(fld, "expected." ~ fld.ident) }} {
@@ -134,7 +136,7 @@
 {% endfor %}
 		}
 		unmarshalOrFatal(t, c.Expected, &expected, "{{ f.name }} expected")
-		actual := {% if f.may_fail %}returned{% else %}{{ call }}{% endif %}
+		actual := {% if answers_failure %}returned{% else %}{{ call }}{% endif %}
 
 		if len(actual) != len(expected) {
 			t.Errorf("{{ f.name }}: actual=%v expected=%v", actual, expected)
@@ -152,7 +154,7 @@
    then element by element. #}
 		var expected []{{ f.output.list_of | go_type }}
 		unmarshalOrFatal(t, c.Expected, &expected, "{{ f.name }} expected")
-		actual := {% if f.may_fail %}returned{% else %}{{ call }}{% endif %}
+		actual := {% if answers_failure %}returned{% else %}{{ call }}{% endif %}
 
 		if len(actual) != len(expected) {
 			t.Errorf("{{ f.name }}: actual=%v expected=%v", actual, expected)
@@ -172,7 +174,7 @@
    values, unmarshals through `[]int` as a `bytes` argument does. #}
 		var expected []int
 		unmarshalOrFatal(t, c.Expected, &expected, "{{ f.name }} expected")
-		actual := {% if f.may_fail %}returned{% else %}{{ call }}{% endif %}
+		actual := {% if answers_failure %}returned{% else %}{{ call }}{% endif %}
 
 		if len(actual) != len(expected) {
 			t.Errorf("{{ f.name }}: actual=%v expected=%v", actual, expected)
@@ -186,7 +188,7 @@
 {% elif f.output.optional is defined %}
 		var expected optional.Of[{{ f.output.optional | go_type }}]
 		unmarshalOrFatal(t, c.Expected, &expected, "{{ f.name }} expected")
-		actual := {% if f.may_fail %}returned{% else %}{{ call }}{% endif %}
+		actual := {% if answers_failure %}returned{% else %}{{ call }}{% endif %}
 
 		if !actual.Equal(expected) {
 			t.Errorf("{{ f.name }}: actual=%v expected=%v", actual, expected)
@@ -194,7 +196,7 @@
 {% else %}
 		var expected {{ f.output.type | go_type }}
 		unmarshalOrFatal(t, c.Expected, &expected, "{{ f.name }} expected")
-		actual := {% if f.may_fail %}returned{% else %}{{ call }}{% endif %}
+		actual := {% if answers_failure %}returned{% else %}{{ call }}{% endif %}
 
 {% if f.output.compare == "tolerance" %}
 		assertClose(t, float64(actual), float64(expected), ref.FloatTolerance, "{{ f.name }}")

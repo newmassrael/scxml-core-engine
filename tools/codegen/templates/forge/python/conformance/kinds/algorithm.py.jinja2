@@ -11,8 +11,9 @@
    passed through directly. The oracle delivers `bytes` arguments as a
    JSON array of integers, which we convert via `bytes(...)`.
 
-   A `may-fail` algorithm (SCE_FORGE.md §3.4.1) raises `AlgorithmFailure` in
-   place of a value. A case that names a failure (`"fails": "overflow"`)
+   A `may-fail` algorithm (SCE_FORGE.md §3.4.1), and any that returns a text
+   (docs/adr/0184, D1), raises `AlgorithmFailure` in place of a value
+   (`answers_failure`). A case that names a failure (`"fails": "overflow"`)
    carries no `expected`; it is judged by the raised error's contract name
    before anything reads `expected`.
 
@@ -21,6 +22,7 @@
    otherwise. So an optional argument is passed as the oracle writes it, and an
    optional answer is compared with `expected` as any scalar is, an absent
    answer equal only to `None`. #}
+{% set answers_failure = f.may_fail or f.output.type == "string" %}
 {% set call %}{{ f.name }}.{{ f.function }}({% for arg_ty in f.args %}arg{{ loop.index0 }}{% if not loop.last %}, {% endif %}{% endfor %}){% endset %}
 {# The values of a record's field, of an enum and of a union (docs/adr/0092:
    the class of the case the wire's object names by its tag, built from that
@@ -67,7 +69,7 @@
             arg{{ ai }} = case["args"][{{ ai }}]
 {% endif %}
 {% endfor %}
-{% if f.may_fail %}
+{% if answers_failure %}
             if "fails" in case:
                 from sce_forge_runtime.algorithm import AlgorithmFailure
                 with self.assertRaises(AlgorithmFailure, msg="{{ f.name }}") as caught:

@@ -2,7 +2,7 @@
 
 - Status: Accepted (2026-12-03), under the owner's standing order to decide: the most long-term correct, textbook
   structure, cost ignored, decided rather than asked. The first step, the refusal by name on every lane, is built
-  (`a9b19d1b7eb`).
+  (`a9b19d1b7eb`). Amended 2026-12-26 (after D3: the bound of a returned text is held at the return on every lane).
 - Date: 2026-12-03
 - Extends:
   - ADR 0082 (an algorithm writes its list into storage its caller holds), whose destination this carries from a list
@@ -109,7 +109,8 @@ whole texts and encoded scalar values holds UTF-8 with no check of the whole.
   machine holds it to `M` where it takes it, with the capacity failure every lane raises for a list past its bound.
   The Interpreter writes the call into the document's `<assign>` and holds it to the bound through its library. Each
   lane joins `ALGORITHM_TEXT_CALL_BACKENDS` in the change that gives it those spellings; until then it refuses the
-  call by the refusal of `a9b19d1b7eb`.
+  call by the refusal of `a9b19d1b7eb`. (Amended 2026-12-26, below D3: the algorithm holds the text to `M` where it
+  returns it, on these lanes as on Rust.)
 
 ### D2. A byte string parameter is lent as a view
 
@@ -160,10 +161,44 @@ string is lent. The lanes that lend a text by value or by reference lend a byte 
   - Every lane replays the conformance cases of `algorithm_text_buffer` (`tests/forge/resources`) and of the two
     standard documents of ADR 0186. A capacity failure of the append is held by the compiled Rust and C11 probes
     alone, as the other lanes grow past the bound.
+  - (Amended 2026-12-26, below: no lane grows a buffer past `M`, and the runtimes whose buffer could encode and check
+    a code point in one helper.)
 - **Reading it back.** `len(out)` reads the bytes appended so far; the buffer is no text value and is compared,
   passed and indexed nowhere, as a byte buffer is not.
 - **The mirror.** A text appended to a byte buffer appends its UTF-8 bytes: the rule of the standard SHA-256's record,
   which builds a digest's input from a text, and the same encoding this decision appends.
+
+### Amendment of 2026-12-26: the bound of a returned text is held at the return, on every lane
+
+D1 has an algorithm answer the capacity failure of its return's type whether or not it declares `may-fail`, and held it
+so on Rust. C++ came to it with ADR 0086, section 16.12. C11 held a text built in a text buffer and handed any other
+back as the pointer it had. Go, Kotlin, Python, Swift and the Interpreter handed back a text of any length: "the
+machine holds it to `M` where it takes it" named a reader none of them has, since each refuses a statechart's call, so
+what a host took nobody held. A bound a caller trusts and a lane does not hold is a defect. So:
+
+- **Where.** At the return, in the algorithm, on every lane and in the Interpreter. What a caller is handed lies within
+  `M`, and no caller, a host or a document, checks it again.
+- **What a longer text answers.** `capacity-exceeded`, through the channel a `may-fail` algorithm has on the lane,
+  whether or not the algorithm declares it: `Result<(), CapacityExceeded>` on Rust, `bool` on C11, an `AlgorithmResult`
+  on C++ and Kotlin, `(string, error)` on Go, the raised `AlgorithmFailure` on Python, `throws(AlgorithmError)` on
+  Swift. The declaration is the return's type, so its signature says so even where the body's text is a literal that
+  fits. An algorithm that returns a byte string or a list is not changed: where it declares no `may-fail` every append
+  is proven within the bound (SCE_FORGE.md §4.12), so nothing is left to answer.
+- **A text built in a buffer** is held by each append, whole or not at all, on every lane, and its return checks nothing
+  more. The runtimes of Go, Kotlin, Python and Swift, whose buffers could grow, are handed `M` with the append. A
+  `may-fail` algorithm's appends to a byte string are held there the same way, where they grew it before: a full
+  buffer has one name and one place on every lane.
+- **One helper for a code point.** Each of these four runtimes encodes and checks a code point in one function, in any
+  body. One that declares no `may-fail` proved its code point a scalar value, so there the check costs a comparison
+  and never fails, and the U+FFFD a second helper appended is gone. Rust keeps its fallback, having no conversion that
+  takes the proof.
+- **Who cannot call one.** A transform, a condition or a validator has no failure to hand on, so its call of an
+  algorithm that returns a text is refused by that return, naming the lane, on every lane, as on Rust and C++
+  (`expression/unsupported-construct`).
+- **What stays open.** A host that hands an algorithm more than a parameter's bound (ADR 0192, D3) is reported by no
+  lane. docs/SCE_ACCEPTED_SUBSET.md says so where it defines the bound, and holding it is a step of its own.
+- **What it moves.** Read on 2026-12-26: four of the 258 algorithm documents the tree tracks return a text (the three
+  encodings of `sce:std/text` and the fixture of D3), and no tracked document that is no algorithm calls one.
 
 ### D4. Every bound is the type's
 

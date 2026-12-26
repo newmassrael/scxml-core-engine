@@ -21,11 +21,12 @@ package com.sce.forge.runtime
  * walks the list. Nothing in the SCXML asked for a collection — the author
  * declared a capacity and a byte count.
  *
- * `initialCapacity` is the author's `capacity` attribute, so a buffer whose
- * contents stay within the declared bound allocates exactly once. Exceeding it
- * is not an error on this backend: the buffer grows, which is the behaviour
- * SCE_FORGE.md Section 4.12's backend table documents for Kotlin (the bounded
- * backends, Rust and C11, are the ones that surface overflow).
+ * `initialCapacity` is the author's `capacity` attribute, so a buffer allocates
+ * exactly once. The buffer itself states no bound and would grow past it: an
+ * append that the build did not prove to find room is made through
+ * [SceChecked.addAll], [SceChecked.addText], [SceChecked.addCodePoint] or
+ * [SceChecked.roomFor], each handed the capacity, which fails where a bounded
+ * backend's append would.
  */
 public class SceByteBuf(initialCapacity: Int = 0) {
     private var buf: ByteArray = ByteArray(if (initialCapacity > 0) initialCapacity else 0)
@@ -64,33 +65,27 @@ public class SceByteBuf(initialCapacity: Int = 0) {
     public fun toByteArray(): ByteArray = buf.copyOf(len)
 
     /**
-     * Append the UTF-8 encoding of the code point [c], one to four bytes: what an
-     * append of a code point to a text buffer writes (docs/adr/0184, D3), the
-     * buffer this one, which grows past its bound as every buffer of this backend
-     * does. A code point that is no scalar value ([isScalar]) is appended as
-     * U+FFFD, the replacement character: a body that does not declare
-     * `may-fail` appends only a code point the build proved a scalar value, so
-     * the fallback is never reached, as on every backend, and one that does
-     * checks it first ([SceChecked.addCodePoint]).
+     * Append the UTF-8 encoding of [c], a Unicode scalar value ([isScalar]), in the
+     * [utf8Size] bytes it takes: the append [SceChecked.addCodePoint] makes once it
+     * has judged the code point and the room.
      */
-    public fun addCodePoint(c: UInt) {
-        val p = if (isScalar(c)) c else 0xFFFDu
-        when {
-            p < 0x80u -> add(p.toByte())
-            p < 0x800u -> {
-                add((0xC0u or (p shr 6)).toByte())
-                add((0x80u or (p and 0x3Fu)).toByte())
+    internal fun addScalar(c: UInt) {
+        when (utf8Size(c)) {
+            1 -> add(c.toByte())
+            2 -> {
+                add((0xC0u or (c shr 6)).toByte())
+                add((0x80u or (c and 0x3Fu)).toByte())
             }
-            p < 0x10000u -> {
-                add((0xE0u or (p shr 12)).toByte())
-                add((0x80u or ((p shr 6) and 0x3Fu)).toByte())
-                add((0x80u or (p and 0x3Fu)).toByte())
+            3 -> {
+                add((0xE0u or (c shr 12)).toByte())
+                add((0x80u or ((c shr 6) and 0x3Fu)).toByte())
+                add((0x80u or (c and 0x3Fu)).toByte())
             }
             else -> {
-                add((0xF0u or (p shr 18)).toByte())
-                add((0x80u or ((p shr 12) and 0x3Fu)).toByte())
-                add((0x80u or ((p shr 6) and 0x3Fu)).toByte())
-                add((0x80u or (p and 0x3Fu)).toByte())
+                add((0xF0u or (c shr 18)).toByte())
+                add((0x80u or ((c shr 12) and 0x3Fu)).toByte())
+                add((0x80u or ((c shr 6) and 0x3Fu)).toByte())
+                add((0x80u or (c and 0x3Fu)).toByte())
             }
         }
     }
@@ -121,6 +116,15 @@ public class SceByteBuf(initialCapacity: Int = 0) {
          * and not past U+10FFFF (The Unicode Standard, chapter 3, D76).
          */
         public fun isScalar(c: UInt): Boolean = c < 0xD800u || (c > 0xDFFFu && c <= 0x10FFFFu)
+
+        /** The bytes the UTF-8 encoding of [c], a Unicode scalar value, takes: one to four. */
+        internal fun utf8Size(c: UInt): Int =
+            when {
+                c < 0x80u -> 1
+                c < 0x800u -> 2
+                c < 0x10000u -> 3
+                else -> 4
+            }
     }
 }
 

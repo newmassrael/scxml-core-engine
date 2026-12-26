@@ -10,9 +10,11 @@
    Every scalar goes through the typed oracle readers of the scaffold, so it crosses the call
    at the width the parameter declares.
 
-   A `may-fail` algorithm (SCE_FORGE.md §3.4.1) `throws`. A case that names a failure
+   A `may-fail` algorithm (SCE_FORGE.md §3.4.1), and any that returns a text
+   (docs/adr/0184, D1), `throws` (`answers_failure`). A case that names a failure
    (`"fails": "overflow"`) carries no `expected`; it is judged by the error's contract name
    before anything reads `expected`, and every other case needs a value. #}
+{% set answers_failure = f.may_fail or f.output.type == "string" %}
 {% set call %}{{ f.name | to_pascal_case }}.{{ f.function }}({% for arg_ty in f.args %}arg{{ loop.index0 }}{% if not loop.last %}, {% endif %}{% endfor %}){% endset %}
 {# The values of a record's field, of an enum and of a union (docs/adr/0092: the
    unit's enum, built from the wire's object the oracle writes as the case its tag
@@ -59,7 +61,7 @@
         let arg{{ i }} = {{ ("args[" ~ i ~ "]") | swift_unmarshal(arg_ty) }}
 {% endif %}
 {% endfor %}
-{% if f.may_fail %}
+{% if answers_failure %}
         let outcome = Result { try {{ call }} }
         if case .text(let fails)? = testCase.member("fails") {
             switch outcome {

@@ -29,10 +29,11 @@ const (
 	Overflow Error = iota
 	// DivideByZero is an integer `/` or `%` by zero.
 	DivideByZero
-	// CapacityExceeded is an append to a list past its declared bound
-	// (Append), or a text, a byte string or a list past the bound of the place
-	// it is written to (Bounded, Within). The failure has one name on every
-	// backend (SCE_FORGE.md §4.12).
+	// CapacityExceeded is an append past the declared bound of a list
+	// (Append), of a byte string or of a text (AppendBytes, AppendCodePoint),
+	// or a text, a byte string or a list past the bound of the place it is
+	// written to or of the return it is handed back by (Bounded, Within). The
+	// failure has one name on every backend (SCE_FORGE.md §4.12).
 	CapacityExceeded
 	// Precondition is a `<sce:require>` precondition that does not hold: an
 	// input outside the algorithm's domain.
@@ -123,9 +124,10 @@ func Choose[T any](cond bool, ifTrue, ifFalse T) T {
 func ElementOf[T any](_ []T, value T) T { return value }
 
 // Bounded is `value` when it holds no more than capacity bytes — the bound a
-// string variable of a sce-static machine declares, counted in UTF-8 bytes, and
-// the bound a byte string declares, counted in bytes — and the empty value with
-// a capacity failure recorded in f otherwise. Counted in bytes, as every backend
+// string variable of a sce-static machine or the text an algorithm returns
+// declares, counted in UTF-8 bytes, and the bound a byte string declares,
+// counted in bytes — and the empty value with a capacity failure recorded in f
+// otherwise. Counted in bytes, as every backend
 // counts them, so a machine holds the same value wherever it runs: a Go string
 // is bytes already, and what is counted here is what the other backends convert
 // to count.
@@ -166,10 +168,10 @@ func Within[T any](f *Failure, items []T, capacity uint32) []T {
 	return items
 }
 
-// Append is list with value appended, where the list, an algorithm's list of
-// at most capacity elements, has room for it; and list as it was, with a
-// capacity failure recorded in f, where it holds capacity elements already
-// (SCE_FORGE.md §4.12). The list's bound is part of its type, so the append
+// Append is list with value appended, where the list, an algorithm's list or
+// the byte string it builds, of at most capacity elements, has room for it; and
+// list as it was, with a capacity failure recorded in f, where it holds capacity
+// elements already (SCE_FORGE.md §4.12). The list's bound is part of its type, so the append
 // fails here where a bounded backend's would, though a Go slice could grow.
 // Nothing is appended past a failure already recorded: the element's own,
 // which the statement around it returns first.
@@ -595,30 +597,43 @@ func IsScalar(c uint32) bool {
 	return c < 0xD800 || (c > 0xDFFF && c <= utf8.MaxRune)
 }
 
-// AppendCodePoint is b with the UTF-8 encoding of the code point c appended,
-// one to four bytes: what an append of a code point to a text buffer writes
-// (docs/adr/0184, D3), the buffer a []byte of the body's own that grows past
-// its bound as every buffer of this backend does (SCE_FORGE.md §4.12). A code
-// point that is no scalar value is appended as U+FFFD, the replacement
-// character: a body that does not declare may-fail appends only a code point
-// the build proved a scalar value, so the fallback is never reached, as on
-// every backend.
-func AppendCodePoint(b []byte, c uint32) []byte {
-	if !IsScalar(c) {
-		return utf8.AppendRune(b, utf8.RuneError)
+// AppendBytes is b with the bytes of s appended, a byte string's or a text's
+// UTF-8, where b, the byte string or the text an algorithm builds of at most
+// capacity bytes, has room for all of them; and b as it was, with a capacity
+// failure recorded in f, where it has not (SCE_FORGE.md §4.12). The bound is
+// part of the type of what is built, so the append fails here where a bounded
+// backend's would, though a Go slice could grow. Nothing is appended past a
+// failure already recorded, as Append appends nothing.
+func AppendBytes[S ~string | ~[]byte](f *Failure, b []byte, capacity uint32, s S) []byte {
+	if f.Failed() {
+		return b
 	}
-	return utf8.AppendRune(b, rune(c))
+	if uint64(len(b))+uint64(len(s)) > uint64(capacity) {
+		f.Fail(CapacityExceeded)
+		return b
+	}
+	return append(b, s...)
 }
 
-// AppendScalar is the append of a may-fail body, which checks the code point:
-// one that is no scalar value records an out-of-range failure in f and appends
-// nothing, and the statement after it returns the failure.
-func AppendScalar(f *Failure, b []byte, c uint32) []byte {
+// AppendCodePoint is AppendBytes of the UTF-8 encoding of the code point c, one
+// to four bytes: what an append of a code point to a text buffer writes
+// (docs/adr/0184, D3). A code point that is no scalar value records an
+// out-of-range failure in f and appends nothing; a body that does not declare
+// may-fail appends only one the build proved a scalar value, so there the
+// capacity failure is the only one.
+func AppendCodePoint(f *Failure, b []byte, capacity uint32, c uint32) []byte {
+	if f.Failed() {
+		return b
+	}
 	if !IsScalar(c) {
 		f.Fail(OutOfRange)
 		return b
 	}
-	return AppendCodePoint(b, c)
+	if uint64(len(b))+uint64(utf8.RuneLen(rune(c))) > uint64(capacity) {
+		f.Fail(CapacityExceeded)
+		return b
+	}
+	return utf8.AppendRune(b, rune(c))
 }
 
 func NarrowInt64FromUint(f *Failure, v uint64) int64 {

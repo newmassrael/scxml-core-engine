@@ -15,8 +15,9 @@ import (
 )
 
 func AlgorithmCobsEncode(data []byte) (sceValue []byte, sceErr error) {
-    // SCE_FORGE.md §3.4.1: each checked operation records a failure here, and
-    // the statement around it returns it before the next statement runs.
+    // SCE_FORGE.md §3.4.1: each checked operation, and each text held to its
+    // bound, records a failure here, and the statement around it returns it
+    // before the next statement runs.
     var sceFailure scealgorithm.Failure
     var n uint32 = uint32(len(data))
     if sceFailure.Failed() {
@@ -71,7 +72,7 @@ func AlgorithmCobsEncode(data []byte) (sceValue []byte, sceErr error) {
         if sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         }
-        out = append(out, byte(code))
+        out = scealgorithm.Append(&sceFailure, out, 32, byte(code))
         if sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         }
@@ -87,7 +88,7 @@ func AlgorithmCobsEncode(data []byte) (sceValue []byte, sceErr error) {
             if !sceCond2 {
                 break
             }
-            out = append(out, byte(data[k]))
+            out = scealgorithm.Append(&sceFailure, out, 32, byte(data[k]))
             if sceFailure.Failed() {
                 return sceValue, sceFailure.Err()
             }
@@ -118,7 +119,7 @@ func AlgorithmCobsEncode(data []byte) (sceValue []byte, sceErr error) {
                     if sceFailure.Failed() {
                         return sceValue, sceFailure.Err()
                     }
-                    out = append(out, byte(last))
+                    out = scealgorithm.Append(&sceFailure, out, 32, byte(last))
                     if sceFailure.Failed() {
                         return sceValue, sceFailure.Err()
                     }

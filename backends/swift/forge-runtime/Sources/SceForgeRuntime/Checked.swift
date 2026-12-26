@@ -29,8 +29,11 @@ public enum AlgorithmError: Error, Sendable, Equatable, CustomStringConvertible 
     /// An integer `/` or `%` by zero.
     case divideByZero
 
-    /// An append to a list past its declared bound (`Checked.append`), or a
-    /// buffer append past its declared capacity.
+    /// An append past the declared bound of a list (`Checked.append`), of a byte
+    /// string or of a text (`Checked.appendBytes`, `Checked.appendText`,
+    /// `Checked.appendCodePoint`), or a value past the bound of the variable it is
+    /// put in or of the return it is handed back by (`Checked.bounded`,
+    /// `Checked.within`).
     case capacityExceeded
 
     /// A `<sce:require>` precondition that does not hold: an input outside the
@@ -175,8 +178,8 @@ public enum Checked {
     }
 
     /// `value` when it holds no more than `capacity` bytes (the bound a string
-    /// variable of a sce-static machine declares, counted in UTF-8 bytes), and a
-    /// capacity failure otherwise.
+    /// variable of a sce-static machine or the text an algorithm returns declares,
+    /// counted in UTF-8 bytes), and a capacity failure otherwise.
     ///
     /// Counted in bytes, as every backend counts them, so a machine holds the same
     /// value wherever it runs. A Swift `String.count` is grapheme clusters, which two
@@ -209,12 +212,12 @@ public enum Checked {
         return items
     }
 
-    /// Appends `value` to `list`, an algorithm's list of at most `capacity`
-    /// elements, where it has room for it; a capacity failure with nothing appended
-    /// where it holds `capacity` already (SCE_FORGE.md §4.12). The list's bound is
-    /// part of its type, so the append fails here where a bounded backend's would,
-    /// though an `Array` could grow. The element is computed before it is handed
-    /// here, so an element that fails is the failure the append reports.
+    /// Appends `value` to `list`, an algorithm's list, or the byte string it builds,
+    /// of at most `capacity` elements, where it has room for it; a capacity failure
+    /// with nothing appended where it holds `capacity` already (SCE_FORGE.md §4.12).
+    /// The list's bound is part of its type, so the append fails here where a bounded
+    /// backend's would, though an `Array` could grow. The element is computed before it
+    /// is handed here, so an element that fails is the failure the append reports.
     public static func append<T>(_ list: inout [T], _ capacity: Int, _ value: T) throws(AlgorithmError) {
         if list.count >= capacity {
             throw .capacityExceeded
@@ -239,16 +242,44 @@ public enum Checked {
         value
     }
 
-    /// Appends the UTF-8 bytes of `codePoint` to the text buffer `text`, or an
-    /// out-of-range failure with nothing appended for a code point that is no
-    /// Unicode scalar value (docs/adr/0184, D3).
-    public static func appendCodePoint<T: BinaryInteger>(
-        _ text: inout [UInt8], _ codePoint: T
+    /// Appends `bytes` to `buffer`, the byte string or the text an algorithm builds of
+    /// at most `capacity` bytes, where it has room for all of them; a capacity failure
+    /// with nothing appended where it has not (SCE_FORGE.md §4.12). The bound is part of
+    /// the type of what is built, so the append fails here where a bounded backend's
+    /// would, though an `Array` could grow.
+    public static func appendBytes(
+        _ buffer: inout [UInt8], _ capacity: Int, _ bytes: [UInt8]
     ) throws(AlgorithmError) {
-        guard TextBuffer.isScalar(codePoint) else {
+        if bytes.count > capacity - buffer.count {
+            throw .capacityExceeded
+        }
+        buffer.append(contentsOf: bytes)
+    }
+
+    /// Appends the UTF-8 bytes of `text` to `buffer` as `appendBytes` appends a byte
+    /// string's.
+    public static func appendText(
+        _ buffer: inout [UInt8], _ capacity: Int, _ text: String
+    ) throws(AlgorithmError) {
+        if text.utf8.count > capacity - buffer.count {
+            throw .capacityExceeded
+        }
+        buffer.append(contentsOf: text.utf8)
+    }
+
+    /// Appends the UTF-8 bytes of `codePoint`, one to four, to `buffer` as
+    /// `appendBytes` appends a byte string's: what an append of a code point to a text
+    /// buffer writes (docs/adr/0184, D3). A code point that is no Unicode scalar value,
+    /// a surrogate or one past U+10FFFF, is an out-of-range failure with nothing
+    /// appended; a body that does not declare may-fail appends only one the build
+    /// proved a scalar value, so there the capacity failure is the only one.
+    public static func appendCodePoint<T: BinaryInteger>(
+        _ buffer: inout [UInt8], _ capacity: Int, _ codePoint: T
+    ) throws(AlgorithmError) {
+        guard let scalar = UInt32(exactly: codePoint).flatMap({ Unicode.Scalar($0) }) else {
             throw .outOfRange
         }
-        TextBuffer.appendCodePoint(&text, codePoint)
+        try appendText(&buffer, capacity, String(Character(scalar)))
     }
 
     /// `value`, or an out-of-range failure for a reading that found nothing: the

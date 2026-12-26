@@ -13,7 +13,7 @@
    byte string the algorithm returns is the `OwnedText` or the `OwnedBytes` of
    its bound (docs/adr/0086, section 16.12), compared whole. A row of an
    algorithm that answers a result, one that declares `may-fail` or returns a
-   text (`answers_result`), reads the value only where the result holds one.
+   text (`answers_failure`), reads the value only where the result holds one.
 
    The sidecar holds the rule set of docs/adr/0236 (D1, D5), as every file a
    consumer's test build compiles does: it declares nothing in the global
@@ -48,7 +48,7 @@ template <typename Report> std::uint32_t {{ name }}(Report &report) {
         {{ decl }}
 {% endfor %}
 {% set call %}::SCE::Generated::{{ name_pascal }}::{{ primary_symbol }}({{ tv.args }}){% endset %}
-{% if answers_result %}
+{% if answers_failure %}
         // SCE_FORGE.md §3.4.1: a row expects a value, so a failure fails it.
         const auto result = {{ call }};
         if (!result.ok()) {
@@ -65,7 +65,7 @@ template <typename Report> std::uint32_t {{ name }}(Report &report) {
 {% else %}
 {% set differs %}actual != expected{% endset %}
 {% endif %}
-        if ({% if answers_result %}result.ok() && ({{ differs }}){% else %}{{ differs }}{% endif %}) {
+        if ({% if answers_failure %}result.ok() && ({{ differs }}){% else %}{{ differs }}{% endif %}) {
             report.differs({{ tv.source_line }}U, actual, expected);
             ++failures;
         }

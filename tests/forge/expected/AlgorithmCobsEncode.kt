@@ -17,8 +17,9 @@ package com.sce.generated.algorithm_cobs_encode
 import com.sce.forge.runtime.SceByteBuf
 
 fun algorithmCobsEncode(data: ByteArray): com.sce.forge.runtime.AlgorithmResult<ByteArray> {
-    // SCE_FORGE.md §3.4.1: a checked operation throws its failure, and this
-    // boundary hands it to the caller as a value — never as an exception.
+    // SCE_FORGE.md §3.4.1: a checked operation, and a text past its bound,
+    // throws its failure, and this boundary hands it to the caller as a value
+    // — never as an exception.
     try {
         var n: UInt = data.size.toUInt()
         val out = SceByteBuf(32)
@@ -32,10 +33,10 @@ fun algorithmCobsEncode(data: ByteArray): com.sce.forge.runtime.AlgorithmResult<
                 run = (run.toUInt() + 1.toUInt()).toUShort()
             }
             var code: UByte = (run.toUInt() + 1.toUInt()).toUByte()
-            out.add((code).toByte())
+            out.add(com.sce.forge.runtime.SceChecked.roomFor(out.size, 32, (code).toByte()))
             var k: UInt = p
             while (k < q) {
-                out.add((data[k.toInt()].toUByte()).toByte())
+                out.add(com.sce.forge.runtime.SceChecked.roomFor(out.size, 32, (data[k.toInt()].toUByte()).toByte()))
                 k = k + 1.toUInt()
             }
             if (q >= n) {
@@ -45,7 +46,7 @@ fun algorithmCobsEncode(data: ByteArray): com.sce.forge.runtime.AlgorithmResult<
                     p = q + 1.toUInt()
                     if (p >= n) {
                         var last: UByte = 1.toUByte()
-                        out.add((last).toByte())
+                        out.add(com.sce.forge.runtime.SceChecked.roomFor(out.size, 32, (last).toByte()))
                         done = true
                     }
                 } else {

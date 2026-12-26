@@ -15,8 +15,9 @@ import (
 )
 
 func AlgorithmCheckedArith(a int32, b int32, op uint8) (sceValue int32, sceErr error) {
-    // SCE_FORGE.md §3.4.1: each checked operation records a failure here, and
-    // the statement around it returns it before the next statement runs.
+    // SCE_FORGE.md §3.4.1: each checked operation, and each text held to its
+    // bound, records a failure here, and the statement around it returns it
+    // before the next statement runs.
     var sceFailure scealgorithm.Failure
     var r int32 = 0
     if sceFailure.Failed() {

@@ -46556,8 +46556,7 @@ fn swift_algorithm_unlowered(m: &AlgorithmModel, imports: &[SwiftImport]) -> Opt
     }
     // A byte string is also the one buffer local a body appends to and returns by name
     // (SCE_FORGE.md §4.12, byte-buffer-build): an `Array` of bytes pre-sized for the
-    // capacity the author declared, which grows past it as the other growable backends
-    // do. It is no element and no optional value.
+    // capacity the author declared. It is no element and no optional value.
     fn lowered_buffer(ty: &AlgorithmValueType) -> bool {
         ty.scalar().is_some_and(|ty| matches!(ty, SceType::Bytes))
     }
@@ -54724,17 +54723,11 @@ fn optional_record_member(
 /// to another algorithm, an element appended to a list, a returned borrow.
 /// The caseless enums `SceForgeRuntime` declares, which a body names to reach what they
 /// hold (`Real.round`, `Checked.add`, `SceOptional.proven`, `Wrapping.sub`,
-/// `Saturating.add`, `TextBuffer.appendCodePoint`). A body that names one is a file that imports the runtime. The one
+/// `Saturating.add`). A body that names one is a file that imports the runtime. The one
 /// list, so a name the runtime gains is added here and not at each place a body is read
 /// for the runtime it uses.
-const SWIFT_FORGE_RUNTIME_ENUMS: &[&str] = &[
-    "Real",
-    "Checked",
-    "SceOptional",
-    "Wrapping",
-    "Saturating",
-    "TextBuffer",
-];
+const SWIFT_FORGE_RUNTIME_ENUMS: &[&str] =
+    &["Real", "Checked", "SceOptional", "Wrapping", "Saturating"];
 
 /// What ends a statement of an algorithm's body in `lang`: nothing in the languages
 /// that end it with the line (Kotlin, Python, Swift), a `;` in the rest. The one rule a
@@ -59103,25 +59096,12 @@ fn lower_algorithm_stmt(
             init_spelling,
             ..
         } => {
-            // SCE byte-buffer-build (§4.12): a `type="bytes"` local is a
-            // growable output buffer seeded empty and filled forward-only via
-            // `<sce:append>` — it carries `capacity`, not `init`. Each backend
-            // declares its native growable byte container (Rust no-alloc
-            // `SceBytes<N>`, Kotlin the primitive-backed `SceByteBuf`, C++/Go/
-            // Python stdlib growable, C11 the by-value result struct). Scalars
-            // keep the existing init path.
-            //
-            // `capacity` is the author's declared upper bound, so every backend
-            // that can consume it does: the bounded ones (Rust, C11) as the
-            // container's fixed size, and Rust's heap tier also as the one
-            // reservation it makes in the caller's destination, the growable ones
-            // (C++, Go, Kotlin) as the initial allocation. Dropping it on the growable backends left the
-            // buffer reallocating its way up from empty on every call while the
-            // exact final size was known at build time; the codec kind already
-            // pre-sizes for this reason (`codec.h.jinja2` reserves
-            // `MAX_ENCODED_BYTES`). Pre-sizing is an allocation hint only — a
-            // growable backend still grows past `capacity` rather than failing,
-            // which is the §4.12 backend table's documented behaviour.
+            // SCE byte-buffer-build (§4.12): a `type="bytes"` local is an
+            // output buffer seeded empty and filled forward-only via
+            // `<sce:append>`: it carries its bound, not an `init`. How each
+            // backend holds one, and what holds it to the bound, is said where
+            // it is declared ([`byte_buffer_declared`]). Any other type keeps
+            // the init path.
             //
             // A text buffer (docs/adr/0184, D3) is the algorithm's output, which
             // Rust and C11 hold in the caller's destination, a parameter of its
@@ -60355,7 +60335,8 @@ fn lower_algorithm_stmt(
             // does not declare it was refused unless the analysis proved every
             // code point it appends a scalar value ([`crate::forge::int_ranges`]),
             // and Rust, which has no conversion that takes the proof, falls back
-            // on a character the proof leaves unreached. Rust alone lowers it
+            // on a character the proof leaves unreached. The backends that lower
+            // it are asked before the body is
             // ([`reject_text_buffer_in_unsupported_lang`]).
             if matches!(
                 buffer.ty,
@@ -60441,36 +60422,44 @@ fn lower_algorithm_stmt(
                         };
                         cpp_text_written(pad, helper, &local, &e, &channel)
                     }
-                    // The runtime encodes a code point, and a `may-fail` body's
-                    // checked append records one that is no scalar value for the
-                    // statement's check after it; a text appends its bytes as it
-                    // does to a byte buffer.
-                    Language::Go if code_point && channel.may_fail => format!(
-                        "{pad}{local} = scealgorithm.AppendScalar(&sceFailure, {local}, {e})\n"
-                    ),
-                    Language::Go if code_point => {
-                        format!("{pad}{local} = scealgorithm.AppendCodePoint({local}, {e})\n")
+                    // The runtime does the same over a container that grows, whose
+                    // type states no bound: it is handed the buffer's.
+                    Language::Go => {
+                        let helper = if code_point {
+                            "AppendCodePoint"
+                        } else {
+                            "AppendBytes"
+                        };
+                        format!(
+                            "{pad}{local} = scealgorithm.{helper}(&sceFailure, {local}, {cap_n}, {e})\n{}",
+                            channel.text_check(pad)
+                        )
                     }
-                    Language::Kotlin if code_point && channel.may_fail => format!(
-                        "{pad}com.sce.forge.runtime.SceChecked.addCodePoint({local}, {e})\n"
-                    ),
-                    Language::Kotlin if code_point => {
-                        format!("{pad}{local}.addCodePoint({e})\n")
+                    Language::Kotlin => {
+                        let helper = if code_point {
+                            "addCodePoint"
+                        } else {
+                            "addText"
+                        };
+                        format!(
+                            "{pad}com.sce.forge.runtime.SceChecked.{helper}({local}, {cap_n}, {e})\n"
+                        )
                     }
-                    Language::Python if code_point && channel.may_fail => {
-                        format!("{pad}sce_algorithm.append_scalar({local}, {e})\n")
+                    Language::Python => {
+                        let helper = if code_point {
+                            "append_code_point"
+                        } else {
+                            "append_text"
+                        };
+                        format!("{pad}sce_algorithm.{helper}({local}, {cap_n}, {e})\n")
                     }
-                    Language::Python if code_point => {
-                        format!("{pad}sce_algorithm.append_code_point({local}, {e})\n")
-                    }
-                    Language::Swift if code_point && channel.may_fail => {
-                        format!("{pad}try Checked.appendCodePoint(&{local}, {e})\n")
-                    }
-                    Language::Swift if code_point => {
-                        format!("{pad}TextBuffer.appendCodePoint(&{local}, {e})\n")
-                    }
-                    Language::Go | Language::Kotlin | Language::Python | Language::Swift => {
-                        text_bytes_appended(lang, pad, &local, &e, cap_n, &channel)
+                    Language::Swift => {
+                        let helper = if code_point {
+                            "appendCodePoint"
+                        } else {
+                            "appendText"
+                        };
+                        format!("{pad}try Checked.{helper}(&{local}, {cap_n}, {e})\n")
                     }
                 };
                 out.push_str(&line);
@@ -60526,8 +60515,20 @@ fn lower_algorithm_stmt(
                         rust_appended(pad, &format!("{local}.extend_from_slice({e})"), &channel)
                     }
                     Language::Cpp => cpp_appended(pad, "appendAll", &local, &e, &channel),
+                    // The container grows, so the runtime is handed the bound
+                    // where the body may fail; in any other the append is proven
+                    // to find room ([`crate::forge::int_ranges::appends_are_proven`]).
+                    Language::Go if channel.may_fail => format!(
+                        "{pad}{local} = scealgorithm.AppendBytes(&sceFailure, {local}, {cap_n}, {e})\n"
+                    ),
                     Language::Go => format!("{pad}{local} = append({local}, {e}...)\n"),
+                    Language::Python if channel.may_fail => {
+                        format!("{pad}sce_algorithm.append_bytes({local}, {cap_n}, {e})\n")
+                    }
                     Language::Python => format!("{pad}{local}.extend({e})\n"),
+                    Language::Kotlin if channel.may_fail => format!(
+                        "{pad}com.sce.forge.runtime.SceChecked.addAll({local}, {cap_n}, {e})\n"
+                    ),
                     Language::Kotlin => format!("{pad}{local}.addAll({e})\n"),
                     Language::C11 => {
                         let n = cap_n;
@@ -60542,6 +60543,9 @@ fn lower_algorithm_stmt(
                              {pad}    }}\n\
                              {pad}}}\n"
                         )
+                    }
+                    Language::Swift if channel.may_fail => {
+                        format!("{pad}try Checked.appendBytes(&{local}, {cap_n}, {e})\n")
                     }
                     Language::Swift => format!("{pad}{local}.append(contentsOf: {e})\n"),
                 }
@@ -60566,8 +60570,19 @@ fn lower_algorithm_stmt(
                         &format!("static_cast<std::uint8_t>({e})"),
                         &channel,
                     ),
+                    // One element of a list of bytes, held to the bound as a list's
+                    // is ([`ListSpelling::push`]).
+                    Language::Go if channel.may_fail => format!(
+                        "{pad}{local} = scealgorithm.Append(&sceFailure, {local}, {cap_n}, byte({e}))\n"
+                    ),
                     Language::Go => format!("{pad}{local} = append({local}, byte({e}))\n"),
+                    Language::Python if channel.may_fail => {
+                        format!("{pad}sce_algorithm.append({local}, {cap_n}, {e})\n")
+                    }
                     Language::Python => format!("{pad}{local}.append({e})\n"),
+                    Language::Kotlin if channel.may_fail => format!(
+                        "{pad}{local}.add(com.sce.forge.runtime.SceChecked.roomFor({local}.size, {cap_n}, ({e}).toByte()))\n"
+                    ),
                     Language::Kotlin => format!("{pad}{local}.add(({e}).toByte())\n"),
                     Language::C11 => {
                         let n = cap_n;
@@ -60577,6 +60592,9 @@ fn lower_algorithm_stmt(
                         )
                     }
                     // The expression was typed as an unsigned byte, so it is a `UInt8`.
+                    Language::Swift if channel.may_fail => {
+                        format!("{pad}try Checked.append(&{local}, {cap_n}, {e})\n")
+                    }
                     Language::Swift => format!("{pad}{local}.append({e})\n"),
                 }
             };
@@ -61435,11 +61453,10 @@ fn lower_algorithm_stmt(
                             .into();
                         return Err(at.place(refusal));
                     }
-                    match text_buffer_returned(lang, &l.local_id(name)) {
-                        // C++'s is the text its result holds, as a byte buffer is.
-                        Some(text) => channel.value(pad, &text, lang == Language::Cpp),
-                        None => channel.value(pad, "", true),
-                    }
+                    // Each append was held to the bound where it was made, so the
+                    // text is answered as it is.
+                    let text = text_buffer_returned(lang, &l.local_id(name));
+                    channel.value(pad, &text.unwrap_or_default(), true)
                 }
                 // A `bytes` return (byte-buffer-build, §4.12): the returned
                 // value is the bytes buffer local, by name — the buffer is the
@@ -63647,6 +63664,17 @@ struct ReturnChannel<'a> {
     /// The text a C++ algorithm answers ([`CppTextAnswer`]). `None` on every
     /// other backend and for every other return.
     cpp_text: Option<CppTextAnswer>,
+    /// The bound of the text the algorithm returns, on a backend whose type of
+    /// a text states none: Go, Kotlin, Python and Swift. The text is held to it
+    /// in the body (docs/adr/0184, D1), one built in a text buffer at each
+    /// append and any other where it is returned, and the algorithm answers
+    /// one past it as its capacity failure whether or not it declares
+    /// `may-fail` ([`Self::answers_failure`]), as Rust and C++ do. `None` on
+    /// every other backend and for every other return.
+    text_bound: Option<u32>,
+    /// Whether the body has a failure to hand on through the channel its
+    /// backend answers one by ([`algorithm_answers_failure`]).
+    answers_failure: bool,
     /// Whether the body has no capacity failure to hand on: every append of
     /// it is proven within its buffer's capacity
     /// ([`crate::forge::int_ranges::appends_are_proven`]), a byte string or a
@@ -63783,8 +63811,9 @@ impl RustValueDestination {
 /// consume it does: the bounded ones (Rust, C11, C++) as the container's fixed
 /// size, and Rust's heap tier also as the one reservation it makes in the
 /// caller's destination, the growable ones (Go, Kotlin, Swift) as the initial
-/// allocation. A growable backend grows past it rather than failing, which is
-/// the §4.12 backend table's documented behaviour.
+/// allocation. A growable container states no bound, so each append to it is
+/// proven to find room or handed the bound, and no backend's buffer holds
+/// more than it (docs/adr/0184, D1).
 fn byte_buffer_declared(
     lang: crate::generator::Language,
     pad: &str,
@@ -63807,9 +63836,7 @@ fn byte_buffer_declared(
         // the Python backend through the return's `returns-max-size`.
         Language::Python => format!("{pad}{local} = bytearray()\n"),
         Language::Kotlin => format!("{pad}val {local} = SceByteBuf({cap})\n"),
-        // An `Array` of bytes, pre-sized for the capacity the author declared
-        // and grown past it rather than failing, as the other growable
-        // backends do (SCE_FORGE.md §4.12).
+        // An `Array` of bytes, pre-sized for the capacity the author declared.
         Language::Swift => {
             format!("{pad}var {local}: [UInt8] = []\n{pad}{local}.reserveCapacity({cap})\n")
         }
@@ -63817,10 +63844,12 @@ fn byte_buffer_declared(
 }
 
 /// The append of the UTF-8 bytes of the text `e` to the byte buffer `local`
-/// of capacity `cap` (docs/adr/0187, D1), and to a text buffer on the backends
-/// that hold a text as its bytes (docs/adr/0184, D3). Each backend reads the
-/// text's own UTF-8 encoding, which is what every backend holds a text in or
-/// encodes it to, so the bytes appended are the ones `len` of the text counts.
+/// of capacity `cap` (docs/adr/0187, D1). Each backend reads the text's own
+/// UTF-8 encoding, which is what every backend holds a text in or encodes it
+/// to, so the bytes appended are the ones `len` of the text counts. A
+/// `may-fail` body on a backend whose container grows hands the runtime the
+/// bound, which appends the text whole or fails; in any other body the append
+/// is proven to find room ([`crate::forge::int_ranges::appends_are_proven`]).
 fn text_bytes_appended(
     lang: crate::generator::Language,
     pad: &str,
@@ -63837,8 +63866,17 @@ fn text_bytes_appended(
             channel,
         ),
         Language::Cpp => cpp_appended(pad, "appendText", local, e, channel),
+        Language::Go if channel.may_fail => {
+            format!("{pad}{local} = scealgorithm.AppendBytes(&sceFailure, {local}, {cap}, {e})\n")
+        }
         Language::Go => format!("{pad}{local} = append({local}, ({e})...)\n"),
+        Language::Python if channel.may_fail => {
+            format!("{pad}sce_algorithm.append_text({local}, {cap}, {e})\n")
+        }
         Language::Python => format!("{pad}{local}.extend(({e}).encode(\"utf-8\"))\n"),
+        Language::Kotlin if channel.may_fail => {
+            format!("{pad}com.sce.forge.runtime.SceChecked.addText({local}, {cap}, {e})\n")
+        }
         Language::Kotlin => format!("{pad}{local}.addAll(({e}).encodeToByteArray())\n"),
         Language::C11 => {
             let overflow = channel.c11_capacity_exceeded();
@@ -63852,6 +63890,9 @@ fn text_bytes_appended(
                  {pad}    }}\n\
                  {pad}}}\n"
             )
+        }
+        Language::Swift if channel.may_fail => {
+            format!("{pad}try Checked.appendText(&{local}, {cap}, {e})\n")
         }
         Language::Swift => format!("{pad}{local}.append(contentsOf: ({e}).utf8)\n"),
     }
@@ -64046,15 +64087,13 @@ fn cpp_text_written(
     value: &str,
     channel: &ReturnChannel<'_>,
 ) -> String {
-    if !channel.cpp_answers_a_result() {
+    if !channel.answers_failure {
         return format!("{pad}SCE::Forge::Proven::{helper}({place}, {value});\n");
     }
-    let written = format!("{pad}SCE::Forge::Checked::{helper}(sce_failure_, {place}, {value});\n");
-    if channel.may_fail {
-        written
-    } else {
-        format!("{written}{}", channel.cpp_check(pad))
-    }
+    format!(
+        "{pad}SCE::Forge::Checked::{helper}(sce_failure_, {place}, {value});\n{}",
+        channel.text_check(pad)
+    )
 }
 
 /// Whether `init`, the initial value of a C++ text local, is the one its
@@ -64074,16 +64113,33 @@ fn is_text_slot(ty: crate::forge::types::InferredType) -> bool {
     )
 }
 
+/// Whether the algorithm of `signature` answers a failure through the channel
+/// its `lang` unit hands one on by: C++'s and Kotlin's `AlgorithmResult`, Go's
+/// error, what Python raises and Swift throws. One that declares `may-fail`
+/// does, and one that returns a text does whatever it declares, since a text
+/// past the return's bound is its failure (docs/adr/0184, D1). A Rust and a C11
+/// unit answer that one beside no value, by whether the caller's destination
+/// was written.
+fn algorithm_answers_failure(
+    signature: &crate::forge::model::AlgorithmSignature,
+    lang: crate::generator::Language,
+) -> bool {
+    use crate::generator::Language;
+    signature.may_fail
+        || match lang {
+            Language::Cpp
+            | Language::Kotlin
+            | Language::Go
+            | Language::Python
+            | Language::Swift => signature.returns_text(),
+            Language::Rust | Language::C11 => false,
+        }
+}
+
 impl ReturnChannel<'_> {
     /// The C++ type the body returns when it answers a result.
     fn cpp_result(&self) -> String {
         format!("SCE::Forge::AlgorithmResult<{}>", self.value_type)
-    }
-
-    /// Whether a C++ body answers an `AlgorithmResult`, and so has a failure to
-    /// hand on: one that declares `may-fail`, and one that returns a text.
-    fn cpp_answers_a_result(&self) -> bool {
-        self.may_fail || self.cpp_text == Some(CppTextAnswer::Text)
     }
 
     /// C++'s return of the failure a statement recorded in the body's
@@ -64095,12 +64151,64 @@ impl ReturnChannel<'_> {
         )
     }
 
+    /// Go's return of the failure a statement recorded in the body's
+    /// `sceFailure`. `sceValue` is the named result, still its zero value.
+    fn go_check(&self, pad: &str) -> String {
+        format!(
+            "{pad}if sceFailure.Failed() {{\n\
+             {pad}    return sceValue, sceFailure.Err()\n\
+             {pad}}}\n"
+        )
+    }
+
+    /// What follows a statement that writes a text in a body that answers a
+    /// failure: the return of the one it recorded, where the body declares no
+    /// `may-fail` and so checks no other statement. One that declares it returns
+    /// the failure by the check after each of its statements ([`Self::check`]),
+    /// and a backend whose failure leaves the statement by itself needs neither.
+    fn text_check(&self, pad: &str) -> String {
+        use crate::generator::Language;
+        match self.lang {
+            Language::Cpp if !self.may_fail => self.cpp_check(pad),
+            Language::Go if !self.may_fail => self.go_check(pad),
+            Language::Rust
+            | Language::Cpp
+            | Language::Kotlin
+            | Language::Go
+            | Language::Python
+            | Language::C11
+            | Language::Swift => String::new(),
+        }
+    }
+
+    /// `value`, a text the body returns whole and has not held to a bound yet,
+    /// held to the return's on a backend whose type of a text states none
+    /// ([`Self::text_bound`]): the runtime's check, which counts the text's UTF-8
+    /// bytes as every backend counts them. Any other value as it is.
+    fn held_text(&self, value: &str) -> String {
+        use crate::generator::Language;
+        let Some(bound) = self.text_bound else {
+            return value.to_string();
+        };
+        match self.lang {
+            Language::Go => format!("scealgorithm.Bounded(&sceFailure, {value}, {bound})"),
+            Language::Kotlin => {
+                format!("com.sce.forge.runtime.SceChecked.bounded({value}, {bound})")
+            }
+            Language::Python => format!("sce_algorithm.bounded({value}, {bound})"),
+            Language::Swift => format!("try Checked.bounded({value}, capacity: {bound})"),
+            // Rust's and C++'s type of the text states the bound, and C11 writes
+            // a text it holds to one into its caller's place.
+            Language::Rust | Language::Cpp | Language::C11 => value.to_string(),
+        }
+    }
+
     /// C++'s return of `value`, `buffer` saying it is the local the body built.
     fn cpp_value(&self, pad: &str, value: &str, buffer: bool) -> String {
         // A failure met while a buffer was built was returned by the statement
         // that met it: its elements are copied once, into the result where the
         // caller holds it.
-        if buffer && self.cpp_answers_a_result() {
+        if buffer && self.answers_failure {
             return format!("{pad}return {}::success({value});\n", self.cpp_result());
         }
         let ty = self.value_type;
@@ -64174,6 +64282,13 @@ impl ReturnChannel<'_> {
     /// `reject_may_fail_in_unsupported_lang` refuses the algorithm first.
     fn value(&self, pad: &str, value: &str, buffer: bool) -> String {
         use crate::generator::Language;
+        let held;
+        let value = if buffer {
+            value
+        } else {
+            held = self.held_text(value);
+            held.as_str()
+        };
         match self.lang {
             // The buffer is already in the caller's destination (docs/adr/0082):
             // the return says only that it was written.
@@ -64187,7 +64302,7 @@ impl ReturnChannel<'_> {
                 self.rust_text_destination.expect("guarded by the arm")
             ),
             Language::Rust if self.may_fail => format!("{pad}return Ok({value});\n"),
-            Language::Kotlin if self.may_fail => {
+            Language::Kotlin if self.answers_failure => {
                 format!("{pad}return com.sce.forge.runtime.AlgorithmResult.Ok({value})\n")
             }
             Language::Cpp => self.cpp_value(pad, value, buffer),
@@ -64234,16 +64349,21 @@ impl ReturnChannel<'_> {
                     "return;"
                 }
             ),
+            // A text built in a buffer: a failure met on the way was returned by
+            // the append that met it.
+            Language::Go if buffer && self.text_bound.is_some() => {
+                format!("{pad}return {value}, nil\n")
+            }
             // Declared at the value type: a bare literal would otherwise be
             // an `int` that the named result does not accept.
-            Language::Go if self.may_fail => format!(
+            Language::Go if self.answers_failure => format!(
                 "{pad}{{\n\
                  {pad}    var sceReturned {ty} = {value}\n\
                  {check}\
                  {pad}    return sceReturned, nil\n\
                  {pad}}}\n",
                 ty = self.value_type,
-                check = self.check(&format!("{pad}    ")),
+                check = self.go_check(&format!("{pad}    ")),
             ),
             // A Swift value that fails throws where it fails (docs/adr/0099), so it
             // is returned as it is computed.
@@ -64288,12 +64408,7 @@ impl ReturnChannel<'_> {
             Language::C11 if self.may_fail => format!(
                 "{pad}if (sce_failure_.failed) {{ sce_forge_algorithm_fail({C11_CALLER_FAILURE}, sce_failure_.error); return false; }}\n"
             ),
-            // `sceValue` is the named result, still its zero value.
-            Language::Go if self.may_fail => format!(
-                "{pad}if sceFailure.Failed() {{\n\
-                 {pad}    return sceValue, sceFailure.Err()\n\
-                 {pad}}}\n"
-            ),
+            Language::Go if self.may_fail => self.go_check(pad),
             Language::Rust
             | Language::Cpp
             | Language::Kotlin
@@ -66110,6 +66225,18 @@ impl<'a> AlgorithmTypes<'a> {
     }
 }
 
+/// The bound the text the algorithm `m` returns states. The parser refuses a
+/// return of a text that states none, so its absence here is a defect.
+fn returned_text_bound(m: &AlgorithmModel) -> Result<u32, GenerateError> {
+    m.signature.returns_max_size().ok_or_else(|| {
+        GenerateError::InvalidConfig(format!(
+            "algorithm '{}' returns a text that states no bound — the parser \
+             refuses this before codegen",
+            m.name
+        ))
+    })
+}
+
 fn render_algorithm(
     env: &minijinja::Environment,
     m: &AlgorithmModel,
@@ -66945,13 +67072,7 @@ fn render_algorithm(
             Language::Rust,
             Some(AlgorithmValueType::Text { .. } | AlgorithmValueType::Regexp { .. }),
         ) if rust_text_buffer.is_none() => {
-            let bound = m.signature.returns_max_size().ok_or_else(|| {
-                GenerateError::InvalidConfig(format!(
-                    "algorithm '{}' returns a text that states no bound — the parser \
-                     refuses this before codegen",
-                    m.name
-                ))
-            })?;
+            let bound = returned_text_bound(m)?;
             let parameter = format!(
                 "{RUST_TEXT_DESTINATION}: &mut ::sce_forge_runtime::portable::SceString<{bound}, {}>",
                 crate::forge::composed_lowering::RUST_STORAGE
@@ -67252,6 +67373,22 @@ fn render_algorithm(
             _,
         ) => None,
     };
+    // docs/adr/0184, D1: the bound of a text the algorithm returns is held in
+    // its body on the backends whose type of a text states none.
+    let text_bound = match lang {
+        Language::Go | Language::Kotlin | Language::Python | Language::Swift
+            if m.signature.returns_text() =>
+        {
+            Some(returned_text_bound(m)?)
+        }
+        Language::Rust
+        | Language::Cpp
+        | Language::Kotlin
+        | Language::Go
+        | Language::Python
+        | Language::C11
+        | Language::Swift => None,
+    };
     let channel = ReturnChannel {
         lang,
         may_fail,
@@ -67260,34 +67397,38 @@ fn render_algorithm(
         c11_wide: c11_out && c11_wide_return,
         rust_text_destination,
         cpp_text,
+        text_bound,
+        answers_failure: algorithm_answers_failure(&m.signature, lang),
         appends_proven: working_lists_proven
             || (appends_proven
                 && (lang == Language::C11 || (lang == Language::Rust && return_list.is_some()))),
         c11_wholes: c11_wholes.as_ref(),
     };
-    // Kotlin and C++ wrap every return, a buffer's included: Kotlin's buffers
-    // grow and have no failure of their own, and an append past the bound of a
-    // C++ one is a failure of the body, as any other is (§4.12). C++ wraps a
-    // text whatever the algorithm declares ([`CppTextAnswer::Text`]).
+    // Kotlin, C++ and Go wrap every return of a body that answers a failure, a
+    // buffer's included: an append past its bound is a failure of the body, as
+    // any other is (§4.12), and a text past its own is one whatever the
+    // algorithm declares ([`ReturnChannel::answers_failure`]).
     let return_type = match lang {
         // A text written into the caller's destination answers `Result<(), _>`
         // already, as a buffer's does.
         Language::Rust if may_fail && !returns_buffer && !rust_text_written => {
             format!("Result<{return_type}, {}>", rust_algorithm_failure(true))
         }
-        Language::Kotlin if may_fail => {
+        Language::Kotlin if channel.answers_failure => {
             format!("com.sce.forge.runtime.AlgorithmResult<{return_type}>")
         }
-        Language::Cpp if channel.cpp_answers_a_result() => channel.cpp_result(),
+        Language::Cpp if channel.answers_failure => channel.cpp_result(),
         // A value written through the caller's pointer answers whether it was
         // where the algorithm may fail, and nothing where it cannot
         // (docs/adr/0175, D11).
         Language::C11 if c11_out && may_fail => "bool".to_string(),
         Language::C11 if c11_out => "void".to_string(),
         // Named, so a failure returns the value's zero (`ReturnChannel::check`).
-        Language::Go if may_fail => format!("(sceValue {return_type}, sceErr error)"),
-        // A may-fail Swift algorithm `throws` its failure, so its return is the value
-        // itself and never wrapped.
+        Language::Go if channel.answers_failure => {
+            format!("(sceValue {return_type}, sceErr error)")
+        }
+        // A Swift algorithm `throws` its failure and a Python one raises it, so its
+        // return is the value itself and never wrapped.
         Language::Rust
         | Language::Cpp
         | Language::Kotlin
@@ -67795,14 +67936,27 @@ fn render_algorithm(
     // it returns is.
     let needs_bounded =
         needs_bounded || (lang == Language::Cpp && body.contains("::SCE::Forge::OwnedText<"));
-    // The failure a C++ body records is declared where a statement of it hands
-    // one to the runtime: in one that declares `may-fail`, whose arithmetic
-    // does, and in one that returns a text it builds or keeps on the way
-    // ([`cpp_text_written`]).
+    // The failure a C++ or a Go body records is declared where a statement of
+    // it hands one to the runtime: in one that declares `may-fail`, whose
+    // arithmetic does, and in one that returns a text it holds to a bound on
+    // the way ([`cpp_text_written`], [`ReturnChannel::held_text`]).
     ctx.insert(
-        "cpp_records_failure".into(),
-        (lang == Language::Cpp && (may_fail || body.contains("sce_failure_"))).into(),
+        "records_failure".into(),
+        match lang {
+            Language::Cpp => may_fail || body.contains("sce_failure_"),
+            Language::Go => may_fail || body.contains("sceFailure"),
+            Language::Rust
+            | Language::Kotlin
+            | Language::Python
+            | Language::C11
+            | Language::Swift => false,
+        }
+        .into(),
     );
+    // Whether the algorithm answers a failure through its backend's channel:
+    // where Kotlin catches it at the function's boundary, and what a Swift
+    // function says it throws.
+    ctx.insert("answers_failure".into(), channel.answers_failure.into());
     // A Rust body that names the forge runtime depends on it whether or not it
     // may fail: an operation the interval analysis proved is printed through
     // the runtime's `algorithm::proven` in a body that declares no `may-fail`,
@@ -67829,12 +67983,13 @@ fn render_algorithm(
     // Swift's forge runtime is named the same way: a real turned into an integer
     // is `Real.round`/`Real.floor` of `SceForgeRuntime`, which saturates, a value
     // proven present is read by its `SceOptional.proven`, and an operation that wraps or
-    // saturates is `Wrapping.`/`Saturating.` (docs/adr/0063) in any body. A body that may
-    // fail names the runtime's `Failure` and its checked helpers whatever it holds.
+    // saturates is `Wrapping.`/`Saturating.` (docs/adr/0063) in any body. A function that
+    // answers a failure says it throws the runtime's `AlgorithmError`, whatever its body
+    // holds.
     ctx.insert(
         "swift_uses_forge_runtime".into(),
         (lang == Language::Swift
-            && (may_fail
+            && (channel.answers_failure
                 || SWIFT_FORGE_RUNTIME_ENUMS
                     .iter()
                     .any(|name| body.contains(&format!("{name}.")))))
@@ -68212,11 +68367,10 @@ fn render_algorithm_test_vector_sidecar(
     // SCE_FORGE.md §3.4.1: a `may-fail` algorithm hands its value back
     // through the failure channel, and a vector's row expects a value.
     ctx.insert("may_fail".into(), m.signature.may_fail.into());
-    // C++ answers a text in the same result whatever the algorithm declares
-    // ([`CppTextAnswer::Text`]).
+    // A text comes back through it whatever the algorithm declares.
     ctx.insert(
-        "answers_result".into(),
-        (m.signature.may_fail || (lang == Language::Cpp && return_kind == "text")).into(),
+        "answers_failure".into(),
+        algorithm_answers_failure(&m.signature, lang).into(),
     );
     // A byte string returned with no `may-fail` has every append of its body
     // proven within its capacity (SCE_FORGE.md §4.12): the Rust and the C11

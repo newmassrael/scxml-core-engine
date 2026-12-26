@@ -13,10 +13,12 @@
    per-type narrow-cast (`.toUShort()` etc.) so the call boundary types
    line up with the algorithm's signature.
 
-   A `may-fail` algorithm (SCE_FORGE.md §3.4.1) returns an `AlgorithmResult`.
+   A `may-fail` algorithm (SCE_FORGE.md §3.4.1), and any that returns a text
+   (docs/adr/0184, D1), returns an `AlgorithmResult` (`answers_failure`).
    A case that names a failure (`"fails": "overflow"`) carries no `expected`;
    it is judged by the error's contract name before anything reads
    `expected`, and every other case unwraps the value. #}
+{% set answers_failure = f.may_fail or f.output.type == "string" %}
 {% set call %}{{ f.function }}({% for arg_ty in f.args %}arg{{ loop.index0 }}{% if not loop.last %}, {% endif %}{% endfor %}){% endset %}
 {# The values of a record's field, of an enum and of a union (docs/adr/0092:
    the unit's sealed interface, built from the wire's object the oracle writes
@@ -80,7 +82,7 @@
             val arg{{ i }} = {{ ("args[" ~ i ~ "]") | kt_unmarshal(arg_ty) }}
 {% endif %}
 {% endfor %}
-{% if f.may_fail %}
+{% if answers_failure %}
             val fails = case.jsonObject["fails"]?.jsonPrimitive?.content
             val result = {{ call }}
             if (fails != null) {
@@ -99,7 +101,7 @@
             }
 {% endif %}
 {% if f.output.record is defined %}
-            val actual = {% if f.may_fail %}returned{% else %}{{ call }}{% endif %}
+            val actual = {% if answers_failure %}returned{% else %}{{ call }}{% endif %}
 
             val expected = case.jsonObject["expected"]!!.jsonObject
 {% for fld in f.output.fields %}
@@ -108,7 +110,7 @@
 {% elif f.output.list_of is defined and f.output.list_of.record is defined %}
 {# A list of records is a `List` of the schema's data class: compared by
    length, then field by field. #}
-            val actual = {% if f.may_fail %}returned{% else %}{{ call }}{% endif %}
+            val actual = {% if answers_failure %}returned{% else %}{{ call }}{% endif %}
 
             val expected = case.jsonObject["expected"]!!.jsonArray
             assertEquals(expected.size, actual.size, "{{ f.name }} length")
@@ -124,7 +126,7 @@
    one spelling serves every element type; an unsigned array is still an
    experimental type, which the harness opts into for the whole file. #}
             val expected = case.jsonObject["expected"]!!.jsonArray.map { {{ "it" | kt_unmarshal(f.output.list_of) }} }
-            val actual = {% if f.may_fail %}returned{% else %}{{ call }}{% endif %}.toList()
+            val actual = {% if answers_failure %}returned{% else %}{{ call }}{% endif %}.toList()
 {% if f.output.compare == "tolerance" %}
             assertEquals(expected.size, actual.size, "{{ f.name }} length")
             for (i in expected.indices) {
@@ -137,16 +139,16 @@
 {# A `bytes` return is a `ByteArray`, whose `equals` is identity: both
    sides compare as `List<Byte>`. #}
             val expected = {{ "case.jsonObject[\"expected\"]!!" | kt_unmarshal("bytes") }}.toList()
-            val actual = {% if f.may_fail %}returned{% else %}{{ call }}{% endif %}.toList()
+            val actual = {% if answers_failure %}returned{% else %}{{ call }}{% endif %}.toList()
             assertEquals(expected, actual, "{{ f.name }}")
 {% elif f.output.optional is defined %}
             val expected = {{ optional_value("case.jsonObject[\"expected\"]!!", f.output.optional) }}
-            val actual = {% if f.may_fail %}returned{% else %}{{ call }}{% endif %}
+            val actual = {% if answers_failure %}returned{% else %}{{ call }}{% endif %}
 
             assertEquals(expected, actual, "{{ f.name }}")
 {% else %}
             val expected = {{ "case.jsonObject[\"expected\"]!!" | kt_unmarshal(f.output.type) }}
-            val actual = {% if f.may_fail %}returned{% else %}{{ call }}{% endif %}
+            val actual = {% if answers_failure %}returned{% else %}{{ call }}{% endif %}
 
 {% if f.output.compare == "tolerance" %}
             assertClose(actual.toDouble(), expected.toDouble(), "{{ f.name }}")

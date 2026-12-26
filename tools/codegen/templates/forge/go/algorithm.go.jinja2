@@ -63,9 +63,10 @@ const SceDocumentDigest uint64 = {{ document_digest }}
 
 {% endif %}
 {{ consts_prelude }}func {{ primary_symbol }}({{ params_str }}){% if has_return %} {{ return_type }}{% endif %} {
-{% if may_fail %}
-    // SCE_FORGE.md §3.4.1: each checked operation records a failure here, and
-    // the statement around it returns it before the next statement runs.
+{% if records_failure %}
+    // SCE_FORGE.md §3.4.1: each checked operation, and each text held to its
+    // bound, records a failure here, and the statement around it returns it
+    // before the next statement runs.
     var sceFailure scealgorithm.Failure
 {% endif %}
 {{ body }}

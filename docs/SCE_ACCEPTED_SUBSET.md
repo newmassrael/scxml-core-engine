@@ -7818,9 +7818,15 @@ with no length and an optional inside an optional. An algorithm's return and
 local hold their value, so a text or byte string in either states its bound
 (`string[N]`, `optional<bytes[N]>`) or is refused at the type. A parameter is a
 view of its argument, and its outermost type states the most the argument holds
-(docs/adr/0169, D2.4), which every call is held to; a parameter that states none
-is refused at its type (`algorithm/param-unbounded`), and every bound inside it
-is stated. Every `<sce:while>` states the most passes it makes in `max-iter`, or
+(docs/adr/0169, D2.4), which every call a document writes is held to; a parameter
+that states none is refused at its type (`algorithm/param-unbounded`), and every
+bound inside it is stated. A host's own call of a generated algorithm is not held
+to it: a host that hands an algorithm a longer text, byte string or list than the
+parameter states breaks a bound the proofs of the body read, and no lane reports
+it where the call is made. Until one does, a host checks the length before the
+call. What an algorithm answers a host is held: a text it returns lies within the
+bound of its return on every backend, or is the failure `capacity-exceeded`,
+whether or not the algorithm declares `may-fail` (docs/adr/0184, D1). Every `<sce:while>` states the most passes it makes in `max-iter`, or
 is refused on its `cond` (`algorithm/while-unbounded`). An event schema's field holds
 any type of the grammar, a list, a record and an optional over either included,
 and its schema unit declares it. A statechart imports such a schema and takes its
@@ -9463,13 +9469,11 @@ that fails is a failed statement like any other: the list is left as it was, the
 statement and the rest of its block do not run, and `error.execution` says so
 (W3C SCXML 4.9).
 
-The bound is held at run time as well, because an algorithm's list does not hold
-it the same way everywhere: past its own capacity it fails on Rust and C11 and
-grows on the backends whose lists are heap-backed (SCE_FORGE.md §4.12). A list
-the machine would take that holds more than the variable's `sce:capacity` is that
-same capacity failure on every backend — the list is not held, and `error.execution`
-says so — so the machine's list is never longer than its declaration, whatever the
-algorithm did. The list is taken as a copy in the machine's own form (Rust a `BoundedList`,
+The bound is held at run time as well: the algorithm fails past its own capacity
+on every backend (SCE_FORGE.md §4.12, "Bounded list"), and a list the machine would
+take that holds more than the variable's `sce:capacity` is that same capacity
+failure — the list is not held, and `error.execution` says so — so the machine's
+list is never longer than its declaration, whatever the algorithm did. The list is taken as a copy in the machine's own form (Rust a `BoundedList`,
 Kotlin an immutable `List`, C a `{len, data[bound]}` the library's view reads), never
 the algorithm's own. `scenarios/static_list_assign.json` holds all of this on every
 engine that runs the model, the Interpreter included, which holds the same bound

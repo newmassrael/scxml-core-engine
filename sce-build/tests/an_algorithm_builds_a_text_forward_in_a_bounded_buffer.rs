@@ -17,9 +17,11 @@
 //!   itself, and answers it in a result: an append past the bound is a failure
 //!   there as on Rust and C11 (docs/adr/0086, section 16.12).
 //! * Go, Kotlin, Python and Swift build it in a buffer of the body's own, which
-//!   grows past the bound as each one's byte buffer does, and return it. The
-//!   generated text of these five is pinned here, and each runtime's own tests
-//!   hold how a code point is encoded and checked.
+//!   could grow past the bound: the runtime is handed the bound with each append,
+//!   and one past it is the same failure (docs/adr/0184, D1), answered beside the
+//!   text whether or not the algorithm declares `may-fail`. The generated text of
+//!   these five is pinned here, and each runtime's own tests hold how a code point
+//!   is encoded and what an append past the bound leaves.
 //! * Every backend builds such an algorithm, and none refuses it.
 
 mod common;
@@ -491,22 +493,30 @@ fn a_may_fail_cpp_body_records_a_code_point_that_is_no_scalar_value() {
 }
 
 /// Go builds the text in the `[]byte` a byte buffer is, appends a text's bytes
-/// as a byte buffer does and a code point through the runtime, and returns the
-/// bytes as a `string`.
+/// and a code point through the runtime, which is handed the bound, returns the
+/// failure of an append right after it, and answers the bytes as a `string`
+/// beside no error. Turns red where an append of a body that declares no
+/// `may-fail` is written with no bound, or with no return of its failure.
 #[test]
 fn go_builds_the_text_in_a_byte_slice_of_its_own() {
     let code = compact(&unit("key_of", &key_of(), Language::Go, ".go"));
+    let failed = "ifsceFailure.Failed(){returnsceValue,sceFailure.Err()}";
     for held in [
+        "(sceValuestring,sceErrerror){",
+        "varsceFailurescealgorithm.Failure",
         "out:=make([]byte,0,8)",
-        "out=append(out,(",
-        "out=scealgorithm.AppendCodePoint(out,",
-        "returnstring(out)",
+        "out=scealgorithm.AppendBytes(&sceFailure,out,8,",
+        "out=scealgorithm.AppendCodePoint(&sceFailure,out,8,",
+        "returnstring(out),nil",
     ] {
         assert!(code.contains(held), "no `{held}` in the unit:\n{code}");
     }
-    assert!(
-        !code.contains("scealgorithm.AppendScalar"),
-        "a body that is not may-fail checks no code point:\n{code}"
+    let appends = code.matches("out=scealgorithm.Append").count();
+    assert_eq!(appends, 4, "the four appends of the body:\n{code}");
+    assert_eq!(
+        code.matches(failed).count(),
+        appends,
+        "each append returns its failure, and nothing else is checked:\n{code}"
     );
 }
 
@@ -516,33 +526,37 @@ fn go_builds_the_text_in_a_byte_slice_of_its_own() {
 #[test]
 fn a_may_fail_go_body_records_a_code_point_that_is_no_scalar_value() {
     let code = compact(&unit("point_of", &point_of(), Language::Go, ".go"));
-    for held in [
-        "out=scealgorithm.AppendScalar(&sceFailure,out,",
-        "ifsceFailure.Failed(){returnsceValue,sceFailure.Err()}",
-        "varsceReturnedstring=string(out)",
-    ] {
-        assert!(code.contains(held), "no `{held}` in the unit:\n{code}");
-    }
+    let held = "out=scealgorithm.AppendCodePoint(&sceFailure,out,4,cp)\
+                ifsceFailure.Failed(){returnsceValue,sceFailure.Err()}\
+                returnstring(out),nil";
+    assert!(
+        code.contains(held),
+        "the failure of the append is returned before the text is, and read once:\n{code}"
+    );
 }
 
 /// Kotlin builds the text in the `SceByteBuf` a byte buffer is, imported as a
-/// byte string's return imports it, appends a code point through the buffer,
-/// and returns the text its bytes encode.
+/// byte string's return imports it, appends a text and a code point through the
+/// runtime, which is handed the bound, and answers the text its bytes encode in
+/// a result, whose failure the body's boundary answers. Turns red where an
+/// append of a body that declares no `may-fail` is the buffer's own.
 #[test]
 fn kotlin_builds_the_text_in_a_byte_buffer_of_its_own() {
     let code = compact(&unit("key_of", &key_of(), Language::Kotlin, ".kt"));
     for held in [
         "importcom.sce.forge.runtime.SceByteBuf",
         "valout=SceByteBuf(8)",
-        "out.addAll((",
-        "out.addCodePoint(",
-        "returnout.toText()",
+        "com.sce.forge.runtime.SceChecked.addText(out,8,",
+        "com.sce.forge.runtime.SceChecked.addCodePoint(out,8,",
+        ":com.sce.forge.runtime.AlgorithmResult<String>",
+        "com.sce.forge.runtime.AlgorithmResult.Ok(out.toText())",
+        "com.sce.forge.runtime.AlgorithmResult.Failed(",
     ] {
         assert!(code.contains(held), "no `{held}` in the unit:\n{code}");
     }
     assert!(
-        !code.contains("SceChecked.addCodePoint"),
-        "a body that is not may-fail checks no code point:\n{code}"
+        !code.contains("out.add"),
+        "no append is the buffer's own, which would grow it:\n{code}"
     );
 }
 
@@ -552,31 +566,32 @@ fn kotlin_builds_the_text_in_a_byte_buffer_of_its_own() {
 fn a_may_fail_kotlin_body_checks_the_code_point_it_appends() {
     let code = compact(&unit("point_of", &point_of(), Language::Kotlin, ".kt"));
     for held in [
-        "com.sce.forge.runtime.SceChecked.addCodePoint(out,",
+        "com.sce.forge.runtime.SceChecked.addCodePoint(out,4,",
         "com.sce.forge.runtime.AlgorithmResult.Ok(out.toText())",
     ] {
         assert!(code.contains(held), "no `{held}` in the unit:\n{code}");
     }
 }
 
-/// Python builds the text in the `bytearray` a byte buffer is, appends a code
-/// point through the runtime, which the unit imports for it, and returns the
-/// text its bytes encode.
+/// Python builds the text in the `bytearray` a byte buffer is, appends a text
+/// and a code point through the runtime, which the unit imports for it and hands
+/// the bound, and returns the text its bytes encode. Turns red where an append
+/// of a body that declares no `may-fail` is the buffer's own.
 #[test]
 fn python_builds_the_text_in_a_bytearray_of_its_own() {
     let code = compact(&unit("key_of", &key_of(), Language::Python, ".py"));
     for held in [
         "fromsce_forge_runtimeimportalgorithmassce_algorithm",
         "out=bytearray()",
-        "out.extend((",
-        "sce_algorithm.append_code_point(out,",
+        "sce_algorithm.append_text(out,8,",
+        "sce_algorithm.append_code_point(out,8,",
         "returnout.decode(\"utf-8\")",
     ] {
         assert!(code.contains(held), "no `{held}` in the unit:\n{code}");
     }
     assert!(
-        !code.contains("sce_algorithm.append_scalar"),
-        "a body that is not may-fail checks no code point:\n{code}"
+        !code.contains("out.extend") && !code.contains("out.append"),
+        "no append is the buffer's own, which would grow it:\n{code}"
     );
 }
 
@@ -586,14 +601,16 @@ fn python_builds_the_text_in_a_bytearray_of_its_own() {
 fn a_may_fail_python_body_checks_the_code_point_it_appends() {
     let code = compact(&unit("point_of", &point_of(), Language::Python, ".py"));
     assert!(
-        code.contains("sce_algorithm.append_scalar(out,"),
+        code.contains("sce_algorithm.append_code_point(out,4,"),
         "no checked append in the unit:\n{code}"
     );
 }
 
-/// Swift builds the text in the `[UInt8]` a byte buffer is, appends a code
-/// point through the runtime, which the unit imports for it, and returns the
-/// `String` its bytes decode to.
+/// Swift builds the text in the `[UInt8]` a byte buffer is, appends a text and a
+/// code point through the runtime, which the unit imports for it and hands the
+/// bound, throws the failure of one past it, and returns the `String` its bytes
+/// decode to. Turns red where an append of a body that declares no `may-fail` is
+/// the array's own.
 #[test]
 fn swift_builds_the_text_in_a_byte_array_of_its_own() {
     let code = compact(&unit("key_of", &key_of(), Language::Swift, ".swift"));
@@ -601,15 +618,16 @@ fn swift_builds_the_text_in_a_byte_array_of_its_own() {
         "importSceForgeRuntime",
         "varout:[UInt8]=[]",
         "out.reserveCapacity(8)",
-        "out.append(contentsOf:(",
-        "TextBuffer.appendCodePoint(&out,",
+        "throws(AlgorithmError)->String{",
+        "tryChecked.appendText(&out,8,",
+        "tryChecked.appendCodePoint(&out,8,",
         "returnString(decoding:out,as:UTF8.self)",
     ] {
         assert!(code.contains(held), "no `{held}` in the unit:\n{code}");
     }
     assert!(
-        !code.contains("Checked.appendCodePoint"),
-        "a body that is not may-fail checks no code point:\n{code}"
+        !code.contains("out.append("),
+        "no append is the array's own, which would grow it:\n{code}"
     );
 }
 
@@ -619,7 +637,7 @@ fn swift_builds_the_text_in_a_byte_array_of_its_own() {
 fn a_may_fail_swift_body_checks_the_code_point_it_appends() {
     let code = compact(&unit("point_of", &point_of(), Language::Swift, ".swift"));
     assert!(
-        code.contains("tryChecked.appendCodePoint(&out,"),
+        code.contains("tryChecked.appendCodePoint(&out,4,"),
         "no checked append in the unit:\n{code}"
     );
 }

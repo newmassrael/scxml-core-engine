@@ -11298,10 +11298,10 @@ fn validate_and_enrich_imports(
                 // a destination its caller holds. An algorithm's body hands it
                 // the room of a buffer it declares (docs/adr/0210, D8); a
                 // document that is no algorithm declares none, so its call is
-                // refused by that return. A C++ algorithm answers a text in a
-                // result that says whether the text lies within its bound
-                // (docs/adr/0086, section 16.12), a failure no such document
-                // receives; it answers a byte string by value.
+                // refused by that return. A C++, a Go, a Kotlin, a Python and a
+                // Swift algorithm answer a text beside the failure of one past
+                // its bound, a failure no such document receives; each answers a
+                // byte string by value.
                 ctx.destination_only =
                     ctx.returned_buffer
                         .as_ref()
@@ -11312,12 +11312,21 @@ fn validate_and_enrich_imports(
                                  value is appended to whole (docs/adr/0210, D2)",
                                 returned.written
                             )),
-                            generator::Language::Cpp if returned.text => Some(format!(
-                                "returns {}, which it answers in a result that says whether the \
-                                 text lies within that bound: on C++ no document that is no \
-                                 algorithm receives that failure (docs/adr/0086, section 16.12)",
-                                returned.written
-                            )),
+                            generator::Language::Cpp
+                            | generator::Language::Kotlin
+                            | generator::Language::Go
+                            | generator::Language::Python
+                            | generator::Language::Swift
+                                if returned.text =>
+                            {
+                                Some(format!(
+                                    "returns {}, and answers a text past that bound as a \
+                                     failure: on {} no document that is no algorithm receives \
+                                     one (docs/adr/0184, D1)",
+                                    returned.written,
+                                    language.display_name()
+                                ))
+                            }
                             generator::Language::Cpp
                             | generator::Language::Kotlin
                             | generator::Language::Go

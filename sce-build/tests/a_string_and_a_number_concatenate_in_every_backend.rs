@@ -57,8 +57,9 @@ fn resource_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/resources")
 }
 
-/// The forge runtime of `backend` in this tree, which the C++ algorithm of a
-/// text names: the text it returns is held to its bound there.
+/// The forge runtime of `backend` in this tree, which the algorithm of a text
+/// names on every backend: the text it returns is held to its bound there
+/// (docs/adr/0184, D1).
 fn forge_runtime(backend: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join(format!("../backends/{backend}/forge-runtime"))
@@ -407,6 +408,7 @@ fn the_generated_python_returns_the_identifier() {
         .arg("-c")
         .arg(driver)
         .current_dir(&dir)
+        .env("PYTHONPATH", forge_runtime("python"))
         .output()
         .expect("run python3");
     let _ = std::fs::remove_dir_all(&dir);
@@ -426,11 +428,11 @@ fn the_generated_python_returns_the_identifier() {
 const EXPECTED_RUN: &str = "E7301 E7366 ";
 
 /// Go refused `"E" + (7300 + n)` at compile time, so what is run here is also
-/// what compiles: the file is built with the standard library alone (the
-/// document is not may-fail, so it names no runtime package) and its function
-/// called. The package and function are READ off the generated file, not
-/// spelled here, so a change in the naming rule does not make this test stale
-/// without making it fail.
+/// what compiles: the file is built against the runtime of this tree, which
+/// holds the text to its bound, and its function called, whose text comes back
+/// beside no error. The package and function are READ off the generated file,
+/// not spelled here, so a change in the naming rule does not make this test
+/// stale without making it fail.
 #[test]
 fn the_generated_go_compiles_and_returns_the_identifier() {
     let Some(go) = toolchain::require_or_skip("go", "compile and run the generated Go") else {
@@ -452,13 +454,23 @@ fn the_generated_go_compiles_and_returns_the_identifier() {
     let dir = scratch("go");
     std::fs::create_dir_all(dir.join(&package)).expect("make the package folder");
     std::fs::write(dir.join(&package).join("concat_probe.go"), &source).expect("write the file");
-    std::fs::write(dir.join("go.mod"), "module probe\n\ngo 1.21\n").expect("write go.mod");
+    std::fs::write(
+        dir.join("go.mod"),
+        format!(
+            "module probe\n\ngo 1.23.0\n\n\
+             require github.com/newmassrael/sce-forge-runtime v0.0.0\n\n\
+             replace github.com/newmassrael/sce-forge-runtime => {}\n",
+            forge_runtime("go").display()
+        ),
+    )
+    .expect("write go.mod");
     std::fs::write(
         dir.join("main.go"),
         format!(
             "package main\n\nimport (\n\t\"fmt\"\n\n\t\"probe/{package}\"\n)\n\n\
-             func main() {{\n\tfmt.Printf(\"%s %s %s\\n\", {package}.{function}(1), \
-             {package}.{function}(66), {package}.{function}(0))\n}}\n"
+             func text(n int32) string {{\n\tvalue, err := {package}.{function}(n)\n\
+             \tif err != nil {{\n\t\tpanic(err)\n\t}}\n\treturn value\n}}\n\n\
+             func main() {{\n\tfmt.Printf(\"%s %s %s\\n\", text(1), text(66), text(0))\n}}\n"
         ),
     )
     .expect("write the driver");
@@ -586,7 +598,9 @@ fn the_generated_rust_compiles_and_returns_the_identifier() {
 
 /// Kotlin concatenated this by accident, because `String.plus` takes `Any`; the
 /// digits are now explicit. It is compiled and run all the same, because
-/// "happened to work" is the property this change replaces with a decision.
+/// "happened to work" is the property this change replaces with a decision:
+/// beside the sources of the runtime, which holds the text to its bound, and
+/// whose result the program reads the text out of.
 #[test]
 fn the_generated_kotlin_compiles_and_returns_the_identifier() {
     let purpose = "compile and run the generated Kotlin";
@@ -614,14 +628,16 @@ fn the_generated_kotlin_compiles_and_returns_the_identifier() {
     std::fs::write(
         dir.join("Main.kt"),
         format!(
-            "import {package}.{function}\n\nfun main() {{\n    println(\"${{{function}(1)}} \
-             ${{{function}(66)}} ${{{function}(0)}}\")\n}}\n"
+            "import {package}.{function}\nimport com.sce.forge.runtime.AlgorithmResult\n\n\
+             fun text(n: Int): String =\n    ({function}(n) as AlgorithmResult.Ok<String>).value\n\n\
+             fun main() {{\n    println(\"${{text(1)}} ${{text(66)}} ${{text(0)}}\")\n}}\n"
         ),
     )
     .expect("write the driver");
     let mut compile = common::kotlin::kotlinc(kotlinc);
     compile
         .args(["Probe.kt", "Main.kt", "-include-runtime", "-d", "probe.jar"])
+        .args(common::kotlin::forge_runtime_sources())
         .current_dir(&dir);
     run(compile, "kotlinc");
     let mut java = Command::new(java);

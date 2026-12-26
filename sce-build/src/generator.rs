@@ -307,6 +307,19 @@ impl Language {
             .collect()
     }
 
+    /// The name a diagnostic calls the language by.
+    pub(crate) fn display_name(self) -> &'static str {
+        match self {
+            Language::Rust => "Rust",
+            Language::Cpp => "C++",
+            Language::Kotlin => "Kotlin",
+            Language::Go => "Go",
+            Language::Python => "Python",
+            Language::C11 => "C11",
+            Language::Swift => "Swift",
+        }
+    }
+
     /// Which language the script engine this backend's output needs must
     /// evaluate — the value the manifest reports to a host.
     ///

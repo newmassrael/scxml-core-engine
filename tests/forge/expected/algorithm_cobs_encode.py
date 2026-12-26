@@ -31,10 +31,10 @@ def algorithm_cobs_encode(data: bytes) -> bytes:
             q = q + 1 & 0xFFFFFFFF
             run = run + 1 & 0xFFFF
         code: int = run + 1 & 0xFFFF & 0xFF
-        out.append(code)
+        sce_algorithm.append(out, 32, code)
         k: int = p
         while k < q:
-            out.append(data[k])
+            sce_algorithm.append(out, 32, data[k])
             k = k + 1 & 0xFFFFFFFF
         if q >= n:
             done = True
@@ -43,7 +43,7 @@ def algorithm_cobs_encode(data: bytes) -> bytes:
                 p = q + 1 & 0xFFFFFFFF
                 if p >= n:
                     last: int = 1
-                    out.append(last)
+                    sce_algorithm.append(out, 32, last)
                     done = True
             else:
                 p = q

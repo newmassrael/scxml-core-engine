@@ -1361,7 +1361,8 @@ const VALIDATING: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 
 /// The lane of `language` refuses a transform, a condition and a validator
 /// that call [`label_of`], each by the callee's name, its return and what
-/// `says` lists.
+/// `says` lists. A Swift validator composes no algorithm at all, and is refused
+/// by the import that names one before any call is judged.
 fn no_other_document_calls_label_of(language: Language, says: &[&str]) {
     for (name, text) in [
         ("labelling", LABELLING),
@@ -1369,16 +1370,29 @@ fn no_other_document_calls_label_of(language: Language, says: &[&str]) {
         ("validating", VALIDATING),
     ] {
         let said = lane_said(language, name, text);
+        if (language, name) == (Language::Swift, "validating") {
+            assert_eq!(
+                said.code,
+                DiagnosticCode::GenerateUnsupportedFeature,
+                "{name}: {}",
+                said.message
+            );
+            assert!(
+                said.message.contains(
+                    "an import of algorithm that a validator composes has no Swift lowering yet"
+                ),
+                "{name}: {}",
+                said.message
+            );
+            continue;
+        }
         assert_eq!(
             said.code,
             DiagnosticCode::ExpressionUnsupportedConstruct,
             "{name}: {}",
             said.message
         );
-        for piece in ["`Label`", "returns string[8], which it "]
-            .iter()
-            .chain(says)
-        {
+        for piece in ["`Label`", "returns string[8], "].iter().chain(says) {
             assert!(
                 said.message.contains(piece),
                 "{name}: no `{piece}`: {}",
@@ -1418,23 +1432,45 @@ const FRAMING: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 </scxml>
 "#;
 
-/// A C++ algorithm answers a text in a result that says whether it lies within
-/// its bound (docs/adr/0086, section 16.12), and a document that is no algorithm
-/// receives no failure: the call of one from a transform, a condition or a
-/// validator is refused by the return, and one of an algorithm that returns a
-/// byte string, which it answers by value, is copied into the `std::vector` the
-/// transform holds a byte string in. Turns red
-/// where the call of the first is generated, whose result is no text, and where
-/// the value of the second is handed on as it is held.
+/// An algorithm of these lanes answers a text beside the failure of one past its
+/// bound (docs/adr/0184, D1), and a document that is no algorithm receives no
+/// failure: the call of one from a transform, a condition or a validator is
+/// refused by the return, on each lane by its name. Turns red where the call is
+/// generated (`destination_only`, `sce-build/src/lib.rs`), whose value is a
+/// result, a pair, or a call that raises, and no text.
 #[test]
-fn a_document_that_is_no_algorithm_takes_bytes_of_one_and_no_text_on_cpp() {
-    no_other_document_calls_label_of(
+fn a_document_that_is_no_algorithm_takes_no_text_of_one() {
+    for language in [
         Language::Cpp,
-        &[
-            "which it answers in a result that says whether the text lies within that bound",
-            "on C++ no document that is no algorithm receives that failure",
-        ],
-    );
+        Language::Go,
+        Language::Kotlin,
+        Language::Python,
+        Language::Swift,
+    ] {
+        let named = match language {
+            Language::Cpp => "on C++",
+            Language::Go => "on Go",
+            Language::Kotlin => "on Kotlin",
+            Language::Python => "on Python",
+            Language::Swift => "on Swift",
+            Language::Rust | Language::C11 => unreachable!("no lane of the list"),
+        };
+        no_other_document_calls_label_of(
+            language,
+            &[
+                "and answers a text past that bound as a failure",
+                named,
+                "no document that is no algorithm receives one",
+            ],
+        );
+    }
+}
+
+/// A C++ algorithm answers a byte string by value, in the storage it builds it
+/// in, and a transform that calls one copies it into the `std::vector` it holds
+/// a byte string in. Turns red where the value is handed on as it is held.
+#[test]
+fn a_cpp_transform_copies_the_byte_string_an_algorithm_answers() {
     let dir = staged(&[("framing.scxml", FRAMING.to_string())]);
     let output = compile_forge_file(
         &dir.path().join("framing.scxml"),

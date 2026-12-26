@@ -1,0 +1,462 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+
+//! The text an algorithm returns lies within the bound its return states on Go,
+//! Kotlin, Python and Swift too, whose types of a text state none
+//! (docs/adr/0184, D1): the algorithm answers a longer one as the capacity
+//! failure Rust, C11 and C++ answer it by, through the channel its lane has for a
+//! failure, whether or not it declares `may-fail`. What it builds is held by
+//! each append, a text's and, in a `may-fail` algorithm, a byte string's, whole
+//! or not at all (SCE_FORGE.md §4.12).
+//!
+//! * The generated text: the signature that answers the failure and the check of
+//!   a text returned whole, on each of the four.
+//! * The answer: Go, Kotlin and Python are compiled and run over every algorithm at
+//!   its longest and at one byte more, a character of three bytes that ends on
+//!   the bound and one that lies across it among them. The numerical conformance
+//!   harness runs Swift beside every other lane.
+
+mod common;
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use sce_build::generator::Language;
+use sce_build::toolchain::require_any_or_skip;
+use sce_build::ForgeCompileOptions;
+
+/// An algorithm named `name` of the parameter `param`, whose return is
+/// `returns` and whose body is `body`.
+fn algorithm(name: &str, param: &str, returns: &str, body: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="{name}" version="1.0">
+  <sce:signature>
+    {param}
+    {returns}
+  </sce:signature>
+  <sce:body>
+    {body}
+  </sce:body>
+</scxml>
+"#
+    )
+}
+
+const TEXT: &str = r#"<sce:param name="name" type="string[16]"/>"#;
+const BYTES: &str = r#"<sce:param name="data" type="bytes[16]"/>"#;
+
+/// The algorithms, each by its name: a text returned whole, a text built in a
+/// buffer of a body that declares no `may-fail`, and the two byte strings a
+/// `may-fail` body builds, of bytes and of a text's.
+fn documents() -> [(&'static str, String); 4] {
+    [
+        (
+            "held_whole",
+            algorithm(
+                "held_whole",
+                TEXT,
+                r#"<sce:return type="string[8]"/>"#,
+                r#"<sce:return expr="name"/>"#,
+            ),
+        ),
+        (
+            "held_built",
+            algorithm(
+                "held_built",
+                TEXT,
+                r#"<sce:return type="string[8]"/>"#,
+                r#"<sce:var name="out" type="string[8]"/>
+    <sce:append target="out" expr="'K-'"/>
+    <sce:append target="out" expr="name"/>
+    <sce:append target="out" expr="8364"/>
+    <sce:return expr="out"/>"#,
+            ),
+        ),
+        (
+            "held_frame",
+            algorithm(
+                "held_frame",
+                BYTES,
+                r#"<sce:return type="bytes[4]" may-fail="true"/>"#,
+                r#"<sce:var name="out" type="bytes[4]"/>
+    <sce:append target="out" expr="data"/>
+    <sce:append target="out" expr="7"/>
+    <sce:return expr="out"/>"#,
+            ),
+        ),
+        (
+            "held_text_frame",
+            algorithm(
+                "held_text_frame",
+                TEXT,
+                r#"<sce:return type="bytes[4]" may-fail="true"/>"#,
+                r#"<sce:var name="out" type="bytes[4]"/>
+    <sce:append target="out" expr="name"/>
+    <sce:return expr="out"/>"#,
+            ),
+        ),
+    ]
+}
+
+/// What an algorithm is handed.
+#[derive(Clone, Copy)]
+enum Handed {
+    Text(&'static str),
+    Bytes(&'static [u8]),
+}
+
+/// The name in the contract of the failure of one byte more.
+const PAST: &str = "capacity-exceeded";
+
+/// Every call: the algorithm, what it is handed, and the bytes it answers, or
+/// `None` for the capacity failure. The euro sign is three bytes.
+const CASES: &[(&str, Handed, Option<&[u8]>)] = &[
+    ("held_whole", Handed::Text("12345678"), Some(b"12345678")),
+    ("held_whole", Handed::Text("123456789"), None),
+    (
+        "held_whole",
+        Handed::Text("12345\u{20ac}"),
+        Some("12345\u{20ac}".as_bytes()),
+    ),
+    ("held_whole", Handed::Text("123456\u{20ac}"), None),
+    ("held_whole", Handed::Text(""), Some(b"")),
+    (
+        "held_built",
+        Handed::Text("abc"),
+        Some("K-abc\u{20ac}".as_bytes()),
+    ),
+    // The code point lies across the bound.
+    ("held_built", Handed::Text("abcd"), None),
+    // The text lies across it.
+    ("held_built", Handed::Text("abcdefg"), None),
+    (
+        "held_built",
+        Handed::Text("\u{20ac}"),
+        Some("K-\u{20ac}\u{20ac}".as_bytes()),
+    ),
+    ("held_frame", Handed::Bytes(&[1, 2, 3]), Some(&[1, 2, 3, 7])),
+    // The one byte is past the bound, then the byte string is.
+    ("held_frame", Handed::Bytes(&[1, 2, 3, 4]), None),
+    ("held_frame", Handed::Bytes(&[1, 2, 3, 4, 5]), None),
+    (
+        "held_text_frame",
+        Handed::Text("a\u{20ac}"),
+        Some("a\u{20ac}".as_bytes()),
+    ),
+    ("held_text_frame", Handed::Text("ab\u{20ac}"), None),
+];
+
+/// What a program over [`CASES`] prints, a line for each: the bytes answered in
+/// hexadecimal, or the failure's name.
+fn expected() -> String {
+    CASES
+        .iter()
+        .map(|(_, _, answered)| match answered {
+            Some(bytes) => bytes.iter().map(|byte| format!("{byte:02x}")).collect(),
+            None => PAST.to_string(),
+        })
+        .collect::<Vec<String>>()
+        .join("\n")
+}
+
+/// The one file of `suffix` `language` generates for `document`, named `name`,
+/// as `(file, text)`.
+fn unit(name: &str, document: &str, language: Language, suffix: &str) -> (String, String) {
+    let dir = tempfile::tempdir().expect("a scratch directory");
+    let path = dir.path().join(format!("{name}.scxml"));
+    std::fs::write(&path, document).expect("write the document");
+    let options = ForgeCompileOptions {
+        go_module_prefix: Some("probe".to_string()),
+        ..ForgeCompileOptions::default()
+    };
+    let output = sce_build::compile_forge_file(&path, language, &[], &options)
+        .unwrap_or_else(|e| panic!("{name} on {}: {}", language.canonical_name(), e.error));
+    let mut files: Vec<(String, String)> = output
+        .files
+        .into_iter()
+        .filter(|(file, _)| file.ends_with(suffix))
+        .collect();
+    assert_eq!(files.len(), 1, "{name}: one unit, got {files:?}");
+    files.remove(0)
+}
+
+fn compact(source: &str) -> String {
+    source.chars().filter(|c| !c.is_whitespace()).collect()
+}
+
+/// Each lane answers the failure of a text past its bound through its channel,
+/// though the algorithm declares no `may-fail`, and holds the text returned
+/// whole to the bound where it is returned. Turns red where the check is not
+/// written (`ReturnChannel::held_text`, `sce-build/src/forge/generator.rs`), or
+/// where the signature of such an algorithm answers the text alone
+/// (`algorithm_answers_failure`).
+#[test]
+fn a_text_returned_whole_is_held_on_each_lane() {
+    let [(name, document), ..] = documents();
+    for (language, suffix, spelled) in [
+        (
+            Language::Go,
+            ".go",
+            [
+                "(sceValuestring,sceErrerror){",
+                "varsceReturnedstring=scealgorithm.Bounded(&sceFailure,name,8)",
+                "ifsceFailure.Failed(){returnsceValue,sceFailure.Err()}",
+            ],
+        ),
+        (
+            Language::Kotlin,
+            ".kt",
+            [
+                "):com.sce.forge.runtime.AlgorithmResult<String>{",
+                "AlgorithmResult.Ok(com.sce.forge.runtime.SceChecked.bounded(name,8))",
+                "AlgorithmResult.Failed(failure.error)",
+            ],
+        ),
+        (
+            Language::Python,
+            ".py",
+            [
+                "fromsce_forge_runtimeimportalgorithmassce_algorithm",
+                "returnsce_algorithm.bounded(name,8)",
+                ")->str:",
+            ],
+        ),
+        (
+            Language::Swift,
+            ".swift",
+            [
+                "importSceForgeRuntime",
+                ")throws(AlgorithmError)->String{",
+                "returntryChecked.bounded(name,capacity:8)",
+            ],
+        ),
+    ] {
+        let (_, text) = unit(name, &document, language, suffix);
+        let code = compact(&text);
+        for held in spelled {
+            assert!(
+                code.contains(held),
+                "{}: no `{held}` in the unit:\n{text}",
+                language.canonical_name()
+            );
+        }
+    }
+}
+
+/// The runtime of `backend` in this tree.
+fn forge_runtime(backend: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(format!("../backends/{backend}/forge-runtime"))
+        .canonicalize()
+        .unwrap_or_else(|e| panic!("the forge runtime of {backend}: {e}"))
+}
+
+/// What `command` prints, or a failure with what it said.
+fn printed(mut command: Command, what: &str) -> String {
+    let out = command
+        .output()
+        .unwrap_or_else(|e| panic!("run {what}: {e}"));
+    assert!(
+        out.status.success(),
+        "{what} failed:\n{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// The rest of the first line of `source` that begins with `word`, up to the
+/// first of `ends`: a name the generated unit declares.
+fn declared<'a>(source: &'a str, word: &str, ends: &[char]) -> &'a str {
+    source
+        .lines()
+        .find_map(|line| line.strip_prefix(word))
+        .and_then(|rest| rest.split(ends).next())
+        .unwrap_or_else(|| panic!("no `{word}` in the unit:\n{source}"))
+        .trim()
+}
+
+/// The arguments of the calls of [`CASES`], each spelled by `spelled`, by the
+/// name of the algorithm.
+fn calls(spelled: impl Fn(&str, Handed) -> String) -> String {
+    CASES
+        .iter()
+        .map(|(name, handed, _)| spelled(name, *handed))
+        .collect()
+}
+
+/// `bytes` as the elements of a list literal.
+fn elements(bytes: &[u8]) -> String {
+    let each: Vec<String> = bytes.iter().map(|byte| byte.to_string()).collect();
+    each.join(", ")
+}
+
+/// Go hands a text or a byte string back beside an error, and each case answers
+/// what every other lane answers. Turns red where an append of a held text is
+/// Go's own `append`, which grows past the bound.
+#[test]
+fn the_generated_go_answers_a_text_past_its_bound_as_a_failure() {
+    let Some(go) = require_any_or_skip(&["go"], "run algorithms that return held texts") else {
+        return;
+    };
+    let dir = tempfile::tempdir().expect("a scratch directory");
+    std::fs::write(
+        dir.path().join("go.mod"),
+        format!(
+            "module probe\n\ngo 1.23.0\n\n\
+             require github.com/newmassrael/sce-forge-runtime v0.0.0\n\n\
+             replace github.com/newmassrael/sce-forge-runtime => {}\n",
+            forge_runtime("go").display()
+        ),
+    )
+    .expect("write go.mod");
+    let mut imports = String::new();
+    let mut named = Vec::new();
+    for (name, document) in documents() {
+        let (_, text) = unit(name, &document, Language::Go, ".go");
+        let package = declared(&text, "package ", &[' ']).to_string();
+        let function = declared(&text, "func ", &['(']).to_string();
+        let folder = dir.path().join(&package);
+        std::fs::create_dir_all(&folder).expect("the package's folder");
+        std::fs::write(folder.join(format!("{name}.go")), &text).expect("write the unit");
+        imports.push_str(&format!("\t\"probe/{package}\"\n"));
+        named.push((name, format!("{package}.{function}")));
+    }
+    let function = |name: &str| {
+        let found = named.iter().find(|(held, _)| *held == name);
+        found.expect("a document of the set").1.clone()
+    };
+    let calls = calls(|name, handed| {
+        let argument = match handed {
+            Handed::Text(text) => format!("\"{text}\""),
+            Handed::Bytes(bytes) => format!("[]byte{{{}}}", elements(bytes)),
+        };
+        format!("\tsaid({}({argument}))\n", function(name))
+    });
+    std::fs::write(
+        dir.path().join("main.go"),
+        format!(
+            "package main\n\nimport (\n\t\"fmt\"\n\n{imports})\n\n\
+             func said[T string | []byte](value T, err error) {{\n\
+             \tif err != nil {{\n\t\tfmt.Println(err)\n\t\treturn\n\t}}\n\
+             \tfmt.Printf(\"%x\\n\", []byte(value))\n}}\n\n\
+             func main() {{\n{calls}}}\n"
+        ),
+    )
+    .expect("write the program");
+    let mut run = Command::new(go);
+    run.args(["run", "."])
+        .current_dir(dir.path())
+        .env("GOFLAGS", "-mod=mod");
+    assert_eq!(printed(run, "go run"), expected());
+}
+
+/// Python raises the failure where every other lane answers it. Turns red where
+/// an append of a held text is the `bytearray`'s own, which grows past the
+/// bound.
+#[test]
+fn the_generated_python_raises_a_text_past_its_bound() {
+    let Some(python) = require_any_or_skip(&["python3"], "run algorithms that return held texts")
+    else {
+        return;
+    };
+    let dir = tempfile::tempdir().expect("a scratch directory");
+    let mut imports = String::new();
+    for (name, document) in documents() {
+        let (file, text) = unit(name, &document, Language::Python, ".py");
+        let function = declared(&text, "def ", &['(']);
+        let module = file.trim_end_matches(".py");
+        imports.push_str(&format!("from {module} import {function} as {name}\n"));
+        std::fs::write(dir.path().join(&file), &text).expect("write the unit");
+    }
+    let calls = calls(|name, handed| {
+        let argument = match handed {
+            Handed::Text(text) => format!("\"{text}\""),
+            Handed::Bytes(bytes) => format!("bytes([{}])", elements(bytes)),
+        };
+        format!("said({name}, {argument})\n")
+    });
+    std::fs::write(
+        dir.path().join("probe.py"),
+        format!(
+            "from sce_forge_runtime.algorithm import AlgorithmFailure\n{imports}\n\
+             def said(call, argument):\n\
+             \x20   try:\n\
+             \x20       value = call(argument)\n\
+             \x20   except AlgorithmFailure as failure:\n\
+             \x20       print(failure.error.contract_name)\n\
+             \x20       return\n\
+             \x20   print((value.encode(\"utf-8\") if isinstance(value, str) else bytes(value)).hex())\n\n\
+             {calls}"
+        ),
+    )
+    .expect("write the program");
+    let mut run = Command::new(python);
+    run.arg("probe.py")
+        .current_dir(dir.path())
+        .env("PYTHONPATH", forge_runtime("python"));
+    assert_eq!(printed(run, "python3"), expected());
+}
+
+/// Kotlin answers a result. Turns red where an append of a held text is the
+/// buffer's own, which grows past the bound.
+#[test]
+fn the_generated_kotlin_answers_a_text_past_its_bound_as_a_failure() {
+    let what = "run algorithms that return held texts";
+    let (Some(kotlinc), Some(java)) = (
+        require_any_or_skip(&["kotlinc"], what),
+        require_any_or_skip(&["java"], what),
+    ) else {
+        return;
+    };
+    let dir = tempfile::tempdir().expect("a scratch directory");
+    let mut imports = String::new();
+    let mut sources = Vec::new();
+    for (name, document) in documents() {
+        let (_, text) = unit(name, &document, Language::Kotlin, ".kt");
+        let package = declared(&text, "package ", &[' ']);
+        let function = declared(&text, "fun ", &['(']);
+        imports.push_str(&format!("import {package}.{function} as {name}\n"));
+        let path = dir.path().join(format!("{name}.kt"));
+        std::fs::write(&path, &text).expect("write the unit");
+        sources.push(path);
+    }
+    let calls = calls(|name, handed| match handed {
+        Handed::Text(text) => format!("    said({name}(\"{text}\"))\n"),
+        Handed::Bytes(bytes) => format!("    said({name}(byteArrayOf({})))\n", elements(bytes)),
+    });
+    let program = dir.path().join("Main.kt");
+    std::fs::write(
+        &program,
+        format!(
+            "import com.sce.forge.runtime.AlgorithmResult\n{imports}\n\
+             fun said(result: AlgorithmResult<Any>) {{\n\
+             \x20   val bytes = when (result) {{\n\
+             \x20       is AlgorithmResult.Failed -> return println(result.error.contractName)\n\
+             \x20       is AlgorithmResult.Ok -> when (val value = result.value) {{\n\
+             \x20           is String -> value.encodeToByteArray()\n\
+             \x20           else -> value as ByteArray\n\
+             \x20       }}\n\
+             \x20   }}\n\
+             \x20   println(bytes.joinToString(\"\") {{ \"%02x\".format(it) }})\n\
+             }}\n\n\
+             fun main() {{\n{calls}}}\n"
+        ),
+    )
+    .expect("write the program");
+    sources.push(program);
+    sources.extend(common::kotlin::forge_runtime_sources());
+    let jar = dir.path().join("probe.jar");
+    let mut compile = common::kotlin::kotlinc(kotlinc);
+    compile
+        .arg("-include-runtime")
+        .arg("-d")
+        .arg(&jar)
+        .args(&sources);
+    printed(compile, "kotlinc");
+    let mut run = Command::new(java);
+    run.arg("-cp").arg(&jar).arg("MainKt");
+    assert_eq!(printed(run, "the compiled Kotlin"), expected());
+}

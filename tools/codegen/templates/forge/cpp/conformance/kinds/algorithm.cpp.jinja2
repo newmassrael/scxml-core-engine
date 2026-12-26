@@ -12,7 +12,7 @@
    here into a `std::vector<std::uint8_t>` so a `Span` can borrow into it.
 
    A `may-fail` algorithm (SCE_FORGE.md §3.4.1), and any that returns a text,
-   returns an `SCE::Forge::AlgorithmResult<T>` (`answers_result`). A case that
+   returns an `SCE::Forge::AlgorithmResult<T>` (`answers_failure`). A case that
    names a failure (`"fails": "overflow"`) carries no `expected`; it is judged by
    the error's contract name before anything reads `expected`, and every other
    case reads the value. #}
@@ -22,7 +22,7 @@
    names by its tag) are built by `values.cpp.jinja2`, which a union fixture's
    fragment builds its values by too. #}
 {% import "values.cpp.jinja2" as values %}
-{% set answers_result = f.may_fail or f.output.type == "string" %}
+{% set answers_failure = f.may_fail or f.output.type == "string" %}
 {# A value that may be absent (docs/adr/0055) is the `std::optional` the
    generated algorithm's slot is, empty where the oracle writes `null`; an
    optional answer is compared whole, so an absent answer equals only an absent
@@ -86,7 +86,7 @@
         auto arg{{ loop.index0 }} = c["args"][{{ loop.index0 }}].get<{{ arg_ty | cpp_type }}>();
 {% endif %}
 {% endfor %}
-{% if answers_result %}
+{% if answers_failure %}
         const auto result = {{ call }};
         if (c.contains("fails")) {
             const std::string fails = c["fails"].get<std::string>();

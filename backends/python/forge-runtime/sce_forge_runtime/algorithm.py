@@ -37,9 +37,11 @@ class AlgorithmError(enum.Enum):
 
     OVERFLOW = "overflow"
     DIVIDE_BY_ZERO = "divide-by-zero"
-    # An append to a list past its declared bound (``append``), or a string
-    # past the bound its variable declares (``bounded``). The failure has one
-    # name on every backend (SCE_FORGE.md §4.12).
+    # An append past the declared bound of a list or of the byte string or the
+    # text an algorithm builds (``append``, ``append_bytes``, ``append_text``,
+    # ``append_code_point``), or a string past the bound of the variable it is
+    # put in or of the return it is handed back by (``bounded``). The failure
+    # has one name on every backend (SCE_FORGE.md §4.12).
     CAPACITY_EXCEEDED = "capacity-exceeded"
     # A `<sce:require>` precondition that does not hold: an input outside the
     # algorithm's domain.
@@ -218,33 +220,44 @@ def is_scalar(code_point: int) -> bool:
     return 0 <= code_point < 0xD800 or 0xDFFF < code_point <= 0x10FFFF
 
 
-def append_code_point(text: bytearray, code_point: int) -> None:
-    """``code_point`` appended to ``text`` as its UTF-8 bytes, one to four: what
-    an append of a code point to a text buffer writes (docs/adr/0184, D3), the
-    buffer a ``bytearray`` of the body's own that grows past its bound as every
-    buffer of this backend does (SCE_FORGE.md §4.12). A code point that is no
-    scalar value is appended as U+FFFD, the replacement character: a body that
-    does not declare may-fail appends only a code point the build proved a
-    scalar value, so the fallback is never reached, as on every backend."""
-    text.extend(chr(code_point if is_scalar(code_point) else 0xFFFD).encode("utf-8"))
+def append_bytes(buffer: bytearray, capacity: int, data: bytes) -> None:
+    """``data`` appended to ``buffer``, the byte string or the text an algorithm
+    builds of at most ``capacity`` bytes, where it has room for all of it; a
+    capacity failure raised with nothing appended where it has not
+    (SCE_FORGE.md §4.12). The bound is part of the type of what is built, so the
+    append fails here where a bounded backend's would, though a ``bytearray``
+    could grow."""
+    if len(data) > capacity - len(buffer):
+        raise AlgorithmFailure(AlgorithmError.CAPACITY_EXCEEDED)
+    buffer.extend(data)
 
 
-def append_scalar(text: bytearray, code_point: int) -> None:
-    """The append of a may-fail body, which checks the code point: one that is
-    no scalar value raises an out-of-range failure with nothing appended."""
+def append_text(buffer: bytearray, capacity: int, text: str) -> None:
+    """The UTF-8 bytes of ``text`` appended to ``buffer`` as
+    :func:`append_bytes` appends a byte string's."""
+    append_bytes(buffer, capacity, text.encode("utf-8"))
+
+
+def append_code_point(text: bytearray, capacity: int, code_point: int) -> None:
+    """The UTF-8 bytes of ``code_point``, one to four, appended to ``text`` as
+    :func:`append_bytes` appends a byte string's: what an append of a code point
+    to a text buffer writes (docs/adr/0184, D3). A code point that is no scalar
+    value raises an out-of-range failure with nothing appended; a body that does
+    not declare may-fail appends only one the build proved a scalar value, so
+    there the capacity failure is the only one."""
     if not is_scalar(code_point):
         raise AlgorithmFailure(AlgorithmError.OUT_OF_RANGE)
-    append_code_point(text, code_point)
+    append_text(text, capacity, chr(code_point))
 
 
-def append(items: list, capacity: int, value) -> None:
-    """``value`` appended to ``items``, an algorithm's list of at most
-    ``capacity`` elements, where it has room for it; a capacity failure raised
-    with nothing appended where it holds ``capacity`` already (SCE_FORGE.md
-    §4.12). The list's bound is part of its type, so the append fails here where
-    a bounded backend's would, though a Python list could grow. The element is
-    computed before it is handed here, so an element that fails is the failure
-    the append reports."""
+def append(items: list | bytearray, capacity: int, value) -> None:
+    """``value`` appended to ``items``, an algorithm's list, or the byte string
+    it builds, of at most ``capacity`` elements, where it has room for it; a
+    capacity failure raised with nothing appended where it holds ``capacity``
+    already (SCE_FORGE.md §4.12). The list's bound is part of its type, so the
+    append fails here where a bounded backend's would, though a Python list
+    could grow. The element is computed before it is handed here, so an element
+    that fails is the failure the append reports."""
     if len(items) >= capacity:
         raise AlgorithmFailure(AlgorithmError.CAPACITY_EXCEEDED)
     items.append(value)
@@ -344,8 +357,9 @@ def to_f32(value: float) -> float:
 
 def bounded(value, capacity: int):
     """``value`` when it holds no more than ``capacity`` bytes — the bound a
-    string variable of a ``sce-static`` machine declares, counted in UTF-8 bytes,
-    and the bound a byte string declares, counted in bytes — and a capacity
+    string variable of a ``sce-static`` machine or the text an algorithm returns
+    declares, counted in UTF-8 bytes, and the bound a byte string declares,
+    counted in bytes — and a capacity
     failure otherwise. A Python string is counted in characters, which no other
     backend counts, so it is encoded to be counted in bytes as they count it."""
     size = len(value.encode("utf-8")) if isinstance(value, str) else len(value)

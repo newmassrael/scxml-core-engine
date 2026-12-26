@@ -15,8 +15,9 @@
 package com.sce.generated.algorithm_checked_arith
 
 fun algorithmCheckedArith(a: Int, b: Int, op: UByte): com.sce.forge.runtime.AlgorithmResult<Int> {
-    // SCE_FORGE.md §3.4.1: a checked operation throws its failure, and this
-    // boundary hands it to the caller as a value — never as an exception.
+    // SCE_FORGE.md §3.4.1: a checked operation, and a text past its bound,
+    // throws its failure, and this boundary hands it to the caller as a value
+    // — never as an exception.
     try {
         var r: Int = 0
         if (op == 0.toUByte()) {

@@ -24,9 +24,16 @@
 
 from sce_forge_runtime import algorithm as sce_algorithm
 {% elif uses_sce_algorithm %}
+{% if answers_failure %}
+#
+# This algorithm returns a text, which holds at most the bytes its return
+# declares: one past them raises `sce_algorithm.AlgorithmFailure` to the caller
+# in place of a value (docs/adr/0184, D1).
+{% endif %}
 {# `x ?? d` of a value that may be absent is the runtime's
-   `sce_algorithm.otherwise` (docs/adr/0055), named by a body that declares no
-   may-fail as well; the render reads it off the body. #}
+   `sce_algorithm.otherwise` (docs/adr/0055), and a text the algorithm returns
+   is held to its bound by the runtime (docs/adr/0184, D1), each named by a body
+   that declares no may-fail as well; the render reads it off the body. #}
 
 from sce_forge_runtime import algorithm as sce_algorithm
 {% endif %}

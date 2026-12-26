@@ -589,7 +589,7 @@ impl ForgeKind {
             // and locals, no helper crate. `#![no_std]`-clean on Rust
             // when no `bytes` parameter. The upper bound is ForgeRuntime:
             // a `may-fail` algorithm calls its checked arithmetic helpers
-            // (SCE_FORGE.md §3.4.1).
+            // (SCE_FORGE.md §3.4.1), and one that returns a text its bound's.
             Self::Algorithm => RuntimeDep::ForgeRuntime,
             // RFC §synth-5-C: Link's generated code depends on the `Link`
             // trait surface owned by SCE's `sce-link-runtime` crate.
@@ -7183,6 +7183,16 @@ impl AlgorithmSignature {
         self.params.iter().any(AlgorithmParam::written_in_place)
     }
 
+    /// Whether the algorithm returns a text, a `string[M]` or a `regexp[M]`,
+    /// that is always there: one that may be absent is an optional value, whose
+    /// every text is proven within the bound where it is returned
+    /// ([`crate::forge::int_ranges::check`]).
+    pub fn returns_text(&self) -> bool {
+        self.return_type
+            .as_ref()
+            .is_some_and(|ty| ty.scalar() == Some(&SceType::String))
+    }
+
     /// The most bytes or elements the return holds: the bound of its
     /// outermost text, byte string or list, at the number the build gave its
     /// limit name. `None` for a return of no length, and for none.
@@ -10539,9 +10549,11 @@ impl ForgeDocument {
             }
             // RFC §synth-5-A: free function over language-native loops/locals —
             // and, when it declares `may-fail`, the runtime's checked
-            // arithmetic helpers (SCE_FORGE.md §3.4.1).
+            // arithmetic helpers (SCE_FORGE.md §3.4.1), or, when it returns a
+            // text, the runtime's hold of it to the return's bound
+            // (docs/adr/0184, D1).
             Self::Algorithm(m) => {
-                if m.signature.may_fail {
+                if m.signature.may_fail || m.signature.returns_text() {
                     RuntimeDep::ForgeRuntime
                 } else {
                     RuntimeDep::None
