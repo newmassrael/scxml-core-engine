@@ -41,13 +41,20 @@
 //! value of a record, a union or a list is of the types documents declare on
 //! both sides, so it crosses whole ([`DoorField::Whole`]).
 //!
+//! A content-line codec holds a value of the view as the entry of the same id,
+//! and derives none (docs/adr/0102, sections 4.1 and 2.2): the values of a line
+//! cut at a separator and those of the lines of a repeated property are a list
+//! of the view, crossed an element at a time ([`DoorField::List`]), and a line
+//! that has a parameter or a list of values is a line record, which the codec's
+//! own unit declares ([`DoorForm::Line`]) and holds its value under a name of its
+//! own ([`DoorField::LineValue`]).
+//!
 //! What the door has no form for is refused by name
 //! (`generate/unsupported-feature`) where a configuration's port type names
 //! the codec: a value the test log writes no form of, as a float
-//! ([`has_form`]); a content-line codec, whose view the export writes and whose
-//! door is not written yet; an arm a build compiles under a feature or
-//! crosses; and an arm of a variant that reads its tag from the arm's first byte whose
-//! view holds no field while that tag is no fixed flag of its body.
+//! ([`has_form`]); an arm a build compiles under a feature or crosses; and an
+//! arm of a variant that reads its tag from the arm's first byte whose view
+//! holds no field while that tag is no fixed flag of its body.
 
 use std::path::Path;
 
@@ -72,14 +79,8 @@ use crate::forge::value_type::{ScopedRecord, ScopedUnion, ValueType};
 pub struct DoorCodec {
     /// The codec document's name, which names its unit.
     pub name: String,
-    /// Whether the codec's value takes a storage profile (`<Codec>In<S>` on
-    /// Rust), which a codec that holds a byte string, a text or a list, or one
-    /// that does, does.
-    pub generic: bool,
-    /// Whether the codec's decode lends its texts and byte strings from the
-    /// octets it reads, as a CBOR codec's does, so the door holds the copy its
-    /// owned form is.
-    pub lent: bool,
+    /// The form the codec's unit gives its value.
+    pub form: DoorForm,
     /// The record of its view (or, for the body of a catch-all arm, the
     /// fields of the case `other` that are the body's).
     pub record: ScopedRecord,
@@ -97,6 +98,30 @@ pub struct DoorCodec {
     pub encode_may_fail: bool,
 }
 
+/// The form the unit of a codec gives a value of it, which decides the type the
+/// door holds the value in and how it reads and fills its texts and lists.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DoorForm {
+    /// A value of no byte string, text or list, nor of a codec that holds one,
+    /// which takes no storage profile.
+    Plain,
+    /// A value held at a storage profile (`<Codec>In<S>` on Rust), each byte
+    /// string, text and list with the bounds the document states of it.
+    Held,
+    /// A value whose texts and byte strings the decode lends from the octets it
+    /// reads, as a CBOR codec's does, so the door holds the copy its owned form
+    /// is.
+    Lent,
+    /// The lines of a component (a content-line codec), held at a storage
+    /// profile, each text and list in the profile's own container: the encode
+    /// holds them to their bounds where it writes a line.
+    Lines,
+    /// One line of the repeated property the entry `entry` of the content-line
+    /// codec `codec` is, a record the unit of that codec declares, held as
+    /// [`DoorForm::Lines`] is.
+    Line { codec: String, entry: String },
+}
+
 /// A field of a view and the field of its codec it is.
 #[derive(Debug, Clone)]
 pub enum DoorField {
@@ -112,12 +137,23 @@ pub enum DoorField {
     /// The entries of a repeated field or of a chain, each the view of the
     /// codec it is read by.
     Records { id: String, codec: Box<DoorCodec> },
+    /// The values of a content-line entry the view holds as a list, those of one
+    /// line or of the lines of a repeated property: what each of them is.
+    List { id: String, held: Box<DoorField> },
+    /// The value of a line record, which the view holds under the id of the
+    /// property's entry and the codec's record as `value`, or as `values` where
+    /// the line holds a list of them (`many`): what it is.
+    LineValue {
+        id: String,
+        many: bool,
+        held: Box<DoorField>,
+    },
     /// A field the value may not hold (`sce:present-if`), held as an optional
     /// field of the view: what it is where the value holds it.
     Optional { id: String, held: Box<DoorField> },
-    /// An entry the map of a CBOR codec may not hold (`optional<T>`), which both
-    /// values hold as the language's own optional value: what it is where the
-    /// map holds it.
+    /// An entry the octets may not hold (`optional<T>` in a CBOR or a
+    /// content-line codec), which both values hold as the language's own
+    /// optional value: what it is where the octets hold it.
     Entry { id: String, held: Box<DoorField> },
     /// A value of a record, a union or a list of the type `ty`, which the
     /// codec's value and the view's hold in one type, the one its documents'
@@ -157,7 +193,26 @@ pub enum DoorTagValue {
 }
 
 impl DoorField {
-    /// The id of the field, in the view and in the codec.
+    /// The id of the field in the value of the codec: its id in the view, but for
+    /// the value of a line record.
+    pub fn codec_id(&self) -> &str {
+        match self {
+            DoorField::LineValue { many: true, .. } => "values",
+            DoorField::LineValue { many: false, .. } => "value",
+            DoorField::Value { .. }
+            | DoorField::Bytes { .. }
+            | DoorField::Text { .. }
+            | DoorField::Record { .. }
+            | DoorField::Records { .. }
+            | DoorField::List { .. }
+            | DoorField::Optional { .. }
+            | DoorField::Entry { .. }
+            | DoorField::Whole { .. }
+            | DoorField::Flags { .. } => self.id(),
+        }
+    }
+
+    /// The id of the field in the view.
     pub fn id(&self) -> &str {
         match self {
             DoorField::Value { id }
@@ -165,6 +220,8 @@ impl DoorField {
             | DoorField::Text { id }
             | DoorField::Record { id, .. }
             | DoorField::Records { id, .. }
+            | DoorField::List { id, .. }
+            | DoorField::LineValue { id, .. }
             | DoorField::Optional { id, .. }
             | DoorField::Entry { id, .. }
             | DoorField::Whole { id, .. }
@@ -279,18 +336,14 @@ fn plan(codec: &ReadCodec, record: &ScopedRecord) -> Result<DoorCodec, String> {
     match codec.model.encoding {
         CodecEncoding::Positional => plan_positional(codec, record, &[], None),
         CodecEncoding::Cbor => plan_cbor(codec, record),
-        CodecEncoding::ContentLine => Err(format!(
-            "the door of a content-line codec, which '{name}' is, is not written yet (the \
-             amendment of 2026-12-27, step 5d)"
-        )),
+        CodecEncoding::ContentLine => plan_lines(codec, record),
         CodecEncoding::Grammar => Err(format!(
             "the codec '{name}' reads a text by a grammar, whose value has no record view"
         )),
     }
 }
 
-/// Whether the value of `codec` takes a storage profile
-/// ([`DoorCodec::generic`]).
+/// Whether the value of `codec` takes a storage profile ([`DoorForm`]).
 fn takes_profile(codec: &ReadCodec) -> bool {
     crate::forge::imported_codec::codec_is_borrowed_recursive(
         &codec.model,
@@ -316,11 +369,13 @@ fn plan_cbor(codec: &ReadCodec, record: &ScopedRecord) -> Result<DoorCodec, Stri
             None => step,
         });
     }
-    let generic = takes_profile(codec);
     Ok(DoorCodec {
         name: name.clone(),
-        generic,
-        lent: generic,
+        form: if takes_profile(codec) {
+            DoorForm::Lent
+        } else {
+            DoorForm::Plain
+        },
         record: record.clone(),
         fields,
         arm: None,
@@ -342,6 +397,108 @@ fn plan_entry(codec: &str, id: &str, ty: &ValueType) -> Result<DoorField, String
         }
         ValueType::Regexp { .. }
         | ValueType::Optional { .. }
+        | ValueType::Map { .. }
+        | ValueType::Set { .. }
+        | ValueType::Decimal(_)
+        | ValueType::Inductive { .. }
+        | ValueType::JsonObject(_)
+        | ValueType::Param { .. } => {
+            return Err(format!(
+                "the entry '{id}' of the codec '{codec}' is of {ty}, which a door does not cross"
+            ))
+        }
+    })
+}
+
+/// The door of the content-line codec `codec`, whose view is `record`
+/// (docs/adr/0102, section 4.1): a step per entry the view holds as a field, in
+/// the view's order. The encoding derives no entry, and a component holds no
+/// variant.
+fn plan_lines(codec: &ReadCodec, record: &ScopedRecord) -> Result<DoorCodec, String> {
+    let name = &codec.model.name;
+    let encode_may_fail = codec.model.encode_may_fail;
+    Ok(DoorCodec {
+        name: name.clone(),
+        form: DoorForm::Lines,
+        record: record.clone(),
+        fields: record
+            .fields
+            .iter()
+            .map(|(id, ty)| plan_line(name, record, id, ty, encode_may_fail))
+            .collect::<Result<_, _>>()?,
+        arm: None,
+        derives: false,
+        encode_may_fail,
+    })
+}
+
+/// The step of the value `id` of the type `ty` of the content-line codec
+/// `codec`, a field of `record`, its view or a line record of it, or, of the
+/// type of an element, what each element of the list `id` is.
+fn plan_line(
+    codec: &str,
+    record: &ScopedRecord,
+    id: &str,
+    ty: &ValueType,
+    encode_may_fail: bool,
+) -> Result<DoorField, String> {
+    let step = |ty: &ValueType| plan_line(codec, record, id, ty, encode_may_fail).map(Box::new);
+    let id = id.to_string();
+    Ok(match ty {
+        ValueType::Scalar(_) => DoorField::Value { id },
+        ValueType::Text { .. } => DoorField::Text { id },
+        ValueType::Optional { elem } => DoorField::Entry {
+            held: step(elem)?,
+            id,
+        },
+        ValueType::List { elem, .. } => DoorField::List {
+            held: step(elem)?,
+            id,
+        },
+        ValueType::Record { alias } => {
+            let line = record.scope.records.get(alias).ok_or_else(|| {
+                format!(
+                    "the entry '{id}' of the codec '{codec}' holds '{alias}', which its view \
+                     does not name"
+                )
+            })?;
+            // The value of the line stands after its parameters, under the id
+            // of the entry whose lines the records are.
+            let fields = line
+                .fields
+                .iter()
+                .map(|(field, ty)| {
+                    let held = plan_line(codec, line, field, ty, encode_may_fail)?;
+                    Ok(if *field == id {
+                        DoorField::LineValue {
+                            id: field.clone(),
+                            many: matches!(ty, ValueType::List { .. }),
+                            held: Box::new(held),
+                        }
+                    } else {
+                        held
+                    })
+                })
+                .collect::<Result<_, String>>()?;
+            DoorField::Record {
+                codec: Box::new(DoorCodec {
+                    name: alias.clone(),
+                    form: DoorForm::Line {
+                        codec: codec.to_string(),
+                        entry: id.clone(),
+                    },
+                    record: line.clone(),
+                    fields,
+                    arm: None,
+                    derives: false,
+                    encode_may_fail,
+                }),
+                id,
+            }
+        }
+        ValueType::Bytes { .. }
+        | ValueType::Union { .. }
+        | ValueType::Regexp { .. }
         | ValueType::Map { .. }
         | ValueType::Set { .. }
         | ValueType::Decimal(_)
@@ -433,8 +590,11 @@ fn plan_positional(
         .any(|field| !fields.iter().any(|held| held.id() == field.id));
     Ok(DoorCodec {
         name: name.clone(),
-        generic: takes_profile(codec),
-        lent: false,
+        form: if takes_profile(codec) {
+            DoorForm::Held
+        } else {
+            DoorForm::Plain
+        },
         record: record.clone(),
         fields,
         arm,

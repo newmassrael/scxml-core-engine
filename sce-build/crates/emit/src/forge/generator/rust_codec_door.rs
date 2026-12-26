@@ -15,10 +15,11 @@
 //! lends them from the octets, a CBOR codec's, is held in the owned form that
 //! decode's value is copied into; what its map holds of a record, a union or a
 //! list is held in the value by either, in the configuration's storage. A
-//! conversion that meets a list, a text or a byte string outside the other
-//! side's bounds answers `None`, which the door refuses as the codec's own
-//! decode or encode refuses (docs/adr/0102, section 2.3 and the amendment of
-//! 2026-12-26).
+//! content-line codec's value and each line record of it are held in the
+//! profile's own containers, with no bound in their type. A conversion that
+//! meets a list, a text or a byte string outside the other side's bounds
+//! answers `None`, which the door refuses as the codec's own decode or encode
+//! refuses (docs/adr/0102, section 2.3 and the amendment of 2026-12-26).
 //!
 //! A codec is named by the module of its unit as the import identity resolves it
 //! (docs/adr/0174, as amended 2026-12-22): its sibling, or the path the build names
@@ -28,7 +29,7 @@
 use std::collections::BTreeSet;
 
 use super::*;
-use crate::forge::codec_door::{DoorArm, DoorCodec, DoorField, DoorTag, DoorTagValue};
+use crate::forge::codec_door::{DoorArm, DoorCodec, DoorField, DoorForm, DoorTag, DoorTagValue};
 use crate::forge::codec_roles::Sayer;
 use crate::forge::composed_lowering::rust_case_ident;
 use crate::forge::model::SceType;
@@ -39,28 +40,40 @@ use crate::forge::value_type::ValueType;
 /// The storage profile the door holds a codec's value at.
 const STORAGE: &str = "::sce_forge_runtime::codec::DefaultStorage";
 
-/// The module of the unit of `codec`: its sibling (`super::<snake>`), or the path
-/// the build names for it under `options` (docs/adr/0174, D1).
+/// The module of the unit that declares the value of `codec`, the codec's own or,
+/// for a line record, its codec's: its sibling (`super::<snake>`), or the path the
+/// build names for it under `options` (docs/adr/0174, D1).
 fn module(codec: &DoorCodec, options: &crate::ForgeCompileOptions) -> String {
-    crate::forge::schema_unit_type::rust_unit_module(&codec.name, options)
+    let unit = match &codec.form {
+        DoorForm::Line { codec, .. } => codec,
+        DoorForm::Plain | DoorForm::Held | DoorForm::Lent | DoorForm::Lines => &codec.name,
+    };
+    crate::forge::schema_unit_type::rust_unit_module(unit, options)
 }
 
-/// The name the unit of `codec` declares its value under.
+/// The name that unit declares the value of `codec` under.
 fn struct_name(codec: &DoorCodec) -> String {
-    filters::to_pascal_case(codec.name.clone())
+    match &codec.form {
+        DoorForm::Line { codec, entry } => format!(
+            "{}{}Line",
+            filters::to_pascal_case(codec.clone()),
+            filters::to_pascal_case(entry.clone())
+        ),
+        DoorForm::Plain | DoorForm::Held | DoorForm::Lent | DoorForm::Lines => {
+            filters::to_pascal_case(codec.name.clone())
+        }
+    }
 }
 
 /// The type of a value of `codec` the door holds: its owned form at the
-/// default profile, or the plain struct of a codec that takes no profile.
+/// default profile, the lines of a component or one of them at that profile, or
+/// the plain struct of a codec that takes no profile.
 fn codec_type(codec: &DoorCodec, options: &crate::ForgeCompileOptions) -> String {
-    if codec.generic {
-        format!(
-            "{}::{}Owned<{STORAGE}>",
-            module(codec, options),
-            struct_name(codec)
-        )
-    } else {
-        format!("{}::{}", module(codec, options), struct_name(codec))
+    let held = format!("{}::{}", module(codec, options), struct_name(codec));
+    match codec.form {
+        DoorForm::Plain => held,
+        DoorForm::Held | DoorForm::Lent => format!("{held}Owned<{STORAGE}>"),
+        DoorForm::Lines | DoorForm::Line { .. } => format!("{held}In<{STORAGE}>"),
     }
 }
 
@@ -68,10 +81,23 @@ fn codec_type(codec: &DoorCodec, options: &crate::ForgeCompileOptions) -> String
 /// which the owned form of a positional codec is an alias, or the owned form of
 /// a codec whose own value lends.
 fn codec_constructor(codec: &DoorCodec, options: &crate::ForgeCompileOptions) -> String {
-    match (codec.generic, codec.lent) {
-        (true, true) => format!("{}::{}Owned", module(codec, options), struct_name(codec)),
-        (true, false) => format!("{}::{}In", module(codec, options), struct_name(codec)),
-        (false, _) => codec_type(codec, options),
+    let held = format!("{}::{}", module(codec, options), struct_name(codec));
+    match codec.form {
+        DoorForm::Plain => held,
+        DoorForm::Lent => format!("{held}Owned"),
+        DoorForm::Held => format!("{held}In"),
+        // The type of a text or a list is the profile's answer for its tag, so
+        // the struct names the profile.
+        DoorForm::Lines | DoorForm::Line { .. } => format!("{held}In::<{STORAGE}>"),
+    }
+}
+
+/// Whether the texts and lists of `codec` are held in the containers of the
+/// profile, with no bound in their type ([`DoorForm::Lines`]).
+fn holds_lines(codec: &DoorCodec) -> bool {
+    match codec.form {
+        DoorForm::Lines | DoorForm::Line { .. } => true,
+        DoorForm::Plain | DoorForm::Held | DoorForm::Lent => false,
     }
 }
 
@@ -84,14 +110,12 @@ fn member(id: &str) -> String {
 
 /// The enum of the arms of the variant of `codec`.
 fn variant_enum(codec: &DoorCodec, options: &crate::ForgeCompileOptions) -> String {
-    if codec.generic {
-        format!(
-            "{}::{}VariantIn",
-            module(codec, options),
-            struct_name(codec)
-        )
-    } else {
-        format!("{}::{}Variant", module(codec, options), struct_name(codec))
+    let held = format!("{}::{}Variant", module(codec, options), struct_name(codec));
+    match codec.form {
+        DoorForm::Plain => held,
+        DoorForm::Held | DoorForm::Lent | DoorForm::Lines | DoorForm::Line { .. } => {
+            format!("{held}In")
+        }
     }
 }
 
@@ -130,7 +154,10 @@ fn field_codecs(codec: &DoorCodec) -> impl Iterator<Item = &DoorCodec> {
 fn held_codec(field: &DoorField) -> Option<&DoorCodec> {
     match field {
         DoorField::Record { codec, .. } | DoorField::Records { codec, .. } => Some(codec.as_ref()),
-        DoorField::Optional { held, .. } | DoorField::Entry { held, .. } => held_codec(held),
+        DoorField::Optional { held, .. }
+        | DoorField::Entry { held, .. }
+        | DoorField::List { held, .. }
+        | DoorField::LineValue { held, .. } => held_codec(held),
         DoorField::Value { .. }
         | DoorField::Bytes { .. }
         | DoorField::Text { .. }
@@ -151,6 +178,8 @@ fn holds_unsaid(codec: &DoorCodec) -> bool {
         | DoorField::Text { .. }
         | DoorField::Record { .. }
         | DoorField::Records { .. }
+        | DoorField::List { .. }
+        | DoorField::LineValue { .. }
         | DoorField::Entry { .. }
         | DoorField::Whole { .. }
         | DoorField::Optional { .. } => false,
@@ -190,10 +219,12 @@ fn uint_bits(ty: &SceType) -> u32 {
 fn crosses_as_it_is(field: &DoorField) -> bool {
     match field {
         DoorField::Value { .. } | DoorField::Whole { .. } => true,
+        DoorField::LineValue { held, .. } => crosses_as_it_is(held),
         DoorField::Bytes { .. }
         | DoorField::Text { .. }
         | DoorField::Record { .. }
         | DoorField::Records { .. }
+        | DoorField::List { .. }
         | DoorField::Optional { .. }
         | DoorField::Entry { .. }
         | DoorField::Flags { .. } => false,
@@ -217,7 +248,17 @@ fn whole(codec: &DoorCodec, ty: &ValueType, from: &str) -> String {
     }
 }
 
-/// The value at `from` of an entry a map may not hold, which both sides hold as
+/// The value a scalar field holds, read from `from`, or, `by_ref`, from the
+/// reference to it `from` is.
+fn scalar(from: &str, by_ref: bool) -> String {
+    if by_ref {
+        format!("*{from}")
+    } else {
+        from.to_string()
+    }
+}
+
+/// The value at `from` of an entry the octets may not hold, which both sides hold as
 /// an `Option`: `cross` of the option itself where the value it holds, of the
 /// step `held`, crosses as it is, and otherwise `cross` of a reference to that
 /// value (`true`) where there is one.
@@ -243,10 +284,14 @@ fn view_value(codec: &DoorCodec, field: &DoorField, from: &str, by_ref: bool) ->
         format!("&{from}")
     };
     match field {
-        DoorField::Value { .. } | DoorField::Flags { .. } => from.to_string(),
+        DoorField::Value { .. } => scalar(from, by_ref),
+        DoorField::Flags { .. } => from.to_string(),
         DoorField::Whole { ty, .. } => whole(codec, ty, from),
         DoorField::Bytes { .. } => format!(
             "::sce_forge_runtime::portable::BoundedList::from_slice({from}.as_slice()).ok()?"
+        ),
+        DoorField::Text { .. } if holds_lines(codec) => format!(
+            "::sce_forge_runtime::portable::SceString::from_text(::sce_forge_runtime::codec::HeldStr::held_str({borrowed})).ok()?"
         ),
         DoorField::Text { .. } => {
             format!("::sce_forge_runtime::portable::SceString::from_text({from}.as_str()).ok()?")
@@ -256,6 +301,12 @@ fn view_value(codec: &DoorCodec, field: &DoorField, from: &str, by_ref: bool) ->
             "::sce_forge_runtime::portable::BoundedList::try_from_iter({from}.as_slice().iter().map({}).collect::<Option<Vec<_>>>()?).ok()?",
             view_fn(held)
         ),
+        DoorField::List { held, .. } => format!(
+            "{{ let mut list = ::sce_forge_runtime::portable::BoundedList::new(); \
+             for held in ::sce_forge_runtime::codec::SceList::as_slice({borrowed}) {{ list.push({}).ok()?; }} list }}",
+            view_value(codec, held, "held", true)
+        ),
+        DoorField::LineValue { held, .. } => view_value(codec, held, from, by_ref),
         DoorField::Optional { held, .. } => match held.as_ref() {
             DoorField::Value { .. } => format!("{from}.as_option().copied()"),
             held => format!(
@@ -349,7 +400,7 @@ fn view_fields(
     options: &crate::ForgeCompileOptions,
 ) -> Vec<String> {
     let id = member(field.id());
-    let from = format!("{place}.{id}");
+    let from = format!("{place}.{}", member(field.codec_id()));
     match field {
         DoorField::Flags { carrier, parts, .. } => parts
             .iter()
@@ -386,10 +437,13 @@ fn codec_value(
         format!("&{from}")
     };
     match field {
-        DoorField::Value { .. } => from.to_string(),
+        DoorField::Value { .. } => scalar(from, by_ref),
         DoorField::Whole { ty, .. } => whole(codec, ty, from),
         DoorField::Bytes { .. } => {
             format!("::sce_forge_runtime::codec::Bounded::from_slice({from}.as_slice()).ok()?")
+        }
+        DoorField::Text { .. } if holds_lines(codec) => {
+            format!("::sce_forge_runtime::codec::SceStr::from_view({from}.as_str()).ok()?")
         }
         DoorField::Text { .. } => {
             format!("::sce_forge_runtime::codec::Bounded::from_text({from}.as_str()).ok()?")
@@ -399,6 +453,14 @@ fn codec_value(
             "::sce_forge_runtime::codec::Bounded::new(::sce_forge_runtime::portable::BoundedList::try_from_iter({from}.as_slice().iter().map({}).collect::<Option<Vec<_>>>()?).ok()?)?",
             codec_fn(held)
         ),
+        DoorField::List { held, .. } => format!(
+            "{{ let mut list = ::sce_forge_runtime::codec::SceList::empty(); \
+             for held in {from}.as_slice() {{ ::sce_forge_runtime::codec::SceList::try_push(&mut list, {}).ok()?; }} list }}",
+            codec_value(codec, held, place, "held", true, options)
+        ),
+        DoorField::LineValue { held, .. } => {
+            codec_value(codec, held, place, from, by_ref, options)
+        }
         DoorField::Optional { held, .. } => match held.as_ref() {
             DoorField::Value { .. } => format!("::sce_forge_runtime::codec::Maybe::from({from})"),
             held => format!(
@@ -508,10 +570,10 @@ fn codec_field(
     place: &str,
     options: &crate::ForgeCompileOptions,
 ) -> String {
-    let id = member(field.id());
-    let from = format!("{place}.{id}");
+    let from = format!("{place}.{}", member(field.id()));
     format!(
-        "{id}: {}",
+        "{}: {}",
+        member(field.codec_id()),
         codec_value(codec, field, place, &from, false, options)
     )
 }
@@ -891,13 +953,16 @@ pub(super) fn rust_door_items(types: &[DoorType<'_>], octets: &[OctetsType]) -> 
 fn decode_call(codec: &DoorCodec, options: &crate::ForgeCompileOptions) -> String {
     let module = module(codec, options);
     let name = struct_name(codec);
-    match (codec.generic, codec.lent) {
-        (true, true) => format!(
+    match codec.form {
+        DoorForm::Plain => format!("{module}::{name}::decode(&mut cursor)"),
+        DoorForm::Held => format!("{module}::{name}Owned::<{STORAGE}>::decode(&mut cursor)"),
+        DoorForm::Lent => format!(
             "{module}::{name}::decode(&mut cursor)\n        \
              .and_then(|value| value.try_into_owned_in::<{STORAGE}>())"
         ),
-        (true, false) => format!("{module}::{name}Owned::<{STORAGE}>::decode(&mut cursor)"),
-        (false, _) => format!("{module}::{name}::decode(&mut cursor)"),
+        DoorForm::Lines | DoorForm::Line { .. } => {
+            format!("{module}::{name}In::<{STORAGE}>::decode(&mut cursor)")
+        }
     }
 }
 

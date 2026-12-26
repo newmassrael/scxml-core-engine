@@ -67,6 +67,9 @@ pub struct ReferenceCase {
     pub value: Value,
     /// The octets the reference decodes to the value.
     pub octets: Vec<u8>,
+    /// Whether they are the octets the encoding writes for the value: a case the
+    /// reference marks `decode_only` is read and written another way.
+    pub written: bool,
 }
 
 /// The values the numerical reference of the checkout `repo` states of the codec
@@ -82,17 +85,19 @@ pub fn reference_cases(repo: &Path, codec: &str, view: &ScopedRecord) -> Vec<Ref
     let reference: Value = serde_json::from_str(&text).expect("the numerical reference is JSON");
     let (ty, scope) = view_type(view);
     let mut cases = Vec::new();
-    let mut hold = |decoded: &Value, octets: Vec<u8>| {
+    let mut hold = |decoded: &Value, octets: Vec<u8>, written: bool| {
         cases.push(ReferenceCase {
             label: format!("{codec} value {}", cases.len()),
             value: canonical(&ty, decoded, &scope),
             octets,
+            written,
         });
     };
     let codecs = &reference["codecs"];
     for case in codecs[codec]["cases"].as_array().into_iter().flatten() {
         if let Some(decoded) = case.get("decoded") {
-            hold(decoded, octets_of(&case["encoded"]));
+            let written = case["decode_only"].as_bool() != Some(true);
+            hold(decoded, octets_of(&case["encoded"]), written);
         }
     }
     let signed = &codecs["codec_cbor_payload_record"];
@@ -107,6 +112,7 @@ pub fn reference_cases(repo: &Path, codec: &str, view: &ScopedRecord) -> Vec<Ref
             hold(
                 &Value::Object(decoded),
                 [[0xA1, 0x00].as_slice(), &map].concat(),
+                true,
             );
         }
     }

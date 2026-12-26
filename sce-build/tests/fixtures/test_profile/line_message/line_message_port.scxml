@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0102, amendment of 2026-12-27: a port type whose message type is a
+     content-line codec, taken in and sent. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-port-type" name="line_message_port">
+  <sce:import kind="codec" src="line_message_task.scxml" as="Task"/>
+  <sce:message type="Task" direction="inout"/>
+</scxml>

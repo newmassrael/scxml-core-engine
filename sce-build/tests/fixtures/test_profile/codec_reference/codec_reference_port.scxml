@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- docs/adr/0102, C-2: a port type whose message types are codecs the numerical
      reference states values of
-     (tests/forge/conformance/numerical_reference.json): the flat map, and the
-     codecs of the two records signed by name, whose one entry is a record, the
-     second of a nested record, a list, a union and optional fields among them.
+     (tests/forge/conformance/numerical_reference.json). Of CBOR, the flat map, and
+     the codecs of the two records signed by name, whose one entry is a record,
+     the second of a nested record, a list, a union and optional fields among
+     them; and each content-line codec whose every text and list states a bound.
      The run hands the configuration's codec door the reference's octets, so no
      component takes a message of these. -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
@@ -12,7 +13,15 @@
   <sce:import kind="codec" src="../../../../../tests/forge/resources/codec_cbor_map.scxml" as="Flat"/>
   <sce:import kind="codec" src="../../../../../tests/forge/conformance/codec_cbor_composed/codec_cbor_payload_note.scxml" as="Note"/>
   <sce:import kind="codec" src="../../../../../tests/forge/conformance/codec_cbor_composed/codec_cbor_payload_leaves.scxml" as="Leaves"/>
+  <sce:import kind="codec" src="../../../../../tests/forge/resources/codec_content_line_event.scxml" as="Event"/>
+  <sce:import kind="codec" src="../../../../../tests/forge/resources/codec_content_line_records.scxml" as="Records"/>
+  <sce:import kind="codec" src="../../../../../tests/forge/resources/codec_content_line_required_lists.scxml" as="RequiredLists"/>
+  <sce:import kind="codec" src="../../../../../tests/forge/resources/codec_content_line_enums.scxml" as="Enums"/>
   <sce:message type="Flat" direction="inout"/>
   <sce:message type="Note" direction="inout"/>
   <sce:message type="Leaves" direction="inout"/>
+  <sce:message type="Event" direction="inout"/>
+  <sce:message type="Records" direction="inout"/>
+  <sce:message type="RequiredLists" direction="inout"/>
+  <sce:message type="Enums" direction="inout"/>
 </scxml>

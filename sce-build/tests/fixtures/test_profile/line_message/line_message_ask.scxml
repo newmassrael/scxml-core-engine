@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/SCE_TEST_PROFILE.md §6.2: the task the tester sends first, a text its line
+     escapes, a list of values one of which holds the separator, a line record of
+     no optional parameter, and two empty lists. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-template" name="line_message_ask"
+       sce:type="record:Task">
+  <sce:import kind="codec" src="line_message_task.scxml" as="Task"/>
+  <sce:record-match>
+    <sce:specific field="uid" value="ask-1"/>
+    <sce:specific field="percentDone" value="0"/>
+    <sce:omit field="state"/>
+    <sce:specific field="summary" value="walk, then run"/>
+    <sce:omit field="organizer"/>
+    <sce:omit field="organizerCn"/>
+    <sce:list-match field="tags">
+      <sce:specific value="a"/>
+      <sce:specific value="b,c"/>
+    </sce:list-match>
+    <sce:list-match field="history">
+      <sce:specific value="todo"/>
+    </sce:list-match>
+    <sce:list-match field="note"/>
+    <sce:list-match field="attendee">
+      <sce:record-match>
+        <sce:omit field="attendeeCn"/>
+        <sce:specific field="attendeeState" value="todo"/>
+        <sce:specific field="attendee" value="mailto:a"/>
+      </sce:record-match>
+    </sce:list-match>
+    <sce:list-match field="due"/>
+  </sce:record-match>
+</scxml>

@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0102, amendment of 2026-12-27: a tester that sends a task, takes one
+     back and answers with a third. The parts it stores stand in line records no
+     document declares: a value of one, an enum one of its parameters is, and a
+     value of a list of them. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-component" name="line_message_tester"
+       datamodel="sce-static" initial="asking">
+  <sce:import kind="test-port-type" src="line_message_port.scxml" as="TaskPort"/>
+  <sce:import kind="codec" src="line_message_task.scxml" as="Task"/>
+  <sce:import kind="enum" src="line_message_state.scxml" as="Progress"/>
+  <sce:import kind="test-template" src="line_message_ask.scxml" as="Ask"/>
+  <sce:import kind="test-template" src="line_message_seen.scxml" as="Seen"/>
+  <sce:import kind="test-template" src="line_message_reply.scxml" as="Reply"/>
+  <sce:test-port id="sut" type="TaskPort"/>
+  <datamodel>
+    <data id="who" sce:type="string[24]" expr="''"/>
+    <data id="progress" sce:type="enum:Progress" expr="Progress.todo"/>
+    <data id="day" sce:type="string[8]" expr="''"/>
+  </datamodel>
+  <state id="asking">
+    <onentry>
+      <send type="http://sce.dev/ext/test-port" target="sut" sce:test-template="Ask"/>
+    </onentry>
+    <transition sce:receive="sut" sce:test-template="Seen"
+                sce:value-redirect="who := attendee[1].attendee, progress := attendee[1].attendeeState, day := due[0].due[1]"
+                target="done">
+      <if cond="who === 'mailto:b' &amp;&amp; progress === Progress.doing &amp;&amp; day === '20260102'">
+        <send type="http://sce.dev/ext/test-port" target="sut" sce:test-template="Reply"/>
+        <sce:setverdict value="pass"/>
+        <else/>
+        <sce:setverdict value="fail"/>
+      </if>
+    </transition>
+    <transition sce:receive="sut" target="done">
+      <sce:setverdict value="fail"/>
+    </transition>
+  </state>
+  <final id="done"/>
+</scxml>

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0102, amendment of 2026-12-27: a suite whose system port carries
+     a content-line codec, bound to no consumer module, so to the reference
+     binding of its encoding. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-suite" name="line_message_suite">
+  <sce:import kind="test-case" src="line_message_case.scxml" as="TaskCase"/>
+  <sce:execute test-case="TaskCase"/>
+</scxml>

@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/SCE_TEST_PROFILE.md §6.2: the task the tester answers with, a line record
+     of a list of values, and the lists the first one holds empty. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-template" name="line_message_reply"
+       sce:type="record:Task">
+  <sce:import kind="codec" src="line_message_task.scxml" as="Task"/>
+  <sce:record-match>
+    <sce:specific field="uid" value="reply"/>
+    <sce:specific field="percentDone" value="100"/>
+    <sce:specific field="state" value="done"/>
+    <sce:omit field="summary"/>
+    <sce:specific field="organizer" value="mailto:kim"/>
+    <sce:omit field="organizerCn"/>
+    <sce:list-match field="tags"/>
+    <sce:list-match field="history">
+      <sce:specific value="doing"/>
+      <sce:specific value="done"/>
+    </sce:list-match>
+    <sce:list-match field="note">
+      <sce:specific value="ok"/>
+    </sce:list-match>
+    <sce:list-match field="attendee"/>
+    <sce:list-match field="due">
+      <sce:record-match>
+        <sce:specific field="dueZone" value="Asia/Seoul"/>
+        <sce:list-match field="due">
+          <sce:specific value="20260103"/>
+          <sce:specific value="20260104"/>
+        </sce:list-match>
+      </sce:record-match>
+    </sce:list-match>
+  </sce:record-match>
+</scxml>

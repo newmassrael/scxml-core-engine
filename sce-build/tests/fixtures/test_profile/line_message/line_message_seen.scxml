@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/SCE_TEST_PROFILE.md §11.4: a template over the record view of a
+     content-line codec: a parameter of a property matched as a field, a list of
+     line records record by record, a line's values under its property's id, and
+     the other lists as any value. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-template" name="line_message_seen"
+       sce:type="record:Task">
+  <sce:import kind="codec" src="line_message_task.scxml" as="Task"/>
+  <sce:record-match>
+    <sce:specific field="uid" value="task-1"/>
+    <sce:value-range field="percentDone">
+      <sce:lower value="1"/>
+      <sce:upper value="99"/>
+    </sce:value-range>
+    <sce:specific field="state" value="doing"/>
+    <sce:any-value-or-none field="summary"/>
+    <sce:any-value-or-none field="organizer"/>
+    <sce:specific field="organizerCn" value="Kim, A"/>
+    <sce:any-value field="tags"/>
+    <sce:any-value field="history"/>
+    <sce:any-value field="note"/>
+    <sce:list-match field="attendee">
+      <sce:record-match>
+        <sce:omit field="attendeeCn"/>
+        <sce:specific field="attendeeState" value="done"/>
+        <sce:any-value field="attendee"/>
+      </sce:record-match>
+      <sce:record-match>
+        <sce:specific field="attendeeCn" value="Lee"/>
+        <sce:any-value field="attendeeState"/>
+        <sce:any-value field="attendee"/>
+      </sce:record-match>
+    </sce:list-match>
+    <sce:list-match field="due">
+      <sce:record-match>
+        <sce:any-value-or-none field="dueZone"/>
+        <sce:list-match field="due">
+          <sce:any-value/>
+          <sce:any-value/>
+        </sce:list-match>
+      </sce:record-match>
+      <sce:any-value/>
+    </sce:list-match>
+  </sce:record-match>
+</scxml>

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- How far a task is (docs/adr/0102, amendment of 2026-12-27): an enum the lines
+     of a content-line codec write by the text of its variants. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="enum" name="line_message_state" sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="todo" value="1" sce:text="NEEDS-ACTION"/>
+      <sce:variant name="doing" value="2" sce:text="IN-PROCESS"/>
+      <sce:variant name="done" value="4"/>
+    </data>
+  </datamodel>
+</scxml>

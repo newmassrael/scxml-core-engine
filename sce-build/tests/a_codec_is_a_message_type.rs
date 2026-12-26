@@ -1427,32 +1427,47 @@ fn a_codec_no_trace_writes_is_refused_by_the_entry_that_has_no_form() {
     }
 }
 
-/// docs/adr/0102, amendment of 2026-12-27: the door of a content-line codec is
-/// not written yet, and is refused by that name where a port type carries one.
+/// docs/adr/0102, section 4.1 and the amendment of 2026-12-27: the door of a
+/// content-line codec crosses the values of a line and the lines of a property
+/// an element at a time, and a line record, which the codec's own unit
+/// declares, by a conversion of its own, its value named `value` or `values` in
+/// the codec and by its property's id in the view.
 #[test]
-fn a_content_line_codec_has_no_door_yet() {
-    let dir = tempfile::tempdir().expect("a directory of the test's own");
-    for entry in std::fs::read_dir(resources()).expect("the fixture directory reads") {
-        let path = entry.expect("an entry").path();
-        let name = path
-            .file_name()
-            .expect("a file")
-            .to_string_lossy()
-            .into_owned();
-        if name.contains("_content_line_") {
-            std::fs::copy(&path, dir.path().join(&name)).expect("the fixture is copied");
-        }
+fn a_content_line_codec_crosses_a_door_of_its_line_records() {
+    let text = configuration_text(
+        &fixtures().with_file_name("line_message"),
+        "line_message_configuration.scxml",
+        Language::Rust,
+    )
+    .unwrap_or_else(|refused| panic!("the configuration is generated: {refused:?}"));
+    for needle in [
+        "line_message_task::LineMessageTaskIn::<::sce_forge_runtime::codec::DefaultStorage>::decode(&mut cursor)",
+        "fn view_of_line_message_task_attendee_line(",
+        "fn codec_of_line_message_task_due_line(",
+        "line_message_task::LineMessageTaskAttendeeLineIn::<::sce_forge_runtime::codec::DefaultStorage> {",
+        "list.push(view_of_line_message_task_attendee_line(held)?).ok()?",
+        "attendee_state: value.attendee_state",
+        "percent_done: view.percent_done",
+        "list.push(*held).ok()?",
+    ] {
+        assert!(text.contains(needle), "`{needle}` in:\n{text}");
     }
-    let (code, text) = configuration_over(dir.path(), "codec_content_line_records")
-        .expect_err("a content-line codec has no door yet");
-    assert_eq!(code, DiagnosticCode::GenerateUnsupportedFeature.as_str());
-    assert!(
-        text.contains(
-            "the door of a content-line codec, which 'codec_content_line_records' is, is not \
-             written yet"
+    for (needle, count) in [
+        // The value of an attendee's line is one text, that of a due line a list.
+        ("held_str(&value.value)", 1),
+        ("as_slice(&value.values)", 1),
+        (
+            " value: ::sce_forge_runtime::codec::SceStr::from_view(view.attendee.as_str())",
+            1,
         ),
-        "{text}"
-    );
+        (" values: {", 1),
+    ] {
+        assert_eq!(
+            text.matches(needle).count(),
+            count,
+            "`{needle}` in:\n{text}"
+        );
+    }
 }
 
 /// A field of a positional codec is spelled on both sides of the door as each

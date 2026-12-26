@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0102, section 4.1: a content-line codec with an entry of each row of
+     its table. A property of one value and its parameter, each a field; a line
+     cut at a separator, a list of its values; a repeated property, a list of
+     texts and one of an enum; and a repeated property whose lines carry
+     parameters or a list of values, a list of line records. A line record holds
+     its value as `value` or `values` in the codec, and under its property's id in
+     the record view, which the codec door renames. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="codec" sce:encode-may-fail="true"
+       sce:encoding="content-line" sce:codec-format="2" sce:component="VTODO"
+       name="line_message_task">
+  <sce:import kind="enum" src="line_message_state.scxml" as="State"/>
+  <datamodel>
+    <data id="raw" sce:type="bytes" sce:direction="in"/>
+    <data id="uid" sce:type="string" sce:property="UID" sce:max-size="16"/>
+    <data id="percentDone" sce:type="uint8" sce:property="PERCENT-COMPLETE"/>
+    <data id="state" sce:type="optional&lt;enum:State&gt;" sce:property="STATUS"/>
+    <data id="summary" sce:type="optional&lt;string&gt;" sce:property="SUMMARY" sce:value="text" sce:max-size="24"/>
+    <data id="organizer" sce:type="optional&lt;string&gt;" sce:property="ORGANIZER" sce:max-size="24"/>
+    <data id="organizerCn" sce:type="optional&lt;string&gt;" sce:property="ORGANIZER" sce:param="CN" sce:max-size="16"/>
+    <data id="tags" sce:type="optional&lt;string&gt;" sce:property="CATEGORIES" sce:value="text" sce:max-size="8" sce:separator="," sce:max-values="3"/>
+    <data id="history" sce:type="optional&lt;enum:State&gt;" sce:property="X-HISTORY" sce:repeated="true" sce:max-count="3"/>
+    <data id="note" sce:type="optional&lt;string&gt;" sce:property="COMMENT" sce:repeated="true" sce:max-count="2" sce:value="text" sce:max-size="16"/>
+    <data id="attendee" sce:type="optional&lt;string&gt;" sce:property="ATTENDEE" sce:repeated="true" sce:max-count="3" sce:max-size="24"/>
+    <data id="attendeeCn" sce:type="optional&lt;string&gt;" sce:property="ATTENDEE" sce:param="CN" sce:max-size="16"/>
+    <data id="attendeeState" sce:type="enum:State" sce:property="ATTENDEE" sce:param="PARTSTAT"/>
+    <data id="due" sce:type="optional&lt;string&gt;" sce:property="DUE" sce:repeated="true" sce:max-count="2" sce:max-size="8" sce:separator="," sce:max-values="2"/>
+    <data id="dueZone" sce:type="optional&lt;string&gt;" sce:property="DUE" sce:param="TZID" sce:max-size="12"/>
+  </datamodel>
+</scxml>

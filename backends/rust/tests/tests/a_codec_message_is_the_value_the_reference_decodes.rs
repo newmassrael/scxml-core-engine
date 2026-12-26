@@ -5,7 +5,8 @@
 //! the codec's record view by the codec door of a configuration, is the value
 //! the numerical reference decodes the same octets to
 //! (`tests/forge/conformance/numerical_reference.json`), in the canonical form
-//! of the test log, and the door writes it back to those octets.
+//! of the test log, and the door writes it back to those octets where they are
+//! the ones the encoding writes.
 //!
 //! The configuration is
 //! `sce-build/tests/fixtures/test_profile/codec_reference/codec_reference_configuration.scxml`,
@@ -26,9 +27,10 @@ mod message_codec;
 use message_codec::{reference_cases, view_of};
 
 /// The codecs the reference states values of, each with the directory its
-/// document stands in and how many values are stated: the flat CBOR map, and
-/// the codecs of the two records signed by name, whose one entry is a record.
-const REFERENCE_CODECS: [(&str, &str, usize); 3] = [
+/// document stands in and how many values are stated: the flat CBOR map, the
+/// codecs of the two records signed by name, whose one entry is a record, and
+/// the content-line codecs.
+const REFERENCE_CODECS: [(&str, &str, usize); 7] = [
     ("codec_cbor_map", "tests/forge/resources", 4),
     (
         "codec_cbor_payload_note",
@@ -40,6 +42,14 @@ const REFERENCE_CODECS: [(&str, &str, usize); 3] = [
         "tests/forge/conformance/codec_cbor_composed",
         3,
     ),
+    ("codec_content_line_event", "tests/forge/resources", 98),
+    ("codec_content_line_records", "tests/forge/resources", 95),
+    (
+        "codec_content_line_required_lists",
+        "tests/forge/resources",
+        54,
+    ),
+    ("codec_content_line_enums", "tests/forge/resources", 96),
 ];
 
 #[test]
@@ -63,7 +73,9 @@ fn the_door_reads_and_writes_each_value_the_reference_states() {
                 .unwrap_or_else(|e| panic!("{label} has a canonical form: {e:?}"));
             let read: Value = serde_json::from_str(&text).expect("the canonical form is JSON");
             assert_eq!(read, case.value, "{label}");
-            assert_eq!((door.encode)(&message), Some(Ok(case.octets)), "{label}");
+            if case.written {
+                assert_eq!((door.encode)(&message), Some(Ok(case.octets)), "{label}");
+            }
         }
     }
 }
