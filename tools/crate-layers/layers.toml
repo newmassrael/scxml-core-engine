@@ -54,6 +54,7 @@ modules = [
     "literal_text",
     "name_folds",
     "near_miss",
+    "nesting",
     "PACKAGE_DIR",
     "position_map",
     "presence_condition",

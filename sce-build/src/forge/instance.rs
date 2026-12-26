@@ -67,7 +67,7 @@ use serde::{Deserialize, Serialize};
 use crate::forge::check_once::{self, BodyTyping};
 use crate::forge::diagnostic::{DiagnosticCode, SingleDiagnostic};
 use crate::forge::error::{
-    ForgeError, GenerateError, ImportError, Located, SourceLocation, ValidationError, XmlError,
+    ForgeError, GenerateError, ImportError, Located, SourceLocation, ValidationError,
 };
 use crate::forge::expr::{parse_to_ast, ExprKind, TypedExpr};
 use crate::forge::field_walk;
@@ -1365,7 +1365,7 @@ impl At {
                 .iter()
                 .zip(&generic.parsed.parameters.forms)
                 .map(|(text, form)| {
-                    let document = roxmltree::Document::parse(text).ok()?;
+                    let document = crate::nesting::document(text).ok()?;
                     Some(BodyTyping::of(
                         &document.root_element(),
                         &form.parameters,
@@ -1699,14 +1699,8 @@ fn write(
 ) -> Result<Written, Located<ForgeError>> {
     let resolved = Resolved::of(import);
     let label = label_of(generic.path);
-    let document = roxmltree::Document::parse(generic.text).map_err(|error| {
-        Located::<ForgeError>::new(
-            XmlError::from_roxmltree(&error).into(),
-            label.diagnostic_label,
-            None,
-            None,
-        )
-    })?;
+    let document = crate::nesting::document(generic.text)
+        .map_err(|error| Located::<ForgeError>::unread(&error, label.diagnostic_label))?;
     let root = document.root_element();
     let ns = root
         .lookup_prefix(SCE_NAMESPACE)

@@ -32,7 +32,7 @@
 //! bound-spelling` ([`rewritten_document`]), which prints the document with every
 //! such bound moved into its type and every other byte as written.
 
-use crate::forge::error::{ForgeError, Located, ValidationError, XmlError};
+use crate::forge::error::{ForgeError, Located, ValidationError};
 use crate::forge::model::{parse_int_literal, SCE_NAMESPACE};
 use crate::forge::parser::located;
 use crate::forge::value_type::{Bound, TypeRefusal, WrittenType};
@@ -364,7 +364,7 @@ fn findings(root: &roxmltree::Node, doc_name: &str) -> Vec<Finding> {
 /// declaration that writes its bound both ways has no record here: the parser
 /// refuses it.
 pub fn superseded(content: &str, doc_name: &str) -> Vec<Located<ForgeError>> {
-    let Ok(doc) = roxmltree::Document::parse(content) else {
+    let Ok(doc) = crate::nesting::document(content) else {
         return Vec::new();
     };
     findings(&doc.root_element(), doc_name)
@@ -387,8 +387,7 @@ pub fn superseded(content: &str, doc_name: &str) -> Vec<Located<ForgeError>> {
 /// expands ([`crate::parser::reject_unexpanded_directives`]): the declarations
 /// it expands to are no text of this document.
 pub fn rewritten_document(content: &str, doc_name: &str) -> Result<String, Located<ForgeError>> {
-    let doc = roxmltree::Document::parse(content)
-        .map_err(|e| Located::new(XmlError::from_roxmltree(&e).into(), doc_name, None, None))?;
+    let doc = crate::nesting::document(content).map_err(|e| Located::unread(&e, doc_name))?;
     let root = doc.root_element();
     crate::parser::reject_unexpanded_directives(&root, doc_name)?;
     let mut edits: Vec<Edit> = Vec::new();

@@ -240,7 +240,7 @@ fn expand_impl(
         ));
     }
 
-    let doc = roxmltree::Document::parse(content).map_err(|e| {
+    let doc = crate::nesting::document(content).map_err(|e| {
         let pos = e.pos();
         (
             XIncludeError::Malformed {
@@ -546,7 +546,7 @@ fn render_root_children(
     expanded: &str,
     href: &str,
 ) -> Result<(String, std::ops::Range<usize>), XIncludeError> {
-    let doc = roxmltree::Document::parse(expanded).map_err(|e| XIncludeError::Malformed {
+    let doc = crate::nesting::document(expanded).map_err(|e| XIncludeError::Malformed {
         href: href.to_string(),
         detail: e.to_string(),
     })?;

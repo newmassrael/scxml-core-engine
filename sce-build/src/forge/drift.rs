@@ -769,7 +769,7 @@ pub fn record_origin(text: &str, document: &str) -> String {
 /// target in its prolog, before its root element, with a `document`
 /// pseudo-attribute.
 pub fn recorded_origin(text: &str) -> Option<String> {
-    let document = roxmltree::Document::parse(text).ok()?;
+    let document = crate::nesting::document(text).ok()?;
     let instruction = document
         .root()
         .children()

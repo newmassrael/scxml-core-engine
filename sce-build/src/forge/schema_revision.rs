@@ -3219,7 +3219,7 @@ mod tests {
         // The attributes as the Interpreter reads them, entities decoded.
         let mut expressions = String::new();
         for document in &lowered {
-            let parsed = roxmltree::Document::parse(&document.text).expect("lowered XML");
+            let parsed = crate::nesting::document(&document.text).expect("lowered XML");
             for node in parsed.descendants().filter(|n| n.is_element()) {
                 for attribute in node.attributes() {
                     expressions.push_str(attribute.value());
@@ -3359,7 +3359,7 @@ mod tests {
         .unwrap_or_else(|e| panic!("the machine lowers for the Interpreter: {e:?}"));
         let mut expressions = String::new();
         for document in &lowered {
-            let parsed = roxmltree::Document::parse(&document.text).expect("lowered XML");
+            let parsed = crate::nesting::document(&document.text).expect("lowered XML");
             for node in parsed.descendants().filter(|n| n.is_element()) {
                 for attribute in node.attributes() {
                     expressions.push_str(attribute.value());

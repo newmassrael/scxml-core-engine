@@ -512,7 +512,7 @@ mod tests {
     use super::*;
 
     fn spelling_of(document: &str, local: &str) -> (String, AttributeSpelling) {
-        let document = roxmltree::Document::parse(document).expect("the fixture parses");
+        let document = crate::nesting::document(document).expect("the fixture parses");
         let node = document.root_element();
         let decoded = node.attribute(local).expect("the attribute").to_string();
         let spelling = AttributeSpelling::of(&node, None, local).expect("the attribute");
@@ -652,7 +652,7 @@ mod tests {
     #[test]
     fn every_range_maps_back_to_what_the_reader_read() {
         let source = "<t\n a=\"x &lt;= y &amp;&amp;\r\n\tz\"\n b='say \"&#233;t&#xE9;\"&#10;ok'\n c=\"plain\"/>";
-        let document = roxmltree::Document::parse(source).expect("the fixture parses");
+        let document = crate::nesting::document(source).expect("the fixture parses");
         let node = document.root_element();
         for attribute in node.attributes() {
             let decoded = attribute.value();
@@ -684,7 +684,7 @@ mod tests {
                         '"'
                     };
                     let again = format!("<t v={quote}{}{quote}/>", written.text);
-                    let again = roxmltree::Document::parse(&again).expect("a piece parses");
+                    let again = crate::nesting::document(&again).expect("a piece parses");
                     assert_eq!(
                         again.root_element().attribute("v"),
                         Some(&decoded[from..to]),
@@ -700,7 +700,7 @@ mod tests {
     /// The character data of the root element of `document`, as the tree
     /// holds it, and its spelling.
     fn body_of(document: &str) -> (String, Option<AttributeSpelling>) {
-        let document = roxmltree::Document::parse(document).expect("the fixture parses");
+        let document = crate::nesting::document(document).expect("the fixture parses");
         let node = document.root_element();
         let held = node
             .children()

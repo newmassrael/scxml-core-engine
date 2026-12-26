@@ -8699,6 +8699,17 @@ struct Parser<'a> {
     /// One byte range per token, from [`tokenize_spanned`].
     spans: &'a [std::ops::Range<usize>],
     pos: usize,
+    /// How deep what is read nests, which is held to
+    /// [`crate::nesting::DEEPEST`].
+    depth: crate::nesting::Depth,
+}
+
+/// Where a construct about to be read begins: its first byte, and the first of
+/// the operands it holds.
+#[derive(Clone, Copy)]
+struct Start {
+    at: usize,
+    operands: usize,
 }
 
 impl<'a> Parser<'a> {
@@ -8708,6 +8719,7 @@ impl<'a> Parser<'a> {
             tokens,
             spans,
             pos: 0,
+            depth: crate::nesting::Depth::default(),
         }
     }
 
@@ -8724,26 +8736,39 @@ impl<'a> Parser<'a> {
     }
 
     /// Where the construct about to be parsed begins.
-    fn start(&self) -> usize {
-        self.spans
-            .get(self.pos)
-            .or(self.spans.last())
-            .map_or(0, |span| span.start)
+    fn start(&self) -> Start {
+        Start {
+            at: self
+                .spans
+                .get(self.pos)
+                .or(self.spans.last())
+                .map_or(0, |span| span.start),
+            operands: self.depth.mark(),
+        }
     }
 
-    /// A node for the construct that began at `start` and ends with the
-    /// last token consumed.
-    fn node(&self, start: usize, kind: ExprKind) -> TypedExpr {
+    /// The range from `start` to the end of the last token consumed.
+    fn since(&self, start: Start) -> std::ops::Range<usize> {
         let end = self
             .pos
             .checked_sub(1)
             .and_then(|last| self.spans.get(last))
-            .map_or(start, |span| span.end.max(start));
-        TypedExpr {
+            .map_or(start.at, |span| span.end.max(start.at));
+        start.at..end
+    }
+
+    /// A node for the construct that began at `start` and ends with the
+    /// last token consumed, holding every operand read since. Refused where
+    /// that nests deeper than an expression is read.
+    fn node(&mut self, start: Start, kind: ExprKind) -> Result<TypedExpr, Refusal> {
+        self.depth
+            .close(start.operands)
+            .map_err(|_| ExprError::TooDeep.at(self.consumed_span()))?;
+        Ok(TypedExpr {
             kind,
             ty: InferredType::Unknown,
-            span: Some(start..end),
-        }
+            span: Some(self.since(start)),
+        })
     }
 
     fn peek(&self) -> &Token {
@@ -8770,7 +8795,7 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_expression(&mut self) -> Result<TypedExpr, Refusal> {
-        let expr = self.parse_conditional()?;
+        let expr = self.conditional()?;
         self.expect_end()?;
         Ok(expr)
     }
@@ -8809,7 +8834,24 @@ impl<'a> Parser<'a> {
         .at(self.span_of(self.pos)))
     }
 
+    /// One conditional expression, which every bracket holds and both arms of a
+    /// conditional are: the reader is a level deeper within it.
     fn parse_conditional(&mut self) -> Result<TypedExpr, Refusal> {
+        self.enter()?;
+        let expr = self.conditional()?;
+        self.depth.leave();
+        Ok(expr)
+    }
+
+    /// Refused where the reader is as deep as it goes and the next token would
+    /// take it deeper.
+    fn enter(&mut self) -> Result<(), Refusal> {
+        self.depth
+            .enter()
+            .map_err(|_| ExprError::TooDeep.at(self.span_of(self.pos)))
+    }
+
+    fn conditional(&mut self) -> Result<TypedExpr, Refusal> {
         let start = self.start();
         let expr = self.parse_short_circuit()?;
         if *self.peek() == Token::Question {
@@ -8817,14 +8859,14 @@ impl<'a> Parser<'a> {
             let consequent = self.parse_conditional()?;
             self.expect(&Token::Colon)?;
             let alternate = self.parse_conditional()?;
-            return Ok(self.node(
+            return self.node(
                 start,
                 ExprKind::Conditional {
                     condition: Box::new(expr),
                     consequent: Box::new(consequent),
                     alternate: Box::new(alternate),
                 },
-            ));
+            );
         }
         Ok(expr)
     }
@@ -8855,7 +8897,7 @@ impl<'a> Parser<'a> {
                     left: Box::new(left),
                     right: Box::new(right),
                 },
-            );
+            )?;
         }
         if matches!(self.peek(), Token::AmpAmp | Token::PipePipe) {
             return Err(self.mixed_coalescing());
@@ -8877,7 +8919,7 @@ impl<'a> Parser<'a> {
 
     /// The `||` chain whose first `&&` operand, `first`, is already read from
     /// `start`.
-    fn logical_or_from(&mut self, start: usize, first: TypedExpr) -> Result<TypedExpr, Refusal> {
+    fn logical_or_from(&mut self, start: Start, first: TypedExpr) -> Result<TypedExpr, Refusal> {
         let mut left = self.logical_and_from(start, first)?;
         while *self.peek() == Token::PipePipe {
             self.advance();
@@ -8889,7 +8931,7 @@ impl<'a> Parser<'a> {
                     left: Box::new(left),
                     right: Box::new(right),
                 },
-            );
+            )?;
         }
         Ok(left)
     }
@@ -8902,7 +8944,7 @@ impl<'a> Parser<'a> {
 
     /// The `&&` chain whose first operand, `first`, is already read from
     /// `start`.
-    fn logical_and_from(&mut self, start: usize, first: TypedExpr) -> Result<TypedExpr, Refusal> {
+    fn logical_and_from(&mut self, start: Start, first: TypedExpr) -> Result<TypedExpr, Refusal> {
         let mut left = first;
         while *self.peek() == Token::AmpAmp {
             self.advance();
@@ -8914,7 +8956,7 @@ impl<'a> Parser<'a> {
                     left: Box::new(left),
                     right: Box::new(right),
                 },
-            );
+            )?;
         }
         Ok(left)
     }
@@ -8932,7 +8974,7 @@ impl<'a> Parser<'a> {
                     left: Box::new(left),
                     right: Box::new(right),
                 },
-            );
+            )?;
         }
         Ok(left)
     }
@@ -8950,7 +8992,7 @@ impl<'a> Parser<'a> {
                     left: Box::new(left),
                     right: Box::new(right),
                 },
-            );
+            )?;
         }
         Ok(left)
     }
@@ -8968,7 +9010,7 @@ impl<'a> Parser<'a> {
                     left: Box::new(left),
                     right: Box::new(right),
                 },
-            );
+            )?;
         }
         Ok(left)
     }
@@ -8991,7 +9033,7 @@ impl<'a> Parser<'a> {
                     left: Box::new(left),
                     right: Box::new(right),
                 },
-            );
+            )?;
         }
         Ok(left)
     }
@@ -9016,7 +9058,7 @@ impl<'a> Parser<'a> {
                     left: Box::new(left),
                     right: Box::new(right),
                 },
-            );
+            )?;
         }
         Ok(left)
     }
@@ -9040,7 +9082,7 @@ impl<'a> Parser<'a> {
                     left: Box::new(left),
                     right: Box::new(right),
                 },
-            );
+            )?;
         }
         Ok(left)
     }
@@ -9063,7 +9105,7 @@ impl<'a> Parser<'a> {
                     left: Box::new(left),
                     right: Box::new(right),
                 },
-            );
+            )?;
         }
         Ok(left)
     }
@@ -9087,7 +9129,7 @@ impl<'a> Parser<'a> {
                     left: Box::new(left),
                     right: Box::new(right),
                 },
-            );
+            )?;
         }
         Ok(left)
     }
@@ -9103,14 +9145,16 @@ impl<'a> Parser<'a> {
         };
         if let Some(op) = op {
             self.advance();
+            self.enter()?;
             let operand = self.parse_unary()?;
-            return Ok(self.node(
+            self.depth.leave();
+            return self.node(
                 start,
                 ExprKind::Unary {
                     op,
                     operand: Box::new(operand),
                 },
-            ));
+            );
         }
         self.parse_postfix()
     }
@@ -9138,7 +9182,7 @@ impl<'a> Parser<'a> {
                             object: Box::new(expr),
                             property: prop,
                         },
-                    );
+                    )?;
                 }
                 Token::LBracket => {
                     self.advance();
@@ -9150,7 +9194,7 @@ impl<'a> Parser<'a> {
                             object: Box::new(expr),
                             index: Box::new(index),
                         },
-                    );
+                    )?;
                 }
                 Token::LParen => {
                     self.advance();
@@ -9166,7 +9210,7 @@ impl<'a> Parser<'a> {
                             into_destination: false,
                             storage: None,
                         },
-                    ))?;
+                    )?)?;
                 }
                 _ => break,
             }
@@ -9177,18 +9221,18 @@ impl<'a> Parser<'a> {
     fn parse_primary(&mut self) -> Result<TypedExpr, Refusal> {
         let start = self.start();
         match self.advance().clone() {
-            Token::Number(n) => Ok(self.node(start, ExprKind::NumberLit(n))),
-            Token::String { value } => Ok(self.node(start, ExprKind::StringLit { value })),
-            Token::Ident(s) if s == "true" => Ok(self.node(start, ExprKind::BoolLit(true))),
-            Token::Ident(s) if s == "false" => Ok(self.node(start, ExprKind::BoolLit(false))),
-            Token::Ident(s) if s == "null" => Ok(self.node(start, ExprKind::NullLit)),
-            Token::Ident(s) => Ok(self.node(start, ExprKind::Ident(s))),
+            Token::Number(n) => self.node(start, ExprKind::NumberLit(n)),
+            Token::String { value } => self.node(start, ExprKind::StringLit { value }),
+            Token::Ident(s) if s == "true" => self.node(start, ExprKind::BoolLit(true)),
+            Token::Ident(s) if s == "false" => self.node(start, ExprKind::BoolLit(false)),
+            Token::Ident(s) if s == "null" => self.node(start, ExprKind::NullLit),
+            Token::Ident(s) => self.node(start, ExprKind::Ident(s)),
             Token::LParen => {
                 let inner = self.parse_conditional()?;
                 self.expect(&Token::RParen)?;
                 // The operand as written, parentheses and all.
                 Ok(TypedExpr {
-                    span: self.node(start, ExprKind::NullLit).span,
+                    span: Some(self.since(start)),
                     ..inner
                 })
             }

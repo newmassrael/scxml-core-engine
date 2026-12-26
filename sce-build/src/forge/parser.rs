@@ -426,7 +426,7 @@ fn forge_source_location_of(node: &roxmltree::Node, source_name: &str) -> Option
 /// the higher-level `parse_forge_with_imports` entry point; this
 /// lower-level helper reports the file-less version.
 pub fn detect_kind(content: &str) -> Result<Option<ForgeKind>, ForgeError> {
-    let doc = roxmltree::Document::parse(content).map_err(|e| XmlError::from_roxmltree(&e))?;
+    let doc = crate::nesting::document(content).map_err(|e| XmlError::from_refused(&e))?;
     let root = doc.root_element();
     Ok(detect_kind_from_node(&root)?)
 }
@@ -566,6 +566,8 @@ pub fn parse_forge_with_imports_and_plugin(
     // accidentally fold a `.scxml` suffix into generated symbols or
     // drop one from wire diagnostics.
     let diag = label.diagnostic_label;
+    // Before the schema's validator, which descends into the text too.
+    crate::nesting::shallow(content).map_err(|e| Located::unread(&e, diag))?;
     let xsd_outcome = crate::forge::xsd_validator::validate_or_skip(content, diag)
         .map_err(|e| Located::new(XmlError::SchemaValidation(e).into(), diag, None, None))?;
     // A build that cannot validate must not report the same success as one that
@@ -573,8 +575,7 @@ pub fn parse_forge_with_imports_and_plugin(
     // point so both say it the same way, once.
     crate::forge::xsd_validator::warn_if_not_validated(xsd_outcome);
 
-    let doc = roxmltree::Document::parse(content)
-        .map_err(|e| Located::new(XmlError::from_roxmltree(&e).into(), diag, None, None))?;
+    let doc = crate::nesting::document(content).map_err(|e| Located::unread(&e, diag))?;
     let root = doc.root_element();
 
     // Open before the first read: `sce:kind` below is an `sce:` attribute
@@ -23040,8 +23041,7 @@ pub fn parse_imports_only(
     content: &str,
     doc_name: &str,
 ) -> Result<Vec<ForgeImport>, Located<ForgeError>> {
-    let doc = roxmltree::Document::parse(content)
-        .map_err(|e| Located::new(XmlError::from_roxmltree(&e).into(), doc_name, None, None))?;
+    let doc = crate::nesting::document(content).map_err(|e| Located::unread(&e, doc_name))?;
     let root = doc.root_element();
     parse_imports(&root, doc_name)
 }
@@ -24359,8 +24359,7 @@ use crate::near_miss::edit_distance;
 /// stale one kind at a time, and this check must not be the thing that
 /// silently stops covering a kind added tomorrow.
 pub fn reject_unknown_sce_attrs(content: &str, doc_name: &str) -> Result<(), Located<ForgeError>> {
-    let doc = roxmltree::Document::parse(content)
-        .map_err(|e| Located::new(XmlError::from_roxmltree(&e).into(), doc_name, None, None))?;
+    let doc = crate::nesting::document(content).map_err(|e| Located::unread(&e, doc_name))?;
     reject_unknown_sce_attrs_below(&doc.root_element(), doc_name)
 }
 
@@ -25485,7 +25484,7 @@ mod located_tests {
         let xml = format!(
             "<p xmlns:sce=\"{SCE_NAMESPACE}\">\n  <data id=\"d\"\n        sce:type=\"a&amp;b\"/>\n</p>"
         );
-        let doc = roxmltree::Document::parse(&xml).expect("fixture parses");
+        let doc = crate::nesting::document(&xml).expect("fixture parses");
         let data = doc
             .root_element()
             .first_element_child()
@@ -25522,7 +25521,7 @@ mod located_tests {
     #[test]
     fn a_plain_value_is_reported_as_it_is() {
         let xml = format!("<p xmlns:sce=\"{SCE_NAMESPACE}\"><data sce:type=\"blob\"/></p>");
-        let doc = roxmltree::Document::parse(&xml).expect("fixture parses");
+        let doc = crate::nesting::document(&xml).expect("fixture parses");
         let data = doc
             .root_element()
             .first_element_child()
@@ -25557,7 +25556,7 @@ mod unexpected_child_tests {
     fn spells_the_stray_tag_and_the_candidates_as_the_document_does() {
         for prefix in ["sce", "x"] {
             let xml = format!(r#"<p xmlns:{prefix}="{SCE_NAMESPACE}"><{prefix}:flga/></p>"#);
-            let doc = roxmltree::Document::parse(&xml).expect("fixture parses");
+            let doc = crate::nesting::document(&xml).expect("fixture parses");
             let child = doc
                 .root_element()
                 .first_element_child()
@@ -25597,7 +25596,7 @@ mod filter_parameter_tests {
                  </datamodel>
                </scxml>"#
         );
-        let doc = roxmltree::Document::parse(&xml).expect("fixture parses");
+        let doc = crate::nesting::document(&xml).expect("fixture parses");
         match parse_filter(&doc.root_element(), DocumentLabel::symmetric("t.scxml")) {
             Ok(_) => None,
             Err(err) => match err.error {
@@ -25669,7 +25668,7 @@ mod type_attr_tests {
                  <data/>
                </scxml>"#
         );
-        let doc = roxmltree::Document::parse(&xml).expect("fixture parses");
+        let doc = crate::nesting::document(&xml).expect("fixture parses");
         let data = doc
             .root_element()
             .children()
@@ -25736,7 +25735,7 @@ mod call_argument_tests {
     /// The one statement `element` is, as an algorithm body reads it.
     fn statement(element: &str) -> Result<AlgorithmStmt, Located<ForgeError>> {
         let xml = format!(r#"<sce:body xmlns:sce="{SCE_NAMESPACE}">{element}</sce:body>"#);
-        let doc = roxmltree::Document::parse(&xml).expect("fixture parses");
+        let doc = crate::nesting::document(&xml).expect("fixture parses");
         let node = doc
             .root_element()
             .first_element_child()
@@ -25801,7 +25800,7 @@ mod unsigned_attr_tests {
     /// `n="value"`, read as `admits` — `None` when it is refused.
     fn read(value: &str, admits: UnsignedInt) -> Option<Option<u32>> {
         let xml = format!(r#"<t n="{value}"/>"#);
-        let doc = roxmltree::Document::parse(&xml).expect("fixture parses");
+        let doc = crate::nesting::document(&xml).expect("fixture parses");
         read_unsigned_attr(&doc.root_element(), "t.scxml", "<t>", ("n", false), admits).ok()
     }
 
@@ -25823,7 +25822,7 @@ mod unsigned_attr_tests {
         for text in ["4294967296", "0x10", "-1", "1.0", "", "+", "8 8"] {
             assert_eq!(read(text, UnsignedInt::NonNegative), None, "{text}");
         }
-        let doc = roxmltree::Document::parse("<t/>").expect("fixture parses");
+        let doc = crate::nesting::document("<t/>").expect("fixture parses");
         assert_eq!(
             read_unsigned_attr(
                 &doc.root_element(),
@@ -26354,7 +26353,7 @@ mod frequency_tests {
     fn a_frequency_is_one_of_its_two_values_and_any_other_is_refused() {
         let read = |attr: &str| {
             let xml = format!("<scxml xmlns:sce=\"{SCE_NAMESPACE}\"{attr}/>");
-            let doc = roxmltree::Document::parse(&xml).expect("fixture parses");
+            let doc = crate::nesting::document(&xml).expect("fixture parses");
             parse_frequency(&doc.root_element(), "probe.scxml").map_err(|e| e.to_string())
         };
         assert_eq!(read(""), Ok(CodecFrequency::PerMessage));
@@ -26390,7 +26389,7 @@ mod source_tests {
     fn a_source_is_one_of_its_two_values_and_in_place_is_positional() {
         let read = |attr: &str, encoding: CodecEncoding| {
             let xml = format!("<scxml xmlns:sce=\"{SCE_NAMESPACE}\"{attr}/>");
-            let doc = roxmltree::Document::parse(&xml).expect("fixture parses");
+            let doc = crate::nesting::document(&xml).expect("fixture parses");
             parse_source(&doc.root_element(), "probe.scxml", encoding).map_err(|e| e.to_string())
         };
         let positional = CodecEncoding::Positional;

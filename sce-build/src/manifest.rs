@@ -204,7 +204,7 @@ impl DocumentKind {
     /// there is no reading to publish.
     pub fn of(content: &str) -> Option<Self> {
         use crate::forge::model::{ForgeKind, SCE_NAMESPACE};
-        let doc = roxmltree::Document::parse(content).ok()?;
+        let doc = crate::nesting::document(content).ok()?;
         let root = doc.root_element();
         let (name, declared) = match crate::forge::parser::detect_kind_from_node(&root) {
             Ok(Some(kind)) => (kind.as_attr(), true),

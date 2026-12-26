@@ -2401,6 +2401,13 @@ name = "a_c11_image_links_no_engine_procedure_its_machine_never_calls"
 path = "tests/a_c11_image_links_no_engine_procedure_its_machine_never_calls.rs"
 required-features = ["cli"]
 
+# How deep a document may nest (sce_build::nesting): what is read at the limit and
+# what is refused past it. It runs `sce-codegen`, so it carries the `cli` gate.
+[[test]]
+name = "what_nests_is_read_to_the_limit_and_refused_past_it"
+path = "tests/what_nests_is_read_to_the_limit_and_refused_past_it.rs"
+required-features = ["cli"]
+
 # A C11 machine writes its `<log>` through the log seams the deployment defines
 # (docs/adr/0110 D2). It runs `sce-codegen`, so it carries the `cli` gate.
 [[test]]

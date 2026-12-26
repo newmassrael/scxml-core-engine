@@ -43,12 +43,35 @@
  * falls back to the rewriter, which is what lets this be adopted one
  * class of expression at a time instead of all at once.
  *
+ * ## The stack it takes
+ *
+ * These functions work on the stack of the thread that calls them, and go a
+ * call deeper for each level the text nests. How deep a text may nest is
+ * bounded: past 256 levels it is refused, as any text the frontend does not
+ * read is (docs/SCE_ACCEPTED_SUBSET.md §3.10). So what they take is bounded
+ * too, and a thread that calls one has `SCE_LOWERING_STACK_KIB` left.
+ *
+ * That number is of the build cmake/SCEBuildLowering.cmake makes, which is
+ * optimised, and is more than twice what the deepest text takes on Linux on
+ * x86-64 (2.1 MiB): the rest is for the frames of another system and another
+ * processor. A library built without optimisation takes several times as much,
+ * and no number is stated for one.
+ *
+ * The first thread of a program has 8 MiB on Linux and macOS and 1 MiB on
+ * Windows. A thread that is started has what its starter gives it, which is
+ * 1 MiB for one of Java and 128 KiB for one of musl where nobody says.
+ *
  * ## Ownership
  *
  * A non-NULL result is the caller's, and is released exactly once with
  * `sce_lower_free`. A scope handle is the caller's from `sce_scope_new`
  * to `sce_scope_free`.
  */
+
+/// The KiB of stack a thread that calls `sce_scope_declare_chunk` or an
+/// `sce_lower_*` of an optimised build has left.
+/// `sce-build/tests/ffi_header_parity.rs` holds the deepest text to half of it.
+#define SCE_LOWERING_STACK_KIB 6144
 
 extern "C" {
 

@@ -626,7 +626,7 @@ mod tests {
         let printed = print(&m, &EN, Page::a4_portrait(7.0)).expect("fits");
         for p in &printed {
             let svg = render(p);
-            let doc = roxmltree::Document::parse(&svg).expect("well-formed");
+            let doc = crate::nesting::document(&svg).expect("well-formed");
             let texts: Vec<&str> = doc
                 .descendants()
                 .filter(|n| n.has_tag_name("text"))
@@ -673,7 +673,7 @@ mod tests {
         for p in print(&m, &EN, Page::a4_portrait(7.0)).expect("fits") {
             let plain = render(&p);
             let framed = with_margin(&plain, 10.0).expect("a figure this module wrote");
-            let doc = roxmltree::Document::parse(&framed).expect("well-formed");
+            let doc = crate::nesting::document(&framed).expect("well-formed");
             let root = doc.root_element();
             assert_eq!(
                 root.attribute("width"),

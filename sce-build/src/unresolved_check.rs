@@ -410,14 +410,7 @@ fn forge_markers(
     // content a moment ago — but returning `Ok(vec![])` here would report
     // "no unresolved markers" for a document nobody could read, which is
     // the shape this whole module exists to refuse.
-    let doc = roxmltree::Document::parse(content).map_err(|e| {
-        Located::new(
-            crate::forge::error::XmlError::from_roxmltree(&e).into(),
-            source_name.to_string(),
-            None,
-            None,
-        )
-    })?;
+    let doc = crate::nesting::document(content).map_err(|e| Located::unread(&e, source_name))?;
     Ok(markers_in(&doc.root_element(), source_name)
         .into_iter()
         .map(|(label, mut marker)| {

@@ -140,7 +140,7 @@ const SCXML_NAMESPACE: &str = "http://www.w3.org/2005/07/scxml";
 /// that names a file is not a standard document and is left to the reader of
 /// that file.
 pub fn import_sources(content: &str) -> Vec<String> {
-    let Ok(document) = roxmltree::Document::parse(content) else {
+    let Ok(document) = crate::nesting::document(content) else {
         return Vec::new();
     };
     document

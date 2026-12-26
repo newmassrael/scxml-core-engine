@@ -18,15 +18,18 @@
 //! - The deepest the generator goes, measured here, is under half of it.
 //!
 //! What is measured is the build this runs in. The suite builds the generator
-//! at level 1, where a frame is a fraction of what it is at level 0, so a green
-//! run here says little of level 0; the figures of that level are beside
-//! `stack::BYTES`, and the lanes that build a generator with a build script run
-//! it. `cargo test --profile dev` judges level 0 here.
+//! at level 1, where a frame is a fraction of what it is at level 0, which is
+//! what every build script and a plain build have. So the suite judges level 1,
+//! and holds it to the share that what level 0 took leaves of that half
+//! ([`AT_LEVEL_0`]); level 0 itself is judged by the lanes that build and run a
+//! generator at it, the hosted ones of Windows among them, and here by `cargo
+//! test --profile dev`.
 #![cfg(feature = "cli")]
 
 mod common;
 
 use common::generator_sources;
+use sce_build::nesting::DEEPEST;
 use sce_build::stack;
 use sce_rust_runtime::stack_meter::on_a_measured_stack;
 use std::collections::BTreeSet;
@@ -103,14 +106,14 @@ fn measured(arguments: &[&str]) -> Option<usize> {
     (figure != "more").then(|| figure.parse().expect("the figure is a number"))
 }
 
-/// The nesting the size is stated for, of the elements of a document and of an
-/// expression.
-const LEVELS: usize = 256;
-
-/// An algorithm whose blocks nest [`LEVELS`] deep, with an expression as deep in
-/// the innermost: of the forms measured at level 0, the two that take the most
-/// of the stack a level, one within the other.
+/// An algorithm whose elements nest as deep as a document's may
+/// ([`sce_build::nesting::DEEPEST`]), blocks within blocks, with an expression as
+/// deep as one may nest in the innermost: of the forms measured at level 0, the
+/// two that take the most of the stack a level, one within the other.
 fn deepest_document() -> String {
+    // What the blocks are within, the document and its body, and what the
+    // innermost holds are levels too.
+    let blocks = DEEPEST - 3;
     format!(
         r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        version="1.0" sce:kind="algorithm" name="deep">
@@ -124,17 +127,36 @@ fn deepest_document() -> String {
     <sce:return expr="b"/>
   </sce:body>
 </scxml>"#,
-        open = r#"<sce:if cond="a &gt; 1">"#.repeat(LEVELS),
-        close = "</sce:if>".repeat(LEVELS),
-        parentheses = "(".repeat(LEVELS),
-        closed = " % 7)".repeat(LEVELS),
+        open = r#"<sce:if cond="a &gt; 1">"#.repeat(blocks),
+        close = "</sce:if>".repeat(blocks),
+        parentheses = "(".repeat(DEEPEST),
+        closed = " % 7)".repeat(DEEPEST),
     )
 }
 
+/// The stack [`deepest_document`] takes in a generator built at level 0, from
+/// what was measured of one on 2026-12-27: the command line, and each of the
+/// blocks and of the parentheses within one another.
+const AT_LEVEL_0: usize = 2_662_335 + (DEEPEST - 3) * 122_416 + DEEPEST * 45_600;
+
+/// The stack it took at level 1, measured on the same day.
+const AT_LEVEL_1: usize = 6_216_567;
+
+/// The most of the stack a command may take here: half of what is stated, and
+/// at another level than 0 the share of it that level 0 leaves.
+fn allowed() -> usize {
+    let half = stack::BYTES / 2;
+    match env!("SCE_BUILD_OPT_LEVEL") {
+        "0" => half,
+        // Multiplied first, since the quotient of the two is no whole number.
+        _ => half * AT_LEVEL_1 / AT_LEVEL_0,
+    }
+}
+
 /// The command line, and the document that takes the most of the stack, take
-/// less than half of what is stated. Red if `stack::BYTES` is 1 MiB, and where a
-/// frame every level of a document goes through has grown past what is stated
-/// for it.
+/// less than half of what is stated, at the level this is built at and by what
+/// is known of level 0. Red if `stack::BYTES` is 1 MiB, and where a frame every
+/// level of a document goes through has grown past what is stated for it.
 #[test]
 fn the_generator_works_within_half_of_its_stack() {
     let scratch = tempfile::tempdir().expect("a scratch directory");
@@ -146,12 +168,13 @@ fn the_generator_works_within_half_of_its_stack() {
         ["check", document, "-l", "rust"].as_slice(),
     ] {
         let used = measured(arguments);
-        println!("{arguments:?}: {used:?} of {} bytes", stack::BYTES);
         assert!(
-            used.is_some(),
-            "`sce-codegen {}` takes more than half of the {} bytes of stack the generator \
-             states (sce-build/src/stack.rs). Find the frame that has grown, or state more",
+            used.is_some_and(|used| used <= allowed()),
+            "`sce-codegen {}` takes {used:?} bytes of stack, and at this level it may take {} of \
+             the {} the generator states (sce-build/src/stack.rs). Find the frame that has \
+             grown, or state more",
             arguments.join(" "),
+            allowed(),
             stack::BYTES
         );
     }

@@ -28,6 +28,12 @@
 
 use std::path::{Path, PathBuf};
 
+use sce_build::ecmascript::{
+    to_lua_condition, to_lua_location, to_lua_script, to_lua_value, DocumentScope,
+};
+use sce_build::nesting::DEEPEST;
+use sce_rust_runtime::stack_meter::on_a_measured_stack;
+
 const SURFACE: &str = "sce-build/crates/facade/ffi.rs";
 const HEADER: &str = "sce/include/scripting/SceLowering.h";
 
@@ -141,4 +147,136 @@ fn ffi_header_matches_surface() {
          That is a clean compile and a link error — or, if some other \
          library happens to define the symbol, something far worse."
     );
+}
+
+/// The stack the header states a caller owes a lowering, in bytes.
+fn stated_stack() -> usize {
+    let header = read(HEADER);
+    let stated = header
+        .lines()
+        .find_map(|line| line.strip_prefix("#define SCE_LOWERING_STACK_KIB "))
+        .unwrap_or_else(|| panic!("{HEADER} states the stack a lowering takes"));
+    stated
+        .trim()
+        .parse::<usize>()
+        .unwrap_or_else(|e| panic!("SCE_LOWERING_STACK_KIB of {HEADER}: {e}"))
+        * 1024
+}
+
+/// The most stack a lowering may take here: half of what the header states. It
+/// states nothing for a library built without optimisation, so there this is
+/// what is given to read what one takes.
+fn allowed() -> usize {
+    match env!("SCE_BUILD_OPT_LEVEL") {
+        "0" => 64 << 20,
+        _ => stated_stack() / 2,
+    }
+}
+
+/// A text that nests as many levels as it is asked for.
+type Nested = fn(usize) -> String;
+
+/// `held` within `levels` of `open` and `close`.
+fn within(open: &str, held: &str, close: &str, levels: usize) -> String {
+    format!("{}{held}{}", open.repeat(levels), close.repeat(levels))
+}
+
+/// What an expression nests, each in a way of its own.
+const EXPRESSIONS: &[(&str, Nested)] = &[
+    ("parentheses", |levels| within("(", "x", ")", levels)),
+    ("negations", |levels| within("!", "x", "", levels)),
+    ("a sum", |levels| within("", "x", " + x", levels)),
+    ("a path", |levels| within("", "x", ".y", levels)),
+    ("comparisons", |levels| within("", "x", " == x", levels)),
+    ("choices", |levels| within("", "x", " && x", levels)),
+    ("conditionals", |levels| within("x ? x : ", "x", "", levels)),
+    ("indices", |levels| within("x[", "x", "]", levels)),
+    ("arrays", |levels| within("[", "x", "]", levels)),
+    ("objects", |levels| within("{ y: ", "x", " }", levels)),
+    ("calls", |levels| within("x(", "x", ")", levels)),
+    ("functions", |levels| {
+        within("function () { return ", "x", "; }", levels)
+    }),
+];
+
+/// What a script nests that no expression does.
+const STATEMENTS: &[(&str, Nested)] = &[
+    ("blocks", |levels| {
+        within("if (x) { ", "x = 1;", " }", levels)
+    }),
+    ("loops", |levels| {
+        within("for (var i = 0; i < 2; i++) { ", "x = 1;", " }", levels)
+    }),
+];
+
+/// A lowering works on the stack of whoever calls it, which it cannot know, so
+/// the header says how much that has to be. What is as deep as the frontend
+/// reads takes half of it at most, in the build this runs in, which is an
+/// optimised one: the other half is for the frames of another compiler and
+/// another target.
+///
+/// What each takes is printed, which a failed run shows and `--nocapture`.
+///
+/// Turns red if the frontend reads deeper than the header knows of, or if a
+/// frame every level goes through has grown past what is stated for it.
+#[test]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn a_lowering_takes_half_of_the_stack_the_header_states_at_most() {
+    let allowed = allowed();
+    let mut deepest = (0, String::new());
+    let mut held = |what: String, lower: &(dyn Fn(usize, &mut DocumentScope) -> bool + Sync)| {
+        // Of a script the statement is a level, and what it assigns another, so
+        // how many levels of a text are read is asked of the frontend.
+        let (levels, used) = (1..=DEEPEST)
+            .rev()
+            .find_map(|levels| {
+                let (lowered, used) = on_a_measured_stack(allowed, |meter| {
+                    let mut scope = DocumentScope::installed();
+                    scope.declare("x");
+                    meter.measure(|| lower(levels, &mut scope))
+                });
+                assert!(
+                    !used.past_the_paint,
+                    "{what}, {levels} levels, takes more than {} KiB of stack, half of what \
+                     {HEADER} states of an optimised build. Find the frame that has grown, or \
+                     state more",
+                    allowed / 1024
+                );
+                lowered.then_some((levels, used))
+            })
+            .unwrap_or_else(|| panic!("{what} is lowered at no depth"));
+        // A function is an expression and its body a statement: two levels.
+        assert!(
+            levels >= DEEPEST / 2 - 2,
+            "{what} is lowered to {levels} levels and no deeper"
+        );
+        println!("{what}, {levels} levels: {} bytes", used.bytes);
+        if used.bytes > deepest.0 {
+            deepest = (used.bytes, what);
+        }
+    };
+    for &(what, nested) in EXPRESSIONS {
+        held(format!("{what} as a value"), &|levels, scope| {
+            to_lua_value(&nested(levels), scope).is_ok()
+        });
+        held(format!("{what} as a condition"), &|levels, scope| {
+            to_lua_condition(&nested(levels), scope).is_ok()
+        });
+        held(format!("{what} in a script"), &|levels, scope| {
+            to_lua_script(&format!("x = {};", nested(levels)), scope).is_ok()
+        });
+    }
+    for &(what, nested) in STATEMENTS {
+        held(format!("{what} in a script"), &|levels, scope| {
+            to_lua_script(&nested(levels), scope).is_ok()
+        });
+        held(format!("{what} declared"), &|levels, scope| {
+            scope.declare_chunk(&nested(levels));
+            true
+        });
+    }
+    held("indices of a location".to_string(), &|levels, _| {
+        to_lua_location(&within("x[", "x", "]", levels)).is_ok()
+    });
+    println!("{} takes the most: {} bytes", deepest.1, deepest.0);
 }

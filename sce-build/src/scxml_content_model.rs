@@ -559,7 +559,7 @@ mod tests {
         let text = format!(
             r#"<scxml xmlns="{NS}" xmlns:sce="http://sce.dev/ext" version="1.0">{body}</scxml>"#
         );
-        let document = roxmltree::Document::parse(&text).unwrap();
+        let document = crate::nesting::document(&text).unwrap();
         outside_content_model(&document.root_element(), Role::Statechart)
     }
 
@@ -622,7 +622,7 @@ mod tests {
         let text = "<scxml xmlns=\"http://www.w3.org/2005/07/scxml\" initial=\"a\">\n  \
                     <transition event=\"go\"><assign location=\"n\" expr=\"n + 1\"/></transition>\n  \
                     <state id=\"a\"/>\n</scxml>";
-        let document = roxmltree::Document::parse(text).unwrap();
+        let document = crate::nesting::document(text).unwrap();
         let found = outside_content_model(&document.root_element(), Role::Statechart);
         assert_eq!(found.len(), 1, "{found:?}");
         assert_eq!(
@@ -682,7 +682,7 @@ mod tests {
             "<scxml xmlns=\"{NS}\" version=\"1.0\">\n<state id=\"a\">\n  <initial/>\n  \
              <state id=\"b\"/>\n  <history id=\"h\">\n  </history>\n</state>\n</scxml>"
         );
-        let document = roxmltree::Document::parse(&text).unwrap();
+        let document = crate::nesting::document(&text).unwrap();
         let found = outside_content_model(&document.root_element(), Role::Statechart);
         let absent = Breach::Absent {
             child: "transition".into(),
@@ -702,7 +702,7 @@ mod tests {
     #[test]
     fn a_statechart_root_with_no_state_is_refused_and_a_declaration_root_is_not() {
         let text = format!("<scxml xmlns=\"{NS}\" version=\"1.0\"><datamodel/></scxml>");
-        let document = roxmltree::Document::parse(&text).unwrap();
+        let document = crate::nesting::document(&text).unwrap();
         let root = document.root_element();
         let found = outside_content_model(&root, Role::Statechart);
         let none_of = Breach::NoneOf {
@@ -818,7 +818,7 @@ mod tests {
         let text = format!(
             r#"<s:scxml xmlns:s="{NS}"><s:state id="a"><s:trnsition event="e"/><s:initial/></s:state></s:scxml>"#
         );
-        let document = roxmltree::Document::parse(&text).unwrap();
+        let document = crate::nesting::document(&text).unwrap();
         let found = outside_content_model(&document.root_element(), Role::Statechart);
         assert_eq!(found.len(), 2, "{found:?}");
         assert_eq!(

@@ -771,6 +771,11 @@ impl Stage {
 pub enum DiagnosticCode {
     #[serde(rename = "xml/parse")]
     XmlParse,
+    /// The document's elements nest deeper than the generator reads
+    /// ([`crate::nesting::DEEPEST`]). No `Fix`: what to take apart is the
+    /// author's.
+    #[serde(rename = "xml/too-deep")]
+    XmlTooDeep,
     #[serde(rename = "xml/schema-validation")]
     XmlSchemaValidation,
     // ── Top-level parser-entry errors (§wire-W4 α-strict). The two
@@ -1785,6 +1790,11 @@ pub enum DiagnosticCode {
     ExpressionEmpty,
     #[serde(rename = "expression/lex")]
     ExpressionLex,
+    /// The expression, or the script, nests deeper than the generator reads
+    /// ([`crate::nesting::DEEPEST`]). No `Fix`: where to break it is the
+    /// author's.
+    #[serde(rename = "expression/too-deep")]
+    ExpressionTooDeep,
     /// A string literal holds an escape the expression language does not read:
     /// a malformed `\x`, `\u` or `\u{…}`, a lone surrogate, and in a forge
     /// expression a legacy octal or a backslash before a character with no
@@ -5141,6 +5151,7 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
     &[
         // Xml
         XmlParse,
+        XmlTooDeep,
         XmlSchemaValidation,
         XmlFileNotFound,
         XmlWrongRootElement,
@@ -5410,6 +5421,7 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         // Expression
         ExpressionEmpty,
         ExpressionLex,
+        ExpressionTooDeep,
         ExpressionUnsupportedStringEscape,
         ExpressionUnsupportedConstruct,
         ExpressionUnsupportedBuiltin,
@@ -6354,6 +6366,7 @@ impl DiagnosticCode {
             // ── Forge expression language (SCE_FORGE.md §3.4) ────
             ExpressionEmpty
             | ExpressionLex
+            | ExpressionTooDeep
             | ExpressionUnsupportedStringEscape
             | ExpressionUnsupportedConstruct
             | ExpressionStrictEquality
@@ -7208,6 +7221,7 @@ impl DiagnosticCode {
             // the wire format honest; the message still carries the
             // repair guidance.
             XmlParse
+            | XmlTooDeep
             | XmlFileNotFound
             | XmlWrongRootElement
             | XmlXIncludeMissingHref
@@ -7483,6 +7497,7 @@ impl DiagnosticCode {
             | ValidationFeatureSelectionUndeclared
             | ValidationFeatureSelectionIncomplete => DerivationClass::Family,
             XmlParse
+            | XmlTooDeep
             | XmlSchemaValidation
             | XmlFileNotFound
             | XmlWrongRootElement
@@ -7713,6 +7728,7 @@ impl DiagnosticCode {
             | ReassemblyPerPeerQuotaBuildInvariantViolated
             | ExpressionEmpty
             | ExpressionLex
+            | ExpressionTooDeep
             | ExpressionUnsupportedStringEscape
             | ExpressionUnsupportedConstruct
             | ExpressionUnsupportedBuiltin
@@ -8256,6 +8272,7 @@ impl DiagnosticCode {
         use DiagnosticCode::*;
         match self {
             XmlParse => "xml/parse",
+            XmlTooDeep => "xml/too-deep",
             XmlSchemaValidation => "xml/schema-validation",
             XmlFileNotFound => "xml/file-not-found",
             XmlWrongRootElement => "xml/wrong-root-element",
@@ -8502,6 +8519,7 @@ impl DiagnosticCode {
             }
             ExpressionEmpty => "expression/empty",
             ExpressionLex => "expression/lex",
+            ExpressionTooDeep => "expression/too-deep",
             ExpressionUnsupportedStringEscape => "expression/unsupported-string-escape",
             ExpressionUnsupportedConstruct => "expression/unsupported-construct",
             ExpressionUnsupportedBuiltin => "expression/unsupported-builtin",
@@ -9720,6 +9738,16 @@ fn xml_fields(e: &XmlError) -> DiagnosticPayload {
             // across dependency bumps. `code|stage|file` identifies the
             // failure on its own — parsing stops at the first error, so
             // a document has one of these.
+            key_fragments: Vec::new(),
+        },
+        // The place of the first element that stands too deep locates it, and
+        // no value of the document stands for how deep it stands.
+        XmlError::TooDeep => DiagnosticPayload {
+            code: DiagnosticCode::XmlTooDeep,
+            stage: Stage::Xml,
+            expected: None,
+            actual: None,
+            fix: None,
             key_fragments: Vec::new(),
         },
         XmlError::SchemaValidation(_) => DiagnosticPayload {
@@ -15777,6 +15805,16 @@ fn expression_fields(e: &ExprError) -> DiagnosticPayload {
             fix: None,
             key_fragments: vec![position.to_string(), detail.clone()],
         },
+        // The span of the refusal locates it, and no token of the expression
+        // stands for how deep it nests.
+        ExprError::TooDeep => DiagnosticPayload {
+            code: DiagnosticCode::ExpressionTooDeep,
+            stage: Stage::Expression,
+            expected: None,
+            actual: None,
+            fix: None,
+            key_fragments: Vec::new(),
+        },
         ExprError::UnsupportedStringEscape {
             position,
             escape,
@@ -18047,6 +18085,11 @@ mod tests {
                 "forge/xml-parse",
                 ForgeError::Xml(XmlError::Parse("unexpected end tag </scxml>".into())),
                 r#"{"v":1,"id":"fnv1a:414d301b635e7145","code":"xml/parse","stage":"xml","message":"XML parse error: unexpected end tag </scxml>"}"#,
+            ),
+            (
+                "forge/xml-too-deep",
+                ForgeError::Xml(XmlError::TooDeep),
+                r#"{"v":1,"id":"fnv1a:0fe4b3b5af6cc91b","code":"xml/too-deep","stage":"xml","message":"the document's elements nest more than 256 levels deep, which is the most the generator reads"}"#,
             ),
             (
                 "forge/xml-file-not-found",
@@ -21626,6 +21669,11 @@ mod tests {
                 }
                 .into(),
                 r#"{"v":1,"id":"fnv1a:317e5d0fc5f07ffe","code":"expression/lex","stage":"expression","spec":"SCE Forge §3.4","message":"at position 7: unterminated string literal"}"#,
+            ),
+            (
+                "forge/expression-too-deep",
+                ExprError::TooDeep.into(),
+                r#"{"v":1,"id":"fnv1a:c8da2605830547d5","code":"expression/too-deep","stage":"expression","spec":"SCE Forge §3.4","message":"the expression nests more than 256 levels deep, which is the most the generator reads. Each operator of a chain `a + b + c` holds what stands before it: write a long chain as groups in parentheses"}"#,
             ),
             (
                 // `'c\d'` in a forge expression: the escape as written rides
@@ -28099,6 +28147,7 @@ mod tests {
 
             // ── Deterministic fix or no fix; expected=None ────
             XmlParse
+            | XmlTooDeep
             // docs/adr/0109, D11: which step accounts for a name is the
             // author's to choose, so none carries a fix or an `expected`.
             | ValidationMigrationNotTotal
@@ -28471,6 +28520,7 @@ mod tests {
             | ReassemblyPerPeerQuotaBuildInvariantViolated
             | ExpressionEmpty
             | ExpressionLex
+            | ExpressionTooDeep
             // The escape as written rides `actual`; the character meant is
             // not known from it, so there is no fix and no `expected`.
             | ExpressionUnsupportedStringEscape
@@ -30051,6 +30101,7 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             // pair of claims its rename exists to stop.
             ValidationKindBasisMalformed
             | XmlParse
+            | XmlTooDeep
             | XmlSchemaValidation
             | XmlFileNotFound
             | XmlWrongRootElement
@@ -30268,6 +30319,8 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | ReassemblyPerPeerQuotaBuildInvariantViolated
             | ExpressionEmpty
             | ExpressionLex
+            // Raised by the parsers while the tree is built.
+            | ExpressionTooDeep
             // Raised by the lexer, before any tree of the expression exists,
             // as `expression/lex` is.
             | ExpressionUnsupportedStringEscape

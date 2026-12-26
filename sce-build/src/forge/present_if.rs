@@ -26,6 +26,7 @@
 //! judged against the codec by the parser (`validate_codec_present_if_predicates`).
 
 use crate::forge::model::{PresentIfAtom, PresentIfComparison, PresentIfOp, PresentIfPredicate};
+use crate::nesting::{too_deep, Depth};
 use crate::scxml_identifier::is_code_identifier;
 
 /// The formula `raw` states, or why it states none.
@@ -34,6 +35,7 @@ pub fn parse(raw: &str) -> Result<PresentIfPredicate, String> {
     let mut reader = Reader {
         tokens: &tokens,
         at: 0,
+        depth: Depth::default(),
     };
     let formula = reader.disjunction()?;
     match reader.peek() {
@@ -136,6 +138,8 @@ fn tokens(raw: &str) -> Result<Vec<Token<'_>>, String> {
 struct Reader<'t, 'a> {
     tokens: &'t [Token<'a>],
     at: usize,
+    /// How many `!` and `(` it is inside of.
+    depth: Depth,
 }
 
 impl<'a> Reader<'_, 'a> {
@@ -163,11 +167,21 @@ impl<'a> Reader<'_, 'a> {
         Ok(flat(each, false))
     }
 
+    /// The reader goes into what a `!` or a `(` holds.
+    fn enter(&mut self) -> Result<(), String> {
+        self.depth
+            .enter()
+            .map_err(|_| too_deep("the formula nests"))
+    }
+
     /// `unary := "!" unary | primary`
     fn unary(&mut self) -> Result<PresentIfPredicate, String> {
         if matches!(self.peek(), Some(Token::Not)) {
             self.at += 1;
-            return Ok(self.unary()?.negation());
+            self.enter()?;
+            let negated = self.unary()?.negation();
+            self.depth.leave();
+            return Ok(negated);
         }
         self.primary()
     }
@@ -180,7 +194,9 @@ impl<'a> Reader<'_, 'a> {
         self.at += 1;
         match token {
             Token::Open => {
+                self.enter()?;
                 let inner = self.disjunction()?;
+                self.depth.leave();
                 if !matches!(self.peek(), Some(Token::Close)) {
                     return Err("a '(' is not closed by a ')'".to_string());
                 }

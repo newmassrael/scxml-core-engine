@@ -319,7 +319,7 @@ mod tests {
     /// Refuse the `expr` of `document`'s root element, returning where the
     /// refusal is placed and the operation it names.
     fn refuse_expr(document: &str) -> ((Option<u32>, Option<u32>), Option<String>) {
-        let document = roxmltree::Document::parse(document).expect("the fixture parses");
+        let document = crate::nesting::document(document).expect("the fixture parses");
         let node = document.root_element();
         let spelling = AttributeSpelling::of(&node, None, "expr");
         let site = ExpressionSite::new(node.attribute("expr").expect("an expr"), spelling.as_ref());

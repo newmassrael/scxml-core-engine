@@ -29,6 +29,7 @@
 use super::{BinOp, Expr, ExprKind, LogicalOp, Name, Refusal, Span, Stmt, UnaryOp, UpdateOp};
 use crate::forge::error::ExprError;
 use crate::forge::expr::{tokenize_spanned, LexMode, Token};
+use crate::nesting::Depth;
 
 /// Parse a single ECMAScript expression — the whole input must be consumed.
 ///
@@ -44,7 +45,7 @@ pub fn parse_expression(source: &str) -> Result<Expr, Refusal> {
     }
     let (tokens, spans) = tokenize_spanned(trimmed, LexMode::EcmaScript)?;
     let mut parser = Parser::new(&tokens, &spans);
-    let expr = parser.parse_assignment()?;
+    let expr = parser.assignment()?;
     // A trailing `;` is what `<data expr="new testobject();">` writes: the
     // author copied a statement into an attribute that takes an expression.
     // W3C's own corpus does it, so it is accepted and dropped rather than
@@ -71,6 +72,9 @@ struct Parser<'a> {
     /// One range per token, `Eof` taking the empty range at the end.
     spans: &'a [Span],
     pos: usize,
+    /// How deep what is read nests, which is held to
+    /// [`crate::nesting::DEEPEST`].
+    depth: Depth,
 }
 
 impl<'a> Parser<'a> {
@@ -79,6 +83,7 @@ impl<'a> Parser<'a> {
             tokens,
             spans,
             pos: 0,
+            depth: Depth::default(),
         }
     }
 
@@ -155,6 +160,63 @@ impl<'a> Parser<'a> {
         error.at(Some(self.span_at(self.pos.saturating_sub(1))))
     }
 
+    /// The reader goes into what one construct holds. Refused where it is as
+    /// deep as it goes, at the token that would take it deeper.
+    fn enter(&mut self) -> Result<(), Refusal> {
+        self.depth
+            .enter()
+            .map_err(|_| self.refuse_next(ExprError::TooDeep))
+    }
+
+    /// The construct whose parts were read since `mark`, read whole. Refused
+    /// where it nests deeper than a script is read.
+    fn close(&mut self, mark: usize) -> Result<(), Refusal> {
+        self.depth
+            .close(mark)
+            .map_err(|_| self.refuse_last(ExprError::TooDeep))
+    }
+
+    /// A node of `kind`, holding every operand read since `mark`.
+    fn node(&mut self, mark: usize, kind: ExprKind, span: Span) -> Result<Expr, Refusal> {
+        self.close(mark)?;
+        Ok(Expr::new(kind, span))
+    }
+
+    /// `left op right`, read from the first byte of `left` to the last of
+    /// `right`.
+    fn binary(&mut self, mark: usize, op: BinOp, left: Expr, right: Expr) -> Result<Expr, Refusal> {
+        let span = left.span.start..right.span.end;
+        self.node(
+            mark,
+            ExprKind::Binary {
+                op,
+                left: Box::new(left),
+                right: Box::new(right),
+            },
+            span,
+        )
+    }
+
+    /// `left && right` / `left || right`, spanned as [`Self::binary`] spans.
+    fn logical(
+        &mut self,
+        mark: usize,
+        op: LogicalOp,
+        left: Expr,
+        right: Expr,
+    ) -> Result<Expr, Refusal> {
+        let span = left.span.start..right.span.end;
+        self.node(
+            mark,
+            ExprKind::Logical {
+                op,
+                left: Box::new(left),
+                right: Box::new(right),
+            },
+            span,
+        )
+    }
+
     fn expect(&mut self, expected: &Token) -> Result<(), Refusal> {
         let got = self.advance();
         if &got == expected {
@@ -197,8 +259,18 @@ impl<'a> Parser<'a> {
         Ok(stmts)
     }
 
-    /// One statement, or a braced block flattened into the caller's list.
+    /// One statement, or a braced block flattened into the caller's list. A
+    /// statement holds statements, and the reader is a level deeper within it.
     fn parse_statement(&mut self) -> Result<Stmt, Refusal> {
+        self.enter()?;
+        let mark = self.depth.mark();
+        let statement = self.statement()?;
+        self.close(mark)?;
+        self.depth.leave();
+        Ok(statement)
+    }
+
+    fn statement(&mut self) -> Result<Stmt, Refusal> {
         if self.eat(&Token::Semi) {
             return Ok(Stmt::Empty);
         }
@@ -392,8 +464,18 @@ impl<'a> Parser<'a> {
 
     // ── Expressions ─────────────────────────────────────────────────
 
+    /// One expression, which every bracket, every argument and every arm of a
+    /// conditional holds: the reader is a level deeper within it.
     fn parse_assignment(&mut self) -> Result<Expr, Refusal> {
+        self.enter()?;
+        let expr = self.assignment()?;
+        self.depth.leave();
+        Ok(expr)
+    }
+
+    fn assignment(&mut self) -> Result<Expr, Refusal> {
         let start = self.start();
+        let mark = self.depth.mark();
         let left = self.parse_conditional()?;
         let op = match self.peek() {
             Token::Assign => None,
@@ -402,18 +484,20 @@ impl<'a> Parser<'a> {
         };
         self.advance();
         let value = self.parse_assignment()?;
-        Ok(Expr::new(
+        self.node(
+            mark,
             ExprKind::Assign {
                 op,
                 target: Box::new(left),
                 value: Box::new(value),
             },
             self.since(start),
-        ))
+        )
     }
 
     fn parse_conditional(&mut self) -> Result<Expr, Refusal> {
         let start = self.start();
+        let mark = self.depth.mark();
         let condition = self.parse_logical_or()?;
         if !self.eat(&Token::Question) {
             return Ok(condition);
@@ -421,62 +505,69 @@ impl<'a> Parser<'a> {
         let consequent = self.parse_assignment()?;
         self.expect(&Token::Colon)?;
         let alternate = self.parse_assignment()?;
-        Ok(Expr::new(
+        self.node(
+            mark,
             ExprKind::Conditional {
                 condition: Box::new(condition),
                 consequent: Box::new(consequent),
                 alternate: Box::new(alternate),
             },
             self.since(start),
-        ))
+        )
     }
 
     fn parse_logical_or(&mut self) -> Result<Expr, Refusal> {
+        let mark = self.depth.mark();
         let mut left = self.parse_logical_and()?;
         while self.eat(&Token::PipePipe) {
             let right = self.parse_logical_and()?;
-            left = logical(LogicalOp::Or, left, right);
+            left = self.logical(mark, LogicalOp::Or, left, right)?;
         }
         Ok(left)
     }
 
     fn parse_logical_and(&mut self) -> Result<Expr, Refusal> {
+        let mark = self.depth.mark();
         let mut left = self.parse_bitwise_or()?;
         while self.eat(&Token::AmpAmp) {
             let right = self.parse_bitwise_or()?;
-            left = logical(LogicalOp::And, left, right);
+            left = self.logical(mark, LogicalOp::And, left, right)?;
         }
         Ok(left)
     }
 
     fn parse_bitwise_or(&mut self) -> Result<Expr, Refusal> {
+        let mark = self.depth.mark();
         let mut left = self.parse_bitwise_xor()?;
         while self.eat(&Token::Pipe) {
             let right = self.parse_bitwise_xor()?;
-            left = binary(BinOp::BitOr, left, right);
+            left = self.binary(mark, BinOp::BitOr, left, right)?;
         }
         Ok(left)
     }
 
     fn parse_bitwise_xor(&mut self) -> Result<Expr, Refusal> {
+        let mark = self.depth.mark();
         let mut left = self.parse_bitwise_and()?;
         while self.eat(&Token::Caret) {
             let right = self.parse_bitwise_and()?;
-            left = binary(BinOp::BitXor, left, right);
+            left = self.binary(mark, BinOp::BitXor, left, right)?;
         }
         Ok(left)
     }
 
     fn parse_bitwise_and(&mut self) -> Result<Expr, Refusal> {
+        let mark = self.depth.mark();
         let mut left = self.parse_equality()?;
         while self.eat(&Token::Amp) {
             let right = self.parse_equality()?;
-            left = binary(BinOp::BitAnd, left, right);
+            left = self.binary(mark, BinOp::BitAnd, left, right)?;
         }
         Ok(left)
     }
 
     fn parse_equality(&mut self) -> Result<Expr, Refusal> {
+        let mark = self.depth.mark();
         let mut left = self.parse_relational()?;
         loop {
             let op = match self.peek() {
@@ -488,11 +579,12 @@ impl<'a> Parser<'a> {
             };
             self.advance();
             let right = self.parse_relational()?;
-            left = binary(op, left, right);
+            left = self.binary(mark, op, left, right)?;
         }
     }
 
     fn parse_relational(&mut self) -> Result<Expr, Refusal> {
+        let mark = self.depth.mark();
         let mut left = self.parse_shift()?;
         loop {
             let op = match self.peek() {
@@ -506,11 +598,12 @@ impl<'a> Parser<'a> {
             };
             self.advance();
             let right = self.parse_shift()?;
-            left = binary(op, left, right);
+            left = self.binary(mark, op, left, right)?;
         }
     }
 
     fn parse_shift(&mut self) -> Result<Expr, Refusal> {
+        let mark = self.depth.mark();
         let mut left = self.parse_additive()?;
         loop {
             let op = match self.peek() {
@@ -521,11 +614,12 @@ impl<'a> Parser<'a> {
             };
             self.advance();
             let right = self.parse_additive()?;
-            left = binary(op, left, right);
+            left = self.binary(mark, op, left, right)?;
         }
     }
 
     fn parse_additive(&mut self) -> Result<Expr, Refusal> {
+        let mark = self.depth.mark();
         let mut left = self.parse_multiplicative()?;
         loop {
             let op = match self.peek() {
@@ -535,11 +629,12 @@ impl<'a> Parser<'a> {
             };
             self.advance();
             let right = self.parse_multiplicative()?;
-            left = binary(op, left, right);
+            left = self.binary(mark, op, left, right)?;
         }
     }
 
     fn parse_multiplicative(&mut self) -> Result<Expr, Refusal> {
+        let mark = self.depth.mark();
         let mut left = self.parse_unary()?;
         loop {
             let op = match self.peek() {
@@ -550,12 +645,13 @@ impl<'a> Parser<'a> {
             };
             self.advance();
             let right = self.parse_unary()?;
-            left = binary(op, left, right);
+            left = self.binary(mark, op, left, right)?;
         }
     }
 
     fn parse_unary(&mut self) -> Result<Expr, Refusal> {
         let start = self.start();
+        let mark = self.depth.mark();
         let op = match self.peek() {
             Token::Minus => Some(UnaryOp::Neg),
             Token::Plus => Some(UnaryOp::Pos),
@@ -566,14 +662,17 @@ impl<'a> Parser<'a> {
         };
         if let Some(op) = op {
             self.advance();
+            self.enter()?;
             let operand = self.parse_unary()?;
-            return Ok(Expr::new(
+            self.depth.leave();
+            return self.node(
+                mark,
                 ExprKind::Unary {
                     op,
                     operand: Box::new(operand),
                 },
                 self.since(start),
-            ));
+            );
         }
         let update = match self.peek() {
             Token::PlusPlus => Some(UpdateOp::Inc),
@@ -582,20 +681,24 @@ impl<'a> Parser<'a> {
         };
         if let Some(op) = update {
             self.advance();
+            self.enter()?;
             let target = self.parse_unary()?;
-            return Ok(Expr::new(
+            self.depth.leave();
+            return self.node(
+                mark,
                 ExprKind::Update {
                     op,
                     prefix: true,
                     target: Box::new(target),
                 },
                 self.since(start),
-            ));
+            );
         }
         self.parse_postfix()
     }
 
     fn parse_postfix(&mut self) -> Result<Expr, Refusal> {
+        let mark = self.depth.mark();
         let mut expr = self.parse_primary()?;
         loop {
             let start = expr.span.start;
@@ -608,13 +711,14 @@ impl<'a> Parser<'a> {
                         text: name.text,
                         span: self.since(accessor),
                     };
-                    expr = Expr::new(
+                    expr = self.node(
+                        mark,
                         ExprKind::Member {
                             object: Box::new(expr),
                             property,
                         },
                         self.since(start),
-                    );
+                    )?;
                 }
                 Token::LBracket => {
                     let accessor = self.start();
@@ -650,39 +754,42 @@ impl<'a> Parser<'a> {
                             index: Box::new(Expr::new(kind, index.span)),
                         },
                     };
-                    expr = Expr::new(kind, self.since(start));
+                    expr = self.node(mark, kind, self.since(start))?;
                 }
                 Token::LParen => {
                     let args = self.parse_arguments()?;
-                    expr = Expr::new(
+                    expr = self.node(
+                        mark,
                         ExprKind::Call {
                             callee: Box::new(expr),
                             args,
                         },
                         self.since(start),
-                    );
+                    )?;
                 }
                 Token::PlusPlus => {
                     self.advance();
-                    expr = Expr::new(
+                    expr = self.node(
+                        mark,
                         ExprKind::Update {
                             op: UpdateOp::Inc,
                             prefix: false,
                             target: Box::new(expr),
                         },
                         self.since(start),
-                    );
+                    )?;
                 }
                 Token::MinusMinus => {
                     self.advance();
-                    expr = Expr::new(
+                    expr = self.node(
+                        mark,
                         ExprKind::Update {
                             op: UpdateOp::Dec,
                             prefix: false,
                             target: Box::new(expr),
                         },
                         self.since(start),
-                    );
+                    )?;
                 }
                 _ => return Ok(expr),
             }
@@ -706,10 +813,11 @@ impl<'a> Parser<'a> {
 
     fn parse_primary(&mut self) -> Result<Expr, Refusal> {
         let start = self.start();
+        let mark = self.depth.mark();
         match self.peek().clone() {
             Token::Number(n) => {
                 self.advance();
-                Ok(Expr::new(ExprKind::Number(n), self.since(start)))
+                self.node(mark, ExprKind::Number(n), self.since(start))
             }
             // The lexer read the escapes, by this dialect's rules, so the token
             // carries the characters the literal denotes, which the emitter
@@ -717,7 +825,7 @@ impl<'a> Parser<'a> {
             // in another escape grammar.
             Token::String { value } => {
                 self.advance();
-                Ok(Expr::new(ExprKind::Str(value), self.since(start)))
+                self.node(mark, ExprKind::Str(value), self.since(start))
             }
             Token::LParen => {
                 self.advance();
@@ -742,7 +850,7 @@ impl<'a> Parser<'a> {
                     }
                 }
                 self.expect(&Token::RBracket)?;
-                Ok(Expr::new(ExprKind::Array(items), self.since(start)))
+                self.node(mark, ExprKind::Array(items), self.since(start))
             }
             Token::LBrace => {
                 self.advance();
@@ -772,7 +880,7 @@ impl<'a> Parser<'a> {
                     }
                 }
                 self.expect(&Token::RBrace)?;
-                Ok(Expr::new(ExprKind::Object(props), self.since(start)))
+                self.node(mark, ExprKind::Object(props), self.since(start))
             }
             Token::Ident(word) => {
                 let literal = match word.as_str() {
@@ -784,7 +892,7 @@ impl<'a> Parser<'a> {
                 };
                 if let Some(kind) = literal {
                     self.advance();
-                    return Ok(Expr::new(kind, self.since(start)));
+                    return self.node(mark, kind, self.since(start));
                 }
                 match word.as_str() {
                     "function" => {
@@ -795,10 +903,11 @@ impl<'a> Parser<'a> {
                         };
                         let params = self.parse_params()?;
                         let body = self.parse_braced_body()?;
-                        return Ok(Expr::new(
+                        return self.node(
+                            mark,
                             ExprKind::Function { name, params, body },
                             self.since(start),
-                        ));
+                        );
                     }
                     "new" => {
                         self.advance();
@@ -806,10 +915,13 @@ impl<'a> Parser<'a> {
                         // and the argument list belongs to the `new`, not to
                         // a call applied to its result.
                         let callee_start = self.start();
+                        let callee_mark = self.depth.mark();
                         let mut callee = match self.advance() {
-                            Token::Ident(name) => {
-                                Expr::new(ExprKind::Ident(name), self.since(callee_start))
-                            }
+                            Token::Ident(name) => self.node(
+                                callee_mark,
+                                ExprKind::Ident(name),
+                                self.since(callee_start),
+                            )?,
                             other => {
                                 return Err(self.refuse_last(ExprError::ParseMismatch {
                                     expected: "constructor name after 'new'".into(),
@@ -821,7 +933,8 @@ impl<'a> Parser<'a> {
                             let accessor = self.start();
                             self.advance();
                             let name = self.expect_ident()?;
-                            callee = Expr::new(
+                            callee = self.node(
+                                callee_mark,
                                 ExprKind::Member {
                                     object: Box::new(callee),
                                     property: Name {
@@ -830,20 +943,21 @@ impl<'a> Parser<'a> {
                                     },
                                 },
                                 self.since(callee_start),
-                            );
+                            )?;
                         }
                         let args = if self.at(&Token::LParen) {
                             self.parse_arguments()?
                         } else {
                             Vec::new()
                         };
-                        return Ok(Expr::new(
+                        return self.node(
+                            mark,
                             ExprKind::New {
                                 callee: Box::new(callee),
                                 args,
                             },
                             self.since(start),
-                        ));
+                        );
                     }
                     _ => {}
                 }
@@ -861,7 +975,7 @@ impl<'a> Parser<'a> {
                     }));
                 }
                 self.advance();
-                Ok(Expr::new(ExprKind::Ident(word), self.since(start)))
+                self.node(mark, ExprKind::Ident(word), self.since(start))
             }
             other => Err(self.refuse_next(ExprError::UnexpectedToken {
                 token: other.to_string(),
@@ -882,33 +996,6 @@ fn is_reserved_word(word: &str) -> bool {
         "yield",
     ];
     RESERVED.contains(&word)
-}
-
-/// `left op right`, read from the first byte of `left` to the last of
-/// `right`.
-fn binary(op: BinOp, left: Expr, right: Expr) -> Expr {
-    let span = left.span.start..right.span.end;
-    Expr::new(
-        ExprKind::Binary {
-            op,
-            left: Box::new(left),
-            right: Box::new(right),
-        },
-        span,
-    )
-}
-
-/// `left && right` / `left || right`, spanned as [`binary`] spans.
-fn logical(op: LogicalOp, left: Expr, right: Expr) -> Expr {
-    let span = left.span.start..right.span.end;
-    Expr::new(
-        ExprKind::Logical {
-            op,
-            left: Box::new(left),
-            right: Box::new(right),
-        },
-        span,
-    )
 }
 
 /// Map the arithmetic operator a compound assignment carries from the

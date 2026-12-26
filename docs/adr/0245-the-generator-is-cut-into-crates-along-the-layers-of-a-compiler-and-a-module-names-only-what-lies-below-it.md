@@ -644,7 +644,8 @@ at any level if `main` does its work where it stands.
 **What it does not hold.**
 
 - The C interface and the WASM build work on the stack of their caller.
-- No limit refuses a document that nests deeper than 256, so one deep enough still reaches the end of this stack.
+- No limit refuses a document that nests deeper than 256, so one deep enough still reaches the end of this stack. The
+  amendment below adds it.
 
 **What was not taken.**
 
@@ -653,3 +654,50 @@ at any level if `main` does its work where it stands.
   and not for the build script of a consumer.
 - **A stack that grows as it is used** (the crate `stacker`). It puts a check into each function that recurses, and one
   that is missed is found by a document. It also needs a compiler of assembler wherever the generator is built.
+
+## Amendment (2026-12-27): how deep a document may nest
+
+The amendment above states a stack for a document that nests 256 deep, and nothing held a document to that.
+
+**What there was.** What a document holds may hold itself, and each reader, check and printer goes a call deeper for
+each level: the XML reader for an element, the two readers of expressions, the readers of a type, of a bound, of a term
+of limits, of `sce:present-if` and of a duration. None had a limit, so a document deep enough ended the generator by a
+signal and not by a diagnostic. Where there was a limit, nobody could see it: the walk from the initial state of a chart
+down to its leaf, and the one up from the target of a transition, ended after 20 steps. A chart whose states nest 22
+deep was generated, with no word, with an initial state that is no leaf, and with an internal transition to a leaf that
+far below its source taken as an external one.
+
+**Decision.** How deep a thing may nest is one number, 256, stated in one place, `sce_build::nesting`, and one level
+more is refused in words where it stands.
+
+- It holds the elements of a document, an expression, a script, a type and every formula of an attribute. Other readers
+  of nested text stop there: libxml2 at that many elements, and clang at that many brackets. The deepest documents that
+  were measured are far below it: 19 levels of elements, 5 of states, and 9 of `<if>` and `<foreach>`.
+- The elements are counted in the text, before any reader that descends is given it, and again once includes and
+  templates are expanded; every text of a document is read through one function, which does so. An expression is counted
+  twice, by the constructs the reader is inside of and by the height of what it has built, since `a + b + c` is read by
+  a loop and is a sum that holds a sum.
+- States have no bound but the one on elements: the two walks go as far as the tree does.
+- The codes are `xml/too-deep` and `expression/too-deep` (docs/SCE_ACCEPTED_SUBSET.md §3.10).
+
+**The C interface** (`sce_lower_*`) works on the stack of its caller still, and what it takes is bounded by the limit.
+Its header states it: a thread that calls one has 6,144 KiB left. The deepest text, 256 calls within one another, takes
+2.1 MiB in the optimised build the CMake module makes and 2.2 MiB at level 1, on Linux on x86-64. A library built
+without optimisation takes several times as much, and the header states no number for one.
+
+**What holds it.** `what_nests_is_read_to_the_limit_and_refused_past_it`: each reader at its limit, one level past it
+and 25,600 levels deep; a chart at the limit of elements, whose C11 names its leaf as the state it starts in; one of 32
+states within one another, the most a C11 machine holds, compiled and run, which starts in its leaf and keeps its
+internal transition; and no source of the generator that gives a text to the XML reader by itself.
+`ffi_header_parity` holds the deepest lowering to half of what the header states.
+
+**What it does not hold.**
+
+- An `<if>` or a `<foreach>` within 25 others on Kotlin, and within 50 on Rust and Python, still ends in the words of
+  the template engine, which counts what a template includes within itself and stops at 500. No machine is generated
+  wrong by it.
+- The WASM build works on the stack of the page that calls it, 1 MiB of its own and what the browser gives. It ends in
+  a trap there, which is not silent, and no document has been measured on it.
+- The blocks of an algorithm (`<sce:if>`, `<sce:while>`, `<sce:foreach>`) are held to the limit of elements alone.
+  CPython takes 20 loops within one another and 99 levels of indentation, so a body that nests deeper is generated in
+  Python and its interpreter refuses it.

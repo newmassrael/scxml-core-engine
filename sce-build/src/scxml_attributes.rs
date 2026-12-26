@@ -233,7 +233,7 @@ mod tests {
         let text = format!(
             r#"<scxml xmlns="{NS}" xmlns:sce="http://sce.dev/ext" version="1.0">{body}</scxml>"#
         );
-        let document = roxmltree::Document::parse(&text).unwrap();
+        let document = crate::nesting::document(&text).unwrap();
         unknown_scxml_attributes(&document.root_element())
     }
 

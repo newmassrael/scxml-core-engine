@@ -2071,7 +2071,9 @@ build-time is preferable to silent divergence): missing or empty
 `href` (`xml/xinclude-not-found`), filesystem read failures
 (`xml/xinclude-read-error`), cycles (`xml/xinclude-cycle`),
 depth overflow (`xml/xinclude-too-deep`), and malformed
-included files (`xml/xinclude-malformed`).
+included files (`xml/xinclude-malformed`). The effective document is
+held to the depth its elements may nest to, as every document is
+(`xml/too-deep`, §3.10).
 
 ### §2.8 Deploy manifest (`deploy.yaml`)
 
@@ -3564,6 +3566,42 @@ becomes the payload field, so it goes through the value seam.
 template goes through, and
 `sce-build/tests/ecmascript_write_targets.rs` runs a write and a read
 of the same authored text on the engine a generated machine uses.
+
+### §3.10 Nesting deeper than 256 levels
+
+What a document holds may hold itself: an element another, an operand
+another, a type another. Whatever reads it, checks it or prints it goes a
+call deeper for each level, so how deep a document may nest is a limit of
+the generator, `sce_build::nesting::DEEPEST`, and one level more is
+refused where it stands:
+
+- An element, counted from the root of the document, and again once its
+  includes and its templates are expanded — `xml/too-deep`, at the first
+  element that stands too deep, in the file that holds it. An included
+  file or a template that nests too deep by itself is no document either,
+  and is `xml/xinclude-malformed` or `xml/template-malformed` where it is
+  asked for.
+- An expression — `expression/too-deep`. A parenthesis, an operand of a
+  `!` or a `-`, an arm of a conditional and an index are each a level.
+  So is each operator of a chain: `a + b + c` is `(a + b) + c`, a sum
+  that holds a sum, and `a.b.c` a member of a member. A chain of more
+  than 256 operators is written as groups in parentheses. In a script a
+  statement within another is a level too. The document that holds one is
+  taken or refused as with every other expression that does not parse: a
+  kind of document that states its types is refused, and a statechart of
+  the ECMAScript datamodel is generated, reports it, and raises
+  `error.execution` where the engine reaches it (§3.4, §3.8).
+- A type within a type, and a formula of an attribute (a bound, a term of
+  limits, `sce:present-if`, the duration of a test component's timer) —
+  with the code its attribute is refused with.
+
+The number is libxml2's for the elements of a document, and clang's for the
+brackets of an expression. The states of a chart have no limit of their
+own: they are elements. The stack the generator works on is stated from
+this limit (docs/adr/0245, the amendments of 2026-12-27), so no document
+reaches the end of it.
+`sce-build/tests/what_nests_is_read_to_the_limit_and_refused_past_it.rs`
+holds each reader to both ends.
 
 ### §2.10 Metadata annotations — `sce:req` / `sce:provenance` / `sce:unresolved`
 
@@ -15509,6 +15547,7 @@ Codes that the author can avoid by writing a better SCXML /
 | Code | Stage |
 |---|---|
 | `xml/parse` | Xml |
+| `xml/too-deep` | Xml |
 | `xml/schema-validation` | Xml |
 | `xml/file-not-found` | Xml |
 | `xml/wrong-root-element` | Xml |
@@ -15964,6 +16003,7 @@ Codes that the author can avoid by writing a better SCXML /
 | `generate/journal-facts-in-child` | Generate |
 | `expression/empty` | Expression |
 | `expression/lex` | Expression |
+| `expression/too-deep` | Expression |
 | `expression/unsupported-string-escape` | Expression |
 | `expression/unsupported-construct` | Expression |
 | `expression/unsupported-builtin` | Expression |

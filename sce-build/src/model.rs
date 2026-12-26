@@ -7154,9 +7154,6 @@ impl<'a> StateBlocksMut<'a> {
     }
 }
 
-/// Maximum recursion depth for resolving nested initial states to leaf states.
-pub(crate) const MAX_STATE_DEPTH: usize = 20;
-
 impl State {
     /// True iff the state declares any [`Invoke::Scxml`] (a W3C static
     /// SCXML-session invoke). Equivalent to iterating `invokes` and matching
@@ -8102,9 +8099,14 @@ impl SCXMLModel {
     }
 
     /// §scxml-3.3 / §scxml-3.4: Resolve state ID to leaf by following initial attrs
+    ///
+    /// Each step goes to a descendant, so there are fewer of them than states.
+    /// An `initial` that names no descendant is refused after the parse
+    /// (`scxml_references`), and until then the count of the states
+    /// is what ends the walk of one that leads back.
     pub fn resolve_to_leaf(&self, state_id: &str) -> String {
         let mut current = state_id.to_string();
-        for _ in 0..MAX_STATE_DEPTH {
+        for _ in 0..self.states.len() {
             let state = match self.states.get(&current) {
                 Some(s) => s,
                 None => return current,

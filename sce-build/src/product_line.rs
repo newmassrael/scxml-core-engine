@@ -105,7 +105,7 @@ fn is_feature_model_import(node: &roxmltree::Node<'_, '_>) -> bool {
 /// Two imports are a document written against a model, whose parse refuses
 /// the second ([`feature_model_import`]).
 pub fn imports_a_feature_model(text: &str) -> bool {
-    roxmltree::Document::parse(text).is_ok_and(|document| {
+    crate::nesting::document(text).is_ok_and(|document| {
         document
             .root_element()
             .children()

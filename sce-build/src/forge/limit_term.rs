@@ -36,6 +36,7 @@
 use std::fmt;
 
 use crate::forge::term::{Atom, Term};
+use crate::nesting::Depth;
 
 /// A term as it is written, read whole.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -133,6 +134,8 @@ pub enum Refusal {
     Parameter,
     /// What no term reads, from where the reading stopped.
     Unread(String),
+    /// Parentheses inside one another deeper than a term is read.
+    TooDeep,
 }
 
 impl fmt::Display for Refusal {
@@ -180,6 +183,7 @@ impl fmt::Display for Refusal {
                 "`$` names a bound parameter, which only a generic declares (docs/adr/0166, D1)",
             ),
             Self::Unread(rest) => write!(f, "no term reads `{rest}`"),
+            Self::TooDeep => f.write_str(&crate::nesting::too_deep("the term nests")),
         }
     }
 }
@@ -192,6 +196,7 @@ pub fn read(text: &str, parameters: bool) -> Result<Read, Refusal> {
         pos: 0,
         limits: Vec::new(),
         parameters,
+        depth: Depth::default(),
     };
     let written = reader.sum()?;
     reader.skip_ws();
@@ -212,6 +217,8 @@ struct Reader<'t> {
     limits: Vec<(String, u32)>,
     /// Whether a `$` names a bound parameter, as in a generic's signature.
     parameters: bool,
+    /// How many parentheses it is inside of.
+    depth: Depth,
 }
 
 impl Reader<'_> {
@@ -276,9 +283,16 @@ impl Reader<'_> {
         Ok(one_or(parts, Written::Product))
     }
 
+    /// The reader goes into what a parenthesis holds.
+    fn enter(&mut self) -> Result<(), Refusal> {
+        self.depth.enter().map_err(|_| Refusal::TooDeep)
+    }
+
     fn factor(&mut self) -> Result<Written, Refusal> {
         if self.take('(') {
+            self.enter()?;
             let inner = self.sum()?;
+            self.depth.leave();
             return if self.take(')') {
                 Ok(inner)
             } else {
@@ -310,10 +324,12 @@ impl Reader<'_> {
             if word != "max" {
                 return Err(Refusal::Operation(word));
             }
+            self.enter()?;
             let mut parts = vec![self.sum()?];
             while self.take(',') {
                 parts.push(self.sum()?);
             }
+            self.depth.leave();
             return if self.take(')') {
                 Ok(Written::Max(parts))
             } else {

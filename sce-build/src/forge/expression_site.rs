@@ -357,7 +357,7 @@ mod tests {
 
     /// `refusal` of the `expr` of `element`, placed — and where it went.
     fn placed(element: &str, refusal: Spanned<ExprError>) -> (ForgeError, Placement) {
-        let document = roxmltree::Document::parse(element).expect("the fixture parses");
+        let document = crate::nesting::document(element).expect("the fixture parses");
         let node = document.root_element();
         let spelling = AttributeSpelling::of(&node, None, "expr");
         let source = node.attribute("expr").expect("an expr");
@@ -430,8 +430,8 @@ mod tests {
     /// offsets land in the author's text.
     #[test]
     fn a_rewritten_expression_is_not_placed_against_the_original() {
-        let document = roxmltree::Document::parse("<data expr=\"cycle_next(c, v) + conut\"/>")
-            .expect("parses");
+        let document =
+            crate::nesting::document("<data expr=\"cycle_next(c, v) + conut\"/>").expect("parses");
         let node = document.root_element();
         let spelling = AttributeSpelling::of(&node, None, "expr");
         let rewritten = "(((v) === C.A) ? C.B : (v)) + conut";
@@ -447,7 +447,7 @@ mod tests {
     /// the pass wrote stands at the host attribute's first character.
     #[test]
     fn an_assembled_expression_is_placed_where_each_piece_was_written() {
-        let document = roxmltree::Document::parse(
+        let document = crate::nesting::document(
             "<r>\n  <step when=\"  normalOnn\"/>\n  <data expr=\"f(x) + conut\"/>\n</r>",
         )
         .expect("parses");

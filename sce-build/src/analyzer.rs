@@ -1015,14 +1015,10 @@ fn effective_targets_below(model: &SCXMLModel, token: &str, source: &str) -> boo
         (None, Some(history)) => Some(history.parent.clone()),
         (None, None) => None,
     };
-    let mut depth = 0;
+    // Up the tree of the states, which ends at the root.
     while let Some(parent) = current {
         if parent == source {
             return true;
-        }
-        depth += 1;
-        if depth >= MAX_STATE_DEPTH {
-            return false;
         }
         current = model.states.get(&parent).and_then(|s| s.parent.clone());
     }

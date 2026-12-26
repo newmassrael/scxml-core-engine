@@ -43,8 +43,6 @@ default = ["sce-gen-core/default"]
 [dev-dependencies]
 # Holds the JSON document to its published schema (`schemas/sce-diagram.v1.schema.json`).
 jsonschema = { version = "0.18", default-features = false, features = ["draft202012"] }
-# Reads a drawn SVG back.
-roxmltree = "0.20"
 
 [lints]
 workspace = true

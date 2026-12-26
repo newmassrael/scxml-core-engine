@@ -550,7 +550,7 @@ mod tests {
 
     /// The refusal of `document`, as a message and the line it sits on.
     fn swept(document: &str, dialect: Dialect) -> Result<(), (String, Option<u32>)> {
-        let tree = roxmltree::Document::parse(document).expect("a well-formed document");
+        let tree = crate::nesting::document(document).expect("a well-formed document");
         reject_folded(&tree.root_element(), "t", dialect)
             .map_err(|refusal| (refusal.error.to_string(), refusal.location.line))
     }

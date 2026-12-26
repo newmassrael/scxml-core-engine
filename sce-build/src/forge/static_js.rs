@@ -2254,7 +2254,7 @@ fn element_edits(text: &str, elements: &[LoweredElement]) -> Result<Vec<Edit>, G
     if elements.is_empty() {
         return Ok(Vec::new());
     }
-    let document = roxmltree::Document::parse(text).map_err(|e| {
+    let document = crate::nesting::document(text).map_err(|e| {
         GenerateError::unsupported(format!(
             "the document cannot be read again to be rewritten: {e}"
         ))
@@ -2303,7 +2303,7 @@ fn map_loop_edits(text: &str, loops: &[AttributeSpelling]) -> Result<Vec<Edit>, 
     if loops.is_empty() {
         return Ok(Vec::new());
     }
-    let document = roxmltree::Document::parse(text).map_err(|e| {
+    let document = crate::nesting::document(text).map_err(|e| {
         GenerateError::unsupported(format!(
             "the document cannot be read again to be rewritten: {e}"
         ))
@@ -2430,7 +2430,7 @@ fn whole_send_edits(text: &str, lowered: &SCXMLModel) -> Result<Vec<Edit>, Gener
     if sends.is_empty() {
         return Ok(Vec::new());
     }
-    let document = roxmltree::Document::parse(text).map_err(|e| {
+    let document = crate::nesting::document(text).map_err(|e| {
         GenerateError::unsupported(format!(
             "the document cannot be read again to be rewritten: {e}"
         ))
@@ -2518,7 +2518,7 @@ fn document_edits(
     doors: &[DoorRecord],
     turn_inputs: Option<&[String]>,
 ) -> Result<Vec<Edit>, GenerateError> {
-    let document = roxmltree::Document::parse(text).map_err(|e| {
+    let document = crate::nesting::document(text).map_err(|e| {
         GenerateError::unsupported(format!(
             "the document cannot be read again to be rewritten: {e}"
         ))
@@ -2630,7 +2630,7 @@ fn install_doors(text: &str, model: &SCXMLModel) -> Result<String, GenerateError
             model.datamodel.as_str()
         )));
     }
-    let document = roxmltree::Document::parse(text).map_err(|e| {
+    let document = crate::nesting::document(text).map_err(|e| {
         GenerateError::unsupported(format!(
             "the document cannot be read again to be rewritten: {e}"
         ))
@@ -2773,7 +2773,7 @@ fn lower_parsed(
         aliases,
         installed,
     } = lowered_algorithms(model, base_dir, label)?;
-    let elements = roxmltree::Document::parse(text)
+    let elements = crate::nesting::document(text)
         .map(|document| ScxmlElements::of(&document))
         .map_err(|e| {
             refuse(GenerateError::unsupported(format!(
@@ -3722,7 +3722,7 @@ mod tests {
                 out.contains(&format!(r#"cond="{HELD_IN}(&apos;idle&apos;)""#)),
                 "{name}: the predicate is read as the library holds it: {out}"
             );
-            let document = roxmltree::Document::parse(&out).expect("well-formed");
+            let document = crate::nesting::document(&out).expect("well-formed");
             // However the division is lowered, a member or a call of the object
             // is written as the library's: outside the installer the name alone
             // is the variable.
@@ -3982,7 +3982,7 @@ mod tests {
     #[test]
     fn the_lowered_document_reads_back_as_an_ecmascript_document() {
         let out = lowered(COUNTER);
-        let document = roxmltree::Document::parse(&out).expect("well-formed");
+        let document = crate::nesting::document(&out).expect("well-formed");
         let root = document.root_element();
         assert_eq!(root.attribute("datamodel"), Some("ecmascript"));
         let first = root
@@ -4026,7 +4026,7 @@ mod tests {
         let single = COUNTER.replace(r#"expr="level + 3""#, "expr='level + 3'");
         let out = lowered(&single);
         assert!(out.contains("expr='$SceStatic.U8.add(level, 3)'"), "{out}");
-        roxmltree::Document::parse(&out).expect("well-formed");
+        crate::nesting::document(&out).expect("well-formed");
     }
 
     /// Each construct the lowering does not have is named in its refusal, and
@@ -4132,7 +4132,7 @@ mod tests {
                 )),
                 "{name}: {out}"
             );
-            let document = roxmltree::Document::parse(&out).expect("well-formed");
+            let document = crate::nesting::document(&out).expect("well-formed");
             let ids: Vec<&str> = document
                 .descendants()
                 .filter(|n| is_scxml_element(n, "data"))
@@ -4250,7 +4250,7 @@ mod tests {
         let installed = out.find(RUNTIME_DATA_ID).expect("the library is installed");
         let list = out.find(r#"<data id="picked""#).expect("the list");
         assert!(installed < list, "{out}");
-        roxmltree::Document::parse(&out).expect("well-formed");
+        crate::nesting::document(&out).expect("well-formed");
     }
 
     const OPTIONALS: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
@@ -4288,7 +4288,7 @@ mod tests {
     /// The `expr` of each element named `name` whose attribute `key` is `value`,
     /// in document order, in the lowered document `out`.
     fn exprs_of(out: &str, name: &str, key: &str, value: &str) -> Vec<String> {
-        let document = roxmltree::Document::parse(out).expect("well-formed");
+        let document = crate::nesting::document(out).expect("well-formed");
         document
             .descendants()
             .filter(|n| is_scxml_element(n, name) && n.attribute(key) == Some(value))
@@ -4340,7 +4340,7 @@ mod tests {
             ],
             "{out}"
         );
-        let document = roxmltree::Document::parse(&out).expect("well-formed");
+        let document = crate::nesting::document(&out).expect("well-formed");
         let guard = document
             .descendants()
             .find(|n| is_scxml_element(n, "if"))
@@ -4974,7 +4974,7 @@ mod tests {
     #[test]
     fn an_element_the_lowering_writes_is_in_the_scxml_namespace() {
         let elements =
-            |text: &str| ScxmlElements::of(&roxmltree::Document::parse(text).expect("well-formed"));
+            |text: &str| ScxmlElements::of(&crate::nesting::document(text).expect("well-formed"));
         let prefixed = elements(r#"<s:scxml xmlns:s="http://www.w3.org/2005/07/scxml"/>"#);
         assert_eq!(prefixed.name("script"), "s:script");
         let default = elements(
@@ -5079,7 +5079,7 @@ mod tests {
             crate::PACKAGE_DIR
         );
         let out = lower_file(&path, Vec::new()).unwrap_or_else(|e| panic!("does not lower: {e:?}"));
-        let document = roxmltree::Document::parse(&out).expect("well-formed");
+        let document = crate::nesting::document(&out).expect("well-formed");
         let sends: Vec<roxmltree::Node<'_, '_>> = document
             .descendants()
             .filter(|n| is_scxml_element(n, "send"))
@@ -5129,7 +5129,7 @@ mod tests {
             crate::PACKAGE_DIR
         );
         let out = lower_file(&path, Vec::new()).unwrap_or_else(|e| panic!("does not lower: {e:?}"));
-        let document = roxmltree::Document::parse(&out).expect("well-formed");
+        let document = crate::nesting::document(&out).expect("well-formed");
         let partial: Vec<roxmltree::Node<'_, '_>> = document
             .descendants()
             .filter(|n| is_scxml_element(n, "send"))

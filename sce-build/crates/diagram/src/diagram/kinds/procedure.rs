@@ -123,7 +123,7 @@ mod tests {
     fn the_scxml_states_the_procedures_graph() {
         let m = example();
         let xml = scxml_of(&m);
-        let doc = roxmltree::Document::parse(&xml).expect("well-formed");
+        let doc = crate::nesting::document(&xml).expect("well-formed");
         let ids: Vec<&str> = doc
             .descendants()
             .filter(|n| matches!(n.tag_name().name(), "state" | "final"))
@@ -169,7 +169,7 @@ mod tests {
         assert_eq!(printed.len(), 1);
         assert_eq!(printed[0].laid.name, FigureName::Document);
         let svg = crate::diagram::svg::render(&printed[0]);
-        let words: Vec<String> = roxmltree::Document::parse(&svg)
+        let words: Vec<String> = crate::nesting::document(&svg)
             .expect("well-formed")
             .descendants()
             .filter(|n| n.has_tag_name("text"))

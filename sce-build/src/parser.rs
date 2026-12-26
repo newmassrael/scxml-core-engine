@@ -260,17 +260,47 @@ pub fn expand_preprocessors(
     // Expander-internal errors (MissingHref, NotFound, ...)
     // already report positions in the pre-expansion outer file,
     // so they wrap directly without going through the map.
+    //
+    // How deep the text nests is held before each expander reads it, so
+    // that the refusal is the document's own and not one of an include.
+    use crate::forge::error::{ForgeError, Located, XmlError};
+    crate::nesting::shallow(content).map_err(|e| Located::unread(&e, scxml_path))?;
     let (included, xinclude_map, xinclude_deps) = crate::xinclude::expand(
         content, scxml_path, base_dir, extra_dirs,
     )
     .map_err(|(err, loc)| {
-        use crate::forge::error::{ForgeError, Located, XmlError};
         Located::new(
             ForgeError::Xml(XmlError::XInclude(err)),
             scxml_path,
             Some(loc.row),
             Some(loc.col),
         )
+    })?;
+
+    // A refusal of the post-XInclude text is placed against `included`.
+    // Resolving the byte through `xinclude_map` traces it back to the
+    // author file — host or `xi:include`'d fragment — so a `<sce:use>`
+    // failure inside a fragment surfaces with fragment-file coordinates
+    // instead of host-file post-XInclude coordinates. Mirrors the C++
+    // side's `inputMap.lookup` at the useLocation stamp.
+    let in_the_source = |error: XmlError, row: u32, col: u32| {
+        let byte = crate::position_map::rowcol_to_offset(&included, row, col);
+        let origin = xinclude_map.lookup(byte);
+        let origin_path = origin.file.to_string_lossy().into_owned();
+        Located::new(
+            ForgeError::Xml(error),
+            if origin_path.is_empty() {
+                scxml_path
+            } else {
+                origin_path.as_str()
+            },
+            Some(origin.row),
+            Some(origin.col),
+        )
+    };
+    crate::nesting::shallow(&included).map_err(|e| {
+        let at = e.pos();
+        in_the_source(XmlError::from_refused(&e), at.row, at.col)
     })?;
 
     // `sce:template` expansion runs immediately after XInclude
@@ -288,31 +318,7 @@ pub fn expand_preprocessors(
     // source file the author can open.
     let (expanded, final_map, template_deps) =
         crate::template::expand(&included, scxml_path, base_dir, extra_dirs, &xinclude_map)
-            .map_err(|(err, loc)| {
-                use crate::forge::error::{ForgeError, Located, XmlError};
-                // The template expander stamps `loc` against `included`
-                // (the post-XInclude bytes). Resolving the byte through
-                // `xinclude_map` traces the diagnostic back to the
-                // author file — host or `xi:include`'d fragment — so a
-                // `<sce:use>` failure inside a fragment surfaces with
-                // fragment-file coordinates instead of host-file
-                // post-XInclude coordinates. Mirrors
-                // the C++ side's `inputMap.lookup` at the useLocation
-                // stamp.
-                let byte = crate::position_map::rowcol_to_offset(&included, loc.row, loc.col);
-                let origin = xinclude_map.lookup(byte);
-                let origin_path = origin.file.to_string_lossy().into_owned();
-                Located::new(
-                    ForgeError::Xml(XmlError::Template(err)),
-                    if origin_path.is_empty() {
-                        scxml_path
-                    } else {
-                        origin_path.as_str()
-                    },
-                    Some(origin.row),
-                    Some(origin.col),
-                )
-            })?;
+            .map_err(|(err, loc)| in_the_source(XmlError::Template(err), loc.row, loc.col))?;
 
     // Concatenate xinclude → template open order so the depfile
     // mirrors the actual preprocessor pipeline order. Both expanders
@@ -3719,7 +3725,7 @@ impl SCXMLParser {
     > {
         use crate::feature_model::SelectionError;
         use crate::forge::error::{Located, ValidationError};
-        let Ok(doc) = roxmltree::Document::parse(content) else {
+        let Ok(doc) = crate::nesting::document(content) else {
             return Ok((content.to_string(), None));
         };
         let root = doc.root_element();
@@ -4022,6 +4028,10 @@ impl SCXMLParser {
         // is, and a non-validating parse says so once per process on stderr.
         // Once, not per document: N identical lines on a batch run train the
         // reader to ignore them, which is silence with extra steps.
+        //
+        // How deep the text nests is held first: the validator descends into
+        // it, as every reader does.
+        crate::nesting::shallow(content).map_err(|e| Located::unread(&e, diag_label))?;
         let outcome =
             crate::forge::xsd_validator::validate_or_skip(content, diag_label).map_err(|errs| {
                 Located::new(
@@ -4033,18 +4043,7 @@ impl SCXMLParser {
             })?;
         crate::forge::xsd_validator::warn_if_not_validated(outcome);
 
-        let doc = roxmltree::Document::parse(content).map_err(|e| {
-            // roxmltree reports row/col for every error via `pos()`;
-            // passing it through preserves actionable location data
-            // instead of fabricating `(1, 1)` at the parser boundary.
-            let pos = e.pos();
-            Located::new(
-                ForgeError::Xml(XmlError::from_roxmltree(&e)),
-                diag_label,
-                Some(pos.row),
-                Some(pos.col),
-            )
-        })?;
+        let doc = crate::nesting::document(content).map_err(|e| Located::unread(&e, diag_label))?;
         let root = doc.root_element();
 
         // What this parse reads of the document, so an `sce:` attribute
@@ -8287,7 +8286,8 @@ impl SCXMLParser {
         }
         // Single initial state — resolve to leaf by following initial chain
         let mut current = initial_states[0].to_string();
-        for _ in 0..20 {
+        // As many steps as [`SCXMLModel::resolve_to_leaf`] takes, for its reason.
+        for _ in 0..model.states.len() {
             let state = match model.states.get(&current) {
                 Some(s) => s,
                 None => break,
@@ -9648,8 +9648,8 @@ fn document_positions(
         let pos = node.document().text_pos_at(node.range().start);
         (pos.row, pos.col)
     };
-    let written = roxmltree::Document::parse(source).ok()?;
-    let derived = roxmltree::Document::parse(variant).ok()?;
+    let written = crate::nesting::document(source).ok()?;
+    let derived = crate::nesting::document(variant).ok()?;
     let actions_of = |block: &roxmltree::Node| -> Vec<Position> {
         block
             .children()
@@ -12888,7 +12888,7 @@ mod tests {
             <final id="s2"/>
         </scxml>"#;
         let model = SCXMLParser::new().parse_string(scxml, "test").unwrap();
-        let doc = roxmltree::Document::parse(scxml).unwrap();
+        let doc = crate::nesting::document(scxml).unwrap();
         let block = doc
             .descendants()
             .find(|node| node.tag_name().name() == "onentry")

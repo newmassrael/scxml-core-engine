@@ -28,6 +28,7 @@
       "type": "string",
       "enum": [
         "xml/parse",
+        "xml/too-deep",
         "xml/schema-validation",
         "xml/file-not-found",
         "xml/wrong-root-element",
@@ -258,6 +259,7 @@
         "reassembly/per-peer-quota-build-invariant-violated",
         "expression/empty",
         "expression/lex",
+        "expression/too-deep",
         "expression/unsupported-string-escape",
         "expression/unsupported-construct",
         "expression/unsupported-builtin",

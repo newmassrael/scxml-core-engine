@@ -317,7 +317,7 @@ fn validate_compiled(
     schema_ctx.validate_document(doc).map_err(|errs| {
         // The text libxml2 validated, read again for where each violation
         // was written. A text this reader refuses keeps libxml2's rows.
-        let written = roxmltree::Document::parse(xml_text).ok();
+        let written = crate::nesting::document(xml_text).ok();
         XsdErrors {
             source_label: source_label.to_string(),
             diagnostics: errs

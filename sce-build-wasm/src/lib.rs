@@ -18,7 +18,7 @@ use wasm_bindgen::prelude::*;
 use std::collections::BTreeMap;
 
 use sce_build::forge::diagnostic::ToDiagnostics;
-use sce_build::forge::error::{ForgeError, Located, XmlError};
+use sce_build::forge::error::{ForgeError, Located};
 use sce_build::forge::static_js::LoweredDocument;
 use sce_build::generator::Language;
 use sce_build::template_registry;
@@ -112,7 +112,7 @@ pub fn gui_structure(scxml_content: &str, scxml_name: &str) -> Result<String, Js
 /// Extract the state machine name from SCXML content.
 #[wasm_bindgen]
 pub fn get_machine_name(scxml_content: &str) -> Result<String, JsValue> {
-    let doc = roxmltree::Document::parse(scxml_content)
+    let doc = sce_build::nesting::document(scxml_content)
         .map_err(|e| JsValue::from_str(&format!("XML parse error: {e}")))?;
     let root = doc.root_element();
     Ok(root.attribute("name").unwrap_or("untitled").to_string())
@@ -137,7 +137,7 @@ const SCXML_NAMESPACE: &str = "http://www.w3.org/2005/07/scxml";
 /// before it asks, a document at a time, down to the ones those name.
 fn documents_named_by_content(scxml_content: &str) -> Result<Vec<String>, String> {
     let doc =
-        roxmltree::Document::parse(scxml_content).map_err(|e| format!("XML parse error: {e}"))?;
+        sce_build::nesting::document(scxml_content).map_err(|e| format!("XML parse error: {e}"))?;
     let mut named = Vec::new();
     for node in doc.descendants().filter(|n| n.is_element()) {
         let tag = node.tag_name();
@@ -205,15 +205,8 @@ fn lowered_for_interpreter(
     siblings: &BTreeMap<String, String>,
 ) -> Result<Vec<LoweredDocument>, Located<ForgeError>> {
     let file_name = format!("{scxml_name}.scxml");
-    let doc = roxmltree::Document::parse(scxml_content).map_err(|e| {
-        let pos = e.pos();
-        Located::new(
-            ForgeError::Xml(XmlError::from_roxmltree(&e)),
-            file_name.clone(),
-            Some(pos.row),
-            Some(pos.col),
-        )
-    })?;
+    let doc = sce_build::nesting::document(scxml_content)
+        .map_err(|e| Located::unread(&e, file_name.clone()))?;
     if doc.root_element().attribute("datamodel") != Some("sce-static") {
         return Ok(vec![LoweredDocument {
             file_name,

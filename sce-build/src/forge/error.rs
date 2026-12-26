@@ -537,6 +537,14 @@ pub enum XmlError {
     #[error("XML parse error: {0}")]
     Parse(String),
 
+    /// The document's elements nest deeper than the generator reads, which
+    /// [`crate::nesting::DEEPEST`] says: the text may be well formed, and no
+    /// reader of it is asked. Raised by the readers of a document's text at the
+    /// first element that stands too deep, before the schema's validator and
+    /// the preprocessors are given the text.
+    #[error("{}", crate::nesting::too_deep("the document's elements nest"))]
+    TooDeep,
+
     #[error("{0}")]
     SchemaValidation(#[from] crate::forge::xsd_validator::XsdErrors),
 
@@ -614,7 +622,7 @@ pub enum XmlError {
 }
 
 impl XmlError {
-    /// The refusal of a document `roxmltree` could not read, worded with its
+    /// The refusal of a document whose text was not read, worded with its
     /// repair when the fault is one authors make.
     ///
     /// ⚠ ONE constructor for every parse site. `XmlError::Parse` took the
@@ -625,7 +633,11 @@ impl XmlError {
     /// draft handed on as passing the check was refused for exactly that when
     /// its saved file was checked again. The wording is here so that every
     /// site that reads a document says the same thing about it.
-    pub fn from_roxmltree(error: &roxmltree::Error) -> Self {
+    pub fn from_refused(refused: &crate::nesting::Refused) -> Self {
+        let error = match refused {
+            crate::nesting::Refused::TooDeep(_) => return Self::TooDeep,
+            crate::nesting::Refused::Malformed(error) => error,
+        };
         let repair = match error {
             roxmltree::Error::UnexpectedDeclaration(_) => Some(
                 "the XML declaration (<?xml ...?>) has to be the first thing in the file: a \
@@ -8159,6 +8171,16 @@ pub enum ExprError {
     #[error("at position {position}: {detail}")]
     Lex { position: usize, detail: String },
 
+    /// The expression, or the script, nests deeper than the generator reads,
+    /// which [`crate::nesting::DEEPEST`] says. Each operator of a chain holds
+    /// the one before it, so a chain of operators nests as parentheses do.
+    #[error(
+        "{}. Each operator of a chain `a + b + c` holds what stands before it: write a long \
+         chain as groups in parentheses",
+        crate::nesting::too_deep("the expression nests")
+    )]
+    TooDeep,
+
     /// A string literal holds an escape the expression language does not
     /// read (`expression/unsupported-string-escape`): a `\x`, `\u` or
     /// `\u{…}` that is malformed or names no code point, a surrogate that is
@@ -10492,6 +10514,18 @@ pub struct RelatedRow {
 }
 
 impl Located<ForgeError> {
+    /// The refusal of the document `file` whose text was not read, at the place
+    /// where the reader stopped.
+    pub fn unread(refused: &crate::nesting::Refused, file: impl Into<String>) -> Self {
+        let at = refused.pos();
+        Self::new(
+            XmlError::from_refused(refused).into(),
+            file,
+            Some(at.row),
+            Some(at.col),
+        )
+    }
+
     /// A code-generation error located in `file`: at the site and with the
     /// related rows [`ForgeError::Positioned`] carries, with no row
     /// otherwise. Every compile boundary that receives a generation error

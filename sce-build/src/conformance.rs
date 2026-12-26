@@ -3115,7 +3115,7 @@ pub(crate) fn read_procedure_helper_names(
     document: &FixtureDocument,
 ) -> Result<Vec<String>, String> {
     let text = document.text()?;
-    let doc = roxmltree::Document::parse(&text)
+    let doc = crate::nesting::document(&text)
         .map_err(|e| format!("invalid SCXML at {}: {e}", document.display()))?;
     let scxml_ns = "http://www.w3.org/2005/07/scxml";
     let sce_ns = crate::forge::model::SCE_NAMESPACE;
@@ -3157,7 +3157,7 @@ pub(crate) fn read_procedure_helper_names(
 ///   4. `<donedata>` on a `<final>` state
 pub(crate) fn read_procedure_is_l2(document: &FixtureDocument) -> Result<bool, String> {
     let text = document.text()?;
-    let doc = roxmltree::Document::parse(&text)
+    let doc = crate::nesting::document(&text)
         .map_err(|e| format!("invalid SCXML at {}: {e}", document.display()))?;
     let scxml_ns = "http://www.w3.org/2005/07/scxml";
     let sce_ns = crate::forge::model::SCE_NAMESPACE;
@@ -3225,7 +3225,7 @@ pub(crate) fn read_procedure_is_l2(document: &FixtureDocument) -> Result<bool, S
 /// truth.
 fn read_lookup_output_id(document: &FixtureDocument) -> Result<String, String> {
     let text = document.text()?;
-    let doc = roxmltree::Document::parse(&text)
+    let doc = crate::nesting::document(&text)
         .map_err(|e| format!("invalid SCXML at {}: {e}", document.display()))?;
     let scxml_ns = "http://www.w3.org/2005/07/scxml";
     let sce_ns = crate::forge::model::SCE_NAMESPACE;
@@ -3264,7 +3264,7 @@ fn read_lookup_output_id(document: &FixtureDocument) -> Result<String, String> {
 /// without duplicating the values in fixtures.json.
 fn read_lookup_enum_values(document: &FixtureDocument) -> Result<Vec<String>, String> {
     let text = document.text()?;
-    let doc = roxmltree::Document::parse(&text)
+    let doc = crate::nesting::document(&text)
         .map_err(|e| format!("invalid SCXML at {}: {e}", document.display()))?;
     let scxml_ns = "http://www.w3.org/2005/07/scxml";
     let sce_ns = crate::forge::model::SCE_NAMESPACE;
@@ -3323,7 +3323,7 @@ pub fn has_test_vectors(document: &FixtureDocument) -> Result<bool, String> {
 /// does not shadow the kind-agnostic public scan function.
 fn has_test_vectors_in_file(document: &FixtureDocument) -> Result<bool, String> {
     let text = document.text()?;
-    let doc = roxmltree::Document::parse(&text)
+    let doc = crate::nesting::document(&text)
         .map_err(|e| format!("invalid SCXML at {}: {e}", document.display()))?;
     let sce_ns = crate::forge::model::SCE_NAMESPACE;
     Ok(doc.root_element().children().any(|n| {
@@ -3354,7 +3354,7 @@ fn has_test_vectors_in_file(document: &FixtureDocument) -> Result<bool, String> 
 /// otherwise.
 pub fn codec_has_mcu_only_features(document: &FixtureDocument) -> Result<bool, String> {
     let text = document.text()?;
-    let doc = roxmltree::Document::parse(&text)
+    let doc = crate::nesting::document(&text)
         .map_err(|e| format!("invalid SCXML at {}: {e}", document.display()))?;
     let sce_ns = crate::forge::model::SCE_NAMESPACE;
     // Walk every descendant. MCU-only markers today are attribute-only
@@ -4381,7 +4381,7 @@ fn read_event_schema(
 
 fn read_validator_has_state(document: &FixtureDocument) -> Result<bool, String> {
     let text = document.text()?;
-    let doc = roxmltree::Document::parse(&text)
+    let doc = crate::nesting::document(&text)
         .map_err(|e| format!("invalid SCXML at {}: {e}", document.display()))?;
     let scxml_ns = "http://www.w3.org/2005/07/scxml";
     let sce_ns = crate::forge::model::SCE_NAMESPACE;

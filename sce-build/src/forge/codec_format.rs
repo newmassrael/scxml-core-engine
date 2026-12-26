@@ -25,7 +25,7 @@
 
 use serde::Serialize;
 
-use crate::forge::error::{ForgeError, Located, ValidationError, XmlError};
+use crate::forge::error::{ForgeError, Located, ValidationError};
 use crate::forge::model::{AlgorithmValueType, SCE_NAMESPACE};
 use crate::forge::parser::located;
 
@@ -275,8 +275,7 @@ pub fn rewritten_document(
     content: &str,
     doc_name: &str,
 ) -> Result<Option<String>, Located<ForgeError>> {
-    let doc = roxmltree::Document::parse(content)
-        .map_err(|e| Located::new(XmlError::from_roxmltree(&e).into(), doc_name, None, None))?;
+    let doc = crate::nesting::document(content).map_err(|e| Located::unread(&e, doc_name))?;
     let root = doc.root_element();
     let is_codec = crate::sce_attr::read(&root, "kind") == Some("codec");
     let has_format = matches!(
@@ -312,7 +311,7 @@ mod tests {
     <data id="b" sce:type="uint8" sce:key="1" sce:required="false" sce:direction="out"/>
     <data id="c" sce:type="string" sce:key="2" sce:max-size="4" sce:direction="out"/>"#,
         );
-        let parsed = roxmltree::Document::parse(&text).unwrap();
+        let parsed = crate::nesting::document(&text).unwrap();
         let rewrite = rewrite(&parsed.root_element(), "probe.scxml").expect("a rewrite");
         let types: Vec<(&str, &str)> = rewrite
             .entries

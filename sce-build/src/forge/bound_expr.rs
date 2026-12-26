@@ -30,6 +30,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+use crate::nesting::{Depth, TooDeep};
+
 /// One factor of a product of a [`BoundExpr`].
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum BoundAtom {
@@ -62,6 +64,15 @@ pub enum ExprRefusal {
     /// The right operand of a `/` is no positive natural written in digits:
     /// `written` is that operand as written.
     Divisor { written: String },
+    /// Parentheses inside one another, or a quotient divided over and over,
+    /// deeper than an expression is read.
+    TooDeep,
+}
+
+impl From<TooDeep> for ExprRefusal {
+    fn from(_: TooDeep) -> Self {
+        Self::TooDeep
+    }
 }
 
 impl BoundExpr {
@@ -88,7 +99,11 @@ impl BoundExpr {
     /// Read `text`, the expression inside a bound's brackets, into its normal
     /// form.
     pub fn read(text: &str) -> Result<Self, ExprRefusal> {
-        let mut reader = Reader { text, pos: 0 };
+        let mut reader = Reader {
+            text,
+            pos: 0,
+            depth: Depth::default(),
+        };
         let expr = reader.sum()?;
         reader.skip_ws();
         if reader.pos < text.len() {
@@ -307,6 +322,9 @@ impl fmt::Display for BoundExpr {
 struct Reader<'t> {
     text: &'t str,
     pos: usize,
+    /// How deep what it reads nests: a sum and a product are flat in the normal
+    /// form, and a quotient holds what it divides.
+    depth: Depth,
 }
 
 impl<'t> Reader<'t> {
@@ -336,15 +354,18 @@ impl<'t> Reader<'t> {
     }
 
     fn sum(&mut self) -> Result<BoundExpr, ExprRefusal> {
+        let mark = self.depth.mark();
         let mut sum = self.term()?;
         while self.eat('+') {
             let term = self.term()?;
             sum = sum.plus(&term).ok_or(ExprRefusal::Malformed)?;
         }
+        self.depth.join(mark);
         Ok(sum)
     }
 
     fn term(&mut self) -> Result<BoundExpr, ExprRefusal> {
+        let mark = self.depth.mark();
         let mut product = self.factor()?;
         loop {
             if self.eat('*') {
@@ -352,8 +373,10 @@ impl<'t> Reader<'t> {
                 product = product.times(&factor).ok_or(ExprRefusal::Malformed)?;
             } else if self.eat('/') {
                 let divisor = self.divisor()?;
+                self.depth.close(mark)?;
                 product = product.divided(divisor);
             } else {
+                self.depth.join(mark);
                 return Ok(product);
             }
         }
@@ -382,12 +405,16 @@ impl<'t> Reader<'t> {
 
     fn factor(&mut self) -> Result<BoundExpr, ExprRefusal> {
         if self.eat('(') {
+            self.depth.enter()?;
             let inner = self.sum()?;
+            self.depth.leave();
             if !self.eat(')') {
                 return Err(ExprRefusal::Malformed);
             }
             return Ok(inner);
         }
+        // What follows holds nothing, and is counted with no height.
+        self.depth.close(self.depth.mark())?;
         if self.eat('$') {
             let name = self.take_while(|c| c.is_ascii_alphanumeric() || c == '_');
             if !crate::forge::value_type::is_parameter_name(name) {

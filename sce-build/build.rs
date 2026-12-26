@@ -58,6 +58,10 @@ use generator_witness::{digest_hex, witness_paths, DIGEST_UNAVAILABLE};
 
 fn main() {
     emit_source_digest();
+    // The level this package is built at, which a test that measures the stack
+    // of the generator reads its figure by.
+    let level = std::env::var("OPT_LEVEL").expect("cargo says the level it builds at");
+    instruct(format!("cargo:rustc-env=SCE_BUILD_OPT_LEVEL={level}"));
     keep_instructions();
 }
 

@@ -889,6 +889,7 @@ references against a real document and drift silently.
 | `expression/property-not-callable` | `expression` | `replace_with` / no | W3C SCXML §B.2 |
 | `expression/regexp-too-large` | `expression` | no | ADR 0149 D2 |
 | `expression/strict-equality` | `expression` | `replace_with` | SCE Forge §3.4 |
+| `expression/too-deep` | `expression` | no | SCE Forge §3.4 |
 | `expression/type-coercion` | `expression` | no | SCE Forge §3.4 |
 | `expression/type-mismatch` | `expression` | no | SCE Forge §3.4 |
 | `expression/unexpected-token` | `expression` | no | SCE Forge §3.4 |
@@ -1299,6 +1300,7 @@ references against a real document and drift silently.
 | `xml/template-read-error` | `xml` | no |  |
 | `xml/template-too-deep` | `xml` | no |  |
 | `xml/template-unknown-param` | `xml` | no |  |
+| `xml/too-deep` | `xml` | no |  |
 | `xml/wrong-root-element` | `xml` | no |  |
 | `xml/xinclude-cycle` | `xml` | no |  |
 | `xml/xinclude-malformed` | `xml` | no |  |

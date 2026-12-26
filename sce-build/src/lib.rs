@@ -262,6 +262,10 @@ pub mod name_table;
 // How far a misspelling is from what the author meant — the one edit
 // distance every "did you mean" in this crate is measured with.
 pub mod near_miss;
+// How deep what a document holds may nest, the one door its text is read
+// through, and the counter each reader of an expression holds. See
+// [`nesting::DEEPEST`].
+pub mod nesting;
 // The observed run: what was seen of a chart at its boundary, the events it
 // was given, the calls it made and the events it sent out (docs/adr/0190),
 // which `sce-codegen formal traces` judges against the document's model.

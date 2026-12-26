@@ -263,7 +263,7 @@ fn expand_impl(
         ));
     }
 
-    let doc = roxmltree::Document::parse(content).map_err(|e| {
+    let doc = crate::nesting::document(content).map_err(|e| {
         let pos = e.pos();
         (
             TemplateError::Malformed {
@@ -498,7 +498,7 @@ fn substitute_into_template_with_map(
     caller_row: u32,
     caller_col: u32,
 ) -> Result<(String, PositionMap), TemplateError> {
-    let doc = roxmltree::Document::parse(template_raw).map_err(|e| TemplateError::Malformed {
+    let doc = crate::nesting::document(template_raw).map_err(|e| TemplateError::Malformed {
         template: template_href.to_string(),
         detail: e.to_string(),
     })?;
@@ -672,7 +672,7 @@ fn extract_template_body_ranges(
     template_href: &str,
 ) -> Result<Vec<std::ops::Range<usize>>, TemplateError> {
     let doc =
-        roxmltree::Document::parse(expanded_template).map_err(|e| TemplateError::Malformed {
+        crate::nesting::document(expanded_template).map_err(|e| TemplateError::Malformed {
             template: template_href.to_string(),
             detail: format!("expanded template is malformed: {}", e),
         })?;

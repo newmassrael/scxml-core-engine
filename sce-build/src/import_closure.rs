@@ -675,7 +675,7 @@ fn files_read(seeds: &[PathBuf], options: WalkOptions<'_>) -> Vec<PathBuf> {
 /// Read from the root's own elements, as the parse reads a migration and an
 /// import; a text that is not well-formed names nothing.
 fn migration_shapes(text: &str, base: &Path, input_root: Option<&Path>) -> Vec<PathBuf> {
-    let Ok(document) = roxmltree::Document::parse(text) else {
+    let Ok(document) = crate::nesting::document(text) else {
         return Vec::new();
     };
     let root = document.root_element();
@@ -874,7 +874,7 @@ fn read_statechart_arguments(
     doc_name: &str,
     references: &mut [Reference],
 ) -> Result<(), Located<ForgeError>> {
-    let Ok(document) = roxmltree::Document::parse(text) else {
+    let Ok(document) = crate::nesting::document(text) else {
         return Ok(());
     };
     let holders = document.descendants().filter(|node| {
@@ -911,7 +911,7 @@ fn is_sce_import(node: &roxmltree::Node) -> bool {
 /// each item as. Read from the root's own elements, as the forge parse reads
 /// it; a text that is not well-formed, and any other kind, names none.
 fn element_references(text: &str) -> Vec<Reference> {
-    let Ok(document) = roxmltree::Document::parse(text) else {
+    let Ok(document) = crate::nesting::document(text) else {
         return Vec::new();
     };
     let mut found = Vec::new();
@@ -948,7 +948,7 @@ fn element_references(text: &str) -> Vec<Reference> {
 /// [`stdlib::import_sources`] reads them. A text that is not well-formed
 /// names nothing here; its own generation reports why.
 fn statechart_references(text: &str) -> Vec<Reference> {
-    let Ok(document) = roxmltree::Document::parse(text) else {
+    let Ok(document) = crate::nesting::document(text) else {
         return Vec::new();
     };
     let mut found = Vec::new();

@@ -4058,7 +4058,6 @@ dependencies = [
 name = "sce-build-wasm"
 version = "0.1.0"
 dependencies = [
- "roxmltree",
  "sce-build",
  "serde_json",
  "wasm-bindgen",
@@ -4158,7 +4157,6 @@ name = "sce-gen-diagram"
 version = "0.1.0"
 dependencies = [
  "jsonschema",
- "roxmltree",
  "sce-gen-core",
  "serde",
  "serde_json",

@@ -279,6 +279,15 @@ fn undo_word(s: &str, line: usize) -> Result<String, ParseError> {
 pub fn parse(input: &str) -> Result<ForgeDocument, ParseError> {
     let lines = lines_of(input);
 
+    // The readers below go a call deeper for each line a line stands under,
+    // and no document renders one deeper than its elements may nest.
+    if let Some(l) = lines.iter().find(|l| l.depth > crate::nesting::DEEPEST) {
+        return Err(ParseError {
+            line: l.number,
+            why: crate::nesting::too_deep("the lines nest"),
+        });
+    }
+
     // A derived line came from a deployment, not from a document, so
     // there is no document to read this text back into. Refused here,
     // before any kind's parser runs, because the alternative — dropping

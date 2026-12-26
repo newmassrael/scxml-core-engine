@@ -379,7 +379,7 @@ mod tests {
 
     #[test]
     fn what_was_asked_for_is_not_unread_and_the_rest_is() {
-        let document = roxmltree::Document::parse(DOC).unwrap();
+        let document = crate::nesting::document(DOC).unwrap();
         let root = document.root_element();
         let recording = Recording::open(&root);
         assert_eq!(crate::sce_attr::read(&state(&document), "req"), Some("R1"));
@@ -394,7 +394,7 @@ mod tests {
 
     #[test]
     fn an_acknowledged_attribute_is_not_unread() {
-        let document = roxmltree::Document::parse(DOC).unwrap();
+        let document = crate::nesting::document(DOC).unwrap();
         let root = document.root_element();
         let recording = Recording::open(&root);
         crate::sce_attr::read(&state(&document), "req");
@@ -404,7 +404,7 @@ mod tests {
 
     #[test]
     fn a_read_with_no_recording_open_records_nothing() {
-        let document = roxmltree::Document::parse(DOC).unwrap();
+        let document = crate::nesting::document(DOC).unwrap();
         let root = document.root_element();
         assert_eq!(crate::sce_attr::read(&state(&document), "req"), Some("R1"));
         let recording = Recording::open(&root);
@@ -429,7 +429,7 @@ mod tests {
     /// The unread element's name, its parent's asked names, and the tag of
     /// the element it belongs under, as `refuse_unread` hands them out.
     fn judged(asks: &[(&str, &str)]) -> (String, Vec<String>, Option<String>) {
-        let document = roxmltree::Document::parse(MISPLACED).unwrap();
+        let document = crate::nesting::document(MISPLACED).unwrap();
         let root = document.root_element();
         let recording = Recording::open(&root);
         for (parent, local) in asks {
@@ -482,7 +482,7 @@ mod tests {
 
     #[test]
     fn a_nested_recording_hands_its_attribute_reads_outward() {
-        let document = roxmltree::Document::parse(DOC).unwrap();
+        let document = crate::nesting::document(DOC).unwrap();
         let root = document.root_element();
         let outer = Recording::open(&root);
         {

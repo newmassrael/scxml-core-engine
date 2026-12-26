@@ -105,6 +105,7 @@ use serde::Serialize;
 use crate::forge::bound_expr::{BoundExpr, ExprRefusal};
 use crate::forge::model::{EntryType, SceType};
 use crate::forge::term::{Atom, Term};
+use crate::nesting::{Depth, TooDeep};
 
 mod json_object;
 mod node_bound;
@@ -247,6 +248,7 @@ impl Bound {
             text: &bracket,
             pos: 0,
             open: false,
+            depth: Depth::default(),
         };
         match read_bracket(&mut cursor, 0, Counted::Bytes)? {
             Some(bound) if cursor.pos == bracket.len() => Ok(bound),
@@ -1719,6 +1721,15 @@ pub enum TypeRefusal {
     /// `json_object` whose bound of bytes, as written or after a build moved it,
     /// is below those of `{}`: the type has no value.
     JsonObjectTooSmall { place: String, bytes: u32 },
+    /// Types inside one another, or a bound's expression, deeper than a type
+    /// is read ([`crate::nesting::DEEPEST`]).
+    TooDeep,
+}
+
+impl From<TooDeep> for TypeRefusal {
+    fn from(_: TooDeep) -> Self {
+        Self::TooDeep
+    }
 }
 
 /// What makes a type no key of a map or a set (docs/adr/0108, D1). A key's
@@ -1915,6 +1926,9 @@ impl TypeRefusal {
                  `{{}}`, takes {least}: the type has no value ({JSON_OBJECT_LANDING})",
                 least = JsonObjectType::LEAST_BYTES
             ),
+            Self::TooDeep => crate::nesting::too_deep(
+                "the type, or the expression a bound in it is written as, nests",
+            ),
         }
     }
 }
@@ -1926,6 +1940,8 @@ struct Cursor<'a> {
     text: &'a str,
     pos: usize,
     open: bool,
+    /// How many types it is inside of.
+    depth: Depth,
 }
 
 impl<'a> Cursor<'a> {
@@ -2011,7 +2027,12 @@ impl WrittenType {
     }
 
     fn read_in(text: &str, open: bool) -> Result<Self, TypeRefusal> {
-        let mut cursor = Cursor { text, pos: 0, open };
+        let mut cursor = Cursor {
+            text,
+            pos: 0,
+            open,
+            depth: Depth::default(),
+        };
         let ty = read_type(&mut cursor)?;
         cursor.skip_ws();
         if cursor.pos < text.len() {
@@ -2677,8 +2698,15 @@ fn read_map_order(cursor: &mut Cursor<'_>, start: usize) -> Result<MapOrder, Typ
     Ok(MapOrder::By(alias.to_string()))
 }
 
-/// One type, from the cursor on.
+/// One type, from the cursor on: the cursor is a type deeper within it.
 fn read_type(cursor: &mut Cursor<'_>) -> Result<WrittenType, TypeRefusal> {
+    cursor.depth.enter()?;
+    let ty = one_type(cursor)?;
+    cursor.depth.leave();
+    Ok(ty)
+}
+
+fn one_type(cursor: &mut Cursor<'_>) -> Result<WrittenType, TypeRefusal> {
     cursor.skip_ws();
     let start = cursor.pos;
     // docs/adr/0166, D1: `$E`, a type parameter of the document, named as an
@@ -3137,6 +3165,7 @@ fn read_bracket(
         (None, _) if expression => {
             let expr = BoundExpr::read(upper).map_err(|why| match why {
                 ExprRefusal::Malformed => refused(),
+                ExprRefusal::TooDeep => TypeRefusal::TooDeep,
                 ExprRefusal::Divisor { written } => TypeRefusal::BadDivisor {
                     place: place.clone(),
                     written,

@@ -334,7 +334,7 @@ mod tests {
             "<scxml xmlns=\"http://www.w3.org/2005/07/scxml\" \
              xmlns:sce=\"http://sce.dev/ext\">{body}</scxml>"
         );
-        let doc = roxmltree::Document::parse(&text).expect("the fixture is XML");
+        let doc = crate::nesting::document(&text).expect("the fixture is XML");
         read(&doc.root_element(), declared, "t.scxml").map_err(|e| e.to_string())
     }
 

@@ -509,8 +509,8 @@ fn a_dep_info_line_is_read_path_by_path() {
 // in, which rustc writes into the binary for code that can panic; a build
 // that must match across machines pins those beside the sources.
 
-/// The build script hands the compiler the digest of the witness and
-/// watches files of the tree, and nothing else.
+/// The build script hands the compiler the digest of the witness and the level
+/// Cargo builds at, and watches files of the tree, and nothing else.
 ///
 /// The dep-info test above cannot see a value the script computes some other
 /// way and passes as an environment variable, because such a value is no
@@ -534,7 +534,12 @@ fn the_build_script_hands_the_compiler_only_what_the_tree_determines() {
         out_dir: Path::new(env!("OUT_DIR")),
         package: Path::new(env!("CARGO_MANIFEST_DIR")),
         root: &root,
-        derived: &[("SCE_GENERATOR_SOURCE_DIGEST", &digest)],
+        derived: &[
+            ("SCE_GENERATOR_SOURCE_DIGEST", &digest),
+            // The profile's, which two builds of one kind share, and read by
+            // the tests alone: no program holds it.
+            ("SCE_BUILD_OPT_LEVEL", env!("SCE_BUILD_OPT_LEVEL")),
+        ],
         inputs: &[
             WITNESS_FILES,
             WITNESS_TREES,

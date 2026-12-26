@@ -1588,7 +1588,7 @@ mod tests {
 
         const ROOT: &str = r#"xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" version="1.0""#;
         let refusal = |document: &str| -> Option<(String, Option<u32>)> {
-            let parsed = roxmltree::Document::parse(document).expect("a well-formed document");
+            let parsed = crate::nesting::document(document).expect("a well-formed document");
             let root = parsed.root_element();
             reject_malformed(&root, "t", Dialect::of(&root))
                 .err()
@@ -1647,7 +1647,7 @@ mod tests {
     fn a_name_the_interpreter_holds_as_written_is_no_word_ecmascript_reserves() {
         const ROOT: &str = r#"xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" version="1.0""#;
         let refusal = |document: &str| -> Option<(String, Option<u32>)> {
-            let parsed = roxmltree::Document::parse(document).expect("a well-formed document");
+            let parsed = crate::nesting::document(document).expect("a well-formed document");
             let root = parsed.root_element();
             reject_malformed(&root, "t", Dialect::of(&root))
                 .err()
@@ -1731,7 +1731,7 @@ mod tests {
                  sce:kind=\"algorithm\" name=\"t\" version=\"1.0\">\n<sce:body>\n{head}\n\
                  <sce:return expr=\"0\"/>\n</sce:foreach>\n</sce:body>\n</scxml>"
             );
-            let parsed = roxmltree::Document::parse(&document).expect("a well-formed document");
+            let parsed = crate::nesting::document(&document).expect("a well-formed document");
             let root = parsed.root_element();
             reject_malformed(&root, "t", Dialect::of(&root))
                 .err()
@@ -1788,7 +1788,7 @@ mod tests {
                      <state id="{id}"/>
                    </scxml>"#
             );
-            let parsed = roxmltree::Document::parse(&text).expect("a well-formed document");
+            let parsed = crate::nesting::document(&text).expect("a well-formed document");
             let root = parsed.root_element();
             let dialect = Dialect::of(&root);
             reject_malformed(&root, "t", dialect).is_err()
@@ -1821,7 +1821,7 @@ mod tests {
                      </datamodel>
                    </scxml>"#
             );
-            let parsed = roxmltree::Document::parse(&text).expect("a well-formed document");
+            let parsed = crate::nesting::document(&text).expect("a well-formed document");
             let root = parsed.root_element();
             let dialect = Dialect::of(&root);
             reject_malformed(&root, "t", dialect).is_err()
@@ -1918,7 +1918,7 @@ mod tests {
                      </datamodel>
                    </scxml>"#
             );
-            let parsed = roxmltree::Document::parse(&text).expect("a well-formed document");
+            let parsed = crate::nesting::document(&text).expect("a well-formed document");
             let root = parsed.root_element();
             let dialect = Dialect::of(&root);
             reject_malformed(&root, "t", dialect).map_err(|e| e.error.to_string())
@@ -1993,7 +1993,7 @@ mod tests {
                      </datamodel>
                    </scxml>"#
             );
-            let parsed = roxmltree::Document::parse(&text).expect("a well-formed document");
+            let parsed = crate::nesting::document(&text).expect("a well-formed document");
             let root = parsed.root_element();
             let dialect = Dialect::of(&root);
             reject_malformed(&root, "t", dialect).map_err(|e| e.error.to_string())
@@ -2080,7 +2080,7 @@ mod tests {
                      </state>
                    </scxml>"#
             );
-            let parsed = roxmltree::Document::parse(&text).expect("a well-formed document");
+            let parsed = crate::nesting::document(&text).expect("a well-formed document");
             let root = parsed.root_element();
             let dialect = Dialect::of(&root);
             reject_malformed(&root, "t", dialect).map_err(|e| e.error.to_string())
@@ -2130,7 +2130,7 @@ mod tests {
     #[test]
     fn a_name_a_c_backend_writes_as_a_type_is_refused() {
         let check = |text: &str| -> Result<(), String> {
-            let parsed = roxmltree::Document::parse(text).expect("a well-formed document");
+            let parsed = crate::nesting::document(text).expect("a well-formed document");
             let root = parsed.root_element();
             let dialect = Dialect::of(&root);
             reject_malformed(&root, "t", dialect).map_err(|e| e.error.to_string())

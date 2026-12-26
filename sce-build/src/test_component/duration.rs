@@ -21,6 +21,8 @@
 
 use std::fmt;
 
+use crate::nesting::Depth;
+
 /// Microseconds in a second: the unit of the expression is the second, as a
 /// TTCN-3 timer's is, and the clock counts microseconds (§3.3).
 pub const MICROSECONDS_PER_SECOND: u32 = 1_000_000;
@@ -143,7 +145,11 @@ impl fmt::Display for Term {
 /// something else was expected.
 pub fn parse(text: &str) -> Result<Term, String> {
     let tokens = tokens(text)?;
-    let mut reader = Reader { tokens, at: 0 };
+    let mut reader = Reader {
+        tokens,
+        at: 0,
+        depth: Depth::default(),
+    };
     let term = reader.sum()?;
     match reader.tokens.get(reader.at) {
         None => Ok(term),
@@ -208,12 +214,31 @@ fn tokens(text: &str) -> Result<Vec<Token>, String> {
     Ok(tokens)
 }
 
+/// Why an expression that nests too deep is not read.
+fn nested() -> String {
+    crate::nesting::too_deep("the expression nests")
+}
+
 struct Reader {
     tokens: Vec<Token>,
     at: usize,
+    /// How deep what it reads nests.
+    depth: Depth,
 }
 
 impl Reader {
+    /// `left operator right`, holding every operand read since `mark`.
+    fn operation(
+        &mut self,
+        mark: usize,
+        left: Term,
+        operator: Operator,
+        right: Term,
+    ) -> Result<Term, String> {
+        self.depth.close(mark).map_err(|_| nested())?;
+        Ok(Term::operation(left, operator, right))
+    }
+
     fn eat(&mut self, punct: char) -> bool {
         let found = self.tokens.get(self.at) == Some(&Token::Punct(punct));
         if found {
@@ -223,6 +248,7 @@ impl Reader {
     }
 
     fn sum(&mut self) -> Result<Term, String> {
+        let mark = self.depth.mark();
         let mut term = self.product()?;
         loop {
             let operator = if self.eat('+') {
@@ -232,11 +258,13 @@ impl Reader {
             } else {
                 return Ok(term);
             };
-            term = Term::operation(term, operator, self.product()?);
+            let right = self.product()?;
+            term = self.operation(mark, term, operator, right)?;
         }
     }
 
     fn product(&mut self) -> Result<Term, String> {
+        let mark = self.depth.mark();
         let mut term = self.factor()?;
         loop {
             let operator = if self.eat('*') {
@@ -246,13 +274,16 @@ impl Reader {
             } else {
                 return Ok(term);
             };
-            term = Term::operation(term, operator, self.factor()?);
+            let right = self.factor()?;
+            term = self.operation(mark, term, operator, right)?;
         }
     }
 
     fn factor(&mut self) -> Result<Term, String> {
         if self.eat('(') {
+            self.depth.enter().map_err(|_| nested())?;
             let term = self.sum()?;
+            self.depth.leave();
             return if self.eat(')') {
                 Ok(term)
             } else {
@@ -265,6 +296,8 @@ impl Reader {
             _ => return Err(self.expected("an integer, a module parameter or '('")),
         };
         self.at += 1;
+        // An operand holds nothing: `self.depth` counts it with no height.
+        self.depth.close(self.depth.mark()).map_err(|_| nested())?;
         Ok(term)
     }
 

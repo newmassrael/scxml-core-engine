@@ -45,7 +45,7 @@ use crate::forge::check_once::{
     holds_a_type, imported_parameter, sites, slot_of, Followed, Generic, Operation, Scope, Site,
     Slot, Value,
 };
-use crate::forge::error::{ForgeError, Located, SourceLocation, XmlError};
+use crate::forge::error::{ForgeError, Located, SourceLocation};
 use crate::forge::import_source::ImportSource;
 use crate::forge::model::{
     AlgorithmSignature, ForgeDocument, ForgeImport, ForgeKind, ParsedForge, SCE_NAMESPACE,
@@ -255,14 +255,8 @@ impl Graph {
         if parameters.types.is_empty() {
             return Ok(summary);
         }
-        let document = roxmltree::Document::parse(content).map_err(|refused| {
-            Located::new(
-                ForgeError::from(XmlError::from_roxmltree(&refused)),
-                file,
-                None,
-                None,
-            )
-        })?;
+        let document =
+            crate::nesting::document(content).map_err(|refused| Located::unread(&refused, file))?;
         let root = document.root_element();
         let kind = parsed.document.kind();
         if kind == ForgeKind::Algorithm {
