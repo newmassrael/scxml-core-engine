@@ -427,6 +427,57 @@ fn the_reporting_switch_the_workspace_lane_sets_is_the_one_the_gate_reads() {
     );
 }
 
+/// A gate that runs the workspace's tests can say every failure.
+///
+/// `cargo test` ends at the first test program that fails and says nothing of
+/// those after it. Measured 2026-12-26: the hosted `latest-dependencies` ended
+/// so in the library of one crate, and no run judged the crates after it. Where
+/// a developer waits for the first failure the gate offers the switch (the test
+/// above); where none does it asks for them all.
+#[test]
+fn a_gate_that_runs_the_workspaces_tests_can_say_every_failure() {
+    let mut running: BTreeSet<String> = BTreeSet::new();
+    let mut stopping: Vec<String> = Vec::new();
+    for entry in std::fs::read_dir(repo_root().join("scripts/gates")).expect("read scripts/gates") {
+        let path = entry.expect("a directory entry").path();
+        if path.extension().and_then(|e| e.to_str()) != Some("sh") {
+            continue;
+        }
+        let gate = path
+            .file_stem()
+            .expect("a script has a name")
+            .to_string_lossy()
+            .into_owned();
+        let text = std::fs::read_to_string(&path).expect("read a gate script");
+        let commands = joined_commands(&text);
+        for line in code_lines(&commands) {
+            for arguments in line.split("cargo test").skip(1) {
+                let words = cargo_test_words(arguments);
+                if !words.contains(&"--workspace") {
+                    continue;
+                }
+                running.insert(gate.clone());
+                let says_all = words
+                    .iter()
+                    .any(|word| *word == "--no-fail-fast" || word.contains("FAIL_FAST"));
+                if !says_all {
+                    stopping.push(format!("{gate}: cargo test{arguments}"));
+                }
+            }
+        }
+    }
+    assert!(
+        running.contains("workspace-tests") && running.contains("latest-dependencies"),
+        "the gates known to run the workspace's tests were not read as doing so: {running:?}"
+    );
+    assert!(
+        stopping.is_empty(),
+        "these runs of the workspace's tests end at the first program that fails, and offer \
+         no way to say the rest:\n  {}",
+        stopping.join("\n  ")
+    );
+}
+
 #[test]
 fn every_gate_script_is_executable() {
     // The runner refuses a non-executable gate, which turns a forgotten
@@ -3387,7 +3438,8 @@ fn the_reach_of_a_command_follows_its_target_selection() {
         // spells them: a workspace-wide run that reaches no integration target.
         (
             r#"sce_gate_run_suite "the unit tests, newest compatible dependencies" \
-    cargo test --workspace --lib --bins --features "$features" --target-dir "$target_dir""#,
+    cargo test --workspace --lib --bins --no-fail-fast --features "$features" \
+    --target-dir "$target_dir""#,
             false,
         ),
         (
