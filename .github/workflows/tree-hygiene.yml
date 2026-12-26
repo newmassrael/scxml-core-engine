@@ -172,9 +172,14 @@ jobs:
     # the check it is named for never ran. The variable is this repository's
     # word for "this lane claims its checks ran", and the job installs the
     # binary directly above, so the claim is one it can keep.
+    #
+    # `SCE_GATE_NO_FAIL_FAST` because a part holds a dozen test programs: the
+    # failures of every one of them are asked for and not those of the first
+    # that fails (scripts/gates/lib.sh).
     - name: Tree-wide hygiene gates
       env:
         SCE_REQUIRE_TOOLS: "1"
+        SCE_GATE_NO_FAIL_FAST: "1"
         SCE_TREE_HYGIENE_SHARD: ${{ matrix.shard }}/6
       run: scripts/gate tree-hygiene
 

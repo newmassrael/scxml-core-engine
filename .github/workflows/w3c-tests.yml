@@ -751,7 +751,12 @@ jobs:
     # concluded they did not. The pairs live in `scripts/gates/w3c-kotlin.sh`
     # and are held by `the_kotlin_gate_runs_every_engine_it_claims`, so naming
     # them again here would be a second copy to go stale.
+    #
+    # `SCE_GATE_NO_FAIL_FAST` asks a pair for the failures of every suite it
+    # runs and not of the first that has one (scripts/gates/lib.sh).
     - name: Run W3C Tests (every engine/language pair the gate declares)
+      env:
+        SCE_GATE_NO_FAIL_FAST: "1"
       run: |
         set -o pipefail
         echo "=== Kotlin W3C SCXML Conformance Tests (every declared pair) ==="

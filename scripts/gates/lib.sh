@@ -45,6 +45,25 @@ _SCE_GATE_SCRIPT="${_SCE_GATE_SCRIPT#"$SCE_REPO_ROOT"/}"
 SCE_GATE_SKIP_NOTE_FILE="${SCE_GATE_SKIP_NOTE:-}"
 unset SCE_GATE_SKIP_NOTE
 
+# Whether a run of several test programs goes on after one that failed.
+# `cargo test` runs the programs it selects one after another, ends at the
+# first that fails and says nothing of those after it, and Gradle does so with
+# test tasks. A developer and a landing want that: the first failure, and the
+# machine back. A hosted lane sets SCE_GATE_NO_FAIL_FAST=1, since nobody
+# iterates on a runner and what a run left unjudged waits for the next push. It
+# is a choice of what is reported and no other verification.
+#
+# A `cargo test` that selects more than one test program takes the switch by
+# the word `${SCE_GATE_NO_FAIL_FAST:+--no-fail-fast}`, and a Gradle run of more
+# than one test task by `${SCE_GATE_NO_FAIL_FAST:+--continue}`, in a gate and in
+# a script a gate runs alike. `gate_registry_contract` refuses such a `cargo
+# test` without it, and a hosted step that runs a gate which takes the switch
+# and leaves it unset. A value that says no is taken out of the environment
+# here, so that these words read it as no.
+case "${SCE_GATE_NO_FAIL_FAST:-}" in
+    "" | 0 | false) unset SCE_GATE_NO_FAIL_FAST ;;
+esac
+
 # The mesh transport SDKs a build machine carries, put where CMake and the
 # loader look. `tests/CMakeLists.txt` registers the transport suites only where
 # `find_package` finds vsomeip3, zenohcxx and CycloneDDS, and `cpp-suite`

@@ -224,7 +224,7 @@ for package in "${PACKAGES[@]}"; do
             # renamed test is a red and not a run of nothing. `cli` is the feature the two
             # targets require (`sce-build/Cargo.toml`).
             echo "== cargo test: the Swift transition table and transition function"
-            SCE_REQUIRE_TOOLS=1 cargo test -p sce-build --features cli \
+            SCE_REQUIRE_TOOLS=1 cargo test -p sce-build --features cli ${SCE_GATE_NO_FAIL_FAST:+--no-fail-fast} \
                 --test the_emitted_transition_table_equals_the_export \
                 --test the_emitted_transition_function_equals_the_producer \
                 -- --exact \

@@ -130,6 +130,12 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 
+# The failures of both equivalence tests and not of the first that fails
+# (scripts/gates/lib.sh). Set for the whole workflow, because every gate it runs
+# hands its packages to the one script that runs them.
+env:
+  SCE_GATE_NO_FAIL_FAST: "1"
+
 jobs:
   # The packages in three shards, one job each, and the three gates that write and run machines
   # of their own in a fourth job. Whole, the job took 1842 s (job 138967193099, 57602a3bb8,

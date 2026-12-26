@@ -68,6 +68,7 @@ sce_gate_tested -- cargo clippy -p sce-rust-runtime --no-default-features --feat
     --all-targets -- -D warnings \
     || sce_gate_fail "std runtime without http-send, clippy"
 sce_gate_tested -- cargo test -p sce-rust-runtime --no-default-features --features std \
+    ${SCE_GATE_NO_FAIL_FAST:+--no-fail-fast} \
     || sce_gate_fail "std runtime without http-send, tests"
 
 # The forge runtime on a target whose atomics are loads and stores alone (ARMv6-M). The queue algorithms

@@ -35,8 +35,8 @@
     # The lane's one difference — `--no-fail-fast`, so a run nobody can
     # iterate on reports every failure — was a reporting choice by its own
     # description, which made it a switch rather than a reason to keep two
-    # spellings. The gate reads `SCE_GATE_NO_FAIL_FAST` and the lane sets
-    # it.
+    # spellings. The gate takes `SCE_GATE_NO_FAIL_FAST` (scripts/gates/lib.sh)
+    # and the lane sets it.
     "runner_workflow": True,
     # ⚠ `.github/workflows/**` is deliberately NOT here, though the suite
     # reads every file in that directory at run time

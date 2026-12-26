@@ -289,7 +289,7 @@ hygiene_part() {
     sce_gate_tested --log "$HYGIENE_LOG" -- "${command[@]}"
 }
 
-hygiene_part cargo test -p sce-build --features cli,ffi \
+hygiene_part cargo test -p sce-build --features cli,ffi ${SCE_GATE_NO_FAIL_FAST:+--no-fail-fast} \
     --test a_standard_named_in_code_is_one_sce_implements \
     --test a_declared_attribute_must_reach_the_ir \
     --test a_deployment_annotation_is_not_the_document \

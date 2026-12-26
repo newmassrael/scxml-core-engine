@@ -273,10 +273,13 @@ jobs:
       uses: ./.github/actions/compile-cache
 
     # Delegates to the gate runner rather than restating the command, so
-    # the scope has one spelling for both callers.
+    # the scope has one spelling for both callers. `SCE_GATE_NO_FAIL_FAST`
+    # asks for the failures of every library and not of the first that has one
+    # (scripts/gates/lib.sh).
     - name: cargo test -p sce-gen-core -p sce-gen-diagram -p sce-gen-formal -p sce-gen-ttcn3 -p sce-build --features cli --lib
       env:
         SCE_DOC_CONTENT_SHARD: ${{ matrix.shard }}/3
+        SCE_GATE_NO_FAIL_FAST: "1"
       run: scripts/gate doc-content
 
     # The plan and what this part ran (`doc-content` reads them).
