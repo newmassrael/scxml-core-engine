@@ -52,6 +52,12 @@
   ADR 0182 D2) beside its outbox appends and its facts, one transaction for all. The window of a queue is shared by a
   pool's sessions as `mailbox` is (ADR 0182 D6). (The refusal of a pool's durable binding other than an `https` binding
   it accepts, amended 2026-12-03, stays: a store binding has no durable receipt of the router's.)
+- Amended by: ADR 0248 (D4), in D1: a store that is away as a session is saved to make room for another is waited for
+  once, and the exchange that needed the room is answered `503` and counted as no shed.
+- Amended by: ADR 0248 (D6), in D10: a stop saves its sessions many to a transaction and gives their leases back so, and
+  reads its deadline before each transaction.
+- Amended by: ADR 0248 (D1), in D16: what the readiness check reads of the store waits for no write, and the liveness
+  check calls no part of the server.
 - Date: 2026-11-19
 - Amends, once accepted (each amended document gains an "Amended by: ADR 0109" line in the landing that moves it):
   - `SCE_MESH.md` §10.5 (the windows an endpoint keeps are bounded by its links, D1), §10.11 (`persistence:` and

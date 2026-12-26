@@ -25,6 +25,10 @@
   (D5).
 - Amended by: ADR 0238 (D1, step 7): the server program is generated from the deployment's `servers:`, for the machines
   it admits, and D10's suite runs the programs generated from its deployments.
+- Amended by: ADR 0248, in D6: the store's contract renews many leases and gives many back in one transaction, each
+  judged alone (D3 and D6 there), and a failure says whether the store was away or refused what it was asked (D4).
+- Amended by: ADR 0248 (D5), in D5 and D6: over `https` a request for a key another process holds is answered `503`, and
+  its client is told of no failure, since its binding brings the request again.
 - Amends, once accepted (each amended document gains an "Amended by: ADR 0107" line in the landing that moves it):
   - `SCE_MESH.md` §10.5 (a duplicate of a request is answered with the reply the first one produced, D4), §10.11
     (built in the Rust host core, D5), §14 (a keyed session pool on a host core, D3), §19 (the host core stops

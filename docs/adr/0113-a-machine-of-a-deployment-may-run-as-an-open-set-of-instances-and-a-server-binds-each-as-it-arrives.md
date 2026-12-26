@@ -21,6 +21,8 @@
 - Amended by: ADR 0182, in D1: On a store binding the identity of a sender is (machine, key): the key is the second axis
   of a pooled sender as the instance is of an open machine's, held to the write the store judged rather than to a link
   (ADR 0182 D4). Its origin is `mesh://<machine>/<key>`; envelope key 21 stays the instance's alone.
+- Amended by: ADR 0248 (D4), in D4: an outbox may be ended by a later call than the membership it is of, where the store
+  was away as it was to be ended.
 - Date: 2026-11-22
 - Written under the owner's standing rule (the most long-term correct structure, textbook in its foundations, cost
   ignored) and the owner's scope rule of 2026-11-22: a new facility is built only on the backends a consumer needs,

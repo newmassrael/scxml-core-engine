@@ -810,6 +810,44 @@ what that leaves the others. Under the disk's rows it names the most leases whos
 as long as one of a single lease, which is what ADR 0248 chooses by. `--held`, `--together`, `--leases`, `--others`,
 `--row-ms` and `--places` ask for other counts, and a wrong argument is answered with what each means.
 
+Measured 2026-12-26 on a build machine, not a server's: the disk an NVMe SSD, one core for the run, with other builds
+running on the machine. The longest waits on the disk are those builds' as much as the store's. A pass over the leases
+of the sessions a pool holds, its median and its longest in milliseconds:
+
+| Sessions | Memory, each by itself | Memory, together | Disk, each by itself | Disk, together |
+|---|---|---|---|---|
+| 1 | 0.085 / 1.9 | 0.078 / 0.5 | 5.8 / 18 | 6.2 / 65 |
+| 100 | 2.1 / 5.6 | 0.32 / 3.1 | 701 / 1,050 | 6.7 / 44 |
+| 1,000 | 23 / 81 | 2.5 / 27 | 6,653 / 7,207 | 10 / 431 |
+
+100,000 leases renewed, beside two other processes that save sessions into the file without a pause. A transaction with
+nothing beside it is its median and its longest, and a save its median, the 99th of a hundred and its longest, in
+milliseconds. No save failed:
+
+| Place | Leases a transaction | A transaction alone | Leases a second | A save in the same process | A save in another |
+|---|---|---|---|---|---|
+| memory | none | | | 0.16 / 3.1 / 8.8 | 0.16 / 3.6 / 17 |
+| memory | none, `saves` | | | 0.03 / 1.3 / 20 | 1.2 / 8.3 / 24 |
+| memory | 1 | 0.022 / 7.6 | 26,686 | 0.19 / 9.1 / 18 | 0.17 / 10 / 34 |
+| memory | 100 | 0.24 / 28 | 126,405 | 1.7 / 14 / 34 | 1.3 / 14 / 41 |
+| memory | 300 | 0.69 / 23 | 209,209 | 1.9 / 9.2 / 19 | 1.2 / 6.8 / 18 |
+| memory | 1,000 | 2.2 / 24 | 210,678 | 4.1 / 17 / 37 | 2.3 / 16 / 40 |
+| memory | 3,000 | 7.0 / 25 | 246,991 | 6.0 / 21 / 44 | 6.8 / 30 / 78 |
+| memory | 10,000 | 24 / 94 | 350,198 | 21 / 40 / 72 | 23 / 72 / 100 |
+| disk | none | | | 52 / 174 / 1,367 | 54 / 310 / 1,306 |
+| disk | none, `saves` | | | 40 / 145 / 162 | 41 / 142 / 196 |
+| disk | 1 | 7.3 / 183 | 16 | 50 / 178 / 501 | 27 / 154 / 432 |
+| disk | 100 | 7.4 / 1,928 | 1,264 | 48 / 449 / 866 | 30 / 306 / 897 |
+| disk | 300 | 12 / 1,521 | 3,947 | 58 / 277 / 627 | 32 / 180 / 582 |
+| disk | 1,000 | 10 / 126 | 7,583 | 81 / 337 / 352 | 49 / 195 / 246 |
+| disk | 3,000 | 15 / 628 | 31,826 | 83 / 172 / 900 | 31 / 139 / 847 |
+| disk | 10,000 | 34 / 8,728 | 47,544 | 142 / 762 / 1,170 | 51 / 555 / 1,173 |
+
+What carries over: a pass on a disk is its transactions, so a thousand sessions are renewed about as fast as one, and
+the leases renewed in a second are what the others leave of the file. The table is the load a pool meets at worst, since
+both other processes write all the time. With the file to itself a pool renews a thousand leases in some 10 ms. Section
+6 says how many sessions that is, and how to choose the lease by it.
+
 ### 3.2 The key ring and its key-encryption key
 
 ADR 0109, D7 and D8; docs/SCE_HOST_FEATURES.md section 13. Every key a server keeps in its store is a row of the
@@ -1078,11 +1116,17 @@ Open question 2). The deployment this supports is one active process with a stan
   longest pause the process survives without losing its keys. `renew_every_ms` must be below it (section 1); a period
   of a third of the lease leaves room for two renewals that fail or come late before the lease runs out. They are kept
   only by a thread that waits for nothing else (section 1): one that also saves idle sessions renews late by what the
-  store takes for them. The number of sessions hardly bears on the choice: a hundred thousand are renewed in a hundred
-  transactions (section 3). A renewal that failed counts for nothing, and the lease still runs out `lease_ttl_ms` after
-  the last one kept. A lease's
-  expiry is read by the wall clock of the process that gives the moment, so processes that share a store keep their
-  clocks synchronised; the fence, not the clock, decides whose writes land.
+  store takes for them. A renewal that failed counts for nothing, and the lease still runs out `lease_ttl_ms` after
+  the last one kept. A lease's expiry is read by the wall clock of the process that gives the moment, so processes that
+  share a store keep their clocks synchronised; the fence, not the clock, decides whose writes land.
+- **How many sessions a lease holds.** A pass over the leases of a pool must take less than half of `lease_ttl_ms`, and
+  less than `lease_ttl_ms - renew_every_ms`: 7.5 s for a lease of 15 s renewed every 5 s. A pool renews a thousand
+  leases in a transaction (section 3), so what a pass takes is how fast the disk commits and who else writes the file
+  (section 3.1, on the disk measured there):
+  - with the file to itself, some 10 ms for a thousand sessions: a second for the 100,000 of `max_live`;
+  - beside two processes that write without a pause, 7,600 to 12,300 sessions a second: count on 50,000 sessions in the
+    7.5 s. A pool that holds more there has a longer lease, more than twice what its pass takes (30 s for 100,000
+    sessions), or a lower `max_live`.
 
 ## 7. Clients: TLS and proxies
 
