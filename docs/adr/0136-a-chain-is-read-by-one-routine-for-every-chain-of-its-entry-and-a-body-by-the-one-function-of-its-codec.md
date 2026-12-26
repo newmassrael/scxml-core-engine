@@ -5,7 +5,9 @@
   chain's rule is a type the routines are instantiated at, not data handed to them (sections 1 and 2, "Amendment of
   2026-11-26"). Amended by ADR 0137: a body read is `#[inline(never)]` only where the generated set reads it from two
   sites or more, and carries no attribute where it reads it from one (section 3). Amended by ADR 0139: the build may
-  name the codecs whose body reads are inlined, in place of every one (section 4).
+  name the codecs whose body reads are inlined, in place of every one (section 4). Amended by ADR 0225, D4
+  (2026-12-13, 2026-12-26 and 2026-12-28): two codecs whose views agree in the order, the types and the gates of their
+  fields read those views by one function between them (section 3).
 - Amends: ADR 0128 (a frame's reads are total and its verdict is read once): a chain's loop is the runtime's, not each
   codec's. ADR 0130 (a chain's entries are shown as they are read): a view's scan of a chain is the runtime's, and a
   walk reads an entry with a hook. ADR 0049 (a decoded Rust codec is a view over its wire bytes): `ListWalk` reads an

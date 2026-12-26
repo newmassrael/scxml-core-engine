@@ -66,6 +66,9 @@
 - Amended: 2026-12-27 (D7, seventeenth amendment: a set's body names its codec by a number over the codecs of every
   generation, and a read none of whose codecs has it refuses the entry by name, where it read the body by whichever
   codec stood at the place).
+- Amended: 2026-12-28 (D4: two views are of one shape where their fields agree in order, type and gate; where an input
+  of a codec they embed comes from, and the place that codec is read into, are handed to the shape's read; at a
+  downstream consumer's request for one read of its declarations of a key expression and of a token).
 - Amended: 2026-12-26 (D4 and D6: arms that know other identities are read by one body; what a chain knows and what a
   view keeps of it are handed to the shape's read, and a read that names a codec some builds leave out is shared by
   none, at a downstream consumer's request for one read of its undeclarations alike). Amended 2026-12-27: what the
@@ -264,7 +267,8 @@ group, of a group of one live codec, or of a document generated alone reads by i
 
 A shape that differs only in a value its read takes from the frame, such as a wire expression's mapping read off
 the header in one codec and fixed in another, is another shape: the value is a part of the import's dispatch, and
-reading it as data would make the body read a flag a codec does not have.
+reading it as data would make the body read a flag a codec does not have. (Replaced by the amendment of 2026-12-28
+below: the body reads no flag by name, but the bits its caller names, and a codec without the flag names none.)
 
 Where the body is printed, what its signature names and how it is named are D6's (amendment of 2026-12-14), which
 replaces the first codec's printing of it and its `read_shaped_<digest>` name.
@@ -404,6 +408,48 @@ unit, fat LTO and no unwinding. The code of the program, the runtime and the cor
 - **The size is held.** `sce-build/tests/a_no_heap_image_reads_its_declarations_in_a_held_size.rs` builds the four
   images and holds each to its figure, 32 bytes either way, and the two that reach every arm to no more than they
   weighed before. A change that moves one says what the bytes bought.
+
+Amendment of 2026-12-28, at the same consumer's request: its declarations of a subscriber, a queryable and a token
+read by one body now, and that of a key expression by another, though the four do the same reads in the same order: a
+header, an identifier, a wire expression and a chain the header decides. The header of the last holds no flag for the
+side its wire expression was declared on, so its document binds that input to nothing, and the expression is read as
+the arm its document calls the default; the other three hand it a bit of the header. A token a node learns of comes as
+a message of two records, the key expression and then the token, so one such message ran both bodies.
+
+**Two views are of one shape where their fields agree in order, in type and in gate.** What else a read of them names,
+the view hands it, and it is one of three things: the rule of a chain's site and the keep of its walk (amendment of
+2026-12-26); where an input of a codec the view embeds comes from; and the place that codec is read into. A view that
+differs in anything else, a width, a gate, a bound, the codec an import names, is of another shape. ADR 0136 says it of
+a codec, one function for its body, and ADR 0137 of the sites that read it, out of line where they are two; two codecs
+of one shape are two sites of one read, and the read is out of line for them as it is for those.
+
+- **The input of an embedded codec.** Each input a codec takes is bound at its import to a flag of the codec that
+  embeds it (`<sce:flag-bind source="header.N">`, `<sce:variant-dispatch flag="header.M">`), to an input of that
+  codec's own, or, where it is the tag of a variant, to nothing, which hands it the tag of the arm the variant holds by
+  default. The first and the last are one form of value: some bits of a field read before it, or a constant. The view
+  hands the read that form (`HandedInput`, a shift, a mask and what is or'ed in, three bytes), and the read applies it
+  to the field. For a constant the mask is none, and the field is the first one of flags the read has read, whose value
+  then counts for nothing: the read names a field each of the views has, and no flag one of them may not have.
+- **What stays a part of the shape.** An input bound to one of the codec's own, which the read is handed under its name;
+  a constant in a view that reads no field of flags before the codec it embeds; and the field an input is read off,
+  since the read names it. So does an input a chain hands its entries: the list a view holds of the chain keeps it for
+  its own walks, so it is a part of what the view holds and not of its read alone.
+- **A flag no read reads is no part of it**: neither its name nor its bits, nor that the document declares it. A read
+  reads a flag that a gate or an import whose inputs are not handed names, and one the document fixes, which the frame
+  is held to.
+- **Handed only where two views of the shape differ.** An input every view of the shape binds alike is read as it was,
+  by the shift and the mask in the read's text (`SetViewReads::hands_the_inputs_of`).
+- **The place of an embedded codec is handed too**, a borrow of the field of the view that holds it, and the read reads
+  the codec there. The read answered it by value before, and each view moved it into place, which is what docs/adr/0227
+  keeps every other view that holds a body from doing. A view whose shape hands such a place is read into its place
+  through the shape's read, as one that hands a keep is. What the read answers is the fields it read besides.
+- **Nothing rests on two views being laid out alike.** Each hands borrows of its own fields and stores what the read
+  answers in them; the read names no type of theirs.
+- **What it costs.** A view that shares its read hands it three bytes for each input that differs and one address for
+  each codec it embeds, and the read shifts a field by a number it was handed where it shifted it by one of its text.
+
+What a read answers does not move: the values, the first refusal and its place among the others, and the entries a hook
+is shown, in their order.
 
 ### D5. The heads of a set written alike are written by one body
 
