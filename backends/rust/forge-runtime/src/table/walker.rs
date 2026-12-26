@@ -49,6 +49,7 @@ use super::rows::{
     Order, Otherwise, Presence, Scalar, StringHeld, VariantRows, KEPT_NUMBERS, SHOWN_ENTRY_ALIGN,
     SHOWN_ENTRY_BYTES, SPAN_ARGS_AT, SPAN_COUNT_AT,
 };
+use super::utf8::text_of;
 use super::{Bits, ChainTable, Gate, Source, ROW_INPUTS};
 use crate::bounded::write_walked;
 use crate::chain::{ChainAdmit, ChainEnd, ChainScanTable, EntryAdmitted, KeptPlaces, RuleScan};
@@ -568,13 +569,7 @@ unsafe fn decode_row<'f>(
         }
         Form::Text { count, bound, held } => {
             let bytes = take_counted(reader, count, bound, numbers);
-            let text = match core::str::from_utf8(bytes) {
-                Ok(text) => text,
-                Err(_) => {
-                    reader.fail(CodecError::InvalidUtf8);
-                    ""
-                }
-            };
+            let text = reader.settle(text_of(bytes));
             // SAFETY: the caller's contract; the text is the frame's, of `'f`.
             unsafe { store_text(place, held, text, reader) };
             widen_usize(text.len())

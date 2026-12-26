@@ -1,0 +1,61 @@
+# Mutation cases for "a text is checked by words as core checks it".
+#
+# Run with
+# `scripts/mutate sce-build/tests/mutations/a_text_is_checked_by_words_as_core_checks_it.cases`.
+#
+# `sce_forge_runtime::codec::text_of` makes a `str` of a frame's bytes without
+# `core`'s check where its own finds them ASCII (docs/adr/0128, amendment of
+# 2026-12-26). Each case below has a read of it miss a byte, or has it answer for
+# a text past ASCII without `core`. The oracle is the module's own tests, which
+# hold it to `core` at every length and alignment, with a byte past ASCII at
+# every place, and hold each answer before a `str` is made by it: a `str` of
+# bytes that are no UTF-8 is undefined behaviour, and not a red test.
+#
+# Anchors are literal slices of the source; an edit that moves one is reported
+# INCONCLUSIVE with the anchor quoted, never as a pass.
+
+mutation_tests -p sce-forge-runtime --lib table::utf8::tests
+mutation_targets backends/rust/forge-runtime/src/table/utf8.rs
+mutation_oracles backends/rust/forge-runtime/src/table/utf8.rs
+
+# Killed by a byte past ASCII in a word before the last.
+mutation_case "a word of the text is read for nothing" <<'PY'
+edit("backends/rust/forge-runtime/src/table/utf8.rs",
+     r'''        if past_ascii(word) {''',
+     r'''        if past_ascii(word) && false {''')
+PY
+
+# Killed by a byte past ASCII after the last whole word.
+mutation_case "what is left of the text after its words is not read" <<'PY'
+edit("backends/rust/forge-runtime/src/table/utf8.rs",
+     r'''    !past_ascii(last)''',
+     r'''    !past_ascii(last) || true''')
+PY
+
+# Killed by a byte past ASCII at the end of a text of five to seven bytes.
+mutation_case "a text shorter than a word is read by its first four bytes" <<'PY'
+edit("backends/rust/forge-runtime/src/table/utf8.rs",
+     r'''        let both = u32::from_ne_bytes(*first) | u32::from_ne_bytes(*last);''',
+     r'''        let both = u32::from_ne_bytes(*first) | (u32::from_ne_bytes(*last) & 0);''')
+PY
+
+# Killed by a byte past ASCII in a text of one to three bytes.
+mutation_case "a text shorter than four bytes is taken unread" <<'PY'
+edit("backends/rust/forge-runtime/src/table/utf8.rs",
+     r'''    bytes.iter().all(u8::is_ascii)''',
+     r'''    bytes.iter().all(u8::is_ascii) || true''')
+PY
+
+# Killed by a byte past ASCII at any place.
+mutation_case "a text past ASCII is taken without core's check" <<'PY'
+edit("backends/rust/forge-runtime/src/table/utf8.rs",
+     r'''    is_ascii(bytes) || core_takes(bytes)''',
+     r'''    is_ascii(bytes) || core_takes(bytes) || true''')
+PY
+
+# Killed by a character of two bytes.
+mutation_case "a text past ASCII is refused without core's check" <<'PY'
+edit("backends/rust/forge-runtime/src/table/utf8.rs",
+     r'''    core::str::from_utf8(bytes).is_ok()''',
+     r'''    core::str::from_utf8(bytes).is_ok() && false''')
+PY

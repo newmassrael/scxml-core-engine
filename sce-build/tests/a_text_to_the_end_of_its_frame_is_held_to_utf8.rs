@@ -112,7 +112,7 @@ fn a_rust_decode_holds_a_text_to_the_end_of_its_frame_to_utf8() {
     let taken = code
         .find("let _n = cursor.remaining();")
         .unwrap_or_else(|| panic!("the decode takes the bytes that remain:\n{code}"));
-    let held = "cursor.settle(core::str::from_utf8(raw).map_err(|_| CodecError::InvalidUtf8))";
+    let held = "cursor.settle(::sce_forge_runtime::codec::text_of(raw))";
     assert!(
         code[taken..].contains(held),
         "{held:?} is not after the take in:\n{code}"

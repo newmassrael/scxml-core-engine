@@ -405,9 +405,10 @@ pub use crate::table::{Bits, Carry, ChainTable, Gate, Source, Span, ROW_INPUTS};
 // codec's public types hold (docs/adr/0180, D2): a field that may be absent
 // and the runs a frame or a sender lends, a text among them as the pieces a
 // sender gathers it from, and the walk a sender lends a run's slices by
-// (docs/adr/0204).
+// (docs/adr/0204); and the one check that the bytes a decode took are a text
+// (docs/adr/0128, amendment of 2026-12-26).
 pub use crate::table::{
-    FrameBytes, FrameRun, FrameSlice, FrameText, FrameTextRun, Maybe, OnBytes, RunWalk,
+    text_of, FrameBytes, FrameRun, FrameSlice, FrameText, FrameTextRun, Maybe, OnBytes, RunWalk,
 };
 // A write whose most bytes the build proves an array holds, and that array
 // (docs/adr/0065 §4, amendment of 2026-11-24), spelled from the same path.
@@ -3831,10 +3832,9 @@ mod tests {
 
     // ── RFC §synth-5-B string primitive — InvalidUtf8 variant exists and is
     // distinct from the other CodecError variants. The actual UTF-8
-    // validation lives at the codec emit site (`core::str::from_utf8`
-    // in `present_if_decode_string_length_ref`); this assertion just
-    // pins the runtime symbol so a future enum reorder cannot silently
-    // collapse it.
+    // validation is `text_of`, held to `core`'s by its own tests; this
+    // assertion just pins the runtime symbol so a future enum reorder
+    // cannot silently collapse it.
 
     #[test]
     fn invalid_utf8_is_distinct_codec_error() {

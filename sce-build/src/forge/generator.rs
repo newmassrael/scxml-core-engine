@@ -29613,6 +29613,10 @@ const KOTLIN_INVALID_UTF8: &str = "return Decoded.Refused(CodecError.InvalidUtf8
 /// [`KOTLIN_INVALID_UTF8`] on C++.
 const CPP_INVALID_UTF8: &str = "return ::SCE::Forge::CodecError::InvalidUtf8;";
 
+/// How a Rust decode holds the bytes it took, `raw`, to the text they are: the
+/// runtime's one check of a frame's text, whose refusal is `InvalidUtf8`.
+const RUST_TEXT_OF_RAW: &str = "cursor.settle(::sce_forge_runtime::codec::text_of(raw))";
+
 /// What a Rust list decode notes inside its fill that it read an entry it did
 /// not hold; the fill answers `CapacityExceeded` for it once the list is read
 /// whole. An entry whose own body was past a capacity notes that in the frame's
@@ -32566,7 +32570,7 @@ fn present_if_decode_tail(
             "let {id} = {{\n            \
                  let _n = cursor.remaining();\n            {guard}\
                  let raw = {take};\n            \
-                 cursor.settle(core::str::from_utf8(raw).map_err(|_| CodecError::InvalidUtf8))\n        \
+                 {RUST_TEXT_OF_RAW}\n        \
              }};"
         ),
         (Language::Rust, Some(p)) if text => {
@@ -32575,7 +32579,7 @@ fn present_if_decode_tail(
                 "let {id} = if {test} {{\n            \
                      let _n = cursor.remaining();\n            {guard}\
                      let raw = {take};\n            \
-                     Some(cursor.settle(core::str::from_utf8(raw).map_err(|_| CodecError::InvalidUtf8)))\n        \
+                     Some({RUST_TEXT_OF_RAW})\n        \
                  }} else {{\n            \
                      None\n        \
                  }};"
@@ -33110,7 +33114,7 @@ fn present_if_decode_string_length_ref(
                 "let {id} = {{\n            \
                      {count}\n            \
                      let raw = {take};\n            \
-                     cursor.settle(core::str::from_utf8(raw).map_err(|_| CodecError::InvalidUtf8))\n        \
+                     {RUST_TEXT_OF_RAW}\n        \
                  }};"
             )
         }
@@ -33121,7 +33125,7 @@ fn present_if_decode_string_length_ref(
                 "let {id} = {head} {{\n            \
                      {count}\n            \
                      let raw = {take};\n            \
-                     Some(cursor.settle(core::str::from_utf8(raw).map_err(|_| CodecError::InvalidUtf8)))\n        \
+                     Some({RUST_TEXT_OF_RAW})\n        \
                  }} else {{\n            \
                      None\n        \
                  }};"

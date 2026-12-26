@@ -37,7 +37,7 @@ edit("sce-build/src/forge/parser.rs",
 PY
 
 # The Rust decode takes the text as the bytes of a byte string. Killed by the
-# text of the Rust decode, which no longer settles `from_utf8`.
+# text of the Rust decode, which no longer settles `text_of`.
 mutation_case "a Rust decode takes a text to the end of its frame unjudged" <<'PY'
 edit("sce-build/src/forge/generator.rs",
      r'''        (Language::Rust, None) if text => format!(''',

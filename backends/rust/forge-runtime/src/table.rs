@@ -27,6 +27,7 @@
 mod entry;
 mod layout;
 mod rows;
+mod utf8;
 mod walker;
 #[cfg(test)]
 mod walker_tests;
@@ -49,6 +50,7 @@ pub use self::rows::{
     Held, Order, Otherwise, Presence, Scalar, StringHeld, TableForm, TableKey, VariantRows,
     KEPT_NUMBERS, SHOWN_ENTRY_ALIGN, SHOWN_ENTRY_BYTES, SPAN_ARGS_AT, SPAN_COUNT_AT,
 };
+pub use self::utf8::text_of;
 pub use self::walker::SetFlag;
 
 use crate::chain::ChainEnd;

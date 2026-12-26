@@ -182,3 +182,22 @@ listing).
 - **What does not change.** A frame is accepted, refused, and refused for the same reason, as before: the first refusal
   recorded is the frame's, and a construction the gates make hold refuses no frame. What a refused read left in a
   group is not to be read, as before.
+
+## Amendment, 2026-12-26: a text is checked by words
+
+The same consumer counted 158 instructions in `core::str::from_utf8` for one text of a frame, a key of a few words, all
+of it ASCII. `core` reads by words only from an aligned place, two at a time, and every other byte by itself, so a short
+text is read byte by byte whatever it holds.
+
+- **`codec::text_of(bytes)`** is the one place the runtime makes a `str` of a frame's bytes: the generated decode of a
+  text settles it, and the CBOR reader and the interpreter over a codec's table (ADR 0180) call it. It reads the bytes a
+  word at a time from the first, whatever its alignment, and the last word over the end of the one before it. Where no
+  byte has its top bit set, the text is ASCII and is taken; else `core::str::from_utf8` judges it whole.
+- **What does not change.** The verdict of every byte string is `core`'s, a refusal is `InvalidUtf8`, and no bytes are
+  the empty text. A text past ASCII is read up to its first word past it, and then by `core` from its start.
+- **The unsafe code.** One call of `from_utf8_unchecked`, after a check the same file holds. The words are read by safe
+  code, from arrays the slice splits into. Its tests hold it to `core` at every length to forty bytes and at the eight
+  alignments, with a byte past ASCII at every place and with characters of two, three and four bytes, whole and cut,
+  over the edge of every word; the `forge-rust` gate runs them under Miri with the interpreter's.
+- **Not taken: `<[u8]>::is_ascii` before `from_utf8`.** What it does with a text shorter than its widest step is each
+  Rust release's own, and a build that pins an older one reads the rest of the text byte by byte again.

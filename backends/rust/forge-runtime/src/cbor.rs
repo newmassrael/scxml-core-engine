@@ -25,7 +25,7 @@
 //! tag the place does not take is [`CodecError::CborWrongType`], and a value
 //! outside its type is [`CodecError::CborOutOfRange`].
 
-use crate::codec::{CodecError, SceCursor, SceSink};
+use crate::codec::{text_of, CodecError, SceCursor, SceSink};
 
 /// Major type 0, an unsigned integer.
 pub const MAJOR_UNSIGNED: u8 = 0;
@@ -389,7 +389,7 @@ pub fn read_text<'a>(
     if max_size.is_some_and(|max| len > max as u64) {
         return Err(CodecError::CborOutOfRange);
     }
-    core::str::from_utf8(read_payload(c, len)?).map_err(|_| CodecError::InvalidUtf8)
+    text_of(read_payload(c, len)?)
 }
 
 /// Read a byte string of at most `max_size` bytes (`None`: no bound), as a
