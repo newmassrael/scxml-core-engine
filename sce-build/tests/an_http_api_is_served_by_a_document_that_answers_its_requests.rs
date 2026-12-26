@@ -270,11 +270,9 @@ fn a_machine_of_no_platform_holds_no_request() {
     assert!(placed.ok, "{}", placed.said);
     let nowhere = deployment("/api/v1").replace(PLATFORM, "");
     let run = generate("rust", &[], &doc, "own", &nowhere);
-    refused(
-        &run,
-        "codegen/inline-value-over-stack-budget",
-        "service.request.http",
-    );
+    let code = "codegen/inline-value-over-stack-budget";
+    refused(&run, code, "service.request.http");
+    refused(&run, code, PLATFORM.trim());
 }
 
 /// A key's refusal is the binding's, at the key, as every transport's is. Red if the build reads
