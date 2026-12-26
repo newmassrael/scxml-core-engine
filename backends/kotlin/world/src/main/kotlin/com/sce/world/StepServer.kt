@@ -30,6 +30,7 @@ package com.sce.world
 
 import com.sce.runtime.EventMetadata
 import com.sce.runtime.EventOrigin
+import com.sce.runtime.Incarnation
 import com.sce.runtime.ManualClock
 import com.sce.runtime.SavedState
 import com.sce.runtime.StateMachineEngine
@@ -69,16 +70,16 @@ interface HostedMachine {
 /**
  * One generated machine, from the three things its class has and no shared interface
  * names: the constructor, and the `save` and `restore` the generator writes for the
- * document. The constructor is given the id the world names the machine's session by,
- * or `null` for the machine to draw its own (docs/adr/0045): a world that compares
- * what two backends save names every copy, so no drawn id enters the text.
+ * document. The constructor is given the identity of the root the machine is, the id the
+ * world names its session by (docs/adr/0045) and its incarnation (docs/adr/0150, D6): a
+ * world compares what two backends save as text, so nothing in it is drawn here.
  */
 fun <M : StateMachineEngine<*, *>> hosting(
-    create: (sessionId: String?) -> M,
+    create: (sessionId: String, incarnation: Incarnation) -> M,
     save: (M) -> SavedState,
     restore: (M, SavedState) -> Unit,
-): (sessionId: String?) -> HostedMachine = { sessionId ->
-    val machine = create(sessionId)
+): (sessionId: String, incarnation: Incarnation) -> HostedMachine = { sessionId, incarnation ->
+    val machine = create(sessionId, incarnation)
     object : HostedMachine {
         override val engine: StateMachineEngine<*, *> = machine
 

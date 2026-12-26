@@ -22,9 +22,11 @@
 //! # Determinism
 //!
 //! The child reads no wall time and draws no randomness of its own: its clock is a manual
-//! one that only `advance` moves, and it does nothing between requests. Its replies are a
-//! function of the requests it was given, so a run with an external actor is as
-//! repeatable as one without.
+//! one that only `advance` moves, and it does nothing between requests. The identity of the
+//! root its machine is, the session's id and its incarnation, which a machine given neither
+//! draws (docs/adr/0150, D6), is given with the command that starts the child. Its replies
+//! are a function of that command and of the requests it was given, so a run with an
+//! external actor is as repeatable as one without.
 //!
 //! # The protocol
 //!

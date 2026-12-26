@@ -9,6 +9,7 @@ package com.sce.world
 
 import com.sce.integration.static_datamodel.record_list.RecordListStateMachine
 import com.sce.integration.static_datamodel.todo_peer.TodoPeerStateMachine
+import com.sce.runtime.Incarnation
 
 /**
  * The wall clock reading a machine is saved and restored against. A saved delayed send
@@ -19,11 +20,13 @@ import com.sce.integration.static_datamodel.todo_peer.TodoPeerStateMachine
  */
 private const val AT_WALL_MS = 0L
 
-val hostableMachines: Map<String, (sessionId: String?) -> HostedMachine> =
+val hostableMachines: Map<String, (sessionId: String, incarnation: Incarnation) -> HostedMachine> =
     mapOf(
         "todo_peer" to
             hosting(
-                create = { sessionId -> TodoPeerStateMachine(sessionId = sessionId) },
+                create = { sessionId, incarnation ->
+                    TodoPeerStateMachine(sessionId = sessionId, incarnation = incarnation)
+                },
                 save = { it.save(AT_WALL_MS) },
                 restore = { machine, saved -> machine.restore(saved, AT_WALL_MS) },
             ),
@@ -31,7 +34,9 @@ val hostableMachines: Map<String, (sessionId: String?) -> HostedMachine> =
         // holds through the peer core.
         "record_list" to
             hosting(
-                create = { sessionId -> RecordListStateMachine(sessionId = sessionId) },
+                create = { sessionId, incarnation ->
+                    RecordListStateMachine(sessionId = sessionId, incarnation = incarnation)
+                },
                 save = { it.save(AT_WALL_MS) },
                 restore = { machine, saved -> machine.restore(saved, AT_WALL_MS) },
             ),
