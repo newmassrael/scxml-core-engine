@@ -2497,8 +2497,10 @@ fn read_profile_type(
 /// The type the `type` of `element`, `node`, names of a value a document
 /// gives a test as a literal: one a literal is written for
 /// ([`crate::forge::test_profile::literal_of`]) and an optional's absence is
-/// not part of. `why` says which literal it is of, as the refusal of any other
-/// type ends (docs/SCE_TEST_PROFILE.md §11.8).
+/// not part of. A regular expression is none either: the canonical form
+/// (docs/SCE_TEST_PROFILE.md §12.5), which whoever runs a test gives a value
+/// in, has none for one. `why` says which literal it is of, as the refusal of
+/// any other type ends (§11.8).
 fn read_given_type(
     node: &roxmltree::Node,
     doc_name: &str,
@@ -2510,8 +2512,9 @@ fn read_given_type(
     let ty = read_profile_type(node, doc_name, element, "type", &text)?;
     let given = match &ty {
         TypeOf::Scalar(scalar) => !scalar.is_float(),
-        TypeOf::Text { .. } | TypeOf::Regexp { .. } | TypeOf::Bytes { .. } => true,
-        TypeOf::Optional { .. }
+        TypeOf::Text { .. } | TypeOf::Bytes { .. } => true,
+        TypeOf::Regexp { .. }
+        | TypeOf::Optional { .. }
         | TypeOf::Record { .. }
         | TypeOf::Union { .. }
         | TypeOf::List { .. }
