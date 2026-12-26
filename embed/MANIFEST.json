@@ -1,6 +1,6 @@
 {
   "clang_version": "Ubuntu clang version 19.1.1 (1ubuntu1~24.04.2)",
-  "embed_version": "de8ef49",
+  "embed_version": "094d870",
   "non_self_contained_headers": [],
   "schema": "sce-embed-manifest.v1",
   "symbol_count": 971,
@@ -3938,13 +3938,13 @@
       "header": "saved/SavedValues.h",
       "kind": "function",
       "name": "SCE::Saved::savedBoundedBytes",
-      "signature": " SCE::Saved::savedBoundedBytes(lambda at saved/SavedValues.h:401:9) (std::size_t)"
+      "signature": " SCE::Saved::savedBoundedBytes(lambda at saved/SavedValues.h:402:9) (std::size_t)"
     },
     {
       "header": "saved/SavedValues.h",
       "kind": "function",
       "name": "SCE::Saved::savedBoundedString",
-      "signature": " SCE::Saved::savedBoundedString(lambda at saved/SavedValues.h:392:12) (std::size_t)"
+      "signature": " SCE::Saved::savedBoundedString(lambda at saved/SavedValues.h:393:12) (std::size_t)"
     },
     {
       "header": "saved/SavedValues.h",
@@ -6331,6 +6331,7 @@
       "kind": "struct",
       "members": [
         "field Atomic value",
+        "field std::array<std::uint8_t, kCacheLine - sizeof(Atomic)> rest",
         "method void (typename AtomicValue<Atomic>::type) noexcept Padded<Atomic>"
       ],
       "name": "SCE::Forge::Queue::detail::Padded<T>"
