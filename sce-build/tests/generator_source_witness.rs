@@ -353,12 +353,21 @@ fn dep_info_prerequisites(text: &str) -> Vec<PathBuf> {
 /// path relative to the checkout. Files outside the checkout (the registry,
 /// the toolchain) and files the build itself wrote (under the target
 /// directory, wherever it is linked to) are not sources of this tree.
+///
+/// Cargo writes the list when it builds `sce-codegen` as a target it was asked
+/// for, and not when it builds it for an integration test. So a target
+/// directory no such build ran in has none, and one another tree built last
+/// has that tree's: a file of the list that is not here says so, and judging
+/// this tree by it would judge some other tree.
 fn compiled_in_sources() -> Vec<PathBuf> {
+    const REPAIR: &str = "Build the generator as a target first (`cargo build --bin sce-codegen \
+                          --features cli -p sce-build`, as scripts/gates/workspace-tests.sh does) \
+                          and run this test again";
     let bin = sce_codegen_bin();
     let dep_info = bin.with_extension("d");
     let text = std::fs::read_to_string(&dep_info).unwrap_or_else(|e| {
         panic!(
-            "cargo writes the binary's dep-info at {}, and it could not be read: {e}",
+            "cargo writes the binary's dep-info at {}, and it could not be read: {e}. {REPAIR}",
             dep_info.display()
         )
     });
@@ -374,17 +383,10 @@ fn compiled_in_sources() -> Vec<PathBuf> {
     let mut sources: Vec<PathBuf> = dep_info_prerequisites(&text)
         .into_iter()
         .filter_map(|path| {
-            // Cargo writes this file when it builds `sce-codegen` as a target
-            // it was asked for, and not when it builds it for an integration
-            // test, so in a target directory another tree built last it is
-            // that tree's list. A file of the list that is not here says so;
-            // judging this tree by it would judge some other tree.
             let canonical = path.canonicalize().unwrap_or_else(|e| {
                 panic!(
                     "the dep-info at {} names {}, which is not on disk ({e}), so it was \
-                     written for another tree. Build the generator as a target first \
-                     (`cargo build --bin sce-codegen --features cli -p sce-build`, as \
-                     scripts/gates/workspace-tests.sh does) and run this test again",
+                     written for another tree. {REPAIR}",
                     dep_info.display(),
                     path.display()
                 )
