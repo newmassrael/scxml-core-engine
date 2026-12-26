@@ -1621,38 +1621,24 @@ pub fn guard_is_native_lowerable(cond: &str, schema: &EntrySchema) -> bool {
 /// pure-typed-payload check (c) has already excluded everything but typed
 /// fields, literals, and operators.
 fn bytes_comparisons_are_native_representable(ast: &TypedExpr, schema: &EntrySchema) -> bool {
-    match &ast.kind {
-        ExprKind::Binary { op, left, right } => {
-            for (field_side, other) in [(left, right), (right, left)] {
-                let Some(field) = extract_event_data_field(field_side, schema) else {
-                    continue;
-                };
-                // The same SSOT rule the validator uses: a bytes field
-                // touched by a non-representable comparison (B2/B3) is not
-                // natively lowerable.
-                if matches!(field.sce_type.present_type(), SceType::Bytes)
-                    && classify_bytes_comparison(*op, other) != BytesComparisonForm::Representable
-                {
-                    return false;
-                }
+    if let ExprKind::Binary { op, left, right } = &ast.kind {
+        for (field_side, other) in [(left, right), (right, left)] {
+            let Some(field) = extract_event_data_field(field_side, schema) else {
+                continue;
+            };
+            // The same SSOT rule the validator uses: a bytes field
+            // touched by a non-representable comparison (B2/B3) is not
+            // natively lowerable.
+            if matches!(field.sce_type.present_type(), SceType::Bytes)
+                && classify_bytes_comparison(*op, other) != BytesComparisonForm::Representable
+            {
+                return false;
             }
-            bytes_comparisons_are_native_representable(left, schema)
-                && bytes_comparisons_are_native_representable(right, schema)
         }
-        ExprKind::Unary { operand, .. } => {
-            bytes_comparisons_are_native_representable(operand, schema)
-        }
-        ExprKind::Conditional {
-            condition,
-            consequent,
-            alternate,
-        } => {
-            bytes_comparisons_are_native_representable(condition, schema)
-                && bytes_comparisons_are_native_representable(consequent, schema)
-                && bytes_comparisons_are_native_representable(alternate, schema)
-        }
-        _ => true,
     }
+    ast.children()
+        .into_iter()
+        .all(|child| bytes_comparisons_are_native_representable(child, schema))
 }
 
 /// One transition whose typed `_event.data` guard lowers to a native
@@ -4086,6 +4072,31 @@ mod tests {
         assert!(!guard_is_native_lowerable("_event.data.raw === 'café'", &s));
         // Control: the representable equality form stays native.
         assert!(guard_is_native_lowerable("_event.data.raw === 'ack'", &s));
+    }
+
+    // The pre-check reads what every node holds: a comparison inside an
+    // operation that is no operator (`max`) is judged as one outside it is.
+    #[test]
+    fn a_bytes_comparison_inside_a_total_operation_is_judged_as_one_outside_it() {
+        let s = schema(
+            "temp.update",
+            vec![
+                field("count", SceType::Uint32),
+                field("raw", SceType::Bytes),
+            ],
+        );
+        let guard = |compared: &str| format!("max({compared} ? 1 : 0, _event.data.count) === 1");
+        for refused in ["_event.data.raw < 'ack'", "_event.data.raw === 'café'"] {
+            let guard = guard(refused);
+            let ast = parse_to_ast(&guard).expect("the guard parses");
+            assert!(
+                !bytes_comparisons_are_native_representable(&ast, &s),
+                "{guard}"
+            );
+            assert!(!guard_is_native_lowerable(&guard, &s), "{guard}");
+        }
+        let guard = guard("_event.data.raw === 'ack'");
+        assert!(guard_is_native_lowerable(&guard, &s), "{guard}");
     }
 
     #[test]

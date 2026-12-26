@@ -35,7 +35,7 @@ use std::collections::HashSet;
 use std::ops::Range;
 
 use crate::forge::error::{ExprError, ForgeError, Located, ValidationError};
-use crate::forge::expr::{expr_children, parse_to_ast, ExprKind, TypedExpr};
+use crate::forge::expr::{parse_to_ast, ExprKind, TypedExpr};
 use crate::forge::expression_site::ExpressionSite;
 use crate::forge::model::{ForgeDocument, ForgeField, ParsedForge, TransformModel};
 
@@ -126,7 +126,7 @@ fn walk(e: &TypedExpr, out: &mut Reads) -> Result<(), Malformed> {
         }
         _ => {}
     }
-    for child in expr_children(e) {
+    for child in e.children() {
         walk(child, out)?;
     }
     Ok(())
