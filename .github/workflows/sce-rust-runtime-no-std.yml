@@ -248,7 +248,11 @@ jobs:
     # weaker of the two and nothing compared them — both sides write
     # `cargo build --manifest-path ...`, and which machine was generated
     # into that crate is not something the parity extractor can see.
+    # `SCE_GATE_NO_FAIL_FAST` asks for the failures of every test program of
+    # the runtime and not of the first that fails (scripts/gates/lib.sh).
     - name: no_std runtime, probes and MCU-target builds
+      env:
+        SCE_GATE_NO_FAIL_FAST: "1"
       run: scripts/gate nostd-mcu
 
     # What the compile cache answered of this job, and what it could not

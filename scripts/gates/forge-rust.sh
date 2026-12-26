@@ -43,7 +43,7 @@ mkdir -p "$BROADCAST_HISTORIES"
 
 sce_gate_tested -- env SCE_QUEUE_HISTORY_DIR="$QUEUE_HISTORIES" \
     SCE_BROADCAST_HISTORY_DIR="$BROADCAST_HISTORIES" \
-    cargo test --release -p sce-forge-conformance --features alloc \
+    cargo test --release -p sce-forge-conformance --features alloc ${SCE_GATE_NO_FAIL_FAST:+--no-fail-fast} \
     || sce_gate_fail "Rust forge conformance"
 
 # Ten shapes are recorded (four Lamport capacities and six SCQ shapes). A glob
@@ -75,7 +75,7 @@ shopt -u nullglob
 # `an_scq_queue_orders_every_index_hand_over.cases` spell one command each,
 # and `target/loom` keeps the cfg from invalidating the release build above.
 sce_gate_tested -- cargo test --release -p sce-forge-runtime --target-dir target/loom \
-    --config 'build.rustflags=["--cfg","loom"]' \
+    --config 'build.rustflags=["--cfg","loom"]' ${SCE_GATE_NO_FAIL_FAST:+--no-fail-fast} \
     --test loom_queue_spsc --test loom_queue_scq --test loom_queue_lscq \
     --test loom_queue_lscq_race --test loom_queue_locked --test loom_queue_wait \
     --test loom_broadcast_log --test loom_broadcast_log_narrow \

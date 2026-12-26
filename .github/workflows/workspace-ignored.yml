@@ -104,7 +104,11 @@ jobs:
       - name: Pull the gate's image
         uses: ./.github/actions/gate-image
 
+      # `SCE_GATE_NO_FAIL_FAST` asks for the failures of every test program and
+      # not of the first that has one (scripts/gates/lib.sh).
       - name: Workspace ignored tests gate
+        env:
+          SCE_GATE_NO_FAIL_FAST: "1"
         run: scripts/gate workspace-ignored
 
       # What the compile cache answered of this job, and what it could not

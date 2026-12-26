@@ -121,17 +121,6 @@ provide_the_nightly_of_the_goldens() {
     sce_gate_require_rust "$SCE_RUST_NIGHTLY"
 }
 
-# `SCE_GATE_NO_FAIL_FAST` is the one thing the CI lane wanted that this gate
-# did not offer, and it kept the lane restating the command instead of calling
-# it. It is a reporting choice, not a different verification: a remote run
-# nobody can iterate on wants every failure in one go, a developer wants the
-# first one now. Making it a switch is what let the lane delegate.
-FAIL_FAST=()
-case "${SCE_GATE_NO_FAIL_FAST:-}" in
-    "" | 0 | false) ;;
-    *) FAIL_FAST=(--no-fail-fast); sce_gate_step "reporting every failure (--no-fail-fast)" ;;
-esac
-
 # The machine generated for every build of a product line is built under each
 # feature set of that product line and held to the machine the set's variant
 # generates alone (docs/adr/0057 §6, §9). The sweep built the crate under no
@@ -162,7 +151,7 @@ product_line_sets() {
     for features in session-unicast session-unicast-accept; do
         sce_gate_run_suite "the feature conformance suite under $features" \
             cargo test --workspace --features "$SCE_WORKSPACE_SUITE_FEATURES,sce-feature-conformance/$features" \
-            ${FAIL_FAST+"${FAIL_FAST[@]}"} "${tests[@]}"
+            ${SCE_GATE_NO_FAIL_FAST:+--no-fail-fast} "${tests[@]}"
     done
 }
 
@@ -202,11 +191,11 @@ if [[ -n "${SCE_WORKSPACE_SHARD:-}" ]]; then
     fi
     if (( ${#selection[@]} )); then
         sce_gate_run_suite "the workspace suite, shard $SCE_WORKSPACE_SHARD" \
-            cargo test --workspace --features "$SCE_WORKSPACE_SUITE_FEATURES" ${FAIL_FAST+"${FAIL_FAST[@]}"} "${selection[@]}"
+            cargo test --workspace --features "$SCE_WORKSPACE_SUITE_FEATURES" ${SCE_GATE_NO_FAIL_FAST:+--no-fail-fast} "${selection[@]}"
     fi
     if (( core )); then
         sce_gate_run_suite "the workspace doc tests" \
-            cargo test --workspace --features "$SCE_WORKSPACE_SUITE_FEATURES" ${FAIL_FAST+"${FAIL_FAST[@]}"} --doc
+            cargo test --workspace --features "$SCE_WORKSPACE_SUITE_FEATURES" ${SCE_GATE_NO_FAIL_FAST:+--no-fail-fast} --doc
         # In the profile the unsharded sweep builds them in: a build of another
         # profile compiles the generator's library once more, for no example's
         # sake.
@@ -222,6 +211,6 @@ provide_the_nightly_of_the_goldens
 # `sce-rust-mesh/wss`: the WebSocket binding's tests open real sockets on
 # loopback, and they sit behind a non-default feature the sweep must ask for.
 sce_gate_run_suite "the workspace suite" \
-    cargo test --workspace --features "$SCE_WORKSPACE_SUITE_FEATURES" ${FAIL_FAST+"${FAIL_FAST[@]}"}
+    cargo test --workspace --features "$SCE_WORKSPACE_SUITE_FEATURES" ${SCE_GATE_NO_FAIL_FAST:+--no-fail-fast}
 
 product_line_sets

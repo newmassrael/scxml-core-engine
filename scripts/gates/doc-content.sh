@@ -68,7 +68,8 @@ if [[ -n "${SCE_DOC_CONTENT_SHARD:-}" ]]; then
         python3 scripts/lib/ctest_shards.py report --out "$SHARD_PLAN" --executed "$units" --disabled 0
         sce_gate_judged "shard $SCE_DOC_CONTENT_SHARD holds no test; the other shards run the suite"
     fi
-    sce_gate_tested --log "$LOG" -- cargo test "${LIBRARIES[@]}" --features cli --lib -- --exact "${names[@]}" \
+    sce_gate_tested --log "$LOG" -- cargo test "${LIBRARIES[@]}" --features cli --lib ${SCE_GATE_NO_FAIL_FAST:+--no-fail-fast} \
+        -- --exact "${names[@]}" \
         || sce_gate_fail "the generator libraries' unit tests (compiled-in inputs), shard $SCE_DOC_CONTENT_SHARD"
     # Every test the part was given ran or was ignored, as it would have been in
     # the whole run, and none other: a name libtest did not match would leave
@@ -88,5 +89,5 @@ if [[ -n "${SCE_DOC_CONTENT_SHARD:-}" ]]; then
     sce_gate_judged "shard $SCE_DOC_CONTENT_SHARD: $passed test(s) passed, $ignored ignored"
 fi
 
-sce_gate_tested -- cargo test "${LIBRARIES[@]}" --features cli --lib \
+sce_gate_tested -- cargo test "${LIBRARIES[@]}" --features cli --lib ${SCE_GATE_NO_FAIL_FAST:+--no-fail-fast} \
     || sce_gate_fail "the generator libraries' unit tests (compiled-in inputs)"

@@ -43,7 +43,8 @@ sce_gate_step "the unit tests of the Zenoh binding's upstream client"
 client_log="$(mktemp)"
 sce_gate_on_exit "rm -f '$client_log'"
 sce_gate_tested --log "$client_log" -- \
-    cargo test -p sce-rust-mesh --features zenoh,conformance --lib --example zenoh_probe zenoh:: \
+    cargo test -p sce-rust-mesh --features zenoh,conformance --lib --example zenoh_probe \
+        ${SCE_GATE_NO_FAIL_FAST:+--no-fail-fast} zenoh:: \
     || sce_gate_fail "the unit tests of the Zenoh binding's upstream client failed"
 # A filter that matches no test runs nothing and ends 0.
 grep -qE '^test result: ok\. [1-9][0-9]* passed' "$client_log" \

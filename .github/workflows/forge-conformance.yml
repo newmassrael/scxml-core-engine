@@ -292,8 +292,12 @@ jobs:
     # / the owned projection), so without the flag cargo skips or errors on
     # the target and the harness never executes. The gate passes it, and with
     # it the harness runs the full cross-language oracle, and the codec
-    # round-trip targets beside it run too.
+    # round-trip targets beside it run too. `SCE_GATE_NO_FAIL_FAST` asks for
+    # the failures of every one of them, and of every loom model, and not of the
+    # first that fails (scripts/gates/lib.sh).
     - name: Run Rust Conformance Harness
+      env:
+        SCE_GATE_NO_FAIL_FAST: "1"
       run: |
         scripts/gate forge-rust 2>&1 | tee rust_conformance.log
 

@@ -881,8 +881,8 @@ gate_image() {
 #   BX_GRANT_CORES, BX_GRANT_MEM_MB  the share of the machine bx gave the unit,
 #                         which the builds inside size their jobs by
 #                         (scripts/lib/sce_build_jobs.sh).
-#   SCE_GATE_NO_FAIL_FAST the runner's own switch, which a lane may set to have
-#                         a suite report every failure.
+#   SCE_GATE_NO_FAIL_FAST the switch a hosted lane sets to have a run of several
+#                         test programs report every failure (scripts/gates/lib.sh).
 #   GITHUB_ACTIONS        that this is a hosted runner, which
 #                         `sce_rust_on_hosted_runner` (scripts/lib/
 #                         rust_toolchains.sh) reads.

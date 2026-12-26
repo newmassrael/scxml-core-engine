@@ -917,9 +917,9 @@ jobs:
     # a skip is an unrun check, not a passing one, and this lane is where
     # that difference is invisible from the outside.
     #
-    # `SCE_GATE_NO_FAIL_FAST` is the reporting choice this lane wants and a
+    # `SCE_GATE_NO_FAIL_FAST` is the reporting choice a hosted lane wants and a
     # developer does not: every failure in one run, because nobody iterates
-    # on a runner.
+    # on a runner (scripts/gates/lib.sh).
     - name: cargo test --workspace --features cli,sce-rust-mesh/wss
       env:
         SCE_REQUIRE_TOOLS: "1"

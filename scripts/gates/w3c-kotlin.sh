@@ -787,7 +787,8 @@ for pair in "${KOTLIN_ENGINE_PAIRS[@]}"; do
     mapfile -t row_tasks < <(suite_tasks test)
     sce_gate_tested --log "$LOG/kotlin-$engine-$language.log" "${FAILED_TEST_REPORTS[@]}" \
         -- env SCE_INBOX_HISTORY_DIR="$INBOX_HISTORIES" \
-        ./gradlew --console=plain "${row_tasks[@]}" "-Psce.script.engine=$engine" \
+        ./gradlew --console=plain "${row_tasks[@]}" ${SCE_GATE_NO_FAIL_FAST:+--continue} \
+        "-Psce.script.engine=$engine" \
         "-Psce.script.language=$language" \
         "-Psce.lua.loweringCensus=$CENSUS" \
         "${HEAP_OBSERVED[@]}" \

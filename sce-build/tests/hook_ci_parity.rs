@@ -2135,13 +2135,14 @@ fn a_product_line_set_is_run_as_a_part_of_the_workspace_suite() {
         "set -euo pipefail\n\
          sce_gate_cannot_run() {{ echo \"$*\" >&2; exit 3; }}\n\
          sce_gate_run_suite() {{ shift; echo \"$*\"; }}\n\
-         FAIL_FAST=()\n\
          source scripts/lib/workspace_features.sh\n\
          product_line_sets() {{\n{body}\n}}\n\
          product_line_sets\n"
     );
+    // Without the reporting switch, which the lane that runs this test sets.
     let out = std::process::Command::new("bash")
         .args(["-c", &program])
+        .env_remove("SCE_GATE_NO_FAIL_FAST")
         .current_dir(repo_root())
         .output()
         .expect("bash runs the function");

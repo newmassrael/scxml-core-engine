@@ -393,89 +393,184 @@ fn every_gate_script_declares_the_workflow_it_mirrors() {
     );
 }
 
-#[test]
-fn the_reporting_switch_the_workspace_lane_sets_is_the_one_the_gate_reads() {
-    // The lane kept its own copy of `cargo test` for one flag —
-    // `--no-fail-fast`, which its own registry note called "a reporting
-    // choice, not a different verification". A choice is a switch, so the gate
-    // took the switch and the lane delegated. Both halves are asserted because
-    // either one alone is silent: a lane that stops setting it loses the
-    // reporting it wanted, and a gate that stops reading it ignores the lane.
-    let root = repo_root();
-    let gate = std::fs::read_to_string(root.join("scripts/gates/workspace-tests.sh"))
-        .expect("read scripts/gates/workspace-tests.sh");
-    let lane = std::fs::read_to_string(root.join(".github/workflows/rust-workspace-tests.yml"))
-        .expect("read .github/workflows/rust-workspace-tests.yml");
+/// The word by which a `cargo test` takes the switch a hosted lane sets to hear
+/// every failure of a run, as scripts/gates/lib.sh says it is spelled.
+const EVERY_FAILURE_SWITCH: &str = "${SCE_GATE_NO_FAIL_FAST:+--no-fail-fast}";
 
-    assert!(
-        gate.lines().any(|l| {
-            let t = l.trim();
-            !t.starts_with('#') && t.contains("SCE_GATE_NO_FAIL_FAST")
-        }),
-        "the workspace gate no longer reads SCE_GATE_NO_FAIL_FAST, so the \
-         lane's reporting choice reaches nothing"
-    );
-    assert!(
-        gate.contains("--no-fail-fast"),
-        "the workspace gate no longer passes --no-fail-fast under any setting"
-    );
-    assert!(
-        lane.lines()
-            .any(|l| l.trim().starts_with("SCE_GATE_NO_FAIL_FAST:")),
-        "the workspace lane no longer sets SCE_GATE_NO_FAIL_FAST, so CI \
-         reports only the first failure of a run nobody can iterate on"
-    );
+/// How a word that takes the switch begins, whatever flag its runner has for it.
+const TAKES_THE_SWITCH: &str = "${SCE_GATE_NO_FAIL_FAST:+";
+
+/// The shell scripts under `scripts/`, each with its text.
+fn shell_scripts() -> Vec<(String, String)> {
+    let root = repo_root();
+    common::repository::paths_git_holds(&["scripts"])
+        .into_iter()
+        .filter(|path| path.ends_with(".sh") && root.join(path).is_file())
+        .map(|path| {
+            let text = std::fs::read_to_string(root.join(&path))
+                .unwrap_or_else(|e| panic!("read {path}: {e}"));
+            (path, text)
+        })
+        .collect()
 }
 
-/// A gate that runs the workspace's tests can say every failure.
+/// A run of several test programs can say every failure.
 ///
 /// `cargo test` ends at the first test program that fails and says nothing of
 /// those after it. Measured 2026-12-26: the hosted `latest-dependencies` ended
 /// so in the library of one crate, and no run judged the crates after it. Where
-/// a developer waits for the first failure the gate offers the switch (the test
-/// above); where none does it asks for them all.
+/// a developer or a landing waits for the first failure the run takes the
+/// switch; where none does it asks for them all. Every script is read, since a
+/// gate may hand its suite to one that is no gate.
 #[test]
-fn a_gate_that_runs_the_workspaces_tests_can_say_every_failure() {
+fn a_gate_that_runs_several_test_programs_can_say_every_failure() {
     let mut running: BTreeSet<String> = BTreeSet::new();
     let mut stopping: Vec<String> = Vec::new();
-    for entry in std::fs::read_dir(repo_root().join("scripts/gates")).expect("read scripts/gates") {
-        let path = entry.expect("a directory entry").path();
-        if path.extension().and_then(|e| e.to_str()) != Some("sh") {
-            continue;
-        }
-        let gate = path
-            .file_stem()
-            .expect("a script has a name")
-            .to_string_lossy()
-            .into_owned();
-        let text = std::fs::read_to_string(&path).expect("read a gate script");
+    for (script, text) in shell_scripts() {
         let commands = joined_commands(&text);
-        for line in code_lines(&commands) {
-            for arguments in line.split("cargo test").skip(1) {
-                let words = cargo_test_words(arguments);
-                if !words.contains(&"--workspace") {
-                    continue;
-                }
-                running.insert(gate.clone());
-                let says_all = words
+        for words in code_lines(&commands).flat_map(cargo_tests) {
+            if !runs_several_test_programs(&words) {
+                continue;
+            }
+            running.insert(script.clone());
+            if !says_every_failure(&words) {
+                stopping.push(format!("{script}: cargo test {}", words.join(" ")));
+            }
+        }
+    }
+    for known in [
+        "scripts/gates/doc-content.sh",
+        "scripts/gates/forge-rust.sh",
+        "scripts/gates/latest-dependencies.sh",
+        "scripts/gates/nostd-mcu.sh",
+        "scripts/gates/tree-hygiene.sh",
+        "scripts/gates/w3c-rust.sh",
+        "scripts/gates/workspace-ignored.sh",
+        "scripts/gates/workspace-tests.sh",
+        "scripts/test_swift_backend.sh",
+    ] {
+        assert!(
+            running.contains(known),
+            "{known} runs several test programs in one `cargo test` and was not read as doing \
+             so: {running:?}"
+        );
+    }
+    assert!(
+        stopping.is_empty(),
+        "these runs of several test programs end at the first that fails, and offer no way to \
+         say the rest (`{EVERY_FAILURE_SWITCH}` in the command, scripts/gates/lib.sh):\n  {}",
+        stopping.join("\n  ")
+    );
+}
+
+/// A hosted step that runs a gate which takes the switch sets it.
+///
+/// The gate of the workspace's tests was the first to take it, and its lane the
+/// one that sets it. Both halves are held because either one alone is silent: a
+/// lane that sets nothing reports only the first failure of a run nobody can
+/// iterate on, and a gate that takes nothing ignores its lane (the test above).
+#[test]
+fn a_hosted_step_sets_the_switch_of_a_gate_that_can_say_every_failure() {
+    let takes = |text: &str| code_lines(text).any(|line| line.contains(TAKES_THE_SWITCH));
+    let scripts = shell_scripts();
+    let suites: Vec<&str> = scripts
+        .iter()
+        .filter(|(path, text)| !path.starts_with("scripts/gates/") && takes(text))
+        .map(|(path, _)| path.as_str())
+        .collect();
+    let gates: BTreeSet<&str> = scripts
+        .iter()
+        .filter(|(_, text)| {
+            takes(text)
+                || code_lines(text).any(|line| suites.iter().any(|suite| line.contains(suite)))
+        })
+        .filter_map(|(path, _)| path.strip_prefix("scripts/gates/")?.strip_suffix(".sh"))
+        .collect();
+
+    let sets = |text: &str| {
+        text.lines()
+            .any(|line| line.trim() == "SCE_GATE_NO_FAIL_FAST: \"1\"")
+    };
+    let mut asked: BTreeSet<String> = BTreeSet::new();
+    let mut silent: Vec<String> = Vec::new();
+    for (file, text) in workflow_texts(&repo_root()) {
+        let (header, jobs) = split_workflow(&text);
+        for job in &jobs {
+            for step in &job.steps {
+                let body: String = step
+                    .body
                     .iter()
-                    .any(|word| *word == "--no-fail-fast" || word.contains("FAIL_FAST"));
-                if !says_all {
-                    stopping.push(format!("{gate}: cargo test{arguments}"));
+                    .map(|(_, line)| format!("{line}\n"))
+                    .collect();
+                let set = sets(&header) || sets(&job.prelude) || sets(&body);
+                let commands = joined_commands(&body);
+                for slug in code_lines(&commands).flat_map(gate_slugs_invoked) {
+                    if !gates.contains(slug.as_str()) {
+                        continue;
+                    }
+                    if !set {
+                        silent.push(format!("{file}: job `{}` runs {slug}", job.id));
+                    }
+                    asked.insert(slug);
                 }
             }
         }
     }
+    // One gate that takes the switch itself, one whose suite's script does, and
+    // the one that hands it to Gradle, whose test tasks the shell fills in, so
+    // that no reading of the command can ask for it.
+    for known in ["workspace-tests", "swift-backend", "w3c-kotlin"] {
+        assert!(
+            asked.contains(known),
+            "{known} takes the switch no more, or no hosted step was read as running it: \
+             {asked:?}"
+        );
+    }
     assert!(
-        running.contains("workspace-tests") && running.contains("latest-dependencies"),
-        "the gates known to run the workspace's tests were not read as doing so: {running:?}"
+        silent.is_empty(),
+        "these hosted steps run a gate that can say every failure and do not set \
+         `SCE_GATE_NO_FAIL_FAST: \"1\"`, so each says only the first failure of a run \
+         nobody can iterate on:\n  {}",
+        silent.join("\n  ")
     );
-    assert!(
-        stopping.is_empty(),
-        "these runs of the workspace's tests end at the first program that fails, and offer \
-         no way to say the rest:\n  {}",
-        stopping.join("\n  ")
-    );
+}
+
+/// The switch is off at each value that says no, for a gate and for a script it
+/// runs, which reads the environment the library leaves.
+#[test]
+fn the_reporting_switch_is_off_at_a_value_that_says_no() {
+    for (value, told) in [
+        (None, "[ ]"),
+        (Some(""), "[ ]"),
+        (Some("0"), "[ ]"),
+        (Some("false"), "[ ]"),
+        (Some("1"), "[ --no-fail-fast ]"),
+        (Some("true"), "[ --no-fail-fast ]"),
+    ] {
+        let mut gate = Command::new("bash");
+        gate.current_dir(repo_root())
+            .args([
+                "-c",
+                "source scripts/gates/lib.sh; eval \"$1\"; bash -c \"$1\"",
+                "gate",
+            ])
+            .arg(format!("echo \"[\" {EVERY_FAILURE_SWITCH} \"]\""))
+            .env_remove("SCE_GATE_NO_FAIL_FAST");
+        if let Some(value) = value {
+            gate.env("SCE_GATE_NO_FAIL_FAST", value);
+        }
+        let out = gate.output().expect("bash runs");
+        assert!(
+            out.status.success(),
+            "scripts/gates/lib.sh was not read: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            format!("{told}\n{told}\n"),
+            "with the switch at {value:?}"
+        );
+    }
 }
 
 #[test]
@@ -3193,32 +3288,352 @@ const CARGO_TEST_OPTIONS_WITH_A_VALUE: &[&str] = &[
     "-Z",
 ];
 
+/// One logical shell line as the commands it runs, each the list of its words,
+/// in the order they begin.
+///
+/// Read as the shell reads it, so that what a line says is told from what it
+/// runs: a quoted text is part of one word whatever it spells, and its quotes
+/// are taken off; an operator ends a command; what stands in `$( )`, `<( )` or
+/// `( )` is commands of its own; and a redirection or a comment is no word. What
+/// stands in `${ }` stays in the word it is part of.
+fn shell_commands(line: &str) -> Vec<Vec<String>> {
+    let mut reader = ShellReader {
+        rest: line.chars().peekable(),
+        commands: Vec::new(),
+    };
+    reader.commands(false);
+    reader.commands
+}
+
+struct ShellReader<'a> {
+    rest: std::iter::Peekable<std::str::Chars<'a>>,
+    commands: Vec<Vec<String>>,
+}
+
+/// The word being read, and whether it is a redirection's target, which is a
+/// file and no word of the command.
+#[derive(Default)]
+struct ShellWord {
+    text: Option<String>,
+    redirected: bool,
+}
+
+impl ShellWord {
+    fn text(&mut self) -> &mut String {
+        self.text.get_or_insert_default()
+    }
+
+    /// The word, now that it has ended: none where nothing was read, and none
+    /// where it was a redirection's target.
+    fn end(&mut self) -> Option<String> {
+        let text = self.text.take()?;
+        (!std::mem::take(&mut self.redirected)).then_some(text)
+    }
+}
+
+impl ShellReader<'_> {
+    /// Read commands to the end of the line, or to the `)` that ends them when
+    /// they stand in parentheses.
+    fn commands(&mut self, in_parentheses: bool) {
+        let mut word = ShellWord::default();
+        let mut command = self.begin();
+        while let Some(c) = self.rest.next() {
+            match c {
+                '#' if word.text.is_none() => self.rest.by_ref().for_each(drop),
+                ')' if in_parentheses => break,
+                '&' if self.rest.peek() == Some(&'>') => {
+                    self.commands[command].extend(word.end());
+                    self.redirection(&mut word);
+                }
+                ';' | '|' | '&' | ')' => {
+                    self.commands[command].extend(word.end());
+                    while self.rest.next_if(|c| ";|&".contains(*c)).is_some() {}
+                    word = ShellWord::default();
+                    command = self.begin();
+                }
+                '(' => {
+                    self.commands[command].extend(word.end());
+                    self.commands(true);
+                    command = self.begin();
+                }
+                '<' | '>' => {
+                    if self.rest.next_if_eq(&'(').is_some() {
+                        word.text().push(c);
+                        self.commands(true);
+                        continue;
+                    }
+                    // A number before it is the descriptor it redirects.
+                    let descriptor = word
+                        .text
+                        .as_ref()
+                        .is_some_and(|text| text.chars().all(|c| c.is_ascii_digit()));
+                    if descriptor {
+                        word.text = None;
+                    }
+                    self.commands[command].extend(word.end());
+                    self.redirection(&mut word);
+                }
+                '"' => self.quoted(word.text()),
+                '\'' => {
+                    let text = word.text();
+                    text.extend(self.rest.by_ref().take_while(|c| *c != '\''));
+                }
+                '\\' => word.text().extend(self.rest.next()),
+                '$' => self.expansion(word.text()),
+                c if c.is_whitespace() => self.commands[command].extend(word.end()),
+                c => word.text().push(c),
+            }
+        }
+        self.commands[command].extend(word.end());
+    }
+
+    /// The place of the command that begins here.
+    fn begin(&mut self) -> usize {
+        self.commands.push(Vec::new());
+        self.commands.len() - 1
+    }
+
+    /// The rest of a redirection's operator: the word after it is its target.
+    fn redirection(&mut self, word: &mut ShellWord) {
+        while self.rest.next_if(|c| "<>&|".contains(*c)).is_some() {}
+        word.redirected = true;
+    }
+
+    /// The text of a double-quoted part, to its closing quote.
+    fn quoted(&mut self, text: &mut String) {
+        while let Some(c) = self.rest.next() {
+            match c {
+                '"' => return,
+                '\\' => text.extend(self.rest.next()),
+                '$' => self.expansion(text),
+                c => text.push(c),
+            }
+        }
+    }
+
+    /// What follows a `$`: commands of their own in `$( )`, the text as written
+    /// but for its quotes in `${ }`.
+    fn expansion(&mut self, text: &mut String) {
+        text.push('$');
+        if self.rest.next_if_eq(&'(').is_some() {
+            text.push_str("()");
+            self.commands(true);
+        } else if self.rest.next_if_eq(&'{').is_some() {
+            text.push('{');
+            while let Some(c) = self.rest.next() {
+                match c {
+                    '}' => {
+                        text.push(c);
+                        return;
+                    }
+                    '"' | '\'' => {}
+                    '\\' => text.extend(self.rest.next()),
+                    '$' => self.expansion(text),
+                    c => text.push(c),
+                }
+            }
+        }
+    }
+}
+
+/// The words of each `cargo test` a line runs, from the one after `test` on. One
+/// under Miri, or of a named toolchain, is one too.
+fn cargo_tests(line: &str) -> Vec<Vec<String>> {
+    shell_commands(line)
+        .into_iter()
+        .filter_map(|words| {
+            let cargo = words.iter().position(|word| word == "cargo")?;
+            let mut rest = words
+                .into_iter()
+                .skip(cargo + 1)
+                .skip_while(|word| word == "miri" || word.starts_with('+'));
+            (rest.next()? == "test").then(|| rest.collect())
+        })
+        .collect()
+}
+
 /// The words cargo itself reads of one `cargo test` command, given the text
 /// that follows `cargo test` on its line.
 ///
-/// They end at `--`, after which every word is the test binary's, or at the
-/// operator that ends the command, so a failure label or a second command on
-/// the line lends this one nothing. Redirections are dropped and the quotes
-/// around a word are taken off.
-fn cargo_test_words(arguments: &str) -> Vec<&str> {
+/// They end at `--`, after which every word is the test binary's, or where the
+/// command ends, so a failure label or a second command on the line lends this
+/// one nothing.
+fn cargo_test_words(arguments: &str) -> Vec<String> {
+    let command = shell_commands(arguments).into_iter().next();
+    command
+        .unwrap_or_default()
+        .into_iter()
+        .take_while(|word| word != "--")
+        .collect()
+}
+
+/// The options among the words cargo reads of a `cargo test`, each with its
+/// value: the text after its `=`, or else the next word unless that is an option
+/// itself (`--bin` and its kin may stand bare).
+fn cargo_options(words: &[String]) -> Vec<(&str, Option<&str>)> {
     let mut out = Vec::new();
-    let mut words = arguments.split_whitespace();
-    while let Some(raw) = words.next() {
-        let word = raw.trim_matches(['"', '\''].as_slice());
-        if matches!(word, "--" | "||" | "&&" | "|" | ";" | "&") {
-            break;
-        }
-        let redirection = raw.trim_start_matches(|c: char| c.is_ascii_digit() || c == '&');
-        if redirection.starts_with(['>', '<']) {
-            // `> file` spells its target as the next word; `>file` carries it.
-            if redirection.trim_start_matches(['>', '<']).is_empty() {
-                words.next();
-            }
-            continue;
-        }
-        out.push(word);
+    let mut rest = words.iter().map(String::as_str).peekable();
+    while let Some(word) = rest.next() {
+        let (option, inline) = match word.split_once('=') {
+            Some((option, value)) if option.starts_with('-') => (option, Some(value)),
+            _ => (word, None),
+        };
+        let value = if inline.is_none() && CARGO_TEST_OPTIONS_WITH_A_VALUE.contains(&option) {
+            rest.next_if(|next| !next.starts_with('-'))
+        } else {
+            inline
+        };
+        out.push((option, value));
     }
     out
+}
+
+/// Whether a word is text the shell fills in, and so can spell any option. The
+/// switch is filled in too, and what it can spell is known.
+fn is_filled_in(word: &str) -> bool {
+    word.contains('$') && word != EVERY_FAILURE_SWITCH
+}
+
+/// Whether one `cargo test` runs more than one test program, given its words
+/// ([`cargo_tests`]), so that the first that fails leaves others unjudged.
+///
+/// A program is a crate's library, one of its binaries, examples, benches or
+/// integration tests, or its documentation tests. One selector of one package
+/// is one program; a selector the shell fills in, or a second package, is read
+/// as several. One test asked for by its whole name is in one program whatever
+/// is selected, and a run that only builds the programs or lists their tests
+/// judges none.
+fn runs_several_test_programs(words: &[String]) -> bool {
+    let end = words.iter().position(|word| word == "--");
+    let (cargos, harness) = match end {
+        Some(end) => (&words[..end], &words[end + 1..]),
+        None => (words, &[][..]),
+    };
+    let harness_has = |option: &str| harness.iter().any(|word| word == option);
+    if cargos.iter().any(|word| word == "--no-run") || harness_has("--list") {
+        return false;
+    }
+    if harness_has("--exact") {
+        let mut names = harness.iter().filter(|word| !word.starts_with('-'));
+        let one = names
+            .next()
+            .is_some_and(|name| !name.contains("[@]") && !name.contains("[*]"));
+        if one && names.next().is_none() {
+            return false;
+        }
+    }
+    let mut packages = 0;
+    let mut programs = 0;
+    for (option, value) in cargo_options(cargos) {
+        match option {
+            "-p" | "--package" => packages += 1,
+            "--lib" | "--doc" => programs += 1,
+            "--test" | "--bin" | "--example" | "--bench" => match value {
+                Some(name) if !name.contains(['*', '?', '[']) => programs += 1,
+                _ => return true,
+            },
+            "--workspace" | "--all" | "--tests" | "--bins" | "--examples" | "--benches"
+            | "--all-targets" => return true,
+            _ if is_filled_in(option) => return true,
+            _ => {}
+        }
+    }
+    packages != 1 || programs != 1
+}
+
+/// Whether a `cargo test` goes on after a program that failed, always or where
+/// its lane asks for that, given its words ([`cargo_tests`]).
+fn says_every_failure(words: &[String]) -> bool {
+    words
+        .iter()
+        .take_while(|word| *word != "--")
+        .any(|word| word == "--no-fail-fast" || word == EVERY_FAILURE_SWITCH)
+}
+
+/// Each row is a line of a script, and the programs of its `cargo test` that a
+/// run which ends at the first failure can leave unjudged.
+#[test]
+fn a_cargo_test_is_read_by_the_programs_it_runs() {
+    for (line, several) in [
+        // One crate's one program.
+        ("cargo test -p a --lib", Some(false)),
+        ("cargo test -p a --test b", Some(false)),
+        ("cargo test --package=a --test=b", Some(false)),
+        ("cargo test -p a --doc", Some(false)),
+        (
+            r#"cargo test -p a --features cli --test "$TEST""#,
+            Some(false),
+        ),
+        // Several, by what is selected and by what is left out.
+        ("cargo test -p a", Some(true)),
+        ("cargo test --lib", Some(true)),
+        ("cargo test -p a -p b --lib", Some(true)),
+        ("cargo test --workspace --lib", Some(true)),
+        ("cargo test -p a --test b --test c", Some(true)),
+        ("cargo test -p a --lib --bins", Some(true)),
+        ("cargo test -p a --test 'b_*'", Some(true)),
+        ("cargo test -p a --release --all-targets", Some(true)),
+        (r#"cargo test "${LIBRARIES[@]}" --lib"#, Some(true)),
+        (r#"cargo test -p a --lib "${more[@]}""#, Some(true)),
+        // The switch is no selector.
+        (
+            "cargo test -p a --lib ${SCE_GATE_NO_FAIL_FAST:+--no-fail-fast}",
+            Some(false),
+        ),
+        // What the harness is asked for.
+        ("cargo test -p a -- --list", Some(false)),
+        ("cargo test -p a --no-run", Some(false)),
+        ("cargo test -p a -- --ignored --exact b::c", Some(false)),
+        ("cargo test -p a -- --exact b c", Some(true)),
+        (r#"cargo test -p a -- --exact "${names[@]}""#, Some(true)),
+        ("cargo test -p a -- --test-threads=1", Some(true)),
+        // Where the command stands in its line.
+        ("hygiene_part cargo test -p a", Some(true)),
+        ("cargo +nightly test -p a", Some(true)),
+        (
+            r#"sce_gate_tested --log "$LOG" -- env A="$B" cargo miri test -p a >"$C" 2>&1 || exit"#,
+            Some(true),
+        ),
+        (
+            r#"json="$(cargo test -p a 2>/dev/null)" || exit"#,
+            Some(true),
+        ),
+        ("(cd b && cargo test -p a --lib)", Some(false)),
+        // What a line says and does not run.
+        (r#"sce_gate_fail "the cargo test above left nothing""#, None),
+        (r#"echo '== cargo test: one' "$(date)""#, None),
+        ("true # cargo test -p a", None),
+        ("cargo build -p a", None),
+    ] {
+        let read: Vec<bool> = cargo_tests(line)
+            .iter()
+            .map(|words| runs_several_test_programs(words))
+            .collect();
+        assert_eq!(read, Vec::from_iter(several), "of `{line}`");
+    }
+}
+
+/// A run asks for every failure by the flag or by the switch, each a word of
+/// cargo's own.
+#[test]
+fn a_cargo_test_says_every_failure_by_a_word_cargo_reads() {
+    for (line, says) in [
+        ("cargo test -p a", false),
+        ("cargo test --no-fail-fast -p a", true),
+        (
+            "cargo test -p a ${SCE_GATE_NO_FAIL_FAST:+--no-fail-fast} --test b",
+            true,
+        ),
+        ("cargo test -p a -- --no-fail-fast", false),
+        (r#"cargo test -p a || fail "--no-fail-fast""#, false),
+        ("cargo test -p a ${SCE_GATE_NO_FAIL_FAST:-}", false),
+    ] {
+        let runs = cargo_tests(line);
+        let [words] = &runs[..] else {
+            panic!("`{line}` was not read as one run");
+        };
+        assert_eq!(says_every_failure(words), says, "of `{line}`");
+    }
 }
 
 /// Whether one `cargo test` command runs every integration test target of the
@@ -3242,25 +3657,13 @@ fn cargo_test_words(arguments: &str) -> Vec<&str> {
 /// suite it does not run is told so by a failing check, and a lane read as
 /// not running one it does run is told nothing. A command that narrows its
 /// selection spells the selectors where this reader sees them.
-fn selects_every_integration_target(words: &[&str]) -> bool {
-    if words.contains(&"--doc") {
+fn selects_every_integration_target(words: &[String]) -> bool {
+    if words.iter().any(|word| word == "--doc") {
         return false;
     }
     let mut narrowed = false;
     let mut every = false;
-    let mut rest = words.iter().copied().peekable();
-    while let Some(word) = rest.next() {
-        let (option, inline) = match word.split_once('=') {
-            Some((option, value)) if option.starts_with('-') => (option, Some(value)),
-            _ => (word, None),
-        };
-        // An option's value is the text after its `=`, or else the next word
-        // unless that is an option itself (`--bin` and its kin may stand bare).
-        let value = if inline.is_none() && CARGO_TEST_OPTIONS_WITH_A_VALUE.contains(&option) {
-            rest.next_if(|next| !next.starts_with('-'))
-        } else {
-            inline
-        };
+    for (option, value) in cargo_options(words) {
         match option {
             "--tests" | "--all-targets" => every = true,
             "--lib" | "--bins" | "--bin" | "--examples" | "--example" | "--benches" | "--bench" => {
@@ -3270,7 +3673,7 @@ fn selects_every_integration_target(words: &[&str]) -> bool {
                 narrowed = true;
                 every |= value.is_some_and(|name| name.contains(['*', '?', '[', '$']));
             }
-            _ if option.contains('$') => every = true,
+            _ if is_filled_in(option) => every = true,
             _ => {}
         }
     }
@@ -3296,7 +3699,9 @@ fn reach_of(text: &str, root: &Path, depth: usize) -> Reach {
         // reaches the integration targets only when its selection takes them.
         for arguments in line.split("cargo test").skip(1) {
             let words = cargo_test_words(arguments);
-            if words.contains(&"--workspace") && selects_every_integration_target(&words) {
+            if words.iter().any(|word| word == "--workspace")
+                && selects_every_integration_target(&words)
+            {
                 reach.sweeps_the_workspace = true;
             }
         }
@@ -3408,7 +3813,15 @@ fn a_selection_the_shell_fills_in_is_read_as_every_target() {
         (r#"--workspace --lib >"$LOG" 2>&1"#, false),
         (r#"--workspace --lib > "$LOG" --bins"#, false),
         // `--doc` stands alone or cargo refuses the command.
-        (r#"--workspace ${FAIL_FAST+"${FAIL_FAST[@]}"} --doc"#, false),
+        (
+            "--workspace ${SCE_GATE_NO_FAIL_FAST:+--no-fail-fast} --doc",
+            false,
+        ),
+        // What the reporting switch can spell is known, and is no selector.
+        (
+            "--workspace --lib ${SCE_GATE_NO_FAIL_FAST:+--no-fail-fast}",
+            false,
+        ),
     ] {
         assert_eq!(
             selects_every_integration_target(&cargo_test_words(arguments)),
@@ -3431,7 +3844,7 @@ fn the_reach_of_a_command_follows_its_target_selection() {
         // The workspace sweep, as `scripts/gates/workspace-tests.sh` spells it.
         (
             r#"sce_gate_run_suite "the workspace suite" \
-    cargo test --workspace --features cli,sce-rust-mesh/wss ${FAIL_FAST+"${FAIL_FAST[@]}"}"#,
+    cargo test --workspace --features cli,sce-rust-mesh/wss ${SCE_GATE_NO_FAIL_FAST:+--no-fail-fast}"#,
             true,
         ),
         // The unit tests alone, as `scripts/gates/latest-dependencies.sh`
@@ -3443,7 +3856,7 @@ fn the_reach_of_a_command_follows_its_target_selection() {
             false,
         ),
         (
-            r#"cargo test --workspace --features cli ${FAIL_FAST+"${FAIL_FAST[@]}"} --doc"#,
+            "cargo test --workspace --features cli ${SCE_GATE_NO_FAIL_FAST:+--no-fail-fast} --doc",
             false,
         ),
         // A target by name is reached without a sweep, and only that one.
