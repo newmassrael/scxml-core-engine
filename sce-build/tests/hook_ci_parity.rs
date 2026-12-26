@@ -1947,21 +1947,27 @@ fn every_target_the_workspace_suite_runs_is_in_exactly_one_shard() {
 /// reading of a job's log.
 #[test]
 fn the_workspace_shard_helper_passes_its_own_cases() {
+    assert_passes_its_own_cases(SHARD_HELPER);
+}
+
+/// Runs the cases the Python program at `helper` holds of itself
+/// (`--self-test`), and holds it to pass them and to say that it ran some.
+fn assert_passes_its_own_cases(helper: &str) {
     let out = std::process::Command::new("python3")
-        .arg(SHARD_HELPER)
+        .arg(helper)
         .arg("--self-test")
         .current_dir(repo_root())
         .output()
         .expect("python3 runs the helper");
     assert!(
         out.status.success(),
-        "{SHARD_HELPER} --self-test failed:\n{}\n{}",
+        "{helper} --self-test failed:\n{}\n{}",
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
     assert!(
         String::from_utf8_lossy(&out.stdout).contains("checks passed"),
-        "{SHARD_HELPER} --self-test said nothing about its checks, so it may have run none"
+        "{helper} --self-test said nothing about its checks, so it may have run none"
     );
 }
 
@@ -2108,23 +2114,22 @@ fn every_sharded_ctest_lane_and_its_gate_agree_on_the_shards() {
 #[test]
 fn the_ctest_shard_helpers_pass_their_own_cases() {
     for helper in [CTEST_SHARD_HELPER, BUILD_TIME_REPORT, W3C_REPORTS] {
-        let out = std::process::Command::new("python3")
-            .arg(helper)
-            .arg("--self-test")
-            .current_dir(repo_root())
-            .output()
-            .expect("python3 runs the helper");
-        assert!(
-            out.status.success(),
-            "{helper} --self-test failed:\n{}\n{}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
-        );
-        assert!(
-            String::from_utf8_lossy(&out.stdout).contains("checks passed"),
-            "{helper} --self-test said nothing about its checks, so it may have run none"
-        );
+        assert_passes_its_own_cases(helper);
     }
+}
+
+/// The program that says which compiles of the gate `workspace-compiles` stand
+/// together at its peak.
+const COMPILE_PEAKS: &str = "scripts/measure_compile_peaks.py";
+
+/// That program passes its own cases: what a cgroup needs, the forms of a crate
+/// it tells apart, what stood at the peak and not after it, and the commands it
+/// reads out of the gate's script as that stands, the last of which asks for
+/// every target. It runs by hand and on no lane, so a script written in a form
+/// it does not read would be found on the day its answer is wanted.
+#[test]
+fn the_probe_of_the_workspace_compile_passes_its_own_cases() {
+    assert_passes_its_own_cases(COMPILE_PEAKS);
 }
 
 // ── The lanes whose shards workspace_shards.py plans ───────────────────────
