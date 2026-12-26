@@ -1160,7 +1160,7 @@ fn lower_build_limits(expr: &mut TypedExpr, ctx: &TypeCtx<'_>) -> Result<(), Ref
 /// map cannot express the prepended-argument injection on its own, so the
 /// C11 transpile entry runs an AST rewrite keyed by this descriptor once the
 /// tree is resolved and its calls judged, before rename and emission
-/// ([`resolve_then_rename`] step 3).
+/// ([`resolve_then_rename`] step 4).
 ///
 /// **Per-method routing**: each `(method_name, free_fn)` entry maps the
 /// SCXML-source method spelling (`"encode"`, `"update"`, ...) to the actual
@@ -1252,21 +1252,28 @@ pub(crate) fn transpile_typed_with_import_lowering(
 /// 2. The two name checks and the call checks, still before rename, for
 ///    the same reason and because the diagnostic must name back what the
 ///    author wrote.
-/// 3. C11's stateful import calls lowered to free functions (`lowerings`,
+/// 3. What is sized by the declared bound of a place it reads, before any
+///    pass spells a read for the target: a normal form, a regular expression,
+///    the buffer of a join, and then, before the first read of a map or of a
+///    union is spelled, the mark of a list held in an array of its bound. A
+///    read once spelled (`one.as.label.text`, the value a lookup found) is a
+///    path no declaration types, so its bound is lost and nothing says so.
+/// 4. C11's stateful import calls lowered to free functions (`lowerings`,
 ///    empty everywhere else), once the calls are judged: the lowered call
 ///    is a `Raw` symbol that `ctx` holds under no spelling, so no check
 ///    could judge it afterwards.
-/// 4. An enum's conversions (`<alias>.toNumber`, `<alias>.fromNumber`) lowered
+/// 5. An enum's conversions (`<alias>.toNumber`, `<alias>.fromNumber`) lowered
 ///    to the functions the context spells them with, each call whose function
 ///    answers something other than its value read as its signature says
-///    ([`lower_call_readings`]); then the reads of a map and of a union, each by
-///    the case the expression proves; and then the enum variants to this
-///    backend's spelling, once the names are known good and no pass is left that
-///    reads which case a test of one proves; rename leaves the resulting `Raw`
-///    alone.
-/// 5. Rename.
+///    ([`lower_call_readings`]).
+/// 6. The reads of a map, a set and a union spelled as the target holds one,
+///    each by the case the expression proves.
+/// 7. The enum variants to this backend's spelling, once the names are known
+///    good and no pass is left that reads which case a test of one proves; then
+///    what is spelled of the result.
+/// 8. Rename, which leaves every `Raw` of the passes before it alone.
 ///
-/// ⚠ Step 3 ran first, before inference, until 2026-09-24. Every check then
+/// ⚠ Step 4 ran first, before inference, until 2026-09-24. Every check then
 /// saw a `Raw` callee and skipped it, so a stateful import's method called
 /// with the wrong number of arguments, or into a place of another kind, was
 /// refused on five backends and generated on C11 — measured with a filter's
@@ -1295,6 +1302,18 @@ fn resolve_then_rename(
     // docs/adr/0149, D3: each `regexp(t)` spelled as the lane makes a regular
     // expression, while each place is still the name the author wrote.
     lower_regexp_makes(ast, ctx, target, source)?;
+    // A C string is a bounded buffer: a join of strings the data model sizes is
+    // written into one the lowering sizes, and one it cannot size is refused at
+    // emission, by name.
+    if let Some(joins) = ctx.join_buffers.filter(|_| matches!(target, ExprTarget::C)) {
+        lower_string_concatenation(ast, ctx, joins);
+    }
+    // A Rust text lent to a reader that keeps none of it (a `<send>`'s delay)
+    // is written into a buffer on the stack its declared bounds size, so it
+    // needs no heap (docs/adr/0134, decision 2).
+    if matches!(target, ExprTarget::Rust) && position == Position::Lent {
+        lower_rust_lent_joins(ast, ctx);
+    }
     if !lowerings.is_empty() {
         lower_stateful_import_calls(ast, lowerings);
     }
@@ -1309,6 +1328,12 @@ fn resolve_then_rename(
     lower_call_crossings(ast, ctx, target);
     append_map_seeds(ast, ctx);
     lower_call_readings(ast, ctx, target);
+    // A list the context holds in an array of its bound, read at an index, is
+    // marked so in C, whose checked read then tests the index against the
+    // array's extent too.
+    if matches!(target, ExprTarget::C) && !ctx.values.is_empty() {
+        hold_c_list_reads(ast, ctx);
+    }
     // docs/adr/0108, D3: a read of a map or a set, judged above, spelled on the
     // one lowering that holds one, while each map is still the name the author
     // wrote.
@@ -1343,19 +1368,6 @@ fn resolve_then_rename(
     // names a variant as the author wrote it, and one spelled for the target tells
     // no case.
     lower_enum_variant_refs(ast, ctx, target)?;
-    // A C string is a bounded buffer: a join of strings the data model sizes is
-    // written into one the lowering sizes, and one it cannot size is refused at
-    // emission, by name.
-    if let Some(joins) = ctx.join_buffers.filter(|_| matches!(target, ExprTarget::C)) {
-        lower_string_concatenation(ast, ctx, joins);
-    }
-    // A Rust text lent to a reader that keeps none of it (a `<send>`'s delay)
-    // is written into a buffer on the stack its declared bounds size, so it
-    // needs no heap (docs/adr/0134, decision 2): sized here, while each place
-    // is still the name the author wrote.
-    if matches!(target, ExprTarget::Rust) && position == Position::Lent {
-        lower_rust_lent_joins(ast, ctx);
-    }
     // A text a composed value holds is a buffer of its bound in C, read as the
     // buffer's text: after the joins, whose operands are read so too, and before
     // rename, while each place is still the path the author wrote.
@@ -1380,12 +1392,6 @@ fn resolve_then_rename(
     if !ctx.byte_views.is_empty() {
         lower_byte_views(ast, ctx);
     }
-    // A list the context holds in an array of its bound, read at an index, is
-    // marked so in C, whose checked read then tests the index against the
-    // array's extent too: before rename, which would take the place for a name.
-    if matches!(target, ExprTarget::C) && !ctx.values.is_empty() {
-        hold_c_list_reads(ast, ctx);
-    }
     if !renames.is_empty() {
         rename_identifiers(ast, renames);
     }
@@ -1404,9 +1410,10 @@ const C11_HELD_LIST: &str = "sce:held-list";
 /// the payload's, the item of a walk) is the struct of its bound in C, its
 /// elements an array of that many places, which its length never passes; a
 /// list an algorithm takes is a view of its caller's elements, of which it
-/// knows the length alone. Before rename, while each place is the path the
-/// author wrote, and the outer read of a nested place first, so the path of
-/// the list it reads through is still a path when the inner read is asked.
+/// knows the length alone. Before a read of a map or of a union is spelled,
+/// while each place is the path the author wrote: a list a union's case holds,
+/// or a map at a key, is the struct of its bound as any other is, and
+/// [`place_path`] reads a place through the mark.
 fn hold_c_list_reads(node: &mut TypedExpr, ctx: &TypeCtx<'_>) {
     if let ExprKind::Index { object, .. } = &mut node.kind {
         let held = matches!(object.ty, InferredType::List(_))
@@ -1418,8 +1425,9 @@ fn hold_c_list_reads(node: &mut TypedExpr, ctx: &TypeCtx<'_>) {
             wrap_in_call(object, C11_HELD_LIST, ty);
         }
     }
-    for child in node.children_mut() {
-        hold_c_list_reads(child, ctx);
+    let readings = reading::of_children(node, ctx);
+    for (child, ctx) in node.children_mut().into_iter().zip(readings) {
+        hold_c_list_reads(child, &ctx);
     }
 }
 
@@ -5933,7 +5941,7 @@ pub(crate) fn judge_narrowed_use(
 /// two cases at AST shape — Call vs. bare Member — keeps each pass's
 /// responsibility one-thing-only.
 ///
-/// Runs on a RESOLVED tree ([`resolve_then_rename`] step 3): the call keeps
+/// Runs on a RESOLVED tree ([`resolve_then_rename`] step 4): the call keeps
 /// the type and the parameter types inference gave the method it names,
 /// and the prepended state argument takes no parameter type of its own.
 fn lower_stateful_import_calls(ast: &mut TypedExpr, lowerings: &[ImportLowering]) {
@@ -9416,8 +9424,9 @@ fn indexed_list_name(expr: &TypedExpr) -> Option<&str> {
 /// The place `node` reads, as [`crate::forge::value_path`] writes one: a name,
 /// each member read after it as `.<member>`, and each index read as
 /// [`crate::forge::value_path::ELEMENT`] — `_event.data.items[].tags` for
-/// `_event.data.items[i].tags`, whatever `i` is. `None` for any other node (a
-/// call, a literal, an operation): it reads no place.
+/// `_event.data.items[i].tags`, whatever `i` is, and whether the list is marked
+/// as held in an array of its bound ([`C11_HELD_LIST`]) or not. `None` for any
+/// other node (a call, a literal, an operation): it reads no place.
 pub(crate) fn place_path(node: &TypedExpr) -> Option<String> {
     match &node.kind {
         ExprKind::Ident(name) => Some(name.clone()),
@@ -9426,7 +9435,7 @@ pub(crate) fn place_path(node: &TypedExpr) -> Option<String> {
         }
         ExprKind::Index { object, .. } => Some(format!(
             "{}{}",
-            place_path(object)?,
+            place_path(held_list(object).unwrap_or(object))?,
             crate::forge::value_path::ELEMENT
         )),
         _ => None,
@@ -12767,8 +12776,9 @@ fn lower_string_concatenation(expr: &mut TypedExpr, ctx: &TypeCtx<'_>, joins: &J
             }
         }
     }
-    for child in expr.children_mut() {
-        lower_string_concatenation(child, ctx, joins);
+    let readings = reading::of_children(expr, ctx);
+    for (child, ctx) in expr.children_mut().into_iter().zip(readings) {
+        lower_string_concatenation(child, &ctx, joins);
     }
 }
 
@@ -13047,11 +13057,12 @@ fn every_text_join_sized(expr: &TypedExpr, ctx: &TypeCtx<'_>) -> bool {
             })
         }
         ExprKind::Conditional {
+            condition,
             consequent,
             alternate,
-            ..
         } if expr.ty == InferredType::Str => {
-            every_text_join_sized(consequent, ctx) && every_text_join_sized(alternate, ctx)
+            every_text_join_sized(consequent, &reading::where_proven(condition, true, ctx))
+                && every_text_join_sized(alternate, &reading::where_proven(condition, false, ctx))
         }
         _ => true,
     }
@@ -13082,13 +13093,15 @@ fn form_rust_delay_text(expr: &mut TypedExpr, capacity: usize, ctx: &TypeCtx<'_>
         return;
     }
     if let ExprKind::Conditional {
+        condition,
         consequent,
         alternate,
-        ..
     } = &mut expr.kind
     {
-        form_rust_delay_text(consequent, capacity, ctx);
-        form_rust_delay_text(alternate, capacity, ctx);
+        for (branch, holds) in [(consequent, true), (alternate, false)] {
+            let ctx = reading::where_proven(condition, holds, ctx);
+            form_rust_delay_text(branch, capacity, &ctx);
+        }
         return;
     }
     let span = expr.span.clone();

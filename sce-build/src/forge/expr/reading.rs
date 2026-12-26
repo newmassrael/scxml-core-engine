@@ -383,6 +383,55 @@ mod tests {
         );
     }
 
+    /// What is sized by the declared bound of a place is sized in a branch by the case its
+    /// condition proves: the buffer of a C join, a Rust delay's, and the extent a C list
+    /// is read within. The two cases of a fact bound `note` at 4 and at 9 and hold two
+    /// lists in `tags`. Turns red if one of the three passes walks a branch in the context
+    /// of the whole, where the place has no type and so no bound.
+    #[test]
+    fn a_branch_is_sized_by_the_case_its_condition_proves() {
+        let joins = JoinBuffers::default();
+        let mut ctx: TypeCtx<'_> = ctx();
+        ctx.join_buffers = Some(&joins);
+        let c = |written: &str, slot: InferredType| {
+            ctx.open_statement();
+            transpile_into(written, ExprTarget::C, &ctx, &HashMap::new(), slot)
+                .unwrap_or_else(|refusal| panic!("{written}: {refusal:?}"))
+        };
+        for (case, buffer) in [("count", 6), ("label", 11)] {
+            let joined = format!("fact.kind === Kind.{case} ? 'a' + fact.note : 'b'");
+            let said = c(&joined, InferredType::Str);
+            assert!(
+                said.contains(&format!(
+                    "SCE_FORGE_CONCAT(&sm->scratch.joined[0], {buffer}, "
+                )),
+                "{joined}: {said}"
+            );
+        }
+        let read = "fact.kind === Kind.count ? fact.tags[5] : 0";
+        let said = c(
+            read,
+            InferredType::Int {
+                signed: false,
+                bits: 8,
+            },
+        );
+        assert!(
+            said.contains("sce_forge_checked_held_index_from_i(&sce_failure_, 5, "),
+            "{read}: {said}"
+        );
+        for (case, buffer) in [("count", 6), ("label", 11)] {
+            let delay = format!("fact.kind === Kind.{case} ? fact.note + 'ms' : '0s'");
+            let lent = transpile_into_lent(&delay, ExprTarget::Rust, &ctx, &HashMap::new())
+                .unwrap_or_else(|refusal| panic!("{delay}: {refusal:?}"))
+                .text;
+            assert!(
+                lent.contains(&format!("sce_delay_text!({buffer}, ")) && !lent.contains("format!"),
+                "{delay}: {lent}"
+            );
+        }
+    }
+
     /// Every machine reads the field of the case the same expression proves as it reads
     /// it under a block, through a union a case holds too. Turns red if a test of the
     /// tag is spelled for the target before the union is read, since the variant it
