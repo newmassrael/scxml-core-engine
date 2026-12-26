@@ -13,6 +13,8 @@
   section 7.4 (a bounded text and a bounded byte string are each one type), ADR 0156 D17 and ADR 0147 D3 (the trace
   port and the inbox port, the two build switches a machine has), ADR 0174 (a unit imported by several machines is
   generated once and named by its path).
+- Amended: 2026-12-26 (D6: three gates in place of one, an image of the rule set's own, the order they land in, and one
+  table of which gate holds which class).
 
 ## Context
 
@@ -184,8 +186,39 @@ class: a finding not in it fails, and a line of it no run finds fails too, so th
 step deletes it.
 
 The gate does not duplicate ADR 0233's: that gate compiles and runs the link machines on the three toolchains at the
-default warnings; this one holds the corpus to the rule set, in the same images.
+default warnings; this one holds the corpus to the rule set, on the same compilers.
 
+### Amendment of 2026-12-26 to D6: three gates, an image of its own, and who holds which class
+
+D6 is one script that runs in three images. It is three gates, since what each class needs to be judged is not alike: a
+text class needs no compiler, a query needs its two cases and no corpus, and the rest needs the corpus generated and
+each of its files compiled three times.
+
+| Gate | What it judges | What it needs | When it is asked |
+|---|---|---|---|
+| `cpp-rule-set-text` | The text classes (a `#pragma`, a guard, an include after code) in every tracked header of D2 | Python | at a landing and at a submission |
+| `cpp-rule-set-cases` | Each construct query against the case it must match and the one it must not | the image | by hosted CI alone at first, then at a landing (the order below) |
+| `cpp-rule-set` | Items 1 to 4 of D6 over the corpus | the image, the generator | by hosted CI, after a landing |
+
+- **The image is the rule set's own**, `tools/ci-images/cpp-rule-set`, and one image holds the three toolchains of ADR
+  0233 D3 where D6 says three: GCC 8.3 and GCC 9 with libstdc++, clang 19 with libc++, and clang-tidy and clang-query of
+  clang's release. The gates' host image (ADR 0145, D4) holds the same compilers and neither reader. Its address is in
+  the environment of every gate that runs in it, so two packages added there would have each of them judged anew. The
+  image stands in a directory of its own and not beside the tool, since it is addressed by every file of its directory
+  (ADR 0215) and the tool's baseline changes with each step.
+- **The order they land in.** An image is published by the push that lands a gate which names it, and a judgment that
+  finds none published builds it where it runs. So the first landing brings the image and `cpp-rule-set-cases`, declared
+  `ci_only`: no landing asks for the image before it is published. The landing that brings `cpp-rule-set` makes
+  `cpp-rule-set-cases` a landing's gate, since the image is published by then.
+- **One table says which gate holds a class.** `tools/cpp-rule-set` names every class of D1 once, with its one gate and
+  the flag, the check or the query that finds it. `cpp-rule-set-text` holds `baseline.tsv` to the text classes both
+  ways, a finding it does not list and a line nothing finds, and `cpp-rule-set` holds it so to the rest. A line of a
+  class the table does not name fails both gates, so no line stands that nobody reads.
+- **What the corpus does not reach is counted, not assumed.** The consumer analysed two machines of its own, and the
+  corpus is the machines of `sce-build/tests/fixtures/static_datamodel/`. When the first baseline is made, its classes
+  are compared with the consumer's findings, by class and by SCE header, and the counts are written here. A class the
+  consumer found in a header of D2 and the baseline does not hold is a query that does not see it or a machine the
+  corpus lacks, and which of the two is said before the gate is called whole.
 ## Order of work
 
 1. This ADR.
