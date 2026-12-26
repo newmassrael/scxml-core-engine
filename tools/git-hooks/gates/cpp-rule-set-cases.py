@@ -4,32 +4,30 @@
 # The registry entry of the gate `cpp-rule-set-cases`, read by that slug alone
 # ("One file per gate" in tools/git-hooks/gate_table.py).
 #
-# docs/adr/0236, D6 and its amendment of 2026-12-26: each construct query of the
-# C++ rule set finds what its cases mark and nothing else. It is the gate that
-# names the rule set's image, so the push that lands it publishes the image the
-# gate of the rule set runs in.
+# docs/adr/0236, D6 and its amendment of 2026-12-26: each reader of a syntax
+# tree the C++ rule set is held by, a construct query or a clang-tidy check,
+# finds what its cases mark and nothing else.
 {
     "workflows": ["cpp-rule-set-cases.yml"],
     "runner_workflow": True,
-    # The queries, their cases and the tool that reads them. The workflow's
+    # The queries, the cases and the tool that reads them. The workflow's
     # `paths:` lists the same, which `ci-only-coverage` holds.
     "extra": ["tools/cpp-rule-set/**"],
-    # clang-query of the release the corpus is compiled with, in the image of
-    # the rule set: a query reads a clang's syntax tree, and another release may
-    # answer another way.
+    # clang-query and clang-tidy of the release the corpus is compiled with, in
+    # the image of the rule set: both read a clang's syntax tree, and another
+    # release may answer another way.
     "container": "tools/ci-images/cpp-rule-set/Containerfile",
     "needs": ["docker"],
-    "ci_only": "its image is published by the push that lands it, and a landing "
-               "that asked for it before would build the image where it runs. "
+    "ci_only": "it runs in an image of its own, which a build machine that has "
+               "not kept it fetches first, for a change few landings make. "
                "cpp-rule-set-cases.yml runs it on every change to a query, a "
-               "case, the tool or the image. The landing that brings the gate of "
-               "the rule set makes it a landing's (docs/adr/0236, amendment of "
-               "2026-12-26).",
-    # ESTIMATED: the 23 queries took 17 s one after another on a workstation
-    # with clang-query 19.1.7, each a process of its own that parses a few
-    # headers, and the unit tests under a second. The image was not timed.
+               "check, a case, the tool or the image (docs/adr/0236, amendment "
+               "of 2026-12-28).",
+    # ESTIMATED: the 27 queries took 9 s and the 27 checks 4 s one after another
+    # on a workstation, each a process of its own that parses a few headers, and
+    # the unit tests under a second. The image was not timed.
     "cost_s": 20,
-    "summary": "each construct query of the C++ rule set finds what its cases mark",
+    "summary": "each query and check of the C++ rule set finds what its cases mark",
     "cache": True,
     "inputs": None,
     "whole_tree": "in-an-image",

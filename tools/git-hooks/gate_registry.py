@@ -766,7 +766,10 @@ COST_MEASURED: dict[str, str] = {
 # the check of the design ledgers against their documents left the end of a slow
 # suite for a gate of its own, priced as a gate of its kind reads in the landing
 # queue, with timings of its program on a workstation alone. Its first run reads it.
-UNMEASURED_COST_CEILING = 55
+# 55 -> 56 on 2026-12-28, the same direction: `cpp-rule-set` arrived, which holds
+# the generated corpus to the rest of the rule set, priced by the parts it is
+# made of and with no run of it anywhere. Its first run reads it.
+UNMEASURED_COST_CEILING = 56
 
 # ── Costs that are deliberately NOT the raw stopwatch reading ─────
 #

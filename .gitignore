@@ -31,6 +31,10 @@ build_lua/
 # scripts/gates/lib.sh says why the two are apart).
 build_thread_safe/
 build_thread_safe_suites/
+# The C++ lane's scenario suite with a global `operator new` that counts
+# (`SCE_COUNT_ALLOCATIONS`), which `scripts/gate cpp-rule-set` configures and
+# keeps what it read and counted in.
+build_rule_set/
 /bin/
 lib/
 # ...but scripts/lib/ is source, not build output. The rule above is

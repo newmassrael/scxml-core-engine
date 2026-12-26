@@ -17,6 +17,8 @@
   table of which gate holds which class).
 - Amended: 2026-12-26 (D1: a deployment may name a variable or a payload that grows, within its bound; ADR 0086 section
   16.12 holds the storage of C++ values, the refusal of a payload past the stack, and the count of what it refuses).
+- Amended: 2026-12-28 (D6: `cpp-rule-set` lands before its baseline, and its first run fails and makes it;
+  `cpp-rule-set-cases` stays with hosted CI).
 
 ## Context
 
@@ -199,7 +201,7 @@ each of its files compiled three times.
 | Gate | What it judges | What it needs | When it is asked |
 |---|---|---|---|
 | `cpp-rule-set-text` | The text classes (a `#pragma`, a guard, an include after code) in every tracked header of D2 | Python | at a landing and at a submission |
-| `cpp-rule-set-cases` | Each construct query against the case it must match and the one it must not | the image | by hosted CI alone at first, then at a landing (the order below) |
+| `cpp-rule-set-cases` | Each construct query and each clang-tidy check against the case it must match and the one it must not | the image | by hosted CI, after a landing |
 | `cpp-rule-set` | Items 1 to 4 of D6 over the corpus | the image, the generator | by hosted CI, after a landing |
 
 - **The image is the rule set's own**, `tools/ci-images/cpp-rule-set`, and one image holds the three toolchains of ADR
@@ -210,8 +212,7 @@ each of its files compiled three times.
   (ADR 0215) and the tool's baseline changes with each step.
 - **The order they land in.** An image is published by the push that lands a gate which names it, and a judgment that
   finds none published builds it where it runs. So the first landing brings the image and `cpp-rule-set-cases`, declared
-  `ci_only`: no landing asks for the image before it is published. The landing that brings `cpp-rule-set` makes
-  `cpp-rule-set-cases` a landing's gate, since the image is published by then.
+  `ci_only`: no landing asks for the image before it is published. It stays so once it is (amendment of 2026-12-28).
 - **One table says which gate holds a class.** `tools/cpp-rule-set` names every class of D1 once, with its one gate and
   the flag, the check or the query that finds it. `cpp-rule-set-text` holds `baseline.tsv` to the text classes both
   ways, a finding it does not list and a line nothing finds, and `cpp-rule-set` holds it so to the rest. A line of a
@@ -241,6 +242,48 @@ each of its files compiled three times.
   are compared with the consumer's findings, by class and by SCE header, and the counts are written here. A class the
   consumer found in a header of D2 and the baseline does not hold is a query that does not see it or a machine the
   corpus lacks, and which of the two is said before the gate is called whole.
+- **The corpus is the lane's own.** The gate configures the C++ test tree with the one family that replays the
+  scenarios, runs its generation rules and reads what they wrote, so the corpus follows the lane and no list of machines
+  is kept here. The build graph names those files, not the directory, since a kept tree also holds the header of a
+  document that is gone.
+- **A warning is read and is not made an error.** `-Werror` would end a file at its first finding, and the baseline
+  counts them. A warning that finds a class of D1 is a finding of it; one that finds none (`-Wcast-qual`, `-Wundef`, the
+  rest of `-Wall`) fails the gate, as `-Werror` would, and no baseline holds it.
+- **clang-tidy and clang-query read the widest files.** A header stands whole in the syntax tree of a file that includes
+  it, with what that machine makes of its templates, so the two read the generated files no other generated file
+  includes, and report on every file of D2 those hold. Each file is still compiled alone, three times.
+- **A finding is a line, and for an allocation a step.** Three compilers give one construct columns of their own. A
+  scenario's line of the baseline is how many of its steps allocate, not how many allocations they make, which a
+  standard library decides by the length of the text it holds in place.
+- **What is counted is the machine's.** The count runs from the machine's start to its last step, while the replay is
+  inside a call into it. The host's records of what it was asked are the test's, and building a machine, saving it and
+  restoring it come before or beside its run. The suite is built once, with the image's own compiler.
+- **Each check has its cases, as each query has.** clang-tidy ignores a name it does not know, so a misspelt check would
+  find nothing for ever. Where a check says more than D1 asks (an object-like macro, a `switch` with no default), its
+  message says which finding is the class's.
+- **Commented-out code has no reader.** The three findings the consumer has of it are a signature quoted in prose, a
+  file path and a list in parentheses, and a rule on how a comment line ends would find 92 lines of prose in SCE's
+  headers. It is held by review, and those three are reported back as D1 says.
+
+### Amendment of 2026-12-28 to D6: the first run is red, and its baseline is the next commit
+
+`cpp-rule-set` runs on hosted CI alone and after a landing, and its baseline is written by a run and by nobody's hand.
+So it lands before any baseline can exist. Its first run judges everything and fails: each finding is one no line owes.
+It says so in words a reader of the lane sees, that nothing was compared and which commit is owed, and it keeps the
+baseline it made beside what it found. That file is committed as it is, and the next run compares.
+
+- **What the first run holds all the same** is all that no baseline takes away: that the corpus is generated and read,
+  that each scenario replays and is counted, that the readers' own cases pass, and that no warning outside the table
+  and no text class stands in a generated file. Each fails by its own line, before and after the baseline.
+- **Considered.** *A run that reports and does not judge until the baseline is there.* It would be green over findings
+  nobody has read, nothing would end that state, and a corpus that is not read at all would look the same. *A baseline
+  that says nothing is owed*, as the file does today, is the red run without the sentence.
+- **`cpp-rule-set-cases` stays with hosted CI.** The text of 2026-12-26 made it a landing's gate once its image was
+  published. It takes some 20 seconds, by an estimate, but in an image no other gate of a landing uses, which each build
+  machine would fetch and keep for a change of the tool or of a query. A landing asks what is fast on every machine it
+  may run on (ADR 0196). What a wrong query costs is one more commit: `cpp-rule-set-cases.yml` runs on the push that
+  brings it.
+
 ## Order of work
 
 1. This ADR.

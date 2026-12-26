@@ -1,0 +1,304 @@
+name: C++ Rule Set
+
+# Generated C++ and every header of SCE it includes hold the C++ rule set
+# (docs/adr/0236, D1), on GCC 8.3, GCC 9 and clang with libc++.
+#
+# The lane runs the gate `cpp-rule-set` in the image of the rule set.
+# `scripts/gates/cpp-rule-set.sh` says what the corpus is and how it is read, and
+# the ADR's amendment of 2026-12-26 why this gate is asked after a landing and
+# the text classes and the queries' own cases at one.
+#
+# What the run found and counted is kept with it whatever its verdict, and the
+# baseline of the findings still owed that it makes. The lane FAILS until the
+# first of those is committed as tools/cpp-rule-set/baseline.tsv: it runs once it
+# has landed and not before, and says in its last lines that nothing was compared.
+#
+# STAND-IN in `LANES` of `sce-repository-tests/tests/ci_supersession_policy.rs`: the
+# lane has no run of its own yet. It builds the C++ scenario suite, whose program
+# alone first built in 56 minutes on a hosted runner, and reads some four hundred
+# files with three compilers and two tools, so the row reads a 90.0 min median
+# until the lane has 25 runs of its own. That is above a 17.6 min median gap
+# between pushes to `main`, so `cancel-in-progress: false` keeps the run in flight,
+# as on every lane.
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      # What reads the corpus, and the reader of the build graph it shares with the
+      # gate of the interface's standard.
+      - 'tools/cpp-rule-set/**'
+      - 'tools/interface-standard/interface_standard.py'
+      # What is replayed and what replays it. The machines and their scenarios are
+      # among what the generator's build reads, below.
+      - 'tests/CMakeLists.txt'
+      - 'tests/integration/**'
+      # The rest of what its tree is built from: the main CMake tree, and what
+      # cargo reads to build the generator (`builds` of `cpp-rule-set` in
+      # tools/git-hooks/gate_registry.py, "What a build reads"; its self-test
+      # holds this list to that one).
+      - 'CMakeLists.txt'
+      - 'cmake/**'
+      - 'sce/**'
+      - 'third_party/**'
+      - 'backends/cpp/forge-runtime/**'
+      - 'backends/c/**'
+      - 'tools/txml_converter/**'
+      - 'tools/codegen/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '**/Cargo.toml'
+      - '.cargo/**'
+      - 'sce-build/src/**'
+      - 'sce-build/crates/**'
+      - 'sce-build/build.rs'
+      - 'sce-build/kind-examples/**'
+      - 'sce-build/tests/fixtures/**'
+      - 'docs/formal/AppendixD.tla'
+      - 'docs/formal/AppendixDTimed.tla'
+      - 'docs/formal/AtMostOnceService.tla'
+      - 'docs/formal/CausalGroup.tla'
+      - 'docs/formal/CausalLayer.cfg'
+      - 'docs/formal/CausalLayer.tla'
+      - 'docs/formal/CausalLayer_live.cfg'
+      - 'docs/formal/sim_schedule_inbox_service.json'
+      - 'docs/formal/grandfathered.json'
+      - 'docs/formal/executors.json'
+      - 'docs/formal/Checked.tla'
+      - 'docs/formal/CheckpointService.tla'
+      - 'docs/formal/CheckpointWrite.cfg'
+      - 'docs/formal/CheckpointWrite.tla'
+      - 'docs/formal/CheckpointWrite_live.cfg'
+      - 'docs/formal/CheckpointWrite_two_requests.cfg'
+      - 'docs/formal/Clock.tla'
+      - 'docs/formal/DocumentTables.tla'
+      - 'docs/formal/DurableReceipt.cfg'
+      - 'docs/formal/DurableReceipt.tla'
+      - 'docs/formal/DurableReceipt_live.cfg'
+      - 'docs/formal/DurableReceipt_window.cfg'
+      - 'docs/formal/Effects.tla'
+      - 'docs/formal/EventJournal.tla'
+      - 'docs/formal/JournalService.tla'
+      - 'docs/formal/LinkChannel.tla'
+      - 'docs/formal/Map.tla'
+      - 'docs/formal/OpenInstances.tla'
+      - 'docs/formal/OrderService.tla'
+      - 'docs/formal/OrderingBuffer.cfg'
+      - 'docs/formal/OrderingBuffer.tla'
+      - 'docs/formal/OrderingBuffer_durable.cfg'
+      - 'docs/formal/OrderingBuffer_live.cfg'
+      - 'docs/formal/OrderingBuffer_live_durable.cfg'
+      - 'docs/formal/ReceiptService.tla'
+      - 'docs/formal/Values.tla'
+      - 'docs/formal/View.tla'
+      - 'tools/formal/**'
+      - 'backends/rust/portable-bytes/**'
+      - 'backends/rust/decimal/**'
+      - 'backends/rust/view-reference/**'
+      - 'backends/rust/tensor-graph-reference/**'
+      - 'backends/rust/regexp/**'
+      - 'backends/rust/json-text/**'
+      - 'backends/rust/contract-observer/**'
+      - 'backends/rust/runtime-digest/**'
+      - 'sce-codegen-build/**'
+      - 'backends/rust/runtime/**'
+      - 'backends/rust/crypto/**'
+      - 'backends/rust/session-store/**'
+      - 'backends/rust/tests/src/harness.rs'
+      - 'backends/go/tests/go.sum'
+      - 'backends/go/tests/harness/harness.go'
+      - 'backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt'
+      - 'backends/kotlin/test-harness/src/main/kotlin/com/sce/http/W3CHttpTestServer.kt'
+      - 'backends/kotlin/test-harness/src/main/kotlin/com/sce/w3c/*.kt'
+      - 'backends/rust/forge-runtime/**'
+      - 'backends/kotlin/forge-runtime/src/commonMain/kotlin/com/sce/forge/runtime/Codec.kt'
+      - 'backends/go/forge-runtime/codec/codec.go'
+      - 'backends/go/forge-runtime/codec/cbor.go'
+      - 'backends/go/forge-runtime/codec/content_line.go'
+      - 'backends/python/forge-runtime/sce_forge_runtime/codec.py'
+      - 'backends/python/forge-runtime/sce_forge_runtime/cbor.py'
+      - 'backends/python/forge-runtime/sce_forge_runtime/content_line.py'
+      - 'backends/swift/forge-runtime/Sources/SceForgeRuntime/Codec.swift'
+      - 'backends/python/runtime/sce_runtime/policy.py'
+      - 'backends/python/tests/conftest.py'
+      - 'stdlib/**'
+      - 'schemas/**'
+      - 'apis/**'
+      - 'SCE_ERROR_CONTRACT.md'
+      - 'SCE_MESH.md'
+      - 'docs/SCE_ACCEPTED_SUBSET.md'
+      - 'tests/forge/resources/codec_zenoh_ext_entry.scxml'
+      - 'tests/mesh/mesh_target_cases.json'
+      # The gate the lane runs, and the image it runs in.
+      - 'scripts/gate'
+      - 'scripts/gates/lib.sh'
+      - 'scripts/gates/cpp-rule-set.sh'
+      - '.github/workflows/cpp-rule-set.yml'
+      - 'tools/ci-images/cpp-rule-set/**'
+      - '.github/actions/gate-image/**'
+      - 'rust-toolchain.toml'
+      - '.github/actions/install-rust/**'
+  pull_request:
+    branches: [ main ]
+    paths:
+      # What reads the corpus, and the reader of the build graph it shares with the
+      # gate of the interface's standard.
+      - 'tools/cpp-rule-set/**'
+      - 'tools/interface-standard/interface_standard.py'
+      # What is replayed and what replays it. The machines and their scenarios are
+      # among what the generator's build reads, below.
+      - 'tests/CMakeLists.txt'
+      - 'tests/integration/**'
+      # The rest of what its tree is built from: the main CMake tree, and what
+      # cargo reads to build the generator (`builds` of `cpp-rule-set` in
+      # tools/git-hooks/gate_registry.py, "What a build reads"; its self-test
+      # holds this list to that one).
+      - 'CMakeLists.txt'
+      - 'cmake/**'
+      - 'sce/**'
+      - 'third_party/**'
+      - 'backends/cpp/forge-runtime/**'
+      - 'backends/c/**'
+      - 'tools/txml_converter/**'
+      - 'tools/codegen/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '**/Cargo.toml'
+      - '.cargo/**'
+      - 'sce-build/src/**'
+      - 'sce-build/crates/**'
+      - 'sce-build/build.rs'
+      - 'sce-build/kind-examples/**'
+      - 'sce-build/tests/fixtures/**'
+      - 'docs/formal/AppendixD.tla'
+      - 'docs/formal/AppendixDTimed.tla'
+      - 'docs/formal/AtMostOnceService.tla'
+      - 'docs/formal/CausalGroup.tla'
+      - 'docs/formal/CausalLayer.cfg'
+      - 'docs/formal/CausalLayer.tla'
+      - 'docs/formal/CausalLayer_live.cfg'
+      - 'docs/formal/sim_schedule_inbox_service.json'
+      - 'docs/formal/grandfathered.json'
+      - 'docs/formal/executors.json'
+      - 'docs/formal/Checked.tla'
+      - 'docs/formal/CheckpointService.tla'
+      - 'docs/formal/CheckpointWrite.cfg'
+      - 'docs/formal/CheckpointWrite.tla'
+      - 'docs/formal/CheckpointWrite_live.cfg'
+      - 'docs/formal/CheckpointWrite_two_requests.cfg'
+      - 'docs/formal/Clock.tla'
+      - 'docs/formal/DocumentTables.tla'
+      - 'docs/formal/DurableReceipt.cfg'
+      - 'docs/formal/DurableReceipt.tla'
+      - 'docs/formal/DurableReceipt_live.cfg'
+      - 'docs/formal/DurableReceipt_window.cfg'
+      - 'docs/formal/Effects.tla'
+      - 'docs/formal/EventJournal.tla'
+      - 'docs/formal/JournalService.tla'
+      - 'docs/formal/LinkChannel.tla'
+      - 'docs/formal/Map.tla'
+      - 'docs/formal/OpenInstances.tla'
+      - 'docs/formal/OrderService.tla'
+      - 'docs/formal/OrderingBuffer.cfg'
+      - 'docs/formal/OrderingBuffer.tla'
+      - 'docs/formal/OrderingBuffer_durable.cfg'
+      - 'docs/formal/OrderingBuffer_live.cfg'
+      - 'docs/formal/OrderingBuffer_live_durable.cfg'
+      - 'docs/formal/ReceiptService.tla'
+      - 'docs/formal/Values.tla'
+      - 'docs/formal/View.tla'
+      - 'tools/formal/**'
+      - 'backends/rust/portable-bytes/**'
+      - 'backends/rust/decimal/**'
+      - 'backends/rust/view-reference/**'
+      - 'backends/rust/tensor-graph-reference/**'
+      - 'backends/rust/regexp/**'
+      - 'backends/rust/json-text/**'
+      - 'backends/rust/contract-observer/**'
+      - 'backends/rust/runtime-digest/**'
+      - 'sce-codegen-build/**'
+      - 'backends/rust/runtime/**'
+      - 'backends/rust/crypto/**'
+      - 'backends/rust/session-store/**'
+      - 'backends/rust/tests/src/harness.rs'
+      - 'backends/go/tests/go.sum'
+      - 'backends/go/tests/harness/harness.go'
+      - 'backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt'
+      - 'backends/kotlin/test-harness/src/main/kotlin/com/sce/http/W3CHttpTestServer.kt'
+      - 'backends/kotlin/test-harness/src/main/kotlin/com/sce/w3c/*.kt'
+      - 'backends/rust/forge-runtime/**'
+      - 'backends/kotlin/forge-runtime/src/commonMain/kotlin/com/sce/forge/runtime/Codec.kt'
+      - 'backends/go/forge-runtime/codec/codec.go'
+      - 'backends/go/forge-runtime/codec/cbor.go'
+      - 'backends/go/forge-runtime/codec/content_line.go'
+      - 'backends/python/forge-runtime/sce_forge_runtime/codec.py'
+      - 'backends/python/forge-runtime/sce_forge_runtime/cbor.py'
+      - 'backends/python/forge-runtime/sce_forge_runtime/content_line.py'
+      - 'backends/swift/forge-runtime/Sources/SceForgeRuntime/Codec.swift'
+      - 'backends/python/runtime/sce_runtime/policy.py'
+      - 'backends/python/tests/conftest.py'
+      - 'stdlib/**'
+      - 'schemas/**'
+      - 'apis/**'
+      - 'SCE_ERROR_CONTRACT.md'
+      - 'SCE_MESH.md'
+      - 'docs/SCE_ACCEPTED_SUBSET.md'
+      - 'tests/forge/resources/codec_zenoh_ext_entry.scxml'
+      - 'tests/mesh/mesh_target_cases.json'
+      # The gate the lane runs, and the image it runs in.
+      - 'scripts/gate'
+      - 'scripts/gates/lib.sh'
+      - 'scripts/gates/cpp-rule-set.sh'
+      - '.github/workflows/cpp-rule-set.yml'
+      - 'tools/ci-images/cpp-rule-set/**'
+      - '.github/actions/gate-image/**'
+      - 'rust-toolchain.toml'
+      - '.github/actions/install-rust/**'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  cpp-rule-set:
+    name: generated C++ against the rule set
+    runs-on: ubuntu-24.04
+    # An ESTIMATE, not a reading: the scenario suite builds in about an hour on a
+    # hosted runner (the first build of its program took 56 minutes there), and
+    # some four hundred files are compiled three times and read twice beside it.
+    timeout-minutes: 300
+    # `packages: read` pulls the gate's image
+    # (.github/actions/gate-image); `contents: read` is what checkout needs.
+    permissions:
+      contents: read
+      packages: read
+
+    steps:
+    - name: Checkout Repository
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+    # The runner hands the image the Rust release it selected, which builds the
+    # generator (`gate_in_container` in scripts/gate).
+    - name: Install Rust Toolchain
+      uses: ./.github/actions/install-rust
+
+    # The registry's credentials, so the runner pulls the gate's image by the
+    # digest of its build context (.github/actions/gate-image).
+    - name: Pull the gate's image
+      uses: ./.github/actions/gate-image
+
+    - name: Hold generated C++ to the rule set
+      run: scripts/gate cpp-rule-set
+
+    - name: Keep what was found and counted
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: cpp-rule-set
+        path: |
+          build_rule_set/cpp-rule-set/found.json
+          build_rule_set/cpp-rule-set/allocations.tsv
+          build_rule_set/cpp-rule-set/baseline.tsv
+        retention-days: 30
+        if-no-files-found: warn

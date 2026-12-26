@@ -314,11 +314,16 @@ const LANES: &[(&str, f64, u32, u32, u32)] = &[
     // correction changes the classification. Replace it after 25 runs of its own and delete this
     // paragraph.
     ("cpp-link-toolchains.yml", 8.5, 0, 0, 0),
-    // STAND-IN, 2026-12-26, for a lane of no history: it pulls an image, asks clang-query 23 questions
-    // of files of a few lines, and compiles nothing, as `clang-format-check.yml` pulls one and formats
+    // STAND-IN, 2026-12-26, for a lane of no history: it pulls an image, asks clang-query and clang-tidy
+    // some fifty questions of files of a few lines, and compiles nothing, as `clang-format-check.yml` pulls one and formats
     // (0.8). The pull is most of it, so the median is put at 3; no plausible correction reaches the
     // 17.6-minute push gap. Replace it after 25 runs of its own and delete this paragraph.
     ("cpp-rule-set-cases.yml", 3.0, 0, 0, 0),
+    // STAND-IN, 2026-12-26, for a lane of no history: it builds the C++ scenario suite, whose program
+    // alone first built in 56 minutes on a hosted runner, and reads some four hundred files with three
+    // compilers and two tools, so the median is put at 90. No plausible correction brings it below the
+    // 17.6-minute push gap. Replace it after 25 runs of its own and delete this paragraph.
+    ("cpp-rule-set.yml", 90.0, 0, 0, 0),
     // STAND-IN, 2026-12-26, for a lane of no history: it runs one Python script over the tree's text and
     // builds nothing, so the checkout is most of it and the median is put at 1. Replace it after 25 runs
     // of its own and delete this paragraph.
