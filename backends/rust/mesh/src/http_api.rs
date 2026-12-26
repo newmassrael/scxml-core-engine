@@ -17,8 +17,9 @@
 //! What no document can judge the door refuses by itself, with an empty body and before the machine
 //! is told: a request without a token it takes, one outside the path the machine is served at, one
 //! whose target or header is no text or passes what the machine's record holds, a body too large or
-//! too slow, a rate passed, a server that is stopping. A machine that gave no answer is the one
-//! refusal that comes after.
+//! too slow, a rate passed, a server that is stopping. Three refusals come after: of a request no
+//! session of the machine can take, of one the machine gave no answer to, and of one whose answer no
+//! message can say.
 //!
 //! **A client is answered only what is kept.** The answer leaves the machine by its transport
 //! ([`Answers`]), and an endpoint that checkpoints hands its transport nothing before the write
@@ -62,6 +63,7 @@ use crate::endpoint::{Transport, TransportFailure};
 use crate::generated::envelope::Envelope;
 use crate::generated::pattern_kind::PatternKind;
 use crate::generated::payload_codec::PayloadCodec;
+use crate::generated::rpc_status::RpcStatus;
 use crate::health::Health;
 use crate::https::front::{self, credential, declares_more, unix_millis, whole_body};
 use crate::https::front::{Behind, Bounds, Came, Front, NoBody};
@@ -222,7 +224,7 @@ impl core::fmt::Debug for Tokens {
 }
 
 /// What the door tells its host of a request that failed on the server's side, and nobody else.
-/// Neither holds a text of the client's.
+/// None holds a text of the client's.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Failed {
     /// The machine answered this status, a `5xx`: its document could not do what it was asked, a
@@ -232,6 +234,11 @@ pub enum Failed {
     /// answered `500`. The machine is told too, as of any send that failed
     /// (`error.communication`).
     Unsayable { reason: String },
+    /// No session of the machine can take the request, now or when it comes again, for this reason:
+    /// what the store holds of the session cannot be read, or the request has none of the key the
+    /// deployment tells the sessions apart by. The client was answered `500`, and the machine knows
+    /// nothing of the request.
+    Refused { reason: String },
 }
 
 /// What the door asks of its host: the pool of the machine behind it.
@@ -249,8 +256,8 @@ pub trait ApiHost: Send + Sync + 'static {
     fn failed(&self, failed: Failed);
 }
 
-/// What the machine said to a request: the response, or why it is none.
-type Said = Result<Answer, String>;
+/// What was said to a request: the response of the machine, or how the request failed.
+type Said = Result<Answer, Failed>;
 
 /// The requests that wait for their answer, by the id the door drew for each.
 type Asked = HashMap<[u8; 16], oneshot::Sender<Said>>;
@@ -324,17 +331,31 @@ impl Transport for Answers {
         let Some(waiter) = self.waiting.lock().remove(&request) else {
             return Ok(());
         };
-        let said = payload_text(&envelope)
-            .map_err(|codec| format!("its data is written in {codec}"))
-            .and_then(|data| Answer::read(&data));
-        let refused = said.as_ref().err().cloned();
+        let (said, sent) = match envelope.rpc_status {
+            None | Some(RpcStatus::Ok) => {
+                let answer = payload_text(&envelope)
+                    .map_err(|codec| format!("its data is written in {codec}"))
+                    .and_then(|data| Answer::read(&data));
+                match answer {
+                    Ok(answer) => (Ok(answer), Ok(())),
+                    Err(reason) => {
+                        let failure =
+                            not_sent(format!("no HTTP response is this answer: {reason}"));
+                        (Err(Failed::Unsayable { reason }), Err(failure))
+                    }
+                }
+            }
+            // docs/adr/0248, D5: the pool's word in a session's place, given only for a request
+            // that would be refused each time. A machine's own answer is never one.
+            Some(status) => {
+                let reason = envelope
+                    .rpc_error_message
+                    .map_or_else(|| format!("{status:?}"), |reason| reason.to_string());
+                (Err(Failed::Refused { reason }), Ok(()))
+            }
+        };
         let _ = waiter.send(said);
-        match refused {
-            None => Ok(()),
-            Some(reason) => Err(not_sent(format!(
-                "no HTTP response is this answer: {reason}"
-            ))),
-        }
+        sent
     }
 
     fn transmit_to(
@@ -361,7 +382,7 @@ struct Answer {
 impl Answer {
     /// The response `data` says, the data of an event of the record
     /// `sce:std/http/http_answer.scxml`; why it says none otherwise.
-    fn read(data: &str) -> Said {
+    fn read(data: &str) -> Result<Answer, String> {
         let value = json::parse(data).map_err(|why| format!("its data is no JSON: {why}"))?;
         let field = |name: &str| {
             value
@@ -582,8 +603,8 @@ impl Behind for Door {
                 }
                 (AnsweredBy::Machine, answer.response(head))
             }
-            Ok(Err(reason)) => {
-                self.shared.host.failed(Failed::Unsayable { reason });
+            Ok(Err(failed)) => {
+                self.shared.host.failed(failed);
                 let refusal = Refusal::from(StatusCode::INTERNAL_SERVER_ERROR);
                 (AnsweredBy::Server, refusal.response())
             }
@@ -1836,6 +1857,44 @@ mod tests {
                 answered(AnsweredBy::Server, 500)
             ]
         );
+    }
+
+    /// docs/adr/0248, D5: the pool answers a request no session can take, now or later, in the
+    /// session's place, with a status and no data. Red if that is read as an answer of the machine's
+    /// that says no response, so that whoever runs the server reads of a missing JSON text in place
+    /// of the pool's reason, or if the pool is told that its answer went nowhere.
+    #[test]
+    fn a_request_no_session_can_take_is_500_and_the_host_reads_why() {
+        let machine = Behaving::new(|machine, (id, _)| {
+            let mut answers = machine.answers.get().expect("the door's transport").clone();
+            let refused = Envelope {
+                id: (&[9u8; 16]).into(),
+                source: within("provisioning").expect("a name"),
+                event_type: within(ANSWER_EVENT).expect("a name"),
+                pattern: PatternKind::RpcReply,
+                datacontenttype: PayloadCodec::None,
+                invoke_id: Some((&id).into()),
+                rpc_status: Some(RpcStatus::InternalError),
+                rpc_error_message: Some(within("the checkpoint cannot be read").expect("words")),
+                ..Envelope::new()
+            };
+            assert_eq!(
+                answers.transmit("requester", &refused.encode_to_vec()),
+                Ok(())
+            );
+            Durability::Now
+        });
+        let open = open(settings(), &machine);
+        let response = asked(open.address, &request("GET /v2/a", "", ""));
+        assert_eq!(status(&response), 500);
+        assert_eq!(header(&response, "content-length"), Some("0"));
+        assert_eq!(
+            *machine.failed.lock().expect("what failed"),
+            [Failed::Refused {
+                reason: "the checkpoint cannot be read".to_string()
+            }]
+        );
+        assert_eq!(open.reported(), [answered(AnsweredBy::Server, 500)]);
     }
 
     /// The client is no peer to send to: it is given the answer to its request. Red if the
