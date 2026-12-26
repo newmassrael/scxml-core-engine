@@ -8,7 +8,10 @@ A landing a consumer follows adds an entry, one file of `docs/migration/`
 entry write the same file. `docs/migration/README.md` says what an entry holds.
 
 The change is read from where it left its base, so a landing that is several
-commits is judged whole. Refused are:
+commits is judged whole. A staged change adds no section its HEAD holds already:
+where `origin/main` stands behind HEAD's own history (a clone fetches its commits
+by another name, as a landing queue's does), what landed since is no change of
+the commit being made. Refused are:
 
 - an entry that is not of the form: one title, `# `, on its first line, then the
   parts `## Who it concerns` and `## What to do`, in this order and each with
@@ -133,14 +136,14 @@ def judge(asked: str) -> tuple[list[str], list[str]]:
         if status == "A":
             added.append(path)
 
-    before, after = (
+    before, after, head_has = (
         [h.title for h in headings(answer("show", f"{at}:{CLOSED}") or "") if h.level == 2]
-        for at in (base, side)
+        for at in (base, side, "HEAD" if asked == "--staged" else base)
     )
     refused.extend(
         f'{CLOSED}: "{title}" is added to a closed record: its file is {path_of(title)}'
         for title in after
-        if title not in before
+        if title not in before and title not in head_has
     )
     refused.extend(
         f'{CLOSED}: "{title}" is gone, and other records link to its title'

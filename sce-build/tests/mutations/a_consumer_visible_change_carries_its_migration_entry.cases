@@ -181,9 +181,17 @@ PY
 
 mutation_case "the closed record takes a section" <<'PY'
 edit("tools/git-hooks/migration_entry.py",
-     r'''        if title not in before
+     r'''        if title not in before and title not in head_has
 ''',
      r'''        if False
+''')
+PY
+
+mutation_case "what landed since origin/main was read is an addition of the next commit" <<'PY'
+edit("tools/git-hooks/migration_entry.py",
+     r'''        if title not in before and title not in head_has
+''',
+     r'''        if title not in before
 ''')
 PY
 

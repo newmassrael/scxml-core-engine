@@ -486,6 +486,32 @@ fn a_section_added_to_the_closed_record_is_refused_and_told_its_file() {
     refuses(&sb.gate(&start, &head), &[ENTRY]);
 }
 
+/// A landing queue commits what it derives in a clone whose `origin/main` nobody
+/// moves: its commits come by another name. The sections main took in since that
+/// ref was read are not the commit's, and one the commit adds is still refused.
+#[test]
+fn a_commit_adds_no_section_its_head_holds_whatever_origin_main_says() {
+    let (sb, start) = base("stale");
+    sb.git(&["update-ref", "refs/remotes/origin/main", &start]);
+    let landed = with_section("## A key is longer\n\n- It landed before the directory.\n");
+    sb.commit(&[(GUIDE, &landed)], "docs: Say how");
+    sb.stage(&[("embed/MANIFEST.txt", "derived\n")]);
+    passes(&sb.gate_commit("chore: Regenerate what the change derives\n"));
+
+    let more = landed.replace(
+        "# The next",
+        "## A probe field is renamed\n\n- How.\n\n# The next",
+    );
+    sb.stage(&[(GUIDE, &more)]);
+    let out = sb.gate_commit("docs: Say how\n");
+    refuses(&out, &[ENTRY]);
+    assert!(
+        !stderr(&out).contains("A key is longer"),
+        "what landed is not named:\n{}",
+        stderr(&out)
+    );
+}
+
 /// ADR 0078 §4: an entry or a section that did not describe what a consumer met
 /// is corrected. That is no entry of the change that is being made.
 #[test]
