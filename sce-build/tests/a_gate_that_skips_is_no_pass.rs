@@ -12,6 +12,9 @@
 //   * what the tree answers is a pass in a landing too;
 //   * a skip leaves its reason for the runner, which counts the gate apart from
 //     the ones that passed, and what a gate starts leaves none in its name;
+//   * a run of one module's tests that left one of them out is red, whatever the
+//     run itself ended with, and one that ran them all is not, however many the
+//     module has come to hold;
 //   * `web-vendor-licenses`, which passed where nothing is vendored without
 //     reading the registry or the pages, reads both;
 //   * `codegen-build`, in a unit that is given the generator, builds none and
@@ -197,6 +200,100 @@ fn a_skip_leaves_its_reason_for_the_runner() {
             std::fs::read_to_string(&note).expect("read the note"),
             wanted_note,
             "{what} left another note:\n{stderr}"
+        );
+    }
+}
+
+/// `sce_gate_module_tests_passed` (scripts/lib/module_tests.sh) reads the tests
+/// a run must have passed from the module that declares them, so a module that
+/// gains a test needs no edit of the gate, and a run whose filter reached fewer
+/// than the module holds is refused, naming the ones it left out.
+#[test]
+fn a_run_that_left_out_a_test_of_its_module_is_refused() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let source = dir.path().join("pool.rs");
+    std::fs::write(
+        &source,
+        "mod tests {\n\
+         \x20   #[test]\n    fn a_test_beside_the_module() {}\n\n\
+         \x20   mod models {\n\
+         \x20       fn helper() {}\n\n\
+         \x20       #[test]\n        fn a_post_races_a_stop() {\n            helper();\n        }\n\n\
+         \x20       /// Documented, and built under a flag of its own.\n\
+         \x20       #[test]\n        #[cfg(loom)]\n        fn a_wake_races_a_stop() {}\n\
+         \x20   }\n\n\
+         \x20   mod other {\n        #[test]\n        fn a_test_of_another_module() {}\n    }\n\
+         }\n",
+    )
+    .expect("write the source");
+    let log = dir.path().join("run.log");
+    let ran = |name: &str, how: &str| format!("test pool::tests::models::{name} ... {how}\n");
+    let post = ran("a_post_races_a_stop", "ok");
+    let wake = ran("a_wake_races_a_stop", "ok");
+    let probe = |module: &str| {
+        format!(
+            "source '{}/scripts/lib/module_tests.sh'\n\
+             sce_gate_module_tests_passed '{}' '{}' pool::tests::{module}\n\
+             exit {WENT_ON}\n",
+            repo_root().display(),
+            log.display(),
+            source.display()
+        )
+    };
+    for (what, module, output, wanted, said) in [
+        (
+            "every test of the module ran",
+            "models",
+            format!("{wake}{post}"),
+            WENT_ON,
+            "the 2 test(s) of pool::tests::models ran and passed",
+        ),
+        (
+            "one was filtered away",
+            "models",
+            post.clone(),
+            1,
+            "did not run and pass: a_wake_races_a_stop\n",
+        ),
+        (
+            "one was ignored",
+            "models",
+            format!("{post}{}", ran("a_wake_races_a_stop", "ignored")),
+            1,
+            "did not run and pass: a_wake_races_a_stop\n",
+        ),
+        (
+            "a test of a longer name ran in place of one",
+            "models",
+            format!("{post}{}", ran("a_wake_races_a_stop_twice", "ok")),
+            1,
+            "did not run and pass: a_wake_races_a_stop\n",
+        ),
+        (
+            "nothing ran",
+            "models",
+            "running 0 tests\n".to_string(),
+            1,
+            "did not run and pass: a_post_races_a_stop a_wake_races_a_stop\n",
+        ),
+        (
+            "the module is gone from the source",
+            "loom_models",
+            format!("{wake}{post}"),
+            1,
+            "declares no test in a module loom_models",
+        ),
+    ] {
+        std::fs::write(&log, output).expect("write the run's output");
+        let (code, stderr) = run_probe_gate(dir.path(), &probe(module), &[]);
+        assert_eq!(
+            code,
+            Some(wanted),
+            "{what}, and the gate ended otherwise:\n{stderr}"
+        );
+        assert!(
+            stderr.contains(said),
+            "{what}, and the end does not say {said:?}:\n{stderr}"
         );
     }
 }
