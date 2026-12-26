@@ -7200,10 +7200,21 @@ mod tests {
         assert_eq!(probe.started.load(Ordering::SeqCst), 2);
     }
 
-    /// A store that counts the checkpoints written to it.
+    /// A store that counts the checkpoints `inner` kept. A checkpoint's version
+    /// counts none: a store takes it from the one counter that numbers a
+    /// lease's fence and a member's incarnation too.
     struct Counting {
-        inner: MemoryStore,
+        inner: Arc<dyn SessionStore>,
         puts: AtomicU64,
+    }
+
+    impl Counting {
+        fn over(inner: Arc<dyn SessionStore>) -> Arc<Self> {
+            Arc::new(Self {
+                inner,
+                puts: AtomicU64::new(0),
+            })
+        }
     }
 
     impl SessionStore for Counting {
@@ -7212,10 +7223,11 @@ mod tests {
         }
 
         fn write(&self, key: &str, write: &Write<'_>) -> Result<Written, WriteError> {
+            let written = self.inner.write(key, write)?;
             if matches!(write.change, Change::Keep { .. }) {
                 self.puts.fetch_add(1, Ordering::SeqCst);
             }
-            self.inner.write(key, write)
+            Ok(written)
         }
 
         fn due_before(&self, ms: u64, limit: usize) -> Result<Vec<Due>, Failure> {
@@ -7254,6 +7266,15 @@ mod tests {
             self.inner.renew(key, fence, ttl_ms, now_ms)
         }
 
+        fn renew_many(
+            &self,
+            held: &[HeldLease<'_>],
+            ttl_ms: u64,
+            now_ms: u64,
+        ) -> Result<Vec<Result<Lease, LeaseError>>, Failure> {
+            self.inner.renew_many(held, ttl_ms, now_ms)
+        }
+
         fn release(&self, key: &str, fence: u64) -> Result<(), LeaseError> {
             self.inner.release(key, fence)
         }
@@ -7268,13 +7289,10 @@ mod tests {
     /// written before it is removed.
     #[test]
     fn a_key_whose_document_answers_and_finishes_leaves_the_store_unwritten() {
-        let (clock, probe) = (Clock::new(), Arc::new(Probe::default()));
-        let store = Arc::new(Counting {
-            inner: MemoryStore::new(),
-            puts: AtomicU64::new(0),
-        });
-        let shared: Arc<dyn SessionStore> = Arc::clone(&store) as Arc<dyn SessionStore>;
-        let (pool, wire) = pool_over("p1", shared, &clock, &probe);
+        let (inner, clock) = (MemoryStore::new(), Clock::new());
+        let probe = Arc::new(Probe::default());
+        let store = Counting::over(Arc::new(inner.clone()));
+        let (pool, wire) = pool_over("p1", store.clone(), &clock, &probe);
         let key = pool.receive("client", join("r9", 1)).expect("placed");
         assert_eq!(
             pool.receive("client", from_client("close", r#"{"room":"r9"}"#, 2, false)),
@@ -7285,13 +7303,12 @@ mod tests {
         assert_eq!(replies.len(), 1, "the answer left: {replies:?}");
         assert_eq!(replies[0].status, Some(RpcStatus::Ok));
         assert_eq!(store.puts.load(Ordering::SeqCst), 0, "nothing was written");
-        assert_eq!(store.inner.get("r9").expect("read"), None);
+        assert_eq!(inner.get("r9").expect("read"), None);
         assert!(!pool.is_live("r9"));
-        let lease = store
-            .inner
+        let lease = inner
             .acquire("r9", "someone", 1, clock.at())
             .expect("its lease was released");
-        store.inner.release("r9", lease.fence).expect("given back");
+        inner.release("r9", lease.fence).expect("given back");
 
         deliver(&pool, join("r1", 3));
         assert_eq!(
@@ -7299,7 +7316,7 @@ mod tests {
             1,
             "a kept key is written"
         );
-        assert_eq!(stored_members(&store.inner, "r1"), 1);
+        assert_eq!(stored_members(&inner, "r1"), 1);
         assert!(pool.take_errors().is_empty());
     }
 

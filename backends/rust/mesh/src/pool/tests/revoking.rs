@@ -69,22 +69,23 @@ fn stands(store: &MemoryStore, clock: &Clock, member: &str, incarnation: u64) ->
 #[test]
 fn a_person_a_run_revokes_is_out_with_its_write() {
     let (store, clock) = (MemoryStore::new(), Clock::new());
-    let (pool, wire) = boards("p1", Arc::new(store.clone()), &clock);
+    let counted = Counting::over(Arc::new(store.clone()));
+    let (pool, wire) = boards("p1", counted.clone(), &clock);
     let alice = standing(&store, &clock, "phone/a1", "alice");
     let bob = standing(&store, &clock, "phone/b2", "bob");
     assert_eq!(ask(&pool, &wire, r#","show":1"#, 1), shows(1));
     assert!(stands(&store, &clock, "phone/a1", alice));
 
     assert_eq!(ask(&pool, &wire, r#","revoke":"alice""#, 2), shows(1));
-    assert_eq!(kept(&store), (2, 1));
+    assert_eq!(kept(&counted), (2, 1));
     assert!(!stands(&store, &clock, "phone/a1", alice));
     assert!(stands(&store, &clock, "phone/b2", bob));
 
     let anew = standing(&store, &clock, "phone/a1", "alice");
     assert_eq!(ask(&pool, &wire, "", 3), shows(1));
-    assert_eq!(kept(&store), (2, 1), "nothing was to be kept");
+    assert_eq!(kept(&counted), (2, 1), "nothing was to be kept");
     assert_eq!(ask(&pool, &wire, r#","show":2"#, 4), shows(2));
-    assert_eq!(kept(&store), (3, 2));
+    assert_eq!(kept(&counted), (3, 2));
     assert!(
         stands(&store, &clock, "phone/a1", anew),
         "a join after the revocation is one of its own"
@@ -97,9 +98,9 @@ fn a_person_a_run_revokes_is_out_with_its_write() {
 /// forgets whom it was to end: the client would be answered that a person is out who is not.
 #[test]
 fn a_revocation_whose_write_failed_is_in_the_next() {
-    let clock = Clock::new();
-    let store = Arc::new(Flaky::default());
-    let (pool, wire) = boards("p1", Arc::clone(&store) as Arc<dyn SessionStore>, &clock);
+    let (store, clock) = (Arc::new(Flaky::default()), Clock::new());
+    let counted = Counting::over(store.clone());
+    let (pool, wire) = boards("p1", counted.clone(), &clock);
     let alice = standing(&store.inner, &clock, "phone/a1", "alice");
     assert_eq!(ask(&pool, &wire, r#","show":1"#, 1), shows(1));
 
@@ -112,7 +113,7 @@ fn a_revocation_whose_write_failed_is_in_the_next() {
 
     store.failing.store(false, Ordering::SeqCst);
     assert_eq!(ask(&pool, &wire, "", 3), [shows(1), shows(1)].concat());
-    assert_eq!(kept(&store.inner), (2, 1));
+    assert_eq!(kept(&counted), (2, 1));
     assert!(!stands(&store.inner, &clock, "phone/a1", alice));
 }
 
@@ -123,11 +124,12 @@ fn a_revocation_whose_write_failed_is_in_the_next() {
 fn a_session_that_ends_revokes_with_its_removal() {
     for held in [true, false] {
         let (store, clock) = (MemoryStore::new(), Clock::new());
-        let (pool, wire) = boards("p1", Arc::new(store.clone()), &clock);
+        let counted = Counting::over(Arc::new(store.clone()));
+        let (pool, wire) = boards("p1", counted.clone(), &clock);
         let alice = standing(&store, &clock, "phone/a1", "alice");
         if held {
             assert_eq!(ask(&pool, &wire, "", 1), shows(0));
-            assert_eq!(kept(&store), (1, 0));
+            assert_eq!(kept(&counted), (1, 0));
         }
         assert_eq!(
             ask(&pool, &wire, r#","revoke":"alice","end":true"#, 2),
