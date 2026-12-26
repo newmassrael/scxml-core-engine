@@ -3523,6 +3523,20 @@ fn go_literal(text: &str, ty: &SceType) -> String {
     }
 }
 
+/// The whole number `digits`, which a `Long` holds, as Kotlin writes it: its
+/// literal, and the least one by its name, since `-9223372036854775808L` is the
+/// negation of a literal past `Long`. An expression and a constant table write
+/// it by the same spelling ([`crate::forge::expr::wide_literal_spelling`]).
+pub(crate) fn kotlin_long(digits: &str) -> String {
+    use crate::forge::expr::{wide_literal_spelling, WideLiteral};
+    digits
+        .parse()
+        .ok()
+        .and_then(WideLiteral::of_signed)
+        .and_then(|least| wide_literal_spelling(crate::generator::Language::Kotlin, least, digits))
+        .unwrap_or_else(|| format!("{digits}L"))
+}
+
 pub(crate) fn kotlin_literal(text: &str, ty: &SceType) -> String {
     match ty {
         SceType::Uint8 | SceType::Uint16 | SceType::Uint32 | SceType::Uint64 => {
@@ -3540,7 +3554,7 @@ pub(crate) fn kotlin_literal(text: &str, ty: &SceType) -> String {
         }
         SceType::Int8 => format!("({text}).toByte()"),
         SceType::Int16 => format!("({text}).toShort()"),
-        SceType::Int64 if looks_like_int(text) => format!("{text}L"),
+        SceType::Int64 if looks_like_int(text) => kotlin_long(text),
         SceType::Float32 if looks_like_int(text) => format!("{text}.0f"),
         SceType::Float32 => format!("{text}f"),
         SceType::Float64 if looks_like_int(text) => format!("{text}.0"),
@@ -67555,8 +67569,7 @@ fn vector_scalar_literal(
                 Language::C11 => format!("({native})({i})"),
                 // docs/adr/0236, D1: a named cast, no C-style one.
                 Language::Cpp => format!("static_cast<{native}>({i})"),
-                Language::Kotlin if *i == i64::MIN => "Long.MIN_VALUE".to_string(),
-                Language::Kotlin if *ty == SceType::Int64 => format!("{i}L"),
+                Language::Kotlin if *ty == SceType::Int64 => kotlin_long(&i.to_string()),
                 Language::Kotlin => format!("({i}).to{native}()"),
                 Language::Go => format!("{native}({i})"),
                 Language::Python | Language::Swift => i.to_string(),
@@ -69754,9 +69767,25 @@ mod tests {
         assert_eq!(kotlin_literal("42", &SceType::Int16), "(42).toShort()");
     }
 
+    /// The least `Long` has no literal: `-9223372036854775808L` negates one
+    /// past the type, which kotlinc refuses as a value out of range.
+    ///
+    /// Turns red where `kotlin_long` writes the least one as its digits.
     #[test]
     fn kotlin_literal_long() {
         assert_eq!(kotlin_literal("100", &SceType::Int64), "100L");
+        assert_eq!(
+            kotlin_literal("9223372036854775807", &SceType::Int64),
+            "9223372036854775807L"
+        );
+        assert_eq!(
+            kotlin_literal("-9223372036854775807", &SceType::Int64),
+            "-9223372036854775807L"
+        );
+        assert_eq!(
+            kotlin_literal("-9223372036854775808", &SceType::Int64),
+            "Long.MIN_VALUE"
+        );
     }
 
     #[test]

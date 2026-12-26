@@ -7802,6 +7802,36 @@ mod tests {
         assert!(!folded && value.get("sources").is_none());
     }
 
+    /// The least `Long` a case states reaches the Kotlin harness by its name.
+    /// No Kotlin compiler runs here, and one refuses `-9223372036854775808L` as
+    /// a value out of range, which hides every verdict of the backend.
+    ///
+    /// Turns red where `kotlin_source::source_case` writes that number as its
+    /// digits, or no case states it any more.
+    #[test]
+    fn the_least_long_reaches_the_kotlin_harness_by_its_name() {
+        let root = Path::new(crate::PACKAGE_DIR).join("..");
+        let manifest = Manifest::load(&root.join("tests/forge/conformance/fixtures.json"))
+            .expect("manifest must load and validate");
+        let kotlin = render_harness(
+            &manifest,
+            Language::Kotlin,
+            &root.join("tools/codegen/templates"),
+            &root.join("tests/forge/resources"),
+        )
+        .expect("the Kotlin harness renders")
+        .source;
+        let written: Vec<&str> = kotlin
+            .lines()
+            .filter(|line| line.contains("9223372036854775808L"))
+            .collect();
+        assert!(written.is_empty(), "no `Long` literal: {written:?}");
+        assert!(
+            kotlin.contains("CodecNarrowNumbers(") && kotlin.contains("Long.MIN_VALUE"),
+            "no case of the harness states the least `Long`"
+        );
+    }
+
     /// No method of the Kotlin harness holds more than one codec byte case.
     ///
     /// The code of one JVM method is at most
