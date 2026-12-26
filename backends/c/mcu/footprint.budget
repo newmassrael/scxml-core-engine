@@ -83,6 +83,15 @@
 # section 12), as the same test derives them from the sources. No figure
 # changed with them: each is the one last measured, before that unit was, until
 # a commit pins what the gate's next run measures.
+#
+# PINNED 2026-12-26: every figure, as the hosted C11 MCU job measured them at
+# 162d2b3a2c4 (CI run 51878515958, with the compiler MEASURED_WITH names), the
+# first run since that unit was. The engine grew by 150 bytes, 80 of code and 70
+# of constants, all of it payload_depth.c: a delivery that nests past what a
+# JSON text is read to is refused, and one function decides it for every way a
+# delivery comes in (docs/adr/0224, section 12). The two machines whose images
+# do not link it pay nothing for it. Every machine's own text moved within its
+# band.
 
 # The toolchain the figures are measured with, as `arm-none-eabi-gcc --version`
 # prints its first line: Arm's build of the release the install script pins,
@@ -103,45 +112,45 @@ TOLERANCE_BYTES=64
 
 # The engine every machine runs on, weighed once (docs/adr/0224). The five
 # machines' objects below do not hold it.
-SHARED_ENGINE_TEXT=5714
-SHARED_ENGINE_RODATA=767
+SHARED_ENGINE_TEXT=5794
+SHARED_ENGINE_RODATA=837
 SHARED_ENGINE_DATA=0
 SHARED_ENGINE_BSS=0
 
-STATIC_COUNTER_TEXT=4688
+STATIC_COUNTER_TEXT=4724
 STATIC_COUNTER_RODATA=426
 STATIC_COUNTER_DATA=0
 STATIC_COUNTER_BSS=4
 STATIC_COUNTER_ENGINE_UNITS='main_loop microstep row_walk texts'
 STATIC_COUNTER_ENGINE_CODE=2230
 
-PLAIN_FOOTPRINT_PROBE_TEXT=6134
+PLAIN_FOOTPRINT_PROBE_TEXT=6154
 PLAIN_FOOTPRINT_PROBE_RODATA=960
 PLAIN_FOOTPRINT_PROBE_DATA=0
 PLAIN_FOOTPRINT_PROBE_BSS=6
 PLAIN_FOOTPRINT_PROBE_ENGINE_UNITS='main_loop microstep row_walk texts tick'
 PLAIN_FOOTPRINT_PROBE_ENGINE_CODE=2635
 
-STATIC_MAP_TEXT=11150
+STATIC_MAP_TEXT=11186
 STATIC_MAP_RODATA=1461
 STATIC_MAP_DATA=0
 STATIC_MAP_BSS=4
 STATIC_MAP_ENGINE_UNITS='main_loop microstep payload_depth row_walk texts'
-STATIC_MAP_ENGINE_CODE=2230
+STATIC_MAP_ENGINE_CODE=2380
 
-STATIC_MAP_TAKE_TEXT=10546
+STATIC_MAP_TAKE_TEXT=10586
 STATIC_MAP_TAKE_RODATA=1319
 STATIC_MAP_TAKE_DATA=0
 STATIC_MAP_TAKE_BSS=4
 STATIC_MAP_TAKE_ENGINE_UNITS='main_loop microstep payload_depth row_walk texts'
-STATIC_MAP_TAKE_ENGINE_CODE=2230
+STATIC_MAP_TAKE_ENGINE_CODE=2380
 
-STATIC_STATE_ALGORITHM_TEXT=8982
+STATIC_STATE_ALGORITHM_TEXT=9030
 STATIC_STATE_ALGORITHM_RODATA=1491
 STATIC_STATE_ALGORITHM_DATA=0
 STATIC_STATE_ALGORITHM_BSS=4
 STATIC_STATE_ALGORITHM_ENGINE_UNITS='main_loop microstep payload_depth row_walk texts'
-STATIC_STATE_ALGORITHM_ENGINE_CODE=2230
+STATIC_STATE_ALGORITHM_ENGINE_CODE=2380
 
 CODEC_CBOR_MAP_TEXT=2334
 CODEC_CBOR_MAP_RODATA=144
