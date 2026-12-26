@@ -18793,25 +18793,19 @@ fn render_codec(
     // docs/adr/0081 step 4: a C++ codec is printed from its plan, its value
     // presented through accessors and encoded over any source of it, or
     // refused by the first form of the plan the C++ printer does not lower.
-    // Whether that printed encode can refuse a value, which its plan's
-    // totality says and the facades that return its bytes answer.
-    let (cpp_printed, cpp_printed_refuses) = if matches!(lang, crate::generator::Language::Cpp) {
+    // The plan is kept beside the text, as the fields of the value are read
+    // off it, and whether its encode can refuse a value, which the facades
+    // that return its bytes answer.
+    let cpp_printed = if matches!(lang, crate::generator::Language::Cpp) {
         let plan = crate::forge::encode_plan::CodecPlan::of(m, imports);
         refuse_cpp_unlowered(m, &plan, imports)?;
-        let crate::forge::encode_plan::CodecPlan::Positional(p) = &plan else {
+        let crate::forge::encode_plan::CodecPlan::Positional(p) = plan else {
             unreachable!("a CBOR or a content-line codec is rendered by its own module above");
         };
-        (
-            Some(cpp_source::render(
-                p,
-                &l,
-                imports,
-                &filters::to_pascal_case(m.name.clone()),
-            )),
-            !p.totality.is_total(),
-        )
+        let printed = cpp_source::render(&p, &l, imports, &filters::to_pascal_case(m.name.clone()));
+        Some((p, printed))
     } else {
-        (None, false)
+        None
     };
     // docs/adr/0081 step 4: a Python codec is printed from its plan, its value
     // a source of it and its encode over any source, or refused by the first
@@ -18899,6 +18893,26 @@ fn render_codec(
         .map(|(plan, _)| c11_source::Derived::of(plan))
         .unwrap_or_default();
     let c11_derived = |id: &str| c11_derived_numbers.contains(id);
+    // docs/adr/0081 §3: the plan of a value printed from it, which holds a
+    // field in a member of its own only where it presents it. `None` where the
+    // value holds what the encode derives too: a Rust value, whose stored fields
+    // leave out the members of a group (`rust_group_storage`), and one of a codec
+    // left to the template's encode.
+    let presenting = match lang {
+        crate::generator::Language::Cpp => cpp_printed.as_ref().map(|(plan, _)| &**plan),
+        crate::generator::Language::Python => python_printed.as_ref().map(|(plan, _)| &**plan),
+        crate::generator::Language::Kotlin => kotlin_printed.as_ref().map(|(plan, _)| &**plan),
+        crate::generator::Language::Go => go_printed.as_ref().map(|(plan, _)| &**plan),
+        crate::generator::Language::C11 => c11_printed.as_ref().map(|(plan, _)| &**plan),
+        crate::generator::Language::Rust | crate::generator::Language::Swift => None,
+    };
+    // Whether the value answers the flags of the carrier `f` by accessors: it
+    // holds the carrier's number, always. The bits of a carrier the encode
+    // derives whole are the arm's tag or a length, which no value states.
+    let answers_flags = |f: &CodecField| {
+        !f.flags.is_empty()
+            && presenting.is_none_or(|plan| plan.presents_alone(f) && !plan.presence(f).optional())
+    };
 
     // RFC §synth-5-B variant primitive (closures complete): all six
     // backends now emit variant codecs. The historical gate sat here
@@ -20213,8 +20227,13 @@ fn render_codec(
                             body_type_ty.clone()
                         };
                         obj.insert(type_key.into(), host_type.clone().into());
-                        let embed_thread =
-                            embed_parent_flags_thread_args(alias, imports, m, lang);
+                        let embed_thread = embed_parent_flags_thread_args(
+                            alias,
+                            imports,
+                            m,
+                            lang,
+                            &c11_derived_numbers,
+                        );
                         obj.insert(
                             "embed_decode_stmt".into(),
                             embed_streaming_decode_stmt(EmbedDecode {
@@ -20416,18 +20435,15 @@ fn render_codec(
                                 // The decode reads the length off the member that
                                 // holds it, or off its own local where the encode
                                 // derives it (docs/adr/0081 §3).
-                                let decode_len = if c11_derived(lf) {
-                                    c11_source::derived_local(lf)
-                                } else {
-                                    format!("out->{}", l.codec_field_id(lf))
-                                };
+                                let decode_len = c11_derived_numbers.decoded(lf);
                                 let (base_decode, base_encode) =
                                     if let Some((c, fl)) = dotted_length_field(lf) {
                                         let (shift, mask, _) = dotted_length_resolve(c, fl, &m.fields);
                                         let c_id = l.codec_field_id(c);
                                         (
                                             format!(
-                                                "(size_t)((out->{c_id} >> {shift}) & 0x{mask:X})"
+                                                "(size_t)(({} >> {shift}) & 0x{mask:X})",
+                                                c11_derived_numbers.decoded(c)
                                             ),
                                             format!(
                                                 "(size_t)((self->{c_id} >> {shift}) & 0x{mask:X})"
@@ -20578,7 +20594,7 @@ fn render_codec(
                 // RFC §synth-5-B flags primitive: pre-render per-flag accessor
                 // context. Each flag carries a language-specific accessor name,
                 // setter name, and the precomputed bitmask literal.
-                obj.insert("has_flags".into(), (!f.flags.is_empty()).into());
+                obj.insert("has_flags".into(), answers_flags(f).into());
                 obj.insert(
                     "flags".into(),
                     serde_json::json!(build_flag_ctx(&f.id, &f.flags, &f.sce_type, lang)),
@@ -21013,7 +21029,7 @@ fn render_codec(
     };
 
     let mut ctx = l.base_context(&m.name);
-    if let Some(printed) = &cpp_printed {
+    if let Some((_, printed)) = &cpp_printed {
         ctx.insert(
             "cpp_source".into(),
             serde_json::json!({
@@ -21136,10 +21152,10 @@ fn render_codec(
         ctx.insert("held_wire_fields".into(), serde_json::json!(wire));
     }
     // RFC §synth-5-B flags primitive: codec-level rollup so the template
-    // can short-circuit the accessor block when no field has flags. The
+    // can short-circuit the accessor block when no field answers flags. The
     // snake-cased struct name doubles as the C11 accessor prefix
     // (`<snake>_<flag_name>` / `<snake>_set_<flag_name>`).
-    let has_flags = m.fields.iter().any(|f| !f.flags.is_empty());
+    let has_flags = m.fields.iter().any(answers_flags);
     ctx.insert("has_flags".into(), has_flags.into());
     // RFC variant-default-uniformity: codec-level rollup
     // that fires when at least one field declares `<sce:flag value=>` or
@@ -21640,8 +21656,8 @@ fn render_codec(
     // prologue of the template's.
     // A printed Python encode, likewise. A printed Go encode, likewise, and the
     // Go template runs the prologue only on its own encode.
-    let encode_can_refuse = if cpp_printed.is_some() {
-        cpp_printed_refuses
+    let encode_can_refuse = if let Some((plan, _)) = &cpp_printed {
+        !plan.totality.is_total()
     } else if let Some((plan, _)) = &python_printed {
         python_source::raises(plan)
     } else if let Some((plan, _)) = &kotlin_printed {
@@ -21922,7 +21938,7 @@ fn render_codec(
                 // handed it at an arm as at an embed, after its flag inputs.
                 let body_decode_args_after_cursor = format!(
                     "{body_decode_args_after_cursor}{}",
-                    arm_caller_tag_arg_decode(arm_import, m, lang)
+                    arm_caller_tag_arg_decode(arm_import, m, lang, &c11_derived_numbers)
                 );
                 let mut obj = serde_json::Map::new();
                 // The tag of a caller-tag variant's value, as the accessor
@@ -22125,7 +22141,7 @@ fn render_codec(
                 ) = combine_arm_call_args(&default_flag_bind_args);
                 let body_decode_args_after_cursor = format!(
                     "{body_decode_args_after_cursor}{}",
-                    arm_caller_tag_arg_decode(default_import, m, lang)
+                    arm_caller_tag_arg_decode(default_import, m, lang, &c11_derived_numbers)
                 );
                 let mut obj = serde_json::Map::new();
                 obj.insert("variant_name".into(), variant_arm_name(None).into());
@@ -22487,10 +22503,15 @@ fn render_codec(
             // bound to, which is not the field's own name in Python.
             l.codec_field_decode_local(tag_field_name)
         };
-        // C11 own-field mode reads from `out->{field}` (the codec's
-        // output struct member); peek mode and caller-tag mode read
+        // C11 own-field mode reads the tag where the decode holds it: the
+        // member of the output struct, or, for a tag the encode printed from
+        // its plan derives, of which the value holds no member, the decode's
+        // own local (docs/adr/0081 §3). Peek mode and caller-tag mode read
         // from bare locals/parameters.
-        let c11_carrier_qualifier = if peek_mode || caller_tag { "" } else { "out->" };
+        let c11_carrier = match &v.tag_field {
+            Some(id) if !peek_mode && !caller_tag => c11_derived_numbers.decoded(id),
+            _ => carrier_id.clone(),
+        };
         let (tag_match_expr, tag_store_expr) = match (&tag_flag_def, lang) {
             (_, crate::generator::Language::Swift) => no_swift_emitter("render_codec"),
             // ── Whole-field (back-compat) ──────────────────────
@@ -22525,26 +22546,17 @@ fn render_codec(
                 }
             }
             (None, crate::generator::Language::C11) => {
-                // docs/adr/0081 §3: a tag the encode printed from its plan
-                // derives is no member of the value, and the decode reads it
-                // into a local of its own.
-                let qualified = match &v.tag_field {
-                    Some(id) if !peek_mode && !caller_tag && c11_derived(id) => {
-                        c11_source::derived_local(id)
-                    }
-                    _ => format!("{c11_carrier_qualifier}{carrier_id}"),
-                };
                 // docs/adr/0100 §1.1: a tag that leaves flags out is read with
                 // their bits cleared, by the partition's mask.
                 let read = match crate::forge::codec_constraints::TagPartition::of(m)
                     .filter(crate::forge::codec_constraints::TagPartition::is_masked)
                 {
                     Some(tag) => format!(
-                        "({})({qualified} & 0x{:X})",
+                        "({})({c11_carrier} & 0x{:X})",
                         l.type_name(&tag_type),
                         tag.mask
                     ),
-                    None => qualified,
+                    None => c11_carrier,
                 };
                 (read.clone(), read)
             }
@@ -22654,7 +22666,7 @@ fn render_codec(
                     crate::generator::Language::C11 => {
                         let result_ty = format!("uint{result_bits}_t");
                         let expr = format!(
-                            "({result_ty})(({c11_carrier_qualifier}{carrier_id} >> {bit}) & ({result_ty}){value_mask_lit})"
+                            "({result_ty})(({c11_carrier} >> {bit}) & ({result_ty}){value_mask_lit})"
                         );
                         (expr.clone(), expr)
                     }
@@ -27730,8 +27742,7 @@ fn embed_streaming_decode_stmt(ctx: EmbedDecode<'_>) -> String {
             Language::Go => filters::to_pascal_case(sibling.to_string()),
             // The local a number the encode derives is read into, or the
             // member that holds it.
-            Language::C11 if derived.contains(sibling) => c11_source::derived_local(sibling),
-            Language::C11 => format!("out->{}", filters::to_snake_case(sibling.to_string())),
+            Language::C11 => derived.decoded(sibling),
             Language::Python => python_field_local(sibling),
             Language::Swift => no_swift_emitter("embed_streaming_decode_stmt"),
         })
@@ -28268,6 +28279,7 @@ fn embed_parent_flags_thread_args(
     imports: &[ImportContext],
     parent: &CodecModel,
     lang: crate::generator::Language,
+    derived: &c11_source::Derived,
 ) -> EmbedThreadArgs {
     let imp = imports.iter().find(|i| i.alias == embed_alias);
     // RFC caller-tag variant shape: when the imported codec is
@@ -28275,7 +28287,7 @@ fn embed_parent_flags_thread_args(
     // decode call (encode unchanged — leaf reads the active arm from
     // its enum discriminant).
     let caller_tag_decode_arg: String = match imp {
-        Some(i) if i.codec_variant_is_caller_tag => caller_tag_arg_decode(i, parent, lang),
+        Some(i) if i.codec_variant_is_caller_tag => caller_tag_arg_decode(i, parent, lang, derived),
         _ => String::new(),
     };
 
@@ -28726,11 +28738,12 @@ fn arm_caller_tag_arg_decode(
     imp: &ImportContext,
     parent: &CodecModel,
     lang: crate::generator::Language,
+    derived: &c11_source::Derived,
 ) -> String {
     if !imp.codec_variant_is_caller_tag {
         return String::new();
     }
-    caller_tag_arg_decode(imp, parent, lang)
+    caller_tag_arg_decode(imp, parent, lang, derived)
 }
 
 /// RFC caller-tag variant shape (caller-tag): compose the leading-comma
@@ -28748,10 +28761,14 @@ fn arm_caller_tag_arg_decode(
 /// validator should have already raised. The compile failure that
 /// follows surfaces the missing arg visibly rather than emitting a
 /// silently-wrong default.
+///
+/// `derived` is what a C11 decode reads into locals of its own: a carrier
+/// among it is read there, as the value holds no member of it.
 fn caller_tag_arg_decode(
     imp: &ImportContext,
     parent: &CodecModel,
     lang: crate::generator::Language,
+    derived: &c11_source::Derived,
 ) -> String {
     use crate::generator::Language;
     if let Some(dispatch) = imp.embed_dispatch.as_ref() {
@@ -28808,8 +28825,8 @@ fn caller_tag_arg_decode(
                             format!(", byte(({pascal} >> {bit}) & 0x{mask:X})")
                         }
                         Language::C11 => format!(
-                            ", (uint8_t)((out->{snake} >> {bit}) & 0x{mask:X})",
-                            snake = filters::to_snake_case(carrier_name.to_string())
+                            ", (uint8_t)(({} >> {bit}) & 0x{mask:X})",
+                            derived.decoded(carrier_name)
                         ),
                         Language::Python => {
                             // The just-decoded carrier, as the decoder bound it.

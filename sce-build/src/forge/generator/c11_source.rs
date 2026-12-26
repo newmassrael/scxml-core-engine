@@ -1042,6 +1042,17 @@ impl Derived {
         self.apart.contains(id)
     }
 
+    /// Where the decode reads the number `id` it has read off the frame: its
+    /// own local where the value holds no member of it, and that member
+    /// elsewhere.
+    pub(crate) fn decoded(&self, id: &str) -> String {
+        if self.contains(id) {
+            derived_local(id)
+        } else {
+            format!("out->{}", filters::to_snake_case(id.to_string()))
+        }
+    }
+
     /// Where `id` is a byte string, a text, a body or a list a group holds,
     /// the pointer to its place in the arm of the group the decode opened
     /// before it (`group::Group::opened`), which the decode reads it into

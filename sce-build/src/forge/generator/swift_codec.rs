@@ -1528,6 +1528,7 @@ pub(super) fn render(
                     imports,
                     m,
                     Language::Swift,
+                    &c11_source::Derived::default(),
                 );
                 let (decode_args, encode_args) = (embed_args.decode_arg, embed_args.encode_arg);
                 return serde_json::json!({
