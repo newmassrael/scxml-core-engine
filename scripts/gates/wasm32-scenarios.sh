@@ -91,22 +91,29 @@ case "${SCE_WASM32_SCENARIOS_SHARD:-}" in
     *) sce_gate_fail "SCE_WASM32_SCENARIOS_SHARD is '${SCE_WASM32_SCENARIOS_SHARD}': the gate has two parts, 1/2 (clippy for $TARGET) and 2/2 (the module built and replayed)" ;;
 esac
 
-if (( LINT )); then
-    # The lint half: the runtime and the replay crate, compiled for the target. A
-    # cfg-gated branch exists for this target and no other, so the host's clippy
-    # never reads it, and a call into the operating system in one is exactly what
-    # the runtime's `clippy.toml` bans. `-D warnings` as the workspace lint does.
+# The lint half: the runtime and the replay crate, compiled for the target. A
+# cfg-gated branch exists for this target and no other, so the host's clippy
+# never reads it, and a call into the operating system in one is exactly what
+# the runtime's `clippy.toml` bans. `-D warnings` as the workspace lint does.
+part_scenarios_lints() {
     sce_gate_step "clippy for $TARGET"
     sce_gate_tested -- cargo clippy -p "$CRATE" --target "$TARGET" -- -D warnings \
         || sce_gate_fail "cargo clippy -p $CRATE --target $TARGET"
-    # The browser node's module, and the Mesh host core under the feature
-    # `browser` with it: the only build of that core for this target.
+}
+# The browser node's module, and the Mesh host core under the feature
+# `browser` with it: the only build of that core for this target.
+part_browser_node_lints() {
     sce_gate_tested -- cargo clippy -p "$NODE_CRATE" --target "$TARGET" -- -D warnings \
         || sce_gate_fail "cargo clippy -p $NODE_CRATE --target $TARGET"
-    # The kit's module, an application's shape of it: the node's classes and the
-    # machine its page hosts.
+}
+# The kit's module, an application's shape of it: the node's classes and the
+# machine its page hosts.
+part_kit_lints() {
     sce_gate_tested -- cargo clippy -p "$KIT_CRATE" --target "$TARGET" --lib -- -D warnings \
         || sce_gate_fail "cargo clippy -p $KIT_CRATE --target $TARGET --lib"
+}
+if (( LINT )); then
+    sce_gate_parts scenarios_lints browser_node_lints kit_lints
 fi
 if (( ! REPLAY )); then
     sce_gate_judged "part 1/2, the lints for $TARGET, passed; part 2/2 builds the module and replays it"
@@ -174,75 +181,96 @@ fi
 # second and gains nothing from optimisation. The dev profile also keeps debug
 # assertions and overflow checks on, as the native test profile does, so an
 # arithmetic overflow the optimiser would have wrapped is a trap here.
-sce_gate_step "building $CRATE for $TARGET"
-sce_gate_tested -- cargo build -p "$CRATE" --target "$TARGET" \
-    || sce_gate_fail "cargo build -p $CRATE --target $TARGET"
+part_scenarios() {
+    sce_gate_step "building $CRATE for $TARGET"
+    sce_gate_tested -- cargo build -p "$CRATE" --target "$TARGET" \
+        || sce_gate_fail "cargo build -p $CRATE --target $TARGET"
 
-module="${CARGO_TARGET_DIR:-$SCE_REPO_ROOT/target}/$TARGET/debug/${CRATE//-/_}.wasm"
-node_glue="$(mktemp -d)"
-web_glue="$(mktemp -d)"
-sce_gate_on_exit "rm -rf '$node_glue' '$web_glue'"
+    module="${CARGO_TARGET_DIR:-$SCE_REPO_ROOT/target}/$TARGET/debug/${CRATE//-/_}.wasm"
+    node_glue="$(mktemp -d)"
+    web_glue="$(mktemp -d)"
+    sce_gate_on_exit "rm -rf '$node_glue' '$web_glue'"
 
-# One module, two glues: the tool writes a different loader for each host, and a
-# module it has processed for one is not the file the other loads.
-sce_gate_step "writing the glue for Node and for the web (wasm-bindgen ${locked})"
-wasm-bindgen --target nodejs --out-dir "$node_glue" "$module" \
-    || sce_gate_fail "wasm-bindgen (nodejs) could not read the module cargo built"
-wasm-bindgen --target web --out-dir "$web_glue" "$module" \
-    || sce_gate_fail "wasm-bindgen (web) could not read the module cargo built"
+    # One module, two glues: the tool writes a different loader for each host, and a
+    # module it has processed for one is not the file the other loads.
+    sce_gate_step "writing the glue for Node and for the web (wasm-bindgen ${locked})"
+    wasm-bindgen --target nodejs --out-dir "$node_glue" "$module" \
+        || sce_gate_fail "wasm-bindgen (nodejs) could not read the module cargo built"
+    wasm-bindgen --target web --out-dir "$web_glue" "$module" \
+        || sce_gate_fail "wasm-bindgen (web) could not read the module cargo built"
 
-sce_gate_step "replaying every scenario in the module under Node"
-node "$NODE_RUNNER" "$node_glue" \
-    || sce_gate_fail "a scenario failed in the $TARGET module under Node: the engine does not do on that target what the scenario holds it to (each failing scenario and its panic are printed above)"
-
+    sce_gate_parts scenarios_in_node scenarios_in_chrome
+}
+part_scenarios_in_node() {
+    sce_gate_step "replaying every scenario in the module under Node"
+    node "$NODE_RUNNER" "$node_glue" \
+        || sce_gate_fail "a scenario failed in the $TARGET module under Node: the engine does not do on that target what the scenario holds it to (each failing scenario and its panic are printed above)"
+}
 # The web target is Chrome, so Chrome is the host whose verdict matters; Node is
 # the faster one. A machine with no Chrome cannot give that verdict, which is the
 # gate's input missing (exit 3) and not a fault of the module.
-sce_gate_step "replaying every scenario in the module in Chrome"
-chrome_status=0
-node "$CHROME_RUNNER" "$web_glue" || chrome_status=$?
-case "$chrome_status" in
-    0) ;;
-    3) sce_gate_cannot_run "no Chrome on PATH and none named by CHROME_BIN (scripts/install_chrome.sh installs the pinned one); the web target is Chrome" ;;
-    *) sce_gate_fail "the $TARGET module failed in Chrome, or the page could not report (each failing scenario and its panic, or the reason, are printed above)" ;;
-esac
+part_scenarios_in_chrome() {
+    sce_gate_step "replaying every scenario in the module in Chrome"
+    chrome_status=0
+    node "$CHROME_RUNNER" "$web_glue" || chrome_status=$?
+    case "$chrome_status" in
+        0) ;;
+        3) sce_gate_cannot_run "no Chrome on PATH and none named by CHROME_BIN (scripts/install_chrome.sh installs the pinned one); the web target is Chrome" ;;
+        *) sce_gate_fail "the $TARGET module failed in Chrome, or the page could not report (each failing scenario and its panic, or the reason, are printed above)" ;;
+    esac
+}
+
+# A document's page surface, written into a directory.
+# page_surface <document> <directory> <what the document is to the page>
+page_surface() {
+    local codegen
+    codegen="$(sce_gate_codegen)" \
+        || sce_gate_fail "could not provide sce-codegen, which writes the page surfaces"
+    "$codegen" surface "$1" --out-dir "$2" \
+        || sce_gate_fail "sce-codegen surface refused $1, $3"
+}
 
 # The browser node: the kit's module for the target (the node's classes and the
 # machine a page of the chain hosts), its two glues as the scenarios' have, the
 # binding's own server for the host and the chain's server, which its kit runs
 # against, and the page's surface of the machine.
-sce_gate_step "building $KIT_CRATE for $TARGET, the binding's echo server and the chain's server"
-sce_gate_tested -- cargo build -p "$KIT_CRATE" --target "$TARGET" --lib \
-    || sce_gate_fail "cargo build -p $KIT_CRATE --target $TARGET --lib"
-sce_gate_tested -- cargo build -p sce-rust-mesh --features https --example https_echo \
-    || sce_gate_fail "cargo build -p sce-rust-mesh --features https --example https_echo"
-sce_gate_tested -- cargo build -p "$KIT_CRATE" --bin "$KIT_SERVER" \
-    || sce_gate_fail "cargo build -p $KIT_CRATE --bin $KIT_SERVER"
+part_kit() {
+    sce_gate_step "building $KIT_CRATE for $TARGET, the binding's echo server and the chain's server"
+    sce_gate_tested -- cargo build -p "$KIT_CRATE" --target "$TARGET" --lib \
+        || sce_gate_fail "cargo build -p $KIT_CRATE --target $TARGET --lib"
+    sce_gate_tested -- cargo build -p sce-rust-mesh --features https --example https_echo \
+        || sce_gate_fail "cargo build -p sce-rust-mesh --features https --example https_echo"
+    sce_gate_tested -- cargo build -p "$KIT_CRATE" --bin "$KIT_SERVER" \
+        || sce_gate_fail "cargo build -p $KIT_CRATE --bin $KIT_SERVER"
 
-node_module="${CARGO_TARGET_DIR:-$SCE_REPO_ROOT/target}/$TARGET/debug/${KIT_CRATE//-/_}.wasm"
-echo_server="${CARGO_TARGET_DIR:-$SCE_REPO_ROOT/target}/debug/examples/https_echo"
-chain_server="${CARGO_TARGET_DIR:-$SCE_REPO_ROOT/target}/debug/$KIT_SERVER"
-codegen="$(sce_gate_codegen)" \
-    || sce_gate_fail "could not provide sce-codegen, which writes the page surfaces"
-kit_surface="$(mktemp -d)"
-sce_gate_on_exit "rm -rf '$kit_surface'"
-"$codegen" surface "$KIT_DOCUMENT" --out-dir "$kit_surface" \
-    || sce_gate_fail "sce-codegen surface refused $KIT_DOCUMENT, the machine a page of the kit's chain hosts"
-node_kit_glue="$(mktemp -d)"
-web_kit_glue="$(mktemp -d)"
-sce_gate_on_exit "rm -rf '$node_kit_glue' '$web_kit_glue'"
-wasm-bindgen --target nodejs --out-dir "$node_kit_glue" "$node_module" \
-    || sce_gate_fail "wasm-bindgen (nodejs) could not read the browser node's module"
-wasm-bindgen --target web --out-dir "$web_kit_glue" "$node_module" \
-    || sce_gate_fail "wasm-bindgen (web) could not read the browser node's module"
+    node_module="${CARGO_TARGET_DIR:-$SCE_REPO_ROOT/target}/$TARGET/debug/${KIT_CRATE//-/_}.wasm"
+    echo_server="${CARGO_TARGET_DIR:-$SCE_REPO_ROOT/target}/debug/examples/https_echo"
+    chain_server="${CARGO_TARGET_DIR:-$SCE_REPO_ROOT/target}/debug/$KIT_SERVER"
+    kit_surface="$(mktemp -d)"
+    sce_gate_on_exit "rm -rf '$kit_surface'"
+    page_surface "$KIT_DOCUMENT" "$kit_surface" "the machine a page of the kit's chain hosts"
+    node_kit_glue="$(mktemp -d)"
+    web_kit_glue="$(mktemp -d)"
+    sce_gate_on_exit "rm -rf '$node_kit_glue' '$web_kit_glue'"
+    wasm-bindgen --target nodejs --out-dir "$node_kit_glue" "$node_module" \
+        || sce_gate_fail "wasm-bindgen (nodejs) could not read the browser node's module"
+    wasm-bindgen --target web --out-dir "$web_kit_glue" "$node_module" \
+        || sce_gate_fail "wasm-bindgen (web) could not read the browser node's module"
 
-sce_gate_step "running the browser node's kit under Node"
-node "$KIT_NODE_RUNNER" "$node_kit_glue" "$echo_server" "$chain_server" "$kit_surface" \
-    || sce_gate_fail "the browser node's kit failed under Node (each failing case and why are printed above)"
-
+    sce_gate_parts kit_in_node
+    for engine in chrome firefox; do
+        sce_gate_part "kit_in_$engine" run_kit_in "$engine"
+    done
+}
+part_kit_in_node() {
+    sce_gate_step "running the browser node's kit under Node"
+    node "$KIT_NODE_RUNNER" "$node_kit_glue" "$echo_server" "$chain_server" "$kit_surface" \
+        || sce_gate_fail "the browser node's kit failed under Node (each failing case and why are printed above)"
+}
 # Both engines give a verdict; a machine without one cannot, which is the
 # gate's input missing and not a fault of the node.
-for engine in chrome firefox; do
+run_kit_in() {
+    local engine="$1"
     sce_gate_step "running the browser node's kit in $engine"
     kit_status=0
     node "$KIT_BROWSER_RUNNER" "$engine" "$web_kit_glue" "$echo_server" "$chain_server" "$kit_surface" \
@@ -252,7 +280,7 @@ for engine in chrome firefox; do
         3) sce_gate_cannot_run "no $engine on PATH and none named by its variable (scripts/install_$engine.sh installs the pinned one); the browser node's kit runs in two engines" ;;
         *) sce_gate_fail "the browser node's kit failed in $engine, or the page could not report (each failing case and why, or the reason, are printed above)" ;;
     esac
-done
+}
 
 # The page's surface (docs/adr/0117, D7), written from a document every backend's
 # scenarios already read, so it is the surface of a machine that runs. The
@@ -260,18 +288,21 @@ done
 # unpacks at TYPESCRIPT_ROOT, as the image sets it, else at the path derived from
 # the release, and only that release judges the declaration, since a page that
 # must not compile is held to one compiler's reading of it.
-sce_gate_step "the page surface of $SURFACE_DOCUMENT, compiled by TypeScript and run under Node"
-typescript_rev="$(sed -n 's/^TYPESCRIPT_REV="\([0-9.][0-9.]*\)"$/\1/p' scripts/install_typescript.sh)"
-[[ -n "$typescript_rev" ]] \
-    || sce_gate_fail "scripts/install_typescript.sh names no TYPESCRIPT_REV, so the compiler that judges the page surface is not defined"
-typescript_package="${TYPESCRIPT_ROOT:-$HOME/.local/share/typescript/${typescript_rev}}/package"
-typescript_found="$(node -e 'process.stdout.write(require(process.argv[1]).version)' "$typescript_package/package.json" 2>/dev/null)" \
-    || typescript_found=""
-[[ "$typescript_found" == "$typescript_rev" ]] \
-    || sce_gate_cannot_run "TypeScript $typescript_rev is not at $typescript_package (scripts/install_typescript.sh installs it); the page surface's declaration is judged by that compiler and no other"
-surface_dir="$(mktemp -d)"
-sce_gate_on_exit "rm -rf '$surface_dir'"
-"$codegen" surface "$SURFACE_DOCUMENT" --out-dir "$surface_dir" \
-    || sce_gate_fail "sce-codegen surface refused $SURFACE_DOCUMENT, whose surface a page is written against"
-node "$SURFACE_RUNNER" "$surface_dir" "$typescript_package" \
-    || sce_gate_fail "the page surface failed: a page that uses it right did not compile, a wrong use compiled, or its module admitted or refused what it must not (each is printed above)"
+part_surface() {
+    sce_gate_step "the page surface of $SURFACE_DOCUMENT, compiled by TypeScript and run under Node"
+    typescript_rev="$(sed -n 's/^TYPESCRIPT_REV="\([0-9.][0-9.]*\)"$/\1/p' scripts/install_typescript.sh)"
+    [[ -n "$typescript_rev" ]] \
+        || sce_gate_fail "scripts/install_typescript.sh names no TYPESCRIPT_REV, so the compiler that judges the page surface is not defined"
+    typescript_package="${TYPESCRIPT_ROOT:-$HOME/.local/share/typescript/${typescript_rev}}/package"
+    typescript_found="$(node -e 'process.stdout.write(require(process.argv[1]).version)' "$typescript_package/package.json" 2>/dev/null)" \
+        || typescript_found=""
+    [[ "$typescript_found" == "$typescript_rev" ]] \
+        || sce_gate_cannot_run "TypeScript $typescript_rev is not at $typescript_package (scripts/install_typescript.sh installs it); the page surface's declaration is judged by that compiler and no other"
+    surface_dir="$(mktemp -d)"
+    sce_gate_on_exit "rm -rf '$surface_dir'"
+    page_surface "$SURFACE_DOCUMENT" "$surface_dir" "whose surface a page is written against"
+    node "$SURFACE_RUNNER" "$surface_dir" "$typescript_package" \
+        || sce_gate_fail "the page surface failed: a page that uses it right did not compile, a wrong use compiled, or its module admitted or refused what it must not (each is printed above)"
+}
+
+sce_gate_parts scenarios kit surface

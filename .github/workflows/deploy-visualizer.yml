@@ -247,6 +247,7 @@ jobs:
     # because emsdk went missing. The codegen WASM part never asks for the SDK.
     - name: Build this part's WebAssembly
       env:
+        SCE_GATE_NO_FAIL_FAST: "1"
         SCE_REQUIRE_TOOLS: 1
         SCE_VISUALIZER_WASM_SHARD: ${{ matrix.shard }}/3
       run: scripts/gate visualizer-wasm
@@ -343,6 +344,7 @@ jobs:
     # measurement nothing to read.
     - name: Verify diagram layout
       env:
+        SCE_GATE_NO_FAIL_FAST: "1"
         SCE_REQUIRE_TOOLS: 1
       run: scripts/gate visualizer-layout
 

@@ -131,5 +131,5 @@ w3c_wasm_run_tree() {
 }
 
 for tree in "${TREES[@]}"; do
-    w3c_wasm_run_tree "$tree"
+    sce_gate_part "$tree" w3c_wasm_run_tree "$tree"
 done

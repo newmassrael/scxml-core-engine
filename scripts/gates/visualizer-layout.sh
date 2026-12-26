@@ -87,23 +87,29 @@ done
 
 printf 'visualizer-layout: %d fixture(s)\n' "${#FIXTURES[@]}"
 
-"$NODE" web/visualizer/measure/census.js "${FIXTURES[@]}" \
-    || sce_gate_fail "the layout census reported a broken drawing; its output above names which"
+part_census() {
+    "$NODE" web/visualizer/measure/census.js "${FIXTURES[@]}" \
+        || sce_gate_fail "the layout census reported a broken drawing; its output above names which"
+}
 
 # The interaction half. Everything above is one frame — the layout as first
 # computed — and a gesture is where geometry changes, which is where every
 # defect in the header came from. The first fixture is the nested `<parallel>`
 # one; a flat document exercises neither the collapse redirect nor container
 # sizing, so it is taken from the list rather than chosen here.
-"$NODE" web/visualizer/measure/interaction.js "${FIXTURES[0]}" \
-    || sce_gate_fail "the drawing did not survive a drag or a collapse; its output above names which"
+part_interaction() {
+    "$NODE" web/visualizer/measure/interaction.js "${FIXTURES[0]}" \
+        || sce_gate_fail "the drawing did not survive a drag or a collapse; its output above names which"
+}
 
 # The marks half: an author's `sce:unresolved` / `sce:assumed` and a
 # transition's `sce:req` must reach the element drawn for them. A mark
 # that is dropped does not fail to draw — the element is drawn plain, which
 # reads as "nothing open here" — so it is asserted rather than looked at.
-"$NODE" web/visualizer/measure/marks.js \
-    || sce_gate_fail "a mark the document carries did not reach the element drawn for it; its output above names which"
+part_marks() {
+    "$NODE" web/visualizer/measure/marks.js \
+        || sce_gate_fail "a mark the document carries did not reach the element drawn for it; its output above names which"
+}
 
 # The stress half: the same gestures, but MANY of them, in a seeded random
 # order, over every fixture.
@@ -132,10 +138,12 @@ printf 'visualizer-layout: %d fixture(s)\n' "${#FIXTURES[@]}"
 #     for s in $(seq 1 20); do SCE_STRESS_SEED=$s SCE_STRESS_OPS=60 \
 #         node web/visualizer/measure/stress.js || break; done
 # A seed that finds something belongs here, as another pinned run.
-SCE_STRESS_SEED="${SCE_STRESS_SEED:-20260918}" \
-SCE_STRESS_OPS="${SCE_STRESS_OPS:-25}" \
-    "$NODE" web/visualizer/measure/stress.js \
-    || sce_gate_fail "the drawing did not survive a run of random gestures; its output above names the seed to replay"
+part_stress() {
+    SCE_STRESS_SEED="${SCE_STRESS_SEED:-20260918}" \
+    SCE_STRESS_OPS="${SCE_STRESS_OPS:-25}" \
+        "$NODE" web/visualizer/measure/stress.js \
+        || sce_gate_fail "the drawing did not survive a run of random gestures; its output above names the seed to replay"
+}
 
 # The structure half. The GUI draws what `sce_build::gui_structure` builds from
 # the Rust model while the C++ engine runs the machine, and the live highlight
@@ -143,12 +151,14 @@ SCE_STRESS_OPS="${SCE_STRESS_OPS:-25}" \
 # declared nor explained lights the wrong state or arrow; the declared ones, and
 # why each is right, are in the script.
 STRUCTURE_LIST="web/visualizer/measure/structure-fixtures.txt"
-[[ -f "$STRUCTURE_LIST" ]] || sce_gate_fail "$STRUCTURE_LIST is missing; there is nothing to compare"
-mapfile -t STRUCTURES < <(grep -vE '^\s*(#|$)' "$STRUCTURE_LIST")
-[[ ${#STRUCTURES[@]} -gt 0 ]] \
-    || sce_gate_fail "$STRUCTURE_LIST names no document; an empty comparison is not a clean one"
-"$NODE" web/visualizer/measure/structure-parity.js "${STRUCTURES[@]}" \
-    || sce_gate_fail "the Rust structure and the C++ engine's disagree beyond what is declared; its output above names where"
+part_structure() {
+    [[ -f "$STRUCTURE_LIST" ]] || sce_gate_fail "$STRUCTURE_LIST is missing; there is nothing to compare"
+    mapfile -t STRUCTURES < <(grep -vE '^\s*(#|$)' "$STRUCTURE_LIST")
+    [[ ${#STRUCTURES[@]} -gt 0 ]] \
+        || sce_gate_fail "$STRUCTURE_LIST names no document; an empty comparison is not a clean one"
+    "$NODE" web/visualizer/measure/structure-parity.js "${STRUCTURES[@]}" \
+        || sce_gate_fail "the Rust structure and the C++ engine's disagree beyond what is declared; its output above names where"
+}
 
 # The scenario half. A `sce-static` statechart reaches the browser's Interpreter
 # by being lowered in the codegen WASM first, and every other lane that replays
@@ -163,7 +173,9 @@ mapfile -t STRUCTURES < <(grep -vE '^\s*(#|$)' "$STRUCTURE_LIST")
 # left from an earlier build failed five of the 31 scenarios it replays (measured
 # 2026-10-13, an engine 64 commits behind), for the engine's age and not for the
 # lowering; the lane builds the engine in the step before this gate.
-"$NODE" web/visualizer/measure/scenario-replay.js \
-    || sce_gate_fail "the browser's Interpreter disagrees with the scenarios every backend replays; its output above names which"
+part_scenarios() {
+    "$NODE" web/visualizer/measure/scenario-replay.js \
+        || sce_gate_fail "the browser's Interpreter disagrees with the scenarios every backend replays; its output above names which"
+}
 
-printf 'visualizer-layout: OK\n'
+sce_gate_parts census interaction marks stress structure scenarios

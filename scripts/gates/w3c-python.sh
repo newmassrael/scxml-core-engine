@@ -39,9 +39,9 @@ sce_gate_python_requires "the Python AOT suite" pytest
 
 CODEGEN="$(sce_gate_codegen)"
 
-sce_gate_step "generating the Python W3C and integration suites"
-"$CODEGEN" generate-w3c -l python >/dev/null \
-    || sce_gate_fail "Python W3C generation"
+LOG="$(mktemp -d)"
+sce_gate_on_exit "rm -rf '$LOG'"
+
 # The integration machines and the `datamodel="sce-static"` machines (SCE
 # Accepted Subset §2.15) are two declared trees (ADR 0097): every document they
 # are generated from, every stem of `integration_resources/` and every
@@ -56,19 +56,20 @@ sce_gate_step "generating the Python W3C and integration suites"
 # `sce-build/tests/ai_loop_channel_parity.rs` holds the AI loop channel to the
 # same 27 scenarios as the C++, Rust, Go and Kotlin ones, so a missing module
 # there is not a quiet gap: it is the one channel that could not answer.
-for python_tree in python-integration python-static-datamodel; do
-    "$CODEGEN" materialize "$python_tree" --into "$SCE_REPO_ROOT" --replace \
-        --jobs "$(sce_build_jobs)" >/dev/null \
-        || sce_gate_fail "materializing the $python_tree tree"
-done
+generate_python_suites() {
+    sce_gate_step "generating the Python W3C and integration suites"
+    "$CODEGEN" generate-w3c -l python >/dev/null \
+        || sce_gate_fail "Python W3C generation"
+    for python_tree in python-integration python-static-datamodel; do
+        "$CODEGEN" materialize "$python_tree" --into "$SCE_REPO_ROOT" --replace \
+            --jobs "$(sce_build_jobs)" >/dev/null \
+            || sce_gate_fail "materializing the $python_tree tree"
+    done
+}
 
-LOG="$(mktemp -d)"
-sce_gate_on_exit "rm -rf '$LOG'"
-
-sce_gate_step "running the Python conformance suite"
-# `-v` matches the lane, whose summary step counts the per-case ` PASSED`
-# lines out of this log.
-status=0
+# The directories the suite is collected from. `generated/` and `integration/`
+# hold what the generator wrote.
+#
 # `ecmascript/` is the third directory: it holds the reader that measures this
 # backend's Lua runtime against `tests/ecmascript/ecma262_semantics.json`,
 # which is a different question from conformance — the W3C suite is green on a
@@ -126,39 +127,46 @@ status=0
 # runtime's inbox histories are judged by judges them once the suite passed
 # (`sce_gate_judge_inbox_histories`): `_HISTORY_RUNS` of them, four, in
 # integration/engine_inbox/.
-INBOX_HISTORIES="$SCE_REPO_ROOT/target/inbox-histories/python"
-rm -rf "$INBOX_HISTORIES"
-mkdir -p "$INBOX_HISTORIES"
-sce_gate_tested --log "$LOG/pytest.log" \
-    -- env PYTHONPATH="$SCE_REPO_ROOT/backends/python/runtime${PYTHONPATH:+:$PYTHONPATH}" \
-    SCE_INBOX_HISTORY_DIR="$INBOX_HISTORIES" \
-    "$SCE_GATE_PYTHON" -m pytest backends/python/tests/generated/ backends/python/tests/integration/ \
-        backends/python/tests/ecmascript/ backends/python/tests/configuration_entry/ \
-        backends/python/tests/microstep/ backends/python/tests/json_text/ \
-        backends/python/tests/durations/ backends/python/tests/mesh/ \
-        backends/python/tests/scheduler/ backends/python/tests/io_processors/ \
-        backends/python/tests/testprofile/ backends/python/tests/trace_port/ \
-        --no-header -v || status=$?
+part_suite() {
+    generate_python_suites
+    sce_gate_step "running the Python conformance suite"
+    # `-v` matches the lane, whose summary step counts the per-case ` PASSED`
+    # lines out of this log.
+    status=0
+    INBOX_HISTORIES="$SCE_REPO_ROOT/target/inbox-histories/python"
+    rm -rf "$INBOX_HISTORIES"
+    mkdir -p "$INBOX_HISTORIES"
+    sce_gate_tested --log "$LOG/pytest.log" \
+        -- env PYTHONPATH="$SCE_REPO_ROOT/backends/python/runtime${PYTHONPATH:+:$PYTHONPATH}" \
+        SCE_INBOX_HISTORY_DIR="$INBOX_HISTORIES" \
+        "$SCE_GATE_PYTHON" -m pytest backends/python/tests/generated/ backends/python/tests/integration/ \
+            backends/python/tests/ecmascript/ backends/python/tests/configuration_entry/ \
+            backends/python/tests/microstep/ backends/python/tests/json_text/ \
+            backends/python/tests/durations/ backends/python/tests/mesh/ \
+            backends/python/tests/scheduler/ backends/python/tests/io_processors/ \
+            backends/python/tests/testprofile/ backends/python/tests/trace_port/ \
+            --no-header -v || status=$?
 
-# pytest's summary line is the count. A collection error exits non-zero with
-# no tests run, and a generator that emitted nothing would collect zero and
-# exit 5 — both are failures, but only the floor says which.
-passed="$(grep -oE '[0-9]+ passed' "$LOG/pytest.log" | tail -1 | grep -oE '[0-9]+' || true)"
-passed="${passed:-0}"
+    # pytest's summary line is the count. A collection error exits non-zero with
+    # no tests run, and a generator that emitted nothing would collect zero and
+    # exit 5 — both are failures, but only the floor says which.
+    passed="$(grep -oE '[0-9]+ passed' "$LOG/pytest.log" | tail -1 | grep -oE '[0-9]+' || true)"
+    passed="${passed:-0}"
 
-if (( status != 0 )); then
-    tail -n 30 "$LOG/pytest.log" >&2
-    sce_gate_fail "Python conformance suite failed"
-fi
+    if (( status != 0 )); then
+        tail -n 30 "$LOG/pytest.log" >&2
+        sce_gate_fail "Python conformance suite failed"
+    fi
 
-if (( passed < 200 )); then
-    tail -n 10 "$LOG/pytest.log" >&2
-    sce_gate_fail "only $passed Python case(s) passed (expected at least 200) — the suite covered less than its name claims"
-fi
+    if (( passed < 200 )); then
+        tail -n 10 "$LOG/pytest.log" >&2
+        sce_gate_fail "only $passed Python case(s) passed (expected at least 200) — the suite covered less than its name claims"
+    fi
 
-sce_gate_step "$passed Python case(s) passed"
+    sce_gate_step "$passed Python case(s) passed"
 
-sce_gate_judge_inbox_histories "$INBOX_HISTORIES" 4 "Python"
+    sce_gate_judge_inbox_histories "$INBOX_HISTORIES" 4 "Python"
+}
 
 # The same generator, asked for a tree of the caller's own.
 #
@@ -169,27 +177,31 @@ sce_gate_judge_inbox_histories "$INBOX_HISTORIES" 4 "Python"
 # error naming neither cause. The run below is deliberately given no
 # PYTHONPATH: if the emitted conftest does not find the runtime by itself,
 # nothing else will.
-sce_gate_step "running an emitted Python suite with no PYTHONPATH of its own"
-SUITE="$(mktemp -d)"
-sce_gate_on_exit "rm -rf '$SUITE'"
+part_emitted_suite() {
+    sce_gate_step "running an emitted Python suite with no PYTHONPATH of its own"
+    SUITE="$(mktemp -d)"
+    sce_gate_on_exit "rm -rf '$SUITE'"
 
-"$CODEGEN" generate-w3c -l python --output-dir "$SUITE" -t 144 >/dev/null \
-    || sce_gate_fail "emitting a standalone Python suite"
+    "$CODEGEN" generate-w3c -l python --output-dir "$SUITE" -t 144 >/dev/null \
+        || sce_gate_fail "emitting a standalone Python suite"
 
-suite_status=0
-( cd "$SUITE/backends/python/tests" && env -u PYTHONPATH "$SCE_GATE_PYTHON" -m pytest . --no-header -v ) \
-    >"$LOG/pytest-suite.log" 2>&1 || suite_status=$?
-if (( suite_status != 0 )); then
-    cat "$LOG/pytest-suite.log" >&2
-    sce_gate_fail "an emitted Python suite must pass from its own tree — that is what --output-dir claims"
-fi
+    suite_status=0
+    ( cd "$SUITE/backends/python/tests" && env -u PYTHONPATH "$SCE_GATE_PYTHON" -m pytest . --no-header -v ) \
+        >"$LOG/pytest-suite.log" 2>&1 || suite_status=$?
+    if (( suite_status != 0 )); then
+        cat "$LOG/pytest-suite.log" >&2
+        sce_gate_fail "an emitted Python suite must pass from its own tree — that is what --output-dir claims"
+    fi
 
-# One case, so "collected nothing" and "ran everything" differ by a single
-# line; the floor is what tells them apart.
-suite_passed="$(grep -oE '[0-9]+ passed' "$LOG/pytest-suite.log" | tail -1 | grep -oE '[0-9]+' || true)"
-if (( ${suite_passed:-0} < 1 )); then
-    cat "$LOG/pytest-suite.log" >&2
-    sce_gate_fail "the emitted Python suite collected no cases"
-fi
+    # One case, so "collected nothing" and "ran everything" differ by a single
+    # line; the floor is what tells them apart.
+    suite_passed="$(grep -oE '[0-9]+ passed' "$LOG/pytest-suite.log" | tail -1 | grep -oE '[0-9]+' || true)"
+    if (( ${suite_passed:-0} < 1 )); then
+        cat "$LOG/pytest-suite.log" >&2
+        sce_gate_fail "the emitted Python suite collected no cases"
+    fi
 
-sce_gate_step "the emitted Python suite passed ${suite_passed} case(s) on its own"
+    sce_gate_step "the emitted Python suite passed ${suite_passed} case(s) on its own"
+}
+
+sce_gate_parts suite emitted_suite

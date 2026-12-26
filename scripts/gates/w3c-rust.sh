@@ -128,9 +128,10 @@ status=0
 sce_gate_tested --log "$LOG/rust.log" -- cargo test --release --no-fail-fast -p sce-rust-tests \
     ${SELECTION[@]+"${SELECTION[@]}"} || status=$?
 # `--doc` cannot be asked with another target, so the core's doc tests are a
-# run of their own, as the unsharded run's last part; its log joins the run's,
-# which the lines below read.
-if [[ -n "$SHARD_PLAN" ]] && (( CORE )) && (( status == 0 )); then
+# run of their own, as the unsharded run's last part, which `--no-fail-fast`
+# has cargo make past a test that failed; its log joins the run's, which the
+# lines below read.
+if [[ -n "$SHARD_PLAN" ]] && (( CORE )); then
     sce_gate_tested --log "$LOG/rust-doc.log" -- cargo test --release --no-fail-fast \
         -p sce-rust-tests --doc || status=$?
     cat "$LOG/rust-doc.log" >>"$LOG/rust.log"

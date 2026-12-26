@@ -368,6 +368,8 @@ jobs:
       uses: ./.github/actions/gate-image
 
     - name: Run Python Conformance Harness
+      env:
+        SCE_GATE_NO_FAIL_FAST: "1"
       run: |
         scripts/gate forge-python 2>&1 | tee python_conformance.log
 
@@ -465,6 +467,8 @@ jobs:
     # default_round_trip_go_tree`, which checks header-hash parity while
     # this checks functional pass.
     - name: Run Go Conformance + Round-Trip
+      env:
+        SCE_GATE_NO_FAIL_FAST: "1"
       run: scripts/gate forge-go 2>&1 | tee go_conformance.log
 
     - name: Summarize

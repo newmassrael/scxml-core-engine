@@ -43,14 +43,19 @@ part_codegen() {
     command -v wasm-pack >/dev/null 2>&1 \
         || sce_gate_fail "wasm-pack is not on PATH (cargo install wasm-pack). This gate was selected because the codegen WASM's inputs changed, so a skip would report green on the artifact the browser runs."
 
-    # The generator compiled for the target the browser runs it on, under the
-    # lints the native workspace is held to: a path compiled only on wasm32
-    # (a `cfg(target_arch)` the native build never sees) is linted nowhere
-    # else, and wasm-pack's own build reports no lint.
+    sce_gate_part codegen_lints codegen_lints
+    sce_gate_part codegen_build codegen_build
+}
+# The generator compiled for the target the browser runs it on, under the lints
+# the native workspace is held to: a path compiled only on wasm32 (a
+# `cfg(target_arch)` the native build never sees) is linted nowhere else, and
+# wasm-pack's own build reports no lint.
+codegen_lints() {
     sce_gate_step "linting the codegen WASM (clippy, wasm32-unknown-unknown)"
     cargo clippy -p sce-build-wasm --target wasm32-unknown-unknown -- -D warnings \
         || sce_gate_fail "codegen WASM clippy — the generator the browser runs does not compile, or warns, on wasm32"
-
+}
+codegen_build() {
     sce_gate_step "building the codegen WASM (wasm-pack)"
     wasm-pack build sce-build-wasm \
         --target web \
@@ -59,9 +64,8 @@ part_codegen() {
         || sce_gate_fail "codegen WASM build — the browser generator would ship broken or stale"
 }
 
-# Returns where this machine has an emscripten to build the two emscripten
-# parts with, and skips the rest of the gate where it has none: the two are the
-# last parts, so nothing this machine could build is left out. An emsdk that is
+# Returns where this machine has an emscripten to build one of the two
+# emscripten parts with, and skips that part where it has none. An emsdk that is
 # installed and not active is found (lib.sh says why this matters for a local
 # run).
 emscripten_found() {
@@ -124,6 +128,4 @@ if [[ -n "${SCE_VISUALIZER_WASM_SHARD:-}" ]]; then
     sce_gate_step "shard $shard of $count: ${PARTS[*]}"
 fi
 
-for part in "${PARTS[@]}"; do
-    "part_$part"
-done
+sce_gate_parts "${PARTS[@]}"

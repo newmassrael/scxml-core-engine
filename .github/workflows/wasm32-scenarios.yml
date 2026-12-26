@@ -177,6 +177,7 @@ jobs:
 
     - name: Lint the module's crate, or build the module and replay every scenario in it
       env:
+        SCE_GATE_NO_FAIL_FAST: "1"
         SCE_WASM32_SCENARIOS_SHARD: ${{ matrix.shard }}/2
       run: scripts/gate wasm32-scenarios
 

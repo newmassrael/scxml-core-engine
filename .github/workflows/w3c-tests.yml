@@ -412,6 +412,7 @@ jobs:
 
     - name: Run W3C SCXML Test Suite (WASM, under Node, one tree's shard)
       env:
+        SCE_GATE_NO_FAIL_FAST: "1"
         SCE_REQUIRE_TOOLS: 1
         SCE_W3C_WASM_TREE: ${{ matrix.tree }}
         SCE_W3C_WASM_SHARD: ${{ matrix.shard }}/4
@@ -971,6 +972,8 @@ jobs:
     # `pip install -e`, because a gate must not mutate the environment it runs
     # in; the import resolves to the same working-tree package either way.
     - name: Run W3C Tests
+      env:
+        SCE_GATE_NO_FAIL_FAST: "1"
       run: |
         set -o pipefail
         scripts/gate w3c-python 2>&1 | tee python_test_output.log
@@ -1059,6 +1062,8 @@ jobs:
     # by two steps of this job; the gate owns its lifetime now, which is what
     # lets it be run by hand without remembering either half.
     - name: Run W3C Tests
+      env:
+        SCE_GATE_NO_FAIL_FAST: "1"
       run: |
         set -o pipefail
         scripts/gate w3c-go 2>&1 | tee go_test_output.log
