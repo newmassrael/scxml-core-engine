@@ -100,11 +100,12 @@ struct InterpreterPolicy {
  * drives recorded: `getStatistics`, `getLastTransitionSource`,
  * `getLastTransitionTarget`, `getLastTransitionIndex`, `getLastEnabledTransitions`,
  * `getLastOptimalTransitions` and `getCurrentEventData`. Two calls may be answered
- * of two microsteps; one call is answered of one. The end of a
- * run is published whole and before the machine says it has stopped: a host that
- * reads `isInFinalState()` true, or `isRunning()` false of a run that ended in a
- * top-level `<final>`, reads in `terminalState()` the final of that same end, for
- * as long as no other run is started.
+ * of two microsteps; one call is answered of one. The children the run has invoked
+ * (`getInvokedChildren`) are read so as well, and what is said here holds of each
+ * of them. The end of a run is published whole and before the machine says it has
+ * stopped: a host that reads `isInFinalState()` true, or `isRunning()` false of a
+ * run that ended in a top-level `<final>`, reads in `terminalState()` the final of
+ * that same end, for as long as no other run is started.
  */
 class StateMachine : public std::enable_shared_from_this<StateMachine> {
 public:
@@ -142,6 +143,11 @@ public:
      *
      * Returns all active child state machines created via invoke elements.
      * Used by visualization tools to display parent-child hierarchies.
+     *
+     * Answered on any thread, as the children there are at the moment of the call.
+     * A child in the answer stays readable for as long as the caller holds it, and
+     * may have been cancelled meanwhile: it has then stopped, and is no longer in
+     * the next answer.
      *
      * @return Vector of child StateMachine shared_ptrs (empty if no children)
      */

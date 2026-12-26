@@ -752,11 +752,8 @@ std::string SCXMLInvokeHandler::startInvokeInternal(const std::shared_ptr<IInvok
     SCE_LOG_DEBUG("SCXMLInvokeHandler: Handing {} value(s) to child session {}", handedValues.size(), childSessionId);
     session.smContext->get()->setHandedValues(std::move(handedValues));
 
-    // Add session to activeSessions_
-    activeSessions_.emplace(invokeid, std::move(session));
-
-    // Get reference to the session we just added (session was moved, can't use it anymore)
-    auto &activeSession = activeSessions_[invokeid];
+    // Track the session (session was moved, can't use it anymore)
+    InvokeSession &activeSession = keepSession(invokeid, std::move(session));
 
     // §scxml-6.4 test 338: Register invoke mapping BEFORE starting child
     // This ensures mapping is available when child's final state onentry sends events
@@ -785,7 +782,7 @@ std::string SCXMLInvokeHandler::startInvokeInternal(const std::shared_ptr<IInvok
         SCE_LOG_DEBUG("SCXMLInvokeHandler: Starting child StateMachine for invoke: {}", invokeid);
         if (!activeSession.smContext->get()->start()) {
             SCE_LOG_ERROR("SCXMLInvokeHandler: Failed to start child StateMachine for invoke: {}", invokeid);
-            activeSessions_.erase(invokeid);
+            releaseSession(invokeid);
             // Unregister mapping if we registered it above
             if (!sessionAlreadyExists) {
                 SessionRegistry::instance().unregisterInvokeMapping(parentSessionId, invokeid);
@@ -815,6 +812,18 @@ std::string SCXMLInvokeHandler::startInvokeInternal(const std::shared_ptr<IInvok
                  invokeid, childSessionId);
 
     return invokeid;
+}
+
+SCXMLInvokeHandler::InvokeSession &SCXMLInvokeHandler::keepSession(const std::string &invokeid, InvokeSession session) {
+    std::lock_guard<std::mutex> lock(sessionsMutex_);
+    return activeSessions_.emplace(invokeid, std::move(session)).first->second;
+}
+
+void SCXMLInvokeHandler::releaseSession(const std::string &invokeid) {
+    // Declared before the lock, so that the session goes after the lock does.
+    decltype(activeSessions_)::node_type released;
+    std::lock_guard<std::mutex> lock(sessionsMutex_);
+    released = activeSessions_.extract(invokeid);
 }
 
 bool SCXMLInvokeHandler::cancelInvoke(const std::string &invokeid) {
@@ -919,7 +928,10 @@ bool SCXMLInvokeHandler::cancelInvoke(const std::string &invokeid) {
     scriptEngine_.destroySession(session.sessionId);
 
     // Mark as inactive
-    session.isActive = false;
+    {
+        std::lock_guard<std::mutex> lock(sessionsMutex_);
+        session.isActive = false;
+    }
 
     // W3C SCXML Test 233, 234: Remove finalize script after cancellation
     // Script is no longer needed once invoke is cancelled
@@ -934,6 +946,7 @@ bool SCXMLInvokeHandler::cancelInvoke(const std::string &invokeid) {
 }
 
 bool SCXMLInvokeHandler::isInvokeActive(const std::string &invokeid) const {
+    std::lock_guard<std::mutex> lock(sessionsMutex_);
     auto it = activeSessions_.find(invokeid);
     return it != activeSessions_.end() && it->second.isActive;
 }
@@ -1248,6 +1261,7 @@ bool InvokeExecutor::executeInvokes(const std::vector<std::shared_ptr<IInvokeNod
 
     // Track invokes by session for cleanup
     if (!sessionInvokeIds.empty()) {
+        std::lock_guard<std::mutex> lock(handlersMutex_);
         sessionInvokes_[sessionId] = sessionInvokeIds;
     }
 
@@ -1342,7 +1356,7 @@ std::string InvokeExecutor::executeInvoke(const std::shared_ptr<IInvokeNode> &in
 
     // §scxml-6.4: Pre-register handler and invoke mapping BEFORE child starts (test 338)
     // This ensures mapping is available when child immediately completes and sends events
-    invokeHandlers_[invokeid] = handler;
+    keepHandler(invokeid, handler);
     SCE_LOG_DEBUG("InvokeExecutor: Pre-registered handler for invoke: {}", invokeid);
 
     // §scxml-6.4.1: a type the host serves starts no child session, so no session
@@ -1350,7 +1364,7 @@ std::string InvokeExecutor::executeInvoke(const std::shared_ptr<IInvokeNode> &in
     // state exits, which cancels the run through it.
     if (!scxmlHandler) {
         if (handler->startInvoke(invoke, sessionId, eventDispatcher_).empty()) {
-            invokeHandlers_.erase(invokeid);
+            releaseHandler(invokeid);
             return "";
         }
         return invokeid;
@@ -1368,7 +1382,7 @@ std::string InvokeExecutor::executeInvoke(const std::shared_ptr<IInvokeNode> &in
         SCE_LOG_ERROR("InvokeExecutor: Handler failed to start invoke of type: {}", invokeType);
 
         // Cleanup: Remove both handler registration and invoke mapping
-        invokeHandlers_.erase(invokeid);
+        releaseHandler(invokeid);
         SessionRegistry::instance().unregisterInvokeMapping(sessionId, invokeid);
 
         return "";
@@ -1383,13 +1397,22 @@ std::string InvokeExecutor::executeInvoke(const std::shared_ptr<IInvokeNode> &in
 }
 
 bool InvokeExecutor::cancelInvoke(const std::string &invokeid) {
-    auto handlerIt = invokeHandlers_.find(invokeid);
-    if (handlerIt == invokeHandlers_.end()) {
+    std::shared_ptr<IInvokeHandler> handler;
+    {
+        std::lock_guard<std::mutex> lock(handlersMutex_);
+        auto handlerIt = invokeHandlers_.find(invokeid);
+        if (handlerIt != invokeHandlers_.end()) {
+            handler = handlerIt->second;
+        }
+    }
+    if (!handler) {
         SCE_LOG_WARN("InvokeExecutor: Cannot cancel invoke - not found: {}", invokeid);
         return false;
     }
 
-    bool cancelled = handlerIt->second->cancelInvoke(invokeid);
+    bool cancelled = handler->cancelInvoke(invokeid);
+    // The tracking holds it alone again, so it goes where the tracking lets go.
+    handler.reset();
     if (cancelled) {
         cleanupInvoke(invokeid);
     }
@@ -1398,16 +1421,21 @@ bool InvokeExecutor::cancelInvoke(const std::string &invokeid) {
 }
 
 size_t InvokeExecutor::cancelInvokesForSession(const std::string &sessionId) {
-    auto sessionIt = sessionInvokes_.find(sessionId);
-    if (sessionIt == sessionInvokes_.end()) {
+    // Taken off the tracking before the first cancel: each one takes the id it
+    // cancelled out of what is tracked, and would move the list under this walk.
+    std::vector<std::string> invokeIds;
+    {
+        std::lock_guard<std::mutex> lock(handlersMutex_);
+        auto sessionIt = sessionInvokes_.find(sessionId);
+        if (sessionIt != sessionInvokes_.end()) {
+            invokeIds = std::move(sessionIt->second);
+            sessionInvokes_.erase(sessionIt);
+        }
+    }
+    if (invokeIds.empty()) {
         SCE_LOG_DEBUG("InvokeExecutor: No invokes to cancel for session: {}", sessionId);
         return 0;
     }
-
-    // Taken off the tracking before the first cancel: each one takes the id it
-    // cancelled out of what is tracked, and would move the list under this walk.
-    const std::vector<std::string> invokeIds = std::move(sessionIt->second);
-    sessionInvokes_.erase(sessionIt);
 
     size_t cancelledCount = 0;
 
@@ -1429,7 +1457,7 @@ size_t InvokeExecutor::cancelAllInvokes() {
     size_t cancelledCount = 0;
 
     // Cancel all active invokes
-    for (auto &[invokeid, handler] : invokeHandlers_) {
+    for (const auto &[invokeid, handler] : trackedHandlers()) {
         if (handler->isInvokeActive(invokeid)) {
             if (handler->cancelInvoke(invokeid)) {
                 cancelledCount++;
@@ -1438,8 +1466,11 @@ size_t InvokeExecutor::cancelAllInvokes() {
     }
 
     // Clear all tracking
-    invokeHandlers_.clear();
-    sessionInvokes_.clear();
+    releaseAllHandlers();
+    {
+        std::lock_guard<std::mutex> lock(handlersMutex_);
+        sessionInvokes_.clear();
+    }
 
     SCE_LOG_INFO("InvokeExecutor: Cancelled {} invokes", cancelledCount);
     return cancelledCount;
@@ -1448,11 +1479,13 @@ size_t InvokeExecutor::cancelAllInvokes() {
 bool InvokeExecutor::isInvokeActive(const std::string &invokeid) const {
     // Simply check if the invoke ID is registered in invokeHandlers_
     // This handles both pre-registered (to prevent duplicates) and fully active invokes
+    std::lock_guard<std::mutex> lock(handlersMutex_);
     auto handlerIt = invokeHandlers_.find(invokeid);
     return handlerIt != invokeHandlers_.end();
 }
 
 std::string InvokeExecutor::getStatistics() const {
+    std::lock_guard<std::mutex> lock(handlersMutex_);
     std::ostringstream stats;
     stats << "InvokeExecutor Statistics:\n";
     stats << "  Active invokes: " << invokeHandlers_.size() << "\n";
@@ -1472,6 +1505,7 @@ void InvokeExecutor::setParentStateMachine(std::shared_ptr<StateMachine> stateMa
     SCE_LOG_DEBUG("InvokeExecutor: Parent StateMachine set: {}", (void *)stateMachine.get());
 
     // Forward to all handlers that support it (currently only SCXML handler)
+    std::lock_guard<std::mutex> lock(handlersMutex_);
     for (const auto &[invokeid, handler] : invokeHandlers_) {
         auto scxmlHandler = std::dynamic_pointer_cast<SCXMLInvokeHandler>(handler);
         if (scxmlHandler) {
@@ -1489,6 +1523,7 @@ std::vector<std::shared_ptr<StateMachine>> InvokeExecutor::getAutoForwardSession
     std::vector<std::shared_ptr<StateMachine>> result;
 
     // Iterate through all handlers and collect autoForward sessions
+    std::lock_guard<std::mutex> lock(handlersMutex_);
     for (const auto &[invokeid, handler] : invokeHandlers_) {
         // Check if handler is SCXML type
         if (handler->getType() == "scxml") {
@@ -1507,6 +1542,7 @@ std::vector<std::shared_ptr<StateMachine>> InvokeExecutor::getAllInvokedSessions
     std::vector<std::shared_ptr<StateMachine>> result;
 
     // Iterate through all handlers and collect ALL active sessions (for visualization)
+    std::lock_guard<std::mutex> lock(handlersMutex_);
     for (const auto &[invokeid, handler] : invokeHandlers_) {
         // Check if handler is SCXML type
         if (handler->getType() == "scxml") {
@@ -1521,19 +1557,48 @@ std::vector<std::shared_ptr<StateMachine>> InvokeExecutor::getAllInvokedSessions
     return result;
 }
 
+void InvokeExecutor::keepHandler(const std::string &invokeid, std::shared_ptr<IInvokeHandler> handler) {
+    // Swapped in, so that one it takes the place of goes after the lock does.
+    std::lock_guard<std::mutex> lock(handlersMutex_);
+    invokeHandlers_[invokeid].swap(handler);
+}
+
+void InvokeExecutor::releaseHandler(const std::string &invokeid) {
+    // Declared before the lock, so that the handler goes after the lock does.
+    decltype(invokeHandlers_)::node_type released;
+    std::lock_guard<std::mutex> lock(handlersMutex_);
+    released = invokeHandlers_.extract(invokeid);
+}
+
+void InvokeExecutor::releaseAllHandlers() {
+    // Declared before the lock, so that the handlers go after the lock does.
+    decltype(invokeHandlers_) released;
+    std::lock_guard<std::mutex> lock(handlersMutex_);
+    released.swap(invokeHandlers_);
+}
+
+std::vector<std::pair<std::string, std::shared_ptr<IInvokeHandler>>> InvokeExecutor::trackedHandlers() const {
+    std::lock_guard<std::mutex> lock(handlersMutex_);
+    return std::vector<std::pair<std::string, std::shared_ptr<IInvokeHandler>>>(invokeHandlers_.begin(),
+                                                                                invokeHandlers_.end());
+}
+
 void InvokeExecutor::cleanupInvoke(const std::string &invokeid) {
     // Remove from handler tracking
-    invokeHandlers_.erase(invokeid);
+    releaseHandler(invokeid);
 
     // Remove from session tracking
-    for (auto &[sessionId, invokeIds] : sessionInvokes_) {
-        auto it = std::find(invokeIds.begin(), invokeIds.end(), invokeid);
-        if (it != invokeIds.end()) {
-            invokeIds.erase(it);
-            if (invokeIds.empty()) {
-                sessionInvokes_.erase(sessionId);
+    {
+        std::lock_guard<std::mutex> lock(handlersMutex_);
+        for (auto &[sessionId, invokeIds] : sessionInvokes_) {
+            auto it = std::find(invokeIds.begin(), invokeIds.end(), invokeid);
+            if (it != invokeIds.end()) {
+                invokeIds.erase(it);
+                if (invokeIds.empty()) {
+                    sessionInvokes_.erase(sessionId);
+                }
+                break;
             }
-            break;
         }
     }
 
@@ -1544,6 +1609,7 @@ std::string InvokeExecutor::getFinalizeScriptForChildSession(const std::string &
     SCE_LOG_DEBUG("InvokeExecutor: Looking up finalize script for child session: {}", childSessionId);
 
     // Iterate through all handlers to find the one with matching child session
+    std::lock_guard<std::mutex> lock(handlersMutex_);
     for (const auto &[invokeid, handler] : invokeHandlers_) {
         // Check if handler is SCXML type
         if (handler->getType() == "scxml") {
@@ -1562,6 +1628,7 @@ std::string InvokeExecutor::getFinalizeScriptForChildSession(const std::string &
 
 bool InvokeExecutor::shouldFilterCancelledInvokeEvent(const std::string &childSessionId) const {
     // W3C SCXML Test 252: Check all handlers to see if child session is from cancelled invoke
+    std::lock_guard<std::mutex> lock(handlersMutex_);
     for (const auto &[invokeid, handler] : invokeHandlers_) {
         if (handler->getType() == "scxml") {
             auto scxmlHandler = std::dynamic_pointer_cast<SCXMLInvokeHandler>(handler);
@@ -1724,6 +1791,7 @@ std::string SCXMLInvokeHandler::loadSCXMLFromFile(const std::string &filepath, c
 std::vector<std::shared_ptr<StateMachine>>
 SCXMLInvokeHandler::getAutoForwardSessions(const std::string &parentSessionId) {
     std::vector<std::shared_ptr<StateMachine>> result;
+    std::lock_guard<std::mutex> lock(sessionsMutex_);
     for (auto &[invokeid, session] : activeSessions_) {
         if (session.isActive && session.parentSessionId == parentSessionId && session.autoForward) {
             if (session.smContext) {
@@ -1739,6 +1807,7 @@ SCXMLInvokeHandler::getAutoForwardSessions(const std::string &parentSessionId) {
 std::vector<std::shared_ptr<StateMachine>>
 SCXMLInvokeHandler::getAllInvokedSessions(const std::string &parentSessionId) {
     std::vector<std::shared_ptr<StateMachine>> result;
+    std::lock_guard<std::mutex> lock(sessionsMutex_);
     for (auto &[invokeid, session] : activeSessions_) {
         if (session.isActive && session.parentSessionId == parentSessionId) {
             if (session.smContext) {
@@ -2014,7 +2083,7 @@ void InvokeExecutor::captureInvokeState(std::vector<InvokeSnapshot> &out) const 
     // Capture all active invocations
     // Zero Duplication: Iterate through handlers and delegate to them
 
-    for (const auto &[invokeid, handler] : invokeHandlers_) {
+    for (const auto &[invokeid, handler] : trackedHandlers()) {
         if (!handler->isInvokeActive(invokeid)) {
             continue;
         }
@@ -2057,25 +2126,17 @@ void InvokeExecutor::restoreInvokeState(const std::vector<InvokeSnapshot> &invok
     // CRITICAL FIX: Cancel ALL existing invokes before restoration (Test 192 reset bug)
     // Without this, old invoke sessions remain active in JSEngine with stale invoke mappings
     // causing event routing to fail when parent sends events to child after reset()
-    SCE_LOG_INFO("InvokeExecutor: Cancelling {} existing invocations before restoration", invokeHandlers_.size());
-
-    // Create a copy of invoke IDs to avoid iterator invalidation during cancellation
-    std::vector<std::string> existingInvokeIds;
-    for (const auto &[invokeid, handler] : invokeHandlers_) {
-        existingInvokeIds.push_back(invokeid);
-    }
+    SCE_LOG_INFO("InvokeExecutor: Cancelling existing invocations before restoration");
 
     // Cancel each existing invoke
-    for (const auto &invokeid : existingInvokeIds) {
-        auto it = invokeHandlers_.find(invokeid);
-        if (it != invokeHandlers_.end() && it->second) {
-            it->second->cancelInvoke(invokeid);
-            SCE_LOG_DEBUG("InvokeExecutor: Cancelled existing invoke: {}", invokeid);
-        }
+    for (const auto &[invokeid, handler] : trackedHandlers()) {
+        handler->cancelInvoke(invokeid);
+        SCE_LOG_DEBUG("InvokeExecutor: Cancelled existing invoke: {}", invokeid);
     }
 
-    // Clear handlers map (handlers were already cancelled above)
-    invokeHandlers_.clear();
+    // Let go of the handlers (already cancelled above), and with them of the old
+    // child sessions, before a restored one takes the id of one of theirs
+    releaseAllHandlers();
     SCE_LOG_INFO("InvokeExecutor: Cleared all existing invoke handlers before restoration");
 
     SCE_LOG_INFO("InvokeExecutor: Restoring {} invocations", invokes.size());
@@ -2100,7 +2161,7 @@ void InvokeExecutor::restoreInvokeState(const std::vector<InvokeSnapshot> &invok
         handler->setParentStateMachine(parentSM);
 
         // Register handler
-        invokeHandlers_[snapshot.invokeId] = handler;
+        keepHandler(snapshot.invokeId, handler);
 
         // Restore invoke with isRestoration=true (skip completion callback and start())
         handler->startInvokeWithSessionId(invokeNode,                // Temporary InvokeNode with captured content

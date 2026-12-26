@@ -31,6 +31,7 @@
 #include <functional>
 #include <gtest/gtest.h>
 #include <memory>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -244,6 +245,93 @@ TEST_F(ARunIsReadWhileAnotherThreadDrivesIt, WhatADriveRecordsIsReadAsACopy) {
     EXPECT_EQ(sm->getLastTransitionSource(), counting);
     EXPECT_EQ(sm->getLastTransitionTarget(), ended);
     EXPECT_EQ(sm->getLastTransitionIndex(), 1);
+}
+
+// A hundred children, each invoked and cancelled on the scheduler's thread, while
+// the host's thread asks which there are and reads the one it is given. The
+// parent leaves the invoking state on an event its child sends a millisecond
+// after it is entered, so in every turn there is a child for the host to see and
+// no thread that runs. The answer names no child but one of the document's, never
+// two at once, and none once the run has ended.
+//
+// The question is asked many times over before anything else is: the machine's
+// other answers are taken under locks the drive takes too, which would order the
+// question behind the drive's last step and hide that nothing else does.
+TEST_F(ARunIsReadWhileAnotherThreadDrivesIt, WhichChildrenItHasIsReadWhileTheyComeAndGo) {
+    constexpr int TURNS = 100;
+    constexpr int QUESTIONS = 32;
+    const std::string waits = "the_child_waits";
+    auto sm = prepare(R"scxml(<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript"
+       initial="the_state_with_a_child" name="children_are_read_from_another_thread">
+  <datamodel>
+    <data id="taken" expr="0"/>
+  </datamodel>
+  <state id="the_state_with_a_child">
+    <invoke type="scxml" id="the_child">
+      <content>
+        <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript"
+               initial="the_child_waits" name="a_child_that_waits_to_be_cancelled">
+          <state id="the_child_waits">
+            <onentry>
+              <send target="#_parent" event="seen_long_enough" delay="1ms"/>
+            </onentry>
+          </state>
+        </scxml>
+      </content>
+    </invoke>
+    <transition event="seen_long_enough" cond="taken &lt; )scxml" +
+                      std::to_string(TURNS - 1) + R"scxml(" target="the_state_without_one">
+      <assign location="taken" expr="taken + 1"/>
+    </transition>
+    <transition event="seen_long_enough" target="the_run_has_had_all_its_children"/>
+  </state>
+  <state id="the_state_without_one">
+    <onentry>
+      <send event="due" delay="1ms"/>
+    </onentry>
+    <transition event="due" target="the_state_with_a_child"/>
+  </state>
+  <final id="the_run_has_had_all_its_children"/>
+</scxml>)scxml");
+
+    // The first answer that no moment of this run has, or empty.
+    std::string wrong;
+    std::set<std::string> seen;
+    const auto read = [&] {
+        const std::vector<std::shared_ptr<StateMachine>> children = sm->getInvokedChildren();
+        if (children.size() > 1) {
+            wrong = std::to_string(children.size()) + " children at once";
+        }
+        for (const auto &child : children) {
+            // None between two states: before its start and once it is cancelled.
+            const std::string state = child->getCurrentState();
+            if (!state.empty() && state != waits) {
+                wrong = "a child is in '" + state + "'";
+            }
+            if (child->isInFinalState()) {
+                wrong = "a child that has no <final> ended in '" + child->terminalState().value_or("<none>") + "'";
+            }
+            if (!child->getInvokedChildren().empty()) {
+                wrong = "a child that invokes nothing has a child";
+            }
+            seen.insert(child->getSessionId());
+        }
+    };
+
+    ASSERT_TRUE(sm->start());
+    ASSERT_TRUE(askUntil([&] {
+        for (int question = 0; question < QUESTIONS; ++question) {
+            read();
+        }
+        return !wrong.empty() || sm->isInFinalState();
+    })) << "the run did not end after the host saw "
+        << seen.size() << " child(ren)";
+    EXPECT_EQ(wrong, "");
+
+    EXPECT_TRUE(sm->getInvokedChildren().empty()) << "the run has ended, and a child of it is left";
+    EXPECT_GT(seen.size(), 0u) << "the host never saw a child, so this case read none";
+    EXPECT_LE(seen.size(), static_cast<size_t>(TURNS));
 }
 
 }  // namespace SCE::Tests
