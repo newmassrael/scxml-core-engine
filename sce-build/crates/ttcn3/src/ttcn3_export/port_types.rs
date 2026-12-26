@@ -5,7 +5,9 @@
 //! (docs/SCE_TEST_PROFILE.md §2.2, §9.2 E3, §11.3): its messages in document
 //! order, each with its direction stated, so the port type's `in` and `out`
 //! lists are stated explicitly, as Eclipse Titan requires
-//! (ADR 0091 answer 1); and its map parameters in document order, as the
+//! (ADR 0091 answer 1), and last, where it takes in what the system under test
+//! sends as octets, the record of those no codec reads (docs/adr/0102,
+//! amendment of 2026-12-26); and its map parameters in document order, as the
 //! `map param` list of the port type (docs/adr/0247, D12; -1 §6.2.9).
 //!
 //! What is written is a model of the port type ([`PortTypeView`]); the
@@ -16,9 +18,9 @@ use serde::Serialize;
 use super::behaviour::Source;
 use super::names::{Declared, Namespace};
 use super::reach::Reach;
-use super::types::{message_type_expr, type_expr, Site, TypeExpr};
+use super::types::{message_type_expr, takes_octets, type_expr, Site, TypeExpr, UNREADABLE_OCTETS};
 use crate::forge::error::{ForgeError, Located};
-use crate::forge::model::ForgeDocument;
+use crate::forge::model::{ForgeDocument, TestMessageDirection};
 
 /// A port type as the export writes it.
 #[derive(Debug, Clone, Serialize)]
@@ -34,7 +36,8 @@ pub struct PortTypeView {
 
 /// One message of a port type: its direction (`in`, `out` or `inout`) and
 /// the record it is a value of, or the octets message type of its bound
-/// (docs/adr/0102, amendment of 2026-12-23).
+/// (docs/adr/0102, amendment of 2026-12-23), or the record of octets no codec
+/// reads.
 #[derive(Debug, Clone, Serialize)]
 pub struct MessageView {
     pub direction: &'static str,
@@ -81,6 +84,14 @@ pub(super) fn port_types(
             messages.push(MessageView {
                 direction: message.direction.as_attr(),
                 ty: message_type_expr(message, &document.scope, &site)?,
+            });
+        }
+        if takes_octets(port_type, &document.parsed.imports) {
+            messages.push(MessageView {
+                direction: TestMessageDirection::In.as_attr(),
+                ty: TypeExpr::Ref {
+                    name: UNREADABLE_OCTETS.to_string(),
+                },
             });
         }
         let mut map_parameters = Vec::new();

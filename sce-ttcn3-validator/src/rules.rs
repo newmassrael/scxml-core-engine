@@ -211,8 +211,9 @@ pub enum When {
     /// (docs/adr/0102, section 1.3).
     Binds,
     /// The first port type, by its unit name, that lists the octets message
-    /// type of its bound, which the types module declares once (docs/adr/0102,
-    /// amendment of 2026-12-23).
+    /// type of its bound, or that takes in octets a codec may not read: the
+    /// types module declares the type, or the record of such octets, once
+    /// (docs/adr/0102, amendments of 2026-12-23 and 2026-12-26).
     DeclaresOctets,
 }
 
@@ -328,7 +329,8 @@ mod tests {
 
     /// The suite is translated twice and always, and a third time where it
     /// binds a codec message type to a consumer's module; a port type twice
-    /// where it declares an octets message type; a test case only
+    /// where it declares an octets message type or the record of octets no
+    /// codec reads; a test case only
     /// where the suite executes it; a variable only where it is no module
     /// parameter.
     #[test]

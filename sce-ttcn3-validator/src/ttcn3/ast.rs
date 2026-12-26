@@ -19,8 +19,8 @@ pub struct Module {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Definition {
     /// `type integer`, `type enumerated`, `type record`, `type union`,
-    /// `type octetstring`; a record with the text of its `with { encode "…" }` attribute, where it
-    /// writes one (docs/adr/0102, section 1.4).
+    /// `type octetstring`; a record with the text of its
+    /// `with { encode "…" }` attribute, where it writes one (docs/adr/0102, section 1.4).
     Type {
         name: String,
         body: TypeBody,
@@ -103,6 +103,9 @@ pub enum TypeExpr {
     /// A type by its name: a definition of a module, or `integer`.
     Named(String),
     Boolean,
+    /// The name of a type, in a record of octets no codec reads (docs/adr/0102,
+    /// amendment of 2026-12-26).
+    Charstring,
     UniversalCharstring,
     Octetstring,
     RecordOf {

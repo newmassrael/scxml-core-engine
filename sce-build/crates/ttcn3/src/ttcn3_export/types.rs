@@ -11,7 +11,9 @@
 //! union the suite reaches, and for each record, union and enum the record
 //! view of a codec message type holds (docs/adr/0102, sections 1.4 and 4), in
 //! the order of their names, among them the octets message type of each bound
-//! a port type lists (docs/adr/0102, amendment of 2026-12-23); and, for each
+//! a port type lists (docs/adr/0102, amendment of 2026-12-23) and, where a port
+//! type takes in what the system under test sends as octets, the record of
+//! those no codec reads ([`UNREADABLE_OCTETS`]); and, for each
 //! type a system port of the suite carries, the external functions that encode
 //! and decode it, which the export declares and does not implement.
 //!
@@ -32,7 +34,7 @@ use super::reach::{Reach, Reached};
 use crate::forge::error::{ForgeError, GenerateError, Located, SourceLocation};
 use crate::forge::model::{
     octets_type_name, CodecEncoding, EnumModel, EventSchemaModel, ForgeDocument, ForgeImport,
-    ForgeKind, SceType, TestPortMessage, TestSuiteModel, UnionModel,
+    ForgeKind, SceType, TestPortMessage, TestPortTypeModel, TestSuiteModel, UnionModel,
 };
 use crate::forge::record_view::MessageView;
 use crate::forge::stdlib;
@@ -79,6 +81,14 @@ impl<'a> TypesModuleText<'a> {
         }
     }
 }
+
+/// The record of octets no codec reads (docs/adr/0102, amendment of
+/// 2026-12-26): what a test port appends to its queue for octets the decoding
+/// function of their type does not read whole. A queue of a TTCN-3 port holds
+/// values of the types the port lists, so every port type that takes octets in
+/// lists it ([`takes_octets`]). No template of the suite is of it, so no receive
+/// with a template takes one, and a receive any does.
+pub const UNREADABLE_OCTETS: &str = "unreadable_octets";
 
 /// The names the codec functions' parameters take: the message and its
 /// octets.
@@ -289,18 +299,25 @@ pub enum TypeExpr {
     Ref { name: String },
     #[serde(rename = "boolean")]
     Boolean,
+    /// A text of no bound in ISO/IEC 646 characters: the name of a type, which
+    /// is one (docs/SCE_TEST_PROFILE.md §9.5).
+    #[serde(rename = "charstring")]
+    Charstring,
     /// A `string[N]`: TTCN-3 counts its length in characters, so the bound,
     /// in bytes of UTF-8, is stated beside it and held by the codec.
     #[serde(rename = "universal charstring")]
     Text { max_utf8_bytes: u32 },
     /// A `bytes[N]`, its bound in octets, stated beside it as a text's is;
     /// `min_octets` its exact length, where a codec states one (a CBOR
-    /// entry's `sce:length`, docs/adr/0102, section 4.3).
+    /// entry's `sce:length`, docs/adr/0102, section 4.3). `max_octets` is none
+    /// of the octets no codec reads alone, which are kept whole however many
+    /// they are ([`UNREADABLE_OCTETS`]).
     #[serde(rename = "octetstring")]
     Octets {
         #[serde(skip_serializing_if = "Option::is_none")]
         min_octets: Option<u32>,
-        max_octets: u32,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        max_octets: Option<u32>,
     },
     /// A `list<T>[M..N]`: `record length (M .. N) of T`.
     #[serde(rename = "record of")]
@@ -405,6 +422,25 @@ pub(super) fn octets_messages(
     })
 }
 
+/// Whether the port type `model`, whose document imports `imports`, takes in what
+/// the system under test sends as octets: a message of its `in` list is of a
+/// codec, or of the octets message type. Its queue then holds octets no codec
+/// reads as well (docs/adr/0102, amendment of 2026-12-26).
+///
+/// It is asked of the port type alone and not of the ports of it: a `map` asks
+/// that the component's port type take in all the system's does (ES 201 873-1
+/// §21.1.1 c), so a rule that listed the record for the system's alone would
+/// refuse the map of two port types.
+pub(super) fn takes_octets(model: &TestPortTypeModel, imports: &[ForgeImport]) -> bool {
+    model.messages.iter().any(|message| {
+        message.direction.is_in()
+            && (message.octets().is_some()
+                || imports
+                    .iter()
+                    .any(|i| i.alias == message.schema && i.kind == ForgeKind::Codec))
+    })
+}
+
 /// The TTCN-3 type of the message `message` of a port type, read in `scope`:
 /// the record of its event schema or the record view of its codec, or the
 /// octets message type of its bound, by its name.
@@ -462,7 +498,7 @@ pub(super) fn type_expr(
         }),
         TypeOf::Bytes { max } => Ok(TypeExpr::Octets {
             min_octets: None,
-            max_octets: max.max,
+            max_octets: Some(max.max),
         }),
         TypeOf::Record { alias } => scope
             .records
@@ -680,6 +716,25 @@ pub(super) fn types_module(
             },
         ));
     }
+    // docs/adr/0102, amendment of 2026-12-26: the record of octets no codec
+    // reads, declared once, by the first port type that takes octets in.
+    let taking = reach
+        .sorted()
+        .into_iter()
+        .find(|document| match &document.parsed.document {
+            ForgeDocument::TestPortType(model) => takes_octets(model, &document.parsed.imports),
+            _ => false,
+        });
+    if let Some(port_type) = taking {
+        names.definition(
+            UNREADABLE_OCTETS,
+            Declared::made("the record of octets no codec reads", port_type.origin()),
+        )?;
+        defined.push((
+            UNREADABLE_OCTETS.to_string(),
+            unreadable_octets(port_type.source("E1")),
+        ));
+    }
     let messages = message_types(reach)?;
     let mut encodes = BTreeMap::new();
     let mut held = Held::default();
@@ -706,6 +761,34 @@ pub(super) fn types_module(
         encodes,
         consumer_modules: bindings.modules(),
     })
+}
+
+/// The record [`UNREADABLE_OCTETS`], declared for the port type `source` names:
+/// the name of the type the octets were to be of, and the octets as they came,
+/// whole, so their count is the length of what was sent.
+fn unreadable_octets(source: Source) -> TypeDef {
+    let field = |name: &str, ty: TypeExpr| Field {
+        name: name.to_string(),
+        ty,
+        optional: false,
+    };
+    TypeDef::Record {
+        name: UNREADABLE_OCTETS.to_string(),
+        event: None,
+        line: None,
+        fields: vec![
+            field("message_type", TypeExpr::Charstring),
+            field(
+                "octets",
+                TypeExpr::Octets {
+                    min_octets: None,
+                    max_octets: None,
+                },
+            ),
+        ],
+        module: None,
+        source,
+    }
 }
 
 /// A codec a document of the suite names as a message type (docs/adr/0102,

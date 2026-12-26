@@ -363,6 +363,7 @@ impl Parser {
                 TypeExpr::UniversalCharstring
             }
             "boolean" => TypeExpr::Boolean,
+            "charstring" => TypeExpr::Charstring,
             "octetstring" => TypeExpr::Octetstring,
             "record" if self.eat_word("length") => {
                 self.punct("(")?;
