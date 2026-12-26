@@ -44,7 +44,7 @@
       <assign location="answered" expr="answered + 1"/>
     </transition>
     <transition event="error.execution" type="internal">
-      <assign location="refused" expr="refused + 1"/>
+      <assign location="refused" expr="saturatingAdd(refused, 1)"/>
     </transition>
   </state>
 </scxml>
