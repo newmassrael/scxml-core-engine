@@ -666,9 +666,11 @@
         </if>
 
         <!-- The parameters of the query. One the protocol does not have is
-             ignored (RFC 7644, section 3.4.2). -->
+             ignored (RFC 7644, section 3.4.2), and so is an empty one, but for
+             a filter: an empty text is none, and every resource is no answer
+             to it. -->
         <foreach array="request.query" item="given">
-          <if cond="w.status === 0 &amp;&amp; given.value !== ''">
+          <if cond="w.status === 0 &amp;&amp; (given.value !== '' || given.name === 'filter')">
             <assign location="w.given" expr="given.value"/>
             <if cond="given.name === 'attributes' || given.name === 'excludedAttributes'">
               <if cond="given.name === 'attributes'">
