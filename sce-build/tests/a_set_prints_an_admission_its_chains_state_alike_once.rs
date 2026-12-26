@@ -1968,7 +1968,7 @@ fn a_chain_no_build_names_is_read_straight_out_of_line_and_answers_what_its_walk
         let set = reading_by_tables(dir.path(), said);
         for (name, _) in READING {
             let code = shared_set::flat(set.code(name));
-            for unsaid in ["Straight", "SoleLast", "--inline-chain"] {
+            for unsaid in ["SoleLast", "--inline-chain"] {
                 assert!(
                     !code.contains(unsaid),
                     "{said:?}: {name} names `{unsaid}`:\n{code}"

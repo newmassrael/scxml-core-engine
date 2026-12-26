@@ -130,18 +130,17 @@
 //! the walker, the judgements and the reads of a body, with their bytes, at
 //! both profiles, and their disassembly where it is asked for.
 //!
-//! Four more read one chain that knows one identity (`sole`, docs/adr/0173,
+//! Three more read one chain that knows one identity (`sole`, docs/adr/0173,
 //! decision 4, amendment of 2026-12-25), the shape a message's one extension
 //! it may leave out takes: its entry kept, its body read by a codec. No golden
 //! holds a site its build reads in place, so the chain is stated here as
 //! generated code states a set's, over the walks set's entry codec and the
 //! set's bodies: at a site read out of line, by the walker and by the
-//! straight read; at the site of a chain its build names, which reads its one
-//! last entry in place and any other frame by that straight read
-//! (`SoleLast`, docs/adr/0225, D7, fifteenth amendment); and at a site that
-//! holds the straight read's loop (`Straight`). The script holds that the
-//! last three reach no walker and no judgement of a set and that the last
-//! reaches no walk out of line, and prints the four with their bytes, and
+//! straight read; and at the site of a chain its build names, which reads its
+//! one last entry in place and any other frame by that straight read
+//! (`SoleLast`, docs/adr/0225, D7, fifteenth amendment). The script holds that
+//! the last two reach no walker and no judgement of a set and that both reach
+//! the straight read out of line, and prints the three with their bytes, and
 //! their disassembly where it is asked for.
 //!
 //! Two more read one message of many chains (`message`, docs/adr/0225, D7,
@@ -171,7 +170,7 @@ use sce_forge_runtime::codec::{
     ChainBodies, ChainBodiesShown, ChainEnd, ChainHook, ChainRules, ChainScanTable, ChainSite,
     ChainSiteRule, ChainTable, ChainTables, CodecError, Copying, CountSink, EntryRefused, FrameRun,
     HoldsBytes, HoldsList, Kept, Lent, Maybe, OnBytes, Repeat, RunWalk, SceBytes, SceCursor,
-    SceReader, SliceSink, SoleLast, Span, Straight, Unfilled, NO_PLACE, NO_PLACES,
+    SceReader, SliceSink, SoleLast, Span, Unfilled, NO_PLACE, NO_PLACES,
 };
 use sce_forge_runtime::table::{
     CodecRow, CodecTable, Form, StatedScalar, TableForm, TableKey, TableType,
@@ -1321,11 +1320,6 @@ const SOLE_SHARED: ChainSiteRule<AdmitsReading<SoleChains, SetBodies>> =
 const SOLE_LAST: ChainSiteRule<SoleLast<SoleChains, SetBodies, 0, 0>> =
     ChainSiteRule::new(&SOLE_SITE, 0, SoleLast::new().placing(0, NO_PLACES));
 
-/// The rule of a site of the chain that holds the loop of its straight read,
-/// which the bytes of the entry read in place are read against.
-const SOLE_NAMED: ChainSiteRule<Straight<AdmitsReading<SoleChains, SetBodies>>> =
-    ChainSiteRule::new(&SOLE_SITE, 0, Straight::of(SOLE_ADMITS));
-
 /// The hook of the reads of the chain of one identity: shown each entry and no
 /// body, a type of its own so that the walks of the reads handed it are told
 /// apart.
@@ -1446,27 +1440,6 @@ pub unsafe extern "C" fn sce_codec_frame_sole_last_decode(
     let mut hook = Sole::default();
     let read = SceCursor::new(frame).read_frame_by(ByDocument, &mut hook, |reader, hook| {
         sole(reader, out, hook, SOLE_LAST)
-    });
-    lent(read, hook.shown)
-}
-
-/// [`sce_codec_frame_sole_by_document_decode`] at a site that holds the loop of
-/// its straight read.
-///
-/// # Safety
-///
-/// As [`sce_codec_frame_sole_walked_decode`].
-#[no_mangle]
-pub unsafe extern "C" fn sce_codec_frame_sole_straight_decode(
-    bytes: *const u8,
-    len: usize,
-    out: *mut c_void,
-) -> i64 {
-    let frame: &'static [u8] = core::slice::from_raw_parts(bytes, len);
-    let out = &mut *out.cast::<SoleView<'static>>();
-    let mut hook = Sole::default();
-    let read = SceCursor::new(frame).read_frame_by(ByDocument, &mut hook, |reader, hook| {
-        sole(reader, out, hook, SOLE_NAMED)
     });
     lent(read, hook.shown)
 }

@@ -396,7 +396,7 @@ pub use crate::chain::{
     ChainScanRule, ChainScanTable, ChainSiteRule, ChainTables, EntryAdmitted, EntryCarriers,
     HeldFirst, HoldsFirst, JudgedBy, KeepsBodies, KeepsOf, Kept, KeptBodies, KeptEntry, KeptPlace,
     KeptPlaceOf, KeptPlaces, KnownBody, NoFirst, Rank, RefusedFor, Repeat, SiteAdmitted, SoleLast,
-    Straight, KNOWN_IDENTITIES, NO_BODIES, NO_PLACE, NO_PLACES,
+    KNOWN_IDENTITIES, NO_BODIES, NO_PLACE, NO_PLACES,
 };
 // The vocabulary of a codec table's rows and of a chain's rule as data
 // (docs/adr/0180, D4).
@@ -3673,9 +3673,9 @@ mod tests {
     /// 39 to 54 bytes at each of 17 sites and by 263 in a walk with one caller,
     /// which had been folded at its rule. So the runtime writes a rule field
     /// by field in two places, the constant a codec makes it in
-    /// (`ChainSiteRule::new`) and the rule of the admission a site read in place
-    /// wraps (`ChainSiteRule::admitting`), whose walk judges by it
-    /// (`Straight`, `SoleLast`).
+    /// (`ChainSiteRule::new`) and the rule of the admission that a site that
+    /// reads its last entry in place wraps (`ChainSiteRule::admitting`), whose
+    /// walk judges by it (`SoleLast`).
     ///
     /// It reads the source, not an image: that a compiler hands the constant by
     /// its address is the compiler's, and is measured on an image.
@@ -3690,11 +3690,6 @@ mod tests {
             chain.matches("ChainSiteRule {").count(),
             1,
             "a rule is made of the parts of another at one place"
-        );
-        let straight = region(chain, "impl<A: Admits> Admits for Straight<A> {", "\n}\n");
-        assert!(
-            straight.contains("A::walked(rule.admitting(rule.admit.0))"),
-            "a site read in place makes the rule of the admission it wraps:\n{straight}"
         );
         let last = region(
             chain,

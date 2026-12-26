@@ -1350,6 +1350,9 @@ the two and the walker answering alike.
   carrier and the one identity it states. Where the carrier is the entry's first field and both lie in its first byte,
   the byte is known. `SoleLast` computes it from the two tables (`sole_head`) in the constant of the site's rule, so a
   chain with no such byte does not compile, and one a feature leaves the identity out of is read by the shared walk.
+- **The loop in place is gone.** `Straight`, the admission of a site that held it, is out of the runtime: no generated
+  text prints it since a name buys an entry, and a type no build makes is code no gate reads. The rank of an entry is
+  counted by `rank_counted` alone, as the twelfth amendment left it but for such a site.
 - **How the site says it.** The rule of the site is printed at `SoleLast<Tables, Bodies, ADMIT, SCAN>` in place of
   `AdmitsReading<Tables, Bodies>`, the two places constants of the type, so the byte is a constant whatever the compiler
   knows of the rule it is handed. A read by the document's own set (`ByDocument`) takes the short road; one by a set
@@ -1689,10 +1692,9 @@ No verdict moves, and no byte a codec reads or writes.
   `the_message_the_codec_probe_weighs_is_generated_by_the_lists_it_states`, holds the message's document and lists to
   each other where no MCU target is.
 - `backends/rust/forge-runtime/src/chain.rs`, `tests` (D7, twelfth amendment): the rank of an entry is read by one call
-  of the one count, once for each entry, in the walk by a set and in the straight read out of line, and by none where
-  the site holds its walk in place (`a_rank_is_read_by_one_shared_call_but_where_a_site_holds_its_walk_in_place`); and
-  a keep of no bodies finds no place and is no larger than one of some
-  (`a_keep_of_no_bodies_holds_no_place_and_takes_no_word_to_say_so`).
+  of the one count, once for each entry, in the walk by a set and in the straight read out of line
+  (`a_rank_is_read_by_one_shared_call_in_every_walk_out_of_line`); and a keep of no bodies finds no place and is no
+  larger than one of some (`a_keep_of_no_bodies_holds_no_place_and_takes_no_word_to_say_so`).
 - `backends/rust/forge-runtime/src/table/layout.rs`, `tests` (D7, twelfth amendment): a `Maybe` written by `set` is the
   one `some` makes of the value, over none and over another value, for values of each size and alignment
   (`a_maybe_set_is_the_one_made_of_the_value_whatever_it_held`).
@@ -1729,8 +1731,8 @@ No verdict moves, and no byte a codec reads or writes.
   (`the_last_entry_of_a_chain_is_read_in_place_only_where_the_run_names_it`,
   `a_chain_named_leaves_the_other_cold_codecs_the_form_the_run_names`).
 - `scripts/codec_frame_probe.sh` (the `nostd-mcu` gate; D7, fifteenth amendment): the read of one chain at a site its
-  build names reaches no walker, and the message's read by the document is larger than the plain one by no more than one
-  walk for the chain its build names.
+  build names reaches no walker and does reach the straight read out of line, so the site holds no loop, and the
+  message's read by the document is larger than the plain one by no more than one walk for the chain its build names.
 
 ## Consequences
 

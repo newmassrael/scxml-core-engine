@@ -26,10 +26,13 @@ what it did.
   no name. To name one arm is enough: to name each of them says the same.
 - **The rule of a named site** is printed at the type `ChainSiteRule<SoleLast<..>>`, where it was
   `ChainSiteRule<Straight<..>>`. An override of `ChainHook::walk` that walks at `rule.walked()` needs no change; one
-  that names `Straight` names the new type or none.
+  that named `Straight` names `SoleLast`, or no type.
 - **`ListWalkWith` has a second function**, `read_into_in_place`, by which a site reads that entry. It is provided, as a
   call of `read_into_with`, so a walk written by hand compiles as it is. The generated walk of a codec on the build's
   hot path states it: there the entry is read by the form held in place.
 - **What to measure.** The site grows by one entry's read where it grew by a loop, in each function that reads the
   chain by `ByDocument`: the codec's own `read_with` or `read_into_with`, the body it shares with other arms, and its
   form held in place where it is hot.
+- **`Straight` is no type of the runtime any more.** No generated code of this commit names it. Code of your own that
+  handed a chain's walk a rule at `Straight::of(..)` hands the rule at the admission it wrapped, and the chain is walked
+  out of line, or at `SoleLast::new()` for the one last entry of a chain of one identity.

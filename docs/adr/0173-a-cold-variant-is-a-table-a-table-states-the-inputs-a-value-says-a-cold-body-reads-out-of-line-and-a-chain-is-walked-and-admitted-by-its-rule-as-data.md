@@ -202,8 +202,8 @@ answers.
   the document states (`ChainAdmit::sole`), both constants of the site, where it shifted and tested a word of bits and
   counted those below. A chain of several identities reads its rank as before. A walk out of line reads the admission
   it is handed and asks for the rank by the one call every such walk makes (`rank_counted`, ADR 0225, D7, twelfth
-  amendment): there the one identity would have to be found at each entry. The site is told by its type (`Straight`),
-  so nothing is chosen at run time.
+  amendment): there the one identity would have to be found at each entry. The site is told by its type (`SoleLast`,
+  whose one entry is such a site's since ADR 0225, D7, fifteenth amendment), so nothing is chosen at run time.
 - **How a chain ended is judged by a call only where it may be refused.** `RuleScan::close` calls the judgement where
   the last entry read declares another, or where the chain ends with its frame at a depth, and answers every other
   chain with no call: those are the cases in which `close_chain` can refuse. The judgement is handed three values and
@@ -217,9 +217,9 @@ answers.
   straight read's for a read by `ByDocument`, the walker's for one by `BySet`, by an observer or by a hook that names
   no admission. A site not named does not get the comparison in place of its walk: every unit would hold it, and
   nobody asked for its bytes.
-- **What it costs.** A named site holds the loop in place, which is the cost of the name and not of this amendment.
-  Neither the bytes of such a site, nor what the close's test adds to each walk, nor the instructions of the read as
-  it is now have been measured. `scripts/codec_frame_probe.sh` reads one chain of one identity three ways, by the
+- **What it costs.** A named site holds one entry's read in place (the loop, until ADR 0225, D7, fifteenth amendment),
+  which is the cost of the name and not of this amendment. Neither the bytes of such a site, nor what the close's test
+  adds to each walk, nor the instructions of the read as it is now have been measured. `scripts/codec_frame_probe.sh` reads one chain of one identity three ways, by the
   walker, by the straight read out of line and by the one in place (`sce_codec_frame_sole_*_decode`), and prints the
   bytes of each. The figures are recorded here when they are taken, on it and on the consumer's images.
 - **What the other two counts are.** The runtime the consumer counted at lacks ADR 0227's amendment of 2026-12-22, by
