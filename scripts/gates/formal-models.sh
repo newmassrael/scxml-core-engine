@@ -90,6 +90,9 @@ done
 WORKERS="$(sce_build_jobs)"
 
 judge() {
+    sce_gate_part "$1" models_are_as_declared "$@"
+}
+models_are_as_declared() {
     local status=0
     target/debug/sce-codegen formal models --workers "$WORKERS" --manifest "$@" || status=$?
     sce_gate_judge_ran "$status" "not the pinned Java runtime, TLC or Apalache: sce-codegen formal install"
@@ -145,9 +148,16 @@ judge() {
 # One worker: with more, the violation TLC reports first of a level is the one
 # whichever worker reached first, so its run, and the scenario written of it,
 # would be one of several. The fixture's spaces are a few hundred states.
+#
+# Each pair is a part of the gate of its own (`judge_properties`). Where what a
+# judgement writes is what the next reads, the judgements are one part, each made
+# by `properties_are_judged`, which ends that part where it is red.
 PROPERTIES=sce-build/tests/fixtures/formal_properties
 PROPERTIES_FLAGS=()
 judge_properties() {
+    sce_gate_part "$1 $2${PROPERTIES_FLAGS[*]:+ with ${PROPERTIES_FLAGS[*]}}" properties_are_judged "$@"
+}
+properties_are_judged() {
     local properties="$PROPERTIES/$1" exploration="$PROPERTIES/$2" expected="$3"
     local status=0 report line
     shift 3
@@ -166,9 +176,9 @@ judge_properties() {
     done
 }
 
-judge_turnstile() {
+turnstile_is_judged() {
     local within="holds within: the most events from outside (4) reached"
-    judge_properties turnstile_properties.scxml turnstile_exploration.scxml 0 \
+    properties_are_judged turnstile_properties.scxml turnstile_exploration.scxml 0 \
         "every macrostep ends: $within" \
         "assumed and not discharged: ENV-1" \
         "TURN-1 (<sce:always>): $within" \
@@ -180,6 +190,9 @@ judge_turnstile() {
 }
 
 quantities() {
+    sce_gate_part "$1" quantities_are_as_declared "$1"
+}
+quantities_are_as_declared() {
     local status=0
     target/debug/sce-codegen formal quantities --workers "$WORKERS" --manifest "$1" || status=$?
     sce_gate_judge_ran "$status" "not the pinned Java runtime, TLC or Storm: sce-codegen formal install"
@@ -211,7 +224,7 @@ scenarios_are_committed() {
 # with the bound that cut it. `$1` the properties, `$2` the exploration, `$3`
 # the directory the suite is written into, and each further argument a line
 # the report must hold.
-judge_paths() {
+paths_are_chosen() {
     local properties="$PROPERTIES/$1" exploration="$PROPERTIES/$2" suite="$3"
     local status=0 report line
     shift 3
@@ -242,6 +255,51 @@ paths_are_committed() {
     done
 }
 
+# The turnstile judged with a record and its scenarios, judged again from that
+# record, and its broken guarantees, whose scenarios beside the first ones are
+# the committed ones.
+turnstile_record_and_scenarios() {
+    local recorded scenarios
+    recorded="$(mktemp)"
+    scenarios="$(mktemp -d)"
+    sce_gate_on_exit "rm -rf '$recorded' '$scenarios'"
+    PROPERTIES_FLAGS=(--record "$recorded" --scenarios "$scenarios")
+    turnstile_is_judged
+    PROPERTIES_FLAGS=(--recorded "$recorded")
+    turnstile_is_judged
+    PROPERTIES_FLAGS=(--scenarios "$scenarios")
+    properties_are_judged turnstile_broken_properties.scxml turnstile_exploration.scxml 1 \
+        "BROKEN-1 (<sce:always>): violated" \
+        "BROKEN-2 (<sce:step>): violated" \
+        "BROKEN-3 (<sce:recurs>): violated" \
+        "BROKEN-4 (<sce:leads-to>): violated"
+    scenarios_are_committed "$scenarios"
+}
+
+# The refinement of the turnstile that opens unpaid, and the scenario written of
+# its violation.
+unpaid_refinement_and_its_scenario() {
+    local refined
+    refined="$(mktemp -d)"
+    sce_gate_on_exit "rm -rf '$refined'"
+    PROPERTIES_FLAGS=(--scenarios "$refined")
+    properties_are_judged turnstile_unpaid_refines_properties.scxml turnstile_unpaid_exploration.scxml 1 \
+        "REF-UNPAID-1 (<sce:refines>): violated"
+    [[ -e "$refined/REF-UNPAID-1.scenario.json" ]] \
+        || sce_gate_fail "the judge wrote no scenario of the refinement REF-UNPAID-1 that is violated"
+}
+
+# The turnstile's suite of paths, which is the committed one.
+turnstile_paths() {
+    paths_are_chosen turnstile_properties.scxml turnstile_exploration.scxml "$1" \
+        "row \`locked\` 0: taken by row-locked-0, 3 steps, a shortest path to it" \
+        "row \`unlocked\` 0: taken by row-unlocked-0, 5 steps, a shortest path to it" \
+        "row \`unlocked\` 1: taken by row-unlocked-1, 5 steps, a shortest path to it" \
+        "row \`unlocked\` 2: taken by row-unlocked-2, 5 steps, a shortest path to it" \
+        "4 path(s) take 4 of 4 row(s)"
+    paths_are_committed "$1"
+}
+
 if [[ "$FIRST_PART" == 1 ]]; then
     judge sce-build/tests/fixtures/formal_consumer/formal/models.json
     judge sce-build/tests/fixtures/formal_theorems/formal/models.json
@@ -251,22 +309,7 @@ if [[ "$FIRST_PART" == 1 ]]; then
     # and assumes it as that manifest judges it.
     judge sce-build/tests/fixtures/formal_imports/service/formal/models.json
     judge sce-build/tests/fixtures/formal_imports/consumer/formal/models.json
-    RECORDED="$(mktemp)"
-    SCENARIOS="$(mktemp -d)"
-    PROPERTIES_FLAGS=(--record "$RECORDED" --scenarios "$SCENARIOS")
-    judge_turnstile
-    PROPERTIES_FLAGS=(--recorded "$RECORDED")
-    judge_turnstile
-    rm -f "$RECORDED"
-    PROPERTIES_FLAGS=(--scenarios "$SCENARIOS")
-    judge_properties turnstile_broken_properties.scxml turnstile_exploration.scxml 1 \
-        "BROKEN-1 (<sce:always>): violated" \
-        "BROKEN-2 (<sce:step>): violated" \
-        "BROKEN-3 (<sce:recurs>): violated" \
-        "BROKEN-4 (<sce:leads-to>): violated"
-    scenarios_are_committed "$SCENARIOS"
-    rm -r -- "$SCENARIOS"
-    PROPERTIES_FLAGS=()
+    sce_gate_part "the turnstile's record and scenarios" turnstile_record_and_scenarios
     judge_properties turnstile_unreachable_properties.scxml turnstile_quiet_exploration.scxml 1 \
         "every macrostep ends: holds of the whole space" \
         "UNREACH-1 (<sce:possible>): violated"
@@ -287,14 +330,7 @@ if [[ "$FIRST_PART" == 1 ]]; then
     # ends TLC with an evaluation error before any step.
     judge_properties keeper_refines_properties.scxml keeper_exploration.scxml 0 \
         "every property holds as judged"
-    REFINED="$(mktemp -d)"
-    PROPERTIES_FLAGS=(--scenarios "$REFINED")
-    judge_properties turnstile_unpaid_refines_properties.scxml turnstile_unpaid_exploration.scxml 1 \
-        "REF-UNPAID-1 (<sce:refines>): violated"
-    [[ -e "$REFINED/REF-UNPAID-1.scenario.json" ]] \
-        || sce_gate_fail "the judge wrote no scenario of the refinement REF-UNPAID-1 that is violated"
-    rm -r -- "$REFINED"
-    PROPERTIES_FLAGS=()
+    sce_gate_part "the unpaid turnstile's refinement" unpaid_refinement_and_its_scenario
     judge_properties turnstile_still_refines_properties.scxml turnstile_exploration.scxml 1 \
         "STILL-1 (<sce:refines>): vacuous: it holds though \`every step of TurnstileService\` is replaced by false, so it passes for nothing in that part"
     judge_properties bounded_wait_properties.scxml bounded_wait_exploration.scxml 0 \
@@ -856,29 +892,26 @@ if [[ "$FIRST_PART" == 1 ]]; then
         "$TALK_UNKEPT" \
         "TALK-ORDER-1 (<sce:always>): not judged: \`reader\` keeps it under what it assumes of its peers, and what it rests on does not stand: $TALK_UNKEPT"
     SUITE="$(mktemp -d)"
-    judge_paths turnstile_properties.scxml turnstile_exploration.scxml "$SUITE/turnstile" \
-        "row \`locked\` 0: taken by row-locked-0, 3 steps, a shortest path to it" \
-        "row \`unlocked\` 0: taken by row-unlocked-0, 5 steps, a shortest path to it" \
-        "row \`unlocked\` 1: taken by row-unlocked-1, 5 steps, a shortest path to it" \
-        "row \`unlocked\` 2: taken by row-unlocked-2, 5 steps, a shortest path to it" \
-        "4 path(s) take 4 of 4 row(s)"
-    paths_are_committed "$SUITE/turnstile"
-    judge_paths turnstile_properties.scxml turnstile_one_exploration.scxml "$SUITE/turnstile_one" \
+    sce_gate_on_exit "rm -rf '$SUITE'"
+    sce_gate_part "the turnstile's paths" turnstile_paths "$SUITE/turnstile"
+    sce_gate_part "the turnstile's paths within one event" paths_are_chosen \
+        turnstile_properties.scxml turnstile_one_exploration.scxml "$SUITE/turnstile_one" \
         "row \`locked\` 0: taken by row-locked-0, 3 steps, a shortest path to it" \
         "row \`unlocked\` 0: not reached within: the most events from outside (1) reached" \
         "row \`unlocked\` 1: not reached within: the most events from outside (1) reached" \
         "row \`unlocked\` 2: taken by row-unlocked-2, 5 steps, a shortest path to it" \
         "2 path(s) take 2 of 4 row(s)"
-    judge_paths door_properties.scxml door_exploration.scxml "$SUITE/door" \
+    sce_gate_part "the door's paths" paths_are_chosen \
+        door_properties.scxml door_exploration.scxml "$SUITE/door" \
         "row \`closed\` 0: taken by row-closed-0, 3 steps, a shortest path to it" \
         "row \`opened\` 0: taken by row-opened-0, 5 steps, a shortest path to it" \
         "2 path(s) take 2 of 2 row(s)"
-    judge_paths door_properties.scxml door_alarm_exploration.scxml "$SUITE/door_alarm" \
+    sce_gate_part "the paths of the door with an alarm" paths_are_chosen \
+        door_properties.scxml door_alarm_exploration.scxml "$SUITE/door_alarm" \
         "row \`closed\` 0: taken by row-closed-0, 3 steps, a shortest path to it" \
         "row \`closed\` 1: taken by row-closed-1, 3 steps, a shortest path to it" \
         "row \`opened\` 0: taken by row-opened-0, 5 steps, a shortest path to it" \
         "3 path(s) take 3 of 3 row(s)"
-    rm -r -- "$SUITE"
     quantities docs/formal/quantities.json
     PROPERTIES_FLAGS=(--coverage)
     judge_properties turnstile_coverage_properties.scxml turnstile_exploration.scxml 1 \

@@ -282,26 +282,31 @@ sce_gate_step "pinned to $("$BIN" --version 2>&1)"
 
 # One call per validator rather than a `&&` chain: chained, the four shared a
 # single failure message and a single discarded output, so a red said "${ws}
-# ledger validation" and the author had neither the axis nor the report. The
-# order is unchanged and so is the stop-at-first-failure behaviour, since the
-# helper ends the run.
+# ledger validation" and the author had neither the axis nor the report. Each is
+# a part of the gate, which the helper ends.
 for ws in docs/spec/scxml docs/sce-ledger/mesh docs/sce-ledger/wire docs/spec/synth \
           docs/sce-ledger/bytesguard docs/spec/tosa; do
     for check in validate-workspace validate-code-refs validate-verifies-linkage \
                  validate-content-drift; do
-        sce_citation_run "$ws" "$check"
+        sce_gate_part "$ws $check" sce_citation_run "$ws" "$check"
     done
 done
 
-python3 tools/mnemosyne-adoption/migrate_citations.py --check \
-    --from-toml docs/spec/scxml/mnemosyne.toml >/dev/null \
-    || sce_gate_fail "scxml citation-form gate"
-python3 tools/mnemosyne-adoption/migrate_citations.py --check --namespace synth \
-    --from-toml docs/spec/synth/mnemosyne.toml >/dev/null \
-    || sce_gate_fail "synth citation-form gate"
-python3 tools/mnemosyne-adoption/migrate_citations.py --check --namespace bytesguard \
-    --from-toml docs/sce-ledger/bytesguard/mnemosyne.toml >/dev/null \
-    || sce_gate_fail "bytesguard citation-form gate"
+part_scxml_form() {
+    python3 tools/mnemosyne-adoption/migrate_citations.py --check \
+        --from-toml docs/spec/scxml/mnemosyne.toml >/dev/null \
+        || sce_gate_fail "scxml citation-form gate"
+}
+part_synth_form() {
+    python3 tools/mnemosyne-adoption/migrate_citations.py --check --namespace synth \
+        --from-toml docs/spec/synth/mnemosyne.toml >/dev/null \
+        || sce_gate_fail "synth citation-form gate"
+}
+part_bytesguard_form() {
+    python3 tools/mnemosyne-adoption/migrate_citations.py --check --namespace bytesguard \
+        --from-toml docs/sce-ledger/bytesguard/mnemosyne.toml >/dev/null \
+        || sce_gate_fail "bytesguard citation-form gate"
+}
 
 # Ledger-existence gate over every tracked file. The form gates above cover
 # only the dirs enrolled in a ledger's `paths`, which leaves the codegen
@@ -320,5 +325,9 @@ python3 tools/mnemosyne-adoption/migrate_citations.py --check --namespace bytesg
 # many files it read, and a per-tree loop turns that one number into a set of
 # numbers nobody compares. A path that yields nothing is an error there, so a
 # scan set that silently shrinks cannot come back as "OK".
-python3 tools/mnemosyne-adoption/migrate_citations.py . --check-ledger \
-    || sce_gate_fail "ledger-existence gate"
+part_existence() {
+    python3 tools/mnemosyne-adoption/migrate_citations.py . --check-ledger \
+        || sce_gate_fail "ledger-existence gate"
+}
+
+sce_gate_parts scxml_form synth_form bytesguard_form existence

@@ -20,21 +20,33 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 # Snapshot integrity is a sha256 comparison against the pinned provenance —
 # no network, no build. `--mode upstream` is the one that fetches, and it
 # stays CI-only (see CI_ONLY in sce-build/tests/hook_ci_parity.rs).
-python3 tools/mnemosyne-adoption/check_spec_drift.py --mode integrity \
-    || sce_gate_fail "spec snapshot does not match its provenance"
-python3 tools/mnemosyne-adoption/check_spec_drift.py --mode integrity \
-    --provenance tools/mnemosyne-adoption/spec-snapshot/tosa/PROVENANCE.json \
-    || sce_gate_fail "TOSA spec snapshot does not match its provenance"
+part_spec() {
+    python3 tools/mnemosyne-adoption/check_spec_drift.py --mode integrity \
+        || sce_gate_fail "spec snapshot does not match its provenance"
+}
+part_tosa_spec() {
+    python3 tools/mnemosyne-adoption/check_spec_drift.py --mode integrity \
+        --provenance tools/mnemosyne-adoption/spec-snapshot/tosa/PROVENANCE.json \
+        || sce_gate_fail "TOSA spec snapshot does not match its provenance"
+}
 
 # Two catalogs, two scripts, different files. The hook ran only the mesh one
 # for long enough that the asymmetry read as intentional.
-python3 tools/mnemosyne-adoption/gen_verifies_catalog.py --check \
-    || sce_gate_fail "verifies-catalog stale — regenerate with tools/mnemosyne-adoption/gen_verifies_catalog.py"
-python3 tools/mnemosyne-adoption/gen_mesh_verifies_catalog.py --check \
-    || sce_gate_fail "mesh verifies-catalog stale — regenerate with tools/mnemosyne-adoption/gen_mesh_verifies_catalog.py"
+part_catalog() {
+    python3 tools/mnemosyne-adoption/gen_verifies_catalog.py --check \
+        || sce_gate_fail "verifies-catalog stale — regenerate with tools/mnemosyne-adoption/gen_verifies_catalog.py"
+}
+part_mesh_catalog() {
+    python3 tools/mnemosyne-adoption/gen_mesh_verifies_catalog.py --check \
+        || sce_gate_fail "mesh verifies-catalog stale — regenerate with tools/mnemosyne-adoption/gen_mesh_verifies_catalog.py"
+}
 
 # These tools drive the ledger validation gate. If they regress, that gate
 # answers confidently and wrongly, so their own tests belong on the same
 # side of the push.
-python3 -m unittest discover -s tools/mnemosyne-adoption/tests \
-    || sce_gate_fail "mnemosyne-adoption tooling regression"
+part_tooling() {
+    python3 -m unittest discover -s tools/mnemosyne-adoption/tests \
+        || sce_gate_fail "mnemosyne-adoption tooling regression"
+}
+
+sce_gate_parts spec tosa_spec catalog mesh_catalog tooling

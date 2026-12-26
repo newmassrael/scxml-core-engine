@@ -47,4 +47,6 @@ jobs:
     - name: Verify the endpoint has one owner
       # Two invariants: every shipped mirror still pins the owner's value, and
       # no file outside the owner and its stated exceptions spells the port.
+      env:
+        SCE_GATE_NO_FAIL_FAST: "1"
       run: scripts/gate http-endpoint-ssot

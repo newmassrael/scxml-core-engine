@@ -197,4 +197,6 @@ jobs:
       # developer installs it and not where `cargo install` without
       # `--root` puts it.
       - name: Validate citations, content drift and ledger existence
+        env:
+          SCE_GATE_NO_FAIL_FAST: "1"
         run: MNEMOSYNE_BIN="$(command -v mnemosyne-cli)" scripts/gate ledger-citations

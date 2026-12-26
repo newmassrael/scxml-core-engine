@@ -39,16 +39,20 @@ router="${ZENOH_ROUTER_BIN:-zenohd}"
 command -v "$router" >/dev/null \
     || sce_gate_cannot_run "no Zenoh router ($router): the host image builds upstream's zenohd and names it in ZENOH_ROUTER_BIN"
 
-sce_gate_step "the unit tests of the Zenoh binding's upstream client"
-client_log="$(mktemp)"
-sce_gate_on_exit "rm -f '$client_log'"
-sce_gate_tested --log "$client_log" -- \
-    cargo test -p sce-rust-mesh --features zenoh,conformance --lib --example zenoh_probe \
-        ${SCE_GATE_NO_FAIL_FAST:+--no-fail-fast} zenoh:: \
-    || sce_gate_fail "the unit tests of the Zenoh binding's upstream client failed"
-# A filter that matches no test runs nothing and ends 0.
-grep -qE '^test result: ok\. [1-9][0-9]* passed' "$client_log" \
-    || sce_gate_fail "no unit test of backends/rust/mesh/src/zenoh.rs ran (cargo test -p sce-rust-mesh --features zenoh,conformance --lib zenoh::)"
+part_client() {
+    sce_gate_step "the unit tests of the Zenoh binding's upstream client"
+    client_log="$(mktemp)"
+    sce_gate_on_exit "rm -f '$client_log'"
+    sce_gate_tested --log "$client_log" -- \
+        cargo test -p sce-rust-mesh --features zenoh,conformance --lib --example zenoh_probe \
+            ${SCE_GATE_NO_FAIL_FAST:+--no-fail-fast} zenoh:: \
+        || sce_gate_fail "the unit tests of the Zenoh binding's upstream client failed"
+    # A filter that matches no test runs nothing and ends 0.
+    grep -qE '^test result: ok\. [1-9][0-9]* passed' "$client_log" \
+        || sce_gate_fail "no unit test of backends/rust/mesh/src/zenoh.rs ran (cargo test -p sce-rust-mesh --features zenoh,conformance --lib zenoh::)"
+}
+
+sce_gate_parts client
 
 sce_gate_ignored_tests -p sce-rust-mesh --features zenoh,conformance --test zenoh_through_a_router -- \
     two_machines_meet_through_a_router_and_one_reaches_the_others_engine \

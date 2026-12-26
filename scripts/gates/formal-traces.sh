@@ -85,12 +85,18 @@ done
 # starts, which on a hosted runner of 16 GB, after the generator's build, can
 # leave Apalache a heap under 8 GB; 14000 leaves the runner's system and Docker
 # the rest. The registry's `peak_gb` asks a build machine for as much.
-status=0
-target/debug/sce-codegen formal traces --workers "$(sce_build_jobs)" \
-    --memory 14000 --manifest docs/formal/traces.json \
-    ${SHARD_ARGS[@]+"${SHARD_ARGS[@]}"} || status=$?
-sce_gate_judge_ran "$status" "not the pinned Java runtime, TLC or Apalache: sce-codegen formal install"
-(( status == 0 )) || sce_gate_fail "a recorded run is not as docs/formal/traces.json declares it"
+#
+# `$1` the manifest, and each further argument a flag for the judge. Each
+# manifest is a part of the gate.
+runs_are_as_declared() {
+    local status=0
+    target/debug/sce-codegen formal traces --workers "$(sce_build_jobs)" \
+        --memory 14000 --manifest "$@" || status=$?
+    sce_gate_judge_ran "$status" "not the pinned Java runtime, TLC or Apalache: sce-codegen formal install"
+    (( status == 0 )) || sce_gate_fail "a run is not as $1 declares it"
+}
+sce_gate_part docs/formal/traces.json runs_are_as_declared docs/formal/traces.json \
+    ${SHARD_ARGS[@]+"${SHARD_ARGS[@]}"}
 
 # The fixture of event runs, whole, by the first part alone: five runs and
 # their altered runs, which TLC judges in seconds. Then, by the same part, the
@@ -101,11 +107,7 @@ sce_gate_judge_ran "$status" "not the pinned Java runtime, TLC or Apalache: sce-
 if [[ "$FIRST_PART" == 1 ]]; then
     for EVENTS_MANIFEST in sce-build/tests/fixtures/formal_events/formal/trace/traces.json \
         docs/formal/runs/traces.json; do
-        status=0
-        target/debug/sce-codegen formal traces --workers "$(sce_build_jobs)" \
-            --memory 14000 --manifest "$EVENTS_MANIFEST" || status=$?
-        sce_gate_judge_ran "$status" "not the pinned Java runtime, TLC or Apalache: sce-codegen formal install"
-        (( status == 0 )) || sce_gate_fail "an event run is not as $EVENTS_MANIFEST declares it"
+        sce_gate_part "$EVENTS_MANIFEST" runs_are_as_declared "$EVENTS_MANIFEST"
     done
 fi
 

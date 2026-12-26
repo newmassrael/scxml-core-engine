@@ -92,7 +92,8 @@ PATH_MIRRORS=(
     "backends/go/tests/harness/harness.go|const defaultEndpointPath = \""
 )
 
-for entry in "${PATH_MIRRORS[@]}"; do
+path_mirror_is_pinned() {
+    local entry="$1" file before value
     file="${entry%%|*}"
     before="${entry#*|}"
     [[ -f "$file" ]] \
@@ -110,6 +111,9 @@ for entry in "${PATH_MIRRORS[@]}"; do
     [[ "$value" == "$ENDPOINT_PATH" ]] \
         || sce_gate_fail "$file spells the endpoint path as \`$value\` but $OWNER says \`$ENDPOINT_PATH\`. A harness answering on another path answers a request nobody sends."
     sce_gate_step "path mirror pinned: $file ($value)"
+}
+for entry in "${PATH_MIRRORS[@]}"; do
+    sce_gate_part "${entry%%|*}" path_mirror_is_pinned "$entry"
 done
 
 # ── Everything that is allowed to say the number ───────────────────

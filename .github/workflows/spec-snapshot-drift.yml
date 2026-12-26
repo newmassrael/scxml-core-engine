@@ -114,6 +114,8 @@ jobs:
       # stays outside it: it reaches the network, which is why the
       # push-time gate does not run it.
       - name: Snapshot integrity + catalog drift + tooling tests
+        env:
+          SCE_GATE_NO_FAIL_FAST: "1"
         run: scripts/gate spec-snapshot
 
   upstream-drift:

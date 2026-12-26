@@ -134,6 +134,8 @@ jobs:
           key: tlc-apalache-parse-${{ hashFiles('tools/formal/toolchain.json', 'tools/formal/install/java.sh', 'tools/formal/install/tlc.sh', 'tools/formal/install/source_of_commit.sh', 'tools/formal/install/apalache.sh') }}
 
       - name: Formal parse gate
+        env:
+          SCE_GATE_NO_FAIL_FAST: "1"
         run: scripts/gate formal-parse
 
       - name: Report what the compile cache answered
@@ -199,6 +201,7 @@ jobs:
 
       - name: Formal models gate
         env:
+          SCE_GATE_NO_FAIL_FAST: "1"
           SCE_FORMAL_MODELS_SHARD: ${{ matrix.shard }}/3
         run: scripts/gate formal-models
 

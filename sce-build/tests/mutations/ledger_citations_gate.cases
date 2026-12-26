@@ -48,7 +48,7 @@ PY
 
 mutation_case "the four push-time validators collapse back into one message" <<'PY'
 edit("scripts/gates/ledger-citations.sh",
-     '        sce_citation_run "$ws" "$check"',
+     '        sce_gate_part "$ws $check" sce_citation_run "$ws" "$check"',
      '        sce_citation_run "$ws" validate-workspace >/dev/null 2>&1 \\\n'
      '            || sce_gate_fail "${ws} ledger validation"')
 PY

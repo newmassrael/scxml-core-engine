@@ -60,6 +60,9 @@ done
 WORKERS="$(sce_build_jobs)"
 
 parse() {
+    sce_gate_part "$1" modules_are_read "$1"
+}
+modules_are_read() {
     local status=0
     target/debug/sce-codegen formal models --units parse --workers "$WORKERS" --manifest "$1" \
         || status=$?
@@ -88,9 +91,12 @@ parse sce-build/tests/fixtures/formal_imports/consumer/formal/models.json
 PROPERTIES=sce-build/tests/fixtures/formal_properties
 declare -A READ_PAIRS=()
 parse_properties() {
+    READ_PAIRS["$1 $2"]=1
+    sce_gate_part "$1 $2${5:+ with $5}" properties_are_read "$@"
+}
+properties_are_read() {
     local properties="$PROPERTIES/$1" exploration="$PROPERTIES/$2" expected="$3"
     local status=0
-    READ_PAIRS["$1 $2"]=1
     shift 3
     target/debug/sce-codegen formal properties --parse --workers "$WORKERS" \
         --properties "$properties" --exploration "$exploration" "$@" || status=$?
@@ -194,15 +200,18 @@ parse_properties keeper_refines_properties.scxml keeper_exploration.scxml 0
 # before this gate. The pairs are counted, since a pattern that matches no line
 # of formal-models.sh, its call renamed or the file moved, would hold every one
 # of no pairs and pass.
-JUDGED_PAIRS=0
-while read -r judged; do
-    JUDGED_PAIRS=$((JUDGED_PAIRS + 1))
-    [[ -n "${READ_PAIRS[$judged]:-}" ]] \
-        || sce_gate_fail "formal-models judges $judged, which this gate does not read: add it to scripts/gates/formal-parse.sh"
-done < <(sed -nE 's/^[[:space:]]*judge_properties ([^[:space:]]+) ([^[:space:]]+) .*/\1 \2/p' \
-    scripts/gates/formal-models.sh)
-(( JUDGED_PAIRS > 0 )) \
-    || sce_gate_fail "no line of scripts/gates/formal-models.sh is a judge_properties call this gate reads, so no pair formal-models judges was held to being read here"
+part_judged_pairs() {
+    local judged pairs=0
+    while read -r judged; do
+        pairs=$((pairs + 1))
+        [[ -n "${READ_PAIRS[$judged]:-}" ]] \
+            || sce_gate_fail "formal-models judges $judged, which this gate does not read: add it to scripts/gates/formal-parse.sh"
+    done < <(sed -nE 's/^[[:space:]]*(judge_properties|properties_are_judged) ([^[:space:]]+) ([^[:space:]]+) .*/\2 \3/p' \
+        scripts/gates/formal-models.sh)
+    (( pairs > 0 )) \
+        || sce_gate_fail "no line of scripts/gates/formal-models.sh is a judge_properties or properties_are_judged call this gate reads, so no pair formal-models judges was held to being read here"
+}
+sce_gate_parts judged_pairs
 
 # Tests the Rust lanes cannot run, since they need the pinned tools, run here,
 # where they were installed above, by their names (scripts/lib/ignored_tests.sh):

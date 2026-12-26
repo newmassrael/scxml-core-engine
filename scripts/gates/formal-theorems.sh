@@ -93,7 +93,11 @@ sce_gate_ignored_tests -p sce-build --features cli --test formal_judge -- \
 # for each, never every processor of the machine.
 JOBS="$(sce_build_jobs)"
 
-status=0
-target/debug/sce-codegen formal theorems --jobs "$JOBS" --manifest "$MANIFEST" || status=$?
-sce_gate_judge_ran "$status" "not the pinned TLAPS or Apalache: sce-codegen formal install"
-(( status == 0 )) || sce_gate_fail "a theorem is not proved as $MANIFEST declares it"
+part_theorems() {
+    local status=0
+    target/debug/sce-codegen formal theorems --jobs "$JOBS" --manifest "$MANIFEST" || status=$?
+    sce_gate_judge_ran "$status" "not the pinned TLAPS or Apalache: sce-codegen formal install"
+    (( status == 0 )) || sce_gate_fail "a theorem is not proved as $MANIFEST declares it"
+}
+
+sce_gate_parts theorems

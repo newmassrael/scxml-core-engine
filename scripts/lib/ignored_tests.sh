@@ -22,10 +22,12 @@
 # Each test is run alone, with `--exact`, and must be the one test that run
 # passes: libtest reads a name as a filter, and a name that matches no test
 # runs nothing and ends 0, so a test renamed or moved would pass here unseen.
+# Each is a part of its gate (`sce_gate_part`), so a hosted run says which of
+# them fail and not the first alone.
 
 sce_gate_ignored_tests() {
     local -a cargo_args=()
-    local name log result passed
+    local name
     while (( $# )) && [[ "$1" != -- ]]; do
         cargo_args+=("$1")
         shift
@@ -34,15 +36,22 @@ sce_gate_ignored_tests() {
     shift
     (( $# )) || sce_gate_cannot_run "sce_gate_ignored_tests: no test named after --"
     for name in "$@"; do
-        sce_gate_step "the ignored test $name"
-        log="$(mktemp)"
-        sce_gate_on_exit "rm -f '$log'"
-        sce_gate_tested --log "$log" -- \
-            cargo test "${cargo_args[@]}" -- --ignored --exact "$name" \
-            || sce_gate_fail "$name failed: cargo test ${cargo_args[*]} -- --ignored --exact $name"
-        result="$(grep -E '^test result: ' "$log" | tail -1 || true)"
-        passed="$(sed -nE 's/.* ([0-9]+) passed;.*/\1/p' <<<"$result")"
-        [[ "$passed" == 1 ]] \
-            || sce_gate_fail "libtest ran ${passed:-no} test(s) named $name (cargo test ${cargo_args[*]}), and must run it once"
+        sce_gate_part "$name" _sce_gate_ignored_test "$name" "${cargo_args[@]}"
     done
+}
+
+# _sce_gate_ignored_test <test name> <cargo test arguments>
+_sce_gate_ignored_test() {
+    local name="$1" log result passed
+    shift
+    sce_gate_step "the ignored test $name"
+    log="$(mktemp)"
+    sce_gate_on_exit "rm -f '$log'"
+    sce_gate_tested --log "$log" -- \
+        cargo test "$@" -- --ignored --exact "$name" \
+        || sce_gate_fail "$name failed: cargo test $* -- --ignored --exact $name"
+    result="$(grep -E '^test result: ' "$log" | tail -1 || true)"
+    passed="$(sed -nE 's/.* ([0-9]+) passed;.*/\1/p' <<<"$result")"
+    [[ "$passed" == 1 ]] \
+        || sce_gate_fail "libtest ran ${passed:-no} test(s) named $name (cargo test $*), and must run it once"
 }

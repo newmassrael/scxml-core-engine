@@ -144,6 +144,8 @@ jobs:
             tlaps-discharge-${{ hashFiles('tools/formal/toolchain.json', 'tools/formal/install/tlapm-switch.export') }}-
 
       - name: Formal theorems gate
+        env:
+          SCE_GATE_NO_FAIL_FAST: "1"
         run: scripts/gate formal-theorems
 
       # What the compile cache answered of this job, and what it could not

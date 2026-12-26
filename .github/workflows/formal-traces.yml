@@ -152,6 +152,7 @@ jobs:
 
       - name: Formal traces gate
         env:
+          SCE_GATE_NO_FAIL_FAST: "1"
           SCE_FORMAL_TRACES_SHARD: ${{ matrix.shard }}/8
         run: scripts/gate formal-traces
 
