@@ -4549,8 +4549,9 @@ def shell_commands(text: str) -> list[dict]:
     """The commands of the shell text `text`, in order, substitutions' own
     left in the words they stand in. Each says its `line` and `words`, whether
     its status is read by an `if` or a loop (`asked`) or by the operator after
-    it (`then`), whether it runs in a subshell or a pipeline (`apart`), and the
-    `guards` it is reached through: `(conditions, held)` pairs, where
+    it (`then`), whether it runs in a subshell or a pipeline (`apart`), the
+    `function` it stands in, "" for none, whether a loop runs it (`looped`),
+    and the `guards` it is reached through: `(conditions, held)` pairs, where
     `conditions` are lists of words and `held` is whether they held, or None
     for the word of a `case`. An `a && b || c` before a command is read by its
     last operator alone, for each of its parts. The words of a `for`, the
@@ -4565,6 +4566,8 @@ def shell_commands(text: str) -> list[dict]:
     at = 0
     in_test = in_array = False
     last = ""
+    # The name a `name()` just gave the body that opens next.
+    defines = ""
 
     def before() -> list[tuple[list[list[str]], bool | None]]:
         return [([w for w, _ in parts], parts[-1][1] != "||")] if parts else []
@@ -4582,6 +4585,10 @@ def shell_commands(text: str) -> list[dict]:
                 "apart": (any(f["kind"] == "(" for f in frames)
                           or operator in ("|", "|&", "&")
                           or any(op in ("|", "|&") for _, op in parts[-1:])),
+                "function": next((f["function"] for f in reversed(frames)
+                                  if f["function"]), ""),
+                "looped": any(f["kind"] in ("for", "while", "until")
+                              for f in frames),
                 "guards": [g for f in frames for g in f["guards"]] + before()})
             parts.append((words, operator))
             words = []
@@ -4593,12 +4600,13 @@ def shell_commands(text: str) -> list[dict]:
         parts.clear()
 
     def open_frame(kind: str, asking: bool = False) -> None:
-        nonlocal words
+        nonlocal words, defines
         frames.append({"kind": kind, "asking": asking, "asked_of": [],
                        "guards": before(), "parts": list(parts),
-                       "pattern": False})
+                       "pattern": False, "function": defines})
         parts.clear()
         words = []
+        defines = ""
 
     def close_frame(*kinds: str) -> None:
         nonlocal words
@@ -4648,6 +4656,7 @@ def shell_commands(text: str) -> list[dict]:
                 close_frame("(")
             else:
                 # The end of a `case` pattern, or of a function's `name()`.
+                defines = words[0] if after == "(" and len(words) == 1 else ""
                 parts.clear()
                 words = []
                 if frames:
@@ -4778,6 +4787,104 @@ def scripts_with_gate_ends(repo_root: Path) -> list[str]:
             if path != library
             and (path.startswith("scripts/gates/") or SOURCES_GATE_LIBRARY.search(
                 (repo_root / path).read_text(encoding="utf-8")))]
+
+
+# ── A gate of several judgements says every one that is red ───────
+#
+# A gate that makes one judgement after another ends at the first that is red
+# and says nothing of the rest. A hosted lane asks for them all
+# (`SCE_GATE_NO_FAIL_FAST`), and is told them where each is a part of its gate
+# ("A gate of several judgements says every one that is red" in
+# scripts/gates/lib.sh). `gate_part_failures` refuses:
+#   * a function `part_<name>` that no `sce_gate_parts` of its script names: a
+#     check that never runs, and never says so; and a name given to one that is
+#     no such function;
+#   * a gate that runs a second suite (`GATE_SUITES`) outside its parts, one in
+#     a loop among them, with no word in `SUITES_IN_ORDER` of why the first that
+#     is red may leave the others unjudged, or does not; and a word there for a
+#     gate that runs no second one.
+# A suite is read by the function of the gate library that runs it. One kept in
+# a variable first, one in a substitution and a judgement made by another
+# program are not seen here, and neither is what one part runs in order, which
+# is for that part to say.
+# `a-gate-says-every-red-judgement` in the self-test holds it.
+GATE_SUITES = ("sce_gate_run_suite", "sce_gate_tested")
+SUITES_IN_ORDER: dict[str, str] = {
+    "doc-content": "one of its two runs is a shard's, which ends the gate, and the "
+                   "other the whole suite's",
+    "w3c-rust": "the doc tests are run past a red suite, whose status is kept",
+    "workspace-compiles": "the later checks compile what the earlier ones did, so "
+                          "an error of one is an error of the next",
+    "workspace-tests": "outside its parts it builds the generator and the Kotlin "
+                       "programs that each of its suites runs with",
+}
+# The array a gate whose jobs run one part each names its parts in.
+_PARTS_ARRAY = re.compile(r"^\w*PARTS=\(([^()$]*)\)", re.M)
+_PART_FUNCTION = re.compile(r"^[ \t]*part_(\w+)[ \t]*\(\)", re.M)
+
+
+def command_called(command: dict) -> list[str]:
+    """The words of `command` (`shell_commands`) from the name it runs on."""
+    words = list(command["words"]) if command["runs"] else []
+    while words and (words[0] == "!" or _ASSIGNMENT.match(words[0])):
+        words = words[1:]
+    return words
+
+
+def suites_outside_parts(commands: list[dict]) -> list[int]:
+    """The line of each suite the script of `commands` (`shell_commands`) runs
+    outside its parts, itself or by a function it calls there, a line twice
+    where a loop runs it."""
+    standing: dict[str, list[dict]] = {}
+    for command in commands:
+        standing.setdefault(command["function"], []).append(command)
+
+    def run_in(function: str, within: frozenset[str]) -> list[int]:
+        found: list[int] = []
+        for command in standing.get(function, []):
+            name = "".join(command_called(command)[:1])
+            lines = ([command["line"]] if name in GATE_SUITES
+                     else run_in(name, within | {name})
+                     if name and name in standing and name not in within else [])
+            found.extend(lines * (2 if command["looped"] else 1))
+        return found
+
+    return run_in("", frozenset())
+
+
+def gate_part_failures(where: str, text: str, in_order: str | None) -> list[str]:
+    """What the script `where`, whose text is `text`, gets wrong of its parts
+    ("A gate of several judgements says every one that is red"), a sentence
+    each. `in_order` is what `SUITES_IN_ORDER` says of the gate it is, or
+    None."""
+    try:
+        commands = shell_commands(text)
+    except UnreadShell as unread:
+        return [f"{where}: {unread}: what it runs as its parts cannot be read"]
+    defined = set(_PART_FUNCTION.findall(text))
+    named: set[str] = set()
+    for command in commands:
+        called = command_called(command)
+        for name in called[1:] if called[:1] == ["sce_gate_parts"] else []:
+            named.update([name] if re.fullmatch(r"\w+", name) else re.findall(
+                r"\w+", " ".join(_PARTS_ARRAY.findall(text))))
+    failures = [f"{where}: part_{name} is named by no sce_gate_parts, so what it "
+                f"checks is never run" for name in sorted(defined - named)]
+    failures.extend(f"{where}: sce_gate_parts is given {name}, and there is no "
+                    f"function part_{name}" for name in sorted(named - defined))
+    lines = suites_outside_parts(commands)
+    if len(lines) > 1 and in_order is None:
+        failures.append(
+            f"{where}: a suite is run at line {lines[0]} and one at line {lines[1]}, "
+            f"both outside its parts, so where the first is red a hosted run says "
+            f"nothing of the second: make each a part (sce_gate_parts in "
+            f"scripts/gates/lib.sh), or say in SUITES_IN_ORDER why they are none")
+    elif in_order is not None and (len(lines) < 2 or len(in_order.strip()) < 30):
+        failures.append(
+            f"{where}: SUITES_IN_ORDER says {in_order!r} of it, "
+            + ("which is too short to weigh" if len(lines) > 1 else
+               "and it runs no second suite outside its parts"))
+    return failures
 
 
 # ── The gates asked as an item is submitted: `at_submission` ─────────
@@ -18196,6 +18303,81 @@ def self_test(repo_root: Path) -> int:
         if len(found) != len(wanted) \
                 or any(w not in f for w, f in zip(wanted, found)):
             failures.append(f"gate-ends: {label} gave {found}, not {wanted}")
+
+    # a-gate-says-every-red-judgement ("A gate of several judgements says every
+    # one that is red"). Every script the rule above reads, as it is, and shapes
+    # of the case's own, each with what is wrong in it. Red when a check stands
+    # in a part nothing runs, when a gate runs a second suite outside its parts
+    # and nothing says why, or when the reader passes over a loop or a function.
+    cases += 1
+    parts_read = 0
+    for path in ends_read:
+        text = (repo_root / path).read_text(encoding="utf-8")
+        slug = posixpath.basename(path).removesuffix(".sh")
+        failures.extend(f"gate-parts: {f}" for f in gate_part_failures(
+            path, text, SUITES_IN_ORDER.get(slug)))
+        parts_read += len(_PART_FUNCTION.findall(text))
+    strangers = sorted(set(SUITES_IN_ORDER) - set(GATES))
+    if strangers or parts_read < 100:
+        failures.append(f"gate-parts: {parts_read} part(s) were read, and "
+                        f"SUITES_IN_ORDER names {strangers}, which are no gates")
+    suite = 'sce_gate_run_suite "it" cargo test -p a\n'
+    asked = "sce_gate_tested -- cargo build -p a || sce_gate_fail none\n"
+    of_a_part = "part_a() {\n    " + suite + "}\n"
+    in_a_part = of_a_part + "part_b() { " + asked.rstrip() + "; }\n"
+    in_order_words = "the second compiles what the first did, so its error is one"
+    for label, text, in_order, wanted in (
+            ("one suite", suite, None, []),
+            ("each in a part", in_a_part + "sce_gate_parts a b\n", None, []),
+            ("parts of a part, beside one suite",
+             in_a_part + "part_c() {\n    sce_gate_parts a b\n}\n"
+             'sce_gate_parts c\nsce_gate_part "x y" look "$1"\n' + suite, None, []),
+            ("a function with a suite, run as parts",
+             "look() {\n    " + suite + "}\nfor x in 1 2; do\n"
+             '    sce_gate_part "$x" look "$x"\ndone\n', None, []),
+            ("parts an array names, one job each",
+             in_a_part + 'IT_PARTS=(\n    "a"\n    "b"\n)\n'
+             'PARTS=("${IT_PARTS[@]}")\nsce_gate_parts "${PARTS[@]}"\n', None, []),
+            ("two suites, with why", suite + asked, in_order_words, []),
+            ("text that runs none", "# " + suite + "# " + suite
+             + "cat <<'E'\n" + suite + suite + "E\necho '\n" + suite + suite + "'\n",
+             None, []),
+            ("a part nothing runs", in_a_part + "sce_gate_parts a\n", None,
+             ["part_b is named by no sce_gate_parts"]),
+            ("one the array leaves out",
+             in_a_part + 'IT_PARTS=("a")\nsce_gate_parts "${IT_PARTS[@]}"\n', None,
+             ["part_b is named by no sce_gate_parts"]),
+            ("a name that is no part", of_a_part + "sce_gate_parts a c\n", None,
+             ["there is no function part_c"]),
+            ("two suites", suite + asked, None, ["at line 1 and one at line 2"]),
+            ("two that are asked", "if ! " + suite.rstrip() + "; then\n    false\nfi\n"
+             "A=b " + asked, None, ["at line 1 and one at line 4"]),
+            ("one in a loop", "for x in 1 2; do\n    " + suite + "done\n", None,
+             ["at line 2 and one at line 2"]),
+            ("one in a while on one line",
+             'while read -r x; do ' + suite.rstrip() + '; done <<<"$x"\n', None,
+             ["at line 1 and one at line 1"]),
+            ("a function called twice",
+             "look() {\n    " + suite + "}\nlook a\nlook b\n", None,
+             ["at line 2 and one at line 2"]),
+            ("one beside a function's",
+             "look()\n{\n    " + suite + "}\nlook a\n" + asked, None,
+             ["at line 3 and one at line 6"]),
+            ("a function of a function's", "inner() { " + suite.rstrip() + "; }\n"
+             "look() {\n    inner\n    inner\n}\nlook\n", None,
+             ["at line 1 and one at line 1"]),
+            ("a function that calls itself",
+             "look() {\n    " + suite + "    look\n}\nlook\n", None, []),
+            ("a reason too short to weigh", suite + asked, "in order",
+             ["too short to weigh"]),
+            ("a reason for one suite", suite, in_order_words,
+             ["runs no second suite outside"]),
+            ("text the reader cannot follow", "if true; then\n", None,
+             ["cannot be read"])):
+        found = gate_part_failures("probe", text, in_order)
+        if len(found) != len(wanted) \
+                or any(w not in f for w, f in zip(wanted, found)):
+            failures.append(f"gate-parts: {label} gave {found}, not {wanted}")
 
     # a-gate-with-nothing-to-judge-is-no-unit-and-no-pass ("A gate with nothing
     # to judge"). Four readings: the declarations of the table, and of tables

@@ -465,7 +465,8 @@ fn a_gate_that_runs_several_test_programs_can_say_every_failure() {
 
 /// Whether a script says every failure where its lane asks for that: a command
 /// of it takes the switch, or it runs parts, and goes on past one that is red
-/// (`sce_gate_part` in scripts/gates/lib.sh).
+/// (`sce_gate_part` in scripts/gates/lib.sh). The registry holds that a gate of
+/// several suites is one of parts (`a-gate-says-every-red-judgement`).
 fn can_say_every_failure(text: &str) -> bool {
     code_lines(text).any(|line| {
         line.contains(TAKES_THE_SWITCH)
@@ -528,13 +529,20 @@ fn a_hosted_step_sets_the_switch_of_a_gate_that_can_say_every_failure() {
             }
         }
     }
-    // One gate that takes the switch itself, one whose suite's script does, and
-    // the one that hands it to Gradle, whose test tasks the shell fills in, so
-    // that no reading of the command can ask for it.
-    for known in ["workspace-tests", "swift-backend", "w3c-kotlin"] {
+    // One gate that takes the switch itself, one whose suite's script does, the
+    // one that hands it to Gradle, whose test tasks the shell fills in, so that
+    // no reading of the command can ask for it, one of parts, and one whose
+    // parts stand in a file it sources.
+    for known in [
+        "workspace-tests",
+        "swift-backend",
+        "w3c-kotlin",
+        "http-endpoint-ssot",
+        "tls-musl",
+    ] {
         assert!(
             asked.contains(known),
-            "{known} takes the switch no more, or no hosted step was read as running it: \
+            "{known} says every failure no more, or no hosted step was read as running it: \
              {asked:?}"
         );
     }
