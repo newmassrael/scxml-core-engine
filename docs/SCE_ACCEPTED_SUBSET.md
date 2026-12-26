@@ -3678,6 +3678,33 @@ reaches the end of it.
 `sce-build/tests/what_nests_is_read_to_the_limit_and_refused_past_it.rs`
 holds each reader to both ends.
 
+### §3.11 Code deeper than a compiler of its language reads
+
+What a document nests is written as blocks and brackets of the language it is
+generated in, and each compiler reads those to a depth of its own. A document
+that §3.10 takes and whose code goes past what a compiler of the language
+reads is refused in that language, as `generate/unsupported-feature`, and is
+generated in the others. The message names the compiler and its number:
+
+| Language | At most, within one another | The compiler |
+|---|---|---|
+| Python | 20 loops and `try` blocks, 99 levels of indentation, 200 brackets | CPython |
+| C++, C11 | 100 blocks, 256 brackets of one kind | MSVC, clang |
+| Swift | 256 brackets | the Swift compiler |
+| Kotlin | 160 brackets | kotlinc |
+| Rust, Go | all a document holds | rustc and Go read it |
+
+In C++, C11 and Kotlin an `else if` stands in the `if` before it, so an
+`<if>` there has as many `<elseif>` as the number leaves. What is counted is
+the generated code, a class and its functions among it, so a document holds
+fewer levels of content than the number says.
+
+The refusal stands at the element whose content no longer fits: the `<if>` or
+`<foreach>` that opens one block too many, and in a chain the `<elseif>` or
+the `<else>` that is one too many. What a language does not take is written
+flatter: a chain of `<elseif>` over one value as a table the document reads,
+and content within content as a state of its own.
+
 ### §2.10 Metadata annotations — `sce:req` / `sce:provenance` / `sce:unresolved`
 
 NL→IR Mapping Roadmap Items 1, 5, and 6 add three metadata
@@ -16418,7 +16445,7 @@ or SCE-internal issues.
 | `generate/invalid-config` | Generate | SCE-internal codegen config |
 | `generate/template-load` | Generate | SCE template asset load failure |
 | `generate/template-render` | Generate | SCE template rendering failure |
-| `generate/unsupported-feature` | Generate | SCXML construct exists in the model but the requested target language has no codegen path for it (e.g. `<invoke type="sce:mesh-rpc">` with `--lang rust`) |
+| `generate/unsupported-feature` | Generate | SCXML construct exists in the model but the requested target language has no codegen path for it (e.g. `<invoke type="sce:mesh-rpc">` with `--lang rust`), or its code nests deeper than a compiler of that language reads (§3.11) |
 | `codegen/mcu-class-kind-on-non-mcu-language` | Generate | Shell-only at PR-0; producer + matrix walker land with the algorithm kind in Phase A3. MCU-class kind authored against a non-MCU language target (SCE Protocol-Synthesis RFC §5.J.4) |
 | `codegen/generic-kind-backend-emit-missing` | Generate | Shell-only at PR-0; producer lands with the matrix walker. Generic-class kind expected to emit on a backend per the parity matrix but the per-kind template is absent (SCE bug, SCE Protocol-Synthesis RFC §5.J.5) |
 | `codegen/feature-selection-required` | Generate | A statechart carrying feature conditions generated with no `--features` for a backend that writes one variant at a time, or as a member of a document set (`orchestrate`, `check` over a set), which writes one variant on every backend (ADR 0057 §6) |

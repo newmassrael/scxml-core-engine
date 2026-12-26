@@ -67,9 +67,7 @@ if (SCE_EXPECT_TRUE({{ 'true' if action.cond_constant else 'false' }})) {
     {% with block_flow = namespace(ended=false) %}
     {% for then_action in action.then_actions %}
     {% if not block_flow.ended %}
-    {% with action=then_action %}
-    {% include 'actions/' + then_action.type + '.jinja2' %}
-    {% endwith %}
+    {% with action=then_action %}{{ action_code('actions/' + then_action.type + '.jinja2') }}{% endwith %}
     {% endif %}
     {% endfor %}
     {% if not block_flow.ended %}
@@ -77,13 +75,11 @@ if (SCE_EXPECT_TRUE({{ 'true' if action.cond_constant else 'false' }})) {
     {% endif %}
     {% endwith %}
 {% for elseif in action.elseif_branches %}
-} else if ({% if elseif.native_cond %}{{ elseif.native_cond }}{% elif elseif.is_cpp_condition %}{{ elseif.cond_cpp_transformed }}{% elif elseif.is_pure_in_predicate %}{{ elseif.cond_cpp }}{% elif model.needs_script_engine %}this->evaluateIfCond(scriptEngine, sessionId_.value(), {{ elseif.cond | to_script_source_guard }}, engine, condFailed){% else %}{{ 'true' if elseif.cond_constant else 'false' }}{% endif %}) {
+}{{ elseif_begins(action, loop.index) }} else if ({% if elseif.native_cond %}{{ elseif.native_cond }}{% elif elseif.is_cpp_condition %}{{ elseif.cond_cpp_transformed }}{% elif elseif.is_pure_in_predicate %}{{ elseif.cond_cpp }}{% elif model.needs_script_engine %}this->evaluateIfCond(scriptEngine, sessionId_.value(), {{ elseif.cond | to_script_source_guard }}, engine, condFailed){% else %}{{ 'true' if elseif.cond_constant else 'false' }}{% endif %}) {
     {% with block_flow = namespace(ended=false) %}
     {% for elseif_action in elseif.actions %}
     {% if not block_flow.ended %}
-    {% with action=elseif_action %}
-    {% include 'actions/' + elseif_action.type + '.jinja2' %}
-    {% endwith %}
+    {% with action=elseif_action %}{{ action_code('actions/' + elseif_action.type + '.jinja2') }}{% endwith %}
     {% endif %}
     {% endfor %}
     {% if not block_flow.ended %}
@@ -96,9 +92,7 @@ if (SCE_EXPECT_TRUE({{ 'true' if action.cond_constant else 'false' }})) {
     {% with block_flow = namespace(ended=false) %}
     {% for else_action in action.else_actions %}
     {% if not block_flow.ended %}
-    {% with action=else_action %}
-    {% include 'actions/' + else_action.type + '.jinja2' %}
-    {% endwith %}
+    {% with action=else_action %}{{ action_code('actions/' + else_action.type + '.jinja2') }}{% endwith %}
     {% endif %}
     {% endfor %}
     {% if not block_flow.ended %}

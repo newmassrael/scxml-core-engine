@@ -27,7 +27,7 @@
 {% with block_flow = namespace(ended=false) %}
 {% for body_action in action.actions %}
 {% if not block_flow.ended %}
-		{% with action=body_action %}{% include 'actions/' ~ body_action.type ~ '.go.jinja2' %}{% endwith %}
+		{% with action=body_action %}{{ action_code('actions/' ~ body_action.type ~ '.go.jinja2') }}{% endwith %}
 
 {% endif %}
 {% endfor %}
@@ -81,7 +81,7 @@
 {% with block_flow = namespace(ended=false) %}
 {% for body_action in action.actions %}
 {% if not block_flow.ended %}
-					{% with action=body_action %}{% include 'actions/' ~ body_action.type ~ '.go.jinja2' %}{% endwith %}
+					{% with action=body_action %}{{ action_code('actions/' ~ body_action.type ~ '.go.jinja2') }}{% endwith %}
 
 {% endif %}
 {% endfor %}

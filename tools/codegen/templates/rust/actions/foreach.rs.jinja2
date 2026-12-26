@@ -38,9 +38,7 @@
 {% set foreach_body %}
 {% for body_action in action.actions %}
 {% if not block_flow.ended %}
-    {% with action=body_action %}
-    {% include 'actions/' ~ body_action.type ~ '.rs.jinja2' %}
-    {% endwith %}
+    {% with action=body_action %}{{ action_code('actions/' ~ body_action.type ~ '.rs.jinja2') }}{% endwith %}
 {% endif %}
 {% endfor %}
 {% endset %}
@@ -113,9 +111,7 @@
                     // own error and leaves the enclosing block from here.
 {% for body_action in action.actions %}
 {% if not block_flow.ended %}
-                    {% with action=body_action %}
-                    {% include 'actions/' ~ body_action.type ~ '.rs.jinja2' %}
-                    {% endwith %}
+                    {% with action=body_action %}{{ action_code('actions/' ~ body_action.type ~ '.rs.jinja2') }}{% endwith %}
 {% endif %}
 {% endfor %}
 {% endif %}

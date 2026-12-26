@@ -220,10 +220,11 @@ mod tests {
             .any(|subdir| name.starts_with(&format!("{subdir}/")))
     }
 
-    /// A resolvable target of an `import` / `include` / `extends` tag.
+    /// A resolvable target of an `import` / `include` / `extends` tag, or of
+    /// the call that prints an action (`crate::action_code`).
     ///
-    /// `actions/foreach.jinja2` dispatches on the action kind with
-    /// `{% include 'actions/' + body_action.type + '.jinja2' %}`, so not
+    /// `entry_exit_actions.jinja2` dispatches on the action kind with
+    /// `action_code('actions/' + action.type + '.jinja2')`, so not
     /// every target is a name known before render. For those, the
     /// literal head is still checked — it is what makes the difference
     /// between "this directory is missing from the set" and "this one
@@ -236,9 +237,19 @@ mod tests {
     }
 
     /// Extract the target of every `import` / `include` / `extends` tag
-    /// in a template body.
+    /// in a template body, and of every call that prints an action by the
+    /// template of its kind.
     fn template_references(content: &str) -> Vec<Reference> {
+        const PRINTS: &str = "action_code(";
         let mut found = Vec::new();
+        for (index, _) in content.match_indices(PRINTS) {
+            let named = &content[index + PRINTS.len()..];
+            // The call of a language that prints by one macro names no
+            // template: the environment holds it.
+            if named.starts_with(['\'', '"']) {
+                found.extend(reference(named));
+            }
+        }
         for (index, _) in content.match_indices("{%") {
             let tag = &content[index..];
             let Some(end) = tag.find("%}") else { continue };
@@ -253,39 +264,29 @@ mod tests {
             {
                 continue;
             }
-            // Both quote styles are legal minijinja; take whichever
-            // opens first so a target containing the other is intact.
-            let quote = match (tag.find('\''), tag.find('"')) {
-                (Some(single), Some(double)) => {
-                    if single < double {
-                        '\''
-                    } else {
-                        '"'
-                    }
-                }
-                (Some(_), None) => '\'',
-                (None, Some(_)) => '"',
-                (None, None) => continue,
-            };
-            let mut parts = tag.splitn(3, quote);
-            parts.next();
-            let Some(target) = parts.next() else { continue };
-            // A concatenation operator directly after the closing quote
-            // means the literal is a fragment, not the whole name.
-            let concatenated = parts
-                .next()
-                .map(|rest| {
-                    let rest = rest.trim_start();
-                    rest.starts_with('+') || rest.starts_with('~')
-                })
-                .unwrap_or(false);
-            found.push(if concatenated {
-                Reference::DynamicPrefix(target.to_string())
-            } else {
-                Reference::Literal(target.to_string())
-            });
+            found.extend(reference(tag));
         }
         found
+    }
+
+    /// The target the first text in quotes of `naming` names.
+    fn reference(naming: &str) -> Option<Reference> {
+        // Both quote styles are legal minijinja; take whichever
+        // opens first so a target containing the other is intact.
+        let (_, opened) = naming.split_at(naming.find(['\'', '"'])?);
+        let mut parts = opened.splitn(3, opened.chars().next()?);
+        parts.next();
+        let target = parts.next()?;
+        // A concatenation operator directly after the closing quote
+        // means the literal is a fragment, not the whole name.
+        let concatenated = parts
+            .next()
+            .is_some_and(|rest| rest.trim_start().starts_with(['+', '~']));
+        Some(if concatenated {
+            Reference::DynamicPrefix(target.to_string())
+        } else {
+            Reference::Literal(target.to_string())
+        })
     }
 
     /// The registry actually renders, for every language it advertises.

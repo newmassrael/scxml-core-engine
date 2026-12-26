@@ -837,9 +837,27 @@ fn lower_at(
         }
     };
     Ok(Lowered {
-        text,
+        text: read_by_its_compilers(text, target)?,
         can_fail: can_fail(&ast),
     })
+}
+
+/// `text`, which an expression is written as for `target`, where every compiler
+/// of the language reads it ([`crate::compiler_limits`]). The brackets that are
+/// written are counted and not the levels of the source: an emitter may write
+/// more than one a level. What is written for the Interpreter no compiler reads.
+fn read_by_its_compilers(text: String, target: ExprTarget) -> Result<String, Refusal> {
+    let refused = target
+        .language()
+        .and_then(|language| crate::compiler_limits::expression_past(language, &text));
+    match refused {
+        None => Ok(text),
+        Some(construct) => Err(ExprError::UnsupportedConstruct {
+            construct,
+            observed: None,
+        }
+        .at(None)),
+    }
 }
 
 /// The Rust of `ast`, an expression of an algorithm evaluated at build
@@ -1232,7 +1250,7 @@ pub fn transpile_typed_with_import_lowering(
         check_integer_indexing(&mut ast, Discharge::AtRun);
         check_integer_narrowing(&mut ast, slot_type(expected));
     }
-    Ok(emit_c(&ast, expected.ty())?.to_string())
+    read_by_its_compilers(emit_c(&ast, expected.ty())?.to_string(), ExprTarget::C)
 }
 
 /// The passes between parsing and emission that every typed transpile

@@ -77,6 +77,9 @@ pub mod comment_text;
 pub mod communication_pattern;
 // What a caller of the generator decides of one compile.
 pub mod compile_options;
+// How deep the code of a document goes, held to what the compilers of its
+// language read.
+pub mod compiler_limits;
 pub mod computed_route_analyzer;
 // Which files a document may make the generator open: the one folder a caller names
 // (`SCE_FILE_ROOT`), and a file outside it answered as a file that is not there.

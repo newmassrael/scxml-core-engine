@@ -76,3 +76,5 @@ mod the_compiled_class_judges_the_timers_a_chart_keeps;
 mod the_grammar_accepts_what_the_parser_accepts;
 #[path = "../tick_requirement_reaches_the_consumer.rs"]
 mod tick_requirement_reaches_the_consumer;
+#[path = "../what_stands_side_by_side_in_a_document_is_no_nesting.rs"]
+mod what_stands_side_by_side_in_a_document_is_no_nesting;

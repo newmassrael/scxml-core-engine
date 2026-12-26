@@ -49,9 +49,7 @@ if {{ 'true' if action.cond_constant else 'false' }} {
 {% with block_flow = namespace(ended=false) %}
 {% for then_action in action.then_actions %}
 {% if not block_flow.ended %}
-    {% with action=then_action %}
-    {% include 'actions/' ~ then_action.type ~ '.rs.jinja2' %}
-    {% endwith %}
+    {% with action=then_action %}{{ action_code('actions/' ~ then_action.type ~ '.rs.jinja2') }}{% endwith %}
 {% endif %}
 {% endfor %}
 {% if not block_flow.ended %}
@@ -59,13 +57,11 @@ if {{ 'true' if action.cond_constant else 'false' }} {
 {% endif %}
 {% endwith %}
 {% for elseif in action.elseif_branches %}
-} else if {% if elseif.native_cond %}{{ elseif.native_cond | rust_in_predicate }}{% elif elseif.is_pure_in_predicate %}{{ elseif.cond_cpp | rust_in_predicate }}{% elif model.needs_script_engine %}{% if if_script_can_fail %}self.evaluate_if_cond("{{ elseif.cond | to_lua_guard | escape_rust }}", engine, &mut if_cond_failed){% else %}self.safe_evaluate_guard("{{ elseif.cond | to_lua_guard | escape_rust }}", engine){% endif %}{% else %}{{ 'true' if elseif.cond_constant else 'false' }}{% endif %} {
+}{{ elseif_begins(action, loop.index) }} else if {% if elseif.native_cond %}{{ elseif.native_cond | rust_in_predicate }}{% elif elseif.is_pure_in_predicate %}{{ elseif.cond_cpp | rust_in_predicate }}{% elif model.needs_script_engine %}{% if if_script_can_fail %}self.evaluate_if_cond("{{ elseif.cond | to_lua_guard | escape_rust }}", engine, &mut if_cond_failed){% else %}self.safe_evaluate_guard("{{ elseif.cond | to_lua_guard | escape_rust }}", engine){% endif %}{% else %}{{ 'true' if elseif.cond_constant else 'false' }}{% endif %} {
 {% with block_flow = namespace(ended=false) %}
 {% for elseif_action in elseif.actions %}
 {% if not block_flow.ended %}
-    {% with action=elseif_action %}
-    {% include 'actions/' ~ elseif_action.type ~ '.rs.jinja2' %}
-    {% endwith %}
+    {% with action=elseif_action %}{{ action_code('actions/' ~ elseif_action.type ~ '.rs.jinja2') }}{% endwith %}
 {% endif %}
 {% endfor %}
 {% if not block_flow.ended %}
@@ -78,9 +74,7 @@ if {{ 'true' if action.cond_constant else 'false' }} {
 {% set else_body %}
 {% for else_action in action.else_actions %}
 {% if not block_flow.ended %}
-    {% with action=else_action %}
-    {% include 'actions/' ~ else_action.type ~ '.rs.jinja2' %}
-    {% endwith %}
+    {% with action=else_action %}{{ action_code('actions/' ~ else_action.type ~ '.rs.jinja2') }}{% endwith %}
 {% endif %}
 {% endfor %}
 {% endset %}

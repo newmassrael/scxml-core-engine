@@ -41,7 +41,7 @@
 {% with block_flow = namespace(ended=false) %}
 {% for then_action in action.then_actions %}
 {% if not block_flow.ended %}
-		{% with action=then_action %}{% include 'actions/' ~ then_action.type ~ '.go.jinja2' %}{% endwith %}
+		{% with action=then_action %}{{ action_code('actions/' ~ then_action.type ~ '.go.jinja2') }}{% endwith %}
 
 {% endif %}
 {% endfor %}
@@ -50,6 +50,7 @@
 {% endif %}
 {% endwith %}
 {% for elseif in action.elseif_branches %}
+{{ elseif_begins(action, loop.index) -}}
 {% if elseif.native_cond %}
 	} else if {{ elseif.native_cond }} {
 {% elif elseif.is_pure_in_predicate %}
@@ -62,7 +63,7 @@
 {% with block_flow = namespace(ended=false) %}
 {% for elseif_action in elseif.actions %}
 {% if not block_flow.ended %}
-		{% with action=elseif_action %}{% include 'actions/' ~ elseif_action.type ~ '.go.jinja2' %}{% endwith %}
+		{% with action=elseif_action %}{{ action_code('actions/' ~ elseif_action.type ~ '.go.jinja2') }}{% endwith %}
 
 {% endif %}
 {% endfor %}
@@ -76,7 +77,7 @@
 {% with block_flow = namespace(ended=false) %}
 {% for else_action in action.else_actions %}
 {% if not block_flow.ended %}
-		{% with action=else_action %}{% include 'actions/' ~ else_action.type ~ '.go.jinja2' %}{% endwith %}
+		{% with action=else_action %}{{ action_code('actions/' ~ else_action.type ~ '.go.jinja2') }}{% endwith %}
 
 {% endif %}
 {% endfor %}

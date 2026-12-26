@@ -128,7 +128,7 @@
 {% with block_flow = namespace(ended=false) %}
 {% for action in transition.actions %}
 {% if not block_flow.ended %}
-{{ annot.annotation_block(action, "python", "                    ") }}{{ actions.emit(action, '                    ', machine_name, model, block_flow) }}
+{{ annot.annotation_block(action, "python", "                    ") }}{{ action_code(actions.given, action, '                    ', machine_name, model, block_flow) }}
 {% endif %}
 {% endfor %}
 {% endwith %}

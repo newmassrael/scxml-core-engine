@@ -55,7 +55,7 @@
             // W3C SCXML 3.8 + 4.9: onentry block {{ loop.index0 }}; an error ends it.
             sceBlock: do {
 {% for action in block %}
-                {% with in_action_block=true %}{% include 'actions/' ~ action.type ~ '.swift.jinja2' %}{% endwith %}
+                {% with in_action_block=true %}{{ action_code('actions/' ~ action.type ~ '.swift.jinja2') }}{% endwith %}
 
 {% endfor %}
             }
@@ -67,7 +67,7 @@
             if isDefaultEntry {
                 sceBlock: do {
 {% for action in state.initial_transition_actions %}
-                    {% with in_action_block=true %}{% include 'actions/' ~ action.type ~ '.swift.jinja2' %}{% endwith %}
+                    {% with in_action_block=true %}{{ action_code('actions/' ~ action.type ~ '.swift.jinja2') }}{% endwith %}
 
 {% endfor %}
                 }
@@ -276,7 +276,7 @@
             // W3C SCXML 3.9 + 4.9: onexit block {{ loop.index0 }}; an error ends it.
             sceBlock: do {
 {% for action in block %}
-                {% with in_action_block=true %}{% include 'actions/' ~ action.type ~ '.swift.jinja2' %}{% endwith %}
+                {% with in_action_block=true %}{{ action_code('actions/' ~ action.type ~ '.swift.jinja2') }}{% endwith %}
 
 {% endfor %}
             }

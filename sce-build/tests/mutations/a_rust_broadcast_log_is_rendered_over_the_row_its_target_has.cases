@@ -250,10 +250,10 @@ PY
 # refuses, so the Swift render is the one that reaches the shared refusal.
 mutation_case "the refusal of an element is placed on the retention row" <<'PY'
 edit("sce-build/crates/emit/src/forge/generator.rs",
-     r'''            template = broadcast_log_template_label(language),
+     r'''            template = language.display_name(),
         )))
         .at_line(m.element_type_line));''',
-     r'''            template = broadcast_log_template_label(language),
+     r'''            template = language.display_name(),
         )))
         .at_line(m.retention_line));''')
 PY

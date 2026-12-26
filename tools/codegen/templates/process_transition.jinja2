@@ -209,8 +209,7 @@ public:
 {%- endif %}
 {# W3C SCXML 4.9: a transition's content is its own block, and this call runs
    exactly one transition's, so leaving the function ends that block. #}
-{% set block_exit = 'return;' %}
-{% include 'actions/' + action.type + '.jinja2' %}
+{% with block_exit='return;' %}{{ action_code('actions/' + action.type + '.jinja2') }}{% endwith %}
 {% endif %}
 {% endfor %}
                 }

@@ -57,14 +57,14 @@
 {% for then_action in outer_if_action.then_actions %}
 {% if not block_flow.ended %}
 {% set action = then_action %}
-{% include 'actions/_render.kt.jinja2' with context %}
-{% endif %}
+{{ action_code('actions/_render.kt.jinja2') }}{% endif %}
 {% endfor %}
 {% if not block_flow.ended %}
 {% set if_flow.ends = false %}
 {% endif %}
 {% endwith %}
 {% for elseif in outer_if_action.elseif_branches %}
+{{ elseif_begins(outer_if_action, loop.index) -}}
 {% if elseif.native_cond %}
             } else if ({{ elseif.native_cond }}) {
 {% elif elseif.is_kt_condition and elseif.cond_kt %}
@@ -80,8 +80,7 @@
 {% for elif_action in elseif.actions %}
 {% if not block_flow.ended %}
 {% set action = elif_action %}
-{% include 'actions/_render.kt.jinja2' with context %}
-{% endif %}
+{{ action_code('actions/_render.kt.jinja2') }}{% endif %}
 {% endfor %}
 {% if not block_flow.ended %}
 {% set if_flow.ends = false %}
@@ -94,8 +93,7 @@
 {% for else_action in outer_if_action.else_actions %}
 {% if not block_flow.ended %}
 {% set action = else_action %}
-{% include 'actions/_render.kt.jinja2' with context %}
-{% endif %}
+{{ action_code('actions/_render.kt.jinja2') }}{% endif %}
 {% endfor %}
 {% if not block_flow.ended %}
 {% set if_flow.ends = false %}

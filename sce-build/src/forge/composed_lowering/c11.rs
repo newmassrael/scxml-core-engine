@@ -1802,35 +1802,37 @@ impl ComposedSpelling for C11Composed<'_> {
         let mut writes = String::new();
         let mut names = String::new();
         let mut reads = String::new();
+        // An `if` of its own for each case, of which one holds: an `else if`
+        // stands within the `if` before it, and a compiler counts a level of
+        // nesting for each case of the union (docs/adr/0245).
         for (index, case) in def.cases.iter().enumerate() {
             names.push_str(&format!(
                 "        \"{}\",\n",
                 crate::literal_escape::escape_c(case.variant.clone())
             ));
             let ident = &case.ident;
-            let otherwise = if index == 0 { "" } else { "} else " };
             match &case.record {
                 Some(record) => {
                     writes.push_str(&format!(
-                        "    {otherwise}if (value->{C11_UNION_TAG} == {}) {{\n        \
-                         {record}_saved_write_members(w, &value->{C11_UNION_CASES}.{ident});\n",
+                        "    if (value->{C11_UNION_TAG} == {}) {{\n        \
+                         {record}_saved_write_members(w, &value->{C11_UNION_CASES}.{ident});\n    }}\n",
                         case.tag_ident
                     ));
                     reads.push_str(&format!(
-                        "    {otherwise}if (index == {index}u) {{\n        {stem}_case_{ident}(&value);\n        \
+                        "    if (index == {index}u) {{\n        {stem}_case_{ident}(&value);\n        \
                          if (!{record}_saved_read(v, what, at, &value.{C11_UNION_CASES}.{ident}, err)) \
-                         {{\n            return false;\n        }}\n"
+                         {{\n            return false;\n        }}\n    }}\n"
                     ));
                 }
                 None => {
                     writes.push_str(&format!(
-                        "    {otherwise}if (value->{C11_UNION_TAG} == {}) {{\n        /* Its tag \
-                         alone. */\n",
+                        "    if (value->{C11_UNION_TAG} == {}) {{\n        /* Its tag \
+                         alone. */\n    }}\n",
                         case.tag_ident
                     ));
                     reads.push_str(&format!(
-                        "    {otherwise}if (index == {index}u) {{\n        \
-                         {stem}_case_{ident}(&value);\n"
+                        "    if (index == {index}u) {{\n        \
+                         {stem}_case_{ident}(&value);\n    }}\n"
                     ));
                 }
             }
@@ -1842,7 +1844,7 @@ impl ComposedSpelling for C11Composed<'_> {
              static inline void {ty}_saved_write(sce_jw_t *w, const {ty} *value) {{\n    \
              const char *const declared = {stem}_variant(value);\n    \
              sce_jw_begin_object(w);\n    sce_saved_write_union_tag(w, \"{tag}\", declared != \
-             NULL ? declared : \"\");\n{writes}    }}\n    sce_jw_end_object(w);\n}}\n\n\
+             NULL ? declared : \"\");\n{writes}    sce_jw_end_object(w);\n}}\n\n\
              /* The value a saved state holds, read by its tag first, refused unless it is one of \
              the\n   cases of {name}. `out` may be NULL, which judges the value and keeps nothing. \
              */\n\
@@ -1851,7 +1853,7 @@ impl ComposedSpelling for C11Composed<'_> {
              {{\n{names}    }};\n    size_t index = 0u;\n    {ty} value;\n    \
              memset(&value, 0, sizeof(value));\n    if (!sce_saved_read_union_tag(v, what, \
              \"{tag}\", \"{name}\", names, sizeof(names) / sizeof(names[0]), &index, err)) {{\n        \
-             return false;\n    }}\n{reads}    }}\n    (void)at;\n    if (out != NULL) {{\n        \
+             return false;\n    }}\n{reads}    (void)at;\n    if (out != NULL) {{\n        \
              *out = value;\n    }}\n    return true;\n}}"
         )))
     }
@@ -2122,7 +2124,9 @@ impl ComposedSpelling for C11Composed<'_> {
     // declared name its union's own function answers, which the tag is written
     // as, and its record is bound in its arm as a record's writer reads it. A
     // value whose tag names no case, which no constructor builds but a host's
-    // hand might, refuses the object whole (section 5.4).
+    // hand might, refuses the object whole (section 5.4). Each case leaves the
+    // block when it is written, so no case stands within the one before it, as
+    // an `else if` does (docs/adr/0245).
     fn write_union(&self, held: &Held, ty: &str, tag: &str, arms: &[UnionWriteArm]) -> String {
         let value = value_of(held);
         let union = write_local(C11_WRITE_UNION, held.depth);
@@ -2138,22 +2142,25 @@ impl ComposedSpelling for C11Composed<'_> {
                 let written = self.write_record(&members);
                 match &arm.fields {
                     Some(_) => format!(
-                        " else if (sce_text_compare({named}, \"{variant}\") == 0) {{\n    \
-                         const {} *const {item} = &{union}->{C11_UNION_CASES}.{case};\n{written}}}",
+                        "    if (sce_text_compare({named}, \"{variant}\") == 0) {{\n    \
+                         const {} *const {item} = &{union}->{C11_UNION_CASES}.{case};\n{written}    \
+                         break;\n    }}\n",
                         c11_written(arm.record_ty.as_deref()),
                         case = arm.case_ident
                     ),
-                    None => {
-                        format!(" else if (sce_text_compare({named}, \"{variant}\") == 0) {{\n{written}}}")
-                    }
+                    None => format!(
+                        "    if (sce_text_compare({named}, \"{variant}\") == 0) {{\n{written}    \
+                         break;\n    }}\n"
+                    ),
                 }
             })
             .collect();
         format!(
-            "{{\n    const {ty} *const {union} = &{value};\n    \
+            "do {{\n    const {ty} *const {union} = &{value};\n    \
              const char *const {named} = {}_variant({union});\n    \
-             if ({named} == NULL) {{\n        sce_forge_wire_refuse({C11_WIRE});\n    }}\
-             {arms} else {{\n        sce_forge_wire_refuse({C11_WIRE});\n    }}\n}}\n",
+             if ({named} == NULL) {{\n        sce_forge_wire_refuse({C11_WIRE});\n        \
+             break;\n    }}\n{arms}    \
+             sce_forge_wire_refuse({C11_WIRE});\n}} while (0);\n",
             stem(ty)
         )
     }
@@ -3184,9 +3191,11 @@ mod tests {
         for fragment in [
             "const m_union_shape_t *const sce_union_0 = &(p);",
             "const char *const sce_variant_0 = m_union_shape_variant(sce_union_0);",
-            "if (sce_variant_0 == NULL) {\n        sce_forge_wire_refuse(sce_wire);\n    }",
-            " else if (sce_text_compare(sce_variant_0, \"disc\") == 0) {\n    \
+            "if (sce_variant_0 == NULL) {\n        sce_forge_wire_refuse(sce_wire);\n        \
+             break;\n    }\n",
+            "    if (sce_text_compare(sce_variant_0, \"disc\") == 0) {\n    \
              const m_record_radius_t *const sce_item_0 = &sce_union_0->as.disc;",
+            "    break;\n    }\n    sce_forge_wire_refuse(sce_wire);\n} while (0);\n",
             "sce_forge_wire_put_value(sce_wire, sce_forge_wire_string(sce_variant_0));",
             "sce_forge_wire_uint((uint64_t)((*sce_item_0).radius))",
         ] {
@@ -3303,12 +3312,12 @@ mod tests {
             "static inline void m_union_shape_t_saved_write(sce_jw_t *w, const m_union_shape_t \
              *value) {",
             "sce_saved_write_union_tag(w, \"kind\", declared != NULL ? declared : \"\");",
-            "} else if (value->tag == Circle) {\n        \
-             m_record_radius_t_saved_write_members(w, &value->as.circle);\n",
+            "    if (value->tag == Circle) {\n        \
+             m_record_radius_t_saved_write_members(w, &value->as.circle);\n    }\n",
             "if (!sce_saved_read_union_tag(v, what, \"kind\", \"shape\", names, sizeof(names) / \
              sizeof(names[0]), &index, err)) {",
             "    if (index == 0u) {\n        m_union_shape_case_dot(&value);\n",
-            "    } else if (index == 2u) {\n        m_union_shape_case_disc(&value);\n        \
+            "    if (index == 2u) {\n        m_union_shape_case_disc(&value);\n        \
              if (!m_record_radius_t_saved_read(v, what, at, &value.as.disc, err)) {",
         ] {
             assert!(

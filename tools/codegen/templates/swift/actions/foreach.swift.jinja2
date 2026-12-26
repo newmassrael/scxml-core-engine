@@ -17,7 +17,7 @@
                     {{ action.native_loop_prologue }}
 {% endif %}
 {% for body_action in action.actions %}
-                    {% with action=body_action %}{% include 'actions/' ~ body_action.type ~ '.swift.jinja2' %}{% endwith %}
+                    {% with action=body_action %}{{ action_code('actions/' ~ body_action.type ~ '.swift.jinja2') }}{% endwith %}
 
 {% endfor %}
                 }
@@ -45,7 +45,7 @@
 {% endif %}
                         }
 {% for body_action in action.actions %}
-                        {% with action=body_action, foreach_depth=foreach_slot %}{% include 'actions/' ~ body_action.type ~ '.swift.jinja2' %}{% endwith %}
+                        {% with action=body_action, foreach_depth=foreach_slot %}{{ action_code('actions/' ~ body_action.type ~ '.swift.jinja2') }}{% endwith %}
 
 {% endfor %}
                     }

@@ -155,7 +155,7 @@
                     }
 {% endif %}
 {% for action in trans.actions %}
-                    {% with in_action_block=true %}{% include 'actions/' ~ action.type ~ '.swift.jinja2' %}{% endwith %}
+                    {% with in_action_block=true %}{{ action_code('actions/' ~ action.type ~ '.swift.jinja2') }}{% endwith %}
 
 {% endfor %}
                 }

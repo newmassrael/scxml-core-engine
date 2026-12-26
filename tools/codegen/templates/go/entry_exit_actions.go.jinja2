@@ -122,7 +122,7 @@ func (p *{{ machine_name }}Policy) ExecuteEntryActions(state {{ machine_name }}S
 {%- if action.req or action.unresolved %}
 {{ annot.annotation_block(action, "go", "			") -}}
 {%- endif %}
-			{% with in_action_block=true %}{% include 'actions/' ~ action.type ~ '.go.jinja2' %}{% endwith %}
+			{% with in_action_block=true %}{{ action_code('actions/' ~ action.type ~ '.go.jinja2') }}{% endwith %}
 
 {% endif %}
 {% endfor %}
@@ -138,7 +138,7 @@ func (p *{{ machine_name }}Policy) ExecuteEntryActions(state {{ machine_name }}S
 {% with block_flow = namespace(ended=false) %}
 {% for action in state.initial_transition_actions %}
 {% if not block_flow.ended %}
-				{% with in_action_block=true %}{% include 'actions/' ~ action.type ~ '.go.jinja2' %}{% endwith %}
+				{% with in_action_block=true %}{{ action_code('actions/' ~ action.type ~ '.go.jinja2') }}{% endwith %}
 
 {% endif %}
 {% endfor %}
@@ -417,7 +417,7 @@ func (p *{{ machine_name }}Policy) ExecuteHistoryDefaultContent(history sce.Hist
 {% with block_flow = namespace(ended=false) %}
 {% for action in history_info.default_actions %}
 {% if not block_flow.ended %}
-		{% with in_action_block=true %}{% include 'actions/' ~ action.type ~ '.go.jinja2' %}{% endwith %}
+		{% with in_action_block=true %}{{ action_code('actions/' ~ action.type ~ '.go.jinja2') }}{% endwith %}
 
 {% endif %}
 {% endfor %}
@@ -472,7 +472,7 @@ func (p *{{ machine_name }}Policy) ExecuteExitActions(state {{ machine_name }}St
 {%- if action.req or action.unresolved %}
 {{ annot.annotation_block(action, "go", "			") -}}
 {%- endif %}
-			{% with in_action_block=true %}{% include 'actions/' ~ action.type ~ '.go.jinja2' %}{% endwith %}
+			{% with in_action_block=true %}{{ action_code('actions/' ~ action.type ~ '.go.jinja2') }}{% endwith %}
 
 {% endif %}
 {% endfor %}

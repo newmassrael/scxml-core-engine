@@ -10333,16 +10333,14 @@ pub fn build_kotlin_event_payload(
         // read as fields. Decoding first would refuse every ordinary event —
         // one with no payload at all — and raise `error.execution` for each.
         //
-        // ⚠ An `if` chain rather than a `when (event)`, because exhaustiveness
-        // would decide the shape: a document with ONE schema'd event has a
-        // `when` that covers its whole sealed event type, and the `else` a
-        // two-event document needs is then "redundant" — a warning, and this
-        // module compiles with -Werror. `if` asks no such question.
-        let kw = if lift_arms.is_empty() {
-            "if"
-        } else {
-            "} else if"
-        };
+        // ⚠ An `if` for each event rather than a `when (event)`, because
+        // exhaustiveness would decide the shape: a document with ONE schema'd
+        // event has a `when` that covers its whole sealed event type, and the
+        // `else` a two-event document needs is then "redundant" — a warning,
+        // and this module compiles with -Werror. `if` asks no such question.
+        // And none is the `else` of the one before it: an event is one of them
+        // at most, and an `else if` stands within the `if` before it, a level
+        // of nesting for each event that kotlinc has to read (docs/adr/0245).
         // A field a later revision of the schema added is read out of the
         // schema's defaults where the delivery lacks it
         // (`crate::forge::schema_revision`); a schema with none reads the
@@ -10352,9 +10350,9 @@ pub fn build_kotlin_event_payload(
             None => "metadata.data".to_string(),
         };
         lift_arms.push_str(&format!(
-            "                {kw} (event == {event_ref}) {{\n                    \
+            "                if (event == {event_ref}) {{\n                    \
 val fields = EventPayload.decode({decode_args})\n                    \
-{field} = {class_name}({lift_args})\n"
+{field} = {class_name}({lift_args})\n                }}\n"
         ));
         data_classes.push_str(&format!(
             "// {class_name} is the NL\u{2192}IR Item C1 Path A typed `_event.data`\n\
@@ -10404,7 +10402,7 @@ data = {data}\n            \
 // fields out of `data`, which every other producer fills.\n",
     );
     populate.push_str(&lift_arms);
-    populate.push_str("                }\n            }\n        }\n");
+    populate.push_str("            }\n        }\n");
     debug_assert!(
         populate.ends_with("}\n"),
         "the populate body must close every block it opened"
@@ -37049,21 +37047,6 @@ fn broadcast_log_context_value(
     }
 }
 
-/// The name a language's broadcast-log template goes by in a refusal. Every
-/// language is written out, so that one added to
-/// [`crate::generator::Language`] is named here and not given another's name.
-fn broadcast_log_template_label(language: crate::generator::Language) -> &'static str {
-    match language {
-        crate::generator::Language::Rust => "Rust",
-        crate::generator::Language::Cpp => "C++",
-        crate::generator::Language::Kotlin => "Kotlin",
-        crate::generator::Language::Go => "Go",
-        crate::generator::Language::Python => "Python",
-        crate::generator::Language::C11 => "C11",
-        crate::generator::Language::Swift => "Swift",
-    }
-}
-
 /// Everything the render of a broadcast log for `language` decides before it
 /// writes a line, in the one order every language gives it: the declared
 /// progress the language cannot keep
@@ -37120,7 +37103,7 @@ fn resolve_broadcast_log_render_inputs(
              template: {why}",
             name = m.name,
             element = m.element_type,
-            template = broadcast_log_template_label(language),
+            template = language.display_name(),
         )))
         .at_line(m.element_type_line));
     }

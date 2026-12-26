@@ -281,7 +281,7 @@ impl{{ policy_slot_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
 {% with block_flow = namespace(ended=false) %}
 {% for action in block %}
 {% if not block_flow.ended %}
-            {% with in_action_block=true %}{% include 'actions/' ~ action.type ~ '.rs.jinja2' %}{% endwith %}
+            {% with in_action_block=true %}{{ action_code('actions/' ~ action.type ~ '.rs.jinja2') }}{% endwith %}
 
 {% endif %}
 {% endfor %}
@@ -304,7 +304,7 @@ impl{{ policy_slot_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
 {% with block_flow = namespace(ended=false) %}
 {% for action in model.states[function.id].initial_transition_actions %}
 {% if not block_flow.ended %}
-            {% with in_action_block=true %}{% include 'actions/' ~ action.type ~ '.rs.jinja2' %}{% endwith %}
+            {% with in_action_block=true %}{{ action_code('actions/' ~ action.type ~ '.rs.jinja2') }}{% endwith %}
 
 {% endif %}
 {% endfor %}
@@ -324,7 +324,7 @@ impl{{ policy_slot_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
 {% with block_flow = namespace(ended=false) %}
 {% for action in block %}
 {% if not block_flow.ended %}
-            {% with in_action_block=true %}{% include 'actions/' ~ action.type ~ '.rs.jinja2' %}{% endwith %}
+            {% with in_action_block=true %}{{ action_code('actions/' ~ action.type ~ '.rs.jinja2') }}{% endwith %}
 
 {% endif %}
 {% endfor %}
@@ -351,7 +351,7 @@ impl{{ policy_slot_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
 {% with block_flow = namespace(ended=false) %}
 {% for action in model.states[function.source].transitions[function.index].actions %}
 {% if not block_flow.ended %}
-            {% with in_action_block=true %}{% include 'actions/' ~ action.type ~ '.rs.jinja2' %}{% endwith %}
+            {% with in_action_block=true %}{{ action_code('actions/' ~ action.type ~ '.rs.jinja2') }}{% endwith %}
 
 {% endif %}
 {% endfor %}
@@ -381,7 +381,7 @@ impl{{ policy_slot_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
 {% with block_flow = namespace(ended=false) %}
 {% for action in model.history_states[function.id].default_actions %}
 {% if not block_flow.ended %}
-            {% with in_action_block=true %}{% include 'actions/' ~ action.type ~ '.rs.jinja2' %}{% endwith %}
+            {% with in_action_block=true %}{{ action_code('actions/' ~ action.type ~ '.rs.jinja2') }}{% endwith %}
 
 {% endif %}
 {% endfor %}

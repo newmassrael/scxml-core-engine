@@ -21,6 +21,7 @@ modules = [
     "cli_language",
     "comment_text",
     "communication_pattern",
+    "compiler_limits",
     "confine",
     "crate",
     "ecmascript",

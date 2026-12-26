@@ -6794,6 +6794,7 @@ impl SCXMLParser {
                     action.elseif_branches.push(ElseIfBranch {
                         cond: ei_cond,
                         cond_spelling: AttributeSpelling::of(&child, None, "cond"),
+                        source_location: source_location_of(&child, source_name),
                         cond_cpp: ei.cond_cpp,
                         cond_kt: ei.cond_kt,
                         // Filled per backend at generate time, never parsed.
@@ -6809,6 +6810,7 @@ impl SCXMLParser {
                     current_branch = action.elseif_branches.len(); // 1-indexed
                 }
                 (true, "else") => {
+                    action.else_location = source_location_of(&child, source_name);
                     current_branch = usize::MAX;
                 }
                 _ => {

@@ -196,7 +196,7 @@ func (p *{{ machine_name }}Policy) ExecuteTransitionContent(source {{ machine_na
 {%- if action.req or action.unresolved %}
 {{ annot.annotation_block(action, "go", "			") -}}
 {%- endif %}
-			{% with in_action_block=true %}{% include 'actions/' ~ action.type ~ '.go.jinja2' %}{% endwith %}
+			{% with in_action_block=true %}{{ action_code('actions/' ~ action.type ~ '.go.jinja2') }}{% endwith %}
 
 {% endif %}
 {% endfor %}

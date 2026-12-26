@@ -462,8 +462,7 @@
 {%- if action.req or action.unresolved %}
 {{ annot.annotation_block(action, "cpp", "                        ") -}}
 {%- endif %}
-                        {% set block_exit = 'return;' %}
-                        {% include 'actions/' + action.type + '.jinja2' %}
+                        {% with block_exit='return;' %}{{ action_code('actions/' + action.type + '.jinja2') }}{% endwith %}
 
 {% endif %}
 {% endfor %}
@@ -490,8 +489,7 @@
 {% with block_flow = namespace(ended=false) %}
 {% for action in state.initial_transition_actions %}
 {% if not block_flow.ended %}
-                        {% set block_exit = 'return;' %}
-                        {% include 'actions/' + action.type + '.jinja2' %}
+                        {% with block_exit='return;' %}{{ action_code('actions/' + action.type + '.jinja2') }}{% endwith %}
 
 {% endif %}
 {% endfor %}
@@ -735,8 +733,7 @@
 {% with block_flow = namespace(ended=false) %}
 {% for action in history_info.default_actions %}
 {% if not block_flow.ended %}
-            {% set block_exit = 'return;' %}
-            {% include 'actions/' + action.type + '.jinja2' %}
+            {% with block_exit='return;' %}{{ action_code('actions/' + action.type + '.jinja2') }}{% endwith %}
 
 {% endif %}
 {% endfor %}
@@ -831,8 +828,7 @@
 {%- if action.req or action.unresolved %}
 {{ annot.annotation_block(action, "cpp", "                        ") -}}
 {%- endif %}
-                        {% set block_exit = 'return;' %}
-                        {% include 'actions/' + action.type + '.jinja2' %}
+                        {% with block_exit='return;' %}{{ action_code('actions/' + action.type + '.jinja2') }}{% endwith %}
 
 {% endif %}
 {% endfor %}

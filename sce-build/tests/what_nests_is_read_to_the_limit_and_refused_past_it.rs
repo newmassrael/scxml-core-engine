@@ -13,7 +13,10 @@ use crate::common;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use sce_build::forge::error::{ForgeError, GenerateError};
+use sce_build::generator::{GeneratedOutput, Language};
 use sce_build::nesting::DEEPEST;
+use sce_build::CompileError;
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -582,4 +585,282 @@ int main(void) {{
             "the outermost is entered\nthe leaf is entered\nthe leaf is entered\n"
         )
     );
+}
+
+/// The statechart `deep` whose one transition holds `levels` of content within
+/// one another, of each of `kinds` in turn: an `<if>`, the `<else>` of one or a
+/// `<foreach>`. Each level begins on a row of its own, the first on
+/// [`CONTENT_BEGINS`], and assigns a number of its own once the level it holds
+/// has ended ([`number_of`]).
+fn content(datamodel: &str, kinds: &[&str], levels: usize) -> String {
+    let picked = match datamodel {
+        "sce-static" => "sce:type=\"list&lt;uint8&gt;\" sce:capacity=\"1\"",
+        _ => "expr=\"[1]\"",
+    };
+    let total = match datamodel {
+        "sce-static" => "sce:type=\"uint32\" expr=\"0\"",
+        _ => "expr=\"0\"",
+    };
+    let kind = |level: usize| kinds[level % kinds.len()];
+    let assign = |level: usize| {
+        let number = number_of(level);
+        format!("<assign location=\"total\" expr=\"{number}\"/>")
+    };
+    let opened: String = (0..levels)
+        .map(|level| match kind(level) {
+            "if" => format!("<if cond=\"total === {level}\">\n"),
+            "else" => format!("<if cond=\"total === {level}\"><else/>\n"),
+            "foreach" => format!("<foreach array=\"picked\" item=\"v{level}\">\n"),
+            other => panic!("no content is made of {other}"),
+        })
+        .collect();
+    let closed: String = (0..levels)
+        .rev()
+        .map(|level| {
+            let element = if kind(level) == "foreach" {
+                "foreach"
+            } else {
+                "if"
+            };
+            format!("{}</{element}>\n", assign(level))
+        })
+        .collect();
+    format!(
+        "<scxml xmlns=\"http://www.w3.org/2005/07/scxml\" xmlns:sce=\"http://sce.dev/ext\" \
+         version=\"1.0\" initial=\"s\" datamodel=\"{datamodel}\" name=\"deep\">\n\
+         <datamodel><data id=\"picked\" {picked}/><data id=\"total\" {total}/></datamodel>\n\
+         <state id=\"s\"><transition event=\"go\" type=\"internal\">\n\
+         {opened}{closed}</transition></state>\n\
+         </scxml>\n"
+    )
+}
+
+/// The row the first level of [`content`] begins on.
+const CONTENT_BEGINS: usize = 4;
+
+/// What level `level` of [`content`] assigns, a number nothing else of a
+/// generated file writes.
+fn number_of(level: usize) -> usize {
+    40_000 + level
+}
+
+/// The most levels of [`content`] a document holds: its root, its state and
+/// its transition stand around them, and what the last level holds within it.
+const MOST_CONTENT: usize = DEEPEST - 4;
+
+/// The content the tests below nest.
+const CONTENT: [&[&str]; 4] = [&["if"], &["else"], &["foreach"], &["foreach", "if"]];
+
+fn generated(document: &str, language: Language) -> Result<GeneratedOutput, CompileError> {
+    let templates = sce_build::template_registry::embedded_templates_for(language);
+    // On the stack the generator works on, as every caller of it is.
+    sce_build::stack::run(|| {
+        sce_build::compile_from_string_lang_typed(document, "deep.scxml", &templates, language)
+    })
+}
+
+/// The largest number up to `all` that a document of `written` is generated of in
+/// `language`. One of a single level is.
+fn most(all: usize, language: Language, written: impl Fn(usize) -> String) -> usize {
+    let taken = |count| generated(&written(count), language).is_ok();
+    if taken(all) {
+        return all;
+    }
+    let (mut most, mut refused) = (1, all);
+    if let Err(said) = generated(&written(most), language) {
+        panic!("{language:?}: {said}\n{}", written(most));
+    }
+    while refused - most > 1 {
+        let count = (most + refused) / 2;
+        if taken(count) {
+            most = count;
+        } else {
+            refused = count;
+        }
+    }
+    most
+}
+
+/// Whose compiler a refusal names where content goes past what it reads; none
+/// for a language whose compilers read all a document holds.
+fn compiler_named(language: Language) -> Option<&'static str> {
+    match language {
+        Language::Python => Some("CPython"),
+        Language::Cpp | Language::C11 => Some("MSVC"),
+        Language::Swift => Some("Swift compiler"),
+        Language::Kotlin => Some("kotlinc"),
+        Language::Rust | Language::Go => None,
+    }
+}
+
+/// Turns red unless the document is refused at `line`, for its content, by the
+/// name of the compiler that reads no more.
+fn refused_for_its_compiler(document: &str, language: Language, line: usize, what: &str) {
+    let refused = generated(document, language).expect_err("one more is refused");
+    let compiler = compiler_named(language)
+        .unwrap_or_else(|| panic!("{what}: every compiler reads all of a document, and {refused}"));
+    assert!(
+        matches!(
+            refused.error,
+            ForgeError::Generate(ref error)
+                if matches!(**error, GenerateError::UnsupportedFeature { .. })
+        ) && refused.error.to_string().contains(compiler),
+        "{what}: {refused}"
+    );
+    assert_eq!(
+        refused.location.line,
+        u32::try_from(line).ok(),
+        "{what}: {refused}"
+    );
+}
+
+/// The code of `document` in `language`, every file of it.
+fn code(document: &str, language: Language, what: &str) -> String {
+    let output =
+        generated(document, language).unwrap_or_else(|refused| panic!("{what}: {refused}"));
+    output.files.into_iter().map(|(_, code)| code).collect()
+}
+
+/// Turns red if a level of content is lost between a document and its code, if
+/// a language takes content no compiler of it reads and says nothing, or if the
+/// refusal is placed anywhere but at the element whose content no longer fits.
+#[test]
+fn content_is_generated_as_deep_as_the_compilers_of_its_language_read() {
+    for datamodel in ["sce-static", "ecmascript"] {
+        for kinds in CONTENT {
+            for &language in Language::ALL {
+                let what = format!("{datamodel}, {language:?}, {kinds:?}");
+                let nested = |levels| content(datamodel, kinds, levels);
+                let most = most(MOST_CONTENT, language, nested);
+                let code = code(&nested(most), language, &what);
+                for level in 0..most {
+                    let number = number_of(level).to_string();
+                    assert!(code.contains(&number), "{what}: level {level} of {most}");
+                }
+                if most < MOST_CONTENT {
+                    let line = CONTENT_BEGINS + most;
+                    refused_for_its_compiler(&nested(most + 1), language, line, &what);
+                }
+            }
+        }
+    }
+}
+
+/// The statechart `deep` whose one transition holds an `<if>` of `branches`
+/// `<elseif>`s, on [`CONTENT_BEGINS`], each of which stands on a row of its own
+/// ([`row_of_branch`]) and assigns a number of its own ([`number_of`]).
+fn chain(datamodel: &str, branches: usize) -> String {
+    let content = content(datamodel, &["if"], 1);
+    let (before, after) = content
+        .split_once("<assign")
+        .expect("the one level assigns");
+    let branches: String = (1..=branches)
+        .map(|branch| {
+            let number = number_of(branch);
+            format!(
+                "<assign location=\"total\" expr=\"{branch}\"/>\n\
+                 <elseif cond=\"total === {number}\"/>\n\
+                 <assign location=\"total\" expr=\"{number}\"/>\n"
+            )
+        })
+        .collect();
+    format!("{before}{branches}<assign{after}")
+}
+
+/// The row the `<elseif>` stands on that is the `branch` of [`chain`], from one.
+/// What the `<if>` or the `<elseif>` before it assigns stands on two rows.
+fn row_of_branch(branch: usize) -> usize {
+    CONTENT_BEGINS + 3 * branch - 1
+}
+
+/// More `<elseif>`s than the compilers of some languages read.
+const MOST_BRANCHES: usize = 300;
+
+/// An `<elseif>` holds no other, and a language that writes it as an `if` within
+/// the `else` before it nests one a branch.
+///
+/// Turns red if a branch is lost, if a chain no compiler reads is generated, or
+/// if the refusal is placed anywhere but at the `<elseif>` that is one too many.
+#[test]
+fn a_chain_of_elseifs_is_generated_as_long_as_the_compilers_of_its_language_read() {
+    for datamodel in ["sce-static", "ecmascript"] {
+        for &language in Language::ALL {
+            let what = format!("{datamodel}, {language:?}");
+            let chained = |branches| chain(datamodel, branches);
+            let most = most(MOST_BRANCHES, language, chained);
+            let code = code(&chained(most), language, &what);
+            for branch in 1..=most {
+                let number = number_of(branch).to_string();
+                assert!(code.contains(&number), "{what}: branch {branch} of {most}");
+            }
+            if most < MOST_BRANCHES {
+                let line = row_of_branch(most + 1);
+                refused_for_its_compiler(&chained(most + 1), language, line, &what);
+            }
+        }
+    }
+}
+
+/// The most sums within one another that an expression of a document holds: each
+/// is a level, and so are its parentheses.
+const MOST_SUMS: usize = DEEPEST / 2 - 1;
+
+/// An expression nests in the code as the content does, and an action that no
+/// other holds is one like any other.
+///
+/// Turns red if an expression no compiler reads is generated, or if the refusal
+/// is placed anywhere but at the action whose expression it is.
+#[test]
+fn an_expression_of_an_action_is_generated_as_deep_as_the_compilers_of_its_language_read() {
+    let assigned = |sums: usize| {
+        let sum = format!("{}total{}", "total + (".repeat(sums), ")".repeat(sums));
+        let content = content("sce-static", &["if"], 1);
+        let action = format!("<assign location=\"total\" expr=\"{sum}\"/>\n");
+        // After the `<if>`, which stands on two rows.
+        content.replacen("</transition>", &format!("{action}</transition>"), 1)
+    };
+    for &language in Language::ALL {
+        let what = format!("{language:?}");
+        let most = most(MOST_SUMS, language, assigned);
+        if most < MOST_SUMS {
+            let line = CONTENT_BEGINS + 2;
+            refused_for_its_compiler(&assigned(most + 1), language, line, &what);
+        }
+    }
+}
+
+/// CPython reads the least of any compiler, and is asked itself.
+///
+/// Turns red if a limit of Python's lets through what its compiler refuses.
+#[test]
+fn python_compiles_the_deepest_content_that_is_generated_in_it() {
+    let purpose = "compile the deepest content that is generated in Python";
+    let Some(python) = sce_build::toolchain::require_or_skip("python3", purpose) else {
+        return;
+    };
+    let dir = tempfile::tempdir().expect("a scratch directory");
+    for datamodel in ["sce-static", "ecmascript"] {
+        for kinds in CONTENT {
+            let what = format!("{datamodel}, {kinds:?}");
+            let nested = |levels| content(datamodel, kinds, levels);
+            let most = most(MOST_CONTENT, Language::Python, nested);
+            assert!(most < MOST_CONTENT, "{what}: {most} levels");
+            let code = code(&nested(most), Language::Python, &what);
+            let module = written(dir.path(), "deep_sm.py", &code);
+            let compiled = Command::new(&python)
+                .args([
+                    "-I",
+                    "-c",
+                    "import sys; compile(open(sys.argv[1], encoding='utf-8').read(), sys.argv[1], 'exec')",
+                ])
+                .arg(&module)
+                .output()
+                .expect("python3 starts");
+            assert!(
+                compiled.status.success(),
+                "{what}: {most} levels, {}",
+                String::from_utf8_lossy(&compiled.stderr)
+            );
+        }
+    }
 }

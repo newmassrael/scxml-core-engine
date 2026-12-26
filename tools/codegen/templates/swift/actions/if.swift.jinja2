@@ -43,20 +43,20 @@
 {% endif %}
                 if {{ cond_expr(action, action.if_ordinal) }} {
 {% for then_action in action.then_actions %}
-                    {% with action=then_action %}{% include 'actions/' ~ then_action.type ~ '.swift.jinja2' %}{% endwith %}
+                    {% with action=then_action %}{{ action_code('actions/' ~ then_action.type ~ '.swift.jinja2') }}{% endwith %}
 
 {% endfor %}
 {% for elseif in action.elseif_branches %}
-                } else if {{ cond_expr(elseif, action.if_ordinal) }} {
+                }{{ elseif_begins(action, loop.index) }} else if {{ cond_expr(elseif, action.if_ordinal) }} {
 {% for elseif_action in elseif.actions %}
-                    {% with action=elseif_action %}{% include 'actions/' ~ elseif_action.type ~ '.swift.jinja2' %}{% endwith %}
+                    {% with action=elseif_action %}{{ action_code('actions/' ~ elseif_action.type ~ '.swift.jinja2') }}{% endwith %}
 
 {% endfor %}
 {% endfor %}
 {% if action.else_actions %}
                 } else {
 {% for else_action in action.else_actions %}
-                    {% with action=else_action %}{% include 'actions/' ~ else_action.type ~ '.swift.jinja2' %}{% endwith %}
+                    {% with action=else_action %}{{ action_code('actions/' ~ else_action.type ~ '.swift.jinja2') }}{% endwith %}
 
 {% endfor %}
 {% endif %}

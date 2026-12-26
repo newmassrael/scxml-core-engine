@@ -3766,7 +3766,7 @@ pub fn generate_rust_within(
     let mut env = new_env();
     load_templates(&mut env, template_dir, Language::Rust)?;
     filters::register_filters(&mut env, &document_scope(model));
-    render_rust(&mut env, model, options, bounds, externs)
+    readable_rust(&mut env, model, options, bounds, externs)
 }
 
 /// Render the `mod.rs` module index for a generated Rust state-machine
@@ -3950,6 +3950,20 @@ fn rust_path_literal(module_file: &Path) -> String {
     format!("{:?}", module_file.to_string_lossy())
 }
 
+/// Registers the filters the templates of `language` call, over the names of
+/// `scope`, as every generator of that language does before it renders.
+fn register_filters_of(env: &mut Environment<'_>, language: Language, scope: &Arc<DocumentScope>) {
+    match language {
+        Language::Rust => filters::register_filters(env, scope),
+        Language::Cpp => filters::register_cpp_filters(env, scope),
+        Language::C11 => filters::register_c11_filters(env, scope),
+        Language::Go => filters::register_go_filters(env, scope),
+        Language::Kotlin => filters::register_kotlin_filters(env, scope),
+        Language::Python => filters::register_python_filters(env, scope),
+        Language::Swift => filters::register_swift_filters(env, scope),
+    }
+}
+
 /// The files a document declaring `sce:transition-function="emit"` is
 /// generated with beside its machine, in `language` (SCE Accepted Subset
 /// §2.21, `docs/SCE_TRANSITION_FUNCTION.md`); none for a document that does
@@ -3986,16 +4000,7 @@ pub fn transition_function_files(
     let target = TransitionFunctionTarget::of(model, input_stem, language, naming);
     let mut env = new_env();
     templates.load(&mut env, language)?;
-    let scope = document_scope(model);
-    match language {
-        Language::Rust => filters::register_filters(&mut env, &scope),
-        Language::Cpp => filters::register_cpp_filters(&mut env, &scope),
-        Language::C11 => filters::register_c11_filters(&mut env, &scope),
-        Language::Go => filters::register_go_filters(&mut env, &scope),
-        Language::Kotlin => filters::register_kotlin_filters(&mut env, &scope),
-        Language::Python => filters::register_python_filters(&mut env, &scope),
-        Language::Swift => filters::register_swift_filters(&mut env, &scope),
-    }
+    register_filters_of(&mut env, language, &document_scope(model));
     let code = render_transition_function(&mut env, model, &target)?;
     Ok(vec![(target.file, code)])
 }
@@ -4180,6 +4185,55 @@ impl TemplateSource<'_> {
     }
 }
 
+/// The code of what a generator writes, one text a file.
+trait WrittenCode {
+    fn code(&self) -> Vec<&str>;
+}
+
+impl WrittenCode for String {
+    fn code(&self) -> Vec<&str> {
+        vec![self]
+    }
+}
+
+impl WrittenCode for GeneratedOutput {
+    fn code(&self) -> Vec<&str> {
+        self.files.iter().map(|(_, code)| code.as_str()).collect()
+    }
+}
+
+/// What `write` generates of `model` in `language`, which every compiler of the
+/// language reads ([`crate::compiler_limits`]): content whose code goes deeper
+/// than one of them does is refused at the element whose content goes past
+/// ([`SCXMLModel::too_deep_at`]).
+///
+/// Code does not say which element that is, so a machine that is refused is
+/// written a second time, with the code of each action marked. One that is not is
+/// written once.
+fn read_by_its_compilers<T: WrittenCode>(
+    language: Language,
+    model: &SCXMLModel,
+    mut write: impl FnMut() -> Result<T, GenerateError>,
+) -> Result<T, GenerateError> {
+    let past = |code: &str| crate::compiler_limits::past(language, code);
+    let written = write()?;
+    let Some(refused) = written.code().into_iter().find_map(past) else {
+        return Ok(written);
+    };
+    let (marked, elements) = crate::action_code::marking(write);
+    let element = marked?.code().into_iter().find_map(|marked| {
+        let code = crate::action_code::Marked::read(marked);
+        let past = past(&code.code)?;
+        code.element_at(past.at)
+    });
+    let at = element.and_then(|element| {
+        let printed = elements.get(element)?;
+        let action = model.recorded_location(printed.action.as_ref()?)?;
+        model.too_deep_at(&action, printed.elseif)
+    });
+    Err(GenerateError::unsupported_at(refused.told(), at))
+}
+
 /// One backend's transition function file: the model the templates read the
 /// value through, the license header's configuration, and the target's names.
 fn render_transition_function(
@@ -4229,7 +4283,7 @@ pub fn generate_with_templates(
     let mut env = new_env();
     load_template_strings(&mut env, templates, Language::Rust)?;
     filters::register_filters(&mut env, &document_scope(model));
-    render_rust(
+    readable_rust(
         &mut env,
         model,
         &StatechartCodegenOptions {
@@ -4542,6 +4596,18 @@ fn refuse_a_test_component_host(
         ));
     }
     Ok(())
+}
+
+fn readable_rust(
+    env: &mut Environment,
+    model: &SCXMLModel,
+    options: &StatechartCodegenOptions,
+    bounds: &RustBounds,
+    externs: &crate::forge::extern_unit::ExternUnits,
+) -> Result<String, GenerateError> {
+    read_by_its_compilers(Language::Rust, model, || {
+        render_rust(env, model, options, bounds, externs)
+    })
 }
 
 fn render_rust(
@@ -5138,7 +5204,7 @@ pub fn generate_cpp_for_engine(
     let mut env = new_env();
     load_templates(&mut env, template_dir, Language::Cpp)?;
     filters::register_cpp_filters_for_engine(&mut env, &document_scope(model), script_engine);
-    render_cpp(&mut env, model, input_stem, cpp_namespace_prefix, externs)
+    readable_cpp(&mut env, model, input_stem, cpp_namespace_prefix, externs)
 }
 
 /// Generate C++ code using pre-loaded template strings (WASM-compatible).
@@ -5150,13 +5216,25 @@ pub fn generate_cpp_with_templates(
     let mut env = new_env();
     load_template_strings(&mut env, templates, Language::Cpp)?;
     filters::register_cpp_filters(&mut env, &document_scope(model));
-    render_cpp(
+    readable_cpp(
         &mut env,
         model,
         input_stem,
         None,
         &crate::forge::extern_unit::ExternUnits::default(),
     )
+}
+
+fn readable_cpp(
+    env: &mut Environment,
+    model: &SCXMLModel,
+    input_stem: &str,
+    cpp_namespace_prefix: Option<&str>,
+    externs: &crate::forge::extern_unit::ExternUnits,
+) -> Result<GeneratedOutput, GenerateError> {
+    read_by_its_compilers(Language::Cpp, model, || {
+        render_cpp(env, model, input_stem, cpp_namespace_prefix, externs)
+    })
 }
 
 fn render_cpp(
@@ -5500,7 +5578,7 @@ pub fn generate_c11(
     let mut env = new_env();
     load_templates(&mut env, template_dir, Language::C11)?;
     filters::register_c11_filters(&mut env, &document_scope(model));
-    render_c11(&mut env, model, input_stem, c_symbol_prefix)
+    readable_c11(&mut env, model, input_stem, c_symbol_prefix)
 }
 
 /// Generate C11 code using pre-loaded template strings (WASM-compatible).
@@ -5512,7 +5590,7 @@ pub fn generate_c11_with_templates(
     let mut env = new_env();
     load_template_strings(&mut env, templates, Language::C11)?;
     filters::register_c11_filters(&mut env, &document_scope(model));
-    render_c11(&mut env, model, input_stem, None)
+    readable_c11(&mut env, model, input_stem, None)
 }
 
 /// Whether a `sce-static` machine's state is one the C11 backend saves and restores whole
@@ -5997,6 +6075,17 @@ fn c11_runs_host_calls_alone(lowered: &SCXMLModel) -> bool {
         .flat_map(|block| block.actions())
         .all(|action| action.action_type == "native_action");
     decided && calls
+}
+
+fn readable_c11(
+    env: &mut Environment,
+    model: &SCXMLModel,
+    input_stem: &str,
+    c_symbol_prefix: Option<&str>,
+) -> Result<GeneratedOutput, GenerateError> {
+    read_by_its_compilers(Language::C11, model, || {
+        render_c11(env, model, input_stem, c_symbol_prefix)
+    })
 }
 
 fn render_c11(
@@ -6630,7 +6719,7 @@ pub fn generate_kotlin_for_engine(
     load_templates(&mut env, template_dir, Language::Kotlin)?;
     filters::register_kotlin_filters_for_engine(&mut env, &document_scope(model), script_engine);
     register_kotlin_dynamic_filters(&mut env, model);
-    render_kotlin(&mut env, model, package_prefix)
+    readable_kotlin(&mut env, model, package_prefix)
 }
 
 /// Generate Kotlin code using pre-loaded template strings (WASM-compatible).
@@ -6660,7 +6749,7 @@ pub fn generate_kotlin_with_templates(
     load_template_strings(&mut env, templates, Language::Kotlin)?;
     filters::register_kotlin_filters(&mut env, &document_scope(model));
     register_kotlin_dynamic_filters(&mut env, model);
-    render_kotlin(&mut env, model, package_prefix)
+    readable_kotlin(&mut env, model, package_prefix)
 }
 
 /// Register model-dependent Kotlin filters (event refs).
@@ -6678,6 +6767,16 @@ fn register_kotlin_dynamic_filters(env: &mut Environment, model: &SCXMLModel) {
     env.add_filter("to_event_ref", move |name: String| -> String {
         kotlin::to_event_ref(&name, &branch_events)
     });
+}
+
+fn readable_kotlin(
+    env: &mut Environment,
+    model: &SCXMLModel,
+    package_prefix: Option<&str>,
+) -> Result<String, GenerateError> {
+    read_by_its_compilers(Language::Kotlin, model, || {
+        render_kotlin(env, model, package_prefix)
+    })
 }
 
 fn render_kotlin(
@@ -6893,7 +6992,7 @@ pub fn generate_go_for_module(
     let mut env = new_env();
     load_templates(&mut env, template_dir, Language::Go)?;
     filters::register_go_filters(&mut env, &document_scope(model));
-    render_go(&mut env, model, go_module_prefix)
+    readable_go(&mut env, model, go_module_prefix)
 }
 
 /// Generate Go code using pre-loaded template strings (WASM-compatible).
@@ -6917,7 +7016,7 @@ pub fn generate_go_with_templates(
     let mut env = new_env();
     load_template_strings(&mut env, templates, Language::Go)?;
     filters::register_go_filters(&mut env, &document_scope(model));
-    render_go(&mut env, model, None)
+    readable_go(&mut env, model, None)
 }
 
 // ── Swift generator ─────────────────────────────────────────────
@@ -6947,7 +7046,7 @@ pub fn generate_swift(model: &SCXMLModel, template_dir: &Path) -> Result<String,
     let mut env = new_env();
     load_templates(&mut env, template_dir, Language::Swift)?;
     filters::register_swift_filters(&mut env, &document_scope(model));
-    render_swift(&mut env, model)
+    readable_swift(&mut env, model)
 }
 
 /// Generate Swift code using pre-loaded template strings (WASM-compatible).
@@ -6969,7 +7068,7 @@ pub fn generate_swift_with_templates(
     let mut env = new_env();
     load_template_strings(&mut env, templates, Language::Swift)?;
     filters::register_swift_filters(&mut env, &document_scope(model));
-    render_swift(&mut env, model)
+    readable_swift(&mut env, model)
 }
 
 /// The refusal for a construct the Swift backend does not lower yet.
@@ -7323,6 +7422,10 @@ fn swift_ecmascript_cause_unlowered(
     }
 }
 
+fn readable_swift(env: &mut Environment, model: &SCXMLModel) -> Result<String, GenerateError> {
+    read_by_its_compilers(Language::Swift, model, || render_swift(env, model))
+}
+
 fn render_swift(env: &mut Environment, model: &SCXMLModel) -> Result<String, GenerateError> {
     let machine_name = filters::to_pascal_case(model.name.clone());
     let mut model_lowered = model.clone();
@@ -7504,7 +7607,7 @@ pub fn generate_python(model: &SCXMLModel, template_dir: &Path) -> Result<String
     let mut env = new_env();
     load_templates(&mut env, template_dir, Language::Python)?;
     filters::register_python_filters(&mut env, &document_scope(model));
-    render_python(&mut env, model)
+    readable_python(&mut env, model)
 }
 
 /// Generate Python code using pre-loaded template strings (WASM-compatible).
@@ -7530,7 +7633,7 @@ pub fn generate_python_with_templates(
     let mut env = new_env();
     load_template_strings(&mut env, templates, Language::Python)?;
     filters::register_python_filters(&mut env, &document_scope(model));
-    render_python(&mut env, model)
+    readable_python(&mut env, model)
 }
 
 /// Explicitly reject features the Python codegen does not implement.
@@ -7731,6 +7834,10 @@ fn reject_python_unsupported_features(model: &SCXMLModel) -> Result<(), Generate
     Ok(())
 }
 
+fn readable_python(env: &mut Environment, model: &SCXMLModel) -> Result<String, GenerateError> {
+    read_by_its_compilers(Language::Python, model, || render_python(env, model))
+}
+
 fn render_python(env: &mut Environment, model: &SCXMLModel) -> Result<String, GenerateError> {
     let machine_name = filters::to_pascal_case(model.name.clone());
 
@@ -7854,6 +7961,16 @@ fn render_python(env: &mut Environment, model: &SCXMLModel) -> Result<String, Ge
 }
 
 // ── Go generator ────────────────────────────────────────────────
+
+fn readable_go(
+    env: &mut Environment,
+    model: &SCXMLModel,
+    go_module_prefix: Option<&str>,
+) -> Result<String, GenerateError> {
+    read_by_its_compilers(Language::Go, model, || {
+        render_go(env, model, go_module_prefix)
+    })
+}
 
 fn render_go(
     env: &mut Environment,
@@ -8148,6 +8265,7 @@ fn load_template_strings(
     templates: &[(&str, &str)],
     backend: Language,
 ) -> Result<(), GenerateError> {
+    crate::action_code::register(env, backend);
     for (name, content) in templates {
         register_template(env, name.to_string(), content, backend).map_err(|e| {
             GenerateError::TemplateLoad(format!("Template parse error in {name}: {e}"))
@@ -8212,6 +8330,7 @@ pub fn load_templates(
     for syntax in syntaxes {
         install_rewrite_filters(env, syntax);
     }
+    crate::action_code::register(env, backend);
     env.set_loader(move |name| {
         let Some(file) = scope.get(name) else {
             return Ok(None);
@@ -8604,6 +8723,128 @@ mod tests {
             .render(minijinja::context! { f => "one\ntwo.scxml", n => 7 })
             .expect_err("a line break cannot sit inside a directive");
         assert!(format!("{refused:#}").contains("line break"), "{refused:#}");
+    }
+
+    /// The names an action's code is written with ([`crate::action_code::of`])
+    /// are those the templates that print an action read of the render they stand
+    /// in, in every language: one that is read and not given would end a document
+    /// in an error, and one that is given and never read says of the templates
+    /// what they no longer do.
+    #[test]
+    fn an_action_is_given_the_names_its_templates_read() {
+        use crate::action_code::{of, Printer};
+        // Read by the macros of `c/scriptengine.jinja2` that write a script
+        // engine's setup. No action is written with them.
+        const NOT_FOR_AN_ACTION: &[&str] = &["ecma_semantics_lua_c", "json_builtins_lua_c"];
+        let mut wrong = Vec::new();
+        for &language in Language::ALL {
+            let dir = crate::find_template_dir_for(language);
+            let mut env = new_env();
+            load_templates(&mut env, &dir, language).expect("the templates load");
+            register_filters_of(&mut env, language, &Arc::new(DocumentScope::installed()));
+            let globals: BTreeSet<String> =
+                env.globals().map(|(name, _)| name.to_string()).collect();
+            let (printer, given) = of(language);
+            let scope: BTreeSet<String> = loader_template_files(&dir)
+                .into_iter()
+                .map(|(name, _)| name)
+                .collect();
+            // The templates that print an action, and those they include or
+            // import by their name.
+            let mut open: Vec<String> = match printer {
+                Printer::Templates => {
+                    let actions = scope.iter().filter(|name| name.starts_with("actions/"));
+                    actions.cloned().collect()
+                }
+                Printer::Macro { template, .. } => vec![template.to_string()],
+            };
+            assert!(!open.is_empty(), "{language:?} has no templates of actions");
+            let (always, sometimes) = (given.always.iter(), given.sometimes);
+            let given: BTreeSet<&str> = always.chain(sometimes).copied().collect();
+            let mut seen = BTreeSet::new();
+            let mut read = BTreeSet::new();
+            while let Some(name) = open.pop() {
+                if !seen.insert(name.clone()) {
+                    continue;
+                }
+                let template = env.get_template(&name).expect("a template in scope");
+                // The engine calls a name undeclared that is set in a branch or
+                // is a macro's further down, and says nothing of one a field is
+                // set of. A name that is given and set besides, as `action` is
+                // for each action of a block, is read all the same.
+                let tags = Tags::of(template.source());
+                read.extend(
+                    template
+                        .undeclared_variables(false)
+                        .into_iter()
+                        .filter(|name| given.contains(name.as_str()) || !tags.made.contains(name)),
+                );
+                read.extend(tags.fields_set.into_iter().filter(|name| {
+                    // Unless every reading of it is the template's own.
+                    !tags.made.contains(name) || given.contains(name.as_str())
+                }));
+                let texts = template.source().split(['\'', '"']);
+                open.extend(
+                    texts
+                        .filter(|text| scope.contains(*text))
+                        .map(str::to_string),
+                );
+            }
+            let read: BTreeSet<&str> = read
+                .iter()
+                .map(String::as_str)
+                .filter(|name| !globals.contains(*name) && !NOT_FOR_AN_ACTION.contains(name))
+                .collect();
+            if read != given {
+                wrong.push(format!(
+                    "{language:?} reads {read:?} and is given {given:?}"
+                ));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// The names the tags of a template make, and those they change.
+    #[derive(Default)]
+    struct Tags {
+        /// Set with `{% set name = … %}` or `{% set name %}`, bound with
+        /// `{% with name = … %}`, or a macro's own and its parameters'.
+        made: BTreeSet<String>,
+        /// Holding a field that `{% set name.field = … %}` sets.
+        fields_set: BTreeSet<String>,
+    }
+
+    impl Tags {
+        fn of(template: &str) -> Self {
+            let mut tags = Self::default();
+            for tag in template.split("{%").skip(1) {
+                let tag = tag.trim_start_matches('-').trim_start();
+                let Some((keyword, rest)) = tag.split_once(' ') else {
+                    continue;
+                };
+                if !["set", "with", "macro"].contains(&keyword) {
+                    continue;
+                }
+                let name_of = |text: &str| -> String {
+                    let named = text.trim_start().chars();
+                    named
+                        .take_while(|c| c.is_alphanumeric() || *c == '_')
+                        .collect()
+                };
+                let name = name_of(rest);
+                if keyword == "set" && rest.trim_start()[name.len()..].starts_with('.') {
+                    tags.fields_set.insert(name);
+                    continue;
+                }
+                tags.made.insert(name);
+                if keyword == "macro" {
+                    let (head, _) = rest.split_once("%}").unwrap_or((rest, ""));
+                    let (_, parameters) = head.split_once('(').unwrap_or((head, ""));
+                    tags.made.extend(parameters.split(',').map(name_of));
+                }
+            }
+            tags
+        }
     }
 
     /// A value the C or C++ literal door writes stands outside the template's

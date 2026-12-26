@@ -748,8 +748,19 @@ if (!engine.getPolicy().deliverToParent(::SCE::Common::ForwardedEvent{
 // not declare every event its parent sends, and one it does not declare is
 // delivered and matches nothing. A child whose session has reached its final
 // state has ended, and is not there to address.
+{# One slot is asked and answered in one statement. Several stand side by side,
+   the first that runs taking the event: an `else if` stands within the `if`
+   before it, and a compiler counts a level of nesting for each document
+   (docs/adr/0245). #}
+{% set several = child_slots | length > 1 %}
+{% if several %}
+bool addressed = false;
+{% endif %}
 {% for slot in child_slots %}
-{{ 'if' if loop.first else '} else if' }} ({{ slot }} && !{{ slot }}->isInFinalState()) {
+if ({{ '!addressed && ' if several else '' }}{{ slot }} && !{{ slot }}->isInFinalState()) {
+{% if several %}
+    addressed = true;
+{% endif %}
 {% if has_delay %}
     // W3C SCXML 6.2: the delay postpones the send, not where it goes — the
     // invocation is named now and reached when the delay has elapsed, or
@@ -764,8 +775,11 @@ if (!engine.getPolicy().deliverToParent(::SCE::Common::ForwardedEvent{
     // W3C SCXML 6.4: Process child's event queues immediately (synchronous communication)
     {{ slot }}->step();
 {% endif %}
+{% if several %}
+}
+{% endif %}
 {% endfor %}
-} else {
+{{ 'if (!addressed) {' if several else '} else {' }}
     // W3C SCXML C.1: the invocation is not running, so the session the target
     // names is not there to reach.
     engine.raise(Engine::EventWithMetadata::platformError(

@@ -178,6 +178,9 @@ SCE_SM_FN static SCE_C_UNUSED {{ _t }}_compiled_conflict_t compiled_conflict(uin
    asks its candidates, its own transitions and then each ancestor's, outward,
    and the first with no guard or whose guard holds is enabled; then the
    conflicts are removed. Returns whether a transition is enabled. */
+{# The candidates of a state stand side by side, the first that is enabled
+   leaving them: an `else if` stands within the `if` before it, and a compiler
+   counts a level of nesting for each transition (docs/adr/0245). #}
 SCE_SM_FN static SCE_C_UNUSED bool compiled_select_transitions({{ _t }}_t *sm, {{ _t }}_event_t event,
                                                                {{ _t }}_compiled_selected_t *out, uint8_t *out_count) {
     const uint32_t active = sm->active;
@@ -193,25 +196,26 @@ SCE_SM_FN static SCE_C_UNUSED bool compiled_select_transitions({{ _t }}_t *sm, {
 {% endif %}
 {% for ask in cell.asks %}
         if ((active & {{ state_mask([ask.state], _u) }}) != 0u) {
+{% set several = ask.candidates | length > 1 %}
+{% if several %}
+            do {
+{% endif %}
 {% for candidate in ask.candidates %}
 {% set add = 'compiled_add_once(out, &count, (uint16_t)' ~ candidate.transition ~ 'u, ' ~ _u ~ '_STATE_' ~ (candidate.source | to_c11_upper_ident) ~ ', (uint16_t)' ~ candidate.index ~ 'u);' %}
 {% if candidate.guarded %}
-{% if loop.first %}
             if ({{ guards.guard_condition(model.states[candidate.source].transitions[candidate.index], _t, model.history_states | list) }}) {
-{% else %}
-            } else if ({{ guards.guard_condition(model.states[candidate.source].transitions[candidate.index], _t, model.history_states | list) }}) {
-{% endif %}
                 {{ add }}
-{% elif loop.first %}
-            {{ add }}
-{% else %}
-            } else {
-                {{ add }}
+{% if several %}
+                break;
 {% endif %}
-{% if loop.last and not (loop.first and not candidate.guarded) %}
             }
+{% else %}
+            {{ add }}
 {% endif %}
 {% endfor %}
+{% if several %}
+            } while (0);
+{% endif %}
         }
 {% endfor %}
         break;

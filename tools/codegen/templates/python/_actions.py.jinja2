@@ -20,13 +20,15 @@
 
     Per-action emission bodies for the LEAF actions live in
     `actions/<type>.py.jinja2`, mirroring
-    `tools/codegen/templates/rust/actions/`. The two RECURSIVE actions
-    (`<if>` / `<foreach>`) stay inline here so their nested-children
-    dispatch can call back into `emit` without a circular Jinja2 import
-    chain (each per-action file is loaded once at the `{% from … import
-    … %}` resolution step, and a recursive action that imports `emit`
-    from this file would deadlock minijinja's macro-resolution).
+    `tools/codegen/templates/rust/actions/`. The two that hold others
+    (`<if>` / `<foreach>`) stand here, beside the `emit` that prints what
+    they hold: `action_code` calls it in a render of its own
+    (sce-build/src/action_code.rs), so how deep content nests is no matter
+    of the template engine's.
 #}
+{#- What the code of an action is written with. It is taken here, where the
+   names of the context are seen: a macro sees those it reads itself. -#}
+{%- set given = action_names() -%}
 {%- from 'actions/script.py.jinja2' import emit as emit_script -%}
 {%- from 'actions/raise.py.jinja2' import emit as emit_raise -%}
 {%- from 'actions/assign.py.jinja2' import emit as emit_assign -%}
@@ -68,10 +70,9 @@
 {% endif -%}
 {%- endmacro -%}
 
-{# W3C SCXML 4.3 — `<if>` / `<elseif>` / `<else>`. Inline here for
-   recursion access to `emit`; nested children route back through the
-   same dispatch table so any future action type is reachable from
-   inside an `<if>` branch with no further wiring. #}
+{# W3C SCXML 4.3 — `<if>` / `<elseif>` / `<else>`. What a branch holds goes
+   through the same dispatch table, `emit`, so any future action type is
+   reachable from inside an `<if>` branch with no further wiring. #}
 {#- W3C SCXML 5.9.1 + 4.9: a cond that cannot be evaluated is false, so the
    selection goes on to the next branch; the flag remembers it, and once the
    chain has run the <if> ends its block as any element that raised does.
@@ -95,24 +96,25 @@
 {% else -%}
 {{ indent }}if self._if_guard(engine, {{ action.cond | to_lua_guard | py_string_literal }}, {{ failed }}):
 {% endif -%}
-{% set then_flow = namespace(ended=false) %}{% for sub in action.then_actions %}{% if not then_flow.ended %}{{ emit(sub, indent ~ '    ', machine_name, model, then_flow) }}{% endif %}{% endfor %}
+{% set then_flow = namespace(ended=false) %}{% for sub in action.then_actions %}{% if not then_flow.ended %}{{ action_code(given, sub, indent ~ '    ', machine_name, model, then_flow) }}{% endif %}{% endfor %}
 {% if not then_flow.ended %}{% set if_flow.ends = false %}{% endif %}
 {% if not action.then_actions %}{{ indent }}    pass
 {% endif %}
 {% for branch in action.elseif_branches %}
+{{ elseif_begins(action, loop.index) -}}
 {% if branch.native_cond -%}
 {{ indent }}elif {{ branch.native_cond }}:
 {% else -%}
 {{ indent }}elif self._if_guard(engine, {{ branch.cond | to_lua_guard | py_string_literal }}, {{ failed }}):
 {% endif -%}
-{% set branch_flow = namespace(ended=false) %}{% for sub in branch.actions %}{% if not branch_flow.ended %}{{ emit(sub, indent ~ '    ', machine_name, model, branch_flow) }}{% endif %}{% endfor %}
+{% set branch_flow = namespace(ended=false) %}{% for sub in branch.actions %}{% if not branch_flow.ended %}{{ action_code(given, sub, indent ~ '    ', machine_name, model, branch_flow) }}{% endif %}{% endfor %}
 {% if not branch_flow.ended %}{% set if_flow.ends = false %}{% endif %}
 {% if not branch.actions %}{{ indent }}    pass
 {% endif %}
 {% endfor %}
 {% if action.else_actions %}
 {{ indent }}else:
-{% set else_flow = namespace(ended=false) %}{% for sub in action.else_actions %}{% if not else_flow.ended %}{{ emit(sub, indent ~ '    ', machine_name, model, else_flow) }}{% endif %}{% endfor %}
+{% set else_flow = namespace(ended=false) %}{% for sub in action.else_actions %}{% if not else_flow.ended %}{{ action_code(given, sub, indent ~ '    ', machine_name, model, else_flow) }}{% endif %}{% endfor %}
 {% if not else_flow.ended %}{% set if_flow.ends = false %}{% endif %}
 {% endif %}
 {% if not if_flow.ends %}
@@ -122,8 +124,8 @@
 {% if if_flow.ends and flow is not none %}{% set flow.ended = true %}{% endif %}
 {% endmacro -%}
 
-{# W3C SCXML 4.6 — `<foreach array item [index]>`. Inline alongside
-   `<if>` so nested children recurse through `emit`. `_foreach` yields
+{# W3C SCXML 4.6 — `<foreach array item [index]>`. What it holds goes
+   through `emit`, as a branch of an `<if>` does. `_foreach` yields
    `(index, value)` pairs; `_foreach_values` yields values only.
    `_assign_runtime` stamps the iteration variables onto the
    datamodel each turn and raises `error.execution` + block-abort for
@@ -149,7 +151,7 @@
 {# The body is a list of its own (`flow`, `emit` above): an element in it that
    ends the block unconditionally ends what the body emits, and not the list
    the <foreach> is in — the loop may run no times. #}
-{% set body_flow = namespace(ended=false) %}{% for sub in action.actions %}{% if not body_flow.ended %}{{ emit(sub, indent ~ '    ', machine_name, model, body_flow) }}{% endif %}{% endfor %}
+{% set body_flow = namespace(ended=false) %}{% for sub in action.actions %}{% if not body_flow.ended %}{{ action_code(given, sub, indent ~ '    ', machine_name, model, body_flow) }}{% endif %}{% endfor %}
 {% if not action.actions %}{{ indent }}    pass
 {% endif %}
 {%- endmacro -%}

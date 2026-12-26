@@ -53,7 +53,7 @@
 {% with block_flow = namespace(ended=false) %}
 {% for action in block %}
 {% if not block_flow.ended %}
-{{ annot.annotation_block(action, "python", "                ") }}{{ actions.emit(action, '                ', machine_name, model, block_flow) }}
+{{ annot.annotation_block(action, "python", "                ") }}{{ action_code(actions.given, action, '                ', machine_name, model, block_flow) }}
 {% endif %}
 {% endfor %}
 {% endwith %}
@@ -73,7 +73,7 @@
 {% with block_flow = namespace(ended=false) %}
 {% for action in state.initial_transition_actions %}
 {% if not block_flow.ended %}
-{{ actions.emit(action, '                    ', machine_name, model, block_flow) }}
+{{ action_code(actions.given, action, '                    ', machine_name, model, block_flow) }}
 {% endif %}
 {% endfor %}
 {% endwith %}
@@ -245,7 +245,7 @@
 {% with block_flow = namespace(ended=false) %}
 {% for action in block %}
 {% if not block_flow.ended %}
-{{ annot.annotation_block(action, "python", "                ") }}{{ actions.emit(action, '                ', machine_name, model, block_flow) }}
+{{ annot.annotation_block(action, "python", "                ") }}{{ action_code(actions.given, action, '                ', machine_name, model, block_flow) }}
 {% endif %}
 {% endfor %}
 {% endwith %}

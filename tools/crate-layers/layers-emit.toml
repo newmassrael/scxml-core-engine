@@ -12,6 +12,7 @@ root = "sce-build/crates/emit/src/lib.rs"
 name = "print"
 step = 7
 modules = [
+    "action_code",
     "filters",
     "forge::diagnostic_records",
     "forge::generator::admission_plan",

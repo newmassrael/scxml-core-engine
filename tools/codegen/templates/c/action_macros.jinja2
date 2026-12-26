@@ -8,6 +8,10 @@
 
 {%- import 'c/scriptengine.jinja2' as se %}
 {%- import 'c/param_macros.jinja2' as param_macros %}
+{#- What the code of an action is written with, which `emit_action` hands on
+   to those within it (sce-build/src/action_code.rs). It is taken here, where
+   every name of the context is seen: a macro sees those it reads itself. #}
+{%- set given = action_names() %}
 
 {# §scxml-4.7: the label a `<log>` hands the log seam (`_sce_log_write`,
    sce/log.h), as its two arguments: the text and its length, or `NULL, 0u`
@@ -459,12 +463,12 @@
 {% endif %}
 {% endmacro %}
 
-{# The recursive action emitter. Mirrors the C++ tree's
+{# The action emitter. Mirrors the C++ tree's
    `actions/<type>.jinja2` include dispatch but inlines every variant in
-   one macro. The
-   macro is recursive: <if>'s then_actions / elseif.actions / else_actions
-   call back into emit_action, so nested <if>/<assign>/<raise> chains
-   render in one pass.
+   one macro. What an <if>'s branches and a <foreach>'s body hold is printed
+   by the same macro, in a render of its own that `action_code` begins
+   (sce-build/src/action_code.rs), so how deep content nests is no matter
+   of the template engine's.
 
    `bool _if_pass`/`_elif_pass` are intentionally declared inside per-block
    `{ }` scopes so nested <if> chains shadow rather than collide; -Wshadow
@@ -478,7 +482,7 @@
    <if>/<elseif>/<else> propagate their caller's `in_foreach` verbatim, so an
    <assign> nested inside an <if> nested inside a <foreach> body still
    reaches that exit.
-   <foreach>'s own sub-action recursion forces `in_foreach=true` and raises
+   <foreach> hands its body `in_foreach=true` and raises
    `foreach_depth`, which names the lua global each depth caches its
    collection in — so a nested <foreach> walks its own array and leaves its
    enclosing one's intact. #}
@@ -1568,7 +1572,7 @@
 {% set body_flow = namespace(ended=false) %}
 {% for sub in action.actions %}
 {% if not body_flow.ended %}
-            {{ emit_action(sub, true, foreach_depth + 1, body_flow) }}
+            {{ action_code(given, sub, true, foreach_depth + 1, body_flow) }}
 {% endif %}
 {% endfor %}
         }
@@ -1616,7 +1620,7 @@
                 {% set body_flow = namespace(ended=false) %}
                 {% for sub in action.actions %}
                 {% if not body_flow.ended %}
-                {{ emit_action(sub, true, foreach_depth + 1, body_flow) }}
+                {{ action_code(given, sub, true, foreach_depth + 1, body_flow) }}
                 {% endif %}
                 {% endfor %}
             }
@@ -1714,7 +1718,7 @@
 {% endif %}
                 {% for sub in action.then_actions %}
                 {% if not then_flow.ended %}
-                {{ emit_action(sub, in_foreach, foreach_depth, then_flow) }}
+                {{ action_code(given, sub, in_foreach, foreach_depth, then_flow) }}
                 {% endif %}
                 {% endfor %}
             }
@@ -1726,7 +1730,7 @@
             if ({{ action.cond | to_in_predicate_c11(csym_prefix ~ model.name, model.history_states | list) }}) {
                 {% for sub in action.then_actions %}
                 {% if not then_flow.ended %}
-                {{ emit_action(sub, in_foreach, foreach_depth, then_flow) }}
+                {{ action_code(given, sub, in_foreach, foreach_depth, then_flow) }}
                 {% endif %}
                 {% endfor %}
             }
@@ -1736,7 +1740,7 @@
             if (_if_pass) {
                 {% for sub in action.then_actions %}
                 {% if not then_flow.ended %}
-                {{ emit_action(sub, in_foreach, foreach_depth, then_flow) }}
+                {{ action_code(given, sub, in_foreach, foreach_depth, then_flow) }}
                 {% endif %}
                 {% endfor %}
             }
@@ -1748,7 +1752,7 @@
             if ({{ 'true' if action.cond_constant else 'false' }}) {
                 {% for sub in action.then_actions %}
                 {% if not then_flow.ended %}
-                {{ emit_action(sub, in_foreach, foreach_depth, then_flow) }}
+                {{ action_code(given, sub, in_foreach, foreach_depth, then_flow) }}
                 {% endif %}
                 {% endfor %}
             }
@@ -1758,7 +1762,7 @@
 {% endif %}
 {% for elif in action.elseif_branches %}
 {% set elif_flow = namespace(ended=false) %}
-            else {
+            {{ elseif_begins(action, loop.index) }}else {
                 /* W3C SCXML 4.3: <elseif cond="{{ elif.cond }}"> */
 {% if elif.native_cond %}
 {% if elif.native_cond_fails %}
@@ -1768,7 +1772,7 @@
 {% endif %}
                     {% for sub in elif.actions %}
                     {% if not elif_flow.ended %}
-                    {{ emit_action(sub, in_foreach, foreach_depth, elif_flow) }}
+                    {{ action_code(given, sub, in_foreach, foreach_depth, elif_flow) }}
                     {% endif %}
                     {% endfor %}
                 }
@@ -1776,7 +1780,7 @@
                 if ({{ elif.cond | to_in_predicate_c11(csym_prefix ~ model.name, model.history_states | list) }}) {
                     {% for sub in elif.actions %}
                     {% if not elif_flow.ended %}
-                    {{ emit_action(sub, in_foreach, foreach_depth, elif_flow) }}
+                    {{ action_code(given, sub, in_foreach, foreach_depth, elif_flow) }}
                     {% endif %}
                     {% endfor %}
                 }
@@ -1786,7 +1790,7 @@
                 if (_elif_pass) {
                     {% for sub in elif.actions %}
                     {% if not elif_flow.ended %}
-                    {{ emit_action(sub, in_foreach, foreach_depth, elif_flow) }}
+                    {{ action_code(given, sub, in_foreach, foreach_depth, elif_flow) }}
                     {% endif %}
                     {% endfor %}
                 }
@@ -1795,7 +1799,7 @@
                 if ({{ 'true' if elif.cond_constant else 'false' }}) {
                     {% for sub in elif.actions %}
                     {% if not elif_flow.ended %}
-                    {{ emit_action(sub, in_foreach, foreach_depth, elif_flow) }}
+                    {{ action_code(given, sub, in_foreach, foreach_depth, elif_flow) }}
                     {% endif %}
                     {% endfor %}
                 }
@@ -1810,7 +1814,7 @@
                 /* W3C SCXML 4.3: <else> */
                 {% for sub in action.else_actions %}
                 {% if not else_flow.ended %}
-                {{ emit_action(sub, in_foreach, foreach_depth, else_flow) }}
+                {{ action_code(given, sub, in_foreach, foreach_depth, else_flow) }}
                 {% endif %}
                 {% endfor %}
             }

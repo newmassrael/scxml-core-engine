@@ -19,7 +19,7 @@
 {%- import '_macros/c_tree_directory.jinja2' as tree_directory %}
 {%- import '_macros/c_section_attribute.jinja2' as section_attribute %}
 {%- from '_macros/c_saved_value.jinja2' import get_scalar %}
-{%- from 'c/action_macros.jinja2' import emit_action %}
+{%- import 'c/action_macros.jinja2' as actions %}
 
 
 {# SCE Protocol-Synthesis RFC §synth-5-O: SCE-MAP marker anchoring the
@@ -1880,8 +1880,8 @@ SCE_SM_FN static void build_inbox({{ csym_prefix }}{{ model.name }}_t *sm) {
 
 /* ── W3C SCXML 5.9: Action execution (per-state, document-order) ──── */
 {# Mirrors the C++ entry_exit_actions.jinja2 dispatch: each `<onentry>` /
-   `<onexit>` block lowers via the `emit_action` macro imported above for
-   every action it contains. C11 inlines the action body directly (no
+   `<onexit>` block lowers via the `emit_action` macro, which `action_code`
+   calls for every action it contains. C11 inlines the action body directly (no
    `std::function` wrapper, no EntryExitHelper delegation) — the
    backend's jinja2-inline-only contract.
 
@@ -1928,7 +1928,7 @@ SCE_SM_FN static void {{ csym_prefix }}{{ model.name }}_on_entry_{{ state_id | t
 {%- if action.req or action.unresolved %}
 {{ annot.annotation_block(action, "c", "    ") -}}
 {%- endif %}
-    {{ emit_action(action, flow=block_flow) }}
+    {{ action_code(actions.given, action, false, 0, block_flow) }}
 {% endif %}
     {% endfor %}
 }
@@ -1950,7 +1950,7 @@ SCE_SM_FN static void {{ csym_prefix }}{{ model.name }}_on_exit_{{ state_id | to
 {%- if action.req or action.unresolved %}
 {{ annot.annotation_block(action, "c", "    ") -}}
 {%- endif %}
-    {{ emit_action(action, flow=block_flow) }}
+    {{ action_code(actions.given, action, false, 0, block_flow) }}
 {% endif %}
     {% endfor %}
 }
@@ -2527,7 +2527,7 @@ SCE_SM_FN static void execute_transition_actions({{ csym_prefix }}{{ model.name 
 {%- if action.req or action.unresolved %}
 {{ annot.annotation_block(action, "c", "            ") -}}
 {%- endif %}
-            {{ emit_action(action, flow=block_flow) }}
+            {{ action_code(actions.given, action, false, 0, block_flow) }}
 {% endif %}
             {% endfor %}
 {% if not block_flow.ended %}
@@ -2564,7 +2564,7 @@ SCE_SM_FN static void execute_initial_transition_content({{ csym_prefix }}{{ mod
 {% set block_flow = namespace(ended=false) %}
         {% for action in state.initial_transition_actions %}
 {% if not block_flow.ended %}
-        {{ emit_action(action, flow=block_flow) }}
+        {{ action_code(actions.given, action, false, 0, block_flow) }}
 {% endif %}
         {% endfor %}
 {% if not block_flow.ended %}
@@ -2593,7 +2593,7 @@ SCE_SM_FN static void execute_history_default_content({{ csym_prefix }}{{ model.
 {% set block_flow = namespace(ended=false) %}
         {% for action in info.default_actions %}
 {% if not block_flow.ended %}
-        {{ emit_action(action, flow=block_flow) }}
+        {{ action_code(actions.given, action, false, 0, block_flow) }}
 {% endif %}
         {% endfor %}
 {% if not block_flow.ended %}

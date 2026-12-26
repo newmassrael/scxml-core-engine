@@ -340,8 +340,7 @@
 {%- if action.req or action.unresolved %}
 {{ annot.annotation_block(action, "kotlin", "                    ") -}}
 {%- endif %}
-    {% include 'actions/_render.kt.jinja2' with context %}
-{% endif %}
+{{ action_code('actions/_render.kt.jinja2') }}{% endif %}
 {% endfor %}
 {% endwith %}
                 }
@@ -665,8 +664,7 @@
 {% with block_flow = namespace(ended=false) %}
 {% for action in state.initial_transition_actions %}
 {% if not block_flow.ended %}
-    {% include 'actions/_render.kt.jinja2' with context %}
-{% endif %}
+{{ action_code('actions/_render.kt.jinja2') }}{% endif %}
 {% endfor %}
 {% endwith %}
                     }
@@ -863,8 +861,7 @@
 {% with block_flow = namespace(ended=false) %}
 {% for action in history_info.default_actions %}
 {% if not block_flow.ended %}
-    {% include 'actions/_render.kt.jinja2' with context %}
-{% endif %}
+{{ action_code('actions/_render.kt.jinja2') }}{% endif %}
 {% endfor %}
 {% endwith %}
     }
@@ -907,8 +904,7 @@
 {%- if action.req or action.unresolved %}
 {{ annot.annotation_block(action, "kotlin", "                    ") -}}
 {%- endif %}
-    {% include 'actions/_render.kt.jinja2' with context %}
-{% endif %}
+{{ action_code('actions/_render.kt.jinja2') }}{% endif %}
 {% endfor %}
 {% endwith %}
                 }

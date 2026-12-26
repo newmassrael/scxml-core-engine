@@ -34,6 +34,9 @@ pub mod acceptance_record;
 // What a requirement's evidence depends on, as a closure over the IR
 // rather than the nodes carrying its id — Requirement-closure RFC §7a.
 pub mod acceptance_report;
+// The call by which a template prints an action in a render of its own, and the
+// names that render is given of the one that asks for it.
+mod action_code;
 // A module of the core whose name also gives what stands above it: a caller of
 // `sce_build::analyzer::analyze` names one path, whichever crate holds it.
 pub mod analyzer {

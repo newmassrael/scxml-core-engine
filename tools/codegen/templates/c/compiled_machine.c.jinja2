@@ -41,7 +41,7 @@ SCE_SM_FN static SCE_C_UNUSED void compiled_enter_{{ function.number }}({{ _t }}
 {% set block_flow = namespace(ended=false) %}
 {% for action in block %}
 {% if not block_flow.ended %}
-    {{ emit_action(action, flow=block_flow) }}
+    {{ action_code(actions.given, action, false, 0, block_flow) }}
 {% endif %}
 {% endfor %}
 {% endfor %}
@@ -55,7 +55,7 @@ SCE_SM_FN static SCE_C_UNUSED void compiled_initial_{{ function.number }}({{ _t 
 {% set block_flow = namespace(ended=false) %}
 {% for action in model.states[function.id].initial_transition_actions %}
 {% if not block_flow.ended %}
-    {{ emit_action(action, flow=block_flow) }}
+    {{ action_code(actions.given, action, false, 0, block_flow) }}
 {% endif %}
 {% endfor %}
 }
@@ -69,7 +69,7 @@ SCE_SM_FN static SCE_C_UNUSED void compiled_exit_{{ function.number }}({{ _t }}_
 {% set block_flow = namespace(ended=false) %}
 {% for action in block %}
 {% if not block_flow.ended %}
-    {{ emit_action(action, flow=block_flow) }}
+    {{ action_code(actions.given, action, false, 0, block_flow) }}
 {% endif %}
 {% endfor %}
 {% endfor %}
@@ -83,7 +83,7 @@ SCE_SM_FN static SCE_C_UNUSED void compiled_content_{{ function.number }}({{ _t 
 {% set block_flow = namespace(ended=false) %}
 {% for action in model.states[function.source].transitions[function.index].actions %}
 {% if not block_flow.ended %}
-    {{ emit_action(action, flow=block_flow) }}
+    {{ action_code(actions.given, action, false, 0, block_flow) }}
 {% endif %}
 {% endfor %}
 }

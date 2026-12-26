@@ -607,6 +607,11 @@ pub struct Action {
     pub elseif_branches: Vec<ElseIfBranch>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub else_actions: Vec<Action>,
+    /// The `<else>` element's position, where a refusal of what
+    /// [`else_actions`](Self::else_actions) hold is placed, as
+    /// [`ElseIfBranch::source_location`] is a branch's. Not part of the IR.
+    #[serde(skip)]
+    pub else_location: Option<SourceLocation>,
     // foreach
     pub array: String,
 
@@ -1260,6 +1265,10 @@ pub struct ElseIfBranch {
     /// document produced.
     #[serde(skip)]
     pub cond_spelling: Option<crate::attribute_spelling::AttributeSpelling>,
+    /// The `<elseif>` element's position, where a refusal of what the branch
+    /// holds is placed. Not part of the IR.
+    #[serde(skip)]
+    pub source_location: Option<SourceLocation>,
     pub cond_cpp: String,
     pub cond_kt: String,
     /// See [`Action::native_cond`].
@@ -1360,6 +1369,9 @@ pub struct NestedBlock<'a> {
     /// Where [`cond`](Self::cond) was written — the branch's own
     /// [`ElseIfBranch::cond_spelling`], here for the reason `cond` is.
     pub cond_spelling: Option<&'a crate::attribute_spelling::AttributeSpelling>,
+    /// Where the element that holds [`actions`](Self::actions) stands, when it
+    /// is one within the action's own: an `<elseif>` or an `<else>`.
+    pub source_location: Option<&'a SourceLocation>,
     pub actions: &'a [Action],
 }
 
@@ -1374,6 +1386,7 @@ impl<'a> NestedBlock<'a> {
             cond_is_pure_in: false,
             cond_fails: false,
             cond_spelling: None,
+            source_location: None,
             actions,
         }
     }
@@ -1742,15 +1755,47 @@ impl Action {
                 cond_is_pure_in: branch.is_pure_in_predicate,
                 cond_fails: branch.native_cond_fails,
                 cond_spelling: branch.cond_spelling.as_ref(),
+                source_location: branch.source_location.as_ref(),
                 actions: branch.actions.as_slice(),
             });
         }
-        blocks.push(NestedBlock::unguarded(
-            "else_actions",
-            BlockRole::Else,
-            self.else_actions.as_slice(),
-        ));
+        blocks.push(NestedBlock {
+            source_location: self.else_location.as_ref(),
+            ..NestedBlock::unguarded(
+                "else_actions",
+                BlockRole::Else,
+                self.else_actions.as_slice(),
+            )
+        });
         blocks
+    }
+
+    /// Where the `<elseif>` stands that is the `nth` of this action, from one.
+    fn elseif_location(&self, nth: usize) -> Option<&SourceLocation> {
+        let branch = self.elseif_branches.get(nth.checked_sub(1)?)?;
+        branch.source_location.as_ref()
+    }
+
+    /// [`SCXMLModel::too_deep_at`] where the action at `at` is this one, which the
+    /// element at `within` holds, or one within it.
+    fn too_deep_at<'a>(
+        &'a self,
+        at: &SourceLocation,
+        elseif: usize,
+        within: Option<&'a SourceLocation>,
+    ) -> Option<&'a SourceLocation> {
+        let own = self.source_location.as_ref();
+        let blocks = self.nested_blocks();
+        if own == Some(at) {
+            let holds_content = blocks.iter().any(|block| !block.actions.is_empty());
+            let element = if holds_content { own } else { within.or(own) };
+            return self.elseif_location(elseif).or(element);
+        }
+        blocks.into_iter().find_map(|block| {
+            let within = block.source_location.or(own);
+            let mut actions = block.actions.iter();
+            actions.find_map(|action| action.too_deep_at(at, elseif, within))
+        })
     }
 
     /// Visit this action and every action nested inside it, depth first
@@ -2664,6 +2709,10 @@ fn visit_action_locations(actions: &mut [Action], visit: &mut dyn FnMut(&mut Sou
         visit_optional(&mut action.source_location, visit);
         visit_marker_locations(&mut action.unresolved, visit);
         visit_param_locations(&mut action.params, visit);
+        for branch in action.branch_conditions_mut() {
+            visit_optional(&mut branch.source_location, visit);
+        }
+        visit_optional(&mut action.else_location, visit);
         for block in action.nested_blocks_mut() {
             visit_action_locations(block, visit);
         }
@@ -8008,6 +8057,35 @@ impl SCXMLModel {
         }
     }
 
+    /// The position this model records that an artifact spells as `artifact`
+    /// ([`Self::artifact_location`]): the way back from what a backend rendered
+    /// off its copy ([`Self::into_artifact_coordinates`]) to where a refusal is
+    /// placed.
+    pub fn recorded_location(&self, artifact: &SourceLocation) -> Option<SourceLocation> {
+        let mut found = None;
+        self.clone().for_each_source_location_mut(&mut |location| {
+            if found.is_none() && self.artifact_location(location) == *artifact {
+                found = Some(location.clone());
+            }
+        });
+        found
+    }
+
+    /// Where a refusal of content that goes too deep is placed, in every
+    /// language: at the element whose content no longer fits.
+    ///
+    /// `at` is where the action stands, by this model, whose code goes past what
+    /// can be read, and `elseif` which `<elseif>` of it that code is of, from one.
+    /// A chain goes too deep at an `<elseif>`, which is then the element. An
+    /// action that holds content is it itself, and one that holds none, an
+    /// `<assign>` say, is content of the element it stands in.
+    pub fn too_deep_at(&self, at: &SourceLocation, elseif: usize) -> Option<SourceLocation> {
+        let blocks = self.content_blocks();
+        let mut outermost = blocks.iter().flat_map(|block| block.actions());
+        let element = outermost.find_map(|action| action.too_deep_at(at, elseif, None));
+        element.cloned()
+    }
+
     /// Move every position this model carries to where it was written,
     /// spelled as an artifact spells it ([`Self::artifact_location`]), and
     /// drop [`Self::authored_positions`] — the coordinate system those
@@ -9087,6 +9165,67 @@ mod content_walk {
             }
         }
         assert_eq!(states, ["idle", "work", "w1"]);
+    }
+
+    /// Turns red if content that goes too deep is refused anywhere but at the
+    /// element that holds it: what an element holds by itself at that element,
+    /// and what an `<elseif>` or an `<else>` begins at that one.
+    #[test]
+    fn what_goes_too_deep_is_placed_at_the_element_that_holds_it() {
+        let document = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript">
+<state id="s"><onentry>
+<if cond="true">
+<raise event="held.by.the.if"/>
+<elseif cond="false"/>
+<raise event="held.by.the.elseif"/>
+<foreach array="[1]" item="x">
+<raise event="held.by.the.foreach"/>
+</foreach>
+<else/>
+<raise event="held.by.the.else"/>
+</if>
+<raise event="held.by.none"/>
+</onentry></state>
+</scxml>"#;
+        let model = crate::parser::SCXMLParser::new()
+            .parse_string(document, "deep")
+            .expect("the statechart parses");
+        let row_of = |written: &str| {
+            // A name to its end: `<else` begins `<elseif` too.
+            let row = document.lines().position(|line| {
+                let after = line.split_once(written).map(|(_, after)| after);
+                after.is_some_and(|after| after.starts_with(['"', ' ', '/']))
+            });
+            row.expect("a row of the document") as u32 + 1
+        };
+        let mut actions = Vec::new();
+        for block in model.content_blocks() {
+            for action in block.actions() {
+                action.walk(&mut |action| actions.push(action.source_location.clone()));
+            }
+        }
+        let placed = |written: &str, elseif: usize| {
+            let row = Some(row_of(written));
+            let mut standing = actions.iter().flatten().filter(|at| at.line == row);
+            let at = standing.next().expect("an action stands on the row");
+            model.too_deep_at(at, elseif).and_then(|at| at.line)
+        };
+        for (written, elseif, element) in [
+            ("held.by.the.if", 0, "<if"),
+            ("held.by.the.elseif", 0, "<elseif"),
+            ("held.by.the.foreach", 0, "<foreach"),
+            ("held.by.the.else", 0, "<else"),
+            ("held.by.none", 0, "held.by.none"),
+            ("<foreach", 0, "<foreach"),
+            ("<if", 0, "<if"),
+            ("<if", 1, "<elseif"),
+        ] {
+            assert_eq!(
+                placed(written, elseif),
+                Some(row_of(element)),
+                "{written}, {elseif}"
+            );
+        }
     }
 }
 

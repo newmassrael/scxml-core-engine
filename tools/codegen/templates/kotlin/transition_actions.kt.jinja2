@@ -145,8 +145,7 @@
 {%- if action.req or action.unresolved %}
 {{ annot.annotation_block(action, "kotlin", "                ") -}}
 {%- endif %}
-{% include 'actions/_render.kt.jinja2' with context %}
-{% endif %}
+{{ action_code('actions/_render.kt.jinja2') }}{% endif %}
 {% endfor %}
 {% endwith %}
     }

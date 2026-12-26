@@ -908,6 +908,77 @@ alone, with each crate above only those it names, and this count puts the crates
 most of CI's compile time is spent in, or the seconds a mean commit would save are measured on compiled crates, and not
 computed as here, and are several times the 15 and the 65.
 
+## Amendment (2026-12-27): content is generated as deep as a compiler of its language reads it
+
+The amendment on how deep a document may nest left two ends open. An `<if>` or a `<foreach>` within 25 others on Kotlin,
+and within 50 on Rust and Python, ended in the words of the template engine. And what the generator took, a compiler of
+the language did not always: 20 loops within one another are the most CPython compiles, and a document of 21 was
+generated in Python with no word.
+
+**The template engine's bound.** An action that holds others was printed by a template that included itself, and the
+engine bounds what one render includes within itself. Every action is a render of its own now, begun by a function the
+templates call (`action_code`), so the bound counts what one action takes and not what a document nests. A render that
+begins sees nothing of the one it is called from. What it is given is a list of names a language, and a name a template
+reads that the list does not hold is an error where it is read.
+
+**The compilers' bounds.** What a document nests is written as blocks and brackets of the language, and each compiler
+reads those to a depth of its own:
+
+| Language | Counted within one another | Most | Whose, and how it is known |
+|---|---|---|---|
+| Python | loops and `try` blocks | 20 | CPython: `CO_MAXBLOCKS`, 20 up to 3.12 and 21 after |
+| Python | levels of indentation | 99 | CPython: `MAXINDENT` of its tokenizer |
+| Python | brackets of every kind together | 200 | CPython: `MAXLEVEL` of its tokenizer |
+| C++, C11 | blocks, an `else if` in the `if` before it | 100 | MSVC, by the least its documentation states |
+| C++, C11 | brackets of one kind | 256 | clang: the default of `-fbracket-depth` |
+| Swift | brackets of every kind together | 256 | the Swift compiler: its parser |
+| Kotlin | brackets, and an `else if` in the `if` before it | 160 | kotlinc, measured: see below |
+| Rust | | | rustc 1.100 compiled all a document holds: 1,266 brackets, and a chain of 1,500 `else if` |
+| Go | | | Go 1.22 compiled 1,024 blocks, loops and brackets |
+
+**Decision.** A document whose code goes past what a compiler of its language reads is refused in that language
+(`generate/unsupported-feature`), by the name of the compiler and its number, and generated in the others. The limit is
+the least over the compilers a generated unit is given to, since a document is generated once and compiled by whoever
+takes it.
+
+- What is judged is the code, after it is printed, in one place (`compiler_limits`). How many blocks and brackets a
+  level of a document takes is for the templates to say, differs by what the level is, and changes with them; a number
+  of levels a language would have to be kept true by hand.
+- MSVC states three numbers. Its list of limits says of nested blocks "generally between 100 and 110", and its page of
+  C1061 that 128 is a hard limit. The least one holds.
+- kotlinc has no number. It descends with the code, on the 1 MiB of stack the JVM gives a thread on Linux on x86-64
+  where nobody asks for more. Of what the generator writes it read last, counted as the table does: loops of a
+  statechart at 171, loops of an algorithm at 179, branches of an algorithm at 192, loops over the values of a script
+  engine at 200, chains of `else if` at 243. The limit is a sixteenth below the least of them.
+- A refusal is placed at the element whose content no longer fits, in every language: of blocks within one another the
+  one that opens the block too many, of a chain the `<elseif>` or the `<else>` at which the limit is passed. The code
+  does not say which action wrote it, so a machine that is refused is printed once more with every action's code marked.
+- An expression is judged before the statement it stands in is written, with eight brackets left to the statement.
+- What stands side by side in a document stands side by side in its code. An `else if` stands in the `if` before it, so
+  a generator that writes one for each thing of a flat list nests a level for each, and a document of a hundred would be
+  refused as a deep one. Four places did: the guarded transitions of a state on one event and the cases of a union in
+  C11, the events whose data has a type in Kotlin, and the documents an invocation may start in C++. Each is written now
+  as an `if` a thing, the first that holds leaving the others. A chain is left where the document writes one, and over
+  the states of a C11 machine, which holds 32.
+
+**What holds it.** `what_nests_is_read_to_the_limit_and_refused_past_it`: for each language, content of `<if>`, of
+`<else>`, of `<foreach>` and of both, chains of `<elseif>`, and expressions. The deepest that is generated holds every
+level of the document, and one level more is refused by the name of the compiler, at the element. The interpreter of
+CPython on the machine compiles the deepest that is generated in Python. The tests of `compiler_limits` hold each count
+at its number and one past it. `what_stands_side_by_side_in_a_document_is_no_nesting`: for each language, 300 of each
+kind of thing a statechart holds side by side are generated, 110 of the documents an invocation may start, and as many
+states as a C11 machine holds.
+
+**What it does not hold.**
+
+- No compiler but CPython is run on the deepest code by a test. The numbers of the others were read or measured on
+  2026-12-27 with the versions the source names, and a later version that reads less is met by its first user.
+- A `cond` of a `<transition>` or an `expr` of a `<data>` past a limit of brackets is refused without the line it
+  stands on.
+- An expression of the ECMAScript datamodel is a text for the script engine, and no compiler of the language reads it.
+  Lua's own reader goes 200 calls deep, so one of about 190 parentheses within one another is generated and raises
+  `error.execution` at run time. That is read in Lua's source and not tried.
+
 ## Amendment (2026-12-28): a build script links what generates, and no judge
 
 The next step after the cut that has landed, decided here and not yet built.
