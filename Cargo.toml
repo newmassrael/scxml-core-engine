@@ -148,28 +148,29 @@ opt-level = 3
 [profile.test]
 opt-level = 1
 
-# `sce-build` in a plain `cargo build` gets the level the test profile gives
-# it. `target/debug/sce-codegen` is one path written by both, and the tools
-# that spawn it (the authoring core, forge conformance, example-codegen) ran
-# at whichever build wrote it last: measured 2026-09-24 on one commit and one
-# feature set, a tiny statechart generated in 1.3-2.0s from `cargo build`
-# (opt 0) and 0.2-0.3s from a `cargo test` build (opt 1). 94% of the opt-0
-# time is the per-process template rewrite (`generator::rewritten_template`,
-# callgrind), which walks every template character by character. The
-# authoring suite went 155s -> 70s on the same tree.
+# The generator, `sce-build`, is built without debug information, here and in
+# the test profile, which inherits this table: with none, building it took 706
+# CPU s in place of 881 and a peak of 8.8 GB in place of 10.0 (measured
+# 2026-12-25, every crate of the build without it). A backtrace then names this
+# package's functions and not their files and lines; a panic says where it was
+# raised either way. A package's own table is read after
+# CARGO_PROFILE_DEV_DEBUG, so a run that asks for more gets it of every other
+# crate. A wildcard would not reach here: `"*"` leaves out the members of the
+# workspace. So each package under sce-build/ states this table for itself,
+# which the test `every_package_of_the_generator_is_built_alike` of
+# hook_ci_parity.rs holds.
 #
-# And it is built without debug information, here and in the test profile, which
-# inherits this table: with none, building the generator took 706 CPU s in place
-# of 881 and a peak of 8.8 GB in place of 10.0 (measured 2026-12-25, every crate
-# of the build without it). A backtrace then names this package's
-# functions and not their files and lines; a panic says where it was raised
-# either way. A package's own table is read after CARGO_PROFILE_DEV_DEBUG, so a
-# run that asks for more gets it of every other crate. A wildcard would not
-# reach here: `"*"` leaves out the members of the workspace. So each package
-# under sce-build/ states this table for itself, which the test
-# `every_package_of_the_generator_is_built_alike` of hook_ci_parity.rs holds.
+# No level is stated, so it has the level of what it is built for: 0 in a plain
+# build and in every build script, where cargo takes 0 whatever the profile, and
+# 1 in a test. At 1 a plain build of it takes about five times the processor
+# time and 3 GB more, and gives back a fifth of the time of a generation, since
+# the crates it depends on are at 0 there and are most of what a generation
+# spends. In a test those are at 1 too, and at 0 the generator would be most of
+# it: one test target of 219 tests that start it then costs what one build saves.
+# Measured 2026-12-26 (docs/adr/0245, the amendment of that day). It stood at 1
+# in both from 2026-09-24, when a plain build's generator read every template
+# again at each start and that was 94% of the time it took.
 [profile.dev.package.sce-build]
-opt-level = 1
 debug = false
 
 # The scenario replay's machines are compiled as the wasm32 lane compiles them,

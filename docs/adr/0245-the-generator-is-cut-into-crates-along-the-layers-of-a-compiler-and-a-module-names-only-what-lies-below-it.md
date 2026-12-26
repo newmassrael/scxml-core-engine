@@ -476,7 +476,8 @@ the walkers of the lanes, the one that carries flags through them, and the JSON 
   directory uses.
 - **Building the generator unoptimised.** Measured: 230 CPU s in place of 958, a peak of 7.5 GB in place of 10.1. The
   same three test files then take 2,998 CPU s in place of 688. The generator is run hundreds of times by the gates, so
-  the seconds come back.
+  the seconds come back. (Read again since, and taken for every build that is not a test's: the amendment of
+  2026-12-26.)
 - **Doing nothing until Bazel.** Step (d) keys actions on crates and would find one. It would also cost a second
   writing of its build files.
 - **One crate per module tree, as the directories stand** (`forge`, `mesh`, `formal`). `forge` is 8.8 of the 14.0 MB,
@@ -523,3 +524,57 @@ it.
 **Is `formal` a default feature of `sce-build`, so that a consumer who only generates code does not compile it?** It is
 1.9 of the 14.0 MB, and with it the cryptography and the archives. It changes what a consumer with
 `default-features = false` gets, so it waits until landing 1 is measured.
+
+## Amendment (2026-12-26): the generator has the level of the profile it is built in
+
+`sce-build` stood at `opt-level = 1` in every build. A plain build ran a generator at level 0 that read every template
+again at each start, 94 per cent of its time, and the alternative above was rejected by a reading taken while it still
+did. The templates are read once now, their names while the generator is built (ADR 0097, the amendments of the same
+day), so both sides were read again.
+
+Each reading is one run, with the generator out of every compile cache, on one tree (1a98b0d999). The machines differed,
+so each run timed the same loop of an interpreter in processor time, and the figures in brackets are scaled to a loop of
+1.30 s. Cores are those the run was granted, processor time is in seconds, and memory is what the whole run needed.
+
+| what was run | level | cores | loop | build | the runs | memory, MB |
+|---|---|---|---|---|---|---|
+| a plain build, then three trees written by a build script | 1 | 14 | 1.30 | 1,053 | 167 | 10,179 |
+| the same | 0 | 3 | 1.67 | 276 (215) | 267 (208) | 7,078 |
+| the tests of `forge_conformance` | 1 | 2 | 1.58 | 1,136 (935) | 409 (336) | 10,465 |
+| the same | 0 | 3 | 1.29 | 249 (251) | 454 (457) | 7,665 |
+| the tests of `a_static_datamodel_holds_every_variable_to_a_type` | 1 | 2 | 1.58 | that of the row above it | 490 (403) | that of the row |
+| the same | 0 | 2 | 1.42 | 287 (263) | 1,197 (1,096) | 7,777 |
+
+The third and the fifth row are one run. The builds of the tests compiled the crates the generator depends on too; the
+plain ones found most of them. The three trees are the same bytes at both levels, 2,501 files by one digest over each
+tree, and the goldens of `forge_conformance` pass at both.
+
+**The two uses answer differently, and by the crates the generator depends on.** A plain build compiles those at level
+0, a template engine and a JSON reader among them. With the generator's own code at 0 too a generation takes 1.25 times
+as long, and the build takes a fifth. In a test they are at 1, and the tests that start the generator take 2.7 times as
+long with its code at 0. One such test target then costs 693 s more, and the build it is run on saves 672, once for all
+the targets there are. That a generation is mostly in those crates in the first case and mostly in the generator in
+the second is read off the two ratios; no profile was taken.
+
+**So the generator states no level.** `[profile.dev.package.sce-build]` keeps `debug = false` alone.
+
+- A plain build, a check and every build script compile it at 0. For what runs while a build runs cargo takes 0 in every
+  profile, the test profile among them, unless a package states another.
+- A test compiles it at 1, the level of the test profile, as before. Nothing is compiled twice that was compiled once:
+  the two forms of a `cargo test --workspace` have crates at different levels under them, so cargo never shared them.
+- `target/debug/sce-codegen` is still one path both write. Which of them wrote it last moves its speed and not its
+  bytes.
+
+**What holds it.** `every_package_of_the_generator_is_built_alike` in `sce-build/tests/hook_ci_parity.rs`: every
+package under `sce-build/` states `debug = false` and nothing else, the test profile sets none of them apart, the dev
+profile states no level, the test profile states 1, and neither states one for what runs while a build runs. A crate
+cut out of `sce-build` states the same table. The two levels are held to one set of files besides: the goldens by a
+generator at 1, and the trees the landing queue writes by one at 0.
+
+**What was not taken.**
+
+- **Level 0 everywhere.** It is right for a run of `forge_conformance` alone, 708 s in place of 1,271, and wrong for
+  the suite. A gate that runs that one target can ask for the dev profile, which is a change of the gate.
+- **The template engine and the JSON reader at a higher level in a plain build.** The 450 runs of the three trees take 41 s
+  more at level 0, and that is all there is to win back. Those crates would be compiled slower for everyone who builds
+  the generator.

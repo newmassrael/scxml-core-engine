@@ -20,10 +20,11 @@
 # use, which send their reader here for the reason. Debug leads because every
 # build of the program in this repository writes it there: cargo's `dev`
 # profile, a cargo test's, and the build of the one a landing is given
-# (scripts/build_codegen_product.sh). Cargo.toml compiles the generator at
-# level 1 in both profiles (`[profile.dev.package.sce-build]`, with what that
-# was measured to give), and a release build would compile it and every crate
-# under it again, since cargo takes no crate of a build at another level.
+# (scripts/build_codegen_product.sh). Which of the two wrote it moves its speed
+# and not a byte it writes: a plain build compiles it at level 0 and a test's at
+# level 1 (Cargo.toml, over `[profile.dev.package.sce-build]`, with what each was
+# measured to give). A release build would compile it and every crate under it
+# again, since cargo takes no crate of a build at another level.
 # Release stays in the search path so a tree still holding an older release
 # build keeps working, and it is looked at second so a stale binary cannot
 # outrank a fresh one.

@@ -812,7 +812,8 @@ fn the_test_profile_keeps_debug_assertions_on() {
         "Cargo.toml turns debug assertions off in {disabled:?}, which \
          removes the overflow checks the workspace suite relies on — the \
          same loss that running it with `--release` caused.\n\
-         `[profile.test] opt-level` is free to change; this bit is not."
+         `[profile.test] opt-level` is another question, which \
+         `every_package_of_the_generator_is_built_alike` holds."
     );
 }
 
@@ -820,7 +821,14 @@ fn the_test_profile_keeps_debug_assertions_on() {
 /// `sce-build/`, and cargo has no way to set a profile for them as one: the
 /// wildcard of a profile reaches the packages outside the workspace alone. So
 /// each states its table, and a package cut out of `sce-build` without one
-/// would be built at level 0 and with debug information.
+/// would be built with debug information.
+///
+/// The table states no level, so that a plain build and every build script
+/// compile the generator at 0 and a test at 1. Both were measured
+/// (`docs/adr/0245`, the amendment of 2026-12-26), and a level written for one
+/// package or for a whole profile changes what each of the two costs. So the
+/// levels of the profiles are held beside the tables, and none is stated for
+/// what runs while a build runs (`build-override`).
 #[test]
 fn every_package_of_the_generator_is_built_alike() {
     let workspace: toml::Table = read("Cargo.toml").parse().expect("Cargo.toml is TOML");
@@ -842,13 +850,14 @@ fn every_package_of_the_generator_is_built_alike() {
             .cloned()
             .unwrap_or_default()
     };
-    let expected: toml::Table = "opt-level = 1\ndebug = false".parse().expect("a table");
+    let expected: toml::Table = "debug = false".parse().expect("a table");
     for package in packages {
         assert_eq!(
             stated("dev", &package),
             expected,
             "Cargo.toml builds `{package}` otherwise than the generator's other crates: \
-             [profile.dev.package.{package}] is to state exactly this"
+             [profile.dev.package.{package}] is to state exactly this, and no level \
+             (docs/adr/0245, the amendment of 2026-12-26, says what one costs)"
         );
         // The test profile inherits the table above; one of its own would
         // take a part of it back.
@@ -856,6 +865,29 @@ fn every_package_of_the_generator_is_built_alike() {
             stated("test", &package),
             toml::Table::new(),
             "[profile.test.package.{package}] sets the generator's crate apart from a plain build"
+        );
+    }
+
+    let of_profile = |profile: &str, key: &str| {
+        workspace["profile"]
+            .get(profile)
+            .and_then(|table| table.get(key))
+            .cloned()
+    };
+    for (profile, level) in [("dev", None), ("test", Some(toml::Value::Integer(1)))] {
+        assert_eq!(
+            of_profile(profile, "opt-level"),
+            level,
+            "[profile.{profile}] moves the level the generator is compiled at: read a build and \
+             a generation at both levels again before it does (docs/adr/0245, the amendment of \
+             2026-12-26)"
+        );
+        assert_eq!(
+            of_profile(profile, "build-override"),
+            None,
+            "[profile.{profile}.build-override] moves what a build script is compiled by, the \
+             generator among it, which cargo compiles at level 0 where nothing is stated \
+             (docs/adr/0245, the amendment of 2026-12-26)"
         );
     }
 }

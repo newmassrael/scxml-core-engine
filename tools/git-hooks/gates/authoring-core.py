@@ -13,8 +13,11 @@
 # ⚠ What moved it: a push on 2026-09-24 was refused at 331s of the 300s
 # ceiling with every gate green, this one reading 81s paced. Timed alone
 # it was 155s with the `cargo build` (opt 0) binary `codegen-build`
-# leaves for it, and 72s once `sce-build` builds at opt 1 in the dev
-# profile (`Cargo.toml`). The run-driven 86 are also why CI now builds
+# leaves for it, and 72s with `sce-build` at opt 1 in the dev profile.
+# That profile builds it at opt 0 again since 2026-12-26, when the
+# templates were no longer read again at each start and a generation took
+# 1.25 times the time of one at opt 1 (`Cargo.toml`); the suite was not
+# timed again. The run-driven 86 are also why CI now builds
 # the generator for this lane: without it they skipped, and the lane
 # passed without judging them.
 {
