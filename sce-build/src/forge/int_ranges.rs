@@ -658,13 +658,26 @@ impl Env {
         self.rel.retain(|(a, _), _| a != term);
     }
 
-    /// Everything known about `name` against another value, and about its
-    /// length, dropped: it holds a new value.
+    /// Everything known about `name` against another value, about its length,
+    /// and about every place inside it ([`is_in`]), dropped: it holds a new
+    /// value.
     fn forget_relations(&mut self, name: &str) {
-        self.forget_term(&Term::Name(name.to_string()));
-        self.forget_term(&Term::Len(name.to_string()));
+        let of = |term: &Term| match term {
+            Term::Zero => false,
+            Term::Name(place) | Term::Len(place) => is_in(place, name),
+        };
+        self.rel.retain(|(a, b), _| !of(a) && !of(b));
         self.held_keys
-            .retain(|(map, key)| map != name && key != name);
+            .retain(|(map, key)| !is_in(map, name) && !is_in(key, name));
+    }
+
+    /// Everything known of `name` and of every place inside it, its range
+    /// among it, dropped: a statement binds it anew, whatever a binding of the
+    /// same name held before.
+    fn forget(&mut self, name: &str) {
+        self.vars.retain(|place, _| !is_in(place, name));
+        self.nonzero.retain(|place| !is_in(place, name));
+        self.forget_relations(name);
     }
 
     /// `collection` holds exactly `len` elements: declared empty, say.
@@ -673,6 +686,16 @@ impl Env {
         self.constrain(&term, &Term::Zero, len);
         self.constrain(&Term::Zero, &term, -len);
     }
+}
+
+/// Whether `place` is `name` or a place inside the value `name` holds: the
+/// present value of an optional one (`kept.value`), or a field of a record
+/// (`frame.size`). A store of `name` writes every one of them, so nothing
+/// proven of one before the store holds after it.
+fn is_in(place: &str, name: &str) -> bool {
+    place
+        .strip_prefix(name)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
 }
 
 struct Analysis<'c, 'a> {
@@ -806,13 +829,13 @@ fn graph_result_is_a_value(attr: &str) -> bool {
     )
 }
 
-/// What a loop's body can write: names stored, records stored whole, and
-/// collections whose length or contents it changes. What it cannot write
-/// holds at every round the value it held when the loop was entered.
+/// What a loop's body can write: names stored, each with every place inside
+/// it ([`is_in`]), and collections whose length or contents it changes. What it
+/// cannot write holds at every round the value it held when the loop was
+/// entered.
 #[derive(Debug, Default)]
 struct Written {
     names: BTreeSet<String>,
-    wholes: BTreeSet<String>,
     contents: BTreeSet<String>,
     /// How many walks the loop stands in: it moves the counters of rounds
     /// of its own walk and of the walks inside it, those of that number or
@@ -838,14 +861,13 @@ impl Written {
     fn read(&mut self, body: &[AlgorithmStmt]) {
         for stmt in body {
             match stmt {
-                AlgorithmStmt::Var { name, .. } | AlgorithmStmt::Assign { target: name, .. } => {
-                    self.names.insert(name.trim().to_string());
-                }
-                AlgorithmStmt::RecordVar { name, .. }
+                AlgorithmStmt::Var { name, .. }
+                | AlgorithmStmt::Assign { target: name, .. }
+                | AlgorithmStmt::RecordVar { name, .. }
                 | AlgorithmStmt::RecordFromCall { name, .. }
                 | AlgorithmStmt::UnionVar { name, .. }
                 | AlgorithmStmt::UnionCopied { name, .. } => {
-                    self.wholes.insert(name.trim().to_string());
+                    self.names.insert(name.trim().to_string());
                 }
                 AlgorithmStmt::Append { target, .. } | AlgorithmStmt::Clear { target, .. } => {
                     self.contents.insert(target.trim().to_string());
@@ -911,9 +933,9 @@ impl Written {
         }
     }
 
-    /// Whether the body can store `name`: a name it stores, a field of a
-    /// record it stores whole, or a counter of the rounds of its own walk or
-    /// of one inside it. The mark of where a buffer's length started a round
+    /// Whether the body can store `name`: a name it stores, a place inside one
+    /// ([`is_in`]), or a counter of the rounds of its own walk or of one inside
+    /// it. The mark of where a buffer's length started a round
     /// ([`Analysis::shares_of_a_round`]) is set once before the round and
     /// moved by nothing in it.
     fn name(&self, name: &str) -> bool {
@@ -926,10 +948,9 @@ impl Written {
         }
         name.starts_with('#')
             || self.names.contains(name)
-            || self.wholes.iter().any(|whole| {
-                name.strip_prefix(whole.as_str())
-                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
-            })
+            || name
+                .match_indices('.')
+                .any(|(end, _)| self.names.contains(&name[..end]))
     }
 
     /// Whether the body can change what `collection` holds.
@@ -1023,7 +1044,7 @@ impl Analysis<'_, '_> {
                 for result in &search.statement.results {
                     let name = result.variable.trim();
                     if graph_result_is_a_value(&result.name) {
-                        env.forget_relations(name);
+                        self.store_unknown(env, name);
                     } else {
                         env.forget_contents(name);
                     }
@@ -1116,6 +1137,7 @@ impl Analysis<'_, '_> {
                 } else {
                     self.stored(init, init_spelling.as_ref(), env, None);
                 }
+                env.forget(name);
                 let prefix = format!("{name}.");
                 let fields: Vec<String> = self
                     .ctx
@@ -1127,18 +1149,19 @@ impl Analysis<'_, '_> {
                 for key in fields {
                     let slot = self.declared_range(&key);
                     self.store(env, &key, slot, None);
-                    env.forget_relations(&key);
                 }
             }
             // The index is judged like any expression; the element copied is
             // the list's, whose fields no guard here bounds, and each is read
             // at its declared range (docs/adr/0099, section 5.2).
             AlgorithmStmt::UnionCopied {
+                name,
                 init,
                 init_spelling,
                 ..
             } => {
                 self.stored(init, init_spelling.as_ref(), env, None);
+                env.forget(name);
             }
             AlgorithmStmt::Assign {
                 target,
@@ -1239,7 +1262,7 @@ impl Analysis<'_, '_> {
                 }
                 env.forget_contents(target.trim());
                 if let Some(outcome) = outcome {
-                    env.forget_relations(outcome.trim());
+                    self.store_unknown(env, outcome.trim());
                 }
             }
             AlgorithmStmt::Remove {
@@ -1252,7 +1275,7 @@ impl Analysis<'_, '_> {
                 self.stored(key, key_spelling.as_ref(), env, None);
                 env.forget_contents(target.trim());
                 if let Some(outcome) = outcome {
-                    env.forget_relations(outcome.trim());
+                    self.store_unknown(env, outcome.trim());
                 }
             }
             AlgorithmStmt::Clear { target, .. } => env.forget_contents(target.trim()),
@@ -1809,8 +1832,10 @@ impl Analysis<'_, '_> {
     /// slot cannot hold was reported where it was computed ([`Self::stored`]);
     /// an execution that goes on stored one the slot holds.
     fn store(&self, env: &mut Env, name: &str, slot: Option<Interval>, value: Option<Interval>) {
-        // A new value keeps no fact a guard proved of the old one.
-        env.nonzero.remove(name);
+        // A new value keeps no fact a guard proved of the old one, nor of a
+        // place inside it.
+        env.nonzero.retain(|place| !is_in(place, name));
+        env.vars.retain(|place, _| !is_in(place, name));
         match (slot, value) {
             (Some(slot), Some(v)) if v.within(slot) => {
                 env.vars.insert(name.to_string(), v);
@@ -1821,10 +1846,15 @@ impl Analysis<'_, '_> {
             (Some(slot), _) => {
                 env.vars.insert(name.to_string(), slot);
             }
-            (None, _) => {
-                env.vars.remove(name);
-            }
+            (None, _) => {}
         }
+    }
+
+    /// Store in `name` a value a statement answers and nothing here bounds: any
+    /// its declared type holds, related to no other.
+    fn store_unknown(&self, env: &mut Env, name: &str) {
+        self.store(env, name, self.declared_range(name), None);
+        env.forget_relations(name);
     }
 
     /// The range `name`'s declared type holds, from the scope.
@@ -4006,6 +4036,53 @@ mod tests {
             found,
             vec![("w[i]".to_string(), HazardKind::IndexOutOfRange)]
         );
+    }
+
+    /// A store of an optional local writes its present value with it, so what a
+    /// guard proved of `kept.value` ends at the store: the divisor it held above
+    /// zero and the index it held below a length are judged again of the new
+    /// value, which only its type bounds. Without the store both hold.
+    #[test]
+    fn what_a_guard_proved_of_a_present_value_ends_where_its_optional_is_stored() {
+        use crate::forge::types::OptionalElem;
+        let optional = InferredType::Optional(OptionalElem::of_value(&u8t()));
+        let mut ctx = TypeCtx::new();
+        ctx.insert_var("kept", optional);
+        ctx.insert_var("other", optional);
+        ctx.insert_var("msg", InferredType::Bytes);
+        let guarded = |cond: &str, stored: bool, read: &str| {
+            let read = if_("kept !== null", vec![ret(read)]);
+            let then = if stored {
+                vec![assign("kept", "other"), read]
+            } else {
+                vec![read]
+            };
+            let body = [if_(cond, then), ret("0")];
+            hazards(&[], Some(&u8t()), &body, &ctx, &BTreeMap::new())
+                .expect("the body types")
+                .into_iter()
+                .map(|h| (h.expr, h.kind))
+                .collect::<Vec<_>>()
+        };
+        for (cond, read, kind) in [
+            (
+                "kept !== null && kept.value !== 0",
+                "10 / kept.value",
+                HazardKind::DivideByZero,
+            ),
+            (
+                "kept !== null && kept.value < len(msg)",
+                "msg[kept.value]",
+                HazardKind::IndexOutOfRange,
+            ),
+        ] {
+            assert!(guarded(cond, false, read).is_empty(), "{read}");
+            assert_eq!(
+                guarded(cond, true, read),
+                vec![(read.to_string(), kind)],
+                "{read}"
+            );
+        }
     }
 
     /// An index one below a length, read where a guard holds the length above
