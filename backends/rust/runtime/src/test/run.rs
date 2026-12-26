@@ -43,9 +43,9 @@ use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 
 use super::crossing::{Codecs, Crossing};
 use super::module_parameters::ModuleParameters;
-use super::port::{Duration, Instant, Message, Port};
+use super::port::{Duration, Instant, Message, Port, Queued, UnreadableOctets};
 use super::stop::Stop;
-use super::test_log::{TestLogEvent, TestLogRecord};
+use super::test_log::{MessageContent, TestLogEvent, TestLogRecord};
 use super::timer::{Timer, TimerStatus};
 use super::verdict::{worse, Verdict};
 use crate::helpers::session_id::Incarnation;
@@ -126,6 +126,9 @@ pub enum LogKind {
     Create,
     /// A component sent on a port.
     Send,
+    /// Octets of the system under test came to a port, and no codec read them:
+    /// the one place that says why (docs/adr/0102, amendment of 2026-12-26).
+    Unreadable,
     /// A receive branch removed the head of a port.
     Receive,
     /// A timeout branch took a timer.
@@ -151,8 +154,9 @@ pub struct LogRecord {
     pub component: String,
     /// What it records.
     pub kind: LogKind,
-    /// The port and event, the timer, the verdict and reason, the text or the
-    /// error, by kind; empty for a kind that has none.
+    /// The port and event, the port and why its octets could not be read, the
+    /// timer, the verdict and reason, the text or the error, by kind; empty for
+    /// a kind that has none.
     pub detail: String,
 }
 
@@ -641,7 +645,7 @@ impl RunState {
                     .ports
                     .entry(to.port)
                     .or_default()
-                    .enqueue(message);
+                    .enqueue(Queued::Message(message));
                 return;
             }
             self.fail(
@@ -711,7 +715,7 @@ impl RunState {
             );
             return;
         }
-        let Some(message) = self.decoded(&endpoint.component, system_port, crossing) else {
+        let Some(entry) = self.read_input(&endpoint.component, system_port, crossing) else {
             return;
         };
         let Some(entity) = self.entities.get_mut(&endpoint.component) else {
@@ -722,72 +726,82 @@ impl RunState {
         let detected = TestLogEvent::MessageDetected {
             component: endpoint.component.clone(),
             port: endpoint.port.clone(),
-            message_type: message.type_name().to_string(),
-            value: message.canonical_value(),
+            message_type: entry.type_name().to_string(),
+            content: MessageContent::from(&entry),
+        };
+        let unread = match &entry {
+            Queued::Message(_) => None,
+            Queued::Unreadable(unreadable) => Some(format!(
+                "{} octets of '{}' that could not be read: {}",
+                endpoint.port, unreadable.type_name, unreadable.why
+            )),
         };
         entity
             .state
             .ports
             .entry(endpoint.port)
             .or_default()
-            .enqueue(message);
+            .enqueue(entry);
+        if let Some(detail) = unread {
+            self.record(&endpoint.component, LogKind::Unreadable, detail);
+        }
         self.trace(detected);
     }
 
-    /// The message an input that crossed as `crossing` on `system_port`
-    /// delivers (docs/adr/0102, section 2.2): the value of an event schema as
-    /// it is; of a codec type, the decode of its octets, a value handed for
-    /// it encoded first. None where its codec refuses it, which ends the run
-    /// with `error` for `component`, the component the port is mapped to
-    /// (section 2.3), and where octets come for a type that is no codec type
-    /// of the configuration.
-    fn decoded(
+    /// What an input that crossed as `crossing` on `system_port` puts into the
+    /// queue of its port (docs/adr/0102, section 2.2): the value of an event
+    /// schema as it is; of a codec type, the message its octets decode to, or
+    /// the octets where they decode to none (amendment of 2026-12-26): the
+    /// system under test sent them, so what they mean for the verdict is the
+    /// test case's to say.
+    ///
+    /// None where the input is a dynamic error of `component`, the component
+    /// the port is mapped to (section 2.3), which ends the run: a value handed
+    /// for a codec type that its codec does not encode, or whose octets it does
+    /// not read back, since no octets of the system under test are in it; and
+    /// octets of a type that is no codec type of the configuration.
+    fn read_input(
         &mut self,
         component: &str,
         system_port: &str,
         crossing: Crossing,
-    ) -> Option<Message> {
-        let (type_name, octets) = match crossing {
+    ) -> Option<Queued> {
+        let why = match crossing {
             Crossing::Value(message) => match (self.codecs.encode)(&message) {
-                None => return Some(message),
-                Some(Ok(octets)) => (message.type_name().to_string(), octets),
-                Some(Err(why)) => {
-                    self.fail(
-                        component,
-                        format!(
-                            "the input of '{}' on system port '{system_port}' is a value its \
-                             codec refuses: {why}",
-                            message.type_name()
+                None => return Some(Queued::Message(message)),
+                Some(Ok(octets)) => {
+                    let type_name = message.type_name();
+                    match (self.codecs.decode)(type_name, &octets) {
+                        Some(Ok(message)) => return Some(Queued::Message(message)),
+                        Some(Err(why)) => format!(
+                            "the input of '{type_name}' on system port '{system_port}' is a value \
+                             whose octets its codec does not read back: {why}"
                         ),
-                    );
-                    return None;
+                        None => no_codec_type(type_name, system_port),
+                    }
                 }
+                Some(Err(why)) => format!(
+                    "the input of '{}' on system port '{system_port}' is a value its codec \
+                     refuses: {why}",
+                    message.type_name()
+                ),
             },
-            Crossing::Octets { type_name, octets } => (type_name, octets),
+            Crossing::Octets { type_name, octets } => {
+                match (self.codecs.decode)(&type_name, &octets) {
+                    Some(Ok(message)) => return Some(Queued::Message(message)),
+                    Some(Err(why)) => {
+                        return Some(Queued::Unreadable(UnreadableOctets {
+                            type_name,
+                            octets,
+                            why,
+                        }))
+                    }
+                    None => no_codec_type(&type_name, system_port),
+                }
+            }
         };
-        match (self.codecs.decode)(&type_name, &octets) {
-            Some(Ok(message)) => Some(message),
-            Some(Err(why)) => {
-                self.fail(
-                    component,
-                    format!(
-                        "the input of '{type_name}' on system port '{system_port}' is octets its \
-                         codec refuses: {why}"
-                    ),
-                );
-                None
-            }
-            None => {
-                self.fail(
-                    component,
-                    format!(
-                        "an input of '{type_name}' on system port '{system_port}' comes as \
-                         octets, and '{type_name}' is no codec type of the configuration"
-                    ),
-                );
-                None
-            }
-        }
+        self.fail(component, why);
+        None
     }
 
     // ── A component's own state, through its context ─────────────────
@@ -806,21 +820,28 @@ impl RunState {
         }
     }
 
-    fn receive(&mut self, name: &str, serial: u64, port: &str) -> Message {
+    fn receive(&mut self, name: &str, serial: u64, port: &str) -> Queued {
         let component = self.component_mut(name, serial);
         component.branch_taken = true;
         let Some(queue) = component.ports.get_mut(port) else {
             panic!("{name} receives on '{port}', which its component type does not declare");
         };
-        let message = queue.remove_head();
-        self.record(name, LogKind::Receive, format!("{port} {}", message.event));
+        let entry = queue.remove_head();
+        let detail = match &entry {
+            Queued::Message(message) => format!("{port} {}", message.event),
+            Queued::Unreadable(unreadable) => format!(
+                "{port} octets of '{}' that could not be read",
+                unreadable.type_name
+            ),
+        };
+        self.record(name, LogKind::Receive, detail);
         self.trace(TestLogEvent::MessageReceived {
             component: name.to_string(),
             port: port.to_string(),
-            message_type: message.type_name().to_string(),
-            value: message.canonical_value(),
+            message_type: entry.type_name().to_string(),
+            content: MessageContent::from(&entry),
         });
-        message
+        entry
     }
 
     fn timeout(&mut self, name: &str, serial: u64, timer: &str) {
@@ -888,6 +909,15 @@ impl RunState {
         }
         self.result.records.push(record);
     }
+}
+
+/// Why octets of `type_name` on `system_port` end the run: no codec type of the
+/// configuration has the name, so nothing says what would read them.
+fn no_codec_type(type_name: &str, system_port: &str) -> String {
+    format!(
+        "an input of '{type_name}' on system port '{system_port}' comes as octets, and \
+         '{type_name}' is no codec type of the configuration"
+    )
 }
 
 /// Creates the component `name` of the type `component_type` and starts its
@@ -989,10 +1019,11 @@ impl ComponentContext {
 
     // ── The snapshot, read by the branches' guards (P2) ──────────────
 
-    /// Hands `read` the message the snapshot saw at the head of `port`, or
-    /// none, and returns what it returns. `read` runs while the run's state is
-    /// held, so it must not call this context: such a call panics.
-    pub fn with_snapshot<R>(&self, port: &str, read: impl FnOnce(Option<&Message>) -> R) -> R {
+    /// Hands `read` what the snapshot saw at the head of `port`, a message or
+    /// octets no codec read, or none, and returns what it returns. `read` runs
+    /// while the run's state is held, so it must not call this context: such a
+    /// call panics.
+    pub fn with_snapshot<R>(&self, port: &str, read: impl FnOnce(Option<&Queued>) -> R) -> R {
         let state = self.lock();
         let head = state
             .component(&self.name, self.serial)
@@ -1002,8 +1033,8 @@ impl ComponentContext {
         read(head)
     }
 
-    /// The snapshot saw a message at the head of `port`: the guard of a
-    /// receive any branch.
+    /// The snapshot saw a message at the head of `port`, one no codec read
+    /// among them: the guard of a receive any branch.
     pub fn snapshot_present(&self, port: &str) -> bool {
         self.with_snapshot(port, |head| head.is_some())
     }
@@ -1027,15 +1058,38 @@ impl ComponentContext {
 
     // ── Taking a branch (P4 step 1), the first statement of each ─────
 
-    /// A receive branch: remove the head of `port`, which its content reads as
-    /// `_event.data`.
+    /// A receive branch with a template: remove the head of `port`, which its
+    /// content reads as `_event.data`.
+    ///
+    /// # Panics
+    ///
+    /// When the component type declares no port `port`, its queue is empty, or
+    /// its head is octets no codec read: such a branch is taken only on a
+    /// snapshot that saw a message its template matches ([`receives`]), and a
+    /// machine that takes any head takes it by [`ComponentContext::receive_any`].
+    pub fn receive(&self, port: &str) -> Message {
+        let entry = self.lock().receive(&self.name, self.serial, port);
+        match entry {
+            Queued::Message(message) => message,
+            Queued::Unreadable(unreadable) => panic!(
+                "{} takes octets of '{}' on '{port}' by a receive with a template, which \
+                 matches a message alone",
+                self.name, unreadable.type_name
+            ),
+        }
+    }
+
+    /// A receive any branch: remove the head of `port`, a message or octets no
+    /// codec read. It answers nothing, since a message a receive any takes is
+    /// not stored (docs/SCE_TEST_PROFILE.md §4.4): the test log says which it
+    /// was.
     ///
     /// # Panics
     ///
     /// When the component type declares no port `port`, or its queue is empty:
     /// a receive branch is taken only on a snapshot that saw a message there.
-    pub fn receive(&self, port: &str) -> Message {
-        self.lock().receive(&self.name, self.serial, port)
+    pub fn receive_any(&self, port: &str) {
+        self.lock().receive(&self.name, self.serial, port);
     }
 
     /// A timeout branch: `timer` becomes idle.
@@ -1201,8 +1255,9 @@ impl ComponentContext {
 /// The snapshot saw a message at the head of `port`, under `event`, the event
 /// name of the template's record, whose value is a `V`, and `matches`, the
 /// template's `match` bound to its arguments, holds of that value. A message of
-/// another record, or one whose value is of another type, does not match.
-/// `matches` runs while the run's state is held, as a reader of
+/// another record, one whose value is of another type, and octets no codec read
+/// do not match: a template that matches every value of its type matches none of
+/// these. `matches` runs while the run's state is held, as a reader of
 /// [`ComponentContext::with_snapshot`] does.
 pub fn receives<V: 'static>(
     context: &ComponentContext,
@@ -1210,10 +1265,11 @@ pub fn receives<V: 'static>(
     event: &str,
     matches: impl FnOnce(&V) -> bool,
 ) -> bool {
-    context.with_snapshot(port, |head| {
-        head.filter(|message| message.event == event)
-            .and_then(|message| message.value_as::<V>())
-            .is_some_and(matches)
+    context.with_snapshot(port, |head| match head {
+        Some(Queued::Message(message)) if message.event == event => {
+            message.value_as::<V>().is_some_and(matches)
+        }
+        Some(Queued::Message(_) | Queued::Unreadable(_)) | None => false,
     })
 }
 
@@ -1305,9 +1361,11 @@ impl TestCaseRun {
     /// [`Verdict::Error`], is where a count of the sends stops being one: a
     /// message its codec refuses has its record and is not sent, and the sender
     /// runs its macrostep to the end all the same. An input that is an error
-    /// itself (octets its codec refuses, a system port no component port maps)
-    /// has no record, and none after it is delivered. A stop raised while the
-    /// adapter answers leaves the whole answer without a record.
+    /// itself (a value its codec refuses, a system port no component port maps)
+    /// has no record, and none after it is delivered. Octets no codec read are
+    /// no error: they have their record, as every input the run queues has, and
+    /// the record says them and why ([`MessageContent::Unreadable`]). A stop
+    /// raised while the adapter answers leaves the whole answer without a record.
     pub fn with_record_sink(self, sink: RecordSink) -> Self {
         lock(&self.run, MTC_NAME).sink = Some(sink);
         self

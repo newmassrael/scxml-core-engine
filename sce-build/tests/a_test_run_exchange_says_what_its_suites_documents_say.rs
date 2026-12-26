@@ -37,6 +37,12 @@ use serde_json::{json, Value};
 /// (`codegen_matrix::MAP_PARAMETER_BACKENDS`).
 const BENCH: &str = "tests/fixtures/test_profile/bench/bench_suite.scxml";
 
+/// The suite whose system port takes in octets its codec does not read. It is
+/// none of the corpus either, which every backend runs, until each reads the
+/// messages of a codec (`codegen_matrix::CODEC_MESSAGE_BACKENDS`).
+const UNREADABLE_OCTETS: &str =
+    "tests/fixtures/test_profile/unreadable_octets/unreadable_octets_suite.scxml";
+
 /// A document of a suite, as the parser reads it.
 struct Document {
     path: PathBuf,
@@ -125,12 +131,13 @@ impl Document {
     }
 }
 
-/// The document of the suite named `name`, of the corpus or [`BENCH`].
+/// The document of the suite named `name`, of the corpus, [`BENCH`] or
+/// [`UNREADABLE_OCTETS`].
 fn suite_named(name: &str) -> Document {
     let path = CORPUS
         .iter()
         .map(CorpusSuite::path)
-        .chain([sce_build().join(BENCH)])
+        .chain([BENCH, UNREADABLE_OCTETS].map(|suite| sce_build().join(suite)))
         .find(|path| unit_name(path) == name)
         .unwrap_or_else(|| panic!("no document is known of the suite {name}"));
     Document::at(path)

@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A message, a variant over three messages that reads its tag, the five-bit
+  identifier at bit 0, from the first byte of its arm; any other identifier is
+  read as a stray:
+
+    arm: union:unreadable_octets_body_arm
+      hello -> unreadable_octets_hello
+      sign -> unreadable_octets_alive
+      carry -> unreadable_octets_carry
+      other -> unreadable_octets_body_other { mid: uint8, header_kind: uint8,
+                                              word: uint16 }
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="little" name="unreadable_octets_body">
+  <sce:import src="unreadable_octets_hello.scxml" kind="codec" as="hello"/>
+  <sce:import src="unreadable_octets_alive.scxml" kind="codec" as="sign"/>
+  <sce:import src="unreadable_octets_carry.scxml" kind="codec" as="carry"/>
+  <sce:import src="unreadable_octets_stray.scxml" kind="codec" as="stray"/>
+  <datamodel>
+    <sce:variant tag="peek.mid">
+      <sce:peek-byte id="peek" sce:type="uint8">
+        <sce:flag name="mid" bit="0" width="5"/>
+      </sce:peek-byte>
+      <sce:arm value="0x01" type="hello"/>
+      <sce:arm value="0x04" type="sign" default="true"/>
+      <sce:arm value="0x05" type="carry"/>
+      <sce:default type="stray"/>
+    </sce:variant>
+  </datamodel>
+</scxml>

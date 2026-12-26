@@ -16,9 +16,9 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use sce_rust_runtime::test::{
-    canonical, ComponentContext, ComponentMachine, Configuration, Crossing, Endpoint, Instant,
-    MachineFactory, Message, ModuleParameters, SystemAdapter, TestCaseRun, Verdict,
-    TEST_LOG_SCHEMA,
+    canonical, CodecRefusal, Codecs, ComponentContext, ComponentMachine, Configuration, Crossing,
+    Endpoint, Instant, MachineFactory, Message, ModuleParameters, SystemAdapter, TestCaseRun,
+    Verdict, TEST_LOG_SCHEMA,
 };
 
 fn schema() -> serde_json::Value {
@@ -83,9 +83,9 @@ fn ping_canonical(ping: &Ping) -> sce_rust_runtime::json::Value {
     ])
 }
 
-/// The MTC creates the echo, pings it, starts two timers and logs; at the
-/// first timer's timeout it stops the second, kills the echo, which is done by
-/// then, and passes.
+/// The MTC creates the echo, pings it, starts two timers and logs, and takes
+/// whatever comes on `sut`; at the first timer's timeout it stops the second,
+/// kills the echo, which is done by then, and passes.
 fn tester_starts(context: &ComponentContext) -> bool {
     context.create("echo");
     context.send(
@@ -107,6 +107,10 @@ fn tester_starts(context: &ComponentContext) -> bool {
 }
 
 fn tester_waits(context: &ComponentContext) -> bool {
+    if context.snapshot_present("sut") {
+        context.receive_any("sut");
+        return false;
+    }
     if !context.timed_out("t") {
         return false;
     }
@@ -145,25 +149,42 @@ fn machine_of(component_type: &str) -> Option<Box<dyn ComponentMachine>> {
     }))
 }
 
-/// A system under test that sends one ping on the system port `sut` at the
-/// start, which the run queues on the MTC's `sut` (`message-detected`) and
-/// no branch takes.
+/// The octets of the frame the system under test sends, which no codec reads.
+const FRAME: [u8; 3] = [0x00, 0xAB, 0xFF];
+
+/// The decode of a frame, which reads no octets: the codec door of a run whose
+/// every frame is octets no codec reads (docs/adr/0102, amendment of
+/// 2026-12-26).
+fn decode_none(type_name: &str, _octets: &[u8]) -> Option<Result<Message, CodecRefusal>> {
+    (type_name == "frame").then(|| Err("no octets are a frame".to_string()))
+}
+
+/// A system under test that sends a ping and a frame on the system port `sut` at
+/// the start, which the run queues on the MTC's `sut` (`message-detected`) and
+/// the MTC takes (`message-received`): the ping by its value, and the frame by
+/// its octets.
 struct Prompt {
-    pending: Option<Message>,
+    pending: Vec<Crossing>,
 }
 
 impl Prompt {
     fn new() -> Self {
         Prompt {
-            pending: Some(Message::new(
-                "ping",
-                Ping {
-                    n: 1,
-                    note: "unanswered".to_string(),
+            pending: vec![
+                Crossing::Value(Message::new(
+                    "ping",
+                    Ping {
+                        n: 1,
+                        note: "unanswered".to_string(),
+                    },
+                    "ping",
+                    ping_canonical,
+                )),
+                Crossing::Octets {
+                    type_name: "frame".to_string(),
+                    octets: FRAME.to_vec(),
                 },
-                "ping",
-                ping_canonical,
-            )),
+            ],
         }
     }
 }
@@ -172,14 +193,13 @@ impl SystemAdapter for Prompt {
     fn send(&mut self, _system_port: &str, _crossing: &Crossing, _now: Instant) {}
 
     fn next_input(&self) -> Option<Instant> {
-        self.pending.as_ref().map(|_| 0)
+        (!self.pending.is_empty()).then_some(0)
     }
 
     fn take_inputs_due(&mut self, _now: Instant) -> Vec<(String, Crossing)> {
         self.pending
-            .take()
-            .map(|message| ("sut".to_string(), Crossing::Value(message)))
-            .into_iter()
+            .drain(..)
+            .map(|crossing| ("sut".to_string(), crossing))
             .collect()
     }
 }
@@ -210,6 +230,10 @@ fn written(guard: Option<i64>) -> String {
         guard,
         ModuleParameters::default(),
     )
+    .with_codecs(Codecs {
+        decode: decode_none,
+        encode: Codecs::NONE.encode,
+    })
     .run()
     .canonical_log("held_suite", "pings_the_echo")
 }
@@ -259,15 +283,27 @@ fn every_log_the_runtime_writes_validates_against_the_wire_schema() {
     for kind in schema_kinds(&schema) {
         assert!(kinds.contains(&kind.as_str()), "no {kind} in {kinds:?}");
     }
-    for record in log["records"].as_array().expect("records") {
-        if ["message-sent", "message-detected", "message-received"]
-            .contains(&record["kind"].as_str().expect("a kind"))
-        {
-            assert_eq!(
-                record["type"], "ping",
-                "a message carries its type: {record}"
-            );
-        }
+    let messages = |kind: &str| -> Vec<(&str, bool, Option<&str>)> {
+        log["records"]
+            .as_array()
+            .expect("records")
+            .iter()
+            .filter(|record| record["kind"] == kind)
+            .map(|record| {
+                (
+                    record["type"].as_str().expect("a message has its type"),
+                    record.get("value").is_some(),
+                    record["octets"].as_str(),
+                )
+            })
+            .collect()
+    };
+    assert_eq!(messages("message-sent"), [("ping", true, None)]);
+    let of_the_sut = [("ping", true, None), ("frame", false, Some("00ABFF"))];
+    assert_eq!(messages("message-detected"), of_the_sut);
+    let received = messages("message-received");
+    for one in of_the_sut {
+        assert!(received.contains(&one), "no {one:?} in {received:?}");
     }
 
     let ended = parsed(&written(Some(5)));
@@ -312,6 +348,14 @@ fn the_test_log_schema_rejects_what_the_runtime_does_not_write() {
     let sent = position("message-sent");
     let detected = position("message-detected");
     let received = position("message-received");
+    let unread = |kind: &str| {
+        records
+            .iter()
+            .position(|record| record["kind"] == kind && record.get("octets").is_some())
+            .unwrap_or_else(|| panic!("no {kind} record of octets"))
+    };
+    let (detected_unread, received_unread) =
+        (unread("message-detected"), unread("message-received"));
     let started = position("timer-started");
     let verdict = position("verdict-set");
     let killed = position("component-killed");
@@ -395,6 +439,48 @@ fn the_test_log_schema_rejects_what_the_runtime_does_not_write() {
                     .as_object_mut()
                     .expect("a record")
                     .remove("type");
+            }),
+        ),
+        (
+            "a sent message by its octets",
+            changed(&|l| {
+                let record = l["records"][sent].as_object_mut().expect("a record");
+                record.remove("value");
+                record.insert("octets".to_string(), serde_json::json!("00"));
+            }),
+        ),
+        (
+            "a detected message of neither its value nor its octets",
+            changed(&|l| {
+                l["records"][detected]
+                    .as_object_mut()
+                    .expect("a record")
+                    .remove("value");
+            }),
+        ),
+        (
+            "a detected message of its value and its octets",
+            changed(&|l| l["records"][detected]["octets"] = serde_json::json!("00")),
+        ),
+        (
+            "a received message of its value and its octets",
+            changed(&|l| {
+                l["records"][received_unread]["value"] = serde_json::json!({ "n": "1" });
+            }),
+        ),
+        (
+            "octets in lower-case hex",
+            changed(&|l| l["records"][detected_unread]["octets"] = serde_json::json!("00abff")),
+        ),
+        (
+            "half an octet",
+            changed(&|l| l["records"][received_unread]["octets"] = serde_json::json!("00A")),
+        ),
+        (
+            "why octets could not be read, which two runtimes word each in its own way",
+            changed(&|l| {
+                l["records"][detected_unread]["detail"] =
+                    serde_json::json!("no octets are a frame");
             }),
         ),
         (

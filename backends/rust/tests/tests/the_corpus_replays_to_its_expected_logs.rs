@@ -102,6 +102,19 @@ const KEEPALIVE: Replayed = Replayed {
     verdicts: "keeps_alive pass\ndivides_by_zero error\nmeets_a_negative_duration error\n",
 };
 
+/// docs/adr/0102, amendment of 2026-12-26: octets no codec reads, taken by a
+/// receive any, as a message that reads is, and left at the head of the port by
+/// a receive with a template. The suite's messages are of a codec, so its traces
+/// hold octets, and it is replayed by the backends that read them for a test
+/// case (`codegen_matrix::CODEC_MESSAGE_BACKENDS`).
+const UNREADABLE_OCTETS: Replayed = Replayed {
+    suite: "unreadable_octets_suite",
+    runner: env!("CARGO_BIN_EXE_unreadable_octets_suite_runner"),
+    world: "",
+    verdicts: "steps_over_a_cut_greeting inconc\nsteps_over_a_carry_of_no_entry inconc\n\
+               hears_the_sign_behind_a_cut_carry pass\nleaves_a_cut_carry_at_the_head fail\n",
+};
+
 /// The directory of the runs of `suite`: its `traces/`, `expected_logs/` and
 /// `expected_records/`.
 fn runs_dir(suite: &str) -> PathBuf {
@@ -262,4 +275,9 @@ fn the_cookie_suite_replays_to_its_expected_logs() {
 #[test]
 fn the_keepalive_suite_replays_to_its_expected_logs() {
     replays(&KEEPALIVE);
+}
+
+#[test]
+fn the_unreadable_octets_suite_replays_to_its_expected_logs() {
+    replays(&UNREADABLE_OCTETS);
 }

@@ -26,7 +26,8 @@
 //!   message type (`test-profile/trace-octets`, docs/adr/0102, section 2.6 and
 //!   the amendment of 2026-12-23), said in the
 //!   words of the Rust runtime's refusal (`TraceRefusal::octets_of_no_codec`);
-//!   octets are not decoded, since a codec failure is an outcome of the run;
+//!   octets are not decoded, since that no codec reads them is what the run is
+//!   to find (docs/adr/0102, amendment of 2026-12-26);
 //! - an output's `port` is no system port, its `type` is not on the `out`
 //!   list of that port's type (`TraceRefusal::not_an_output`), or it holds
 //!   `octets` and its type is of neither kind;

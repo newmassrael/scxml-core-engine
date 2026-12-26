@@ -43,8 +43,10 @@ impl Crossing {
     }
 }
 
-/// Why a codec refused octets or a value: a codec failure, which the run ends
-/// with `error` (docs/adr/0102, section 2.3).
+/// Why a codec refused octets or a value. A value it refuses is a codec failure,
+/// which the run ends with `error` (docs/adr/0102, section 2.3); the octets of
+/// an input it refuses are a message of the port that no template matches
+/// ([`super::UnreadableOctets`]; amendment of 2026-12-26).
 pub type CodecRefusal = String;
 
 /// The decode of a codec type: the message the octets of the type it is

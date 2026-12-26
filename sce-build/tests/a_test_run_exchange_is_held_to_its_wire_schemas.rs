@@ -678,6 +678,9 @@ fn the_frame_schema_rejects_what_no_executable_writes() {
     let live = frame("fails_in_its_adapter", 1);
     let unsent = frame("fails_in_its_adapter", 5);
     let record = frame("passes", 2);
+    let detected = frame("passes", 8);
+    let unread = frame("steps_over_octets_no_codec_reads", 6);
+    let taken = frame("steps_over_octets_no_codec_reads", 7);
     let crossing = frame("passes", 5);
     let passed = frame("passes", 14);
     let erred = frame("errs_by_the_guard", 9);
@@ -795,6 +798,43 @@ fn the_frame_schema_rejects_what_no_executable_writes() {
             &record,
             "/record/at",
             Some(json!(0)),
+        ),
+        (
+            "octets no codec read that do not say why",
+            &unread,
+            "/detail",
+            None,
+        ),
+        ("a why with no words", &unread, "/detail", Some(json!(""))),
+        (
+            "octets no codec read of no octets",
+            &unread,
+            "/record/octets",
+            None,
+        ),
+        (
+            "octets no codec read with a value",
+            &unread,
+            "/record/value",
+            Some(json!({})),
+        ),
+        (
+            "a why inside the record of the test log",
+            &unread,
+            "/record/detail",
+            Some(json!("the octets end before the entry does")),
+        ),
+        (
+            "a why of a message that reads",
+            &detected,
+            "/detail",
+            Some(json!("it reads")),
+        ),
+        (
+            "a why said again where the message is taken",
+            &taken,
+            "/detail",
+            Some(json!("the octets end before the entry does")),
         ),
         ("a crossing of no direction", &crossing, "/direction", None),
         (

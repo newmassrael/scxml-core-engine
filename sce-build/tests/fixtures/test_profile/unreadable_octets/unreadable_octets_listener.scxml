@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0102, amendment of 2026-12-26: a tester that waits for a sign of
+     life and steps over whatever else comes, a message of another kind or
+     octets no codec reads: the branch of the template stands first, so the
+     receive any after it takes what no template took. Where nothing but such
+     came, the verdict is inconclusive; where nothing came, it fails. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-component" name="unreadable_octets_listener"
+       datamodel="sce-static" initial="listening">
+  <sce:import kind="test-port-type" src="unreadable_octets_port.scxml" as="StreamPort"/>
+  <sce:import kind="test-template" src="unreadable_octets_living.scxml" as="Living"/>
+  <sce:test-port id="sut" type="StreamPort"/>
+  <sce:test-timer id="patience" duration="1s"/>
+  <state id="listening">
+    <onentry>
+      <sce:start-timer timer="patience"/>
+    </onentry>
+    <transition sce:receive="sut" sce:test-template="Living" target="heard">
+      <sce:setverdict value="pass"/>
+    </transition>
+    <transition sce:receive="sut" target="stepping"/>
+    <transition sce:timeout="patience" target="heard">
+      <sce:setverdict value="fail" reason="'nothing came'"/>
+    </transition>
+  </state>
+  <state id="stepping">
+    <transition sce:receive="sut" sce:test-template="Living" target="heard">
+      <sce:setverdict value="pass"/>
+    </transition>
+    <transition sce:receive="sut" target="stepping"/>
+    <transition sce:timeout="patience" target="heard">
+      <sce:setverdict value="inconclusive" reason="'no sign of life came'"/>
+    </transition>
+  </state>
+  <final id="heard"/>
+</scxml>

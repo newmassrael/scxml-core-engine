@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/SCE_TEST_PROFILE.md §11.7: the listener is sent a greeting whose header
+     announces an extension that is not there
+     (docs/adr/0102, amendment of 2026-12-26). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-case" name="steps_over_a_cut_greeting"
+       sce:configuration="Bench">
+  <sce:import kind="test-configuration" src="unreadable_octets_listener_configuration.scxml" as="Bench"/>
+</scxml>

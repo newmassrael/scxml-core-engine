@@ -30,9 +30,9 @@ use sce_rust_runtime::saved_state::SavedValue;
 use sce_rust_runtime::test::{
     canonical, enabled, no_inputs, receives, run_suite, worse, Codecs, ComponentContext,
     ComponentMachine, Configuration, Crossing, Duration, Endpoint, Execute, Features, Instant,
-    LogKind, MachineFactory, Message, ModuleParameters, Port, RecordSink, Stop, StoppedRun, Suite,
-    SystemAdapter, TestCase, TestCaseEnd, TestCaseResult, TestCaseRun, TestLogEvent, TestLogRecord,
-    Timer, TimerStatus, Verdict, MTC_NAME,
+    LogKind, MachineFactory, Message, ModuleParameters, Port, Queued, RecordSink, Stop, StoppedRun,
+    Suite, SystemAdapter, TestCase, TestCaseEnd, TestCaseResult, TestCaseRun, TestLogEvent,
+    TestLogRecord, Timer, TimerStatus, UnreadableOctets, Verdict, MTC_NAME,
 };
 
 const SECOND: Duration = 1_000_000;
@@ -362,25 +362,57 @@ mod test_verdict {
 mod test_port {
     use super::*;
 
+    /// The event of `entry`, which is a message.
+    fn event(entry: &Queued) -> &str {
+        match entry {
+            Queued::Message(message) => &message.event,
+            Queued::Unreadable(unreadable) => panic!("no message: {unreadable:?}"),
+        }
+    }
+
     #[test]
     fn a_snapshot_sees_only_what_was_queued_when_it_was_taken() {
         let mut port = Port::default();
         port.take_snapshot();
-        port.enqueue(message("late"));
+        port.enqueue(Queued::Message(message("late")));
         assert!(
             port.snapshot().is_none(),
             "a message that arrives after the snapshot is not in it"
         );
         port.take_snapshot();
         assert!(port.snapshot().is_some());
-        port.enqueue(message("behind"));
+        port.enqueue(Queued::Message(message("behind")));
         assert_eq!(
-            port.snapshot().unwrap().event,
+            event(port.snapshot().unwrap()),
             "late",
             "a later message goes behind the head"
         );
-        assert_eq!(port.remove_head().event, "late");
+        assert_eq!(event(&port.remove_head()), "late");
         assert_eq!(port.len(), 1);
+    }
+
+    /// docs/adr/0102, amendment of 2026-12-26: octets no codec read take their
+    /// turn in the queue as a message does, and are removed as they came.
+    #[test]
+    fn octets_no_codec_read_take_their_turn_in_the_queue() {
+        let unreadable = UnreadableOctets {
+            type_name: "frame".to_string(),
+            octets: vec![0xFF, 0x00],
+            why: "0xFF is no frame".to_string(),
+        };
+        let mut port = Port::default();
+        port.enqueue(Queued::Message(message("first")));
+        port.enqueue(Queued::Unreadable(unreadable.clone()));
+        port.enqueue(Queued::Message(message("last")));
+        assert_eq!(event(&port.remove_head()), "first");
+        port.take_snapshot();
+        assert_eq!(port.snapshot().unwrap().type_name(), "frame");
+        let Queued::Unreadable(removed) = port.remove_head() else {
+            panic!("the octets were behind the first message");
+        };
+        assert_eq!(removed, unreadable);
+        assert_eq!(event(&port.remove_head()), "last");
+        assert!(port.is_empty());
     }
 }
 
@@ -672,8 +704,10 @@ mod test_case_run_test {
                         context.receive("p");
                         this.end();
                     } else if context.snapshot_present("p") {
-                        let event = context
-                            .with_snapshot("p", |head| head.map(|message| message.event.clone()));
+                        let event = context.with_snapshot("p", |head| match head {
+                            Some(Queued::Message(message)) => Some(message.event.clone()),
+                            Some(Queued::Unreadable(_)) | None => None,
+                        });
                         saw.lock().unwrap().extend(event);
                         context.receive("p");
                     }

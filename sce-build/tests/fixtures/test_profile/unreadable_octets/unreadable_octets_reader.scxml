@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0102, amendment of 2026-12-26: a tester that takes any message
+     that reads and no other: octets no codec reads stay at the head of its
+     port, and what comes behind them waits, until its timer ends the wait. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-component" name="unreadable_octets_reader"
+       datamodel="sce-static" initial="reading">
+  <sce:import kind="test-port-type" src="unreadable_octets_port.scxml" as="StreamPort"/>
+  <sce:import kind="test-template" src="unreadable_octets_any_frame.scxml" as="AnyFrame"/>
+  <sce:test-port id="sut" type="StreamPort"/>
+  <sce:test-timer id="patience" duration="1s"/>
+  <state id="reading">
+    <onentry>
+      <sce:start-timer timer="patience"/>
+    </onentry>
+    <transition sce:receive="sut" sce:test-template="AnyFrame" target="done">
+      <sce:setverdict value="pass"/>
+    </transition>
+    <transition sce:timeout="patience" target="done">
+      <sce:setverdict value="fail" reason="'no message that reads came'"/>
+    </transition>
+  </state>
+  <final id="done"/>
+</scxml>

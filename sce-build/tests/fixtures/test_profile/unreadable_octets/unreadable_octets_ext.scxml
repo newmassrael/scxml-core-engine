@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  An extension of a greeting: a seven-bit identifier and Z, which the chain
+  writes, then a number.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="little" name="unreadable_octets_ext">
+  <datamodel>
+    <sce:flags id="header" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="id" bit="0" width="7"/>
+      <sce:flag name="Z" bit="7"/>
+    </sce:flags>
+    <sce:field id="amount" sce:type="uint64" sce:byte="1" sce:bit-size="vle"/>
+  </datamodel>
+</scxml>

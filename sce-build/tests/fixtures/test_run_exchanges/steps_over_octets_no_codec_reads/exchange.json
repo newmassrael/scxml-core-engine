@@ -1,0 +1,11 @@
+{
+  "says": "A test case steps over octets its codec does not read, and passes on the message behind them; the frame says why they could not be read, which the test log does not.",
+  "suite": "unreadable_octets_suite",
+  "writer": "suite",
+  "adapter": "none",
+  "stdin_after": [1],
+  "input_ends_after": null,
+  "exit": { "status": 0 },
+  "refused_lines": { "stdin": [], "stdout": [] },
+  "concludes": { "outcome": "verdict", "verdict": "pass" }
+}

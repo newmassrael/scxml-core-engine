@@ -1,0 +1,1 @@
+{"inputs":[{"at":"100","octets":"1700E109F1B9B30AE4A01F91C8DBC727199051BBEC0A000800","port":"sut","type":"unreadable_octets_frame"}],"schema":"sce-test-trace.v1","suite":"unreadable_octets_suite","test_case":"steps_over_a_cut_greeting"}

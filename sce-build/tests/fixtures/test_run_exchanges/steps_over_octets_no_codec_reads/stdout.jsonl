@@ -1,0 +1,15 @@
+{"backend":"rust","generator":"5ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce05ce0","kind":"hello","protocols":["sce-test-run.v1"],"suite":{"name":"unreadable_octets_suite","source_hash":"7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a"}}
+{"clock":"virtual","kind":"started","test_case":"hears_the_sign_behind_a_cut_carry"}
+{"kind":"record","record":{"at":"0","kind":"test-case-started"}}
+{"kind":"record","record":{"at":"0","component":"mtc","kind":"component-created","type":"unreadable_octets_listener"}}
+{"kind":"record","record":{"at":"0","component":"mtc","duration_us":"1000000","kind":"timer-started","timer":"patience"}}
+{"crossing":{"at":"100","octets":"0300250104","port":"sut","type":"unreadable_octets_frame"},"direction":"input","kind":"crossing"}
+{"detail":"the octets end before the entry does","kind":"record","record":{"at":"100","component":"mtc","kind":"message-detected","octets":"0300250104","port":"sut","type":"unreadable_octets_frame"}}
+{"kind":"record","record":{"at":"100","component":"mtc","kind":"message-received","octets":"0300250104","port":"sut","type":"unreadable_octets_frame"}}
+{"crossing":{"at":"200","octets":"010004","port":"sut","type":"unreadable_octets_frame"},"direction":"input","kind":"crossing"}
+{"kind":"record","record":{"at":"200","component":"mtc","kind":"message-detected","port":"sut","type":"unreadable_octets_frame","value":{"body":{"arm":{"sign":{"header_kind":"0"}}}}}}
+{"kind":"record","record":{"at":"200","component":"mtc","kind":"message-received","port":"sut","type":"unreadable_octets_frame","value":{"body":{"arm":{"sign":{"header_kind":"0"}}}}}}
+{"kind":"record","record":{"at":"200","component":"mtc","kind":"verdict-set","verdict":"pass"}}
+{"kind":"record","record":{"at":"200","component":"mtc","kind":"component-done","verdict":"pass"}}
+{"kind":"record","record":{"at":"200","kind":"test-case-ended","verdict":"pass"}}
+{"crossings":"2","kind":"end","outcome":"verdict","records":"10","verdict":"pass"}

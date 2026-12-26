@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0102, amendment of 2026-12-26: a suite whose system port takes in
+     messages of a codec, some of which are octets the codec does not read. Its
+     traces, one a test case, are under runs/unreadable_octets_suite/. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-suite" name="unreadable_octets_suite">
+  <sce:import kind="test-case" src="steps_over_a_cut_greeting.scxml" as="CutGreeting"/>
+  <sce:import kind="test-case" src="steps_over_a_carry_of_no_entry.scxml" as="CarryOfNoEntry"/>
+  <sce:import kind="test-case" src="hears_the_sign_behind_a_cut_carry.scxml" as="SignBehind"/>
+  <sce:import kind="test-case" src="leaves_a_cut_carry_at_the_head.scxml" as="CutCarryAtTheHead"/>
+  <sce:import kind="codec" src="unreadable_octets_frame.scxml" as="Frame"/>
+  <sce:codec-binding type="Frame" ttcn3-module="stream_types"/>
+  <sce:execute test-case="CutGreeting"/>
+  <sce:execute test-case="CarryOfNoEntry"/>
+  <sce:execute test-case="SignBehind"/>
+  <sce:execute test-case="CutCarryAtTheHead"/>
+</scxml>

@@ -128,6 +128,31 @@ fn the_octets_message_suite_is_accepted_whole() {
     }
 }
 
+/// docs/adr/0102, amendment of 2026-12-26: the suite of the octets no codec
+/// reads holds whole: the port type of a codec that chooses its arm by its
+/// header, the two testers that take its messages in, one by a template of the
+/// sign of life and a receive any and one by a template of any value alone, and
+/// the four test cases. Turns red if a document of it stops fitting another.
+#[test]
+fn the_suite_of_the_octets_no_codec_reads_is_accepted_whole() {
+    let unreadable =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/test_profile/unreadable_octets");
+    for name in [
+        "unreadable_octets_port.scxml",
+        "unreadable_octets_listener_configuration.scxml",
+        "unreadable_octets_reader_configuration.scxml",
+        "steps_over_a_cut_greeting.scxml",
+        "steps_over_a_carry_of_no_entry.scxml",
+        "hears_the_sign_behind_a_cut_carry.scxml",
+        "leaves_a_cut_carry_at_the_head.scxml",
+        "unreadable_octets_suite.scxml",
+    ] {
+        if let Err(err) = check_in(&unreadable, name) {
+            panic!("{name} is refused: {err:?}");
+        }
+    }
+}
+
 /// The suite every other test of the profile reads, `job_suite.scxml`, holds
 /// whole to the rules its imports decide: its port types, the configuration
 /// whose connect joins the tester's `ctl` port to the helper's, the test

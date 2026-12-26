@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A greeting, the first message of a stream: its header holds the identifier
+  0x01, two bits of terms and Z, the gate of its chain of extensions, which
+  the encoding derives; then the version, the role, an identity of sixteen
+  octets, the window, the size and a note behind its length. A header that
+  sets Z over octets that end with the note announces an extension that is not
+  there, and no decode reads the message.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="little" name="unreadable_octets_hello">
+  <sce:import src="unreadable_octets_ext.scxml" kind="codec" as="ext"/>
+  <datamodel>
+    <sce:flags id="header" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="mid" bit="0" width="5" fixed="0x01"/>
+      <sce:flag name="terms" bit="5" width="2"/>
+      <sce:flag name="Z" bit="7"/>
+    </sce:flags>
+    <sce:field id="version" sce:type="uint8" sce:byte="1" sce:bit-size="8"/>
+    <sce:field id="role" sce:type="uint8" sce:byte="2" sce:bit-size="8"/>
+    <sce:field id="identity_low" sce:type="uint64" sce:byte="3" sce:bit-size="64"/>
+    <sce:field id="identity_high" sce:type="uint64" sce:byte="11" sce:bit-size="64"/>
+    <sce:field id="window" sce:type="uint8" sce:byte="19" sce:bit-size="8"/>
+    <sce:field id="size" sce:type="uint16" sce:byte="20" sce:bit-size="16"/>
+    <sce:field id="note_len" sce:type="uint8" sce:byte="22" sce:bit-size="8"/>
+    <sce:field id="note" sce:type="bytes" sce:byte="23" sce:bit-size="length-ref"
+               sce:length-field="note_len" sce:max-size="16"/>
+    <sce:tlv-chain id="exts" type="ext" sce:byte="24" max-depth="4"
+                   sce:present-if="header.Z"
+                   terminate-on="entry-flag" entry-flag-name="Z"/>
+  </datamodel>
+</scxml>

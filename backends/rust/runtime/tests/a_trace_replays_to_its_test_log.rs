@@ -12,18 +12,21 @@
 // starts, naming why. A message of a codec type crosses as its octets, which
 // the run decodes and encodes through the configuration's codec door, written
 // here by hand as a codec of one octet (docs/adr/0102, sections 2.2 and 2.3).
+// Octets the codec does not read stand in the queue of their port as they came,
+// matched by no template and taken by a receive any (amendment of 2026-12-26).
 
 // The test profile's runtime is the `std` profile's.
 #![cfg(feature = "std")]
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use sce_rust_runtime::json::Value;
 use sce_rust_runtime::test::{
-    canonical, from_canonical, run_suite_with_traces, CaseResult, CodecRefusal, Codecs,
+    canonical, from_canonical, receives, run_suite_with_traces, CaseResult, CodecRefusal, Codecs,
     ComponentContext, ComponentMachine, Configuration, Crossing, Endpoint, Execute, Features,
-    LogKind, MachineFactory, Message, ModuleParameters, Suite, TestCase, TestCaseRun, Trace,
-    TraceAdapter, TracePayload, TraceRefusal, Verdict,
+    LogKind, MachineFactory, Message, MessageContent, ModuleParameters, RecordingAdapter, Suite,
+    TestCase, TestCaseRun, TestLogEvent, TestLogRecord, Trace, TraceAdapter, TracePayload,
+    TraceRefusal, Verdict,
 };
 
 /// The deadline the asker waits for its last reply within.
@@ -405,14 +408,14 @@ fn the_octets_of_an_event_schema_are_refused_by_name() {
     );
 }
 
-/// A component of the type `Asker` that starts with `on_start` and waits for
-/// a frame of 8 within its deadline.
-fn framing(on_start: Step) -> MachineFactory {
+/// A component of the type `Asker` that starts with `on_start` and does
+/// `on_snapshot` on each snapshot.
+fn framing(on_start: Step, on_snapshot: Step) -> MachineFactory {
     Arc::new(move |component_type: &str| {
         (component_type == "Asker").then(|| {
             Box::new(Scripted {
                 on_start,
-                on_snapshot: waits,
+                on_snapshot,
                 context: None,
                 ended: false,
             }) as Box<dyn ComponentMachine>
@@ -421,8 +424,9 @@ fn framing(on_start: Step) -> MachineFactory {
 }
 
 /// The suite of the one test case `asks_twice`, whose system port carries the
-/// codec type `frame`, its components started with `on_start`.
-fn frame_suite(on_start: Step) -> Suite {
+/// codec type `frame`, its component started with `on_start` and doing
+/// `on_snapshot` on each snapshot.
+fn frame_suite(on_start: Step, on_snapshot: Step) -> Suite {
     Suite {
         name: "traced_suite".to_string(),
         module_parameters: ModuleParameters::default(),
@@ -430,7 +434,7 @@ fn frame_suite(on_start: Step) -> Suite {
             test_case: TestCase {
                 name: "asks_twice".to_string(),
                 configuration: configuration(),
-                machines: framing(on_start),
+                machines: framing(on_start, on_snapshot),
                 module_parameters: Vec::new(),
                 inputs: read_frame_input,
                 codecs: FRAMES,
@@ -444,16 +448,25 @@ fn frame_suite(on_start: Step) -> Suite {
 /// An input of the codec type `frame` at 300 on `sut` that holds `held`, a
 /// member of an input as the trace writes it.
 fn frame_at_300(held: &str) -> String {
-    trace_of(&[&format!(
-        "{{\"at\":\"300\",{held},\"port\":\"sut\",\"type\":\"frame\"}}"
-    )])
+    trace_of(&[&frame_input(held)])
+}
+
+/// The one input of [`frame_at_300`].
+fn frame_input(held: &str) -> String {
+    format!("{{\"at\":\"300\",{held},\"port\":\"sut\",\"type\":\"frame\"}}")
 }
 
 /// The run of the frame suite against `trace`, its asker sending its request
-/// first.
+/// first and taking each frame as it comes.
 fn replayed_frames(trace: &str) -> CaseResult {
+    replayed_by(waits, trace)
+}
+
+/// The run of the frame suite against `trace`, its asker sending its request
+/// first and doing `on_snapshot` on each snapshot.
+fn replayed_by(on_snapshot: Step, trace: &str) -> CaseResult {
     run_suite_with_traces(
-        &frame_suite(asks),
+        &frame_suite(asks, on_snapshot),
         &Features::default(),
         |_: &str| Trace::parse(trace),
         &ModuleParameters::default(),
@@ -489,29 +502,219 @@ fn an_octets_input_replays_to_the_log_its_value_writes() {
     }
 }
 
-/// docs/adr/0102, section 2.3 (C-6): octets the codec refuses, octets cut
-/// short and octets with one left over, and a value its encode refuses, each
-/// end the test case with `error` at the input's instant, the error the
-/// component's the port is mapped to; nothing of it is delivered.
-#[test]
-fn an_input_its_codec_refuses_ends_the_test_case_with_error() {
-    for (held, why) in [
-        (
-            "\"octets\":\"FF\"",
-            "is octets its codec refuses: 0xFF is no frame",
-        ),
-        (
-            "\"octets\":\"\"",
-            "is octets its codec refuses: the frame is cut short",
-        ),
-        (
-            "\"octets\":\"0809\"",
-            "is octets its codec refuses: an octet is left over",
-        ),
-    ] {
-        let refused = replayed_frames(&frame_at_300(held));
-        assert_refused_at_300(&refused, why);
+/// The asker waits for a frame of 8 within its deadline and steps over
+/// whatever else comes: its receive any stands after its template.
+fn steps_over(context: &ComponentContext) -> bool {
+    if receives::<u32>(context, "p", "frame", |n| *n == 8) {
+        context.receive("p");
+        context.setverdict(Verdict::Pass, "");
+        return true;
     }
+    if context.snapshot_present("p") {
+        context.receive_any("p");
+        return false;
+    }
+    if context.timed_out("deadline") {
+        context.timeout("deadline");
+        context.setverdict(Verdict::Fail, "no reply in time");
+        return true;
+    }
+    false
+}
+
+/// The asker takes any frame within its deadline: its template matches every
+/// value of the type, and it has no receive any.
+fn takes_any_frame(context: &ComponentContext) -> bool {
+    if receives::<u32>(context, "p", "frame", |_| true) {
+        context.receive("p");
+        context.setverdict(Verdict::Pass, "");
+        return true;
+    }
+    if context.timed_out("deadline") {
+        context.timeout("deadline");
+        context.setverdict(Verdict::Fail, "no reply in time");
+        return true;
+    }
+    false
+}
+
+/// The octets of the frames no decode reads, as a trace spells them, each with
+/// the codec's words for why: refused, cut short, and one octet left over.
+const UNREADABLE: [(&str, &str); 3] = [
+    ("FF", "0xFF is no frame"),
+    ("", "the frame is cut short"),
+    ("0809", "an octet is left over"),
+];
+
+/// The record of `kind` at 300 of octets `octets` that no codec read.
+fn unreadable_record(kind: &str, octets: &str) -> String {
+    format!(
+        "{{\"at\":\"300\",\"component\":\"mtc\",\"kind\":\"{kind}\",\"octets\":\"{octets}\",\
+         \"port\":\"p\",\"type\":\"frame\"}}"
+    )
+}
+
+/// docs/adr/0102, amendment of 2026-12-26: octets the codec refuses, octets cut
+/// short and octets with one left over stand in the queue as they came. No
+/// template of the frame matches them, a receive any after it takes them, and
+/// the frame of 8 behind them is matched: the test case passes. Both records
+/// write the octets and no value, and the reason is in the run's own log and
+/// not in the canonical one.
+#[test]
+fn octets_no_codec_reads_are_taken_by_a_receive_any() {
+    for (octets, why) in UNREADABLE {
+        let case = replayed_by(
+            steps_over,
+            &trace_of(&[
+                &frame_input(&format!("\"octets\":\"{octets}\"")),
+                &frame_input("\"octets\":\"08\""),
+            ]),
+        );
+        assert_eq!(
+            case.result.verdict,
+            Verdict::Pass,
+            "{octets}: {:?}",
+            case.result.log
+        );
+        assert_eq!(case.result.ended_at, 300);
+        let log = case.canonical_log("traced_suite");
+        for kind in ["message-detected", "message-received"] {
+            let record = unreadable_record(kind, octets);
+            assert_eq!(log.matches(&record).count(), 1, "{record} in {log}");
+        }
+        assert!(
+            !log.contains(why),
+            "the reason is no part of the log: {log}"
+        );
+        let lines: Vec<&str> = case
+            .result
+            .log
+            .iter()
+            .filter(|line| line.kind == LogKind::Unreadable)
+            .map(|line| line.detail.as_str())
+            .collect();
+        assert_eq!(
+            lines,
+            [format!("p octets of 'frame' that could not be read: {why}")]
+        );
+        assert!(case
+            .result
+            .log
+            .iter()
+            .all(|line| line.kind != LogKind::Error));
+    }
+}
+
+/// docs/adr/0102, amendment of 2026-12-26: a template that matches every value
+/// of its type matches no octets that are none, so without a receive any they
+/// stay at the head of the port, a frame that reads waits behind them, and the
+/// deadline ends the wait. No record says they were received.
+#[test]
+fn a_receive_with_a_template_leaves_octets_no_codec_reads_at_the_head() {
+    for (octets, _) in UNREADABLE {
+        let case = replayed_by(
+            takes_any_frame,
+            &trace_of(&[
+                &frame_input(&format!("\"octets\":\"{octets}\"")),
+                &frame_input("\"octets\":\"08\""),
+            ]),
+        );
+        assert_eq!(
+            case.result.verdict,
+            Verdict::Fail,
+            "{octets}: {:?}",
+            case.result.log
+        );
+        assert_eq!(case.result.ended_at, DEADLINE);
+        let log = case.canonical_log("traced_suite");
+        assert!(
+            log.contains(&unreadable_record("message-detected", octets)),
+            "{log}"
+        );
+        assert_eq!(log.matches("message-detected").count(), 2, "{log}");
+        assert!(!log.contains("message-received"), "{log}");
+    }
+    let read = replayed_by(takes_any_frame, &frame_at_300("\"octets\":\"08\""));
+    assert_eq!(read.result.verdict, Verdict::Pass, "{:?}", read.result.log);
+}
+
+/// docs/adr/0102, amendment of 2026-12-26: a sink of the run's records is
+/// handed the reason with the octets, which the canonical log leaves out, and
+/// a recorder that saw the octets cross records a trace that replays to the
+/// same log.
+#[test]
+fn a_sink_is_handed_the_reason_and_a_record_replays_the_octets() {
+    let trace = Trace::parse(&trace_of(&[
+        &frame_input("\"octets\":\"0809\""),
+        &frame_input("\"octets\":\"08\""),
+    ]))
+    .expect("a trace");
+    let player = TraceAdapter::replaying(&trace, read_frame_input).expect("the trace fits");
+    let recorder = RecordingAdapter::wrapping(Box::new(player), FRAMES);
+    let recorded = recorder.record();
+    let handed = Arc::new(Mutex::new(Vec::new()));
+    let kept = Arc::clone(&handed);
+    let result = TestCaseRun::new(
+        configuration(),
+        framing(asks, steps_over),
+        Box::new(recorder),
+        None,
+        ModuleParameters::default(),
+    )
+    .with_codecs(FRAMES)
+    .with_record_sink(Box::new(move |record: &TestLogRecord| {
+        kept.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(record.event.clone());
+    }))
+    .run();
+    assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.log);
+    let unreadable = MessageContent::Unreadable {
+        octets: vec![0x08, 0x09],
+        why: "an octet is left over".to_string(),
+    };
+    let of_octets: Vec<&'static str> = handed
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .filter(|event| match event {
+            TestLogEvent::MessageDetected { content, .. }
+            | TestLogEvent::MessageReceived { content, .. } => *content == unreadable,
+            _ => false,
+        })
+        .map(TestLogEvent::kind)
+        .collect();
+    assert_eq!(of_octets, ["message-detected", "message-received"]);
+
+    let recorded = recorded
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .trace("traced_suite", "asks_twice");
+    assert_eq!(recorded.inputs, trace.inputs);
+    let of_record = replayed_by(steps_over, &recorded.canonical_text());
+    let of_trace = replayed_by(steps_over, &trace.canonical_text());
+    assert_eq!(
+        of_record.canonical_log("traced_suite"),
+        of_trace.canonical_log("traced_suite")
+    );
+}
+
+/// docs/adr/0102, amendment of 2026-12-26: a machine whose branch takes a
+/// message a template matched takes a message, so one that takes octets no
+/// codec read by that call, as a receive any does by its own, is no machine of
+/// the profile: the call panics, naming the component and the port.
+#[test]
+#[should_panic(expected = "mtc takes octets of 'frame' on 'p' by a receive with a template")]
+fn octets_no_codec_reads_are_not_taken_by_a_receive_with_a_template() {
+    replayed_frames(&frame_at_300("\"octets\":\"FF\""));
+}
+
+/// docs/adr/0102, section 2.3 (C-6), as amended 2026-12-26: a value handed for
+/// a codec type that its codec refuses holds no octets of the system under
+/// test, and ends the test case with `error` at the input's instant, the error
+/// the component's the port is mapped to; nothing of it is delivered.
+#[test]
+fn an_input_value_its_codec_refuses_ends_the_test_case_with_error() {
     let refused = replayed_frames(&trace_of(&[
         "{\"at\":\"300\",\"port\":\"sut\",\"type\":\"frame\",\"value\":{\"n\":\"300\"}}",
     ]));
@@ -568,7 +771,7 @@ fn a_send_of_a_codec_type_crosses_as_its_octets() {
     let sent = adapter.sent();
     let result = TestCaseRun::new(
         configuration(),
-        framing(sends_seven),
+        framing(sends_seven, waits),
         Box::new(adapter),
         None,
         ModuleParameters::default(),
@@ -587,7 +790,7 @@ fn a_send_of_a_codec_type_crosses_as_its_octets() {
     }
 
     let refused = run_suite_with_traces(
-        &frame_suite(sends_three_hundred),
+        &frame_suite(sends_three_hundred, waits),
         &Features::default(),
         |_: &str| Trace::parse(&trace_of(&[])),
         &ModuleParameters::default(),

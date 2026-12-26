@@ -228,13 +228,44 @@
       ]
     },
     "record": {
-      "description": "One record of the test log, as the run writes it.",
-      "type": "object",
-      "required": ["kind", "record"],
-      "properties": {
-        "kind": { "const": "record" },
-        "record": { "$ref": "sce-test-log.v1.schema.json#/definitions/record" }
-      }
+      "description": "One record of the test log, as the run writes it. Beside the record of an input no codec read stands why it could not be read, which the test log does not hold: two runtimes word it each in its own way, and a test log is the same bytes from both.",
+      "oneOf": [
+        {
+          "description": "A record that says all there is.",
+          "type": "object",
+          "required": ["kind", "record"],
+          "properties": {
+            "kind": { "const": "record" },
+            "record": {
+              "allOf": [
+                { "$ref": "sce-test-log.v1.schema.json#/definitions/record" },
+                { "not": { "$ref": "#/definitions/unread-octets" } }
+              ]
+            }
+          },
+          "not": { "required": ["detail"] }
+        },
+        {
+          "description": "The `message-detected` of octets no codec read, with `detail`, why, in the words of the codec that refused them or, for the octets message type, the length of the message and the bound it is past. The record itself holds every octet of the message (docs/adr/0102, amendment of 2026-12-26).",
+          "type": "object",
+          "required": ["kind", "record", "detail"],
+          "properties": {
+            "kind": { "const": "record" },
+            "record": {
+              "allOf": [
+                { "$ref": "sce-test-log.v1.schema.json#/definitions/record" },
+                { "$ref": "#/definitions/unread-octets" }
+              ]
+            },
+            "detail": { "$ref": "#/definitions/words" }
+          }
+        }
+      ]
+    },
+    "unread-octets": {
+      "description": "What tells the record of an input no codec read from every other record of the test log: it is a `message-detected` that holds `octets`.",
+      "required": ["kind", "octets"],
+      "properties": { "kind": { "const": "message-detected" } }
     },
     "crossing": {
       "description": "One message that crossed the system adapter, as the recorder of the run holds it: an input as the run takes it, an output once the adapter has taken it.",

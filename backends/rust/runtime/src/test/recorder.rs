@@ -13,7 +13,9 @@
 //!   canonical form. A value of a codec type is recorded as the octets the
 //!   codec door encodes it to, which is how it crosses (docs/adr/0102, section
 //!   2.2); a value the door refuses is recorded as its value, and the run ends
-//!   on it with `error`.
+//!   on it with `error`. The octets of an input are recorded before anything
+//!   reads them, so those no codec reads are recorded as any others, and the
+//!   replay meets the same refusal at the same instant.
 //! - An output is recorded at the instant it is sent, as it crossed: the
 //!   octets the door encoded a message of a codec type to, the value of one of
 //!   an event schema.

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0102, section 1.1: a template over the record view of the
+     stream's message that matches a sign of life of the kind 0. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-template" name="unreadable_octets_living"
+       sce:type="record:Frame">
+  <sce:import kind="codec" src="unreadable_octets_frame.scxml" as="Frame"/>
+  <sce:record-match>
+    <sce:record-match field="body">
+      <sce:union-match field="arm" variant="sign">
+        <sce:record-match>
+          <sce:specific field="header_kind" value="0"/>
+        </sce:record-match>
+      </sce:union-match>
+    </sce:record-match>
+  </sce:record-match>
+</scxml>
