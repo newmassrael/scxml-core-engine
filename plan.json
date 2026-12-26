@@ -1,0 +1,130 @@
+{
+  "format": 1,
+  "target": "main",
+  "value": "c2293d551a6ebe80817a28a53ede30caa9ebd4d9",
+  "candidates": [
+    {
+      "items": [
+        1045
+      ],
+      "on": "c2293d551a6ebe80817a28a53ede30caa9ebd4d9",
+      "stage": "judging",
+      "since": 1798305367,
+      "made": 1,
+      "waits": {
+        "format": 1,
+        "at": 1798306001,
+        "units": 8,
+        "settled": 7,
+        "counts": {
+          "queued": 0,
+          "waiting": 0,
+          "sending": 0,
+          "admitted": 0,
+          "running": 0,
+          "ended": 1
+        },
+        "unsettled": [
+          {
+            "name": "forge-goldens",
+            "stage": "ended",
+            "host": "a machine",
+            "since": 1798306001
+          }
+        ],
+        "waits": {
+          "count": 8,
+          "total_s": 8924,
+          "longest": {
+            "unit": "forge-goldens",
+            "secs": 5303,
+            "reason": "busy",
+            "blocker": "-"
+          }
+        }
+      },
+      "predicted": {
+        "lacking": "unit cpp-rule-set-text has 3 run(s) measured, of the 5 a prediction needs"
+      }
+    }
+  ],
+  "items": {
+    "1045": {
+      "waits_for": [],
+      "need": [
+        1045
+      ],
+      "eta": {
+        "eta_s": 1892,
+        "eta_p": 0.9705882352941176,
+        "expected_s": 1892,
+        "round": true
+      },
+      "reach": {
+        "paths": {
+          "names": [
+            ".github/workflows/forge-conformance.yml",
+            ".github/workflows/rust-workspace-tests.yml",
+            "Cargo.toml",
+            "SCE_FORGE.md",
+            "backends/kotlin/world/src/main/kotlin/com/sce/world/Machines.kt",
+            "backends/kotlin/world/src/main/kotlin/com/sce/world/Main.kt",
+            "backends/kotlin/world/src/main/kotlin/com/sce/world/StepServer.kt",
+            "backends/rust/forge-conformance/tests/forge_variant_refuse.rs"
+          ],
+          "all": 102
+        },
+        "patterns": {
+          "names": [
+            "backends/c/runtime/include/sce/generated/**",
+            "backends/c/runtime/seams/generated/**",
+            "backends/go/runtime/generated/**",
+            "backends/kotlin/runtime/src/commonMain/kotlin/generated/**",
+            "backends/python/runtime/sce_runtime/generated/**",
+            "backends/rust/link-runtime/src/generated/**",
+            "backends/rust/runtime/generated/**",
+            "backends/rust/seam-conformance/c11/generated/**"
+          ],
+          "all": 67
+        },
+        "derives": {
+          "names": [
+            "regen-embed-manifest",
+            "regen-trees",
+            "sce-codegen"
+          ],
+          "all": 3
+        },
+        "units": {
+          "names": [
+            "cpp-rule-set-text",
+            "crate-layers",
+            "embed-manifest-failfast",
+            "embed-manifest-stamp",
+            "forge-goldens",
+            "http-endpoint-ssot",
+            "license-ssot",
+            "spec-snapshot"
+          ],
+          "all": 9
+        },
+        "all": {
+          "names": [
+            "formal-isolation (names a commit in its command)"
+          ],
+          "all": 1
+        },
+        "exact": false
+      }
+    }
+  },
+  "at": 1798306011,
+  "stats": {
+    "lookup_only": null,
+    "mispredicted_conflicts": null,
+    "unit_s_per_landed": null,
+    "walk_unit_s_per_landed": null,
+    "eta_error": null,
+    "push_s": null
+  }
+}
