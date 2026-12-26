@@ -710,11 +710,6 @@ fn positional_forms(plan: &EncodePlan<'_>, imports: &[ImportContext]) -> Vec<Str
                     }
                 }
             }
-            if field.quantity.is_some() {
-                forms.push(format!(
-                    "group `{label}`: a member `{id}` of a physical quantity"
-                ));
-            }
             // The decode reads a member in place where its own gate holds,
             // which the arm it opened holds it in; a number it reads into a
             // local whatever the gates hold, and the first of two lists of one

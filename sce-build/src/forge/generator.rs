@@ -18839,14 +18839,6 @@ fn render_codec(
         crate::generator::Language::C11 => c11_printed.as_ref().map(|(plan, _)| &**plan),
         crate::generator::Language::Rust | crate::generator::Language::Swift => None,
     };
-    // Whether the value answers the flags of the carrier `f` by accessors: it
-    // holds the carrier's number, always. The bits of a carrier the encode
-    // derives whole are the arm's tag or a length, which no value states.
-    let answers_flags = |f: &CodecField| {
-        !f.flags.is_empty()
-            && presenting.is_none_or(|plan| plan.presents_alone(f) && !plan.presence(f).optional())
-    };
-
     // RFC §synth-5-B variant primitive (closures complete): all six
     // backends now emit variant codecs. The historical gate sat here
     // until each per-language closure landed; the final closure
@@ -18962,6 +18954,25 @@ fn render_codec(
     // What a value presents and derives, which says which list is held to the
     // law of its entries' inputs (docs/adr/0065 §6 R8).
     let roles = crate::forge::codec_roles::classify(m, imports);
+    // Whether the value holds the number of `f` in a member of its own, always:
+    // what an accessor over that number reads and writes, a flag's bits
+    // (`answers_flags`) as a quantity's physical reading (`answers_quantity`).
+    // It holds none, or an optional one, of a field a gate decides, and none of
+    // a carrier the encode derives whole, the arm's tag or a length, where it
+    // is printed from its plan. A Rust value holds what the encode derives, but
+    // for the members of a group, which lie in the arm it holds.
+    let holds_number = |f: &CodecField| {
+        f.present_if.is_none()
+            && match presenting {
+                Some(plan) => plan.presents_alone(f) && !plan.presence(f).optional(),
+                None => {
+                    !matches!(lang, crate::generator::Language::Rust)
+                        || roles.group_of(&f.id).is_none()
+                }
+            }
+    };
+    let answers_flags = |f: &CodecField| !f.flags.is_empty() && holds_number(f);
+    let answers_quantity = |f: &CodecField| f.quantity.filter(|_| holds_number(f));
     let has_present_if_fields = m.has_present_if_fields();
     let has_repeat_fields = m.has_repeat_fields();
     // docs/adr/0077 §7: a C11 decode that can answer a capacity is a store
@@ -20774,7 +20785,7 @@ fn render_codec(
                 // payload; the template renders the accessor block guarded
                 // on `{% if field.quantity_accessor %}`. Absent annotation
                 // preserves the legacy byte-identical codec emission.
-                if let Some(q) = f.quantity {
+                if let Some(q) = answers_quantity(f) {
                     // The accessors read and write the raw value where the value
                     // holds it: a C++ value printed from its plan holds it in its
                     // private member, as its flag accessors do, and a Go value
@@ -21107,9 +21118,9 @@ fn render_codec(
     ctx.insert("has_flag_default".into(), has_flag_default.into());
     // Physical-quantity codec-level rollup so the template
     // can short-circuit the raw↔physical accessor block when no field
-    // carries `sce:quantity=…`. Pairs with the per-field
+    // answers its `sce:quantity=…`. Pairs with the per-field
     // `quantity_accessor` payload populated in the field-render loop.
-    let has_quantity = m.fields.iter().any(|f| f.quantity.is_some());
+    let has_quantity = m.fields.iter().any(|f| answers_quantity(f).is_some());
     ctx.insert("has_quantity".into(), has_quantity.into());
     // RFC §synth-5-B: zero-field codecs (Zenoh KeepAlive et al.) skip
     // every cursor / encode-buffer touch; templates branch on

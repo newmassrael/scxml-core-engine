@@ -16,6 +16,11 @@
 //! A Rust value holds each field in its struct but the members of a group, whose
 //! number lies in the arm the value holds, so it answers every flag but those. A
 //! Swift value presents a flag as a property of its own and not by an accessor.
+//!
+//! The physical reading of a number with a unit (`sce:quantity`) is an accessor
+//! over the same number, by the same rule: a length the encode derives has none
+//! where the value holds no length, and a field a gate decides has none on any
+//! backend, since the value holds an optional number of it. Swift prints none.
 
 mod common;
 
@@ -48,6 +53,9 @@ fn codec(name: &str, root: &str, imports: &str, body: &str) -> String {
 /// one whose content a flag of another carrier gates, which the value holds in
 /// the group of the gate, and `stated` one that two such gates share, which it
 /// holds beside them: that one's encode refuses two lengths that differ.
+/// `scaled` has numbers with a unit: `temp`, which the value holds, `span`, the
+/// length of a content, `kept`, that of a gated one, and `reading`, which a gate
+/// decides.
 fn documents() -> Vec<(&'static str, String)> {
     const HEAD: &str = r#"<sce:flags id="head" sce:type="uint8" sce:byte="0" sce:bit-size="8">
       <sce:flag name="low" bit="0" width="5"/>
@@ -136,6 +144,28 @@ fn documents() -> Vec<(&'static str, String)> {
                 ),
             ),
         ),
+        (
+            "scaled",
+            codec(
+                "scaled",
+                "",
+                "",
+                r#"<sce:flags id="there" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="more" bit="0"/>
+      <sce:flag name="other" bit="1"/>
+    </sce:flags>
+    <sce:field id="temp" sce:type="int8" sce:byte="1" sce:bit-size="8"
+               sce:quantity="celsius" sce:scale="0.5" sce:offset="-40"/>
+    <sce:field id="span" sce:type="uint8" sce:byte="2" sce:bit-size="8" sce:quantity="m"/>
+    <sce:field id="kept" sce:type="uint8" sce:byte="3" sce:bit-size="8" sce:quantity="m"/>
+    <sce:field id="content" sce:type="bytes" sce:byte="4" sce:bit-size="length-ref"
+               sce:length-field="span" sce:max-size="8"/>
+    <sce:field id="reading" sce:type="uint8" sce:byte="5" sce:bit-size="8"
+               sce:quantity="s" sce:present-if="there.more"/>
+    <sce:field id="noted" sce:type="bytes" sce:byte="6" sce:bit-size="length-ref"
+               sce:length-field="kept" sce:max-size="8" sce:present-if="there.other"/>"#,
+            ),
+        ),
     ]
 }
 
@@ -194,7 +224,7 @@ fn accessors(language: Language, codec: &str, flag: &str) -> Option<[String; 2]>
 /// Each lane answers the flags of a carrier its value holds, and none of one it
 /// does not.
 ///
-/// Turns red where `answers_flags` of `render_codec` answers for every carrier,
+/// Turns red where `holds_number` of `render_codec` answers for every carrier,
 /// for none, or for one the value states at times.
 #[test]
 fn a_flag_is_answered_where_its_carrier_is_held() {
@@ -230,7 +260,7 @@ fn a_flag_is_answered_where_its_carrier_is_held() {
 /// The flag of a carrier that is held beside one that is not keeps its
 /// accessors.
 ///
-/// Turns red where `answers_flags` asks of the codec and not of the field.
+/// Turns red where `holds_number` asks of the codec and not of the field.
 #[test]
 fn a_flag_beside_a_length_keeps_its_accessors() {
     for &language in Language::ALL {
@@ -246,6 +276,52 @@ fn a_flag_beside_a_length_keeps_its_accessors() {
                 code.contains(&accessor),
                 "{language:?} declares no `{accessor}` in:\n{code}"
             );
+        }
+    }
+}
+
+/// Each lane reads and writes the physical reading of a number its value holds,
+/// and of none it does not.
+///
+/// Turns red, as the compiles below, where `answers_quantity` of
+/// `render_codec` answers for a field the value holds no number of, or an
+/// optional one.
+#[test]
+fn a_physical_reading_is_answered_where_its_number_is_held() {
+    for &language in Language::ALL {
+        let code: String = generated(language, "scaled")
+            .into_iter()
+            .map(|(_, code)| code)
+            .collect();
+        for field in ["temp", "span", "kept", "reading"] {
+            let held = match language {
+                Language::Rust => matches!(field, "temp" | "span"),
+                Language::C11
+                | Language::Cpp
+                | Language::Go
+                | Language::Kotlin
+                | Language::Python => field == "temp",
+                Language::Swift => false,
+            };
+            let mut title = field.to_string();
+            title[..1].make_ascii_uppercase();
+            let accessors = match language {
+                Language::Rust | Language::C11 | Language::Cpp | Language::Python => {
+                    [format!("{field}_phys("), format!("set_{field}_phys(")]
+                }
+                Language::Go => [format!("{title}Phys("), format!("Set{title}Phys(")],
+                Language::Kotlin | Language::Swift => {
+                    [format!("{field}Phys("), format!("set{title}Phys(")]
+                }
+            };
+            for accessor in accessors {
+                assert_eq!(
+                    code.contains(&accessor),
+                    held,
+                    "{language:?} declares `{accessor}` where it holds the number, and only \
+                     there:\n{code}"
+                );
+            }
         }
     }
 }
