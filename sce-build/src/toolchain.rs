@@ -891,10 +891,27 @@ mod tests {
 
     #[test]
     fn without_the_requirement_a_miss_is_a_skip() {
-        assert_eq!(
-            ToolLocator::over(Vec::new(), &[], BTreeMap::new())
-                .require_or_skip("clang", "compile the generated C11 headers"),
+        use crate::skip::tests::{in_the_child, run_in_a_child};
+        if in_the_child() {
+            assert_eq!(
+                ToolLocator::over(Vec::new(), &[], BTreeMap::new())
+                    .require_or_skip("clang", "compile the generated C11 headers"),
+                None,
+            );
+            return;
+        }
+        let (test, passed, printed, said) = run_in_a_child(
+            module_path!(),
+            "without_the_requirement_a_miss_is_a_skip",
             None,
+        );
+        assert!(passed, "the miss failed the child:\n{printed}\n{said}");
+        assert!(
+            said.starts_with(&format!(
+                "SKIP 1 {test}: no clang found, so the check that would compile the generated \
+                 C11 headers did not run."
+            )),
+            "the miss is not said:\n{said}"
         );
     }
 

@@ -1311,10 +1311,13 @@ fn a_list_a_call_returns_is_held_once_by_the_statement_that_takes_it() {
         return;
     }
     // Only a build that gives every temporary a slot of its own holds the
-    // copies this counts; an optimized one may hold fewer of either.
-    if !cfg!(debug_assertions) {
-        return;
-    }
+    // copies this counts; an optimized one may hold fewer of either. The test
+    // that writes this probe has cargo build it in the dev profile.
+    assert!(
+        cfg!(debug_assertions),
+        "the copies of a list a call returns are counted in the dev profile, and this build is \
+         optimized"
+    );
     let one_copy = least_stack("destination_alone");
     let room = one_copy + LIST_BYTES / 4;
     assert!(
