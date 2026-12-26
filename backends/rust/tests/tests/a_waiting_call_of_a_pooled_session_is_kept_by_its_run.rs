@@ -17,6 +17,7 @@
 use std::mem::MaybeUninit;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use sce_forge_runtime::codec::Bounded;
 use sce_portable_bytes::{Inline, SceBytes, SceString};
@@ -55,6 +56,10 @@ const T0: u64 = 1_700_000_000_000;
 
 /// How long a session with nothing pending stays in memory.
 const IDLE_MS: u64 = 1_000;
+
+/// How long a process that ended still leases its sessions: less than the
+/// `within` of the seam's operation.
+const LEASE_TTL_MS: u64 = 4_000;
 
 /// The other system, which only makes the handle of a call.
 struct Source;
@@ -283,13 +288,18 @@ struct Watched {
 
 /// A pool of the watcher over a store of its own, its link up.
 fn watched() -> Watched {
-    let (store, clock) = (MemoryStore::new(), Clock::new());
+    watched_over("p1", MemoryStore::new(), Clock::new())
+}
+
+/// A pool of the watcher as the process `owner` serves it over `store`, its
+/// link up.
+fn watched_over(owner: &str, store: MemoryStore, clock: Clock) -> Watched {
     let (runner, woken) = (Holding::default(), Arc::new(AtomicUsize::new(0)));
     let pool = Pool::new(
         DEPLOYED,
         PoolConfig {
-            owner: "p1".to_string(),
-            lease_ttl_ms: 10_000,
+            owner: owner.to_string(),
+            lease_ttl_ms: LEASE_TTL_MS,
             renew_every_ms: 3_000,
         },
         Served::new(Watching {
@@ -394,8 +404,8 @@ fn the_run_that_takes_a_calls_answer_in_is_saved_with_the_page_it_took() {
 /// it past `idle_ms` and names no moment to let it go, and once the answer was
 /// taken in it is let go as any idle session is. Red if the pool lets the
 /// session go while its call runs (`Pool::is_quiet` not reading
-/// `runs_seam_calls`): the answer then finds no engine, and nothing brings the
-/// session back before the call's deadline. Red if `Pool::next_wake_ms` names
+/// `runs_seam_calls`): the answer then finds no engine, and the call is made
+/// again by the restore that follows, and let go again. Red if `Pool::next_wake_ms` names
 /// the idle moment of a session `evict_idle` keeps, for a host that sleeps by it
 /// is woken without end.
 #[test]
@@ -422,4 +432,44 @@ fn a_session_stays_in_memory_while_its_call_runs() {
     watched.clock.advance(IDLE_MS);
     assert_eq!(watched.pool.evict_idle(), [KEY.to_string()], "idle now");
     assert!(watched.pool.take_errors().is_empty());
+}
+
+/// docs/adr/0243, D1: a session whose process ended while its call ran is
+/// loaded by the next process at its first look at what is due, though nobody
+/// asks anything of the session and the call's deadline is ahead, and its
+/// restore makes the call again under the identity it had: after a stop, and
+/// after a kill once the lease of the process that is gone ran out. Red if the
+/// checkpoint that holds a running call is due at the call's deadline
+/// (`Checkpoint::earliest_due` not reading `SavedState::runs_seam_calls`): the
+/// one session of a machine that pulls a source then stands still until then.
+#[test]
+fn a_call_its_process_left_running_is_made_again_by_the_next_process() {
+    for stopped in [true, false] {
+        let first = watched();
+        let left = first.ask(1);
+        if stopped {
+            let within = Instant::now() + Duration::from_secs(60);
+            let report = first.pool.stop(within);
+            assert_eq!(report.saved, [KEY.to_string()], "saved with its call");
+        } else {
+            first.clock.advance(LEASE_TTL_MS);
+        }
+        let Watched {
+            pool, store, clock, ..
+        } = first;
+        drop(pool);
+
+        let second = watched_over("p2", store, clock);
+        assert_eq!(second.pool.next_due_ms(), Some(checkpoint::DUE_AT_ONCE));
+        assert_eq!(second.pool.due(), [KEY.to_string()], "stopped: {stopped}");
+        second.pool.run(KEY);
+        let again = second.runner.take_one();
+        assert!(again.restarted(), "a restore's start");
+        assert_eq!(again.identity(), left.identity(), "the same call");
+        assert!(again.run(), "the inbox takes the answer");
+        second.pool.run(KEY);
+        assert_eq!(second.saved().state.current, "idle");
+        assert_eq!(second.entries(), 1, "the page's one change");
+        assert!(second.pool.take_errors().is_empty());
+    }
 }

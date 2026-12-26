@@ -1014,7 +1014,8 @@ leaves before the checkpoint that holds it is durable. So, when the process stop
 - **Nothing is loaded at start.** A session is loaded at its next request, or when its earliest wait comes due
   (`Pool::due`, woken by `Pool::next_wake_ms`). A delayed `<send>` that came due while the process was down is
   delivered once, after the load, and a restored machine arms a send already due as due now (SCE_MESH.md section
-  10.11, "Timers of sessions that are not loaded").
+  10.11, "Timers of sessions that are not loaded"). A session whose call of a seam that waits ran when the process
+  ended is due at once: the first look loads it, and the call is made again under the identity it had (ADR 0243, D1).
 - **`RESTORED` or not.** A session that was dropped as idle, or saved by an orderly stop (below), was saved as a
   clean checkpoint, and its restore raises nothing. A session that was in memory when the process stopped without
   one restores from a checkpoint that is not clean, and its machine receives SCE_MESH.md section 16.7 row 17

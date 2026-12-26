@@ -360,9 +360,9 @@ pub trait SessionMachine: Send {
     /// Whether a call of a seam that waits, which a session of its tree started, is running
     /// (docs/adr/0243, D1): the generated machine's `EngineState::runs_seam_calls`. What the call
     /// answers reaches this machine alone, so the pool keeps the session in memory while one runs:
-    /// let go, it would leave the answer to a machine that is gone, and the call to a restore only
-    /// the call's deadline, or another input of the key, brings. A machine that makes no such call
-    /// has none running.
+    /// let go, it would leave the answer to a machine that is gone, and the call to be made again by
+    /// the restore its checkpoint is due for at once ([`Checkpoint::earliest_due`]), again and
+    /// again. A machine that makes no such call has none running.
     fn runs_seam_calls(&self) -> bool {
         false
     }

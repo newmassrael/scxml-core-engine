@@ -752,6 +752,12 @@ What building the order of work decided that the decisions above leave open, eac
    running (`EngineState::runs_seam_calls`, counted by the marks its starts hold) is not idle, however long the call
    runs, and `sessions.max_live` does not put it out either; a stop saves it with the call running, which the next
    process starts again. `a_session_stays_in_memory_while_its_call_runs` in `sce-rust-tests` holds it.
+   **Amended 2026-12-27:** the next process starts it again at its first look at what is due. The store kept the call's
+   deadline as the session's due, or nothing for an operation without `within`, so a session whose process was killed
+   or stopped during its call, and of which nobody asked anything, stood still until then, or for good: the one session
+   that pulls a source is such a session. A checkpoint that holds a running call of a seam is now due at once
+   (`Checkpoint::earliest_due`, `SavedState::runs_seam_calls`), as one that holds an envelope it has not released is;
+   `a_call_its_process_left_running_is_made_again_by_the_next_process` holds it, beside the test above.
 
 **Step 4, the pull** (`sce-build`'s seam reader, the call's judge and the Rust unit and machine; `sce-rust-runtime`'s
 `seam_call` and engine; `sce-rust-mesh`'s checkpoint and pool; held by

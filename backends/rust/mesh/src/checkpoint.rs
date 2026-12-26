@@ -372,7 +372,16 @@ impl Checkpoint {
     /// process that fails after that checkpoint is durable and before it released the send leaves
     /// a session whose machine waits for nothing and whose checkpoint still holds the send. Only
     /// a restore releases it, and only a due loads a session nobody asks of.
+    ///
+    /// A checkpoint whose tree holds a running call of a seam that waits
+    /// ([`SavedState::runs_seam_calls`]) is due at once, by the same rule (docs/adr/0243, D1): the
+    /// call ended with the process that ran it, and its restore makes it again. An invocation a host
+    /// runs under a type of its own counts by its deadline alone: the host ends it from outside, by
+    /// an input that loads the session, and a pool lets the session go while it runs.
     pub fn earliest_due(&self) -> Option<u64> {
+        if self.state.runs_seam_calls() {
+            return Some(DUE_AT_ONCE);
+        }
         self.endpoints
             .iter()
             .filter_map(EndpointSection::earliest_due)
@@ -1374,9 +1383,9 @@ mod tests {
     use alloc::vec;
     use sce_forge_runtime::codec::SceCursor;
     use sce_rust_runtime::saved_state::{
-        SavedAct, SavedChild, SavedHostSend, SavedInvokes, SavedSend,
+        SavedAct, SavedChild, SavedHostInvoke, SavedHostSend, SavedInvokes, SavedSend,
     };
-    use sce_rust_runtime::{HostInvokeRequest, HostSendRequest};
+    use sce_rust_runtime::{HostInvokeRequest, HostSendRequest, SEAM_INVOKE_TYPE};
     use sce_rust_session_store::MemoryStore;
 
     type Host = Endpoint<Recorder, Fixed>;
@@ -2070,6 +2079,38 @@ mod tests {
         writer.write(&released).unwrap();
         second.durable(next);
         assert_eq!(next_wake(&store).unwrap(), None);
+    }
+
+    /// docs/adr/0243, D1: a checkpoint that holds a running call of a seam that waits is due at once,
+    /// whatever its deadline, since the restore makes the call again and nothing else does; one that
+    /// holds an invocation a host runs under a type of its own is due at the deadline. Red if a call
+    /// counts by its deadline: a session whose process ended while its call ran stays unloaded until
+    /// then, and for good where the operation states no `within`.
+    #[test]
+    fn a_checkpoint_holding_a_running_call_of_a_seam_is_due_at_once() {
+        let store = MemoryStore::new();
+        let holding = |processor_type: &str, due: Option<u64>| {
+            let mut state = saved(&[], Vec::new());
+            state.host_invokes = vec![SavedHostInvoke {
+                processor_type: processor_type.to_string(),
+                invoke_id: "fetch".to_string(),
+                start: 1,
+                due,
+                ..SavedHostInvoke::default()
+            }];
+            timing(0, 0).checkpoint(1, state, false).unwrap()
+        };
+        for due in [None, Some(1_000_100)] {
+            assert_eq!(
+                holding(SEAM_INVOKE_TYPE, due).earliest_due(),
+                Some(DUE_AT_ONCE)
+            );
+            assert_eq!(holding("x-sce-host", due).earliest_due(), due);
+        }
+        sink(&store, "timer", 0)
+            .write(&holding(SEAM_INVOKE_TYPE, None))
+            .unwrap();
+        assert_eq!(next_wake(&store).unwrap(), Some(DUE_AT_ONCE));
     }
 
     // ── Durable receipt ──────────────────────────────────────────────────

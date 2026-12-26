@@ -1717,6 +1717,26 @@ impl SavedState {
             .min()
     }
 
+    /// Whether a call of a seam that waits (docs/adr/0243, D1) that this session
+    /// or a running child at any depth started was running when the state was
+    /// saved. The call ended with the process that ran it, and the restore
+    /// makes it again under the identity it had; nothing outside the machine
+    /// brings its answer. A format-1 state holds nothing of its children, and no
+    /// call of its own.
+    pub fn runs_seam_calls(&self) -> bool {
+        let of_a_child = match &self.invokes {
+            SavedInvokes::Resumed(children) => {
+                children.iter().any(|child| child.session.runs_seam_calls())
+            }
+            SavedInvokes::Restarted(_) => false,
+        };
+        of_a_child
+            || self
+                .host_invokes
+                .iter()
+                .any(|invoke| invoke.processor_type == crate::host_processor::SEAM_INVOKE_TYPE)
+    }
+
     /// The most containers the text of the state nests, one inside another: a
     /// variable stands in the session's object and `variables`, and a child's
     /// session in the `invokes` of its parent's, whose own other members nest
@@ -5681,6 +5701,36 @@ mod tests {
             ..session('a', "", Vec::new())
         };
         assert_eq!(restarted.earliest_due(), None);
+    }
+
+    /// docs/adr/0243, D1: a call of a seam that runs is found in any session of
+    /// the tree, and an invocation a host runs under a type of its own is none.
+    /// Red if the children are left out: a parent whose child makes the call is
+    /// then loaded only by an input.
+    #[test]
+    fn a_running_call_of_a_seam_is_found_at_any_depth_of_a_tree() {
+        let running = |processor_type: &str| {
+            vec![SavedHostInvoke {
+                processor_type: processor_type.to_string(),
+                ..SavedHostInvoke::default()
+            }]
+        };
+        let mut tree = tree();
+        assert!(!tree.runs_seam_calls());
+        tree.host_invokes = running("x-sce-host");
+        assert!(!tree.runs_seam_calls());
+        let mut own = tree.clone();
+        own.host_invokes = running(crate::SEAM_INVOKE_TYPE);
+        assert!(own.runs_seam_calls());
+
+        let SavedInvokes::Resumed(children) = &mut tree.invokes else {
+            panic!("the tree runs a child");
+        };
+        let SavedInvokes::Resumed(grandchildren) = &mut children[0].session.invokes else {
+            panic!("the child runs one");
+        };
+        grandchildren[0].session.host_invokes = running(crate::SEAM_INVOKE_TYPE);
+        assert!(tree.runs_seam_calls());
     }
 
     /// `http://www.w3.org/TR/scxml/#SCXMLEventProcessor`, as a format-3 pair

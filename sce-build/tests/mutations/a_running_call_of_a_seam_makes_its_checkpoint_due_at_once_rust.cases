@@ -1,0 +1,32 @@
+# Mutation cases for a session killed during its call of a seam that waits
+# (docs/adr/0243, D1): the checkpoint that holds the running call is due at
+# once, so the next process loads the session and makes the call again.
+#
+# Run with
+# `scripts/mutate sce-build/tests/mutations/a_running_call_of_a_seam_makes_its_checkpoint_due_at_once_rust.cases`.
+#
+# The oracles are one test of the checkpoint and one of the saved tree it asks.
+# The first case is the checkpoint as it was, due by the call's deadline, or
+# never where the operation states none: its session then stayed out of memory
+# until an input came for it. The second leaves the children of a session out,
+# so a parent whose child makes the call is the one left.
+#
+# Anchors are literal slices of the source; an edit that moves one is
+# reported INCONCLUSIVE with the anchor quoted, never as a pass.
+
+mutation_tests -p sce-rust-mesh -p sce-rust-runtime --lib running_call_of_a_seam_is
+mutation_targets backends/rust/mesh/src/checkpoint.rs
+mutation_targets backends/rust/runtime/src/saved_state.rs
+mutation_oracles backends/rust/mesh/src/checkpoint.rs backends/rust/runtime/src/saved_state.rs
+
+mutation_case "a running call counts by its deadline" <<'PY'
+edit("backends/rust/mesh/src/checkpoint.rs",
+     r'''        if self.state.runs_seam_calls() {''',
+     r'''        if self.state.runs_seam_calls() && self.endpoints.len() == usize::MAX {''')
+PY
+
+mutation_case "a call of a child is not looked for" <<'PY'
+edit("backends/rust/runtime/src/saved_state.rs",
+     r'''                children.iter().any(|child| child.session.runs_seam_calls())''',
+     r'''                children.is_empty() && children.iter().any(|child| child.session.runs_seam_calls())''')
+PY
