@@ -18693,87 +18693,17 @@ fn render_codec(
     // string_length_ref` C11 arms and `c/codec.h.jinja2`'s
     // `field.is_string` branch.
 
-    // RFC §synth-5-B cross-codec parent-flags layout validation.
-    // When THIS codec (the parent) has a `<sce:variant>` whose arm
-    // bodies declare `<sce:requires-parent-flags carrier="X">`, the
-    // parent must have a `<sce:flags id="X">` carrier of uint8 with
-    // each declared flag name+bit matching exactly. Mismatch surfaces
-    // as `codec/parent-flag-mismatch`. Body codecs without variant
-    if let Some(v) = &m.variant {
-        // RFC §synth-5-B Peek-byte cross-codec
-        // contract — the peeked byte == arm body's own first wire
-        // byte, so the peek-byte's flag layout must agree (by name
-        // + bit + width) with every arm body codec's first
-        // `<sce:flags>`-bearing field at offset 0.
-        validate_cross_codec_peek_byte(m, v, imports)?;
-        // RFC variant-default-uniformity: every arm's
-        // inner codec must declare a wire-MID constant whose value
-        // matches the outer arm's declared value, so any
-        // `InnerType::default().encode().decode()` round-trips into
-        // the arm whose value the inner type's identity claims.
-        validate_cross_codec_variant_arm_mids(m, v, imports)?;
-        // RFC variant-default-uniformity:
-        // every variant must mark exactly one arm as the deliberate
-        // Default-trait starting value. Runs after the duplicate /
-        // mismatch / undeclared checks so authors see the most
-        // specific failure mode first.
-        if !v.arms.iter().any(|a| a.is_default) {
-            return Err(ForgeError::Validation(Box::new(
-                crate::forge::error::ValidationError::CodecVariantNoDefaultArm {
-                    codec: m.name.clone(),
-                },
-            )));
-        }
-    }
-
-    // RFC parent-tag dispatch: parent-local cross-doc validator for the
-    // `<sce:variant-dispatch>` import-site declaration. Walks parent's
-    // embed fields and resolves each import's EmbedDispatch (if any)
-    // against parent's own fields/flags — see function doc-comment for
-    // the checks and the no-dispatch + no-default-arm gate.
-    validate_cross_codec_variant_dispatch(m, imports)?;
-
-    // A `<sce:tlv-chain entry-id="…">` names a flag or a field of the entry
-    // codec it imports, and the values a `<chain>.has(…)` predicate looks
-    // for must be values that identifier can hold. The bits a chain leaves
-    // out of that identifier are read from the same resolution, once, here.
-    // A known identity's body names an import no type holds, so the chains are
-    // validated against every import the document names.
-    validate_cross_codec_chain_entry_id(m, every_import)?;
-    // docs/adr/0100 §1.1: a chain does not end on a flag its entry's tag covers.
-    validate_cross_codec_chain_end_outside_entry_tag(m, imports)?;
-    // docs/adr/0100 §5: a variant on a peek byte with no default is judged
-    // where it is used, and a list that ends before a byte its element names
-    // no arm for has such an element and is followed by no byte it takes.
-    validate_cross_codec_peek_variant_uses(m, imports)?;
-    validate_cross_codec_until_unmatched_lists(m, imports)?;
-    // docs/adr/0100 §3: an element the document fixes takes no other
-    // derivation, and a chain neither ends on a flag its entry fixes nor tells
-    // its entries apart by what the entry fixes.
-    validate_codec_fixed_values_underived(m, imports)?;
-    // docs/adr/0058 §1: nor is any element derived by declarations of two
-    // kinds.
-    validate_codec_elements_derived_once(m, imports)?;
-    validate_cross_codec_chain_end_unfixed(m, imports)?;
-    validate_cross_codec_chain_entry_id_unfixed(m, imports)?;
+    // What the document is held to beside the codecs it imports was asked
+    // before the backend was chosen ([`validate_codec`]).
     let chain_masks = chain_identifier_masks(m, imports);
-
-    // RFC flag inversion: parent-local cross-doc validator
-    // for the `<sce:flag-bind>` import-site declaration. Walks every
-    // codec-kind import and confirms binding-completeness + source
-    // resolution + width + carrier-before-embed ordering. The
-    // flag-bind surface is additive — it coexists with the legacy
-    // RPF / `parent.X` predicate validators until the last fixture
-    // migrates off the legacy forms.
-    validate_cross_codec_flag_bind(m, imports)?;
 
     // docs/adr/0100 §1.1, §1.2: a tag with flags left out, and an arm or the
     // default arm whose import carries a dispatch or whose body takes its
     // caller's tag, are printed only where `prints_identity_dispatch` says;
     // docs/adr/0173 decision 5: a chain that states which entries it admits,
     // only where `prints_chain_admission` says. Elsewhere each is refused by
-    // name, after every validator has judged the document, in the sentence the
-    // conformance schedule reads too.
+    // name, after the document was judged ([`validate_codec`]), in the sentence
+    // the conformance schedule reads too.
     if let Some(why) = codec_construct_refusal(lang, m, imports) {
         return Err(ForgeError::from(GenerateError::unsupported_at(
             why,
@@ -24161,13 +24091,80 @@ fn resolve_variant_arm_body_type(
     })
 }
 
+/// What a codec document is held to beside the codecs it imports, `imports`:
+/// every rule of the document that no backend decides. Asked once, before a
+/// backend is chosen, by every road that renders a codec, so that a document
+/// is refused by the same rule on each backend and one added to
+/// [`crate::generator::Language`] is asked each without naming any.
+///
+/// A codec whose fields name a build feature (docs/adr/0201) is held to them in
+/// the build with the feature and in the build without it: a list is followed
+/// by another field where the build leaves one out.
+pub(crate) fn validate_codec(m: &CodecModel, imports: &[ImportContext]) -> Result<(), ForgeError> {
+    validate_codec_in_one_build(m, imports)?;
+    match m.group_feature() {
+        Some(feature) => validate_codec_in_one_build(&m.without_feature(feature), imports),
+        None => Ok(()),
+    }
+}
+
+/// [`validate_codec`] in the build whose fields the model `m` holds.
+fn validate_codec_in_one_build(
+    m: &CodecModel,
+    imports: &[ImportContext],
+) -> Result<(), ForgeError> {
+    // A chain's `entry-id` names a flag or a field of the entry codec it
+    // imports, and the values a `<chain>.has(…)` predicate looks for are values
+    // it can hold. The rules below read the entries it tells apart.
+    validate_cross_codec_chain_entry_id(m, imports)?;
+    // docs/adr/0100 §1.1: a chain does not end on a flag its entry's tag covers,
+    // which would give the flag a second source.
+    validate_cross_codec_chain_end_outside_entry_tag(m, imports)?;
+    // docs/adr/0100 §5: a variant on a peek byte with no default is judged where
+    // it is used, and a list that ends before a byte its element names no arm
+    // for has such an element and is followed by no byte it takes.
+    validate_cross_codec_peek_variant_uses(m, imports)?;
+    validate_cross_codec_until_unmatched_lists(m, imports)?;
+    // docs/adr/0100 §3: an element the document fixes is derived by no other
+    // declaration, of this document or of a chain that holds it.
+    validate_codec_fixed_values_underived(m, imports)?;
+    // docs/adr/0058 §1: nor is any element derived by declarations of two kinds.
+    validate_codec_elements_derived_once(m, imports)?;
+    // docs/adr/0100 §6: a field whose values the document narrows is one the
+    // value presents, and no chain sets a bit of it.
+    validate_codec_value_constraints_underived(m, imports)?;
+    validate_cross_codec_chain_end_unfixed(m, imports)?;
+    validate_cross_codec_chain_entry_id_unfixed(m, imports)?;
+    // docs/adr/0100 §1.2: a dispatch names a flag that can say each arm of the
+    // body it is of.
+    validate_cross_codec_variant_dispatch(m, imports)?;
+    if let Some(variant) = &m.variant {
+        // The byte a variant peeks is the first byte of the arm's body: the two
+        // lay its flags out alike, and each body says the tag it is chosen by.
+        validate_cross_codec_peek_byte(m, variant, imports)?;
+        validate_cross_codec_variant_arm_mids(m, variant, imports)?;
+        // One arm is what a value holds before it holds a frame. Asked after the
+        // rules that name an arm's own defect.
+        if !variant.arms.iter().any(|arm| arm.is_default) {
+            return Err(ForgeError::Validation(Box::new(
+                crate::forge::error::ValidationError::CodecVariantNoDefaultArm {
+                    codec: m.name.clone(),
+                },
+            )));
+        }
+    }
+    // Every flag input of a codec the document holds is bound, once, to a flag
+    // read before it.
+    validate_cross_codec_flag_bind(m, imports)
+}
+
 /// docs/adr/0100 §1.1: a chain that ends on a flag of its entry codec
 /// (`terminate-on="entry-flag"`, `entry-flag-name`) that the entry codec's
 /// variant tag covers is refused: the arm the entry holds derives that flag,
 /// and the chain would set it again, so an entry's identity would change with
 /// its place in the chain. The flag the chain ends on is one the tag leaves out
 /// with `tag-except`; a tag without it covers every flag of its field.
-pub(crate) fn validate_cross_codec_chain_end_outside_entry_tag(
+fn validate_cross_codec_chain_end_outside_entry_tag(
     parent: &CodecModel,
     imports: &[ImportContext],
 ) -> Result<(), ForgeError> {
@@ -24226,7 +24223,7 @@ pub(crate) fn validate_cross_codec_chain_end_outside_entry_tag(
 /// they leave, the world that leaves it where a refusal under a feature covers
 /// it, and the use. As the element of an `until="unmatched"` list it is not
 /// judged: there a tag no arm names is where the list ends.
-pub(crate) fn validate_cross_codec_peek_variant_uses(
+fn validate_cross_codec_peek_variant_uses(
     m: &CodecModel,
     imports: &[ImportContext],
 ) -> Result<(), ForgeError> {
@@ -24331,7 +24328,7 @@ pub(crate) fn validate_cross_codec_peek_variant_uses(
 /// [`ImportContext::codec_ends_unmatched`]. Where what follows is not known
 /// (a field of any value, the end of a frame its host decodes) nothing is
 /// judged.
-pub(crate) fn validate_cross_codec_until_unmatched_lists(
+fn validate_cross_codec_until_unmatched_lists(
     m: &CodecModel,
     imports: &[ImportContext],
 ) -> Result<(), ForgeError> {
@@ -24477,7 +24474,7 @@ fn refuse_overlap(
 /// one classification of what derives each element
 /// ([`crate::forge::codec_roles::CodecRoles::fixed_and_derived`]), with the
 /// imports resolved, since a dispatched flag is declared on an import.
-pub(crate) fn validate_codec_fixed_values_underived(
+fn validate_codec_fixed_values_underived(
     m: &CodecModel,
     imports: &[ImportContext],
 ) -> Result<(), ForgeError> {
@@ -24537,7 +24534,7 @@ pub(crate) fn validate_codec_fixed_values_underived(
 /// before any language is asked, so the plan every backend prints from derives
 /// an element once. An element the document fixes is refused first, by the
 /// attribute that fixes it ([`validate_codec_fixed_values_underived`]).
-pub(crate) fn validate_codec_elements_derived_once(
+fn validate_codec_elements_derived_once(
     m: &CodecModel,
     imports: &[ImportContext],
 ) -> Result<(), ForgeError> {
@@ -24577,7 +24574,7 @@ pub(crate) fn validate_codec_elements_derived_once(
 /// its entry codec states would hold the bit the chain sets to it. Judged from
 /// the codec's roles ([`crate::forge::codec_roles::classify`]) with the
 /// imports resolved, and from the entry codec a chain names.
-pub(crate) fn validate_codec_value_constraints_underived(
+fn validate_codec_value_constraints_underived(
     m: &CodecModel,
     imports: &[ImportContext],
 ) -> Result<(), ForgeError> {
@@ -24667,7 +24664,7 @@ pub(crate) fn validate_codec_value_constraints_underived(
 /// fixes is refused: the chain sets the flag on every entry but the last, and
 /// the entry holds one value in it in every frame. The flag is the entry
 /// document's, so it is judged here, where the import is resolved.
-pub(crate) fn validate_cross_codec_chain_end_unfixed(
+fn validate_cross_codec_chain_end_unfixed(
     parent: &CodecModel,
     imports: &[ImportContext],
 ) -> Result<(), ForgeError> {
@@ -24730,7 +24727,7 @@ pub(crate) fn validate_cross_codec_chain_end_unfixed(
 /// identifier (`entry-id-except`) is no part of it, and the entry may fix it.
 /// The element is the entry document's, so it is judged here, where the import
 /// is resolved.
-pub(crate) fn validate_cross_codec_chain_entry_id_unfixed(
+fn validate_cross_codec_chain_entry_id_unfixed(
     parent: &CodecModel,
     imports: &[ImportContext],
 ) -> Result<(), ForgeError> {
@@ -24833,7 +24830,7 @@ pub(crate) fn validate_cross_codec_chain_entry_id_unfixed(
 /// (docs/adr/0065 §6 R6), so the compile judges these first, before the
 /// statement of totality; the enrichment of a codec judges them again for the
 /// paths that generate without that compile.
-pub(crate) fn validate_cross_codec_chain_entry_id(
+fn validate_cross_codec_chain_entry_id(
     parent: &CodecModel,
     imports: &[ImportContext],
 ) -> Result<(), ForgeError> {
@@ -26289,7 +26286,7 @@ pub(crate) fn chain_identifier_masks(
 /// import carries NO `<sce:variant-dispatch>`, the imported codec MUST
 /// have a `default="true"` arm — otherwise the parent's decode cannot
 /// deterministically select an arm — at an arm as at an embed.
-pub(crate) fn validate_cross_codec_variant_dispatch(
+fn validate_cross_codec_variant_dispatch(
     parent: &CodecModel,
     imports: &[ImportContext],
 ) -> Result<(), ForgeError> {
@@ -26591,11 +26588,12 @@ pub(crate) fn validate_cross_codec_variant_dispatch(
 /// Duplicate `input=` checking is parse-time (see `parse_flag_binds`),
 /// not repeated here.
 ///
-/// Walks the entire `<sce:import>` set rather than restricting to the
+/// Walks every import the codec names rather than restricting to the
 /// fields' embed targets so that author errors on imports referenced
 /// only as variant arm bodies (the dispatcher pattern) also surface
 /// — the dispatcher's local `header` carrier is exactly the kind of
-/// source the binds reach for.
+/// source the binds reach for. An import the codec names nowhere is read by
+/// none of its decodes and handed nothing, so none of this is asked of it.
 fn validate_cross_codec_flag_bind(
     parent: &CodecModel,
     imports: &[ImportContext],
@@ -26644,7 +26642,15 @@ fn validate_cross_codec_flag_bind(
         }
     }
 
+    let named = crate::forge::import_use::codec_names(parent);
     for imp in imports {
+        // The codec an arm or a chain holds in place of its body is imported
+        // under `<alias>.<document>`, the alias the one the document names.
+        let alias = imp.alias.as_str();
+        let names = alias.split_once('.').map_or(alias, |(of, _)| of);
+        if !named.contains(names) {
+            continue;
+        }
         // Quick skip when nothing axis-1 applies to this import.
         let leaf_inputs = &imp.codec_flag_inputs;
         let binds = &imp.flag_binds;

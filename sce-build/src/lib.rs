@@ -4796,6 +4796,13 @@ pub fn compile_forge_from_string(
         )
     })?;
 
+    // What a codec document is held to, with no import in hand: this road reads
+    // one document and no other file.
+    if let forge::model::ForgeDocument::Codec(m) = &doc {
+        forge::generator::validate_codec(m, &[])
+            .map_err(|e| Located::in_file(e, label.diagnostic_label))?;
+    }
+
     let output = match language {
         generator::Language::Cpp => forge::generator::generate_cpp(&doc, &template_base),
         generator::Language::Kotlin => forge::generator::generate_kotlin(&doc, &template_base),
@@ -5440,6 +5447,12 @@ pub fn compile_forge_with_deploy(
     } else {
         Vec::new()
     };
+    // What a codec document is held to, as [`compile_forge_from_parsed`] asks
+    // it, with the contexts this road has.
+    if let forge::model::ForgeDocument::Codec(m) = &doc {
+        forge::generator::validate_codec(m, &import_ctx)
+            .map_err(|e| Located::in_file(e, label.diagnostic_label))?;
+    }
 
     let output = match language {
         generator::Language::Cpp => forge::generator::generate_cpp_with_imports_and_externs(
@@ -6899,40 +6912,9 @@ pub fn compile_forge_from_parsed(
                         .collect()
                 })
         })?;
-        forge::generator::validate_cross_codec_chain_entry_id(m, &import_ctx)
-            .map_err(|e| Located::in_file(e, label.diagnostic_label))?;
-        // docs/adr/0100 §1.1: a chain does not end on a flag its entry's tag
-        // covers, which would give the flag a second source.
-        forge::generator::validate_cross_codec_chain_end_outside_entry_tag(m, &import_ctx)
-            .map_err(|e| Located::in_file(e, label.diagnostic_label))?;
-        // docs/adr/0100 §5: a variant on a peek byte with no default is judged
-        // where it is used, and a list that ends before a byte its element
-        // names no arm for has such an element and is followed by no byte it
-        // takes.
-        forge::generator::validate_cross_codec_peek_variant_uses(m, &import_ctx)
-            .map_err(|e| Located::in_file(e, label.diagnostic_label))?;
-        forge::generator::validate_cross_codec_until_unmatched_lists(m, &import_ctx)
-            .map_err(|e| Located::in_file(e, label.diagnostic_label))?;
-        // docs/adr/0100 §3: an element the document fixes is derived by no
-        // other declaration, of this document or of a chain that holds it.
-        forge::generator::validate_codec_fixed_values_underived(m, &import_ctx)
-            .map_err(|e| Located::in_file(e, label.diagnostic_label))?;
-        // docs/adr/0058 §1: nor is any element derived by declarations of two
-        // kinds.
-        forge::generator::validate_codec_elements_derived_once(m, &import_ctx)
-            .map_err(|e| Located::in_file(e, label.diagnostic_label))?;
-        // docs/adr/0100 §6: a field whose values the document narrows is one
-        // the value presents, and no chain sets a bit of it.
-        forge::generator::validate_codec_value_constraints_underived(m, &import_ctx)
-            .map_err(|e| Located::in_file(e, label.diagnostic_label))?;
-        forge::generator::validate_cross_codec_chain_end_unfixed(m, &import_ctx)
-            .map_err(|e| Located::in_file(e, label.diagnostic_label))?;
-        forge::generator::validate_cross_codec_chain_entry_id_unfixed(m, &import_ctx)
-            .map_err(|e| Located::in_file(e, label.diagnostic_label))?;
-        // docs/adr/0100 §1.2: a dispatch names a flag that can say each arm of
-        // the body it is of. A backend that prints none refuses the document
-        // for that alone, so the rules are asked of it here.
-        forge::generator::validate_cross_codec_variant_dispatch(m, &import_ctx)
+        // What the document is held to beside the codecs it imports, asked here
+        // once for every backend, so none renders a codec it was not asked of.
+        forge::generator::validate_codec(m, &import_ctx)
             .map_err(|e| Located::in_file(e, label.diagnostic_label))?;
         forge::codec_totality::check(m, &import_ctx)
             .map_err(|e| Located::in_file(e, label.diagnostic_label))?;

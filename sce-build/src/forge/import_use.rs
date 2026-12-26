@@ -112,6 +112,14 @@ fn names_of(
     Ok(names.0)
 }
 
+/// The names a codec mentions in some build of it, the aliases of the imports
+/// it uses among them.
+pub(crate) fn codec_names(m: &CodecModel) -> BTreeSet<String> {
+    let mut names = Names(BTreeSet::new(), None);
+    names.codec(m, Arms::All);
+    names.0
+}
+
 /// The names a codec mentions in every build of it: everything but the
 /// arms of its variant compiled under a build feature (docs/adr/0072) and the
 /// bodies of the identities its chains know only under one (docs/adr/0199,
@@ -133,11 +141,10 @@ pub(crate) fn codec_names_in_every_build(m: &CodecModel) -> BTreeSet<String> {
 /// import, since the body is read by a function the chain's rules or the set
 /// name by its path, so a backend renders the codec without it.
 pub(crate) fn codec_body_only_aliases(m: &CodecModel) -> BTreeSet<String> {
-    let mut all = Names(BTreeSet::new(), None);
-    all.codec(m, Arms::All);
+    let all = codec_names(m);
     let mut held = Names(BTreeSet::new(), None);
     held.codec(m, Arms::Held);
-    all.0.difference(&held.0).cloned().collect()
+    all.difference(&held.0).cloned().collect()
 }
 
 /// Which arms of a codec's variant, and which bodies of its chains' known
