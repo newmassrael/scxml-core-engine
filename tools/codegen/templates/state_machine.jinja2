@@ -68,7 +68,7 @@
 // W3C SCXML C.1: the parent type of a session its host started.
 #include "common/NoParent.h"
 {% endif %}
-{% if model.invokes | scxml or model.invokes | hybrid or model.needs_script_engine %}
+{% if model.invokes | scxml or model.invokes | hybrid or model.needs_script_engine or deployment %}
 #include <memory>
 {% endif %}
 {% if model.invokes | scxml or model.invokes | hybrid %}
@@ -587,8 +587,11 @@ struct {{ model.name }}Deployment {
     /// is what its host is told.
     [[nodiscard]] static ::SCE::Common::EventPayloadRefusal read(const ::std::string &text,
                                                                 {{ model.name }}Deployment &out) {
-        return ::SCE::Common::EventPayloadFields::liftRecord(
-            text, "{{ model.name | escape_cpp }} deployment", {{ deployment.depth }}u, {{ deployment.path_bound }}u, nullptr, out,
+        // Read into values of their own, which a refusal lets go of, and outside this
+        // frame, since they are as large as their bounds (docs/adr/0086, section 16.12).
+        const auto sceRead = ::std::make_unique<{{ model.name }}Deployment>();
+        ::SCE::Common::EventPayloadRefusal sceUnread = ::SCE::Common::EventPayloadFields::liftRecord(
+            text, "{{ model.name | escape_cpp }} deployment", {{ deployment.depth }}u, {{ deployment.path_bound }}u, nullptr, *sceRead,
             [](const ::SCE::Common::EventPayloadFields &sceFields,
                {{ model.name }}Deployment &sceInto) -> ::SCE::Common::EventPayloadRefusal {
                 ::SCE::Common::EventPayloadValue sceField;
@@ -605,6 +608,10 @@ struct {{ model.name }}Deployment {
 {% endfor %}
                 return {};
             });
+        if (sceUnread.empty()) {
+            out = *sceRead;
+        }
+        return sceUnread;
     }
 };
 

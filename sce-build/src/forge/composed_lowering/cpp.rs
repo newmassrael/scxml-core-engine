@@ -1210,8 +1210,9 @@ impl ComposedSpelling for CppComposed<'_> {
     }
     // The tag first, by the enum's reader, in the runtime's `readUnion`, which
     // refuses a value that is no object before it; then the record of the case
-    // the tag names, read from the same value into the case's alternative by
-    // the arm of a `switch` over the tag's enum (docs/adr/0092, section 4). The
+    // the tag names, read from the same value into the case's alternative where
+    // it stands in the place, by the arm of a `switch` over the tag's enum
+    // (docs/adr/0092, section 4; docs/adr/0086, section 16.12). The
     // tag's reader answers only a variant the enum declares, so the `switch`
     // ends in no case left.
     fn read_union(&self, _value: &str, read: &UnionRead<'_>) -> String {
@@ -1223,15 +1224,14 @@ impl ComposedSpelling for CppComposed<'_> {
                 let alternative = format!("{ty}::{}", arm.case_ident);
                 match &arm.record {
                     Some(record) => format!(
-                        "case {tag_ty}::{tag}: {{ {alternative} sceCase{{}}; \
-                         {CPP_COMMON}::EventPayloadRefusal sceRefused = ({record})(sceValue, \
-                         sceCase.{CPP_CASE_VALUE}); if (!sceRefused.empty()) {{ return sceRefused; \
-                         }} sceInto = {ty}{{::std::move(sceCase)}}; return {{}}; }} ",
-                        tag_ty = read.tag_ty,
-                        tag = arm.tag_ident
+                        "case {}::{}: return ({record})(sceValue, \
+                         sceInto.{CPP_UNION_CASES}.template emplace<{alternative}>().\
+                         {CPP_CASE_VALUE}); ",
+                        read.tag_ty, arm.tag_ident
                     ),
                     None => format!(
-                        "case {}::{}: sceInto = {ty}{{{alternative}{{}}}}; return {{}}; ",
+                        "case {}::{}: sceInto.{CPP_UNION_CASES}.template emplace<{alternative}>(); \
+                         return {{}}; ",
                         read.tag_ty, arm.tag_ident
                     ),
                 }
@@ -2160,8 +2160,8 @@ mod tests {
 
     /// The reader reads the tag by the enum's reader inside the runtime's
     /// `readUnion`, and then the record of the case it names from the same
-    /// value into the case's alternative, each case an arm of a `switch` over
-    /// the tag's enum; the writer tells the case by its alternative and writes
+    /// value into the case's alternative where it stands, each case an arm of a
+    /// `switch` over the tag's enum; the writer tells the case by its alternative and writes
     /// the tag among the case's fields, as the JSON text and as the value a
     /// `<send>` holds; a union is copied by the assignment.
     #[test]
@@ -2172,13 +2172,11 @@ mod tests {
         for fragment in [
             format!("{R} {{ return sceValue.readUnion<MKindEnum>(\"kind\", {R} {{ "),
             "[&](const MKindEnum &sceTag, const ::SCE::Common::EventPayloadValue &sceValue) -> \
-             ::SCE::Common::EventPayloadRefusal { switch (sceTag) { case MKindEnum::Dot: sceInto \
-             = MShapeUnion{MShapeUnion::Dot{}}; return {}; case MKindEnum::Circle: { \
-             MShapeUnion::Circle sceCase{}; ::SCE::Common::EventPayloadRefusal sceRefused = "
+             ::SCE::Common::EventPayloadRefusal { switch (sceTag) { case MKindEnum::Dot: \
+             sceInto.cases.template emplace<MShapeUnion::Dot>(); return {}; case MKindEnum::Circle: \
+             return ("
                 .to_string(),
-            "(sceValue, sceCase.value); if (!sceRefused.empty()) { return sceRefused; } sceInto = \
-             MShapeUnion{::std::move(sceCase)}; return {}; } "
-                .to_string(),
+            "(sceValue, sceInto.cases.template emplace<MShapeUnion::Circle>().value); ".to_string(),
             "} ::std::abort(); }); }".to_string(),
         ] {
             assert!(

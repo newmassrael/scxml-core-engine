@@ -231,6 +231,19 @@ template <typename Storage> void a_held_list_grows_only_within_its_bound() {
     CHECK(place.size() == 2 && place[0] == "ab" && place[1] == "c", "a list widens element by element");
 }
 
+template <typename Storage> void an_element_is_written_into_a_held_list_only_within_its_bound() {
+    HeldList<Storage> list;
+    const auto seven = [](std::uint16_t &element) { element = 7; };
+    CHECK(list.pushWritten(seven) && list.pushWritten(seven) && list.size() == 2 && list[1] == 7,
+          "an element is written into the list while it has room");
+    int asked = 0;
+    CHECK(!list.pushWritten([&asked](std::uint16_t &) { ++asked; }) && asked == 0 && list.size() == 2,
+          "one past the bound is refused, and none is written");
+    ::SCE::Forge::OwnedList<bool, 2, Storage> flags;
+    CHECK(flags.pushWritten([](bool &flag) { flag = true; }) && flags.size() == 1 && flags[0],
+          "a truth value is written as any element is");
+}
+
 template <typename Storage> void a_held_place_is_written_only_within_its_bound() {
     using Held = HeldText<Storage>;
     ::SCE::Forge::AlgorithmFailure fits;
@@ -332,8 +345,8 @@ void a_byte_string_is_appended_whole_or_not_at_all() {
 // lies within the bound the place's type states; past it, or where it is not
 // well-formed UTF-8, the store records capacity-exceeded, and the place is as it
 // was (SCE_FORGE.md §3.4.1, "A text local is held to its bound").
-void a_text_is_stored_only_within_the_bound_of_its_place() {
-    using Held = ::SCE::Forge::OwnedText<4, Inline>;
+template <typename Storage> void a_text_is_stored_only_within_the_bound_of_its_place() {
+    using Held = ::SCE::Forge::OwnedText<4, Storage>;
     ::SCE::Forge::AlgorithmFailure f;
     Held held;
     ::SCE::Forge::Checked::assign(f, held, "ab");
@@ -358,6 +371,9 @@ void a_text_is_stored_only_within_the_bound_of_its_place() {
     CHECK(cut.failed() && held == "e", "bytes that are no UTF-8 are no text a place holds");
     ::SCE::Forge::Proven::assign(held, "abcd");
     CHECK(held == "abcd", "a store proven within the bound records no failure");
+    CHECK(held.assign(std::string("fg")) && held == "fg", "a string handed over is held");
+    CHECK(!held.assign(std::string("abcde")) && !held.assign(std::string("\xC3")) && held == "fg",
+          "and one past the bound, or that is no UTF-8, is refused");
 
     std::optional<Held> maybe;
     ::SCE::Forge::AlgorithmFailure g;
@@ -623,12 +639,15 @@ int main() {
     a_held_place_lends_the_string_or_the_vector_it_holds();
     a_held_list_grows_only_within_its_bound<Heap>();
     a_held_list_grows_only_within_its_bound<Inline>();
+    an_element_is_written_into_a_held_list_only_within_its_bound<Heap>();
+    an_element_is_written_into_a_held_list_only_within_its_bound<Inline>();
     a_held_place_is_written_only_within_its_bound<Heap>();
     a_held_place_is_written_only_within_its_bound<Inline>();
     an_append_is_held_to_its_lists_bound<Heap>();
     an_append_is_held_to_its_lists_bound<Inline>();
     a_byte_string_is_appended_whole_or_not_at_all();
-    a_text_is_stored_only_within_the_bound_of_its_place();
+    a_text_is_stored_only_within_the_bound_of_its_place<Heap>();
+    a_text_is_stored_only_within_the_bound_of_its_place<Inline>();
     a_text_is_built_forward_within_its_bound();
     a_text_is_answered_within_the_bound_of_the_return();
     a_held_text_is_ordered_by_its_bytes<Heap>();

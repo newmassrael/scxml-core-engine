@@ -149,6 +149,20 @@ public:
         return true;
     }
 
+    /// Append an element that `write` writes where it stays, where there is room
+    /// for one, and answer whether there was: a full list is left as it is, and
+    /// `write` is not called. `write` is handed the element, which holds some
+    /// value of its type, and writes the whole of it: what an element as large as
+    /// its bounds is read through, with no copy of it made on the way.
+    template <typename F> [[nodiscard]] constexpr bool pushWritten(F &&write) {
+        if (count_ == N) {
+            return false;
+        }
+        std::forward<F>(write)(items_[count_]);
+        ++count_;
+        return true;
+    }
+
     /// Hold a copy of the elements `elements` holds, which there is room for by
     /// its type, and no other: each is copied to where it stays, with no list
     /// made on the way.

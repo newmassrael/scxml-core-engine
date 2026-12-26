@@ -944,13 +944,19 @@ public:
         return {};
     }
 
+    // Every place below holds its bound in its type (docs/adr/0086, section 7.4) and its
+    // elements in the storage that type names (section 16.12). What is read is written where
+    // it stands: a text and a byte string once each is judged, so a refused one leaves the
+    // place as it was; a list, a value that may be absent and all either holds as each part is
+    // read, so no value is held a second time beside its place, and a refused one leaves the
+    // place empty.
+
     /**
      * @brief A regular expression read into the `OwnedText` a machine holds it in, refused
      * as `readRegexp` refuses, past `bound`, which is the place's `Max`
      */
-    template <std::size_t Max, std::size_t Min>
-    EventPayloadRefusal readRegexp(size_t bound, uint32_t states,
-                                   ::SCE::Forge::Bounded<std::string, Max, Min> &out) const {
+    template <typename L, std::size_t Max, std::size_t Min>
+    EventPayloadRefusal readRegexp(size_t bound, uint32_t states, ::SCE::Forge::Bounded<L, Max, Min> &out) const {
         std::string text;
         EventPayloadRefusal refusal = readRegexp(bound < Max ? bound : Max, states, text);
         if (!refusal.empty()) {
@@ -963,8 +969,8 @@ public:
      * @brief A text read into the `OwnedText` a machine holds it in (docs/adr/0086,
      * section 7.4): refused past `bound`, which is the place's `Max`, as `readText` refuses
      */
-    template <std::size_t Max, std::size_t Min>
-    EventPayloadRefusal readText(size_t bound, ::SCE::Forge::Bounded<std::string, Max, Min> &out) const {
+    template <typename L, std::size_t Max, std::size_t Min>
+    EventPayloadRefusal readText(size_t bound, ::SCE::Forge::Bounded<L, Max, Min> &out) const {
         std::string text;
         EventPayloadRefusal refusal = readText(bound < Max ? bound : Max, text);
         if (!refusal.empty()) {
@@ -977,8 +983,8 @@ public:
      * @brief A byte string read into the `OwnedBytes` a machine holds it in, refused past
      * `bound`, which is the place's `Max`, as `readBytes` refuses
      */
-    template <std::size_t Max, std::size_t Min>
-    EventPayloadRefusal readBytes(size_t bound, ::SCE::Forge::Bounded<std::vector<uint8_t>, Max, Min> &out) const {
+    template <typename L, std::size_t Max, std::size_t Min>
+    EventPayloadRefusal readBytes(size_t bound, ::SCE::Forge::Bounded<L, Max, Min> &out) const {
         std::vector<uint8_t> bytes;
         EventPayloadRefusal refusal = readBytes(bound < Max ? bound : Max, bytes);
         if (!refusal.empty()) {
@@ -1087,17 +1093,17 @@ public:
 
     /**
      * @brief A value of `optional<T>` (docs/adr/0055): absent where the value is
-     * `null`, and otherwise what `read(value, present)` reads, held to `T`
+     * `null`, and otherwise what `read(value, present)` reads, held to `T`, where the
+     * present value stands; absent as well after a refusal
      */
     template <typename T, typename Read> EventPayloadRefusal readOptional(std::optional<T> &out, Read read) const {
         if (isNull()) {
             out.reset();
             return {};
         }
-        T present{};
-        EventPayloadRefusal refusal = read(*this, present);
-        if (refusal.empty()) {
-            out = std::move(present);
+        EventPayloadRefusal refusal = read(*this, out.emplace());
+        if (!refusal.empty()) {
+            out.reset();
         }
         return refusal;
     }
@@ -1124,48 +1130,16 @@ public:
      */
     template <typename T, typename Read>
     EventPayloadRefusal readListWithin(size_t least, size_t bound, std::vector<T> &out, Read read) const {
-        if (*at_ != '[') {
-            return wrongKind("is not a list");
-        }
         std::vector<const char *> elements;
-        const char *p = detail::EventPayloadScan::skipSpace(at_ + 1);
-        if (*p != ']') {
-            for (;;) {
-                elements.push_back(p);
-                const char *after = detail::EventPayloadScan::skipValue(p);
-                if (after == nullptr) {
-                    return refuse(RefusalCode::NotJson, "is not a list (it ends unclosed)");
-                }
-                p = detail::EventPayloadScan::skipSpace(after);
-                if (*p == ',') {
-                    p = detail::EventPayloadScan::skipSpace(p + 1);
-                    continue;
-                }
-                if (*p == ']') {
-                    break;
-                }
-                return refuse(RefusalCode::NotJson, "is not a list");
-            }
-        }
-        if (elements.size() > bound) {
-            return refuse(RefusalCode::TooMany,
-                          "holds " + std::to_string(elements.size()) + " elements, past the " + std::to_string(bound) +
-                              " its type declares",
-                          boundOf(bound));
-        }
-        if (elements.size() < least) {
-            return refuse(RefusalCode::TooFew, detail::EventPayloadScan::countShort(elements.size(), least),
-                          boundOf(least));
+        EventPayloadRefusal refusal = elementsWithin(least, bound, elements);
+        if (!refusal.empty()) {
+            return refusal;
         }
         std::vector<T> items;
         items.reserve(elements.size());
         for (size_t index = 0; index < elements.size(); ++index) {
             T item{};
-            const std::string token = std::to_string(index);
-            EventPayloadRefusal refusal =
-                read(EventPayloadValue(elements[index], detail::EventPayloadScan::join(path_, token),
-                                       EventPayloadRefusal::pointerBelow(pointer_, token)),
-                     item);
+            refusal = read(elementAt(elements[index], index), item);
             if (!refusal.empty()) {
                 return refusal;
             }
@@ -1180,21 +1154,37 @@ public:
      * (docs/adr/0086, section 7.4), `bound` being the place's `Max`: counted before any
      * element is read, as `readList` counts
      */
-    template <typename T, std::size_t Max, std::size_t Min, typename Read>
-    EventPayloadRefusal readList(size_t bound, ::SCE::Forge::Bounded<std::vector<T>, Max, Min> &out, Read read) const {
-        return readListWithin(Min, bound, out, read);
+    template <typename L, std::size_t Max, typename Read>
+    EventPayloadRefusal readList(size_t bound, ::SCE::Forge::Bounded<L, Max> &out, Read read) const {
+        return readListWithin(0, bound, out, read);
     }
 
-    /** @brief `readListWithin` into the `OwnedList` a machine holds the list in */
-    template <typename T, std::size_t Max, std::size_t Min, typename Read>
-    EventPayloadRefusal readListWithin(size_t least, size_t bound, ::SCE::Forge::Bounded<std::vector<T>, Max, Min> &out,
+    /**
+     * @brief `readListWithin` into the `OwnedList` a machine holds the list in, a type that
+     * states the list's bound and no lower count (docs/adr/0086, section 15.6)
+     *
+     * Each element is read where it stays in `out`, which starts empty and is empty again after
+     * a refusal.
+     */
+    template <typename L, std::size_t Max, typename Read>
+    EventPayloadRefusal readListWithin(size_t least, size_t bound, ::SCE::Forge::Bounded<L, Max> &out,
                                        Read read) const {
-        std::vector<T> items;
-        EventPayloadRefusal refusal = readListWithin(least > Min ? least : Min, bound < Max ? bound : Max, items, read);
+        std::vector<const char *> elements;
+        EventPayloadRefusal refusal = elementsWithin(least, bound < Max ? bound : Max, elements);
         if (!refusal.empty()) {
             return refusal;
         }
-        return hold(std::move(items), out);
+        out.clear();
+        for (size_t index = 0; index < elements.size() && refusal.empty(); ++index) {
+            const EventPayloadValue element = elementAt(elements[index], index);
+            if (!out.pushWritten([&](auto &into) { refusal = read(element, into); })) {
+                refusal = pastCount(elements.size(), Max);
+            }
+        }
+        if (!refusal.empty()) {
+            out.clear();
+        }
+        return refusal;
     }
 
     /**
@@ -1251,6 +1241,57 @@ private:
                         : refuse(RefusalCode::WrongKind, otherwise);
     }
 
+    EventPayloadRefusal pastCount(size_t held, size_t bound) const {
+        return refuse(RefusalCode::TooMany,
+                      "holds " + std::to_string(held) + " elements, past the " + std::to_string(bound) +
+                          " its type declares",
+                      boundOf(bound));
+    }
+
+    /**
+     * Where each element of the list at the value begins, in order; or why the value is no list
+     * of at least `least` and at most `bound` elements. No element is read for it.
+     */
+    EventPayloadRefusal elementsWithin(size_t least, size_t bound, std::vector<const char *> &elements) const {
+        if (*at_ != '[') {
+            return wrongKind("is not a list");
+        }
+        const char *p = detail::EventPayloadScan::skipSpace(at_ + 1);
+        if (*p != ']') {
+            for (;;) {
+                elements.push_back(p);
+                const char *after = detail::EventPayloadScan::skipValue(p);
+                if (after == nullptr) {
+                    return refuse(RefusalCode::NotJson, "is not a list (it ends unclosed)");
+                }
+                p = detail::EventPayloadScan::skipSpace(after);
+                if (*p == ',') {
+                    p = detail::EventPayloadScan::skipSpace(p + 1);
+                    continue;
+                }
+                if (*p == ']') {
+                    break;
+                }
+                return refuse(RefusalCode::NotJson, "is not a list");
+            }
+        }
+        if (elements.size() > bound) {
+            return pastCount(elements.size(), bound);
+        }
+        if (elements.size() < least) {
+            return refuse(RefusalCode::TooFew, detail::EventPayloadScan::countShort(elements.size(), least),
+                          boundOf(least));
+        }
+        return {};
+    }
+
+    /** The element of the list at the value that begins at `at` and stands at `index`. */
+    EventPayloadValue elementAt(const char *at, size_t index) const {
+        const std::string token = std::to_string(index);
+        return EventPayloadValue(at, detail::EventPayloadScan::join(path_, token),
+                                 EventPayloadRefusal::pointerBelow(pointer_, token));
+    }
+
     EventPayloadRefusal pastBytes(size_t held, size_t bound) const {
         return refuse(RefusalCode::TooLong,
                       "is " + std::to_string(held) + " bytes, past the " + std::to_string(bound) + " its type declares",
@@ -1258,18 +1299,14 @@ private:
     }
 
     /**
-     * `list`, read within the bounds of `out`'s type, held in `out`. The reader held its count
-     * already, so what `make` can still refuse is a text that is not well-formed UTF-8 (an
-     * escape of a lone surrogate), which is no JSON text.
+     * `text`, the text or the byte string read within the bounds of `out`'s type, held in
+     * `out`. The reader held its count already, so what the place can still refuse is a text
+     * that is not well-formed UTF-8 (an escape of a lone surrogate), which is no JSON text.
      */
-    template <typename L, std::size_t Max, std::size_t Min>
-    EventPayloadRefusal hold(L list, ::SCE::Forge::Bounded<L, Max, Min> &out) const {
-        auto held = ::SCE::Forge::Bounded<L, Max, Min>::make(std::move(list));
-        if (!held.has_value()) {
-            return refuse(RefusalCode::NotJson, "is not well-formed UTF-8");
-        }
-        out = std::move(*held);
-        return {};
+    template <typename Read, typename L, std::size_t Max, std::size_t Min>
+    EventPayloadRefusal hold(Read text, ::SCE::Forge::Bounded<L, Max, Min> &out) const {
+        return out.assign(std::move(text)) ? EventPayloadRefusal{}
+                                           : refuse(RefusalCode::NotJson, "is not well-formed UTF-8");
     }
 
     const char *at_ = nullptr;
@@ -1572,21 +1609,19 @@ public:
      *
      * `lift` says what is refused before the fields are read. Each outcome is logged with the
      * schema's name and, for a refusal, its code, pointer and bound; the text itself is not, since
-     * nothing bounds what a sender writes in it. `out` is filled only when no refusal is answered.
+     * nothing bounds what a sender writes in it. `read` writes each field where it stands in
+     * `out`, so that a record as large as its bounds is held once: `out` holds the record the
+     * text is only when no refusal is answered, and after one it is the caller's to let go of.
      */
     template <typename T, typename Read>
     static EventPayloadRefusal liftRecord(const std::string &text, const char *schema, uint32_t depth,
                                           uint32_t pathBound, const char *defaults, T &out, Read read) {
         EventPayloadFields fields;
         EventPayloadRefusal refusal = lift(text, depth, pathBound, defaults, fields);
-        T lifted{};
         if (refusal.empty()) {
-            refusal = read(static_cast<const EventPayloadFields &>(fields), lifted);
+            refusal = read(static_cast<const EventPayloadFields &>(fields), out);
         }
         logLift("record", schema, refusal);
-        if (refusal.empty()) {
-            out = std::move(lifted);
-        }
         return refusal;
     }
 
@@ -1599,23 +1634,19 @@ public:
      * `lift` says what is refused before the value is read: a text that is no object is
      * `NotObject`, as a record's is. A type read whole has no defaults of its own, a union none
      * and a record's inside its reader. The value stands at the root, so a refusal inside it
-     * points below it as a field of a record lifted whole does. Logged as `liftRecord` logs;
-     * `out` is filled only when no refusal is answered.
+     * points below it as a field of a record lifted whole does. Logged as `liftRecord` logs,
+     * and `out` written as `liftRecord` writes it.
      */
     template <typename T, typename Read>
     static EventPayloadRefusal liftValue(const std::string &text, const char *schema, uint32_t depth,
                                          uint32_t pathBound, T &out, Read read) {
         EventPayloadFields fields;
         EventPayloadRefusal refusal = lift(text, depth, pathBound, nullptr, fields);
-        T lifted{};
         if (refusal.empty()) {
             const EventPayloadValue whole(fields.object_, std::string(), std::string());
-            refusal = read(whole, lifted);
+            refusal = read(whole, out);
         }
         logLift("value", schema, refusal);
-        if (refusal.empty()) {
-            out = std::move(lifted);
-        }
         return refusal;
     }
 
@@ -1709,12 +1740,16 @@ public:
         } else if constexpr (std::is_same_v<T, std::string>) {
             return quote(value);
         } else if constexpr (std::is_same_v<T, std::vector<uint8_t>>) {
-            // See EventPayloadValue::readBytes for why Latin-1.
-            return quote(Latin1Bytes::textOf(value));
+            return quoteBytes(value);
         } else if constexpr (::SCE::Forge::Detail::IsBounded<T>::value) {
             // A text or a byte string a machine holds to its bound (docs/adr/0086, section
-            // 7.4) is written as the one it holds.
-            return json(value.inner());
+            // 7.4) is written as the one it holds, whichever storage holds it.
+            if constexpr (::SCE::Forge::Detail::IsText<typename T::list_type>::value) {
+                return quote(std::string_view(value.data(), value.size()));
+            } else {
+                static_assert(std::is_same_v<typename T::value_type, uint8_t>, "a list is written by its own writer");
+                return quoteBytes(value);
+            }
         } else if constexpr (std::is_floating_point_v<T>) {
             // The one spelling of a float (ARCHITECTURE.md, "JSON Number
             // Text"); `%.17g` wrote 0.1 as `0.10000000000000001`. JSON has no
@@ -1763,9 +1798,11 @@ public:
 
     /**
      * @brief One list as JSON (docs/adr/0086, section 3.1): an array of what `write`
-     * spells each element as, in the list's order; the empty list is `[]`
+     * spells each element as, in the list's order; the empty list is `[]`. `List` is a
+     * `std::vector` or a list a machine holds to its bound (`OwnedList`, section 7.4), each
+     * read by its index
      */
-    template <typename T, typename Write> static std::string list(const std::vector<T> &items, Write write) {
+    template <typename List, typename Write> static std::string list(const List &items, Write write) {
         std::string out = "[";
         for (size_t i = 0; i < items.size(); ++i) {
             if (i > 0) {
@@ -1775,12 +1812,6 @@ public:
         }
         out += ']';
         return out;
-    }
-
-    /** @brief `list` of a list a machine holds to its bound (`OwnedList`, docs/adr/0086, section 7.4) */
-    template <typename T, std::size_t Max, std::size_t Min, typename Write>
-    static std::string list(const ::SCE::Forge::Bounded<std::vector<T>, Max, Min> &items, Write write) {
-        return list(items.inner(), write);
     }
 
     /**
@@ -1840,8 +1871,13 @@ private:
         return delivered != nullptr ? delivered : detail::EventPayloadScan::findIn(defaults_, name);
     }
 
-    static std::string quote(const std::string &text) {
+    static std::string quote(std::string_view text) {
         return JsonText::quoted(text);
+    }
+
+    /** The bytes of `value` as JSON; see EventPayloadValue::readBytes for why Latin-1. */
+    template <typename Bytes> static std::string quoteBytes(const Bytes &value) {
+        return quote(Latin1Bytes::textOf(value));
     }
 
     /** At the '{' of the payload object, inside the event record's own data. */
@@ -1914,7 +1950,7 @@ EventPayloadRefusal EventPayloadValue::readUnion(const char *tag, ReadTag readTa
  */
 class EventPayloadBounds {
 public:
-    static std::string text(const std::string &path, const std::string &value, size_t bound) {
+    static std::string text(const std::string &path, std::string_view value, size_t bound) {
         return value.size() > bound ? past(path, value.size(), bound) : std::string{};
     }
 
@@ -1926,7 +1962,7 @@ public:
      * A regular expression a host or a machine built (docs/adr/0149, D3): a text within
      * `bound` bytes that is an I-Regexp whose automaton has at most `states` states.
      */
-    static std::string regexp(const std::string &path, const std::string &value, size_t bound, uint32_t states) {
+    static std::string regexp(const std::string &path, std::string_view value, size_t bound, uint32_t states) {
         if (value.size() > bound) {
             return past(path, value.size(), bound);
         }

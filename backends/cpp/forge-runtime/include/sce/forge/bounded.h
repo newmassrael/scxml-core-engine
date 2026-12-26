@@ -388,6 +388,34 @@ public:
         }
     }
 
+    /// Append an element that `write` writes where it stays, where the list holds
+    /// fewer than `Max`, and answer whether it did: a full list is left as it was,
+    /// and `write` is not called. `write` is handed the element, which holds some
+    /// value of its type, and writes the whole of it. What a reader of a list fills
+    /// its elements through, so that none, however large its bounds make it, stands
+    /// anywhere but in the list. The elements of a text are its bytes, and it has
+    /// none of this, as it has no `push`.
+    template <typename F, typename M = L,
+              std::enable_if_t<!Detail::IsText<M>::value && Detail::MakesCopies<M>::value, int> = 0>
+    [[nodiscard]] bool pushWritten(F &&write) {
+        if (size() >= Max) {
+            return false;
+        }
+        if constexpr (Detail::IsInlineList<L>::value) {
+            return list_.pushWritten(std::forward<F>(write));
+        } else if constexpr (std::is_same<value_type, bool>::value) {
+            // A `std::vector<bool>` holds no `bool` that a reference names.
+            bool element = false;
+            std::forward<F>(write)(element);
+            list_.push_back(element);
+            return true;
+        } else {
+            list_.emplace_back();
+            std::forward<F>(write)(list_.back());
+            return true;
+        }
+    }
+
     /// Append every element of `elements`, each taken as an element of the list,
     /// where there is room for all of them, and answer whether there was: a list
     /// without that room refuses them whole and is left as it was. A text takes a
@@ -446,9 +474,9 @@ public:
     /// and `elements` may view the list's own. A `Bounded` within these bounds is
     /// admitted by its type. What an algorithm stores a text through, whose local
     /// holds it in itself (SCE_FORGE.md §3.4.1, "A text local is held to its
-    /// bound").
+    /// bound"), and a reader what it read.
     template <typename V, typename M = L,
-              std::enable_if_t<std::conjunction<Detail::IsInlineList<M>, Detail::IsViewedAs<M, V>>::value, int> = 0>
+              std::enable_if_t<std::conjunction<Detail::MakesCopies<M>, Detail::IsViewedAs<M, V>>::value, int> = 0>
     [[nodiscard]] bool assign(const V &elements) {
         if constexpr (Detail::IsBoundedWithin<V, Max, Min>::value) {
             hold(elements);
@@ -463,19 +491,33 @@ public:
         }
     }
 
+    /// Hold `list` itself, handed over, where it lies within the bounds, and
+    /// answer whether it does: one that does not is refused, and the list held is
+    /// left as it was. A list that grows takes what `list` allocated.
+    template <typename M = L, std::enable_if_t<Detail::MakesCopies<M>::value, int> = 0>
+    [[nodiscard]] bool assign(L &&list) {
+        if (!holds(list)) {
+            return false;
+        }
+        list_ = std::move(list);
+        return true;
+    }
+
     /// Hold a copy of the elements `other` holds, and no other. The bounds of
     /// `other` lie within these, so nothing is refused, and each element is copied
-    /// to where it stays: what an algorithm takes the list another returned
-    /// through.
+    /// to where it stays, or into a list that grows made of them: what an
+    /// algorithm takes the list another returned through.
     template <typename L2, std::size_t Max2, std::size_t Min2, typename M = L,
-              std::enable_if_t<Detail::WithinBounds<Max, Min, Max2, Min2>::value && Detail::IsInlineList<M>::value &&
+              std::enable_if_t<Detail::WithinBounds<Max, Min, Max2, Min2>::value && Detail::MakesCopies<M>::value &&
                                    std::is_same<typename L2::value_type, typename M::value_type>::value,
                                int> = 0>
     void hold(const Bounded<L2, Max2, Min2> &other) {
         if constexpr (std::is_same<L, L2>::value) {
             list_ = other.inner();
-        } else {
+        } else if constexpr (Detail::IsInlineList<L>::value) {
             list_.hold(other);
+        } else {
+            list_ = Detail::listOf<L>(other);
         }
     }
 

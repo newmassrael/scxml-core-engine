@@ -354,11 +354,12 @@ TEST(EventPayloadRefusal, ALiftReadsARecordOrAnswersItsRefusal) {
         {R"({"w":1})", RefusalCode::Missing},
     };
     for (const auto &[text, code] : refused) {
-        Pair untouched{9, 9};
-        const Refusal refusal = EventPayloadFields::liftRecord(text, "Pair", 1, 256, nullptr, untouched, read);
+        Pair place{9, 9};
+        const Refusal refusal = EventPayloadFields::liftRecord(text, "Pair", 1, 256, nullptr, place, read);
         EXPECT_EQ(refusal.code(), code) << text << ": " << refusal.reason();
         EXPECT_FALSE(refusal.empty()) << text;
-        EXPECT_EQ(untouched.v, 9) << text << ": a refused lift writes nothing";
+        EXPECT_EQ(place.v, 9) << text << ": a refused field is left as it was";
+        EXPECT_EQ(place.w, 9) << text << ": and none after it is read";
     }
 }
 

@@ -19,6 +19,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <initializer_list>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -26,8 +27,9 @@
 
 namespace SCE::Latin1Bytes {
 
-/// The text `bytes` spells: each byte the UTF-8 of the character of its code point.
-inline std::string textOf(const std::vector<uint8_t> &bytes) {
+/// The text `bytes` spells: each byte the UTF-8 of the character of its code point. `Bytes` is
+/// any list of bytes: one that grows, one held in place and a view of either alike.
+template <typename Bytes> std::string textOf(const Bytes &bytes) {
     std::string text;
     text.reserve(bytes.size());
     for (const uint8_t byte : bytes) {
@@ -39,6 +41,11 @@ inline std::string textOf(const std::vector<uint8_t> &bytes) {
         }
     }
     return text;
+}
+
+/// The text the bytes written in braces spell.
+inline std::string textOf(std::initializer_list<uint8_t> bytes) {
+    return textOf<std::initializer_list<uint8_t>>(bytes);
 }
 
 /// The bytes `text` spells, written to `out`, which is replaced. An empty string when

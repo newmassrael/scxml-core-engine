@@ -273,6 +273,21 @@ void a_list_holds_another_in_one_copy_of_each_element() {
     CHECK(copies == 2 && local.size() == 2 && local[1].value == 2, "the two take the place of the three, copied once");
 }
 
+void an_element_is_written_where_it_stays() {
+    InlineList<Counted, 2> list;
+    copies = 0;
+    const Counted *written = nullptr;
+    const auto five = [&written](Counted &element) {
+        element.value = 5;
+        written = &element;
+    };
+    CHECK(list.pushWritten(five) && list.size() == 1 && list[0].value == 5, "an element is written");
+    CHECK(written == &list[0] && copies == 0, "where it stays, with no copy of it made");
+    CHECK(list.pushWritten(five) && list.size() == 2, "a second fills the list");
+    written = nullptr;
+    CHECK(!list.pushWritten(five) && list.size() == 2 && written == nullptr, "a third is refused, and is not written");
+}
+
 void lists_compare_as_the_elements_they_hold() {
     InlineList<std::uint8_t, 4> roomy;
     InlineList<std::uint8_t, 2> tight;
@@ -333,6 +348,7 @@ int main() {
     a_list_in_place_starts_at_the_fewest_its_bounds_admit();
     a_copy_reads_the_elements_held_and_no_other();
     a_list_holds_another_in_one_copy_of_each_element();
+    an_element_is_written_where_it_stays();
     lists_compare_as_the_elements_they_hold();
     an_element_no_longer_held_lets_go_of_what_it_kept();
     if (failures != 0) {

@@ -842,21 +842,20 @@ TEST(EventPayloadComposed, AValueAHostBuiltIsCheckedAtEveryDepthBeforeItIsRaised
     EXPECT_EQ(checked, std::vector<std::string>{"due"}) << "an absent value holds nothing to check";
 }
 
-// A machine holds a text, a byte string and a list in a type that holds its bound
-// (docs/adr/0086, section 7.4): each is read into that type at its path, refused past the
-// bound as the plain reader refuses, written as the value it holds, and a list's lower count,
-// which no type holds, is still checked over a list of that type.
-TEST(EventPayloadComposed, AValueIsReadIntoAndWrittenFromTheTypeThatHoldsItsBound) {
+namespace {
+
+/** The values of `AValueIsReadIntoAndWrittenFromTheTypeThatHoldsItsBound`, each held in `Storage`. */
+template <typename Storage> void aValueIsReadIntoAndWrittenFromItsPlace() {
     const std::string data = R"({"name":"abc","blob":"xy","tags":["a","bc"]})";
     EventPayloadFields fields;
     ASSERT_TRUE(EventPayloadFields::decode(data, fields).empty());
 
     EventPayloadValue nameValue;
     ASSERT_TRUE(fields.value("name", nameValue).empty());
-    SCE::Forge::OwnedText<3, SCE::Forge::Heap> name;
+    SCE::Forge::OwnedText<3, Storage> name;
     EXPECT_TRUE(nameValue.readText(3, name).empty());
     EXPECT_EQ(name, "abc");
-    SCE::Forge::OwnedText<2, SCE::Forge::Heap> shortName;
+    SCE::Forge::OwnedText<2, Storage> shortName;
     const Refusal past = nameValue.readText(2, shortName);
     EXPECT_EQ(past.code(), RefusalCode::TooLong);
     EXPECT_EQ(past.reason(), "'name' is 3 bytes, past the 2 its type declares");
@@ -864,18 +863,18 @@ TEST(EventPayloadComposed, AValueIsReadIntoAndWrittenFromTheTypeThatHoldsItsBoun
 
     EventPayloadValue blob;
     ASSERT_TRUE(fields.value("blob", blob).empty());
-    SCE::Forge::OwnedBytes<2, SCE::Forge::Heap> bytes;
+    SCE::Forge::OwnedBytes<2, Storage> bytes;
     EXPECT_TRUE(blob.readBytes(2, bytes).empty());
     EXPECT_EQ(bytes, (std::vector<uint8_t>{'x', 'y'}));
 
     EventPayloadValue tags;
     ASSERT_TRUE(fields.value("tags", tags).empty());
-    SCE::Forge::OwnedList<SCE::Forge::OwnedText<2, SCE::Forge::Heap>, 2, SCE::Forge::Heap> list;
+    SCE::Forge::OwnedList<SCE::Forge::OwnedText<2, Storage>, 2, Storage> list;
     const auto text = [](const EventPayloadValue &v, auto &into) { return v.readText(2, into); };
     EXPECT_TRUE(tags.readList(2, list, text).empty());
     EXPECT_EQ(list.size(), 2u);
     EXPECT_EQ(list[1], "bc");
-    SCE::Forge::OwnedList<SCE::Forge::OwnedText<2, SCE::Forge::Heap>, 1, SCE::Forge::Heap> one;
+    SCE::Forge::OwnedList<SCE::Forge::OwnedText<2, Storage>, 1, Storage> one;
     EXPECT_EQ(tags.readList(1, one, text).code(), RefusalCode::TooMany);
 
     EXPECT_EQ(EventPayloadFields::json(name), "\"abc\"");
@@ -887,4 +886,117 @@ TEST(EventPayloadComposed, AValueIsReadIntoAndWrittenFromTheTypeThatHoldsItsBoun
     EXPECT_EQ(EventPayloadBounds::listWithin("tags", list, 2, 2, nothing), "");
     EXPECT_EQ(EventPayloadBounds::listWithin("tags", list, 3, 3, nothing),
               "'tags' holds 2 elements, fewer than the 3 its type declares");
+}
+
+/** A list of records, each holding a text, a value that may be absent and a list, all held in `Storage`. */
+template <typename Storage> void aListIsReadWhereItsElementsStand() {
+    struct Row {
+        SCE::Forge::OwnedText<3, Storage> name;
+        std::optional<uint8_t> due;
+        SCE::Forge::OwnedList<bool, 2, Storage> marks;
+    };
+
+    const Row *read = nullptr;
+    const auto row = [&read](const EventPayloadValue &v, Row &into) {
+        read = &into;
+        return v.readRecord(nullptr, [&into](const EventPayloadFields &fields) {
+            EventPayloadValue field;
+            Refusal refusal = fields.value("name", field);
+            if (refusal.empty()) {
+                refusal = field.readText(3, into.name);
+            }
+            if (refusal.empty()) {
+                refusal = fields.value("due", field);
+            }
+            if (refusal.empty()) {
+                refusal = field.readOptional(into.due,
+                                             [](const EventPayloadValue &p, uint8_t &n) { return p.readInteger(n); });
+            }
+            if (refusal.empty()) {
+                refusal = fields.value("marks", field);
+            }
+            if (refusal.empty()) {
+                refusal = field.readList(2, into.marks,
+                                         [](const EventPayloadValue &e, bool &mark) { return e.readBool(mark); });
+            }
+            return refusal;
+        });
+    };
+    const auto rowsOf = [](const std::string &data, EventPayloadValue &rows) {
+        EventPayloadFields fields;
+        const Refusal refusal = EventPayloadFields::decode(data, fields);
+        return refusal.empty() ? fields.value("rows", rows) : refusal;
+    };
+
+    SCE::Forge::OwnedList<Row, 3, Storage> rows;
+    const std::string two =
+        R"({"rows":[{"name":"abc","due":7,"marks":[true,false]},{"name":"d","due":null,"marks":[]}]})";
+    EventPayloadValue value;
+    ASSERT_TRUE(rowsOf(two, value).empty());
+    EXPECT_EQ(value.readList(3, rows, row), "");
+    ASSERT_EQ(rows.size(), 2u);
+    EXPECT_EQ(rows[0].name, "abc");
+    EXPECT_EQ(rows[0].due, std::optional<uint8_t>(7u));
+    ASSERT_EQ(rows[0].marks.size(), 2u);
+    EXPECT_TRUE(rows[0].marks[0]);
+    EXPECT_FALSE(rows[0].marks[1]);
+    EXPECT_EQ(rows[1].name, "d");
+    EXPECT_FALSE(rows[1].due.has_value());
+    EXPECT_TRUE(rows[1].marks.empty());
+    EXPECT_EQ(read, &rows[1]) << "the last element was read where it stands in the list";
+
+    // One element short of the list before it: nothing of what an element's place held before is
+    // left in what is read there.
+    const std::string shorter = R"({"rows":[{"name":"","due":null,"marks":[true]}]})";
+    ASSERT_TRUE(rowsOf(shorter, value).empty());
+    EXPECT_EQ(value.readList(3, rows, row), "");
+    ASSERT_EQ(rows.size(), 1u);
+    EXPECT_TRUE(rows[0].name.empty());
+    EXPECT_FALSE(rows[0].due.has_value());
+    EXPECT_EQ(rows[0].marks.size(), 1u);
+
+    const std::string past =
+        R"({"rows":[{"name":"a","due":1,"marks":[]},{"name":"b","due":2,"marks":[true,true,true]}]})";
+    ASSERT_TRUE(rowsOf(past, value).empty());
+    const Refusal refusal = value.readList(3, rows, row);
+    EXPECT_EQ(refusal.code(), RefusalCode::TooMany);
+    EXPECT_EQ(refusal.pointer(), "/rows/1/marks");
+    EXPECT_TRUE(rows.empty()) << "a refused list leaves its place empty";
+
+    std::optional<uint8_t> due = 5;
+    const std::string wide = R"({"rows":256})";
+    ASSERT_TRUE(rowsOf(wide, value).empty());
+    EXPECT_NE(value.readOptional(due, [](const EventPayloadValue &p, uint8_t &n) { return p.readInteger(n); }), "");
+    EXPECT_FALSE(due.has_value()) << "and a refused value that may be absent leaves its place absent";
+}
+
+}  // namespace
+
+// A machine holds a text, a byte string and a list in a type that holds its bound
+// (docs/adr/0086, section 7.4), in the value itself or in a list that grows (section 16.12):
+// each is read into that type at its path, refused past the bound as the plain reader refuses,
+// written as the value it holds, and a list's lower count, which no type holds, is still
+// checked over a list of that type.
+TEST(EventPayloadComposed, AValueIsReadIntoAndWrittenFromTheTypeThatHoldsItsBound) {
+    {
+        SCOPED_TRACE("held in place");
+        aValueIsReadIntoAndWrittenFromItsPlace<SCE::Forge::Inline>();
+    }
+    {
+        SCOPED_TRACE("held in a list that grows");
+        aValueIsReadIntoAndWrittenFromItsPlace<SCE::Forge::Heap>();
+    }
+}
+
+// Each element of a list is read where it stands in the list (docs/adr/0086, section 16.12),
+// so a list as large as its bounds is held once while it is read, whichever storage holds it.
+TEST(EventPayloadComposed, AListIsReadWhereItsElementsStand) {
+    {
+        SCOPED_TRACE("held in place");
+        aListIsReadWhereItsElementsStand<SCE::Forge::Inline>();
+    }
+    {
+        SCOPED_TRACE("held in a list that grows");
+        aListIsReadWhereItsElementsStand<SCE::Forge::Heap>();
+    }
 }
