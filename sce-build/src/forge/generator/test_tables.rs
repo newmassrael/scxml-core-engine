@@ -552,12 +552,14 @@ pub(super) fn test_case_configuration<'i>(
 /// One module parameter of a suite, as its unit writes it.
 pub(super) struct ModuleParameterRow<'m> {
     pub(super) id: &'m str,
-    /// Its default as the language writes the saved value of its type, or none
-    /// where the suite gives it none: the unit then sets no value of it, and a
-    /// run is given one or has none.
+    /// Its default as the language writes the value its runtime takes, the saved
+    /// value of its type, or, where the runtime judges a value by the suite's
+    /// table, the canonical one; or none where the suite gives it none: the unit
+    /// then holds no value of it, and a run is given one or has none.
     pub(super) value: Option<String>,
-    /// What reads a value of it the runner is given, with a default or with
-    /// none.
+    /// What a value of it the runner is given is read by, with a default or with
+    /// none: the call of its reader, or, where the runtime judges a value by the
+    /// suite's table, its type there.
     pub(super) reader: String,
 }
 

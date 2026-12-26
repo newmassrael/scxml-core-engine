@@ -21,7 +21,7 @@
 use sce_portable_bytes::{BoundedList, Inline, SceString};
 use sce_rust_runtime::json::{self, Value};
 use sce_rust_runtime::test::{
-    run_suite_with_traces, Execute, Features, ModuleParameters, Suite, Trace, TraceMessage,
+    run_suite_with_traces, Execute, Features, GivenValues, Suite, Trace, TraceMessage,
     TracePayload, TraceRefusal, Verdict,
 };
 use sce_rust_tests::integration::static_datamodel::{
@@ -396,7 +396,8 @@ fn a_trace_of_every_form_replays_to_the_values_it_holds() {
     let text = trace.canonical_text();
     let suite = Suite {
         name: "forms_suite".to_string(),
-        module_parameters: ModuleParameters::default(),
+        features: Vec::new(),
+        module_parameters: Vec::new(),
         executes: vec![Execute {
             test_case: replays_every_form::test_case(),
             guard: None,
@@ -407,9 +408,9 @@ fn a_trace_of_every_form_replays_to_the_values_it_holds() {
         &suite,
         &Features::default(),
         |_: &str| Trace::parse(&text),
-        &ModuleParameters::default(),
+        &GivenValues::default(),
     )
-    .expect("no override is given");
+    .expect("nothing is asked that does not fit");
     assert_eq!(results.len(), 1);
     assert_eq!(
         results[0].result.verdict,

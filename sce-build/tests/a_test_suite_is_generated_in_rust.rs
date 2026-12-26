@@ -5,10 +5,10 @@
 //! §11.9, §12.2, §12.6 slice 6): a test configuration's unit declares the
 //! configuration the profile's runtime reads, the factory of its components'
 //! machines and the module parameters they read; a test case's unit its entry
-//! of the runner, through its configuration's unit; a suite's unit its module
-//! parameters at their defaults, as saved values of their types, and its test
-//! cases in run order, each with its guard and its selection. A port type
-//! writes no file. The twin of `a_test_suite_is_generated_in_cpp.rs`, over the
+//! of the runner, through its configuration's unit; a suite's unit the features
+//! its test cases are selected by, its module parameters, each with its type and
+//! its default, and its test cases in run order, each with its guard and its
+//! selection. A port type writes no file. The twin of `a_test_suite_is_generated_in_cpp.rs`, over the
 //! same fixtures.
 //!
 //! What the generated tables do when they run is held by
@@ -308,21 +308,57 @@ fn enabled(feature: &str) -> String {
     format!("::sce_rust_runtime::test::enabled(world, \"{feature}\")")
 }
 
-/// §11.8, P11: a suite holds its module parameters at their defaults and its
-/// test cases in run order, each with its guard and its selection over the
-/// features, the outermost join of a selection bare as a closure body is; the
-/// feature model writes no unit, so none is named.
+/// The entry of the feature `name` in a suite's table, which requires
+/// `requires`, the expression of a list.
+fn feature(name: &str, requires: &str) -> String {
+    format!(
+        "::sce_rust_runtime::test::Feature {{\n                \
+         name: \"{name}\".to_string(),\n                requires: {requires},\n            }},"
+    )
+}
+
+/// The entry of the module parameter `id` in a suite's table: its type
+/// `parameter_type`, a variant of `ModuleParameterType`, and its default, the
+/// expression of an optional.
+fn parameter(id: &str, parameter_type: &str, default: &str) -> String {
+    format!(
+        "::sce_rust_runtime::test::ModuleParameter {{\n                \
+         id: \"{id}\".to_string(),\n                \
+         parameter_type: ::sce_rust_runtime::test::ModuleParameterType::{parameter_type},\n                \
+         default: {default},\n            }},"
+    )
+}
+
+/// The type of an integer module parameter, by the runtime's name for it.
+fn integer(name: &str) -> String {
+    format!("Integer(::sce_rust_runtime::test::IntegerType::{name})")
+}
+
+/// A default written by the writer `form` of the canonical form of a value.
+fn written(form: &str, value: &str) -> String {
+    format!("Some(::sce_rust_runtime::test::canonical::{form}({value}))")
+}
+
+/// §11.8, §12.4, P11: a suite holds the features of its feature model, each
+/// with what it requires, its module parameters with their types and defaults,
+/// and its test cases in run order, each with its guard and its selection over
+/// the features, the outermost join of a selection bare as a closure body is;
+/// the feature model writes no unit, so none is named.
 #[test]
 fn a_suite_holds_its_cases_in_order_with_guards_and_selections() {
     let suite = unit("runtime_suite");
     for needle in [
-        "pub fn suite() -> ::sce_rust_runtime::test::Suite {",
-        "let mut module_parameters = ::sce_rust_runtime::test::ModuleParameters::default();",
-        "module_parameters.set(\"job\", <u32 as \
-         ::sce_rust_runtime::saved_state::SavedValue>::to_saved(&7));",
-        "name: \"runtime_suite\".to_string(),",
+        "pub fn suite() -> ::sce_rust_runtime::test::Suite {".to_string(),
+        "name: \"runtime_suite\".to_string(),".to_string(),
+        feature("ptcs", "Vec::new()"),
+        feature("removal", "vec![\"ptcs\".to_string()]"),
+        feature("guard", "Vec::new()"),
+        parameter("job", &integer("Uint32"), &written("integer", "7_u32")),
     ] {
-        assert!(suite.contains(needle), "runtime_suite holds `{needle}`");
+        assert!(
+            suite.contains(&needle),
+            "runtime_suite holds `{needle}`:\n{suite}"
+        );
     }
     assert!(!suite.contains("runtime_features"), "{suite}");
     let executes = [
@@ -348,26 +384,21 @@ fn a_suite_holds_its_cases_in_order_with_guards_and_selections() {
 }
 
 /// docs/SCE_TTCN3_LANE.md §4: a suite's unit is the runner program's: its
-/// `main` hands the runner the suite and the reader of each module parameter's
-/// value, a literal of its type, which an undeclared parameter is refused by.
+/// `main` hands the runner the suite, whose table says all a value given on the
+/// command line is judged by, so the unit writes no reader of one.
 #[test]
 fn a_suite_is_the_runner_program_of_its_traces() {
     let suite = unit("runtime_suite");
     for needle in [
-        "pub fn module_parameter(id: &str, literal: &str) -> \
-         Result<::sce_rust_runtime::test::ModuleParameterValue, \
-         ::sce_rust_runtime::test::OverrideRefusal> {",
-        "\"job\" => ::sce_rust_runtime::test::runner::integer_parameter::<u32>(id, literal),",
-        "_ => Err(::sce_rust_runtime::test::runner::undeclared_parameter(id)),",
         "pub fn main() -> ::std::process::ExitCode {",
-        "::sce_rust_runtime::test::runner::main(&suite(), module_parameter, \
-         ::std::env::args().skip(1))",
+        "::sce_rust_runtime::test::runner::main(&suite(), ::std::env::args().skip(1))",
     ] {
         assert!(
             suite.contains(needle),
             "runtime_suite holds `{needle}`:\n{suite}"
         );
     }
+    assert!(!suite.contains("fn module_parameter"), "{suite}");
 }
 
 /// A suite whose selection joins a join keeps the inner one in parentheses,
@@ -401,10 +432,9 @@ fn a_selection_keeps_its_inner_joins_and_an_empty_suite_its_empty_tables() {
         "{text}"
     );
     assert!(
-        text.contains("module_parameters: ::sce_rust_runtime::test::ModuleParameters::default(),"),
-        "a suite that declares no module parameter gives none: {text}"
+        text.contains("module_parameters: Vec::new(),"),
+        "a suite that declares no module parameter holds none: {text}"
     );
-    assert!(!text.contains("let mut module_parameters"), "{text}");
 
     let empty = r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
@@ -414,24 +444,20 @@ fn a_selection_keeps_its_inner_joins_and_an_empty_suite_its_empty_tables() {
     let path = dir.path().join("empty_suite.scxml");
     std::fs::write(&path, empty).expect("the suite is written");
     let text = file_at(&path, "empty_suite");
-    assert!(text.contains("executes: Vec::new(),"), "{text}");
-    assert!(
-        text.contains(
-            "pub fn module_parameter(id: &str, _literal: &str) -> \
-             Result<::sce_rust_runtime::test::ModuleParameterValue, \
-             ::sce_rust_runtime::test::OverrideRefusal> {\n    \
-             Err(::sce_rust_runtime::test::runner::undeclared_parameter(id))\n}"
-        ),
-        "a suite that declares no module parameter refuses every value: {text}"
-    );
+    for table in ["features", "module_parameters", "executes"] {
+        assert!(
+            text.contains(&format!("        {table}: Vec::new(),")),
+            "an empty suite has no {table}: {text}"
+        );
+    }
 }
 
-/// §11.8, §12.2: each module parameter's default is the saved value of its
-/// type, the one a machine's saved state writes a value of that type as: an
-/// integer by the writer of its type, a value of an enum as the name its
-/// document declares for the variant, and a byte string as its Latin-1 text.
+/// §11.8, §12.2, §12.5: each module parameter has its type, by which the runtime
+/// judges every value of it, an enum with the names of its variants in the
+/// order its document declares them; and its default in the canonical form of
+/// that type, by the writer a message's value of it is written by.
 #[test]
-fn a_module_parameter_default_is_the_saved_value_of_its_type() {
+fn a_module_parameter_has_its_type_and_the_canonical_form_of_its_default() {
     let dir = tempfile::tempdir().expect("a directory");
     let suite = format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -456,71 +482,65 @@ fn a_module_parameter_default_is_the_saved_value_of_its_type() {
     std::fs::write(&path, suite).expect("the suite is written");
     let text = file_at(&path, "typed_defaults");
     for needle in [
-        "module_parameters.set(\"armed\", ::sce_rust_runtime::json::Value::Bool(true));",
-        "module_parameters.set(\"offset\", <i8 as \
-         ::sce_rust_runtime::saved_state::SavedValue>::to_saved(&-5));",
-        "module_parameters.set(\"widest\", <u64 as \
-         ::sce_rust_runtime::saved_state::SavedValue>::to_saved(&18446744073709551615));",
-        "module_parameters.set(\"label\", \
-         ::sce_rust_runtime::json::Value::Text(\"nightly\".to_string()));",
-        "module_parameters.set(\"key\", \
-         ::sce_rust_runtime::saved_state::bytes_to_saved(b\"\\x0a\\xff\"));",
-        "module_parameters.set(\"color\", \
-         ::sce_rust_runtime::json::Value::Text(\"green\".to_string()));",
-        &execute("answers_the_job", "None", "None"),
-        // The runner reads each value given on its command line by its type.
-        "\"armed\" => ::sce_rust_runtime::test::runner::bool_parameter(id, literal),",
-        "\"offset\" => ::sce_rust_runtime::test::runner::integer_parameter::<i8>(id, literal),",
-        "\"widest\" => ::sce_rust_runtime::test::runner::integer_parameter::<u64>(id, literal),",
-        "\"label\" => Ok(::sce_rust_runtime::test::runner::text_parameter(literal)),",
-        "\"key\" => ::sce_rust_runtime::test::runner::bytes_parameter(id, literal),",
-        "\"color\" => Ok(::sce_rust_runtime::test::runner::enum_parameter(literal)),",
+        parameter("job", &integer("Uint32"), &written("integer", "7_u32")),
+        parameter("armed", "Bool", &written("boolean", "true")),
+        parameter("offset", &integer("Int8"), &written("integer", "-5_i8")),
+        parameter(
+            "widest",
+            &integer("Uint64"),
+            &written("integer", "18446744073709551615_u64"),
+        ),
+        parameter(
+            "label",
+            "Text { bound: 8 }",
+            &written("text", "\"nightly\""),
+        ),
+        parameter(
+            "key",
+            "Bytes { bound: 2 }",
+            &written("bytes", "b\"\\x0a\\xff\""),
+        ),
+        parameter(
+            "color",
+            "Enum { name: \"paint_color\".to_string(), variants: vec![\"red\".to_string(), \
+             \"green\".to_string(), \"blue\".to_string()] }",
+            &written("enumerated", "\"green\""),
+        ),
+        execute("answers_the_job", "None", "None"),
     ] {
         assert!(
-            text.contains(needle),
+            text.contains(&needle),
             "typed_defaults holds `{needle}`:\n{text}"
         );
     }
     assert!(
-        !text.contains("paint_color"),
-        "an enum's default is its variant's name, so its unit is not named"
+        !text.contains("super::paint_color"),
+        "an enum is known by its names, so its unit is not read"
     );
 }
 
-/// §11.8, docs/adr/0247, D12: a module parameter with no default is set to no
-/// value by the suite's unit, which reads one the runner is given for it as it
-/// reads one of any other.
+/// §11.8, docs/adr/0247, D12: a module parameter with no default has none in the
+/// suite's table, which says what a value given for it is judged by as it says
+/// it of any other.
 #[test]
-fn a_module_parameter_with_no_default_is_given_no_value() {
+fn a_module_parameter_with_no_default_has_none_in_the_table() {
     let dir = tempfile::tempdir().expect("a directory");
     let path = common::profile_suite::write_suite_without_defaults(dir.path(), &runtime_dir());
     let text = file_at(&path, "no_defaults");
     for needle in [
-        "module_parameters.set(\"run_label\", \
-         ::sce_rust_runtime::json::Value::Text(\"nightly\".to_string()));",
-        "\"job\" => ::sce_rust_runtime::test::runner::integer_parameter::<u32>(id, literal),",
-        "\"key\" => ::sce_rust_runtime::test::runner::bytes_parameter(id, literal),",
+        parameter("job", &integer("Uint32"), "None"),
+        parameter(
+            "run_label",
+            "Text { bound: 8 }",
+            &written("text", "\"nightly\""),
+        ),
+        parameter("key", "Bytes { bound: 2 }", "None"),
     ] {
         assert!(
-            text.contains(needle),
+            text.contains(&needle),
             "no_defaults holds `{needle}`:\n{text}"
         );
     }
-    for id in ["job", "key"] {
-        assert!(
-            !text.contains(&format!("module_parameters.set(\"{id}\"")),
-            "the unit makes up no value of `{id}`:\n{text}"
-        );
-    }
-
-    let path = common::profile_suite::write_suite_of_one_text(dir.path());
-    let text = file_at(&path, "one_text");
-    assert!(
-        text.contains(
-            "        module_parameters: ::sce_rust_runtime::test::ModuleParameters::default(),\n"
-        ) && !text.contains("let mut module_parameters"),
-        "a suite with no default holds an empty table, and no variable nothing sets:\n{text}"
-    );
 }
 
 /// §11.6, docs/adr/0247, D12: the tables of a configuration hold no value a map
@@ -592,9 +612,11 @@ fn the_kind_examples_generate_their_tables() {
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("kind-examples");
     let suite = file_at(&examples.join("test-suite.scxml"), "test_suite");
     for needle in [
-        "module_parameters.set(\"elapsed_limit\", <u32 as \
-         ::sce_rust_runtime::saved_state::SavedValue>::to_saved(&500));"
-            .to_string(),
+        parameter(
+            "elapsed_limit",
+            &integer("Uint32"),
+            &written("integer", "500_u32"),
+        ),
         execute(
             "test_case",
             "Some(10000000)",

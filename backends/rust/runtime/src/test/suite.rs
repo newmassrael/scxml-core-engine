@@ -17,13 +17,13 @@
 //! ([`super::runner`]).
 
 use std::collections::BTreeSet;
-use std::fmt;
 use std::sync::{Arc, PoisonError};
 
 use super::crossing::Codecs;
-use super::module_parameters::ModuleParameters;
+use super::module_parameters::{GivenValues, ModuleParameter, ModuleParameters};
 use super::port::Duration;
 use super::recorder::RecordingAdapter;
+use super::refusal::{FeatureMisfit, Misfit, Refusal, Refusals, ValueMisfit};
 use super::run::{
     Configuration, LogKind, LogRecord, MachineFactory, SystemAdapter, TestCaseResult, TestCaseRun,
     MTC_NAME,
@@ -33,8 +33,19 @@ use super::trace::{InputReader, Trace, TraceAdapter, TraceRefusal};
 use super::verdict::Verdict;
 
 /// The features a world of a suite's feature model enables (ADR 0057 §2): a
-/// configuration of the model, closed under its `requires` edges.
+/// configuration of the model, closed under its `requires` edges, which a run
+/// is refused in where it is not ([`Suite::judged`]).
 pub type Features = BTreeSet<String>;
+
+/// A feature of the suite's feature model (docs/adr/0057, §2).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Feature {
+    /// Its name.
+    pub name: String,
+    /// The features it requires directly, by name: a world that has it has each
+    /// of them.
+    pub requires: Vec<String>,
+}
 
 /// Whether `world` enables `feature`: the one test a selection is made of.
 pub fn enabled(world: &Features, feature: &str) -> bool {
@@ -81,14 +92,17 @@ pub struct Execute {
     pub selection: Option<Selection>,
 }
 
-/// A `test-suite` (§11.8): its test cases in run order and its module
-/// parameters at their defaults.
+/// A `test-suite` (§11.8): the features its test cases are selected by, its
+/// module parameters, and its test cases in run order.
 #[derive(Clone, Default)]
 pub struct Suite {
     /// The suite's name.
     pub name: String,
-    /// The module parameters at their defaults.
-    pub module_parameters: ModuleParameters,
+    /// The features of its feature model, in the model's order; none where it
+    /// imports no model.
+    pub features: Vec<Feature>,
+    /// The module parameters it declares, in its document's order.
+    pub module_parameters: Vec<ModuleParameter>,
     /// The test cases, in run order.
     pub executes: Vec<Execute>,
 }
@@ -102,31 +116,150 @@ pub struct CaseResult {
     pub result: TestCaseResult,
 }
 
-/// An override of a module parameter the suite does not declare: the caller's
-/// mistake, not a verdict of any test case, so no case is run.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct OverrideRefusal(String);
-
-impl OverrideRefusal {
-    /// Refuse, saying why: a value given a module parameter that the suite does
-    /// not declare, or that is no value of its declared type.
-    pub fn new(reason: impl Into<String>) -> Self {
-        Self(reason.into())
+impl Suite {
+    /// What of the suite `world` selects, in the suite's order (P11).
+    fn selected(&self, world: &Features) -> Vec<&Execute> {
+        self.executes
+            .iter()
+            .filter(|execute| execute.selection.is_none_or(|selects| selects(world)))
+            .collect()
     }
 
-    /// Why.
-    pub fn reason(&self) -> &str {
-        &self.0
+    /// The module parameters a run of the test cases `world` selects hands its
+    /// components: what `given` gives each the suite declares, and its default
+    /// where it gives none.
+    ///
+    /// Everything that does not fit is refused at once (docs/adr/0247, D4): a
+    /// feature of the world the suite does not have or whose requirements the
+    /// world does not have; a value that does not belong to the type of its
+    /// parameter, whether a test case reads it or not; a value of a parameter
+    /// the suite does not declare; and a parameter a selected test case reads
+    /// that has neither a value nor a default. This is the judgement every
+    /// runner of this module makes before its first test case, so what it
+    /// takes no run of it refuses.
+    pub fn judged(
+        &self,
+        world: &Features,
+        given: &GivenValues,
+    ) -> Result<ModuleParameters, Refusals> {
+        let mut refusals = self.world_refused(world);
+        let mut parameters = ModuleParameters::default();
+        for parameter in &self.module_parameters {
+            match parameter.value(given) {
+                Ok(Some(value)) => parameters.set(parameter.id.clone(), value),
+                Ok(None) => {
+                    if let Some(reader) = self.reader_of(world, &parameter.id) {
+                        refusals.push(unread(
+                            &parameter.id,
+                            ValueMisfit::Missing,
+                            format!("{reader} reads it and it has no default"),
+                        ));
+                    }
+                }
+                Err(refusal) => refusals.push(refusal),
+            }
+        }
+        for id in self.undeclared(world, given) {
+            refusals.push(if given.has(id) {
+                unread(
+                    id,
+                    ValueMisfit::Unknown,
+                    "the suite declares no such module parameter".to_string(),
+                )
+            } else {
+                unread(
+                    id,
+                    ValueMisfit::Missing,
+                    "a test case reads it and the suite does not declare it".to_string(),
+                )
+            });
+        }
+        Refusals::of(refusals)?;
+        Ok(parameters)
+    }
+
+    /// What of `world` is no world of the suite: a feature whose requirements
+    /// it does not have, in the suite's order, and then each the suite does not
+    /// have, by name.
+    fn world_refused(&self, world: &Features) -> Vec<Refusal> {
+        let refused = |name: &str, misfit: FeatureMisfit, detail: String| Refusal {
+            name: name.to_string(),
+            misfit: Misfit::Feature(misfit),
+            detail,
+        };
+        let open = self
+            .features
+            .iter()
+            .filter(|feature| enabled(world, &feature.name))
+            .filter_map(|feature| {
+                let missing: Vec<&str> = feature
+                    .requires
+                    .iter()
+                    .map(String::as_str)
+                    .filter(|required| !enabled(world, required))
+                    .collect();
+                (!missing.is_empty()).then(|| {
+                    refused(
+                        &feature.name,
+                        FeatureMisfit::RequirementMissing,
+                        format!(
+                            "{} requires {}, which the world does not have",
+                            feature.name,
+                            missing.join(" and ")
+                        ),
+                    )
+                })
+            });
+        let unknown = world
+            .iter()
+            .filter(|name| !self.features.iter().any(|feature| feature.name == **name))
+            .map(|name| {
+                refused(
+                    name,
+                    FeatureMisfit::Unknown,
+                    "the suite has no such feature".to_string(),
+                )
+            });
+        open.chain(unknown).collect()
+    }
+
+    /// The first test case `world` selects that reads the module parameter
+    /// `id`, by name.
+    fn reader_of(&self, world: &Features, id: &str) -> Option<&str> {
+        self.selected(world)
+            .into_iter()
+            .map(|execute| &execute.test_case)
+            .find(|test_case| test_case.module_parameters.iter().any(|read| read == id))
+            .map(|test_case| test_case.name.as_str())
+    }
+
+    /// The module parameters the suite does not declare, by name, that `given`
+    /// gives a value or a selected test case reads. A generated suite declares
+    /// every one its test cases read, which the build has checked.
+    fn undeclared<'s>(&'s self, world: &'s Features, given: &'s GivenValues) -> BTreeSet<&'s str> {
+        self.selected(world)
+            .into_iter()
+            .flat_map(|execute| &execute.test_case.module_parameters)
+            .map(String::as_str)
+            .chain(given.names())
+            .filter(|id| {
+                !self
+                    .module_parameters
+                    .iter()
+                    .any(|parameter| parameter.id == **id)
+            })
+            .collect()
     }
 }
 
-impl fmt::Display for OverrideRefusal {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+/// The refusal of the module parameter `id`, of which no value was read.
+fn unread(id: &str, misfit: ValueMisfit, detail: String) -> Refusal {
+    Refusal {
+        name: id.to_string(),
+        misfit: Misfit::ModuleParameter(misfit),
+        detail,
     }
 }
-
-impl std::error::Error for OverrideRefusal {}
 
 impl CaseResult {
     /// The test log of this run of the test case in the suite `suite`, in its
@@ -167,19 +300,20 @@ fn refused(test_case: &str, why: String) -> CaseResult {
 /// from `NOW = 0` with fresh entities against the adapter `adapters` builds
 /// for it, given the test case's name, so that no case sees another's trace.
 /// Each component reads the suite's module parameters, with the values
-/// `overrides` gives in place of their defaults.
+/// `given` holds in place of their defaults.
 ///
-/// A test case whose components read a module parameter the run has no value
-/// for ends with `error` (P13) before any component is created, as does one
-/// for which `adapters` builds no adapter. An override of a module parameter
-/// the suite does not declare is refused before any case runs.
+/// Before any test case runs, everything of `world` and of `given` that does
+/// not fit the suite is refused at once, a module parameter a selected test
+/// case reads and that has no value among it ([`Suite::judged`]). A test case
+/// for which `adapters` builds no adapter ends with `error` (P13) before any
+/// of its components is created.
 pub fn run_suite(
     suite: &Suite,
     world: &Features,
     mut adapters: impl FnMut(&str) -> Option<Box<dyn SystemAdapter>>,
-    overrides: &ModuleParameters,
-) -> Result<Vec<CaseResult>, OverrideRefusal> {
-    let ran = run_selected(suite, world, overrides, |test_case| {
+    given: &GivenValues,
+) -> Result<Vec<CaseResult>, Refusals> {
+    let ran = run_selected(suite, world, given, |test_case| {
         adapters(&test_case.name)
             .map(|adapter| (adapter, ()))
             .ok_or_else(|| "no system adapter is given for the test case".to_string())
@@ -197,15 +331,15 @@ pub fn run_suite(
 /// does not fit its configuration (a port that is no system port of it, a type
 /// its port does not take, a value that does not belong to its type) ends with
 /// `error` (P13) before any component is created, its log line naming why.
-/// So does one whose components read a module parameter the run has no value
-/// for, as under [`run_suite`], before its trace is asked for.
+/// What does not fit of `world` and of `given` is refused as under
+/// [`run_suite`], before any trace is asked for.
 pub fn run_suite_with_traces(
     suite: &Suite,
     world: &Features,
     mut traces: impl FnMut(&str) -> Result<Trace, TraceRefusal>,
-    overrides: &ModuleParameters,
-) -> Result<Vec<CaseResult>, OverrideRefusal> {
-    let ran = run_selected(suite, world, overrides, |test_case| {
+    given: &GivenValues,
+) -> Result<Vec<CaseResult>, Refusals> {
+    let ran = run_selected(suite, world, given, |test_case| {
         let player = played(suite, test_case, &mut traces)?;
         Ok((Box::new(player) as Box<dyn SystemAdapter>, ()))
     })?;
@@ -232,9 +366,9 @@ pub fn record_suite_with_traces(
     suite: &Suite,
     world: &Features,
     mut traces: impl FnMut(&str) -> Result<Trace, TraceRefusal>,
-    overrides: &ModuleParameters,
-) -> Result<Vec<RecordedCase>, OverrideRefusal> {
-    let ran = run_selected(suite, world, overrides, |test_case| {
+    given: &GivenValues,
+) -> Result<Vec<RecordedCase>, Refusals> {
+    let ran = run_selected(suite, world, given, |test_case| {
         let player = played(suite, test_case, &mut traces)?;
         let recorder = RecordingAdapter::wrapping(Box::new(player), test_case.codecs);
         let record = recorder.record();
@@ -284,41 +418,13 @@ type Adapted<S> = Result<(Box<dyn SystemAdapter>, S), String>;
 fn run_selected<S>(
     suite: &Suite,
     world: &Features,
-    overrides: &ModuleParameters,
+    given: &GivenValues,
     mut adapter_of: impl FnMut(&TestCase) -> Adapted<S>,
-) -> Result<Vec<(CaseResult, Option<S>)>, OverrideRefusal> {
-    let mut parameters = suite.module_parameters.clone();
-    for (id, value) in overrides.values() {
-        if !parameters.has(id) {
-            return Err(OverrideRefusal(format!(
-                "overrides the module parameter '{id}', which the suite '{}' does not declare",
-                suite.name
-            )));
-        }
-        parameters.set(id.clone(), value.clone());
-    }
+) -> Result<Vec<(CaseResult, Option<S>)>, Refusals> {
+    let parameters = suite.judged(world, given)?;
     let mut results = Vec::new();
-    for execute in &suite.executes {
-        if execute.selection.is_some_and(|selects| !selects(world)) {
-            continue;
-        }
+    for execute in suite.selected(world) {
         let test_case = &execute.test_case;
-        if let Some(missing) = test_case
-            .module_parameters
-            .iter()
-            .find(|id| !parameters.has(id))
-        {
-            results.push((
-                refused(
-                    &test_case.name,
-                    format!(
-                        "the test case reads the module parameter '{missing}', which is given no value"
-                    ),
-                ),
-                None,
-            ));
-            continue;
-        }
         let (adapter, kept) = match adapter_of(test_case) {
             Ok(adapted) => adapted,
             Err(why) => {

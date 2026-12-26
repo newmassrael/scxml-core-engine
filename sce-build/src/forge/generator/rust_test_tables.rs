@@ -21,6 +21,7 @@
 
 use super::rust_test_template::{
     rust_literal as literal, rust_octets_read, rust_octets_written, RustCanonical, RustReading,
+    CANONICAL,
 };
 use super::test_tables::{
     configuration_rows, execute_rows, module_parameter_rows, selection_body,
@@ -355,16 +356,28 @@ pub(super) fn render_test_case_rust(
 
 // ── §11.8: the suite ───────────────────────────────────────────
 
-/// The unit of the test suite `m`: its module parameters at their defaults,
-/// and its test cases in run order, each with its guard and its selection.
+/// The unit of the test suite `m`, whose imports are `imports`: the features of
+/// its feature model, each with what it requires; its module parameters, each
+/// with its type and its default; and its test cases in run order, each with
+/// its guard and its selection.
 pub(super) fn render_test_suite_rust(
     env: &minijinja::Environment,
     m: &TestSuiteModel,
     imports: &[ImportContext],
 ) -> Result<String, ForgeError> {
-    let rows = module_parameter_rows(m, "Rust", saved_default, parameter_reader)?;
+    let rows = module_parameter_rows(m, "Rust", canonical_default, |ty| {
+        declared_type(ty, imports)
+    })?;
     let parameters: Vec<serde_json::Value> =
         rows.iter().map(|row| row.json(literal(row.id))).collect();
+    let features: Vec<serde_json::Value> = imports
+        .iter()
+        .flat_map(|import| &import.feature_declarations)
+        .map(|feature| {
+            let requires: Vec<String> = feature.requires.iter().map(|name| owned(name)).collect();
+            serde_json::json!({ "name": literal(&feature.name), "requires": requires.join(", ") })
+        })
+        .collect();
     let executes: Vec<serde_json::Value> = execute_rows(m, imports)?
         .into_iter()
         .map(|execute| {
@@ -393,36 +406,42 @@ pub(super) fn render_test_suite_rust(
     let mut ctx = l.base_context(&m.name);
     ctx.insert("suite_name".into(), m.name.clone().into());
     ctx.insert("name_literal".into(), literal(&m.name).into());
-    ctx.insert(
-        "defaults".into(),
-        rows.iter().any(|row| row.value.is_some()).into(),
-    );
+    ctx.insert("features".into(), serde_json::Value::Array(features));
     ctx.insert("parameters".into(), serde_json::Value::Array(parameters));
     ctx.insert("executes".into(), serde_json::Value::Array(executes));
     l.render(env, "test_suite", ctx)
 }
 
-/// The runner's reader of a value of a module parameter of type `ty`, given
-/// on its command line as a literal of docs/SCE_TEST_PROFILE.md §11.4
-/// (docs/SCE_TTCN3_LANE.md §4): an expression of the saved value of `ty` the
-/// literal `literal` is, or of why it is none, for the module parameter `id`,
-/// by the readers of `sce_rust_runtime::test::runner`. `None` for the types
-/// [`saved_default`] has no value of, of which no suite declares a module
-/// parameter.
-fn parameter_reader(ty: &ValueType) -> Option<String> {
-    const RUNNER: &str = "::sce_rust_runtime::test::runner";
+/// The default `value` of a module parameter of type `ty`, a literal of
+/// docs/SCE_TEST_PROFILE.md §11.4, in the canonical form of its type (§12.5),
+/// by the writers a message's value is written by. `None` for a type a suite
+/// declares no module parameter of, and for a literal that is none of its type.
+fn canonical_default(ty: &ValueType, value: &str) -> Option<String> {
+    let write = |form: &str, held: String| Some(format!("{CANONICAL}::{form}({held})"));
     match ty {
-        TypeOf::Scalar(SceType::Bool) => Some(format!("{RUNNER}::bool_parameter(id, literal)")),
-        TypeOf::Scalar(SceType::Enum(_)) => Some(format!("Ok({RUNNER}::enum_parameter(literal))")),
-        TypeOf::Scalar(scalar) if scalar.int_value_range().is_some() => Some(format!(
-            "{RUNNER}::integer_parameter::<{}>(id, literal)",
-            rust_type(scalar)
-        )),
-        TypeOf::Text { .. } | TypeOf::Regexp { .. } => {
-            Some(format!("Ok({RUNNER}::text_parameter(literal))"))
+        TypeOf::Scalar(SceType::Bool) => match value.trim() {
+            held @ ("true" | "false") => write("boolean", held.to_string()),
+            _ => None,
+        },
+        TypeOf::Scalar(SceType::Enum(_)) => write("enumerated", literal(value.trim())),
+        TypeOf::Scalar(scalar) if scalar.int_value_range().is_some() => write(
+            "integer",
+            format!(
+                "{}_{}",
+                integer_literal(Language::Rust, value)?,
+                rust_type(scalar)
+            ),
+        ),
+        TypeOf::Text { .. } => write("text", literal(value)),
+        TypeOf::Bytes { .. } => {
+            let octets: String = hex_octets(value)?
+                .into_iter()
+                .map(|pair| format!("\\x{pair}"))
+                .collect();
+            write("bytes", format!("b\"{octets}\""))
         }
-        TypeOf::Bytes { .. } => Some(format!("{RUNNER}::bytes_parameter(id, literal)")),
         TypeOf::Scalar(_)
+        | TypeOf::Regexp { .. }
         | TypeOf::Optional { .. }
         | TypeOf::Record { .. }
         | TypeOf::Union { .. }
@@ -438,47 +457,41 @@ fn parameter_reader(ty: &ValueType) -> Option<String> {
     }
 }
 
-/// The default `value` of a module parameter of type `ty`, a literal of
-/// docs/SCE_TEST_PROFILE.md §11.4, as the saved value the runtime holds it in
-/// (`sce_rust_runtime::test::ModuleParameters`): the value a machine's saved
-/// state writes a value of that type as, so the component reads it back by its
-/// own type (`SavedValue::from_saved`). An integer is written by the writer of
-/// its type, which writes a 64-bit one as its text; a value of an enum is saved
-/// as the name its document declares for the variant, and a byte string as its
-/// Latin-1 text (`saved_state::bytes_to_saved`). `None` for a type a suite
-/// declares no module parameter of, and for a byte string whose literal is no
-/// hex.
-fn saved_default(ty: &ValueType, value: &str) -> Option<String> {
-    match ty {
-        TypeOf::Scalar(SceType::Bool) => match value.trim() {
-            held @ ("true" | "false") => {
-                Some(format!("::sce_rust_runtime::json::Value::Bool({held})"))
+/// The type `ty` of a module parameter as the suite's table declares it to the
+/// runtime (`sce_rust_runtime::test::ModuleParameterType`), which judges every
+/// value of the parameter by it: an integer's type, the bound of a text or a
+/// byte string, and an enum's name with the names of its variants, read from the
+/// import of `imports` that names it. `None` for a type a suite declares no
+/// module parameter of, and for an enum of no import.
+fn declared_type(ty: &ValueType, imports: &[ImportContext]) -> Option<String> {
+    let integer = |name: &str| format!("Integer(::sce_rust_runtime::test::IntegerType::{name})");
+    let declared = match ty {
+        TypeOf::Scalar(scalar) => match scalar {
+            SceType::Bool => "Bool".to_string(),
+            SceType::Int8 => integer("Int8"),
+            SceType::Int16 => integer("Int16"),
+            SceType::Int32 => integer("Int32"),
+            SceType::Int64 => integer("Int64"),
+            SceType::Uint8 => integer("Uint8"),
+            SceType::Uint16 => integer("Uint16"),
+            SceType::Uint32 => integer("Uint32"),
+            SceType::Uint64 => integer("Uint64"),
+            SceType::Enum(reference) => {
+                let import = imports
+                    .iter()
+                    .find(|import| import.kind == "enum" && import.alias == reference.alias)?;
+                let variants: Vec<String> = import.enum_variants.iter().map(|v| owned(v)).collect();
+                format!(
+                    "Enum {{ name: {}, variants: vec![{}] }}",
+                    owned(&import.enum_source_name),
+                    variants.join(", ")
+                )
             }
-            _ => None,
+            SceType::Float32 | SceType::Float64 | SceType::String | SceType::Bytes => return None,
         },
-        TypeOf::Scalar(SceType::Enum(_)) => Some(format!(
-            "::sce_rust_runtime::json::Value::Text({})",
-            owned(value.trim())
-        )),
-        TypeOf::Scalar(scalar) if scalar.int_value_range().is_some() => Some(format!(
-            "<{} as ::sce_rust_runtime::saved_state::SavedValue>::to_saved(&{})",
-            rust_type(scalar),
-            integer_literal(Language::Rust, value)?
-        )),
-        TypeOf::Text { .. } | TypeOf::Regexp { .. } => Some(format!(
-            "::sce_rust_runtime::json::Value::Text({})",
-            owned(value)
-        )),
-        TypeOf::Bytes { .. } => {
-            let octets: String = hex_octets(value)?
-                .into_iter()
-                .map(|pair| format!("\\x{pair}"))
-                .collect();
-            Some(format!(
-                "::sce_rust_runtime::saved_state::bytes_to_saved(b\"{octets}\")"
-            ))
-        }
-        TypeOf::Scalar(_)
+        TypeOf::Text { max } => format!("Text {{ bound: {} }}", max.max),
+        TypeOf::Bytes { max } => format!("Bytes {{ bound: {} }}", max.max),
+        TypeOf::Regexp { .. }
         | TypeOf::Optional { .. }
         | TypeOf::Record { .. }
         | TypeOf::Union { .. }
@@ -487,9 +500,12 @@ fn saved_default(ty: &ValueType, value: &str) -> Option<String> {
         | TypeOf::Set { .. }
         | TypeOf::Decimal(_)
         | TypeOf::JsonObject(_)
-        | TypeOf::Inductive { .. } => None,
+        | TypeOf::Inductive { .. } => return None,
         TypeOf::Param { .. } => {
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
         }
-    }
+    };
+    Some(format!(
+        "::sce_rust_runtime::test::ModuleParameterType::{declared}"
+    ))
 }

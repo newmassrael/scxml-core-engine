@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use sce_rust_runtime::portable::Inline;
 use sce_rust_runtime::test::{
-    run_suite, CaseResult, Crossing, Features, Instant, Message, ModuleParameters, SystemAdapter,
+    run_suite, CaseResult, Crossing, Features, GivenValues, Instant, Message, SystemAdapter,
     Verdict,
 };
 use sce_rust_tests::integration::static_datamodel::{
@@ -174,7 +174,7 @@ fn run(answer: fn(Vec<u8>) -> Vec<u8>) -> (CaseResult, Vec<(String, Vec<u8>)>) {
                 back: Vec::new(),
             }))
         },
-        &ModuleParameters::default(),
+        &GivenValues::default(),
     )
     .expect("the suite declares no module parameter");
     assert_eq!(results.len(), 1, "the suite executes one case");

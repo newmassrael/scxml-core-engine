@@ -24,9 +24,9 @@ use sce_rust_runtime::json::Value;
 use sce_rust_runtime::test::{
     canonical, from_canonical, receives, run_suite_with_traces, CaseResult, CodecRefusal, Codecs,
     ComponentContext, ComponentMachine, Configuration, Crossing, Endpoint, Execute, Features,
-    LogKind, MachineFactory, Message, MessageContent, ModuleParameters, RecordingAdapter, Suite,
-    TestCase, TestCaseRun, TestLogEvent, TestLogRecord, Trace, TraceAdapter, TracePayload,
-    TraceRefusal, Verdict,
+    GivenValues, LogKind, MachineFactory, Message, MessageContent, ModuleParameters,
+    RecordingAdapter, Suite, TestCase, TestCaseRun, TestLogEvent, TestLogRecord, Trace,
+    TraceAdapter, TracePayload, TraceRefusal, Verdict,
 };
 
 /// The deadline the asker waits for its last reply within.
@@ -215,7 +215,8 @@ fn factory() -> MachineFactory {
 fn suite() -> Suite {
     Suite {
         name: "traced_suite".to_string(),
-        module_parameters: ModuleParameters::default(),
+        features: Vec::new(),
+        module_parameters: Vec::new(),
         executes: vec![Execute {
             test_case: TestCase {
                 name: "asks_twice".to_string(),
@@ -254,9 +255,9 @@ fn replayed(trace: &str) -> Vec<CaseResult> {
         &suite(),
         &Features::default(),
         |_: &str| Trace::parse(trace),
-        &ModuleParameters::default(),
+        &GivenValues::default(),
     )
-    .expect("no override is given")
+    .expect("nothing is asked that does not fit")
 }
 
 /// §3.2 step 2, §3.3, §12.4, §12.5: the whole log of a replay. Time advances
@@ -382,9 +383,9 @@ fn a_trace_that_does_not_fit_the_test_case_is_refused_by_name() {
         &suite(),
         &Features::default(),
         |test_case: &str| Err(TraceRefusal::new(format!("no trace of {test_case}"))),
-        &ModuleParameters::default(),
+        &GivenValues::default(),
     )
-    .expect("no override is given");
+    .expect("nothing is asked that does not fit");
     assert_eq!(unread[0].result.verdict, Verdict::Error);
     assert_eq!(
         unread[0].result.log[0].detail,
@@ -429,7 +430,8 @@ fn framing(on_start: Step, on_snapshot: Step) -> MachineFactory {
 fn frame_suite(on_start: Step, on_snapshot: Step) -> Suite {
     Suite {
         name: "traced_suite".to_string(),
-        module_parameters: ModuleParameters::default(),
+        features: Vec::new(),
+        module_parameters: Vec::new(),
         executes: vec![Execute {
             test_case: TestCase {
                 name: "asks_twice".to_string(),
@@ -469,9 +471,9 @@ fn replayed_by(on_snapshot: Step, trace: &str) -> CaseResult {
         &frame_suite(asks, on_snapshot),
         &Features::default(),
         |_: &str| Trace::parse(trace),
-        &ModuleParameters::default(),
+        &GivenValues::default(),
     )
-    .expect("no override is given")
+    .expect("nothing is asked that does not fit")
     .remove(0)
 }
 
@@ -793,9 +795,9 @@ fn a_send_of_a_codec_type_crosses_as_its_octets() {
         &frame_suite(sends_three_hundred, waits),
         &Features::default(),
         |_: &str| Trace::parse(&trace_of(&[])),
-        &ModuleParameters::default(),
+        &GivenValues::default(),
     )
-    .expect("no override is given")
+    .expect("nothing is asked that does not fit")
     .remove(0);
     assert_eq!(refused.result.verdict, Verdict::Error);
     let log = refused.canonical_log("traced_suite");

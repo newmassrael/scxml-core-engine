@@ -1893,6 +1893,12 @@ pub struct ImportContext {
     /// import.
     #[serde(skip)]
     pub test_port_type: Option<TestPortTypeImport>,
+    /// For an imported `sce:kind="feature-model"`: its features in document
+    /// order, which the unit of a test suite names with what each requires, so
+    /// that a run is held to a world of them (docs/SCE_TEST_PROFILE.md §12.4).
+    /// The model writes no unit of its own. Empty for every other import.
+    #[serde(skip)]
+    pub feature_declarations: Vec<crate::feature_model::FeatureDeclaration>,
 }
 
 /// A test port type a configuration declares a system port of, as the
@@ -3095,6 +3101,7 @@ fn resolve_single_import(
         test_template: None,
         test_component: None,
         test_port_type: None,
+        feature_declarations: Vec::new(),
     }
 }
 
@@ -69454,6 +69461,7 @@ mod tests {
             test_template: None,
             test_component: None,
             test_port_type: None,
+            feature_declarations: Vec::new(),
         }
     }
 
@@ -70448,6 +70456,7 @@ mod tests {
                 test_template: None,
                 test_component: None,
                 test_port_type: None,
+                feature_declarations: Vec::new(),
             },
             ImportContext {
                 alias: "c".to_string(),
@@ -70555,6 +70564,7 @@ mod tests {
                 test_template: None,
                 test_component: None,
                 test_port_type: None,
+                feature_declarations: Vec::new(),
             },
         ];
         let (has, _all, _stateful) = build_template_imports(&imports);

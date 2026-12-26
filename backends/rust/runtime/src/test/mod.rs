@@ -8,7 +8,9 @@
 //! A suite's generated units reach it from here: a test component's machine
 //! through [`ComponentContext`], which it keeps from [`ComponentMachine::start`]
 //! on; a configuration as a [`Configuration`] and a [`MachineFactory`]; a test
-//! case and a suite as [`TestCase`] and [`Suite`], which [`run_suite`] runs. The
+//! case and a suite as [`TestCase`] and [`Suite`], which [`run_suite`] runs in a
+//! world of the suite's features and with the values it is given, each judged
+//! before the first test case runs ([`Suite::judged`], [`Refusals`]). The
 //! algorithm is the one the document specifies and the C++ runtime
 //! (`sce/include/test/`) implements, type for type.
 //!
@@ -53,6 +55,7 @@ pub mod from_canonical;
 mod module_parameters;
 mod port;
 mod recorder;
+mod refusal;
 mod run;
 pub mod runner;
 mod stop;
@@ -63,12 +66,16 @@ mod trace;
 mod verdict;
 
 pub use crossing::{CodecRefusal, Codecs, Crossing, Decode, Encode};
-pub use module_parameters::{ModuleParameterValue, ModuleParameters};
+pub use module_parameters::{
+    GivenValues, IntegerType, ModuleParameter, ModuleParameterType, ModuleParameterValue,
+    ModuleParameters,
+};
 pub use port::{
     message_value, Duration, Instant, Message, MessageValue, Port, Queued, TestValue,
     UnreadableOctets,
 };
 pub use recorder::{Record, Recorded, RecordingAdapter};
+pub use refusal::{FeatureMisfit, Misfit, Refusal, Refusals, ValueMisfit};
 pub use run::{
     receives, ComponentContext, ComponentMachine, Configuration, Endpoint, LogKind, LogRecord,
     MachineFactory, RecordSink, StoppedRun, SystemAdapter, TestCaseEnd, TestCaseResult,
@@ -77,7 +84,7 @@ pub use run::{
 pub use stop::Stop;
 pub use suite::{
     enabled, record_suite_with_traces, run_suite, run_suite_with_traces, CaseResult, Execute,
-    Features, OverrideRefusal, RecordedCase, Selection, Suite, TestCase,
+    Feature, Features, RecordedCase, Selection, Suite, TestCase,
 };
 pub use test_log::{
     MessageContent, TestLogEvent, TestLogRecord, TEST_LOG_SCHEMA, TEST_LOG_SCHEMA_STATUS,

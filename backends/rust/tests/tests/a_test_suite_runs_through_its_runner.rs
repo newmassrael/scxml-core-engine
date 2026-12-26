@@ -15,14 +15,17 @@
 // `tests/integration/ATestSuiteRunsEndToEndTest.cpp`
 // (`ATestSuite.RunsEveryTestCaseOfAWorldWithTheVerdictItExpects` is
 // `runs_every_test_case_of_a_world_with_the_verdict_it_expects`), with the
-// same suite, world, verdicts and `NOW`.
+// same suite, world, verdicts and `NOW`. One has another end here: a value that
+// is none of its module parameter's type is refused before any test case runs
+// (docs/adr/0247, D4), where every other runtime ends the test case that reads
+// it in error.
 
 use std::sync::{Arc, Mutex};
 
-use sce_rust_runtime::saved_state::SavedValue;
 use sce_rust_runtime::test::{
-    run_suite, run_suite_with_traces, CaseResult, Crossing, Duration, Features, Instant, LogKind,
-    Message, ModuleParameters, SystemAdapter, Trace, Verdict,
+    canonical, run_suite, run_suite_with_traces, CaseResult, Crossing, Duration, Features,
+    GivenValues, Instant, LogKind, Message, Misfit, Refusal, SystemAdapter, Trace, ValueMisfit,
+    Verdict,
 };
 use sce_rust_tests::integration::static_datamodel::{
     answers_the_job, asking_configuration, job_reply, job_request, reply_ok, runtime_suite,
@@ -112,21 +115,21 @@ fn world(features: &[&str]) -> Features {
     features.iter().map(|feature| feature.to_string()).collect()
 }
 
-/// The suite's run in `world`, answered with `code`, with `overrides` in
-/// place of the defaults of the module parameters they give.
+/// The suite's run in `world`, answered with `code`, with the values `given`
+/// holds in place of the defaults of the module parameters it gives them.
 fn run(
     world_features: &[&str],
     code: u32,
     requested: &Requested,
-    overrides: &ModuleParameters,
+    given: &GivenValues,
 ) -> Vec<CaseResult> {
     run_suite(
         &runtime_suite::suite(),
         &world(world_features),
         responders(code, requested),
-        overrides,
+        given,
     )
-    .expect("the suite declares every module parameter overridden")
+    .expect("the world and the values fit the suite")
 }
 
 fn names(results: &[CaseResult]) -> Vec<&str> {
@@ -155,7 +158,7 @@ fn runs_every_test_case_of_a_world_with_the_verdict_it_expects() {
         &["ptcs", "removal", "guard"],
         0,
         &requested,
-        &ModuleParameters::default(),
+        &GivenValues::default(),
     );
     assert_eq!(
         names(&results),
@@ -206,7 +209,7 @@ fn runs_every_test_case_of_a_world_with_the_verdict_it_expects() {
 #[test]
 fn fails_a_job_the_system_under_test_answers_with_a_failure() {
     let requested = Requested::default();
-    let results = run(&[], 3, &requested, &ModuleParameters::default());
+    let results = run(&[], 3, &requested, &GivenValues::default());
     assert_eq!(names(&results), ["answers_the_job"]);
     assert_eq!(results[0].result.verdict, Verdict::Fail);
     assert_eq!(
@@ -234,7 +237,7 @@ const ANSWERS_THE_JOB_LOG: &str = include_str!(
 #[test]
 fn a_generated_test_case_writes_its_test_log() {
     let requested = Requested::default();
-    let results = run(&[], 0, &requested, &ModuleParameters::default());
+    let results = run(&[], 0, &requested, &GivenValues::default());
     assert_eq!(names(&results), ["answers_the_job"]);
     assert_eq!(
         results[0].canonical_log("runtime_suite"),
@@ -377,9 +380,9 @@ fn a_recorded_trace_replays_to_the_test_log_every_runtime_writes() {
         &runtime_suite::suite(),
         &world(&[]),
         |_: &str| Trace::parse(ANSWERS_THE_JOB_TRACE),
-        &ModuleParameters::default(),
+        &GivenValues::default(),
     )
-    .expect("the suite declares every module parameter overridden");
+    .expect("the world and the values fit the suite");
     assert_eq!(names(&results), ["answers_the_job"]);
     assert_eq!(results[0].result.verdict, Verdict::Pass);
     assert_eq!(
@@ -423,8 +426,9 @@ fn run_program(logs: &std::path::Path, args: &[&str]) -> std::process::Output {
 /// log it writes is its case's expected log (§12, §13.1 S2); given
 /// `--record-dir`, each record it writes there is its case's expected record
 /// (docs/adr/0102, C-8). A module parameter's value on its command line
-/// replaces its default, and one the suite does not declare is refused with
-/// exit status 2 before any case runs.
+/// replaces its default; and all of the command line that does not fit the
+/// suite, of the world and of the values, is refused at once with exit status 2
+/// before any case runs, a line for each.
 #[test]
 fn the_suites_runner_program_writes_the_log_of_each_trace() {
     let logs = log_dir("every");
@@ -464,15 +468,28 @@ fn the_suites_runner_program_writes_the_log_of_each_trace() {
     );
     std::fs::remove_dir_all(&logs).expect("the logs are removed");
 
-    let logs = log_dir("undeclared");
-    let output = run_program(&logs, &["--module-parameter", "limit=1"]);
-    assert_eq!(output.status.code(), Some(2));
-    assert!(
-        String::from_utf8_lossy(&output.stderr)
-            .contains("the suite declares no module parameter 'limit'"),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
+    let logs = log_dir("refused");
+    let output = run_program(
+        &logs,
+        &[
+            "--world",
+            "removal,turbo",
+            "--module-parameter",
+            "limit=1",
+            "--module-parameter",
+            "job=-1",
+        ],
     );
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        "feature removal: requirement-missing: removal requires ptcs, which the world does not \
+         have\n\
+         feature turbo: unknown: the suite has no such feature\n\
+         module-parameter job: out-of-range: a uint32 is at least 0\n\
+         module-parameter limit: unknown: the suite declares no such module parameter\n"
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "");
     assert!(!logs.exists(), "no case ran, so no log was written");
 }
 
@@ -482,7 +499,7 @@ fn the_suites_runner_program_writes_the_log_of_each_trace() {
 #[test]
 fn runs_the_test_cases_a_world_selects() {
     let requested = Requested::default();
-    let none = ModuleParameters::default();
+    let none = GivenValues::default();
     assert_eq!(
         names(&run(&["ptcs"], 0, &requested, &none)),
         ["answers_the_job", "serves_a_ptc"]
@@ -498,9 +515,9 @@ fn runs_the_test_cases_a_world_selects() {
 #[test]
 fn asks_for_the_job_an_override_of_its_module_parameter_names() {
     let requested = Requested::default();
-    let mut overrides = ModuleParameters::default();
-    overrides.set("job", 9_u32.to_saved());
-    let results = run(&[], 0, &requested, &overrides);
+    let mut nine = GivenValues::default();
+    nine.give("job", canonical::integer(9_u32));
+    let results = run(&[], 0, &requested, &nine);
     assert_eq!(results.len(), 1);
     assert_eq!(
         results[0].result.verdict,
@@ -511,20 +528,33 @@ fn asks_for_the_job_an_override_of_its_module_parameter_names() {
     assert_eq!(requested_jobs(&requested), [9]);
 }
 
-/// P13: a value of the module parameter that is not of the type the component
-/// declares ends the test case in error before the component starts.
+/// §12.4, docs/adr/0247, D4: a value of the module parameter that is not of its
+/// type is refused by the parameter's name before any test case runs. The twin
+/// of `EndsInErrorWhenAModuleParameterIsNotOfItsType`, whose runtime ends the
+/// test case in error.
 #[test]
-fn ends_in_error_when_a_module_parameter_is_not_of_its_type() {
+fn refuses_a_module_parameter_that_is_not_of_its_type() {
     let requested = Requested::default();
-    let mut overrides = ModuleParameters::default();
-    overrides.set("job", "seven".to_string().to_saved());
-    let results = run(&[], 0, &requested, &overrides);
-    assert_eq!(results.len(), 1);
-    assert_eq!(results[0].result.verdict, Verdict::Error);
-    assert!(logged(&results[0], LogKind::Error));
+    let mut given = GivenValues::default();
+    given.give("job", canonical::text("seven"));
+    let refusals = run_suite(
+        &runtime_suite::suite(),
+        &world(&[]),
+        responders(0, &requested),
+        &given,
+    )
+    .expect_err("the text is no uint32");
+    assert_eq!(
+        refusals.all(),
+        [Refusal {
+            name: "job".to_string(),
+            misfit: Misfit::ModuleParameter(ValueMisfit::WrongForm),
+            detail: "a uint32 is the text of its decimal digits".to_string(),
+        }]
+    );
     assert!(
         requested_jobs(&requested).is_empty(),
-        "the component did not start, so it sent nothing"
+        "no component started, so none sent"
     );
 }
 
