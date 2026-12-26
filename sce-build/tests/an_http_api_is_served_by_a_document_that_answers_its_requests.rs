@@ -264,7 +264,8 @@ fn a_document_that_does_not_answer_the_client_is_refused() {
 /// overflows, or if the binding is refused for something else first.
 #[test]
 fn a_machine_of_no_platform_holds_no_request() {
-    let reads = format!(r#"<if cond="_event.data.method !== ''">{ANSWERED}</if>"#);
+    let reads =
+        format!(r#"<if cond="_event.data.method !== ''"><log label="asked"/></if>{ANSWERED}"#);
     let doc = statechart(REQUEST, ANSWER, "service.request.http", &reads);
     let placed = generate("rust", &[], &doc, "own", &deployment("/api/v1"));
     assert!(placed.ok, "{}", placed.said);
