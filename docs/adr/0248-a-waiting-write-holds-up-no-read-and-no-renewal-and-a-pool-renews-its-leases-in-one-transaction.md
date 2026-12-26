@@ -1,7 +1,7 @@
 # ADR 0248 — A waiting write holds up no read and no renewal, and a pool renews its leases in one transaction
 
-- Status: Proposed (2026-12-25). D1 to D5 are built, each with the tests that are red without it. It is accepted once
-  those have been seen red for the reasons given below and the number of D3 is measured.
+- Status: Proposed (2026-12-25). D1 to D5 are built. The two tests that show the causes were seen red without them on
+  2026-12-26 ("The tests that show it"). It is accepted once the number of D3 is measured.
 - Date: 2026-12-25
 - Would amend, once accepted: ADR 0107 D6 (the store contract gains a renewal of many leases, D3, and the two kinds of a
   failure, D4); ADR 0107 D5 and D6 (a request for a key another process holds, D5); ADR 0109 D1 (what a client is
@@ -348,7 +348,15 @@ it is answered, and means that the pool is done with it, by a reply or by its re
   for each, 200 sessions are 20 s of commits, and 7 s are left of each lease: by the arithmetic 69 are renewed in time,
   and a second process may take all 200 once the pass is over.
 
-Beside them, in the crates themselves:
+Both were run on 2026-12-26 on the code as it was, and were red for these reasons: the read and the health took 2.8 s
+and the renewal 5.8 s, and 69 of the 200 leases were renewed in time while a second process took all 200. So were four
+of those below, run on the same code: the runtime ran nothing while an exchange waited for its pin; an exchange outlived
+its hold behind another client's outbox; a run asked a store that fails for three writes and left no input; and two
+inputs and three ticks were five inputs. What turns each of the others red is said in its documentation, but for the
+kit's, which judge a store. It was worked out from the code and not run: most of them ask for what a decision adds, and
+do not compile without it.
+
+Beside the two, in the crates themselves:
 
 - D1, `backends/rust/mesh/src/https/server/tests/waiting.rs`: on a runtime of one thread, an exchange waits for the read
   of its client's pin, or for the keeping of the first one, and the runtime runs what else it is handed
