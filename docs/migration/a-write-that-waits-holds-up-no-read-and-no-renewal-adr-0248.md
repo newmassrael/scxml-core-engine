@@ -32,7 +32,9 @@ clients see one difference, that a request for a key another process holds waits
   `Failure::new` is of the first kind, so a pass of the pool over many sessions ends there and goes on after that
   session the next time. Say `Failure::refused` for what concerns the one session, a value the store cannot hold, and
   the pass goes on at once. An item of `renew_many` that failed so is answered alone; a store that is away fails the
-  call.
+  call. A store that takes `SessionStore::write_many` as the trait gives it answers failed, unasked, each item after one
+  it was away for. So an `AtPosition` whose bytes cannot be made says `Failure::refused` too, unless what makes them
+  is itself away.
 - **`Pool::evict_idle`, `expire`, `end_members`, `due`, `follow` and `read_queues` end at a store that is away**, told
   once, where each asked for the next session, client or row. The next call goes on. A host that calls them on its
   schedule needs nothing.

@@ -213,12 +213,13 @@ fn written(decided: &Decided) -> &Written {
     }
 }
 
-/// An envelope whose bytes cannot be made, as one sealed by a store that lost its keys cannot.
+/// An envelope whose bytes cannot be made, as one longer than a store's cipher seals cannot: a
+/// failure of its own write, which says nothing of the next ([`Failure::refused`]).
 struct CannotBeMade;
 
 impl AtPosition for CannotBeMade {
     fn bytes(&self, _: u64) -> Result<Vec<u8>, Failure> {
-        Err(Failure::new("the bytes cannot be made"))
+        Err(Failure::refused("the bytes cannot be made"))
     }
 }
 

@@ -284,12 +284,13 @@ fn conflict<T: std::fmt::Debug>(result: Result<T, WriteError>) -> Conflict {
     }
 }
 
-/// A fact whose bytes cannot be made, as a fact sealed by a store that lost its keys cannot.
+/// A fact whose bytes cannot be made, as one longer than a store's cipher seals cannot: a failure
+/// of its own write, which says nothing of the next ([`Failure::refused`]).
 struct CannotBeMade;
 
 impl AtPosition for CannotBeMade {
     fn bytes(&self, _: u64) -> Result<Vec<u8>, Failure> {
-        Err(Failure::new("the bytes cannot be made"))
+        Err(Failure::refused("the bytes cannot be made"))
     }
 }
 
@@ -2070,7 +2071,9 @@ mod tests {
 
     use super::*;
     use crate::journal::recorded;
-    use crate::{AcquireError, Due, LeaseError, MemoryStore, ObservedStream, SessionsStream};
+    use crate::{
+        AcquireError, Due, FailureKind, LeaseError, MemoryStore, ObservedStream, SessionsStream,
+    };
 
     /// How a store breaks the contract, if it does.
     #[derive(Clone, Copy, PartialEq, Eq)]
@@ -2652,6 +2655,69 @@ mod tests {
         a_reader_keeps_how_far_it_read,
         every_handle_answers_the_stores_identity,
     );
+
+    /// A fact whose bytes are not made because what makes them does not answer.
+    struct NobodyAnswers;
+
+    impl AtPosition for NobodyAnswers {
+        fn bytes(&self, _: u64) -> Result<Vec<u8>, Failure> {
+            Err(Failure::new("nobody answers"))
+        }
+    }
+
+    /// A store that shares no transaction among the items of a batch, as this one shares none, has
+    /// it written as [`SessionStore::write_many`] stands: once the store was away for an item, those
+    /// after it fail for the same reason and nothing is asked for them.
+    #[test]
+    fn a_batch_written_item_by_item_ends_where_the_store_was_away() {
+        let store = NumbersAtBegin::new(Breach::None);
+        let [first, away, after] = ["first", "away", "after"].map(|key| lease(&store, key).fence);
+        let asked = Stamped(Mutex::default());
+        let of_first = [fact(b"first")];
+        let of_away = [Fact {
+            data: FactData::AtPosition(&NobodyAnswers),
+            ..fact(b"")
+        }];
+        let of_after = [Fact {
+            data: FactData::AtPosition(&asked),
+            ..fact(b"")
+        }];
+        let decided = store
+            .write_many(&[
+                Batched::Write {
+                    key: "first",
+                    write: keeps(b"first", 0, first, &of_first, 2_000),
+                },
+                Batched::Write {
+                    key: "away",
+                    write: keeps(b"away", 0, away, &of_away, 2_000),
+                },
+                Batched::Write {
+                    key: "after",
+                    write: keeps(b"after", 0, after, &of_after, 2_000),
+                },
+            ])
+            .expect("a batch answered item by item");
+        assert_eq!(decided.len(), 3, "{decided:?}");
+        decided_write(&decided[0]).expect("an item before the store was away is kept");
+        for item in &decided[1..] {
+            let Err(WriteError::Failed(failure)) = item else {
+                panic!("an item the store was away for gave {item:?}");
+            };
+            assert_eq!(failure.kind(), FailureKind::Away, "{failure}");
+            assert!(failure.to_string().contains("nobody answers"), "{failure}");
+        }
+        assert!(
+            asked
+                .0
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_empty(),
+            "the store was asked for an item after one it was away for"
+        );
+        assert_eq!(texts(&all(&store)), ["first"]);
+        assert_eq!(read(&store, "after"), None);
+    }
 
     #[test]
     fn a_reader_that_waits_for_the_horizon_is_accepted() {
