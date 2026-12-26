@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use sce_build::generator::Language;
+use sce_build::toolchain::require_or_skip;
 use sce_build::{compile_forge_file, ForgeCompileOptions};
 
 /// The directory of the resources.
@@ -253,16 +254,7 @@ fn listed(bytes: &[u8]) -> String {
 fn compile_and_run(dir: &Path, compiler: &str, source: &str, arguments: &[&str]) -> Vec<String> {
     let binary = dir.join("driver");
     let compiled = Command::new(compiler)
-        .args([
-            "-Wall",
-            "-Wextra",
-            "-Wpedantic",
-            "-Wconversion",
-            "-Wsign-conversion",
-            "-Werror",
-            "-I",
-            ".",
-        ])
+        .args(["-Wall", "-Wextra", "-Wpedantic", "-Werror", "-I", "."])
         .args(arguments)
         .arg(source)
         .arg("-o")
@@ -396,10 +388,134 @@ fn a_c11_value_answers_the_entries_of_its_chain_wherever_it_holds_it() {
         .iter()
         .map(|folder| format!("-I{}", runtimes.join(folder).display()))
         .collect();
-    let mut arguments = vec!["-std=c11"];
+    let mut arguments = vec!["-std=c11", "-Wconversion", "-Wsign-conversion"];
     arguments.extend(includes.iter().map(String::as_str));
     assert_eq!(
         compile_and_run(dir.path(), &compiler, "driver.c", &arguments),
+        expected()
+    );
+}
+
+/// The C++ reader of the frames of [`FRAMES`], but for the includes and the
+/// calls: a template over the codec, whose class answers all it asks.
+const CPP_READER: &str = r#"
+#include <cstdint>
+#include <cstdio>
+#include <vector>
+
+namespace {
+
+int failures = 0;
+
+template <class Entries, class Entry>
+void place(const char* what, const Entries& entries, const Entry* kept) {
+    if (kept == nullptr) {
+        std::printf("%s -", what);
+        return;
+    }
+    for (std::size_t i = 0; i < entries.size(); ++i) {
+        if (&entries[i] == kept) {
+            std::printf("%s %zu", what, i);
+            return;
+        }
+    }
+    std::printf("%s is no entry of the chain", what);
+}
+
+template <class Codec> void read(const char* name, int at, const std::vector<std::uint8_t>& frame) {
+    std::printf("%s %d: ", name, at);
+    ::SCE::Forge::SceCursor cursor(frame.data(), frame.size());
+    ::SCE::Forge::RefusedEntry refused{};
+    const auto value = Codec::decode_admitting(cursor, nullptr, &refused);
+    if (!value.has_value()) {
+        if (value.error() == ::SCE::Forge::CodecError::ChainEntryRefused) {
+            std::printf("refused %zu\n", refused.entry);
+        } else {
+            std::printf("not read (%d)\n", static_cast<int>(value.error()));
+            ++failures;
+        }
+        return;
+    }
+    const auto entries = value->chain_entries_extensions();
+    std::size_t walked = 0;
+    for (const auto& entry : entries) {
+        if (&entry != &entries[walked]) {
+            std::printf("another entry at %zu ", walked);
+            ++failures;
+        }
+        ++walked;
+        std::printf("%02x%s ", static_cast<unsigned>(entry.header() & 0x7Fu),
+                    Codec::chain_shows_extensions(entry) ? "" : "!");
+    }
+    if (walked != entries.size() || entries.empty() != (walked == 0) || cursor.remaining() != 0) {
+        std::printf("%zu entries of %zu, %zu bytes left ", walked, entries.size(), cursor.remaining());
+        ++failures;
+    }
+    place("marker", entries, value->kept_marker());
+    std::printf(" ");
+    place("number", entries, value->kept_number());
+    std::printf("\n");
+    std::vector<std::uint8_t> written;
+    ::SCE::Forge::VectorSink sink(written);
+    if (value->encode(sink).has_value() || written != frame) {
+        std::printf("%s %d encodes otherwise\n", name, at);
+        ++failures;
+    }
+}
+
+}  // namespace
+
+"#;
+
+/// The C++ reader of each frame of [`FRAMES`] by its codec.
+fn cpp_driver(codecs: &[String]) -> String {
+    let mut out = String::new();
+    for codec in codecs {
+        writeln!(out, "#include \"{codec}.h\"").expect("write to a string");
+    }
+    out.push_str(CPP_READER);
+    out.push_str("int main() {\n");
+    for (at, (codec, frame, _)) in FRAMES.iter().enumerate() {
+        let class = sce_build::filters::to_pascal_case(codec.to_string());
+        writeln!(
+            out,
+            "    read<::SCE::Generated::{class}::{class}>(\"{codec}\", {at}, {{{}}});",
+            listed(frame)
+        )
+        .expect("write to a string");
+    }
+    out.push_str("    return failures == 0 ? 0 : 1;\n}\n");
+    out
+}
+
+/// A C++ value answers the entries of its chain in one form wherever it holds
+/// the chain, the entry it holds as its place among them, and what it keeps is
+/// one of them.
+///
+/// Turns red where `entries_read` of `cpp_source.rs` reads a chain a group holds
+/// by an accessor of its own, which the value has none of, or leaves out an arm
+/// of the group that holds it; or where `ChainEntries` of
+/// `sce/forge/membership.h` leaves out the entry held as its place, answers
+/// another before or after it, or answers it at another address each time.
+#[test]
+fn a_cpp_value_answers_the_entries_of_its_chain_wherever_it_holds_it() {
+    let Some(gxx) = require_or_skip("g++", "compile and run the C++ readers of a chain") else {
+        return;
+    };
+    let dir = tempfile::tempdir().expect("a scratch folder");
+    let codecs = generate(dir.path(), Language::Cpp);
+    std::fs::write(dir.path().join("driver.cpp"), cpp_driver(&codecs)).expect("write the driver");
+    let runtime = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../backends/cpp/forge-runtime/include")
+        .display()
+        .to_string();
+    assert_eq!(
+        compile_and_run(
+            dir.path(),
+            &gxx.display().to_string(),
+            "driver.cpp",
+            &["-std=c++17", "-I", &runtime]
+        ),
         expected()
     );
 }

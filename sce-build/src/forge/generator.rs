@@ -21479,12 +21479,14 @@ fn render_codec(
     // docs/adr/0229: the members a C++ codec whose chains state which entries
     // they admit holds for them: the rules, sets and body reads its decode
     // judges by, its participant's read, and the entries its value keeps.
-    if matches!(lang, crate::generator::Language::Cpp) {
+    if let Some((plan, _)) = &cpp_printed {
         let tag_arg = if has_caller_tag { ", tag" } else { "" };
         ctx.insert(
             "cpp_admission_members".into(),
             cpp_admission::members(
                 m,
+                plan,
+                &l,
                 imports,
                 &format!("{flag_input_params_decl}{dispatch_tag_param_decl}"),
                 &format!(

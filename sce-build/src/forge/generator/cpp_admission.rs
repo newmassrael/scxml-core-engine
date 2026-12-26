@@ -12,7 +12,8 @@
 use super::admission_plan::{
     chain_plans, set_plans, under_c_feature, ChainPlan, KnownBody, SetPlan,
 };
-use super::{c_feature_macro, codec_field_local_name, filters, ImportContext};
+use super::{c_feature_macro, codec_field_local_name, cpp_source, filters, ImportContext, LangCtx};
+use crate::forge::encode_plan::EncodePlan;
 use crate::forge::model::CodecModel;
 use crate::generator::Language;
 
@@ -200,12 +201,15 @@ fn set_item(codec: &str, set: &SetPlan<'_, '_>) -> String {
 /// read of each body a codec of the document reads, the rules of each chain,
 /// each set, the read of a participant, and for each such chain the entries a
 /// value holds, whether a participant's read shows an entry, and the entry each
-/// kept identity names. `params` are the parameters the decode takes after its
-/// cursor, each with a leading `, `, and `args` the same as the arguments that
-/// hand them on. Empty where no chain of `m` states one and its document names
-/// no set.
+/// kept identity names. `plan` is the plan `m` is printed from, which says
+/// where a value holds a chain. `params` are the parameters the decode takes
+/// after its cursor, each with a leading `, `, and `args` the same as the
+/// arguments that hand them on. Empty where no chain of `m` states one and its
+/// document names no set.
 pub(super) fn members(
     m: &CodecModel,
+    plan: &EncodePlan<'_>,
+    l: &LangCtx,
     imports: &[ImportContext],
     params: &str,
     args: &str,
@@ -247,38 +251,28 @@ pub(super) fn members(
             value = filters::to_pascal_case(m.name.clone()),
         ));
     }
-    out.extend(chains.iter().map(chain_members));
+    let value = filters::to_pascal_case(m.name.clone());
+    out.extend(chains.iter().map(|chain| {
+        let entry = &chain.entry.member_type;
+        let read = cpp_source::entries_read(plan, l, imports, &value, chain.field, entry);
+        chain_members(chain, &read)
+    }));
     out.join("\n")
 }
 
-/// The members of one chain ([`members`]).
-fn chain_members(plan: &ChainPlan<'_, '_>) -> String {
+/// The members of one chain ([`members`]), `read` the statements that answer
+/// the entries a value holds of it ([`cpp_source::entries_read`]).
+fn chain_members(plan: &ChainPlan<'_, '_>, read: &str) -> String {
     let field = &plan.field.id;
     let entry = &plan.entry.member_type;
-    let accessor = codec_field_local_name(field, Language::Cpp);
     let carrier = codec_field_local_name(&plan.spans.carrier, Language::Cpp);
     let rules = rules_fn(field);
     let entries = entries_fn(field);
-    // The value presents a chain as a view of the entries it holds, the view
-    // itself optional where a gate decides the chain, and held to a law where
-    // its entries say inputs the chain hands them (`Lawful`, which answers no
-    // `data()`): every such view begins at the first entry it holds.
-    let view = if plan.field.present_if.is_some() {
-        format!(
-            "const auto chain = {accessor}();\n\
-             \x20       if (!chain) {{ return {{}}; }}\n\
-             \x20       return ::SCE::Forge::Span<const {entry}>(chain->begin(), chain->size());"
-        )
-    } else {
-        format!(
-            "const auto chain = {accessor}();\n\
-             \x20       return ::SCE::Forge::Span<const {entry}>(chain.begin(), chain.size());"
-        )
-    };
     let mut out = format!(
-        "    /// The entries of the chain `{field}` the value holds.\n\
-         \x20   [[nodiscard]] ::SCE::Forge::Span<const {entry}> {entries}() const noexcept {{\n\
-         \x20       {view}\n\
+        "    /// The entries of the chain `{field}` the value holds, in the order the frame\n\
+         \x20   /// holds them. They are the value's: good while it stands unchanged.\n\
+         \x20   [[nodiscard]] ::SCE::Forge::ChainEntries<{entry}> {entries}() const noexcept {{\n\
+         {read}\
          \x20   }}\n\
          \n\
          \x20   /// Whether a participant's read shows `entry`, an entry of the chain\n\

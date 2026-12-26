@@ -141,8 +141,8 @@ fn cpp_judges_each_entry_of_the_walk_where_the_read_is_a_participants() {
 fn cpp_answers_the_entries_shown_and_kept_of_a_value() {
     let code = flat_cpp("codec_admission_push");
     let entries = format!(
-        "[[nodiscard]] ::SCE::Forge::Span<const {EXT_ENTRY}> chain_entries_extensions() const noexcept {{ \
-         const auto chain = extensions(); return ::SCE::Forge::Span<const {EXT_ENTRY}>(chain.begin(), chain.size()); }}"
+        "[[nodiscard]] ::SCE::Forge::ChainEntries<{EXT_ENTRY}> chain_entries_extensions() const noexcept {{ \
+         return ::SCE::Forge::entries_of<{EXT_ENTRY}>(extensions()); }}"
     );
     let shows = format!(
         "[[nodiscard]] static bool chain_shows_extensions(const {EXT_ENTRY}& entry) noexcept {{"

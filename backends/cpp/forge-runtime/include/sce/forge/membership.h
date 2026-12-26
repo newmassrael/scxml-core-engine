@@ -16,7 +16,9 @@
 // which the value holds where they stand. `Placed<L, K, Max>` is the other
 // entries and the place of the first entry of the kind `K` among them, where
 // the one gate on a bare entry holds: the entry's identifier is all it is, so
-// the codec derives it and the value holds its place.
+// the codec derives it and the value holds its place. `ChainEntries<E>` lends
+// the entries of either, or of a list, in the order the frame holds them, and
+// `entries_of` reads them off whichever a value holds.
 //
 // Each is checked once, by `make`, as a `Bounded` is, and has no mutable
 // access, so it stays what it was checked to be. One converts to another of the
@@ -32,11 +34,14 @@
 
 #include <cassert>
 #include <cstddef>
+#include <iterator>
+#include <memory>
 #include <optional>
 #include <type_traits>
 #include <utility>
 
 #include "sce/forge/bounded.h"
+#include "sce/forge/span.h"
 
 namespace SCE::Forge {
 
@@ -321,6 +326,145 @@ constexpr bool operator==(const Placed<L, K, Max> &a, const Placed<L2, K, Max2> 
 template <typename L, typename K, std::size_t Max, typename L2, std::size_t Max2>
 constexpr bool operator!=(const Placed<L, K, Max> &a, const Placed<L2, K, Max2> &b) {
     return !(a == b);
+}
+
+/// The entries of a chain, each an `E`, read only and in the order the frame
+/// holds them: those of a list, and where the chain holds one entry as its place
+/// among the others (`Placed`), that one where it stands. It lends the entries
+/// of the value it was read from, and is good for as long as that value stands
+/// unchanged. The entries of a `Placed` are nowhere one array, so it answers no
+/// `data()`; the address of an entry is the same each time it is read.
+template <typename E> class ChainEntries {
+public:
+    using value_type = E;
+    using size_type = std::size_t;
+    using reference = const E &;
+
+    /// Where an iteration of the entries stands.
+    class iterator {
+    public:
+        using iterator_category = std::forward_iterator_tag;
+        using value_type = E;
+        using difference_type = std::ptrdiff_t;
+        using pointer = const E *;
+        using reference = const E &;
+
+        constexpr iterator() noexcept = default;
+
+        /// The entry it stands at, which must not be past the last.
+        [[nodiscard]] constexpr reference operator*() const noexcept {
+            return entries_[at_];
+        }
+
+        [[nodiscard]] constexpr pointer operator->() const noexcept {
+            return std::addressof(entries_[at_]);
+        }
+
+        constexpr iterator &operator++() noexcept {
+            ++at_;
+            return *this;
+        }
+
+        constexpr iterator operator++(int) noexcept {
+            const iterator before = *this;
+            ++at_;
+            return before;
+        }
+
+        /// Whether two iterations of the entries of one chain stand at one
+        /// place.
+        [[nodiscard]] friend constexpr bool operator==(const iterator &a, const iterator &b) noexcept {
+            return a.at_ == b.at_;
+        }
+
+        [[nodiscard]] friend constexpr bool operator!=(const iterator &a, const iterator &b) noexcept {
+            return a.at_ != b.at_;
+        }
+
+    private:
+        friend ChainEntries<E>;
+
+        constexpr iterator(const ChainEntries &entries, std::size_t at) noexcept : entries_(entries), at_(at) {}
+
+        ChainEntries entries_{};
+        std::size_t at_ = 0;
+    };
+
+    using const_iterator = iterator;
+
+    /// No entry.
+    constexpr ChainEntries() noexcept = default;
+
+    /// The entries of `list`.
+    constexpr explicit ChainEntries(Span<const E> list) noexcept : list_(list) {}
+
+    /// The entries of `list` and, at `place` among them, `named`, which must
+    /// outlive it; `place` is at most `list.size()`.
+    constexpr ChainEntries(Span<const E> list, const E &named, std::size_t place) noexcept
+        : list_(list), named_(std::addressof(named)), place_(place) {}
+
+    /// How many entries there are.
+    [[nodiscard]] constexpr std::size_t size() const noexcept {
+        return list_.size() + (named_ != nullptr ? 1u : 0u);
+    }
+
+    /// Whether there is none.
+    [[nodiscard]] constexpr bool empty() const noexcept {
+        return size() == 0;
+    }
+
+    /// The entry at `at`, which must be below `size()`.
+    [[nodiscard]] constexpr reference operator[](std::size_t at) const noexcept {
+        if (named_ == nullptr || at < place_) {
+            return list_[at];
+        }
+        return at == place_ ? *named_ : list_[at - 1];
+    }
+
+    /// Where iteration starts: the first entry.
+    [[nodiscard]] constexpr iterator begin() const noexcept {
+        return iterator(*this, 0);
+    }
+
+    /// Where iteration ends: one past the last entry.
+    [[nodiscard]] constexpr iterator end() const noexcept {
+        return iterator(*this, size());
+    }
+
+private:
+    Span<const E> list_{};
+    const E *named_ = nullptr;
+    std::size_t place_ = 0;
+};
+
+namespace Detail {
+
+/// The entries of the contiguous list `list` as a view of them.
+template <typename E, typename L> constexpr Span<const E> entries_view(const L &list) noexcept {
+    const std::size_t count = static_cast<std::size_t>(list.size());
+    return count == 0 ? Span<const E>() : Span<const E>(std::addressof(*list.begin()), count);
+}
+
+}  // namespace Detail
+
+/// The entries of `chain`, a list of `E` held to a bound, to a law
+/// (`Lawful`) or to the kinds of its entries (`Chain`).
+template <typename E, typename C> [[nodiscard]] constexpr ChainEntries<E> entries_of(const C &chain) noexcept {
+    return ChainEntries<E>(Detail::entries_view<E>(chain));
+}
+
+/// The entries of `chain`, the entry of the kind `K` where it stands among the
+/// others: one the program makes once, since its identifier is all it is.
+template <typename E, typename L, typename K, std::size_t Max>
+[[nodiscard]] ChainEntries<E> entries_of(const Placed<L, K, Max> &chain) noexcept {
+    static const E named = K::named();
+    return ChainEntries<E>(Detail::entries_view<E>(chain.rest()), named, chain.place());
+}
+
+/// The entries of `chain`, none where it is absent.
+template <typename E, typename C>
+[[nodiscard]] constexpr ChainEntries<E> entries_of(const std::optional<C> &chain) noexcept {
+    return chain.has_value() ? entries_of<E>(*chain) : ChainEntries<E>();
 }
 
 }  // namespace SCE::Forge

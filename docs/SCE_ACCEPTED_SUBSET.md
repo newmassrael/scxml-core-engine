@@ -14594,8 +14594,10 @@ The rest of a participant's rule is stated in the document too (ADR 0199):
   the entry in `*refused_entry`, one static `admission_<set>()` per set and
   `chain_rules_<chain>()` per chain, an identity known under a feature compiled
   under `SCE_FEATURE_<NAME>`, and, for each chain, `chain_entries_<chain>()`,
-  the static `chain_shows_<chain>(entry)` and one `kept_<keep>()` per kept
-  identity. A body bounded by a length is read through `cursor.part`, which
+  a `::SCE::Forge::ChainEntries` of the entries read off the arm of the gate
+  group that holds the chain where one does, the static
+  `chain_shows_<chain>(entry)` and one `kept_<keep>()` per kept identity. A body
+  bounded by a length is read through `cursor.part`, which
   carries the same admission.
 - **Accepted** on the Go backend (ADR 0229), but for a chain placed by
   identity, as on C11: the cursor carries the admission and the walk judges

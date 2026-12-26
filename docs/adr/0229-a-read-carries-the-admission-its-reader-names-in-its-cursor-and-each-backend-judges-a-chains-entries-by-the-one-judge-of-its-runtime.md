@@ -15,8 +15,8 @@
   answers nothing of it), at a downstream consumer's request.
 - Amended: 2026-12-17 (D8: a view's kept places are a row by the rank its admission answers, and that rank is one
   number in every build), at a downstream consumer's request.
-- Amended: 2026-12-26 (D4: a C11 value answers its chain's entries by a count and by the entry at a place, wherever it
-  holds the chain), at a downstream consumer's report.
+- Amended: 2026-12-26 (D4: a C11 value answers its chain's entries by a count and by the entry at a place, and a C++
+  value as one view of them, wherever it holds the chain), at a downstream consumer's report.
 - Amends: ADR 0199 (D6, "only a backend that shows a chain's entries to a hook has a participant's read to judge
   them in"; D8, where each construct is printed), ADR 0225 (D1 and D2 speak of the Rust printer; the other backends
   print each set and each chain's rules as constants of the codec's own header, D3 below).
@@ -187,6 +187,13 @@ entry's place (R6a), so the chain is nowhere one array. `<codec>_<chain>_entry_c
 `<codec>_kept_<keep>` reads the entries through the two, from the last back to the first of the identity it meets.
 Refusing the form by name was not taken: the codec's read judges the chain and its encode writes it, so only the reader
 of its entries was missing.
+
+**A C++ value had the same gap, and answers a chain's entries as one view.** `chain_entries_<chain>()` answered a
+`Span` read off an accessor the value has none of where a group holds the chain. It answers a
+`::SCE::Forge::ChainEntries` (`sce/forge/membership.h`): a size, the entry at a place and an iteration, over the
+entries of a list and, where the chain holds one as its place, that one where it stands. The runtime's `entries_of`
+reads it off each form a value holds a chain in, one overload for each, and the printer names only the arm
+(`entries_read`, `cpp_source.rs`), so a form a value gains later has its reader beside its type or does not compile.
 
 ### D5. A chain placed by identity stays the Rust backend's
 

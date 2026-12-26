@@ -274,7 +274,7 @@
 {% if k.place is none %}
                         CHECK(kept == nullptr,
 {% else %}
-                        CHECK(kept != nullptr && static_cast<std::size_t>(kept - entries.data()) == {{ k.place }}u,
+                        CHECK(kept != nullptr && {{ k.place }}u < entries.size() && kept == &entries[{{ k.place }}u],
 {% endif %}
                               "{{ f.name }} admission {{ admission_index }} by {{ v.set }}: {{ k.keep }} keeps another entry of {{ c.chain }}: %s",
                               "{{ a.note }}");

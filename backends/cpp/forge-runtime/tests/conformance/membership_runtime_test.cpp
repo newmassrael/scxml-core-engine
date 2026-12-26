@@ -15,6 +15,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <iterator>
 #include <optional>
 #include <type_traits>
 #include <vector>
@@ -34,6 +35,8 @@ int failures = 0;
     } while (0)
 
 using ::SCE::Forge::Chain;
+using ::SCE::Forge::ChainEntries;
+using ::SCE::Forge::entries_of;
 using ::SCE::Forge::Kinds;
 using ::SCE::Forge::Placed;
 using ::SCE::Forge::Span;
@@ -52,6 +55,10 @@ constexpr bool operator==(const Entry &a, const Entry &b) {
 struct Seven {
     template <typename E> static constexpr bool matches(const E &entry) {
         return entry.id == 7;
+    }
+
+    static Entry named() {
+        return Entry{7, 0};
     }
 };
 
@@ -180,6 +187,49 @@ void make_places_the_named_entry_among_the_others() {
     CHECK(alone.size() == 1 && alone.place() == 0 && alone.rest().empty(), "the default is the named entry alone");
 }
 
+static_assert(std::is_same<std::iterator_traits<ChainEntries<Entry>::iterator>::reference, const Entry &>::value,
+              "an iteration reads the entries where they stand");
+
+/// Whether `entries` are entries of the identifiers `ids`, in that order, read
+/// by a place and by an iteration alike.
+bool reads(const ChainEntries<Entry> &entries, const std::vector<std::uint8_t> &ids) {
+    if (entries.size() != ids.size() || entries.empty() != ids.empty()) {
+        return false;
+    }
+    std::size_t at = 0;
+    for (const Entry &entry : entries) {
+        if (at == ids.size() || entry.id != ids[at] || &entry != &entries[at]) {
+            return false;
+        }
+        ++at;
+    }
+    return at == ids.size();
+}
+
+void the_entries_of_a_chain_read_alike_however_it_is_held() {
+    const Owned two{{1, 0x10}, {2, 0x20}};
+    CHECK(reads(ChainEntries<Entry>(), {}), "no entry is made of nothing");
+    CHECK(reads(entries_of<Entry>(two), {1, 2}), "a list's entries are its own");
+    CHECK(reads(entries_of<Entry>(Owned{}), {}), "a list of none has none");
+    CHECK(&entries_of<Entry>(two)[1] == &two[1], "and are read where they stand");
+
+    const Owned with_seven{{1, 0x10}, {7, 0x11}};
+    const auto whole = HeldSevenNotNine::make(with_seven);
+    CHECK(whole && reads(entries_of<Entry>(*whole), {1, 7}), "a chain held whole reads as its list");
+    CHECK(reads(entries_of<Entry>(whole), {1, 7}), "one there where it may be absent reads alike");
+    CHECK(reads(entries_of<Entry>(std::optional<HeldSevenNotNine>()), {}), "an absent one has no entry");
+
+    const std::vector<std::vector<std::uint8_t>> places{{7, 1, 2}, {1, 7, 2}, {1, 2, 7}};
+    for (std::size_t place = 0; place < places.size(); ++place) {
+        const auto placed = HeldPlaced::make(two, place);
+        CHECK(placed && reads(entries_of<Entry>(*placed), places[place]),
+              "the entry held as its place stands among the others");
+    }
+    CHECK(reads(entries_of<Entry>(HeldPlaced()), {7}), "or alone");
+    CHECK(&entries_of<Entry>(HeldPlaced())[0] == &entries_of<Entry>(HeldPlaced())[0],
+          "and is one entry each time it is read");
+}
+
 }  // namespace
 
 int main() {
@@ -187,6 +237,7 @@ int main() {
     a_held_chain_reads_as_the_list_it_holds();
     an_absent_chain_holds_no_entry_of_any_kind();
     make_places_the_named_entry_among_the_others();
+    the_entries_of_a_chain_read_alike_however_it_is_held();
     if (failures != 0) {
         std::fprintf(stderr, "%d check(s) failed\n", failures);
         return 1;

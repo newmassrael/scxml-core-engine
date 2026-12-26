@@ -2562,6 +2562,44 @@ impl<'p> GroupPart<'p> {
         self.members.iter().find(|m| m.field.id == id)
     }
 
+    /// The statements of a member function of the value that answers the
+    /// entries, each an `entry`, of the chain `id` off the arm the value holds
+    /// ([`entries_read`]): the arm's chain in whichever form it holds it, and
+    /// none where the value holds no arm that does. No chain shares its count
+    /// with another list, since it ends where an entry says so, so an arm holds
+    /// it as a member of its own.
+    fn entries_read(&self, id: &str, entry: &str) -> String {
+        let name = &self.name;
+        let read = |arm: &ArmPart<'_>, held: &str| {
+            arm.members.iter().find(|m| m.field.id == id).map(|m| {
+                format!(
+                    "return ::SCE::Forge::entries_of<{entry}>({held}->{}());",
+                    m.name
+                )
+            })
+        };
+        let mut out = format!("        const auto& _held = {name}();\n");
+        if let [arm] = self.arms.as_slice() {
+            let read = read(arm, "_held").expect("the one arm of a group holds its members");
+            out.push_str(&format!("        if (_held) {{ {read} }}\n"));
+        } else {
+            let sum = if self.optional() {
+                out.push_str("        if (!_held) { return {}; }\n");
+                "&*_held"
+            } else {
+                "&_held"
+            };
+            for (i, arm) in self.arms.iter().enumerate() {
+                if let Some(read) = read(arm, "_arm") {
+                    out.push_str(&format!(
+                        "        if (const auto* _arm = std::get_if<{i}>({sum})) {{ {read} }}\n"
+                    ));
+                }
+            }
+        }
+        out + "        return {};\n"
+    }
+
     /// What `member`, a list an arm of the group holds held to a law, says
     /// through `said` of the list, read off the group a source presents, which
     /// the reader binds as `_r_<group>` (docs/adr/0065 §6 R4b, R8): `said` of
@@ -3869,6 +3907,32 @@ impl<'p> Presented<'p> {
                 self.view
             ),
         }
+    }
+}
+
+/// The statements of a member function of the value of `plan`, the class
+/// `struct_name`, that answers the entries of its chain `field`, each an
+/// `entry`, as a `::SCE::Forge::ChainEntries` (docs/adr/0229, D4): read off the
+/// arm of the gate group that holds the chain (docs/adr/0065 §6 R4, R6), or off
+/// the chain's own accessor, the runtime's `entries_of` deciding each form
+/// either presents it in.
+pub(super) fn entries_read(
+    plan: &EncodePlan<'_>,
+    l: &LangCtx,
+    imports: &[ImportContext],
+    struct_name: &str,
+    field: &CodecField,
+    entry: &str,
+) -> String {
+    let groups = plan.groups();
+    match groups.iter().find(|group| group.contains(&field.id)) {
+        Some(group) => {
+            GroupPart::of(plan, group, l, imports, struct_name).entries_read(&field.id, entry)
+        }
+        None => format!(
+            "        return ::SCE::Forge::entries_of<{entry}>({}());\n",
+            l.codec_field_id(&field.id)
+        ),
     }
 }
 
