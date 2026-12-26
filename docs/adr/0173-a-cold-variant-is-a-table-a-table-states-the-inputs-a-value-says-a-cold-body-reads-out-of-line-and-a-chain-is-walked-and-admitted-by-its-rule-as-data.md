@@ -184,7 +184,10 @@ body, 60 in `cold::read_u8` and 61 in `memcpy`. It asked that a first head which
 flag that says another follows clear, be answered at once, and that every other head go to the walker, with the same
 answers.
 
-- **It is one more use of the straight read, and no second path beside the walker.** At a site its build names to be
+- **It is one more use of the straight read, and no second path beside the walker** (replaced for a named chain by
+  ADR 0225, D7, fifteenth amendment, 2026-12-26: its site tells the entry by its first byte and reads that entry alone,
+  by the one text of a turn every walk has; the byte is known from the chain's scan and admission, not from its entry
+  codec). At a site its build names to be
   walked in place, a read by the document's own set holds the loop there with the chain's rule a constant (ADR 0225,
   D7, ninth and eleventh amendments). The case asked for is that loop's first turn, and every other head is its later
   turns, so the answers are the walker's by one text. A test of the head before the loop would need the entry's first
@@ -207,9 +210,10 @@ answers.
   not the scan, so no walk keeps its scan in memory for that call. This is every walk's, one of a table's chain among
   them, not a site's of one identity alone. A walk refused in its loop asks nothing of how the chain ended, since the
   frame keeps its first refusal (ADR 0225, D7, fourteenth amendment, 2026-12-26).
-- **What a consumer states to get it.** Its build names the chain to be walked in place (`BodyReadSites::inline_chains`,
-  `--inline-chain`; ADR 0225, D7, eleventh amendment, before which naming the codec hot gave it), and its read names the
-  document's own set as a type (`ByDocument`). A chain it does not name is walked by one instance for its sites: the
+- **What a consumer states to get it.** Its build names the chain (`BodyReadSites::inline_chains`, `--inline-chain`;
+  ADR 0225, D7, eleventh amendment, before which naming the codec hot gave it, and fifteenth amendment, since which the
+  name asks for the chain's one last entry in place and for no loop), and its read names the document's own set as a
+  type (`ByDocument`). A chain it does not name is walked by one instance for its sites: the
   straight read's for a read by `ByDocument`, the walker's for one by `BySet`, by an observer or by a hook that names
   no admission. A site not named does not get the comparison in place of its walk: every unit would hold it, and
   nobody asked for its bytes.

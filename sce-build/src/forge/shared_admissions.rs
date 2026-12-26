@@ -256,6 +256,18 @@ impl SetAdmissions {
             .map(SharedAdmission::name)
     }
 
+    /// Whether two chains of the set, each named by its codec and its own name
+    /// and both over one entry codec, state one admission: the same identities,
+    /// each under the same rule and in the same builds, their bodies read by the
+    /// same codecs. A chain that states none, or that is counted for none
+    /// ([`Self::count`]), states one with no other.
+    pub(crate) fn alike(&self, one: (&str, &str), other: (&str, &str)) -> bool {
+        let stated = |(codec, chain): (&str, &str)| {
+            self.by_chain.get(&(codec.to_string(), chain.to_string()))
+        };
+        stated(one).is_some() && stated(one) == stated(other)
+    }
+
     /// Whether the chain `chain` of the codec `parent`, over the entry codec
     /// `entry`, states no admission or one its set shares ([`Self::shared`]):
     /// a read of the chain then names no admission of its own codec's module.

@@ -29,15 +29,17 @@
 //! set gives it, checked against the set ([`BodyReadSites::hot_codecs`]) so a
 //! name that is no codec of it, or names two, is refused.
 //!
-//! Naming a codec hot says nothing of the loops of its chains: each is walked
-//! as every other chain over its entry codec is, by the walk its set shares,
-//! and the read of its codec, held in place or not, holds the call of that
-//! walk. A loop held in place is a second copy of the walk, so a build asks for
-//! one by the chain's own name, `<codec>.<chain>`
-//! ([`BodyReadSites::inline_chains`], docs/adr/0225, D7, eleventh amendment),
-//! of a codec on its hot path or off it. The loop then stands in the reads of
-//! that codec's own view, whoever calls them, and in no other codec's: no
-//! parent of it need be named, and no sibling of it grows.
+//! Naming a codec hot says nothing of its chains: each is walked as every
+//! other chain over its entry codec is, by the walk its set shares, and the read
+//! of its codec, held in place or not, holds the call of that walk. The one
+//! entry that ends nearly every frame of a hot path may be read before that
+//! call, where it is told by the frame's next byte: a second copy of one
+//! entry's read, so a build asks for it by the chain's own name,
+//! `<codec>.<chain>` ([`BodyReadSites::inline_chains`], docs/adr/0225, D7,
+//! fifteenth amendment), of a codec on its hot path or off it. It then stands
+//! in the reads of that codec's own view, whoever calls them, and of the views
+//! read by one body with it whose chain admits alike: no parent of it need be
+//! named, and no other sibling of it grows.
 //!
 //! Hotness is a property of a site, the read of one codec's body inside
 //! another's, not of a codec (docs/adr/0140): the body of a codec the build
@@ -160,9 +162,12 @@ pub struct BodyReadSites {
     /// the alias: one, unless two imports give one alias to two codecs.
     aliases: BTreeMap<String, BTreeSet<String>>,
     /// The chains of each codec of the set, by the codec's name and then the
-    /// chain field's: what a build may name to be walked in place
-    /// ([`Self::inline_chains`]).
+    /// chain field's: what a build may name for its last entry to be read in
+    /// place ([`Self::inline_chains`]).
     chains: BTreeMap<String, BTreeMap<String, SetChain>>,
+    /// What each chain of the set admits, and which admit alike
+    /// (docs/adr/0225, D1).
+    admissions: SetAdmissions,
     /// What the size model reads of each codec of the set, by its name
     /// (docs/adr/0203).
     shapes: BTreeMap<String, CodecShape>,
@@ -199,14 +204,18 @@ struct SetChain {
     /// alone, not the eager read of the chain nor the walk of its list. None
     /// where the codec is generated without its view.
     scan: BodyReads,
+    /// Why no site of the chain could read its last entry in place, `None`
+    /// where one could: a fact of the chain and its entry codec, whatever the
+    /// build names.
+    unread_in_place: Option<NoSoleLast>,
 }
 
 /// How the view of a codec of a set walks a chain of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ChainWalk {
     /// By the rule of the chain's site (docs/adr/0225, D7): the walk every
-    /// chain over its entry codec shares, or its loop held in place where the
-    /// build names the chain.
+    /// chain over its entry codec shares, before which a site its build names
+    /// reads the one last entry of the chain in place.
     BySiteRule,
     /// By a rule that is a type of the chain's own, since its scan is no table
     /// (docs/adr/0173, decision 4).
@@ -229,6 +238,13 @@ impl SetChain {
             )
             .is_some()
         });
+        let unread_in_place = entry.and_then(|entry| {
+            crate::forge::generator::chain_unread_in_place(
+                field,
+                &entry.codec.fields,
+                entry.codec.flag_inputs.len(),
+            )
+        });
         Self {
             walk: match (parent.views, scanned_by_a_table) {
                 (false, _) => ChainWalk::WithoutView,
@@ -240,6 +256,7 @@ impl SetChain {
                 Some(entry) if parent.views => BodyReads::of_a_view(1, entry.codec.has_own_view()),
                 _ => BodyReads::default(),
             },
+            unread_in_place,
         }
     }
 }
@@ -368,8 +385,7 @@ impl BodyReadSites {
                 pending.extend(held.keys().map(String::as_str));
             }
         }
-        let inline_chains = BTreeMap::new();
-        let sites = self.hot_sites(&bodies, &inline_chains);
+        let sites = self.hot_sites(&bodies);
         let model = SizeModel::default();
         let sized = self.sized(&bodies, &kept_printed, &model);
         Ok(HotCodecs {
@@ -377,7 +393,7 @@ impl BodyReadSites {
                 named,
                 bodies,
                 sites,
-                inline_chains,
+                inline_chains: BTreeMap::new(),
                 printed: kept_printed,
                 sized,
                 model,
@@ -387,31 +403,23 @@ impl BodyReadSites {
 
     /// The sites of the hot bodies `bodies` that read each codec, which call
     /// the forms held in place and not the entry points. The scan of a chain
-    /// of one is none unless the build names the chain in `inline_chains`: it
-    /// is then the call of the walk its set shares, which reads each entry by
-    /// its entry point wherever it is called from (docs/adr/0225, D7, eleventh
+    /// of one is none, whatever chains the build names: it is the call of the
+    /// walk its set shares, which reads each entry by its entry point wherever
+    /// it is called from (docs/adr/0225, D7, eleventh amendment), and a site
+    /// that reads its last entry in place holds that call still (fifteenth
     /// amendment). A chain walked by a rule of its own type is scanned at its
     /// site, so its scan is one (docs/adr/0140).
-    fn hot_sites(
-        &self,
-        bodies: &BTreeSet<String>,
-        inline_chains: &BTreeMap<String, BTreeSet<String>>,
-    ) -> BTreeMap<String, BodyReads> {
+    fn hot_sites(&self, bodies: &BTreeSet<String>) -> BTreeMap<String, BodyReads> {
         let mut sites: BTreeMap<String, BodyReads> = BTreeMap::new();
         for body in bodies {
             for (codec, reads) in self.children.get(body).into_iter().flatten() {
                 let hot = sites.entry(codec.clone()).or_default();
                 *hot = hot.and(*reads);
             }
-            for (field, chain) in self.chains.get(body).into_iter().flatten() {
-                let held = match chain.walk {
-                    ChainWalk::BySiteRule => inline_chains
-                        .get(body)
-                        .is_some_and(|chains| chains.contains(field)),
-                    ChainWalk::ByOwnRule | ChainWalk::WithoutView => true,
-                };
-                if held {
-                    continue;
+            for chain in self.chains.get(body).into_iter().flat_map(BTreeMap::values) {
+                match chain.walk {
+                    ChainWalk::BySiteRule => {}
+                    ChainWalk::ByOwnRule | ChainWalk::WithoutView => continue,
                 }
                 if let Some(hot) = chain.entry.as_ref().and_then(|entry| sites.get_mut(entry)) {
                     *hot = hot.but(chain.scan);
@@ -421,34 +429,41 @@ impl BodyReadSites {
         sites
     }
 
-    /// The lists `lists` of this set, each chain `chains` names walked in
-    /// place besides (`--inline-chain`, docs/adr/0225, D7, eleventh
-    /// amendment): the reads of the chain's codec's own view (`read_with`,
-    /// `read_into_with`) hold the loop of the walk for a read by the
-    /// document's own set, whoever calls them, where every other chain is
-    /// walked by the one walk its set shares. No chain is walked in place that
-    /// no build names, a chain of a hot codec included, so what the loop costs
-    /// is asked for by the name of the site that holds it, and the constant of
-    /// the site's rule says so in the generated source.
+    /// The lists `lists` of this set, the last entry of each chain `chains`
+    /// names read in place besides (`--inline-chain`, docs/adr/0225, D7,
+    /// fifteenth amendment): the reads of the chain's codec's own view
+    /// (`read_with`, `read_into_with`) by the document's own set, whoever calls
+    /// them, compare the frame's next byte with the first byte of the one entry
+    /// that nearly always ends the chain, and read that entry themselves where
+    /// it is there. Every other frame is read by the one walk the chains of the
+    /// set share, as every frame of a chain no build names is, one of a hot
+    /// codec included, so no read holds a loop, and what the one entry costs is
+    /// asked for by the name of the site that holds it, which the constant of
+    /// the site's rule says in the generated source.
     ///
     /// The codec need not be hot, and naming its chain makes it none: no read
-    /// that holds it changes, and no sibling of it. Where it is hot, by its
-    /// own name or by a hot body that holds it, its forms held in place, which
-    /// are a second copy of its reads in each hot site by that alone, hold the
-    /// loop too. A codec off the hot path is kept printed, as a build's list of
-    /// those it keeps printed keeps one ([`HotCodecs::printed`]): a table is
-    /// read by the runtime's interpreter, which holds no site a loop could
-    /// stand at. An arm read by the one body of its shape (docs/adr/0225, D4)
-    /// leaves it for a body of its own.
+    /// that holds it changes. Where it is hot, by its own name or by a hot body
+    /// that holds it, its forms held in place, which are a second copy of its
+    /// reads in each hot site by that alone, hold the entry's read too. A codec
+    /// off the hot path is kept printed, as a build's list of those it keeps
+    /// printed keeps one ([`HotCodecs::printed`]): a table is read by the
+    /// runtime's interpreter, which holds no site an entry could be read at.
+    ///
+    /// The views of a shape are read by one body (docs/adr/0225, D4), so a name
+    /// reaches each view the build prints alike with the one it names whose
+    /// chain admits alike ([`Self::admit_alike`]): the same rule, handed to the
+    /// one body, and so no second read of it. The generation of each view asks
+    /// that, which knows the forms its build prints.
     ///
     /// A chain is named `<codec>.<chain>`: its codec as a build names one of
     /// the set, by its document's stem or an alias an import of the set gives
     /// it, each refused as [`Self::build_lists`] refuses it, and its field in
-    /// that codec. A name that names no chain, or one no rule of its site walks,
-    /// is refused (`codegen/inline-chain-not-walkable`,
-    /// [`InlineChainRefused`]): the name would otherwise ask for a loop the
-    /// build does not print, with no word said. A chain named twice is one
-    /// chain.
+    /// that codec. A name that names no chain, one no rule of its site walks,
+    /// and one of a chain that has no such entry ([`NoSoleLast`]), as one that
+    /// knows several identities or none has not, is refused
+    /// (`codegen/inline-chain-not-walkable`, [`InlineChainRefused`]): the name
+    /// would otherwise ask for a read the build does not print, with no word
+    /// said. A chain named twice is one chain.
     pub fn inline_chains<I>(&self, mut lists: HotCodecs, chains: I) -> Result<HotCodecs, ForgeError>
     where
         I: IntoIterator,
@@ -479,6 +494,9 @@ impl BodyReadSites {
             };
             match chain.walk {
                 ChainWalk::BySiteRule => {
+                    if let Some(why) = chain.unread_in_place {
+                        return Err(refused(InlineChainRefused::NoSoleLast { codec, why }));
+                    }
                     if !held.bodies.contains(&codec) {
                         held.printed.insert(codec.clone());
                     }
@@ -495,9 +513,18 @@ impl BodyReadSites {
                 }
             }
         }
-        held.sites = self.hot_sites(&held.bodies, &held.inline_chains);
         held.sized = self.sized(&held.bodies, &held.printed, &held.model);
         Ok(lists)
+    }
+
+    /// Whether two chains of the set, each named by its codec and its field,
+    /// are over one entry codec and state one admission.
+    pub(crate) fn admit_alike(&self, one: (&str, &str), other: (&str, &str)) -> bool {
+        let entry_of =
+            |(codec, chain): (&str, &str)| self.chains.get(codec)?.get(chain)?.entry.as_deref();
+        entry_of(one).is_some()
+            && entry_of(one) == entry_of(other)
+            && self.admissions.alike(one, other)
     }
 
     /// The one codec of the set `name` names, its document's stem or an alias
@@ -652,6 +679,7 @@ impl BodyReadSites {
             chains,
             shapes,
             view_reads: SetViewReads::count(set, &scans, &admissions),
+            admissions,
             chain_tables: set.len() >= 2 && !crate::forge::shared_bodies::names_the_module(set),
             chain_bodies,
             writes,
@@ -714,6 +742,13 @@ impl BodyReadSites {
     /// ([`SetViewReads::hands_the_keep_of`]).
     pub(crate) fn hands_the_keep_of(&self, codec: &str, chain: &str) -> bool {
         self.view_reads.hands_the_keep_of(codec, chain)
+    }
+
+    /// Whether the views of the set read alike with `codec` may differ in
+    /// what the chain `chain` of each admits
+    /// ([`SetViewReads::hands_the_admission_of`]).
+    pub(crate) fn hands_the_admission_of(&self, codec: &str, chain: &str) -> bool {
+        self.view_reads.hands_the_admission_of(codec, chain)
     }
 
     /// [`Self::count`] of the codecs `documents` hold and every codec they
@@ -876,14 +911,14 @@ struct BuildLists {
     /// The sites of the hot bodies that read each codec's body; a codec no hot
     /// body reads has no entry.
     sites: BTreeMap<String, BodyReads>,
-    /// The chains the build names to be walked in place (`--inline-chain`,
-    /// docs/adr/0225, D7, eleventh amendment), by the stem of their codec's
-    /// document, each codec one of [`Self::bodies`] or of [`Self::printed`]; a
-    /// codec of which it names none has no entry.
+    /// The chains the build names for their last entry to be read in place
+    /// (`--inline-chain`, docs/adr/0225, D7, fifteenth amendment), by the stem
+    /// of their codec's document, each codec one of [`Self::bodies`] or of
+    /// [`Self::printed`]; a codec of which it names none has no entry.
     inline_chains: BTreeMap<String, BTreeSet<String>>,
     /// The codecs the build keeps printed off its hot path (`--printed`,
     /// docs/adr/0180, D1), by their documents' stems, and each codec off it a
-    /// chain of which the build names to be walked in place.
+    /// chain of which the build names for its last entry to be read in place.
     printed: BTreeSet<String>,
     /// The size model's answer for each codec off the hot path the build does
     /// not keep printed (docs/adr/0203), by its name.
@@ -903,8 +938,8 @@ pub enum BuildCodecList {
     /// The codecs kept printed off the hot path, their fields out of line
     /// (`--printed`).
     Printed,
-    /// The codecs a chain of which is walked in place (`--inline-chain`), each
-    /// the first part of the chain's name.
+    /// The codecs the last entry of a chain of which is read in place
+    /// (`--inline-chain`), each the first part of the chain's name.
     InlineChains,
 }
 
@@ -923,14 +958,14 @@ impl BuildCodecList {
         match self {
             Self::HotRoots => "for its body reads to be inlined",
             Self::Printed => "to be kept printed off its hot path",
-            Self::InlineChains => "for a chain of it to be walked in place",
+            Self::InlineChains => "for the last entry of a chain of it to be read in place",
         }
     }
 }
 
-/// Why a chain a build names to be walked in place
-/// ([`BodyReadSites::inline_chains`]) is walked by no loop its site could
-/// hold, as the refusal says it (`codegen/inline-chain-not-walkable`).
+/// Why a chain a build names for its last entry to be read in place
+/// ([`BodyReadSites::inline_chains`]) has no site that could read one, as the
+/// refusal says it (`codegen/inline-chain-not-walkable`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InlineChainRefused {
     /// The name is no codec's and chain's joined by a point.
@@ -955,6 +990,67 @@ pub enum InlineChainRefused {
         /// The codec, by its document's stem.
         codec: String,
     },
+    /// The chain of the codec `codec` has no entry that ends it and that its
+    /// site could tell by the frame's next byte.
+    NoSoleLast {
+        /// The codec, by its document's stem.
+        codec: String,
+        /// What the chain lacks.
+        why: NoSoleLast,
+    },
+}
+
+/// What a chain lacks for a site of it to read its last entry in place
+/// (docs/adr/0225, D7, fifteenth amendment): one entry, told by the frame's next
+/// byte, that nearly every frame of a hot path ends it with. Each is a fact of
+/// the chain and its entry codec, and each names what a build or a document
+/// changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoSoleLast {
+    /// The chain knows this many identities and not one: none where it states
+    /// no `<sce:known>`.
+    Knows(usize),
+    /// The chain ends with its frame, so no entry says it is the last.
+    EndsWithItsFrame,
+    /// The entry's identifier carrier is no unsigned byte at the start of its
+    /// entry, so its identity and the flag that ends the chain are not the
+    /// frame's next byte.
+    HeadPastTheFirstByte,
+    /// The one identity the chain knows holds the flag that says another entry
+    /// follows, so no entry of it is the last.
+    IdentityIsNeverLast,
+}
+
+impl core::fmt::Display for NoSoleLast {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        const REPAIR: &str = "drop the name, or have the chain state one <sce:known>";
+        match self {
+            Self::Knows(0) => write!(
+                f,
+                "it knows no identity, where a site reads in place the one entry of the one \
+                 identity its chain knows; {REPAIR}"
+            ),
+            Self::Knows(known) => write!(
+                f,
+                "it knows {known} identities, where a site reads in place the one entry of the \
+                 one identity its chain knows; {REPAIR}"
+            ),
+            Self::EndsWithItsFrame => f.write_str(
+                "it ends with its frame, where a site reads in place an entry that says it is \
+                 the last; drop the name, or end the chain on a flag of its entries \
+                 (terminate-on=\"entry-flag\")",
+            ),
+            Self::HeadPastTheFirstByte => f.write_str(
+                "its entry's identifier carrier is no uint8 field at the start of the entry, \
+                 where a site tells the entry it reads in place by the frame's next byte; drop \
+                 the name",
+            ),
+            Self::IdentityIsNeverLast => f.write_str(
+                "the one identity it knows holds the flag that says another entry follows, so \
+                 no entry of it ends the chain; drop the name",
+            ),
+        }
+    }
 }
 
 impl core::fmt::Display for InlineChainRefused {
@@ -982,6 +1078,11 @@ impl core::fmt::Display for InlineChainRefused {
                 "the codec '{codec}' is generated without its view, whose read alone walks a \
                  chain by the rule of its site"
             ),
+            Self::NoSoleLast { codec, why } => write!(
+                f,
+                "the chain of the codec '{codec}' has no last entry a site could read in place: \
+                 {why}"
+            ),
         }
     }
 }
@@ -1004,16 +1105,16 @@ impl HotCodecs {
         self.held.sites.get(codec).copied().unwrap_or_default()
     }
 
-    /// The chains of the codec `codec` the build names to be walked in place
-    /// ([`BodyReadSites::inline_chains`]), by their fields; `None` where it
-    /// names none.
+    /// The chains of the codec `codec` the build names for their last entry to
+    /// be read in place ([`BodyReadSites::inline_chains`]), by their fields;
+    /// `None` where it names none.
     pub fn inline_chains_of(&self, codec: &str) -> Option<&BTreeSet<String>> {
         self.held.inline_chains.get(codec)
     }
 
     /// Whether the build keeps the codec `codec` printed off its hot path
     /// (`--printed`, docs/adr/0180, D1), as it keeps one a chain of which it
-    /// names to be walked in place ([`BodyReadSites::inline_chains`]).
+    /// names ([`BodyReadSites::inline_chains`]).
     pub fn printed(&self, codec: &str) -> bool {
         self.held.printed.contains(codec)
     }
@@ -1099,7 +1200,7 @@ pub struct BodyReadForms {
     /// ADR 0137's rule: every site that reads the body but those hot bodies
     /// hold, which call the forms held in place; the walks of lists among
     /// them, whatever the body that holds the list, and the scan of a hot
-    /// body's chain the build does not name to be walked in place.
+    /// body's chain, which is the walk its set shares.
     pub entry: BodyReads,
 }
 
@@ -1108,7 +1209,8 @@ impl BodyReadForms {
     /// codecs by `cold` (docs/adr/0180, D1; docs/adr/0203): a codec that would
     /// be a table is one where the build asks for tables, or for the smaller
     /// form and the size model does not print it ([`Self::model_printed`]),
-    /// and a codec states its layout wherever the build makes tables at all. A
+    /// and a codec states its layout wherever the build makes tables at all; the
+    /// size model's answer is asked in the build for the smaller form alone. A
     /// printed body's fields are read out of line either way
     /// ([`Self::cold_fields`]).
     pub fn with_cold_codecs(self, cold: ColdCodecs) -> Self {
@@ -1120,8 +1222,19 @@ impl BodyReadForms {
         Self {
             table,
             layouts: self.layouts && cold != ColdCodecs::Printed,
+            model_printed: self.model_printed && cold == ColdCodecs::Smaller,
             ..self
         }
+    }
+
+    /// Whether a codec printed so and one printed as `other` says are printed
+    /// in the same forms: all the two say but the sites that call their entry
+    /// points ([`Self::entry`]), which place each codec's own.
+    pub(crate) fn prints_alike(self, other: Self) -> bool {
+        Self {
+            entry: other.entry,
+            ..self
+        } == other
     }
 }
 
@@ -1186,21 +1299,16 @@ impl InlineDecode {
         matches!(self, Self::Codecs(hot) if hot.is_hot(codec))
     }
 
-    /// The chains of the codec `codec` the build names to be walked in place
-    /// ([`HotCodecs::inline_chains_of`]); `None` where it names none, and in
-    /// every build that gives no list of its codecs.
-    pub fn inline_chains_of(&self, codec: &str) -> Option<&BTreeSet<String>> {
+    /// Whether the build names the chain `field` of the codec `codec` for its
+    /// last entry to be read in place ([`HotCodecs::inline_chains_of`]); a
+    /// build that gives no list of its codecs names none.
+    pub fn names_chain(&self, codec: &str, field: &str) -> bool {
         match self {
-            Self::Codecs(hot) => hot.inline_chains_of(codec),
-            Self::None | Self::Every => None,
+            Self::Codecs(hot) => hot
+                .inline_chains_of(codec)
+                .is_some_and(|chains| chains.contains(field)),
+            Self::None | Self::Every => false,
         }
-    }
-
-    /// Whether the build names the chain `field` of the codec `codec` to be
-    /// walked in place.
-    pub fn walks_in_place(&self, codec: &str, field: &str) -> bool {
-        self.inline_chains_of(codec)
-            .is_some_and(|chains| chains.contains(field))
     }
 
     /// Whether a build of this `InlineDecode` whose cold codecs are `cold`
@@ -1266,143 +1374,440 @@ mod tests {
         }
     }
 
-    /// The count of the envelope of a chain and its entry `entry`, the
-    /// envelope generated with its view where `views`.
-    fn counted(entry: &CodecModel, views: bool) -> BodyReadSites {
-        let envelope = codec("codec_zenoh_ext_envelope");
-        let none = BTreeMap::new();
-        let imports = BTreeMap::from([(
-            "codec_zenoh_ext_entry".to_string(),
-            "codec_zenoh_ext_entry".to_string(),
-        )]);
-        let member = |codec, imports| SetCodec {
-            codec,
-            imports,
-            import_decls: &[],
-            views,
-            table_refused: None,
-            head_apart: false,
+    /// Of the documents `documents`, each its codec's name, whether its header
+    /// holds a flag beside `Z`, the attributes of its chain over
+    /// `codec_walks_entry` and the identities that chain knows, the count, each
+    /// codec generated with its view where `views`. The entry codec, and what
+    /// it reads, are the tree's, the entry's text changed by `entry`.
+    fn sites_of(
+        documents: &[(&str, bool, &str, &str)],
+        entry: impl Fn(String) -> String,
+        views: bool,
+    ) -> BodyReadSites {
+        let resources = Path::new(crate::PACKAGE_DIR).join("../tests/forge/resources");
+        let dir = tempfile::tempdir().expect("a scratch folder");
+        let write = |name: &str, text: String| {
+            let path = dir.path().join(format!("{name}.scxml"));
+            std::fs::write(&path, text).unwrap_or_else(|e| panic!("write {name}: {e}"));
+            path.display().to_string()
         };
-        BodyReadSites::count(&[member(&envelope, &imports), member(entry, &none)])
+        for name in [
+            "codec_walks_entry",
+            "codec_walks_unit",
+            "codec_walks_count",
+            "codec_walks_run",
+        ] {
+            let text = std::fs::read_to_string(resources.join(format!("{name}.scxml")))
+                .unwrap_or_else(|e| panic!("{name} is a fixture of the tree: {e}"));
+            let text = if name == "codec_walks_entry" {
+                entry(text)
+            } else {
+                text
+            };
+            write(name, text);
+        }
+        let paths: Vec<String> = documents
+            .iter()
+            .map(|(name, flagged, chain, known)| {
+                let flag = if *flagged {
+                    r#"<sce:flag name="S" bit="6"/>"#
+                } else {
+                    ""
+                };
+                write(
+                    name,
+                    format!(
+                        r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="{name}">
+  <sce:import src="codec_walks_entry.scxml" kind="codec" as="codec_walks_entry"/>
+  <datamodel>
+    <sce:flags id="header" sce:type="uint8" sce:byte="0" sce:bit-size="8">{flag}
+      <sce:flag name="Z" bit="7"/>
+    </sce:flags>
+    <sce:tlv-chain id="extensions" type="codec_walks_entry" sce:byte="1"
+                   sce:present-if="header.Z" max-depth="4" {chain}>{known}</sce:tlv-chain>
+  </datamodel>
+</scxml>"#
+                    ),
+                )
+            })
+            .collect();
+        BodyReadSites::of_documents(&paths, &[], |_| views)
     }
 
-    /// A chain a build names to be walked in place (docs/adr/0225, D7, eleventh
-    /// amendment) is one the rule of its site walks: the envelope's, whether
-    /// the envelope is hot, whose name leaves it hot, or not, whose name makes
-    /// it none and keeps it printed, sized no longer; none by a name of no
-    /// chain, none of an envelope generated without its view, and none whose
-    /// entry answers the flag the chain ends on by no carrier. Each refusal
-    /// says which it is.
+    /// A chain that ends on its entries' flag, admits by the identity its
+    /// document gives an entry and refuses an unknown one that must be
+    /// understood.
+    const ADMITS: &str = r#"terminate-on="entry-flag" entry-flag-name="Z" entry-id="header"
+        entry-id-except="header.Z" unknown-mandatory="refuse" mandatory-flag="header.M""#;
+
+    /// The one identity of a chain, and two of another.
+    const ONE: &str = r#"<sce:known id="0x43" mandatory="false"/>"#;
+    const TWO: &str = r#"<sce:known id="0x43" mandatory="false"/>
+        <sce:known id="0x22" mandatory="false"/>"#;
+
+    /// The lists of a build of `sites` whose hot roots are `hot`, the last
+    /// entry of each chain `chains` names read in place.
+    fn naming(
+        sites: &BodyReadSites,
+        hot: &[&str],
+        chains: &[&str],
+    ) -> Result<HotCodecs, ForgeError> {
+        let lists = sites
+            .hot_codecs(hot)
+            .unwrap_or_else(|e| panic!("{hot:?} are codecs of the set: {e}"));
+        sites.inline_chains(lists, chains)
+    }
+
+    /// A chain a build names for its last entry to be read in place
+    /// (docs/adr/0225, D7, fifteenth amendment) is one that knows one identity,
+    /// whether its codec is hot, whose name leaves it hot, or not, whose name
+    /// makes it none and keeps it printed, sized no longer; and no build but the
+    /// one that names it does, one whose codec is hot included.
     ///
-    /// Turns red where `inline_chains` takes a name it makes nothing of, asks a
-    /// codec to be hot or makes it so, or leaves a cold one a table, or where
-    /// `SetChain::of` reads a chain with no scan table as one its site's rule
-    /// walks.
+    /// Turns red where `inline_chains` asks a codec to be hot or makes it so,
+    /// or leaves a cold one a table, or where `names_chain` answers for a chain
+    /// no build names.
     #[test]
-    fn a_chain_named_to_be_walked_in_place_is_one_its_sites_rule_walks() {
-        let entry = codec("codec_zenoh_ext_entry");
-        let sites = counted(&entry, true);
-        let hot = |sites: &BodyReadSites| {
-            sites
-                .hot_codecs(["codec_zenoh_ext_envelope"])
-                .unwrap_or_else(|e| panic!("the envelope is a codec of the set: {e}"))
-        };
-        let chain = "codec_zenoh_ext_envelope.extensions";
-        let none_hot = |sites: &BodyReadSites| {
-            sites
-                .hot_codecs(core::iter::empty::<&str>())
-                .unwrap_or_else(|e| panic!("a list that names no codec is a list: {e}"))
-        };
-        for (lists, is_hot) in [(hot(&sites), true), (none_hot(&sites), false)] {
-            assert_eq!(lists.is_table("codec_zenoh_ext_envelope"), !is_hot);
-            let named = sites
-                .inline_chains(lists, [chain, chain])
-                .unwrap_or_else(|e| panic!("the chain of the envelope is one: {e}"));
+    fn a_chain_named_for_its_last_entry_is_one_that_knows_one_identity() {
+        const CODEC: &str = "codec_knows_one";
+        let sites = sites_of(&[(CODEC, false, ADMITS, ONE)], |entry| entry, true);
+        let chain = format!("{CODEC}.extensions");
+        for (hot, is_hot) in [(&[CODEC][..], true), (&[][..], false)] {
+            let unnamed = naming(&sites, hot, &[]).expect("a list that names no chain is a list");
+            assert_eq!(unnamed.is_table(CODEC), !is_hot);
+            assert!(!InlineDecode::Codecs(unnamed).names_chain(CODEC, "extensions"));
+            let named = naming(&sites, hot, &[&chain, &chain])
+                .unwrap_or_else(|e| panic!("the chain of {CODEC} is one: {e}"));
             assert_eq!(
-                named.inline_chains_of("codec_zenoh_ext_envelope"),
+                named.inline_chains_of(CODEC),
                 Some(&BTreeSet::from(["extensions".to_string()]))
             );
-            assert_eq!(named.is_hot("codec_zenoh_ext_envelope"), is_hot);
-            assert_eq!(named.is_hot("codec_zenoh_ext_entry"), is_hot);
-            assert!(!named.is_table("codec_zenoh_ext_envelope"));
-            assert_eq!(named.printed("codec_zenoh_ext_envelope"), !is_hot);
-            assert!(named.size_of("codec_zenoh_ext_envelope").is_none());
-            assert!(!named.printed("codec_zenoh_ext_entry"));
+            assert_eq!(named.is_hot(CODEC), is_hot);
+            assert_eq!(named.is_hot("codec_walks_entry"), is_hot);
+            assert!(!named.is_table(CODEC));
+            assert_eq!(named.printed(CODEC), !is_hot);
+            assert!(named.size_of(CODEC).is_none());
+            assert!(!named.printed("codec_walks_entry"));
             let decode = InlineDecode::Codecs(named);
-            assert!(decode.walks_in_place("codec_zenoh_ext_envelope", "extensions"));
-            assert!(!decode.walks_in_place("codec_zenoh_ext_entry", "extensions"));
+            assert!(decode.names_chain(CODEC, "extensions"));
+            assert!(!decode.names_chain(CODEC, "header"));
+            assert!(!decode.names_chain("codec_walks_entry", "extensions"));
         }
-        for decode in [
-            InlineDecode::None,
-            InlineDecode::Every,
-            InlineDecode::Codecs(hot(&sites)),
-        ] {
+        for decode in [InlineDecode::None, InlineDecode::Every] {
             assert!(
-                !decode.walks_in_place("codec_zenoh_ext_envelope", "extensions"),
-                "a chain no build names is walked in place: {decode:?}"
+                !decode.names_chain(CODEC, "extensions"),
+                "a build that gives no list of its codecs names a chain: {decode:?}"
             );
         }
+    }
 
-        let why = |sites: &BodyReadSites, lists: HotCodecs, name: &str| {
-            let refusal = sites
-                .inline_chains(lists, [name])
-                .expect_err("the name is refused");
-            let ForgeError::Generate(boxed) = refusal else {
-                panic!("the refusal is not a generation error: {refusal:?}");
-            };
-            match *boxed {
-                GenerateError::CodegenInlineChainNotWalkable { chain, why } => {
-                    assert_eq!(chain, name);
-                    why
-                }
-                other => panic!("the refusal is not of the chain: {other:?}"),
-            }
+    /// Two chains admit alike where they are over one entry codec and state one
+    /// admission, whatever codecs hold them: not where one knows another
+    /// identity or none, and not where one states no admission. It is what the
+    /// name of a chain reaches the chains of the views read alike by
+    /// (docs/adr/0225, D7, fifteenth amendment).
+    ///
+    /// Turns red where `admit_alike` compares the codecs that hold the chains,
+    /// or answers for a chain that states nothing.
+    #[test]
+    fn two_chains_admit_alike_where_they_state_one_admission() {
+        const UNRULED: &str = r#"terminate-on="entry-flag" entry-flag-name="Z""#;
+        let sites = sites_of(
+            &[
+                ("codec_knows_one", false, ADMITS, ONE),
+                ("codec_knows_one_wider", true, ADMITS, ONE),
+                ("codec_knows_none", false, ADMITS, ""),
+                ("codec_knows_two", false, ADMITS, TWO),
+                ("codec_states_none", false, UNRULED, ""),
+                ("codec_states_none_too", false, UNRULED, ""),
+            ],
+            |entry| entry,
+            true,
+        );
+        let alike =
+            |one: &str, other: &str| sites.admit_alike((one, "extensions"), (other, "extensions"));
+        assert!(alike("codec_knows_one", "codec_knows_one_wider"));
+        for other in ["codec_knows_none", "codec_knows_two", "codec_states_none"] {
+            assert!(!alike("codec_knows_one", other), "{other}");
+        }
+        assert!(!alike("codec_states_none", "codec_states_none_too"));
+        assert!(!sites.admit_alike(
+            ("codec_knows_one", "extensions"),
+            ("codec_knows_one", "header")
+        ));
+    }
+
+    /// The forms a build prints a codec in are told apart by what it prints and
+    /// not by the sites that call it, and the size model's answer is a part of
+    /// them in the build for the smaller form alone (docs/adr/0203;
+    /// docs/adr/0225, D4).
+    ///
+    /// Turns red where `prints_alike` compares the sites, or leaves a form out,
+    /// or where `with_cold_codecs` holds what the size model says in a build
+    /// that does not ask it.
+    #[test]
+    fn two_codecs_print_alike_by_their_forms_and_not_by_their_sites() {
+        let cold = BodyReadForms {
+            table: true,
+            layouts: true,
+            cold_fields: true,
+            ..BodyReadForms::default()
         };
-        let codec_named = "codec_zenoh_ext_envelope".to_string();
+        let modelled = BodyReadForms {
+            model_printed: true,
+            entry: BodyReads::of_a_view(2, true),
+            ..cold
+        };
+        for (codecs, alike) in [
+            (ColdCodecs::Tables, true),
+            (ColdCodecs::Printed, true),
+            (ColdCodecs::Smaller, false),
+        ] {
+            assert_eq!(
+                cold.with_cold_codecs(codecs)
+                    .prints_alike(modelled.with_cold_codecs(codecs)),
+                alike,
+                "{codecs:?}"
+            );
+        }
+        let kept_printed = BodyReadForms {
+            table: false,
+            layouts: false,
+            ..cold
+        };
+        let hot = BodyReadForms {
+            hot: true,
+            ..BodyReadForms::default()
+        };
+        for other in [kept_printed, hot, BodyReadForms::default()] {
+            assert!(!cold.prints_alike(other), "{other:?}");
+            assert!(other.prints_alike(other), "{other:?}");
+        }
+        assert!(cold
+            .with_cold_codecs(ColdCodecs::Printed)
+            .prints_alike(kept_printed.with_cold_codecs(ColdCodecs::Printed)));
+    }
+
+    /// Why the name `chain` is refused of a build of `sites` that names no
+    /// codec hot, and what the refusal says.
+    fn refused(sites: &BodyReadSites, chain: &str) -> (InlineChainRefused, String) {
+        let refusal = naming(sites, &[], &[chain]).expect_err("the name is refused");
+        let said = refusal.to_string();
+        let ForgeError::Generate(boxed) = refusal else {
+            panic!("the refusal is not a generation error: {refusal:?}");
+        };
+        match *boxed {
+            GenerateError::CodegenInlineChainNotWalkable { chain: named, why } => {
+                assert_eq!(chain, named);
+                (why, said)
+            }
+            other => panic!("the refusal is not of the chain: {other:?}"),
+        }
+    }
+
+    /// A name of no chain is refused, and one of a chain no rule of its site
+    /// walks: one of a codec generated without its view, and one whose entry
+    /// answers the flag the chain ends on by no carrier (docs/adr/0225, D7).
+    /// The codec of the name is checked as every codec a build names is. Each
+    /// refusal says which it is.
+    ///
+    /// Turns red where `inline_chains` takes a name it makes nothing of, or
+    /// where `SetChain::of` reads a chain with no scan table as one its site's
+    /// rule walks.
+    #[test]
+    fn a_name_of_no_chain_its_sites_rule_walks_is_refused() {
+        const CODEC: &str = "codec_knows_one";
+        let documents = [(CODEC, false, ADMITS, ONE)];
+        let sites = sites_of(&documents, |entry| entry, true);
         assert_eq!(
-            why(&sites, hot(&sites), "codec_zenoh_ext_envelope"),
+            refused(&sites, CODEC).0,
             InlineChainRefused::NoChainOfACodec
         );
         assert_eq!(
-            why(&sites, hot(&sites), "codec_zenoh_ext_envelope.header_flags"),
+            refused(&sites, "codec_knows_one.header").0,
             InlineChainRefused::NotOfTheCodec {
-                codec: codec_named.clone(),
+                codec: CODEC.to_string(),
                 chains: vec!["extensions".to_string()],
             }
         );
         assert_eq!(
-            why(&sites, hot(&sites), "codec_zenoh_ext_entry.extensions"),
+            refused(&sites, "codec_walks_entry.extensions").0,
             InlineChainRefused::NotOfTheCodec {
-                codec: "codec_zenoh_ext_entry".to_string(),
+                codec: "codec_walks_entry".to_string(),
                 chains: Vec::new(),
             }
         );
-        let without_views = counted(&entry, false);
+        let chain = "codec_knows_one.extensions";
+        let without_views = sites_of(&documents, |entry| entry, false);
         assert_eq!(
-            why(&without_views, hot(&without_views), chain),
+            refused(&without_views, chain).0,
             InlineChainRefused::WithoutView {
-                codec: codec_named.clone(),
+                codec: CODEC.to_string(),
             }
         );
+
         // The entry's carrier read as a signed number is no carrier it answers.
-        let mut signed = entry.clone();
-        signed.fields[0].sce_type = SceType::Int8;
-        let typed = counted(&signed, true);
+        let envelope = codec("codec_zenoh_ext_envelope");
+        let mut entry = codec("codec_zenoh_ext_entry");
+        entry.fields[0].sce_type = SceType::Int8;
+        let none = BTreeMap::new();
+        let imports = BTreeMap::from([(entry.name.clone(), entry.name.clone())]);
+        let member = |codec, imports| SetCodec {
+            codec,
+            imports,
+            import_decls: &[],
+            views: true,
+            table_refused: None,
+            head_apart: false,
+        };
+        let signed = BodyReadSites::count(&[member(&envelope, &imports), member(&entry, &none)]);
         assert_eq!(
-            why(&typed, hot(&typed), chain),
-            InlineChainRefused::WalkedByItsOwnRule { codec: codec_named }
+            refused(&signed, "codec_zenoh_ext_envelope.extensions").0,
+            InlineChainRefused::WalkedByItsOwnRule {
+                codec: envelope.name.clone(),
+            }
         );
 
-        // The codec of the name is checked as every codec a build names is.
-        let refusal = sites
-            .inline_chains(hot(&sites), ["codec_zenoh_ext_envelop.extensions"])
+        let unknown = naming(&sites, &[], &["codec_knows_on.extensions"])
             .expect_err("a name of no codec of the set is refused");
         assert!(
-            refusal.to_string().starts_with(
-                "the build names the codec 'codec_zenoh_ext_envelop' for a chain of it to be \
-                 walked in place (--inline-chain), and no codec of the set"
+            unknown.to_string().starts_with(
+                "the build names the codec 'codec_knows_on' for the last entry of a chain of it \
+                 to be read in place (--inline-chain), and no codec of the set"
             ),
-            "{refusal}"
+            "{unknown}"
         );
+    }
+
+    /// A chain with no one entry its site could tell as the last by the frame's
+    /// next byte is refused by its name, which says what it lacks, the number
+    /// of identities it knows among it, and what to change (docs/adr/0225, D7,
+    /// fifteenth amendment): one that knows none, whether it states an
+    /// admission or not, or several; one that ends with its frame; one whose
+    /// entry's first byte is not its identifier carrier, or not the whole of
+    /// it; and one whose one identity holds the flag that says another entry
+    /// follows.
+    ///
+    /// Turns red where `ChainScanPlan::unread_in_place` lets one of them
+    /// through, whose rule the runtime's `SoleLast` then refuses to compile,
+    /// or takes one of them for another.
+    #[test]
+    fn a_chain_with_no_one_last_entry_is_refused_by_what_it_lacks() {
+        const UNRULED: &str = r#"terminate-on="entry-flag" entry-flag-name="Z""#;
+        const TO_THE_FRAMES_END: &str = r#"terminate-on="exhaust-or-depth" entry-id="header"
+            unknown-mandatory="refuse" mandatory-flag="header.M""#;
+        const BY_THE_WHOLE_BYTE: &str = r#"terminate-on="entry-flag" entry-flag-name="Z"
+            entry-id="header" unknown-mandatory="refuse" mandatory-flag="header.M""#;
+        const FOLLOWED: &str = r#"<sce:known id="0xC3" mandatory="false"/>"#;
+        let as_it_is = |entry: String| entry;
+        let after_a_byte = |entry: String| {
+            entry
+                .replace(
+                    r#"sce:byte="0" sce:bit-size="8""#,
+                    r#"sce:byte="1" sce:bit-size="8""#,
+                )
+                .replace(
+                    "  <datamodel>",
+                    r#"  <datamodel>
+    <sce:field id="lead" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>"#,
+                )
+        };
+        let of_two_bytes = |entry: String| {
+            entry.replace(
+                r#"sce:type="uint8" sce:byte="0" sce:bit-size="8""#,
+                r#"sce:type="uint16" sce:byte="0" sce:bit-size="16""#,
+            )
+        };
+        type Entry = fn(String) -> String;
+        let cases: [(&str, &str, Entry, NoSoleLast, &[&str]); 7] = [
+            (
+                UNRULED,
+                "",
+                as_it_is,
+                NoSoleLast::Knows(0),
+                &[
+                    "it knows no identity",
+                    "drop the name",
+                    "state one <sce:known>",
+                ],
+            ),
+            (
+                ADMITS,
+                "",
+                as_it_is,
+                NoSoleLast::Knows(0),
+                &[
+                    "it knows no identity",
+                    "drop the name",
+                    "state one <sce:known>",
+                ],
+            ),
+            (
+                ADMITS,
+                TWO,
+                as_it_is,
+                NoSoleLast::Knows(2),
+                &[
+                    "it knows 2 identities",
+                    "drop the name",
+                    "state one <sce:known>",
+                ],
+            ),
+            (
+                TO_THE_FRAMES_END,
+                ONE,
+                as_it_is,
+                NoSoleLast::EndsWithItsFrame,
+                &[
+                    "ends with its frame",
+                    "terminate-on=\"entry-flag\"",
+                    "drop the name",
+                ],
+            ),
+            (
+                ADMITS,
+                ONE,
+                after_a_byte,
+                NoSoleLast::HeadPastTheFirstByte,
+                &["no uint8 field at the start of the entry", "drop the name"],
+            ),
+            (
+                ADMITS,
+                ONE,
+                of_two_bytes,
+                NoSoleLast::HeadPastTheFirstByte,
+                &["no uint8 field at the start of the entry", "drop the name"],
+            ),
+            (
+                BY_THE_WHOLE_BYTE,
+                FOLLOWED,
+                as_it_is,
+                NoSoleLast::IdentityIsNeverLast,
+                &[
+                    "holds the flag that says another entry follows",
+                    "drop the name",
+                ],
+            ),
+        ];
+        for (chain, known, entry, lacks, says) in cases {
+            let sites = sites_of(&[("codec_named", false, chain, known)], entry, true);
+            let (why, said) = refused(&sites, "codec_named.extensions");
+            assert_eq!(
+                why,
+                InlineChainRefused::NoSoleLast {
+                    codec: "codec_named".to_string(),
+                    why: lacks,
+                },
+                "{chain} {known}"
+            );
+            let named = ["'codec_named.extensions'", "'codec_named'"];
+            for part in named.iter().chain(says) {
+                assert!(
+                    said.contains(part),
+                    "the refusal does not say `{part}`: {said}"
+                );
+            }
+        }
     }
 }

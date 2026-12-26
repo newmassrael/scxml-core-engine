@@ -4,15 +4,15 @@
 # Read by scripts/codec_frame_probe.sh, off the image that holds the message
 # documents/codec_walks_message.scxml states, generated with the lists of
 # documents/message.lists: one dispatch over eight codecs, two on the build's
-# hot path, one with its chain walked in place and five cold, whose chains state
-# a table of identities each. Three classes of function are weighed at both
+# hot path, one with the last entry of its chain read in place and five cold,
+# whose chains state a table of identities each. Three classes of function are weighed at both
 # profiles, the MCU's and a consumer's x86_64 one:
 #
 #   MESSAGE_READS  the reads of the message by the document's own set, every
 #                  function made for them but the walk below: what each site of a
-#                  chain hands its walk, and the loop of the chain walked in
-#                  place;
-#   MESSAGE_WALK   the straight walk the seven other chains share, out of line;
+#                  chain hands its walk, and the one entry the site of the chain
+#                  the build names reads in place;
+#   MESSAGE_WALK   the straight walk the eight chains share, out of line;
 #   MESSAGE_JUDGE  the judgement of the bodies the set's chains read.
 #
 # WHY FIGURES. Two parts of what a downstream consumer measured its images to
@@ -34,11 +34,13 @@
 # A figure not measured yet reads `unmeasured`, and the script prints what it
 # measured, as the lines to pin, and fails.
 #
-# PINNED 2026-12-26: every figure, as the script measured them on the commit
-# that ends a walk at a refusal without judging how its chain ended
-# (docs/adr/0225, D7, fourteenth amendment). The commit before it read 3692,
-# 990 and 504 at the MCU's profile and 6150, 1357 and 757 at the consumer's: a
-# loop the compiler held twice stands once.
+# PINNED 2026-12-26: the judgement's figures, as the script measured them on
+# the commit that ends a walk at a refusal without judging how its chain ended
+# (docs/adr/0225, D7, fourteenth amendment). The reads were 3628 and 5599 bytes
+# there, at the MCU's profile and at the consumer's, and the walk 976 and 1294,
+# with the loop of one chain held at its site. The commit that reads the last
+# entry of that chain in place instead (fifteenth amendment), whose chain knows
+# one identity where it knew two, moves both, and they are not measured yet.
 
 # The toolchain the figures were measured with. Not enforced; the script prints
 # it beside its own on a red, so that a figure only the compiler moved says so.
@@ -50,11 +52,11 @@ MEASURED_WITH='rustc 1.100.0 (0ef1bc386 2026-11-09)'
 TOLERANCE_BYTES=32
 
 # thumbv7em-none-eabihf, opt-level s, lto.
-MESSAGE_READS_MCU=3628
-MESSAGE_WALK_MCU=976
+MESSAGE_READS_MCU=unmeasured
+MESSAGE_WALK_MCU=unmeasured
 MESSAGE_JUDGE_MCU=504
 
 # x86_64-unknown-linux-gnu, opt-level 3, fat lto.
-MESSAGE_READS_CONSUMER=5599
-MESSAGE_WALK_CONSUMER=1294
+MESSAGE_READS_CONSUMER=unmeasured
+MESSAGE_WALK_CONSUMER=unmeasured
 MESSAGE_JUDGE_CONSUMER=757

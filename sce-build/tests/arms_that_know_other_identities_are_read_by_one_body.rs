@@ -27,6 +27,12 @@
 //! generated as a build generates one ([`common::shared_set`]), compiled with
 //! `rustc` with the feature and without it, and each arm's frames are read, so
 //! each is judged by its own identities and keeps its own body.
+//!
+//! A build that names the chain of one undeclaration for its last entry to be
+//! read in place (`--inline-chain`, docs/adr/0225, D7, fifteenth amendment)
+//! names it for the three that admit the same, which hand their one body the
+//! same rule, and not for the fourth, which knows no identity; and every arm
+//! reads every frame as in the build that names none.
 
 mod common;
 
@@ -754,6 +760,301 @@ fn a_shape_whose_read_names_a_gated_codec_shares_none() {
     }
 }
 
+/// The lines the program `main` prints, compiled in the folder `compiled_in`
+/// beside every module of `set`, with [`FEATURE`].
+fn run_with(compiled_in: &Path, set: &GeneratedSet, main: &str) -> Vec<String> {
+    let mut program = String::new();
+    for (name, code) in set.modules() {
+        writeln!(
+            program,
+            "#[allow(dead_code, unused_imports)]\nmod {name} {{\n{code}\n}}"
+        )
+        .expect("write a module");
+    }
+    program.push_str(main);
+    std::fs::create_dir_all(compiled_in).expect("a build folder");
+    std::fs::write(compiled_in.join("main.rs"), program).expect("write the program");
+    let compiled = Command::new("rustc")
+        .args(["--edition", "2021", "main.rs", "-o", "probe"])
+        .args(["--cfg", &format!("feature=\"{FEATURE}\"")])
+        .args(common::rust_runtime::rustc_flags(
+            &compiled_in.join("runtime"),
+        ))
+        .current_dir(compiled_in)
+        .output()
+        .expect("run rustc");
+    assert!(
+        compiled.status.success(),
+        "the set does not compile:\n{}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+    let ran = Command::new(compiled_in.join("probe"))
+        .output()
+        .expect("run the probe");
+    assert!(
+        ran.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    String::from_utf8_lossy(&ran.stdout)
+        .lines()
+        .map(str::to_string)
+        .collect()
+}
+
+/// The undeclaration whose chain a build names below.
+const NAMED: &str = "codec_arm_undecl_token";
+
+/// The set generated as the build `build` generates it, the chain of
+/// [`NAMED`] named for its last entry to be read in place where `named`.
+fn naming(
+    dir: &Path,
+    documents: &[(String, String)],
+    (_, hot, cold_codecs): Build,
+    named: bool,
+) -> GeneratedSet {
+    generated_with(dir, documents, |sites: BodyReadSites| {
+        let chains = named.then(|| format!("{NAMED}.extensions"));
+        let lists = sites
+            .hot_codecs(hot.iter().copied())
+            .and_then(|lists| sites.inline_chains(lists, chains))
+            .unwrap_or_else(|e| panic!("{hot:?} and the chain of {NAMED} are the set's: {e}"));
+        ForgeCompileOptions {
+            views: true,
+            inline_decode: InlineDecode::Codecs(lists),
+            cold_codecs,
+            body_reads: sites,
+            ..ForgeCompileOptions::default()
+        }
+    })
+}
+
+/// The name of one undeclaration's chain reaches the chains of the three that
+/// know the identity whose body they keep, each handing the one body a rule that
+/// reads the last entry in place; the undeclaration of a resource, which knows
+/// none, hands the same body the rule it hands with no name, so the four still
+/// read by one body, and the declarations are what they were. The set compiles,
+/// with the feature and without it.
+///
+/// Turns red where `rust_named_mates` of `generator.rs` answers a view of
+/// another shape, where `rust_reads_last_in_place` leaves out what a chain
+/// admits, so the rule of the resource's names an identity it does not know and
+/// does not compile, or where `rust_view_shared` parts the views of a shape by
+/// the name.
+#[test]
+fn the_name_of_a_chain_reaches_the_arms_that_admit_the_same() {
+    let documents = documents(true);
+    for build in PRINTED {
+        let dir = tempfile::tempdir().expect("a scratch folder");
+        let set = naming(dir.path(), &documents, build, true);
+        let undeclared = one_body_of(&set, &names(&UNDECLARATIONS), build.0);
+        let declared = one_body_of(&set, &names(&DECLARATIONS), build.0);
+        let mut held = shaped_views_of_the_module(&set.shared);
+        held.sort();
+        let mut shapes = vec![undeclared.clone(), declared];
+        shapes.sort();
+        assert_eq!(held, shapes, "the reads of the two shapes ({})", build.0);
+        assert!(
+            !set.shared.contains("SoleLast"),
+            "the undeclarations' read names the rule of one of them ({}):\n{}",
+            build.0,
+            set.shared
+        );
+        for (name, _) in arms() {
+            let code = flat(set.code(name));
+            let reached = UNDECLARATIONS[1..].iter().any(|(arm, _)| *arm == name);
+            for said in [
+                "::sce_forge_runtime::codec::SoleLast<",
+                "::sce_forge_runtime::codec::SoleLast::new()",
+            ] {
+                assert_eq!(
+                    code.contains(said),
+                    reached,
+                    "{name} and `{said}` ({}):\n{code}",
+                    build.0
+                );
+            }
+        }
+        if !rustc_present() {
+            continue;
+        }
+        let every: Vec<&str> = documents.iter().map(|(name, _)| name.as_str()).collect();
+        let without = compiled_without_the_feature(true);
+        for (built, modules, features) in [
+            ("with", &every, &[FEATURE][..]),
+            ("without", &without, &[][..]),
+        ] {
+            if let Err(refusal) =
+                compile_alone_with(&dir.path().join(built), &set, modules, features)
+            {
+                panic!(
+                    "the set does not compile {built} the feature ({}):\n{refusal}",
+                    build.0
+                );
+            }
+        }
+    }
+}
+
+/// What reads each arm of the set every way: a chain of each head byte before
+/// each tail of an entry, read by the hook's own walk and by the document's own
+/// set as a type (`ByDocument`), each the verdict, the view, the refused entry
+/// and what the hook was shown.
+const READS_EVERY_WAY: &str = r#"
+use ::sce_forge_runtime::codec::{
+    BodyHook, ByDocument, ChainHook, ChainSite, EntryRefused, SceCursor,
+};
+use codec_arm_declare::CodecArmDeclareView;
+
+/// What the hook is shown, in order: each entry and each body, as text.
+struct Shown(Vec<String>);
+
+impl<'f> ChainHook<'f, codec_walks_entry::CodecWalksEntryView<'f>> for Shown {
+    fn entry(
+        &mut self,
+        site: ChainSite,
+        entry: &codec_walks_entry::CodecWalksEntryView<'f>,
+        bytes: &'f [u8],
+    ) -> Result<(), EntryRefused> {
+        self.0.push(format!("entry {site:?} {entry:?} {bytes:02x?}"));
+        Ok(())
+    }
+}
+
+impl<'f, B: ?Sized> BodyHook<'f, B> for Shown {
+    const SHOWS: bool = true;
+
+    fn body(
+        &mut self,
+        site: ChainSite,
+        id: u64,
+        _body: &B,
+        bytes: &'f [u8],
+    ) -> Result<(), EntryRefused> {
+        self.0.push(format!("body {site:?} {id:#x} {bytes:02x?}"));
+        Ok(())
+    }
+}
+
+/// What `frame` reads as by the hook's own walk, and by the document's set.
+fn both(frame: &[u8]) -> [String; 2] {
+    let by_cursor = {
+        let (mut view, mut shown) = (CodecArmDeclareView::new(), Shown(Vec::new()));
+        let mut cursor = SceCursor::new(frame);
+        let read = CodecArmDeclareView::decode_with(&mut cursor, &mut view, &mut shown);
+        format!("{read:?} {view:?} {:?} {:?}", cursor.refused(), shown.0)
+    };
+    let by_document = {
+        let (mut view, mut shown) = (CodecArmDeclareView::new(), Shown(Vec::new()));
+        let mut cursor = SceCursor::new(frame);
+        let read = cursor.read_frame_by(ByDocument, &mut shown, |reader, hook| {
+            CodecArmDeclareView::read_into_with(reader, &mut view, hook)
+        });
+        format!("{read:?} {view:?} {:?} {:?}", cursor.refused(), shown.0)
+    };
+    [by_cursor, by_document]
+}
+
+fn main() {
+    // After an entry's head: nothing; a body of the kept codec, whole, short,
+    // of a byte it does not read, and of a number of ten bytes; what follows a
+    // number, a run and no body at all, the head of another entry among it.
+    let long = [0x0Bu8, 0x07, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x01];
+    let after: [&[u8]; 8] = [
+        &[],
+        &[0x00],
+        &[0x02, 0x07, 0x09],
+        &[0x01, 0x07],
+        &[0x03, 0x07, 0x09, 0x00],
+        &long,
+        &[0x02, 0x07, 0x09, 0x5F, 0x02, 0x07, 0x09],
+        &[0x5F, 0x02, 0x07, 0x09],
+    ];
+    let (mut frames, mut differ, mut whole, mut refused) = (0u32, 0u32, 0u32, 0u32);
+    let mut every = 0xCBF2_9CE4_8422_2325u64;
+    for mid in [0x01u8, 0x03, 0x05, 0x07, 0x02, 0x04, 0x06] {
+        for head in 0..=255u8 {
+            for tail in after {
+                let mut frame = vec![0x1E, 0x80 | mid, 0x05];
+                if mid % 2 == 0 {
+                    // The identifier of the wire expression.
+                    frame.push(0x0B);
+                }
+                let start = frame.len();
+                frame.push(head);
+                frame.extend_from_slice(tail);
+                // The frame whole, and cut at each byte of the kept body's
+                // entry.
+                let cuts = if head & 0x7F == 0x5F { start } else { frame.len() };
+                for end in cuts..=frame.len() {
+                    let [by_cursor, by_document] = both(&frame[..end]);
+                    frames += 1;
+                    differ += u32::from(by_cursor != by_document);
+                    whole += u32::from(by_document.starts_with("Ok"));
+                    refused += u32::from(by_document.starts_with("Err(ChainEntryRefused)"));
+                    for byte in by_document.bytes() {
+                        every = (every ^ u64::from(byte)).wrapping_mul(0x0100_0000_01B3);
+                    }
+                }
+            }
+        }
+    }
+    println!(
+        "frames {frames} differ {differ} whole {} refused {}",
+        whole > 0,
+        refused > 0
+    );
+    println!("said {every:016x}");
+}
+"#;
+
+/// The entry a site reads in place is read as the walk reads it: over a chain of
+/// every head byte before the bodies an arm keeps, judges and refuses, cut at
+/// every byte, each arm reads by the document's own set what it reads by the
+/// hook's own walk, whether its build names a chain or none, on the hot path and
+/// off it; and what is read is the same in all four.
+///
+/// Turns red where `SoleLast::begins` takes an entry that is another or not the
+/// last, where the read of it in place judges, keeps or shows it otherwise, or
+/// answers what is left of a frame it refuses, or where the read held in place
+/// of a hot entry differs from its entry point.
+#[test]
+fn every_arm_reads_every_frame_alike_whether_its_build_names_a_chain_or_none() {
+    if !rustc_present() {
+        return;
+    }
+    let documents = documents(true);
+    let mut said = Vec::new();
+    for build in PRINTED {
+        for named in [true, false] {
+            let dir = tempfile::tempdir().expect("a scratch folder");
+            let set = naming(dir.path(), &documents, build, named);
+            let printed = run_with(&dir.path().join("build"), &set, READS_EVERY_WAY);
+            assert_eq!(printed.len(), 2, "{} named {named}: {printed:?}", build.0);
+            said.push((build.0, named, printed));
+        }
+    }
+    // Seven arms, each head byte before each of the eight tails, and for the two
+    // heads of the kept body's entry each cut of it besides.
+    let cut: usize = [0usize, 1, 3, 2, 4, 12, 7, 4]
+        .iter()
+        .map(|tail| tail + 1)
+        .sum();
+    let frames = 7 * (256 * 8 + 2 * cut);
+    for (build, named, printed) in &said {
+        assert_eq!(
+            printed[0],
+            format!("frames {frames} differ 0 whole true refused true"),
+            "{build} named {named}"
+        );
+        assert_eq!(
+            printed[1], said[0].2[1],
+            "{build} named {named} reads otherwise than {} named {}",
+            said[0].0, said[0].1
+        );
+    }
+}
+
 /// What reads each arm of the set: the frames below, by the arm's document and,
 /// the last, by the set of its document that refuses a body's unread bytes.
 const READS_EACH_ARM: &str = r#"
@@ -856,40 +1157,7 @@ fn each_arm_is_judged_by_its_own_identities_and_keeps_its_own_body() {
     }
     let dir = tempfile::tempdir().expect("a scratch folder");
     let set = generated(dir.path(), &documents(true));
-    let mut program = String::new();
-    for (name, code) in set.modules() {
-        writeln!(
-            program,
-            "#[allow(dead_code, unused_imports)]\nmod {name} {{\n{code}\n}}"
-        )
-        .expect("write a module");
-    }
-    program.push_str(READS_EACH_ARM);
-    let compiled_in = dir.path().join("build");
-    std::fs::create_dir_all(&compiled_in).expect("a build folder");
-    std::fs::write(compiled_in.join("main.rs"), program).expect("write the program");
-    let compiled = Command::new("rustc")
-        .args(["--edition", "2021", "main.rs", "-o", "probe"])
-        .args(["--cfg", &format!("feature=\"{FEATURE}\"")])
-        .args(common::rust_runtime::rustc_flags(
-            &compiled_in.join("runtime"),
-        ))
-        .current_dir(&compiled_in)
-        .output()
-        .expect("run rustc");
-    assert!(
-        compiled.status.success(),
-        "the set does not compile:\n{}",
-        String::from_utf8_lossy(&compiled.stderr)
-    );
-    let ran = Command::new(compiled_in.join("probe"))
-        .output()
-        .expect("run the probe");
-    assert!(
-        ran.status.success(),
-        "{}",
-        String::from_utf8_lossy(&ran.stderr)
-    );
+    let printed = run_with(&dir.path().join("build"), &set, READS_EACH_ARM);
     let refused = "ChainEntryRefused";
     // What each arm reads of the entry it need not understand, which its hook is
     // shown where it knows it, and of the entry of 0xF, alone and after that one.
@@ -899,9 +1167,7 @@ fn each_arm_is_judged_by_its_own_identities_and_keeps_its_own_body() {
     let [undecl_resource, undecl_subscriber, undecl_queryable, undecl_token] = UNDECLARATIONS;
     let [decl_subscriber, decl_queryable, decl_token] = DECLARATIONS;
     assert_eq!(
-        String::from_utf8_lossy(&ran.stdout)
-            .lines()
-            .collect::<Vec<_>>(),
+        printed,
         [
             refuses(undecl_resource, ""),
             keeps(undecl_subscriber),

@@ -1740,21 +1740,46 @@ fn main() {
 }
 
 /// What a build says of the codecs whose chain `extensions` a test reads: the
-/// one thing of the three that holds the loop of a chain at its site is its
-/// name (docs/adr/0225, D7, eleventh amendment).
+/// one thing of the four that reads the last entry of a chain at its site is
+/// its name (docs/adr/0225, D7, eleventh and fifteenth amendments).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Said {
     /// Nothing: no codec of the set is on its hot path.
     Nothing,
     /// Each codec is read on the hot path.
     Hot,
-    /// Each codec is read on the hot path and its chain walked in place.
+    /// No codec is on the hot path, and the last entry of each one's chain is
+    /// read in place.
+    ItsChain,
+    /// Each codec is read on the hot path and the last entry of its chain read
+    /// in place.
     HotAndItsChain,
 }
 
 impl Said {
     /// What a build may say, each.
-    const EACH: [Self; 3] = [Self::HotAndItsChain, Self::Hot, Self::Nothing];
+    const EACH: [Self; 4] = [
+        Self::HotAndItsChain,
+        Self::ItsChain,
+        Self::Hot,
+        Self::Nothing,
+    ];
+
+    /// Whether the build reads each codec on its hot path.
+    fn hot(self) -> bool {
+        match self {
+            Self::Hot | Self::HotAndItsChain => true,
+            Self::Nothing | Self::ItsChain => false,
+        }
+    }
+
+    /// Whether the build names each codec's chain (`--inline-chain`).
+    fn names_the_chain(self) -> bool {
+        match self {
+            Self::ItsChain | Self::HotAndItsChain => true,
+            Self::Nothing | Self::Hot => false,
+        }
+    }
 
     /// The lists of the set `sites` a build that says this of `codecs` gives.
     fn lists(self, sites: &BodyReadSites, codecs: &[(&str, &str)]) -> HotCodecs {
@@ -1766,9 +1791,9 @@ impl Said {
                 .collect()
         };
         sites
-            .hot_codecs(named(self != Self::Nothing, str::to_string))
+            .hot_codecs(named(self.hot(), str::to_string))
             .and_then(|lists| {
-                let chains = named(self == Self::HotAndItsChain, |codec| {
+                let chains = named(self.names_the_chain(), |codec| {
                     format!("{codec}.extensions")
                 });
                 sites.inline_chains(lists, chains)
@@ -1922,37 +1947,31 @@ fn main() {
     }
 }
 
-/// docs/adr/0225, D7, ninth and eleventh amendment: the chain its build names
-/// to be walked in place names its rule's admission `Straight`, so a read by
-/// the document's own set reads it straight in place, and one no build names,
-/// of a codec on the hot path or off it, names none, so that read walks it by
-/// the straight read's one instance out of line; every way the straight read
-/// answers what the walker answers. Twenty thousand frames of each view, drawn
+/// docs/adr/0225, D7, ninth and eleventh amendment: a chain no build names, of
+/// a codec on the hot path or off it, says nothing of a read in place in the
+/// rule of its site, so a read by the document's own set walks it by the
+/// straight read's one instance out of line, which answers what the walker
+/// answers. Twenty thousand frames of each view, drawn
 /// from a fixed generator over the bytes its entries are made of, are read by
 /// the document's own set as a type (`ByDocument`), by that set named at run
 /// time (`BySet`), whose read is the walker's, and by a cursor that names no
 /// set: each frame gives one view, one verdict and one refused entry every way.
 ///
-/// Turns red where `chain_site_rule_item` of `rust_view.rs` prints
-/// `Straight` for a site no build names or leaves it out of a named one,
-/// where `generator.rs` hands it whether the codec is hot, or another chain's
-/// name, in the place of the chain's own, or where the runtime's straight
-/// read, in place or out of line, answers a frame otherwise than its walker.
+/// Turns red where `generator.rs` hands `ChainSiteRule` of `rust_view.rs`
+/// whether the codec is hot in the place of the name of its chain, or where the
+/// runtime's straight read out of line answers a frame otherwise than its
+/// walker.
 #[test]
-fn a_chain_named_in_place_is_read_straight_there_and_answers_what_its_walker_answers() {
-    for said in Said::EACH {
+fn a_chain_no_build_names_is_read_straight_out_of_line_and_answers_what_its_walker_answers() {
+    for said in [Said::Hot, Said::Nothing] {
         let dir = tempfile::tempdir().expect("a scratch folder");
         let set = reading_by_tables(dir.path(), said);
         for (name, _) in READING {
             let code = shared_set::flat(set.code(name));
-            for printed in [
-                "::sce_forge_runtime::codec::Straight<",
-                "::sce_forge_runtime::codec::Straight::of(",
-            ] {
-                assert_eq!(
-                    code.contains(printed),
-                    said == Said::HotAndItsChain,
-                    "{said:?}: {name} and `{printed}`:\n{code}"
+            for unsaid in ["Straight", "SoleLast", "--inline-chain"] {
+                assert!(
+                    !code.contains(unsaid),
+                    "{said:?}: {name} names `{unsaid}`:\n{code}"
                 );
             }
         }
@@ -2055,11 +2074,13 @@ const SOLE: [(&str, &str); 3] = [
     ),
 ];
 
-/// docs/adr/0173, decision 4, amendment of 2026-12-25: a chain whose document
-/// states one identity, read by the document's own set, answers what its walker
-/// answers, whether its build names the chain to be walked in place, so the
-/// read reads the rank by one comparison, or not. Each of the three
-/// chains of [`SOLE`] is read by a cursor of the document's set, by that set
+/// docs/adr/0173, decision 4, amendment of 2026-12-25, and docs/adr/0225, D7,
+/// fifteenth amendment: a chain whose document states one identity, read by the
+/// document's own set, answers what its walker answers, whether its build names
+/// the chain, so its site reads the one last entry in place and hands any other
+/// frame to the straight read, or not, so the straight read reads every one; on
+/// the hot path, where the entry is read by its form held in place, or off it.
+/// Each of the three chains of [`SOLE`] is read by a cursor of the document's set, by that set
 /// as a type (`ByDocument`) and by it named at run time (`BySet`), with a hook
 /// that is shown every entry and every body: one view, one verdict, one
 /// refused entry with its chain, and one run of the hook's calls, every way.
@@ -2072,10 +2093,13 @@ const SOLE: [(&str, &str); 3] = [
 /// Turns red where the runtime's `ChainAdmit::sole` answers another identity
 /// than the one the document states, where `ChainAdmit::rank_held` answers a
 /// rank of another entry, where `RuleScan::close` leaves a chain unjudged that
-/// its frame cuts short, or where the generator prints `Straight` for a site
-/// no build names or leaves it out of a named one.
+/// its frame cuts short, where `SoleLast::begins` takes a frame whose first
+/// entry is another or not the last, or `read_sole_last` judges, reads, shows or
+/// keeps the entry otherwise than the walk does, where the read of the entry held
+/// in place reads other than its entry point, or where the generator prints
+/// `SoleLast` for a site no build names or leaves it out of a named one.
 #[test]
-fn a_chain_of_one_identity_read_straight_answers_what_its_walker_answers() {
+fn a_chain_of_one_identity_read_every_way_answers_what_its_walker_answers() {
     let mut set = documents(&[]);
     set.push((
         BODY.to_string(),
@@ -2107,12 +2131,26 @@ fn a_chain_of_one_identity_read_straight_answers_what_its_walker_answers() {
         });
         for (name, _) in SOLE {
             let code = shared_set::flat(codes.code(name));
-            assert_eq!(
-                code.contains("::sce_forge_runtime::codec::Straight::of("),
-                build == Said::HotAndItsChain,
-                "{build:?}: {name}:\n{code}"
-            );
+            for said in [
+                "::sce_forge_runtime::codec::SoleLast<",
+                "::sce_forge_runtime::codec::SoleLast::new(",
+                "read in place (`--inline-chain`)",
+            ] {
+                assert_eq!(
+                    code.contains(said),
+                    build.names_the_chain(),
+                    "{build:?}: {name} and `{said}`:\n{code}"
+                );
+            }
         }
+        // The entry read in place is read by its walk's read in place, which is
+        // the entry's form held in place where the build prints one.
+        let entry = shared_set::flat(codes.code("codec_chain_admit_entry"));
+        assert_eq!(
+            entry.contains("fn read_into_in_place("),
+            build.hot(),
+            "{build:?}: the walk of the entry:\n{entry}"
+        );
         if !shared_set::rustc_present() {
             continue;
         }

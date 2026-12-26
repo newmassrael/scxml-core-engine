@@ -3,8 +3,10 @@
      whose chains the codec frame probe reads for the shapes a consumer's chains
      take (docs/adr/0225, D7, fifth amendment of 2026-12-20). It reads the body
      of the origin by codec_walks_origin, keeps it, where other chains of the set
-     keep the body of the stamp or none, and refuses a second one. The chain is
-     ruled by the mark of its entries (header.M) and reserves the encoding 0b11
+     keep the body of the stamp or none, and refuses a second one. That is the one
+     identity it knows, so a build may name the chain for its last entry to be
+     read in place (docs/adr/0225, D7, fifteenth amendment). The chain is ruled
+     by the mark of its entries (header.M) and reserves the encoding 0b11
      (header.enc); it states no depth, so its view is read as a deployment
      bounds it (docs/adr/0077 §7).
 
@@ -24,7 +26,6 @@
                    entry-id="header" entry-id-except="header.Z"
                    unknown-mandatory="refuse" mandatory-flag="header.M"
                    reserved-flag="header.enc" reserved-value="0b11">
-      <sce:known id="0x22" mandatory="false"/>
       <sce:known id="0x43" mandatory="false" repeat="refuse" body="codec_walks_origin"
                  keep="origin"/>
     </sce:tlv-chain>

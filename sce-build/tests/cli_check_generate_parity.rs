@@ -419,12 +419,12 @@ const GENERATE_FLAGS: &[FlagFacts] = &[
             "--views",
             "--inline-decode-for",
             "--inline-chain",
-            "codec_zenoh_ext_envelope.extensions",
-            "tests/forge/resources/codec_zenoh_ext_envelope.scxml",
+            "codec_walks_one_h.extensions",
+            "tests/forge/resources/codec_walks_one_h.scxml",
         ]),
         "rust",
-        "holds the walk's loop of a chain a Rust set names at its site instead of \
-         in the one walk its set shares (docs/adr/0225, D7); what is written \
+        "reads the last entry of a chain a Rust set names at its site before the \
+         one walk its set shares (docs/adr/0225, D7); what is written \
          changes and what is accepted does not, and it is ignored for other \
          languages, so `check` needs no counterpart. A name that is no chain of a \
          codec's view is refused before anything is written, as a name of the hot \

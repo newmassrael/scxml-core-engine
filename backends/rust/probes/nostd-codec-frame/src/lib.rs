@@ -130,23 +130,27 @@
 //! the walker, the judgements and the reads of a body, with their bytes, at
 //! both profiles, and their disassembly where it is asked for.
 //!
-//! Three more read one chain that knows one identity (`sole`, docs/adr/0173,
+//! Four more read one chain that knows one identity (`sole`, docs/adr/0173,
 //! decision 4, amendment of 2026-12-25), the shape a message's one extension
 //! it may leave out takes: its entry kept, its body read by a codec. No golden
 //! holds a site its build reads in place, so the chain is stated here as
 //! generated code states a set's, over the walks set's entry codec and the
-//! set's bodies: once at a site read out of line, by the walker and by the
-//! straight read, and once at a site read in place (`Straight`). The script
-//! holds that the last reaches no walk out of line and no judgement of a set,
-//! and prints the three with their bytes, and their disassembly where it is
-//! asked for.
+//! set's bodies: at a site read out of line, by the walker and by the
+//! straight read; at the site of a chain its build names, which reads its one
+//! last entry in place and any other frame by that straight read
+//! (`SoleLast`, docs/adr/0225, D7, fifteenth amendment); and at a site that
+//! holds the straight read's loop (`Straight`). The script holds that the
+//! last three reach no walker and no judgement of a set and that the last
+//! reaches no walk out of line, and prints the four with their bytes, and
+//! their disassembly where it is asked for.
 //!
 //! Two more read one message of many chains (`message`, docs/adr/0225, D7,
 //! eleventh amendment): one dispatch over eight codecs of the walks set, each
 //! with a chain and a table of identities of its own, generated with a build's
 //! lists by the tree's generator and not staged from a golden, since no golden
-//! holds a codec on a build's hot path or a chain walked in place. Two of the
-//! codecs are hot, a third has its chain walked in place, and five are cold.
+//! holds a codec on a build's hot path or a chain its build names. Two of the
+//! codecs are hot, a third has the last entry of its chain read in place, and
+//! five are cold.
 //! Both are handed [`MessageObserver`], and one reads by the document's own
 //! set. The script holds that its chains are walked by one instance out of
 //! line, that no more loops stand in the reads by the document than the build
@@ -167,7 +171,7 @@ use sce_forge_runtime::codec::{
     ChainBodies, ChainBodiesShown, ChainEnd, ChainHook, ChainRules, ChainScanTable, ChainSite,
     ChainSiteRule, ChainTable, ChainTables, CodecError, Copying, CountSink, EntryRefused, FrameRun,
     HoldsBytes, HoldsList, Kept, Lent, Maybe, OnBytes, Repeat, RunWalk, SceBytes, SceCursor,
-    SceReader, SliceSink, Span, Straight, Unfilled, NO_PLACE, NO_PLACES,
+    SceReader, SliceSink, SoleLast, Span, Straight, Unfilled, NO_PLACE, NO_PLACES,
 };
 use sce_forge_runtime::table::{
     CodecRow, CodecTable, Form, StatedScalar, TableForm, TableKey, TableType,
@@ -1312,8 +1316,13 @@ const SOLE_ADMITS: AdmitsReading<SoleChains, SetBodies> =
 const SOLE_SHARED: ChainSiteRule<AdmitsReading<SoleChains, SetBodies>> =
     ChainSiteRule::new(&SOLE_SITE, 0, SOLE_ADMITS);
 
-/// The rule of the chain's site in a build that names the chain to be walked in
-/// place (docs/adr/0225, D7, eleventh amendment).
+/// The rule of the chain's site in a build that names the chain for its last
+/// entry to be read in place (docs/adr/0225, D7, fifteenth amendment).
+const SOLE_LAST: ChainSiteRule<SoleLast<SoleChains, SetBodies, 0, 0>> =
+    ChainSiteRule::new(&SOLE_SITE, 0, SoleLast::new().placing(0, NO_PLACES));
+
+/// The rule of a site of the chain that holds the loop of its straight read,
+/// which the bytes of the entry read in place are read against.
 const SOLE_NAMED: ChainSiteRule<Straight<AdmitsReading<SoleChains, SetBodies>>> =
     ChainSiteRule::new(&SOLE_SITE, 0, Straight::of(SOLE_ADMITS));
 
@@ -1420,7 +1429,29 @@ pub unsafe extern "C" fn sce_codec_frame_sole_by_document_decode(
 }
 
 /// [`sce_codec_frame_sole_by_document_decode`] at the site of a chain a build
-/// names to be walked in place: the straight read of it is held here.
+/// names: the one last entry of the chain is read here, and any other frame by
+/// the straight read out of line.
+///
+/// # Safety
+///
+/// As [`sce_codec_frame_sole_walked_decode`].
+#[no_mangle]
+pub unsafe extern "C" fn sce_codec_frame_sole_last_decode(
+    bytes: *const u8,
+    len: usize,
+    out: *mut c_void,
+) -> i64 {
+    let frame: &'static [u8] = core::slice::from_raw_parts(bytes, len);
+    let out = &mut *out.cast::<SoleView<'static>>();
+    let mut hook = Sole::default();
+    let read = SceCursor::new(frame).read_frame_by(ByDocument, &mut hook, |reader, hook| {
+        sole(reader, out, hook, SOLE_LAST)
+    });
+    lent(read, hook.shown)
+}
+
+/// [`sce_codec_frame_sole_by_document_decode`] at a site that holds the loop of
+/// its straight read.
 ///
 /// # Safety
 ///
@@ -1490,8 +1521,8 @@ pub unsafe extern "C" fn sce_codec_frame_message_walked_decode(
 }
 
 /// [`sce_codec_frame_message_walked_decode`] by the document's own set
-/// (`ByDocument`): the chain the build names is walked where it is read, and
-/// every other by the straight read out of line.
+/// (`ByDocument`): the last entry of the chain the build names is read where
+/// the chain is, and every other chain by the straight read out of line.
 ///
 /// # Safety
 ///

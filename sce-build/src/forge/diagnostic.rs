@@ -2014,8 +2014,9 @@ pub enum DiagnosticCode {
     /// [`GenerateError::CodegenInlineDecodeCodecAmbiguous`].
     #[serde(rename = "codegen/inline-decode-codec-ambiguous")]
     CodegenInlineDecodeCodecAmbiguous,
-    /// A chain a build names to be walked in place that is no chain of a codec
-    /// of its set, or one no rule of its site walks (docs/adr/0225, D7) — see
+    /// A chain a build names for its last entry to be read in place that is no
+    /// chain of a codec of its set, one no rule of its site walks, or one with no
+    /// such entry (docs/adr/0225, D7) — see
     /// [`GenerateError::CodegenInlineChainNotWalkable`].
     #[serde(rename = "codegen/inline-chain-not-walkable")]
     CodegenInlineChainNotWalkable,
@@ -5473,7 +5474,7 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         CodegenInlineDecodeCodecNotInSet,
         // ADR 0140: a name of a hot codec that names two codecs of the set
         CodegenInlineDecodeCodecAmbiguous,
-        // ADR 0225, D7: a chain named to be walked in place that no hot site is
+        // ADR 0225, D7: a chain named for a last entry no site of it could read
         CodegenInlineChainNotWalkable,
         // ADR 0185, D8: a text codec on a lane that holds no printer
         CodegenTextCodecNotServed,
@@ -22407,17 +22408,18 @@ mod tests {
                 r#"{"v":1,"id":"fnv1a:8eeb08b0dbe192b7","code":"codegen/inline-decode-codec-ambiguous","stage":"generate","spec":"ADR 0140","message":"the build names 'ext_entry' for its body reads to be inlined (--inline-decode-for), and it names more than one codec of the set being generated: ext_entry, ext_entry_v2; name the codec by its document's stem"}"#,
             ),
             (
-                // A build names a chain of a codec it generates without its
-                // view to be walked in place (docs/adr/0225, D7).
+                // A build names a chain that knows two identities for its last
+                // entry to be read in place (docs/adr/0225, D7).
                 "codegen/inline-chain-not-walkable",
                 GenerateError::CodegenInlineChainNotWalkable {
                     chain: "declare.extensions".into(),
-                    why: crate::forge::body_reads::InlineChainRefused::WithoutView {
+                    why: crate::forge::body_reads::InlineChainRefused::NoSoleLast {
                         codec: "declare".into(),
+                        why: crate::forge::body_reads::NoSoleLast::Knows(2),
                     },
                 }
                 .into(),
-                r#"{"v":1,"id":"fnv1a:37a54994adb3ffe4","code":"codegen/inline-chain-not-walkable","stage":"generate","spec":"ADR 0225 D7","message":"the build names the chain 'declare.extensions' to be walked in place (--inline-chain), and the codec 'declare' is generated without its view, whose read alone walks a chain by the rule of its site"}"#,
+                r#"{"v":1,"id":"fnv1a:37a54994adb3ffe4","code":"codegen/inline-chain-not-walkable","stage":"generate","spec":"ADR 0225 D7","message":"the build names the chain 'declare.extensions' for its last entry to be read in place (--inline-chain), and the chain of the codec 'declare' has no last entry a site could read in place: it knows 2 identities, where a site reads in place the one entry of the one identity its chain knows; drop the name, or have the chain state one <sce:known>"}"#,
             ),
             (
                 // A print generated for a lane whose runtime holds no printer
@@ -30331,7 +30333,7 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | CodegenInlineDecodeCodecNotInSet
             // The same, for a name of two codecs (docs/adr/0140).
             | CodegenInlineDecodeCodecAmbiguous
-            // The same, for a chain named to be walked in place (docs/adr/0225).
+            // The same, for a chain named for its last entry (docs/adr/0225).
             | CodegenInlineChainNotWalkable
             // Located on the `<sce:print>` through `locate_codegen_error`; no
             // scenario builds a print for a lane that holds no printer

@@ -133,7 +133,7 @@ pub(super) fn entry_walk_name(type_name: &str) -> String {
 
 /// The name of the walk the module of a codec whose body is on the build's hot path writes
 /// beside [`entry_walk_name`]: `{Codec}HeldWalk`, which reads each entry by its form held in
-/// place, the walk the scan of a chain of the codec held in place reads by ([`scan_walk`]). No
+/// place, the walk the scan of a chain of the codec held at its site reads by ([`scan_walk`]). No
 /// list names it as its type, and it is visible to the modules of the set alone (docs/adr/0140).
 pub(super) fn entry_held_walk_name(type_name: &str) -> String {
     format!("{type_name}HeldWalk")
@@ -742,6 +742,9 @@ pub(super) struct WalkedList<'a> {
     /// How the values the list carries are rewritten from the entry just read, as
     /// [`walk_item`] takes them.
     pub advance: &'a [String],
+    /// Whether the entry's body is read on the build's hot path, as [`walk_item`]
+    /// takes it.
+    pub hot: bool,
 }
 
 /// How `list` reads its entries.
@@ -763,6 +766,7 @@ pub(super) fn list_walk(list: &WalkedList<'_>) -> ListWalkOf {
         hook,
         inputs,
         advance,
+        hot,
     } = *list;
     let own = walk_name(codec, field);
     match shared {
@@ -786,6 +790,7 @@ pub(super) fn list_walk(list: &WalkedList<'_>) -> ListWalkOf {
                 hook,
                 inputs,
                 advance,
+                hot,
             }),
             ty: own,
         },
@@ -794,16 +799,16 @@ pub(super) fn list_walk(list: &WalkedList<'_>) -> ListWalkOf {
 
 /// The walk the scan of the chain `list` reads its entries by, `held` where the body that
 /// scans it holds both itself and the loop of the scan in place: a form held in place of a hot
-/// body (docs/adr/0140) and a chain the build names to be walked in place (docs/adr/0225, D7,
-/// eleventh amendment), or one scanned by a rule of its own type, whose loop is its site's.
-/// Every other scan reads by the list's walk ([`list_walk`]), which reads each entry by its
-/// entry point: the loop is then the walk its set shares, one instance for every site only
-/// where every site names one walk. A held one reads each entry by its form held in place, as
-/// every read of a hot body does: by the walk held in place the entry's module writes
-/// ([`entry_held_walk_name`]) where the list shares its entry's walk, the entry of a hot body
-/// being hot; and where the list has a walk of its own, by one the parent's module writes
-/// beside it ([`held_walk_name`]), which carries from one entry to the next what the list's
-/// walk carries, by that walk's own `advance`.
+/// body (docs/adr/0140) and a chain scanned by a rule of its own type, whose loop is its
+/// site's. Every other scan reads by the list's walk ([`list_walk`]), which reads each entry by
+/// its entry point: the loop is then the walk its set shares, one instance for every site only
+/// where every site names one walk, one that reads its last entry in place among them, whose
+/// entry that walk reads in place where the entry is hot ([`walk_item`]). A held one reads each
+/// entry by its form held in place, as every read of a hot body does: by the walk held in place
+/// the entry's module writes ([`entry_held_walk_name`]) where the list shares its entry's walk,
+/// the entry of a hot body being hot; and where the list has a walk of its own, by one the
+/// parent's module writes beside it ([`held_walk_name`]), which carries from one entry to the
+/// next what the list's walk carries, by that walk's own `advance`.
 pub(super) fn scan_walk(list: &WalkedList<'_>, held: bool) -> ScanWalk {
     let WalkedList {
         codec,
@@ -852,8 +857,8 @@ pub(super) fn scan_walk(list: &WalkedList<'_>, held: bool) -> ScanWalk {
 /// entry by its entry point: a walk is a read a consumer makes of a list after the frame is
 /// read, and no read of a hot body (docs/adr/0140). A codec whose body is read on the build's
 /// hot path (`hot`) writes beside it `{Codec}HeldWalk` ([`entry_held_walk_name`]), which
-/// reads each entry by its form held in place: the walk the scan of a chain of the codec held in
-/// place reads by ([`scan_walk`]). No list names it, so it is visible to the modules of the
+/// reads each entry by its form held in place: the walk the scan of a chain of the codec held at
+/// its site reads by ([`scan_walk`]). No list names it, so it is visible to the modules of the
 /// set alone.
 pub(super) fn entry_walk_item(
     struct_name: &str,
@@ -880,6 +885,7 @@ pub(super) fn entry_walk_item(
             hook: &hook,
             inputs,
             advance: &[],
+            hot,
         })
     );
     if !hot {
@@ -921,6 +927,9 @@ struct EntryWalk<'a> {
     /// The statements that rewrite the carried values from `_e`, the entry just read,
     /// into `_s`.
     advance: &'a [String],
+    /// Whether the entry's body is read on the build's hot path, so its view has a form
+    /// held in place the walk reads one entry by where a site asks for it.
+    hot: bool,
 }
 
 /// The marker type of one list and how it reads an entry
@@ -938,7 +947,10 @@ struct EntryWalk<'a> {
 /// the entry's hook trait (docs/adr/0171), which it hands the entry's read (docs/adr/0130), and
 /// into the one place the scan has for an entry: by the entry view's read into its place
 /// (docs/adr/0227, amendment of 2026-12-26). The walk calls the entry's entry points, whatever
-/// the body that holds the list (docs/adr/0140).
+/// the body that holds the list (docs/adr/0140), and the walk of a hot entry (`hot`) reads by
+/// the entry's form held in place the one entry a site reads in place
+/// (`ListWalkWith::read_into_in_place`, docs/adr/0225, D7, fifteenth amendment): the walk of
+/// every other entry leaves that read to the trait, which makes it the scan's.
 fn walk_item(of: &EntryWalk<'_>) -> String {
     let EntryWalk {
         walk,
@@ -947,9 +959,22 @@ fn walk_item(of: &EntryWalk<'_>) -> String {
         hook,
         inputs,
         advance,
+        hot,
     } = *of;
     let call_args: String = (0..inputs).map(|i| format!(", _a[{i}]")).collect();
     let advance = advance.join(" ");
+    let in_place = if hot {
+        format!(
+            "\n    \
+                 #[inline(always)]\n    \
+                 fn read_into_in_place(_r: &mut SceReader<'f>, _out: &mut Self::Entry<'f>, _a: &[u8; {inputs}], _h: &mut H) {{\n        \
+                     *_out = {entry}::read_with{held_form}(_r{call_args}, _h);\n    \
+                 }}\n",
+            held_form = ReadSite::Hot.suffix(),
+        )
+    } else {
+        String::new()
+    };
     format!(
         "#[allow(dead_code)]\n\
          pub struct {walk};\n\
@@ -970,7 +995,7 @@ fn walk_item(of: &EntryWalk<'_>) -> String {
              fn read_into_with(_r: &mut SceReader<'f>, _out: &mut Self::Entry<'f>, _a: &[u8; {inputs}], _h: &mut H) {{\n        \
                  {entry}::read_into_with(_r, _out{call_args}, _h);\n    \
              }}\n\
-         }}\n"
+         {in_place}}}\n"
     )
 }
 
@@ -1947,7 +1972,7 @@ impl ChainNotes<'_> {
 /// How a view's scan of a chain reads the chain's rule (docs/adr/0173 decision 4).
 #[derive(Debug, Clone, Copy)]
 pub(super) enum ScanBy<'a> {
-    /// As data: the rule of the chain's site ([`chain_site_rule_item`]), the
+    /// As data: the rule of the chain's site ([`ChainSiteRule`]), the
     /// site its entries are shown to a hook at and the places of its scan
     /// table ([`ChainScanPlan`]), of what the chain admits and of the runs its
     /// view keeps and notes them by in the tables of its set's chains, handed
@@ -1963,34 +1988,6 @@ pub(super) enum ScanBy<'a> {
     /// ([`chain_scan_rule_item`]), at which the runtime's `walk_chain` is
     /// instantiated.
     Rule(&'a str),
-}
-
-/// The expression of what a chain scanned by its table admits, which its
-/// site's rule holds ([`chain_site_rule_item`]), in the tables at the path
-/// `tables`: the admission of the entry named `admission`, its bodies read by
-/// the type the rule's type names ([`chain_site_rule_ty`]), placing the runs
-/// of the view's slots and kinds by rank of the entries named `places`, each
-/// the runtime's `NO_PLACES` where it has none; or the runtime's admission of
-/// every entry where the chain states none (docs/adr/0173 decision 5).
-fn scan_admission(
-    tables: &str,
-    admission: Option<&str>,
-    places: (Option<&str>, Option<&str>),
-) -> String {
-    let Some(admission) = admission else {
-        return format!("{RUNTIME_CODEC}::AdmitsEvery::new()");
-    };
-    let place = |run: Option<&str>| {
-        run.map_or_else(
-            || format!("{RUNTIME_CODEC}::NO_PLACES"),
-            |run| format!("{tables}::{run}"),
-        )
-    };
-    let placing = match places {
-        (None, None) => String::new(),
-        (slots, kinds) => format!(".placing({}, {})", place(slots), place(kinds)),
-    };
-    format!("{RUNTIME_CODEC}::AdmitsReading::new({tables}::{admission}){placing}")
 }
 
 /// Why the scan of a view's chain reads its rule as a type and not as data
@@ -2203,6 +2200,42 @@ impl ChainScanPlan {
         self.admit.as_ref()
     }
 
+    /// What the chain lacks for a site of it to read its last entry in place
+    /// (docs/adr/0225, D7, fifteenth amendment), `None` where it lacks nothing:
+    /// it knows one identity, ends on a flag of its entries, and an entry of
+    /// that identity says by its first byte, the carrier `entry` starts with,
+    /// that it is one and the last. The runtime's `SoleLast` asserts the same of
+    /// the tables, all but the carrier's width, which they do not state.
+    pub(super) fn unread_in_place(
+        &self,
+        entry: &[CodecField],
+    ) -> Option<crate::forge::body_reads::NoSoleLast> {
+        use crate::forge::body_reads::NoSoleLast;
+        let Some(admit) = &self.admit else {
+            return Some(NoSoleLast::Knows(0));
+        };
+        let [sole] = admit.known.as_slice() else {
+            return Some(NoSoleLast::Knows(admit.known.len()));
+        };
+        if !self.flag {
+            return Some(NoSoleLast::EndsWithItsFrame);
+        }
+        // The body of an entry starts after the carrier where the carrier is
+        // its first field, of a whole number of bytes; one byte is the whole of
+        // a fixed carrier of eight bits.
+        let starts_with_the_carrier = admit.body_at == Some(1)
+            && entry
+                .get(usize::from(self.carrier))
+                .is_some_and(|carrier| matches!(carrier.bit_size, BitSize::Fixed { bits: 8 }));
+        if !starts_with_the_carrier {
+            return Some(NoSoleLast::HeadPastTheFirstByte);
+        }
+        let (bit, width) = self.follows;
+        let follows = crate::forge::codec_constraints::flag_bits(bit, width);
+        let identity = sole.id.checked_shl(admit.id_shift).unwrap_or(0);
+        (identity & follows != 0).then_some(NoSoleLast::IdentityIsNeverLast)
+    }
+
     /// The table this scan reads as its set compares it with another's
     /// (docs/adr/0225, D3): the chain's rule and nothing it admits, which the
     /// scan is handed beside it.
@@ -2381,99 +2414,118 @@ pub(super) fn handed_keep(field: &str, notes: &ChainNotes) -> String {
     )
 }
 
-/// The type of the rule of the site of a chain (docs/adr/0225, D7, fifth
-/// amendment), a value: what it admits is the chain's `ChainAdmit` in the
-/// tables at the path `tables`, its bodies read as `bodies` reads them
-/// ([`ChainBodiesPlan::bodies`]), by none where it is `None`, where its
-/// document states which entries it admits (`states_admission`), and the
-/// runtime's admission of every entry otherwise ([`scan_admission`]); that
-/// admission wrapped where the build names the chain to be walked in place
-/// (`in_place`, [`site_admission`]).
-pub(super) fn chain_site_rule_ty(
-    states_admission: bool,
-    bodies: Option<&ChainBodiesPlan>,
-    tables: &str,
-    in_place: bool,
-) -> String {
-    let admit = if states_admission {
-        format!(
-            "{RUNTIME_CODEC}::AdmitsReading<{tables}, {}>",
-            bodies.map_or(NO_BODIES, |plan| plan.bodies.as_str())
-        )
-    } else {
-        format!("{RUNTIME_CODEC}::AdmitsEvery<{tables}>")
-    };
-    let admit = if in_place {
-        format!("{RUNTIME_CODEC}::Straight<{admit}>")
-    } else {
-        admit
-    };
-    format!("{RUNTIME_CODEC}::ChainSiteRule<{admit}>")
+/// The rule of the site of a chain scanned by its table (docs/adr/0225, D7,
+/// fifth amendment), as the module of the chain's codec prints it: each part by
+/// its name in the tables of the codec's chains
+/// ([`crate::forge::chain_tables`]).
+#[derive(Clone, Copy)]
+pub(super) struct ChainSiteRule<'a> {
+    /// The path of those tables.
+    pub tables: &'a str,
+    /// The name of the chain's scan in them.
+    pub scan: &'a str,
+    /// The name of what the chain admits in them, `None` where its document
+    /// states no admission.
+    pub admission: Option<&'a str>,
+    /// How the bodies of its known identities are read
+    /// ([`ChainBodiesPlan::bodies`]), `None` where none is.
+    pub bodies: Option<&'a ChainBodiesPlan>,
+    /// Whether the site reads the chain's last entry in place
+    /// (`rust_reads_last_in_place` of `generator.rs`), which
+    /// a build asks only of a chain that states an admission
+    /// ([`crate::forge::body_reads::NoSoleLast`]).
+    pub last_in_place: bool,
 }
 
-/// The admission `admit` of the rule of a chain's site, the runtime's
-/// `Straight` of it where `in_place` holds (docs/adr/0225, D7, eleventh
-/// amendment): the build names the chain to be walked in place
-/// ([`crate::forge::body_reads::BodyReadSites::inline_chains`]), so a read by
-/// the document's own set (the runtime's `ByDocument`) walks it by the
-/// straight read's loop held at the site, and a read by a set named at run time
-/// (`BySet`), or with a hook that names no admission, by the walker every site
-/// shares. A chain no build names, one of a hot codec included, holds no loop:
-/// a read by the document's set walks it by the straight read's one instance
-/// out of line.
-fn site_admission(admit: String, in_place: bool) -> String {
-    if in_place {
-        format!("{RUNTIME_CODEC}::Straight::of({admit})")
-    } else {
-        admit
+impl ChainSiteRule<'_> {
+    /// The type of the rule, a value: what the site admits is the chain's
+    /// `ChainAdmit` in the tables, its bodies read by the type
+    /// [`Self::bodies`] names (`AdmitsReading`), or every entry where its
+    /// document states no admission (`AdmitsEvery`, docs/adr/0173 decision 5).
+    /// Where the site reads its last entry in place the type is `SoleLast`,
+    /// which names the places of the admission and of the scan besides
+    /// (docs/adr/0225, D7, fifteenth amendment): the first byte that entry is
+    /// told by is then a constant of the read.
+    pub(super) fn ty(&self) -> String {
+        let Self { tables, scan, .. } = *self;
+        let bodies = self.bodies.map_or(NO_BODIES, |plan| plan.bodies.as_str());
+        let admit = match (self.admission, self.last_in_place) {
+            (Some(admission), true) => format!(
+                "{RUNTIME_CODEC}::SoleLast<{tables}, {bodies}, {{ {tables}::{admission} }}, {{ {tables}::{scan} }}>"
+            ),
+            (Some(_), false) => format!("{RUNTIME_CODEC}::AdmitsReading<{tables}, {bodies}>"),
+            (None, _) => format!("{RUNTIME_CODEC}::AdmitsEvery<{tables}>"),
+        };
+        format!("{RUNTIME_CODEC}::ChainSiteRule<{admit}>")
     }
-}
 
-/// The constant rule of the site of the chain field `field` of codec `codec`
-/// (docs/adr/0225, D7, fifth amendment), with what it says, each by its name
-/// in the tables of the codec's chains at the path `tables`
-/// ([`crate::forge::chain_tables`]): the site its entries are shown to a hook
-/// at, its scan, the entry named `at.0`, what it admits, the admission named
-/// `at.1` or every entry where the chain states none ([`scan_admission`]),
-/// the bodies of its known identities read by the type of the bodies of the
-/// chain's entry codec, every chain over that entry that states an admission
-/// alike, at the numbers its admission holds (`AdmitsReading`,
-/// [`ChainBodiesPlan`]), and the runs of places the view keeps and notes its
-/// entries by, those named `at.2` ([`ChainNotes::rule_places`]). A value of
-/// the site and of places, which the view's read hands, and nothing else of
-/// the site, to the walk of its hook (`ChainHook::walk`): no `static` holds
-/// it, so no image relocates it. Where the build names the chain to be walked
-/// in place (`in_place`, [`site_admission`]), the rule's admission says so, and
-/// the constant's own words with it: what the name costs, a copy of the walk's
-/// loop in each function that reads the view, stands in the source of the site
-/// that holds it and of no other.
-pub(super) fn chain_site_rule_item(
-    (codec, field): (&str, &str),
-    tables: &str,
-    at: (&str, Option<&str>, (Option<&str>, Option<&str>)),
-    bodies: Option<&ChainBodiesPlan>,
-    in_place: bool,
-) -> String {
-    let (scan, admission, places) = at;
-    let admit = site_admission(scan_admission(tables, admission, places), in_place);
-    let ty = chain_site_rule_ty(admission.is_some(), bodies, tables, in_place);
-    let held = if in_place {
-        "/// The build names this chain to be walked in place (`--inline-chain`): each\n\
-         /// function that reads the view by the document's own set holds the walk's\n\
-         /// loop, where every other chain is walked by the one walk its set shares.\n"
-    } else {
-        ""
-    };
-    format!(
-        "/// The rule of the site of the chain `{field}` (docs/adr/0225, D7): the site\n\
-         /// its entries are shown to a hook at, and the places of its scan, of what\n\
-         /// it admits and of the slot and the kind its view keeps and notes the\n\
-         /// entry of each rank by, which the view's read hands the walk of its hook.\n\
-         {held}\
-         const {name}: {ty} = {RUNTIME_CODEC}::ChainSiteRule::new(&{site}, {tables}::{scan}, {admit});\n",
-        name = chain_site_rule_name(codec, field),
-        site = chain_site_name(codec, field),
-    )
+    /// The expression of what the site admits, a value of the type [`Self::ty`]
+    /// says, placing the runs of the view's slots and kinds by rank of the
+    /// entries of the tables named `places`, each the runtime's `NO_PLACES`
+    /// where it has none.
+    fn admits(&self, places: (Option<&str>, Option<&str>)) -> String {
+        let tables = self.tables;
+        let place = |run: Option<&str>| {
+            run.map_or_else(
+                || format!("{RUNTIME_CODEC}::NO_PLACES"),
+                |run| format!("{tables}::{run}"),
+            )
+        };
+        let placing = match places {
+            (None, None) => String::new(),
+            (slots, kinds) => format!(".placing({}, {})", place(slots), place(kinds)),
+        };
+        match (self.admission, self.last_in_place) {
+            (Some(_), true) => format!("{RUNTIME_CODEC}::SoleLast::new(){placing}"),
+            (Some(admission), false) => {
+                format!("{RUNTIME_CODEC}::AdmitsReading::new({tables}::{admission}){placing}")
+            }
+            (None, _) => format!("{RUNTIME_CODEC}::AdmitsEvery::new()"),
+        }
+    }
+
+    /// The constant rule of the site of the chain field `field` of codec
+    /// `codec`, with what it says: the site its entries are shown to a hook at,
+    /// its scan, what it admits, the bodies of its known identities read by the
+    /// type of the bodies of the chain's entry codec, every chain over that
+    /// entry that states an admission alike, at the numbers its admission holds
+    /// ([`ChainBodiesPlan`]), and the runs of places the view keeps and notes
+    /// its entries by, those named `places` ([`ChainNotes::rule_places`]). A
+    /// value of the site and of places, which the view's read hands, and
+    /// nothing else of the site, to the walk of its hook (`ChainHook::walk`): no
+    /// `static` holds it, so no image relocates it. Where the site reads its
+    /// last entry in place the constant's own words say so and what it costs,
+    /// one entry's read in each function that reads the view, so the cost
+    /// stands in the source of the site that holds it and of no other.
+    pub(super) fn item(
+        &self,
+        (codec, field): (&str, &str),
+        places: (Option<&str>, Option<&str>),
+    ) -> String {
+        let held = if self.last_in_place {
+            "/// The build names this chain, or that of a view read alike whose chain admits\n\
+             /// the same, for its last entry to be read in place (`--inline-chain`): each\n\
+             /// function that reads the view by the document's own set holds the read of\n\
+             /// the one entry of the one identity the chain knows, and every other frame is\n\
+             /// read by the one walk its set shares.\n"
+        } else {
+            ""
+        };
+        format!(
+            "/// The rule of the site of the chain `{field}` (docs/adr/0225, D7): the site\n\
+             /// its entries are shown to a hook at, and the places of its scan, of what\n\
+             /// it admits and of the slot and the kind its view keeps and notes the\n\
+             /// entry of each rank by, which the view's read hands the walk of its hook.\n\
+             {held}\
+             const {name}: {ty} = {RUNTIME_CODEC}::ChainSiteRule::new(&{site}, {tables}::{scan}, {admit});\n",
+            name = chain_site_rule_name(codec, field),
+            ty = self.ty(),
+            site = chain_site_name(codec, field),
+            tables = self.tables,
+            scan = self.scan,
+            admit = self.admits(places),
+        )
+    }
 }
 
 /// The public constant [`chain_site_name`] names, with what it says.
@@ -3830,7 +3882,7 @@ pub(super) fn tlv_chain_decode_stmt(list: &ViewList, chain: &ViewChain) -> Strin
         ),
         // The read is handed a keep only of a chain whose walk starts with no
         // input, judges nothing by it, notes no kind in it and holds no first
-        // entry in it (`SetViewReads::hands_the_keep_of`), so it makes nothing.
+        // entry in it (`SetViewReads::hands_the_admission_of`), so it makes nothing.
         KeepBy::Caller(param) => {
             debug_assert!(
                 inputs == 0 && !headed && judging.is_empty() && notes.kinds.is_empty(),
@@ -4049,66 +4101,77 @@ mod tests {
     use crate::forge::model::ForgeDocument;
     use crate::DocumentLabel;
 
-    /// docs/adr/0225, D7, eleventh amendment: the rule of the site of a chain
-    /// its build names to be walked in place wraps its admission in
-    /// `Straight`, in its type and in its value, whether the chain states an
-    /// admission or none, and says what the loop costs in its own words; the
-    /// rule of any other site names its admission alone and says nothing of a
-    /// loop.
+    /// docs/adr/0225, D7, fifteenth amendment: the rule of the site of a chain
+    /// its build names for its last entry to be read in place is of the type
+    /// `SoleLast`, which names the places of the chain's admission and of its
+    /// scan, and is made with no place, since the type states them; it says what
+    /// the read costs in its own words. The rule of any other site names its
+    /// admission as a value and says nothing of a read in place.
     ///
-    /// Turns red where `chain_site_rule_ty` or `site_admission` prints
-    /// `Straight` for a site no build names, or leaves it out of a named one's
-    /// type or value, so the two disagree and the constant does not compile, or
-    /// where `chain_site_rule_item` names no cost beside the loop.
+    /// Turns red where [`ChainSiteRule::ty`] or [`ChainSiteRule::admits`]
+    /// prints `SoleLast` for a site that reads nothing in place, or leaves it
+    /// out of the type or the value of one that does, so the two disagree and
+    /// the constant does not compile, or where [`ChainSiteRule::item`] names
+    /// no cost beside it.
     #[test]
-    fn a_site_its_build_names_to_be_walked_in_place_says_so_in_its_rule() {
-        let item = |admission: Option<&str>, in_place: bool| {
-            chain_site_rule_item(
-                ("codec_x", "exts"),
-                "XChains",
-                ("SCAN_0", admission, (None, None)),
-                None,
-                in_place,
-            )
+    fn a_site_that_reads_its_last_entry_in_place_says_so_in_its_rule() {
+        let bodies = ChainBodiesPlan {
+            field: "exts".to_string(),
+            bodies: "XBodies".to_string(),
+            hook: None,
+            at: Some(0),
+            body_at: 1,
+            own: false,
+            item: None,
+            kept: std::collections::BTreeMap::new(),
         };
-        let cost =
-            "/// The build names this chain to be walked in place (`--inline-chain`): each\n";
-        let reading = format!(
-            "const CODEC_X_EXTS_SITE_RULE: {RUNTIME_CODEC}::ChainSiteRule<\
-             {RUNTIME_CODEC}::Straight<{RUNTIME_CODEC}::AdmitsReading<XChains, {NO_BODIES}>>> = \
-             {RUNTIME_CODEC}::ChainSiteRule::new(&CODEC_X_EXTS_SITE, XChains::SCAN_0, \
-             {RUNTIME_CODEC}::Straight::of({RUNTIME_CODEC}::AdmitsReading::new(XChains::ADMIT_0)));"
-        );
-        assert!(
-            item(Some("ADMIT_0"), true).contains(&reading),
-            "{}",
-            item(Some("ADMIT_0"), true)
-        );
-        let every = format!(
-            "const CODEC_X_EXTS_SITE_RULE: {RUNTIME_CODEC}::ChainSiteRule<\
-             {RUNTIME_CODEC}::Straight<{RUNTIME_CODEC}::AdmitsEvery<XChains>>> = \
-             {RUNTIME_CODEC}::ChainSiteRule::new(&CODEC_X_EXTS_SITE, XChains::SCAN_0, \
-             {RUNTIME_CODEC}::Straight::of({RUNTIME_CODEC}::AdmitsEvery::new()));"
-        );
-        assert!(item(None, true).contains(&every), "{}", item(None, true));
-        for admission in [Some("ADMIT_0"), None] {
-            assert!(
-                item(admission, true).contains(cost),
-                "{}",
-                item(admission, true)
+        let rule = |admission, bodies, last_in_place| ChainSiteRule {
+            tables: "XChains",
+            scan: "SCAN_0",
+            admission,
+            bodies,
+            last_in_place,
+        };
+        let item = |rule: ChainSiteRule<'_>, slots: Option<&str>| {
+            rule.item(("codec_x", "exts"), (slots, None))
+        };
+        let cost = "for its last entry to be read in place (`--inline-chain`)";
+        let head = format!("const CODEC_X_EXTS_SITE_RULE: {RUNTIME_CODEC}::ChainSiteRule<");
+        let made =
+            format!("{RUNTIME_CODEC}::ChainSiteRule::new(&CODEC_X_EXTS_SITE, XChains::SCAN_0, ");
+        for (bodies, spelled) in [(None, NO_BODIES), (Some(&bodies), "XBodies")] {
+            let last = item(rule(Some("ADMIT_0"), bodies, true), Some("SLOTS_0"));
+            let stated = format!(
+                "{head}{RUNTIME_CODEC}::SoleLast<XChains, {spelled}, {{ XChains::ADMIT_0 }}, \
+                 {{ XChains::SCAN_0 }}>> = {made}{RUNTIME_CODEC}::SoleLast::new()\
+                 .placing(XChains::SLOTS_0, {RUNTIME_CODEC}::NO_PLACES));"
             );
-            let shared = item(admission, false);
             assert!(
-                !shared.contains("Straight") && !shared.contains("walked in place"),
-                "{shared}"
+                last.contains(&stated) && last.contains(cost),
+                "the rule of a site that reads its last entry in place is not `{stated}`, or says \
+                 nothing of it:\n{last}"
+            );
+            let shared = item(rule(Some("ADMIT_0"), bodies, false), Some("SLOTS_0"));
+            let stated = format!(
+                "{head}{RUNTIME_CODEC}::AdmitsReading<XChains, {spelled}>> = \
+                 {made}{RUNTIME_CODEC}::AdmitsReading::new(XChains::ADMIT_0)\
+                 .placing(XChains::SLOTS_0, {RUNTIME_CODEC}::NO_PLACES));"
+            );
+            assert!(
+                shared.contains(&stated)
+                    && !shared.contains("SoleLast")
+                    && !shared.contains("in place"),
+                "the rule of any other site is not `{stated}`, or says it reads in place:\n{shared}"
             );
         }
-        assert_eq!(
-            chain_site_rule_ty(false, None, "XChains", true),
-            format!(
-                "{RUNTIME_CODEC}::ChainSiteRule<{RUNTIME_CODEC}::Straight<\
-                 {RUNTIME_CODEC}::AdmitsEvery<XChains>>>"
-            )
+        let every = item(rule(None, None, false), None);
+        let stated = format!(
+            "{head}{RUNTIME_CODEC}::AdmitsEvery<XChains>> = \
+             {made}{RUNTIME_CODEC}::AdmitsEvery::new());"
+        );
+        assert!(
+            every.contains(&stated) && !every.contains("in place"),
+            "the rule of a chain that states no admission is not `{stated}`:\n{every}"
         );
     }
 

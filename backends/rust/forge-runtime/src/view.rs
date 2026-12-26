@@ -86,6 +86,23 @@ pub trait ListWalkWith<'f, H, const K: usize>: ListWalk<K, Entry<'f>: Default> {
         args: &[u8; K],
         hook: &mut H,
     );
+
+    /// [`Self::read_into_with`] where the site that asks for the entry stands:
+    /// the read of the one entry a site reads in place
+    /// (`crate::codec::SoleLast`, docs/adr/0225, D7, fifteenth amendment).
+    /// The walk of an entry whose codec is on its build's hot path reads it here
+    /// by that codec's form held in place (docs/adr/0140), so one walk serves
+    /// both roads of such a site; any other reads it as every scan does. It
+    /// answers what [`Self::read_into_with`] answers of every frame.
+    #[inline(always)]
+    fn read_into_in_place(
+        reader: &mut SceReader<'f>,
+        out: &mut Self::Entry<'f>,
+        args: &[u8; K],
+        hook: &mut H,
+    ) {
+        Self::read_into_with(reader, out, args, hook);
+    }
 }
 
 /// A bounded list as the bytes its entries occupy.

@@ -201,14 +201,15 @@ pub(crate) fn shape_value(
 
 /// The groups of the codecs of a set that are read alike, by the digest of
 /// their shape's key, each of two codecs or more (docs/adr/0225, D4), and the
-/// chains whose keep each view of a group hands its read.
+/// chains whose admission each view of a group hands its read.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct SetViewReads {
     groups: BTreeMap<String, BTreeSet<String>>,
-    /// The chains, each by its codec and its field, that some view of the
-    /// codec's group keeps an entry or a body of and that hand their read
-    /// the identities they know ([`hands_its_identities`]).
-    keeps_handed: BTreeSet<(String, String)>,
+    /// The chains of the codecs of a group, each by its codec and its field,
+    /// that hand their read the identities they know
+    /// ([`hands_its_identities`]), and whether some view of the group keeps an
+    /// entry or a body of the chain.
+    handed: BTreeMap<(String, String), bool>,
 }
 
 impl SetViewReads {
@@ -294,26 +295,24 @@ impl SetViewReads {
         by_key.retain(|_, members| members.len() >= 2);
         // The views of a group hand their read a chain's keep where one of
         // them keeps something of the chain, so the read of each names one
-        // signature; where none does, the read makes the keep itself.
-        let keeps_handed = by_key
-            .values()
-            .flat_map(|members| {
-                let kept: BTreeSet<&str> = members
+        // signature.
+        let mut handed: BTreeMap<(String, String), bool> = BTreeMap::new();
+        for members in by_key.values() {
+            let of_each = || {
+                members
                     .iter()
-                    .filter_map(|name| handed_by.get(name.as_str()))
-                    .flatten()
-                    .filter_map(|(chain, keeps)| keeps.then_some(*chain))
-                    .collect();
-                members.iter().flat_map(move |name| {
-                    kept.clone()
-                        .into_iter()
-                        .map(move |chain| (name.clone(), chain.to_string()))
-                })
-            })
-            .collect();
+                    .filter_map(|name| Some((name, handed_by.get(name.as_str())?)))
+            };
+            for (name, chains) in of_each() {
+                for chain in chains.keys() {
+                    let kept = of_each().any(|(_, chains)| chains.get(chain) == Some(&true));
+                    handed.insert((name.clone(), chain.to_string()), kept);
+                }
+            }
+        }
         Self {
             groups: by_key,
-            keeps_handed,
+            handed,
         }
     }
 
@@ -322,8 +321,16 @@ impl SetViewReads {
     /// 2026-12-26): one of them keeps an entry or a body of it, and which is
     /// each view's own.
     pub(crate) fn hands_the_keep_of(&self, codec: &str, chain: &str) -> bool {
-        self.keeps_handed
-            .contains(&(codec.to_string(), chain.to_string()))
+        self.handed.get(&(codec.to_string(), chain.to_string())) == Some(&true)
+    }
+
+    /// Whether the chain `chain` of each view read alike with `codec` hands
+    /// the walk what it admits (docs/adr/0225, D4, amendment of 2026-12-26):
+    /// the views may then admit otherwise and be one shape still. Every other
+    /// chain of a shape admits alike in each of its views.
+    pub(crate) fn hands_the_admission_of(&self, codec: &str, chain: &str) -> bool {
+        self.handed
+            .contains_key(&(codec.to_string(), chain.to_string()))
     }
 
     /// The codecs of the set read alike with `codec`, itself among them, in
@@ -466,9 +473,9 @@ mod tests {
     ///
     /// Turns red where `as_its_read_is_told` leaves any of them in the key,
     /// where `hands_its_identities` answers for a chain a gate asks a kind of
-    /// or whose first entry the view holds, or where
+    /// or whose first entry the view holds, where
     /// `SetViewReads::hands_the_keep_of` answers for a codec by its own chain
-    /// alone.
+    /// alone, or `SetViewReads::hands_the_admission_of` by what one keeps.
     #[test]
     fn what_a_walk_is_handed_of_its_chain_is_no_part_of_a_shape() {
         const GATED: &str = r#"sce:present-if="header.Z""#;
@@ -518,6 +525,10 @@ mod tests {
                 sites.hands_the_keep_of(name, "extensions"),
                 "{name} does not hand the keep one of its shape keeps by"
             );
+            assert!(
+                sites.hands_the_admission_of(name, "extensions"),
+                "{name} does not hand what its chain admits"
+            );
         }
         let made = ["codec_trailed_one", "codec_trailed_two"];
         for name in made {
@@ -525,6 +536,10 @@ mod tests {
             assert!(
                 !sites.hands_the_keep_of(name, "extensions"),
                 "{name} hands a keep none of its shape keeps by"
+            );
+            assert!(
+                sites.hands_the_admission_of(name, "extensions"),
+                "{name} does not hand what its chain admits"
             );
         }
         for alone in [
@@ -534,6 +549,10 @@ mod tests {
             "codec_always_two",
         ] {
             assert_eq!(group(alone), None, "{alone} shares a shape");
+            assert!(
+                !sites.hands_the_admission_of(alone, "extensions"),
+                "{alone} hands what its chain admits to a read of its own"
+            );
         }
     }
 

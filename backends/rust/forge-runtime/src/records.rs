@@ -349,7 +349,8 @@ pub trait ChainHook<'f, E: ?Sized> {
     /// amendment). A hook that names a walker of its own answers what that one
     /// answers of each frame, shows each entry as it does and keeps and notes
     /// each in `keep` alike; it is handed the rule of a site read in place as
-    /// of any other (`A` is then [`crate::codec::Straight`]).
+    /// of any other (`A` is then [`crate::codec::Straight`] or
+    /// [`crate::codec::SoleLast`]).
     ///
     /// What the rule admits names how the bodies of the chain's known
     /// identities are read (`Admits::Bodies`, [`ChainSiteRule::read_body`]):

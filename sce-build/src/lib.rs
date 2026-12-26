@@ -5847,8 +5847,8 @@ pub struct ForgeCompileOptions {
     ///
     /// A view's walk of a chain stays out of line too, one for every chain over
     /// its entry codec, those of the hot codecs among them. A build that wants
-    /// the walk's loop held where a hot codec's view is read by the document's
-    /// own set names that chain
+    /// the one entry that ends nearly every frame's chain read before that walk,
+    /// where a codec's view is read by the document's own set, names that chain
     /// ([`forge::body_reads::BodyReadSites::inline_chains`],
     /// `--inline-chain`; docs/adr/0225, D7).
     pub inline_decode: forge::body_reads::InlineDecode,

@@ -15111,11 +15111,7 @@ pub(crate) fn rust_codec_laid_out(
     imports: &[ImportContext],
     options: &crate::ForgeCompileOptions,
 ) -> bool {
-    options
-        .inline_decode
-        .forms(&m.name, &options.body_reads)
-        .with_cold_codecs(options.cold_codecs)
-        .layouts
+    rust_body_forms(&m.name, options).layouts
         && rust_table::lower(m, imports, &rust_table::SetShares::NOTHING).is_ok()
 }
 
@@ -18289,10 +18285,7 @@ fn rust_head_shared(
         return false;
     };
     let alike = |name: &str| {
-        let other = options
-            .inline_decode
-            .forms(name, &options.body_reads)
-            .with_cold_codecs(options.cold_codecs);
+        let other = rust_body_forms(name, options);
         !other.table && other.cold_fields == own.cold_fields
     };
     rust_shares_with(group, options, alike, &m.name)
@@ -18325,8 +18318,10 @@ fn rust_shares_with(
 /// ([`crate::forge::body_reads::BodyReadSites::view_shape_group`]) that its
 /// build prints alike share the body: none of them read by a table or inlined
 /// at every site, each printed in this unit's crate and their fields read in
-/// one form, and the same chains of each named to be walked in place, whose
-/// loop the one body then holds (docs/adr/0225, D7, eleventh amendment). Each
+/// one form. A chain the build names for its last entry to be read in place
+/// parts none of them: where the body names the admission of the chain they all
+/// state one, so the name reaches each ([`rust_reads_last_in_place`]), and
+/// elsewhere each hands the body its rule ([`rust_hands_the_admission`]). Each
 /// part is a fact of the set, so every view of the shape answers it alike. A
 /// codec whose build merges a feature's two texts shares none.
 ///
@@ -18350,21 +18345,81 @@ fn rust_view_shared(
     let Some(group) = options.body_reads.view_shape_group(&m.name) else {
         return false;
     };
-    let alike = |name: &str| {
-        let other = options
-            .inline_decode
-            .forms(name, &options.body_reads)
-            .with_cold_codecs(options.cold_codecs);
-        other.hot == own.hot
-            && other.table == own.table
-            && other.layouts == own.layouts
-            && other.cold_fields == own.cold_fields
-            && other.model_printed == own.model_printed
-            && other.every == own.every
-            && options.inline_decode.inline_chains_of(name)
-                == options.inline_decode.inline_chains_of(&m.name)
-    };
+    let alike = |name: &str| rust_body_forms(name, options).prints_alike(own);
     rust_shares_with(group, options, alike, &m.name)
+}
+
+/// How this build prints the functions that read the body of the codec `codec`
+/// of its set, its cold codecs in the form it gives them.
+fn rust_body_forms(
+    codec: &str,
+    options: &crate::ForgeCompileOptions,
+) -> crate::forge::body_reads::BodyReadForms {
+    options
+        .inline_decode
+        .forms(codec, &options.body_reads)
+        .with_cold_codecs(options.cold_codecs)
+}
+
+/// The views a view of `m` is read by one body with ([`rust_view_shared`]), its
+/// own among them, whose chain `chain` the build names for its last entry to be
+/// read in place (`--inline-chain`): none where `m` shares no body.
+fn rust_named_mates<'a>(
+    m: &'a CodecModel,
+    chain: &'a str,
+    options: &'a crate::ForgeCompileOptions,
+) -> impl Iterator<Item = &'a String> + 'a {
+    let own = rust_body_forms(&m.name, options);
+    options
+        .body_reads
+        .view_shape_group(&m.name)
+        .filter(|_| m.group_feature().is_none())
+        .into_iter()
+        .flatten()
+        .filter(move |mate| {
+            crate::forge::extern_unit::path_of(&options.externs, mate.as_str()).is_none()
+        })
+        .filter(move |mate| {
+            options.inline_decode.names_chain(mate, chain)
+                && rust_body_forms(mate, options).prints_alike(own)
+        })
+}
+
+/// Whether each site of the chain `chain` of `m` reads the chain's last entry
+/// in place (docs/adr/0225, D7, fifteenth amendment): the build names it, or
+/// names that chain of a view read by one body with `m`'s
+/// ([`rust_named_mates`]) which admits alike, so the one body is handed one rule
+/// and is one. A chain that admits otherwise is read as one no build names is,
+/// since the entry read in place is of the one identity the named chain knows.
+fn rust_reads_last_in_place(
+    m: &CodecModel,
+    chain: &str,
+    options: &crate::ForgeCompileOptions,
+) -> bool {
+    options.inline_decode.names_chain(&m.name, chain)
+        || rust_named_mates(m, chain, options).any(|mate| {
+            options
+                .body_reads
+                .admit_alike((&m.name, chain), (mate, chain))
+        })
+}
+
+/// Whether each view the set reads alike with the view of `m` hands their one
+/// body the rule of the chain `f` at an admission the body does not name
+/// (docs/adr/0225, D4, amendment of 2026-12-26), and with it the keep of its
+/// walk: one of the views keeps something of the chain, so the keep is each
+/// view's own; or the site of one of them reads the chain's last entry in place
+/// (D7, fifteenth amendment), which is a type of its admission's, and another
+/// admits otherwise and has none. Every view of the shape answers it alike.
+fn rust_hands_the_admission(
+    m: &CodecModel,
+    f: &CodecField,
+    options: &crate::ForgeCompileOptions,
+) -> bool {
+    let sites = &options.body_reads;
+    sites.hands_the_keep_of(&m.name, &f.id)
+        || (sites.hands_the_admission_of(&m.name, &f.id)
+            && rust_named_mates(m, &f.id, options).next().is_some())
 }
 
 /// The text of the codec `m` for `lang`, for every build of it.
@@ -19499,6 +19554,8 @@ fn render_codec(
                                 hook: &entry_hook,
                                 inputs: repeat_thread.inputs.len(),
                                 advance: &[],
+                                // No site reads an entry of a repeat in place.
+                                hot: false,
                             });
                             obj.insert("view_walk_item".into(), walk.item.into());
                             obj.insert(
@@ -19840,6 +19897,9 @@ fn render_codec(
                                 hook: &entry_hook,
                                 inputs: entry_thread.inputs.len(),
                                 advance: &advance,
+                                hot: options
+                                    .inline_decode
+                                    .is_hot(&entry_import.document_name),
                             };
                             let walk = rust_view::list_walk(&walked);
                             obj.insert("view_walk_item".into(), walk.item.into());
@@ -19855,20 +19915,21 @@ fn render_codec(
                                 &entry_import.codec_fields,
                                 entry_thread.inputs.len(),
                             );
-                            // docs/adr/0225, D7, eleventh amendment: whether the
-                            // build names the chain to be walked in place, the
-                            // one thing that puts the walk's loop at its site.
-                            let in_place = options.inline_decode.walks_in_place(&m.name, &f.id);
+                            // docs/adr/0225, D7, fifteenth amendment: whether the
+                            // site reads the chain's last entry in place, which a
+                            // name the build gives asks for and nothing else.
+                            let last_in_place = rust_reads_last_in_place(m, &f.id, options);
                             // The walk the body read at `site` scans the chain by
                             // (docs/adr/0140), and its definition where this module
                             // writes it for the form held in place. A scan by the
                             // rule of its site is the call of the walk its set
-                            // shares unless the build names the chain, so every
-                            // site then names the one walk of its list; a scan by
-                            // a rule of its own type is its site's.
+                            // shares, whether the site reads the chain's last
+                            // entry before it or not, so every site names the one
+                            // walk of its list; a scan by a rule of its own type is
+                            // its site's.
                             let scan = rust_view::scan_walk(
                                 &walked,
-                                site == ReadSite::Hot && (in_place || scan_plan.is_err()),
+                                site == ReadSite::Hot && scan_plan.is_err(),
                             );
                             if let Some(item) = scan.item {
                                 obj.insert("view_held_walk_item".into(), item.into());
@@ -20018,18 +20079,18 @@ fn render_codec(
                                 let mut places = view_places.borrow_mut();
                                 let slots = slots.map(|run| places.add(run));
                                 let kinds = kinds.map(|run| places.add(run));
+                                let rule = rust_view::ChainSiteRule {
+                                    tables: &tables_path,
+                                    scan: &named.scan,
+                                    admission: admitted.as_deref(),
+                                    bodies,
+                                    last_in_place,
+                                };
                                 obj.insert(
                                     "view_chain_site_rule".into(),
-                                    rust_view::chain_site_rule_item(
+                                    rule.item(
                                         (m.name.as_str(), f.id.as_str()),
-                                        &tables_path,
-                                        (
-                                            &named.scan,
-                                            admitted.as_deref(),
-                                            (slots.as_deref(), kinds.as_deref()),
-                                        ),
-                                        bodies,
-                                        in_place,
+                                        (slots.as_deref(), kinds.as_deref()),
                                     )
                                     .into(),
                                 );
@@ -20071,15 +20132,15 @@ fn render_codec(
                             // every view of the shape names alike, its rule's
                             // places in the set's tables.
                             // Where a view of the shape keeps an entry of the
-                            // chain, each hands the body the keep it makes over
-                            // the places of its own, and the body takes the rule at
-                            // whatever admission the site states (amendment of
-                            // 2026-12-26). Elsewhere the body makes the keep and
-                            // names the admission's type, which a chain whose
-                            // bodies a type of its own module reads holds as no
-                            // other view does.
-                            let handed =
-                                view_shared && options.body_reads.hands_the_keep_of(&m.name, &f.id);
+                            // chain, or reads its last entry in place, each hands
+                            // the body the keep it makes over the places of its
+                            // own, and the body takes the rule at whatever
+                            // admission the site states (amendment of 2026-12-26;
+                            // [`rust_hands_the_admission`]). Elsewhere the body
+                            // makes the keep and names the admission's type, which
+                            // a chain whose bodies a type of its own module reads
+                            // holds as no other view does.
+                            let handed = view_shared && rust_hands_the_admission(m, f, options);
                             if view_shared
                                 && named.is_some()
                                 && (handed
@@ -23443,16 +23504,16 @@ fn render_codec(
         // each of its chains, and whose read asks its hook for the bounds of
         // the view's hook trait, which names no item of the view's module.
         // Each fact read here is of the model, the imports and the set, so
-        // every view of the shape reads it alike. A chain whose keep each view
-        // hands the body asks the hook for what the bodies of its admission do,
+        // every view of the shape reads it alike. A chain whose admission each
+        // view hands the body asks the hook for what the bodies of it do,
         // which the body states of the admission it is handed (amendment of
         // 2026-12-26), so the bounds of the hook name none of its bodies. A
         // codec read only in a build with a feature leaves the hook no such
         // bounds where the read hands it its hook, and is no matter of the body
         // where it reads a known identity's body, which the rule the body is
         // handed names.
-        let hands_the_keep_of =
-            |f: &CodecField| view_shared && options.body_reads.hands_the_keep_of(&m.name, &f.id);
+        let hands_the_admission =
+            |f: &CodecField| view_shared && rust_hands_the_admission(m, f, options);
         let hook_lifetime = if codec_self_view_borrowed(m, imports) {
             "'a"
         } else {
@@ -23464,7 +23525,7 @@ fn render_codec(
                 .filter(|plan| {
                     !m.fields
                         .iter()
-                        .any(|f| f.id == plan.field && hands_the_keep_of(f))
+                        .any(|f| f.id == plan.field && hands_the_admission(f))
                 })
                 .cloned()
                 .collect();
@@ -23514,19 +23575,23 @@ fn render_codec(
                         .tlv_chain_body_alias
                         .as_deref()
                         .and_then(|alias| imports.iter().find(|i| i.alias == alias))
-                        .filter(|_| hands_the_keep_of(f));
+                        .filter(|_| hands_the_admission(f));
                     let Some(entry) = entry else {
+                        // A chain with no scan table has no rule of its site, and
+                        // a view of one is read by no body of its set.
+                        let Some(named) = ChainNamed::of(&chain_named, &f.id) else {
+                            continue;
+                        };
+                        let rule = rust_view::ChainSiteRule {
+                            tables: &tables_path,
+                            scan: &named.scan,
+                            admission: named.admit.as_deref(),
+                            bodies: chain_bodies.iter().find(|plan| plan.field == f.id),
+                            last_in_place: rust_reads_last_in_place(m, &f.id, options),
+                        };
                         arguments.push(serde_json::json!({
                             "param": param,
-                            "ty": rust_view::chain_site_rule_ty(
-                                matches!(
-                                    f.bit_size,
-                                    BitSize::TlvChain { admission: Some(_), .. }
-                                ),
-                                chain_bodies.iter().find(|plan| plan.field == f.id),
-                                &tables_path,
-                                options.inline_decode.walks_in_place(&m.name, &f.id),
-                            ),
+                            "ty": rule.ty(),
                             "value": value,
                         }));
                         continue;
@@ -25802,6 +25867,21 @@ pub(crate) fn chain_shared_scan(
     rust_view::chain_scan_plan(chain, entry, inputs)
         .ok()
         .map(|plan| plan.shared())
+}
+
+/// What the chain `chain` lacks for a site of it to read its last entry in
+/// place (docs/adr/0225, D7, fifteenth amendment), its entries as
+/// [`chain_shared_scan`] takes them: `None` where it lacks nothing, and where
+/// its scan reads its rule as a type, which its site walks by no rule of its
+/// own and the count of its set says so.
+pub(crate) fn chain_unread_in_place(
+    chain: &CodecField,
+    entry: &[CodecField],
+    inputs: usize,
+) -> Option<crate::forge::body_reads::NoSoleLast> {
+    rust_view::chain_scan_plan(chain, entry, inputs)
+        .ok()?
+        .unread_in_place(entry)
 }
 
 /// The [`AdmissionSpans`] of the chain whose identifier is `identifier` and
@@ -40153,10 +40233,7 @@ pub fn generate_rust_with_imports_and_externs(
                     // serves every deployment, so the deploy input does not make it.
                     views: options.views,
                     inline_encode: options.inline_encode,
-                    body_read: options
-                        .inline_decode
-                        .forms(&m.name, &options.body_reads)
-                        .with_cold_codecs(options.cold_codecs),
+                    body_read: rust_body_forms(&m.name, options),
                 },
                 options,
             )?;

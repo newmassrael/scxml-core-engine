@@ -94,23 +94,25 @@
 # no read of a body generic over that hook either, and prints, at both
 # profiles, each instance of the walker, the admission's judgement, the
 # known entry's answer and the reads and judgements of a body, with its bytes.
-# Three more read one chain that knows one identity
+# Four more read one chain that knows one identity
 # (`sce_codec_frame_sole_*_decode`, docs/adr/0173, decision 4, amendment of
-# 2026-12-25): by the walker, by the straight read out of line, and by the
-# straight read held in place, the site of a chain its build names to be
-# walked so, which no golden holds one of. The last reaches no walk out of line and no
-# judgement of a set, and the three are printed among the walks.
+# 2026-12-25): by the walker, by the straight read out of line, by the site of a
+# chain its build names, which no golden holds one of and which reads the
+# chain's one last entry in place and any other frame by that straight read
+# (docs/adr/0225, D7, fifteenth amendment), and by a site that holds the
+# straight read's loop. The last three reach no walker and no judgement of a
+# set, the last no walk out of line, and the four are printed among the walks.
 #
 # Two more read one message of many chains, the shape of a consumer's image
 # (`sce_codec_frame_message_*_decode`, docs/adr/0225, D7, eleventh amendment):
 # one dispatch over eight codecs of the walks set, each with a table of
-# identities of its own, two on the build's hot path, one with its chain walked
-# in place and five cold. No golden is generated with a build's lists, so the
+# identities of its own, two on the build's hot path, one with the last entry of
+# its chain read in place and five cold. No golden is generated with a build's lists, so the
 # script generates this set from `documents/` of the probe, by the generator of
 # these sources (`scripts/lib/sce_codegen.sh`). One reads by the document's own
 # set and one by the walker its sites share. The script holds the chains to one
-# walk out of line in each, the loops the read by the document holds in place to
-# as many as the build names chains, and the bytes of its reads, its walk and
+# walk out of line in each, what the read by the document holds in place to one
+# entry for each chain the build names, and the bytes of its reads, its walk and
 # its judgement of a body to the figures of the probe's `message.budget`, in
 # both directions and at both profiles.
 #
@@ -588,17 +590,19 @@ DOCUMENT_WALKERS='^sce_forge_runtime::chain::walk_chain_with::<.*::Documented>, 
 # reads of a body (sixth amendment of 2026-12-21).
 ENTRY_WALK='^sce_forge_runtime::chain::walk_chain_with::<([^,<>]*, )?[^,<>]*::codec_walks_entry::CodecWalksEntryWalk, [^,<>]*::Observer, '
 WALKS_WALK='^sce_forge_runtime::chain::walk_chain_with::<.*::Observer, '
-# The straight read out of line and the three reads of the chain of one
-# identity are printed beside them: the last of the three holds its chain's
-# read in place. So is every function of the two reads of the message.
+# The straight read out of line and the four reads of the chain of one identity
+# are printed beside them, the site that reads one entry in place and the one
+# that holds the loop among them. So is every function of the two reads of the
+# message.
 READ_FUNCTIONS='^sce_forge_runtime::chain::(walk_chain_with|walk_chain_by_document|judge_entry_body|read_entry_body|read_known_body)::<|^<sce_forge_runtime::chain::ChainAdmit>::(admit_judged|rank_counted|known_body)(::<.*>)?$|^<sce_forge_runtime::records::AdmissionSet>::body_number$|^sce_codec_frame_(sole|message)_[a-z_]+_decode$|::MessageObserver[,>]'
 # The two reads of the message of many chains, both handed `MessageObserver`
 # (docs/adr/0225, D7, eleventh amendment). Read plain, its chains are walked by
 # one instance of the walker. Read by the document's own set, whose hook is
 # `JudgedBy` of the same one, they are walked by one instance of the straight
-# read and none of the walker, whichever codecs its build declares hot; the
-# chain the build names is walked in place, by no instance. Its bodies are
-# judged by one function for its set, whoever reads.
+# read and none of the walker, whichever codecs its build declares hot, the
+# chain the build names among them where its frame holds another entry than the
+# one its site reads in place. Its bodies are judged out of line by one function
+# for its set, whoever reads.
 MESSAGE_PLAIN_WALK='^sce_forge_runtime::chain::walk_chain_with::<.*::MessageObserver, '
 MESSAGE_DOCUMENT_WALK='^sce_forge_runtime::chain::walk_chain_by_document::<.*::MessageObserver>, '
 MESSAGE_DOCUMENT_WALKER='^sce_forge_runtime::chain::walk_chain_with::<.*::MessageObserver>, '
@@ -734,11 +738,11 @@ read_bytes() {
 #
 # A relation first, which needs no figure. A read by the document's own set
 # differs from the plain read of the same frame in the walk its sites call and
-# in the loops its build has it hold in place. A loop in place is the straight
-# walk with its site's rule a constant, so it is no longer than that walk out of
-# line, and the reads by the document are larger than the plain ones by at most
-# one such walk for each chain the build names. A loop at a chain no build names
-# stands past that.
+# in the entries its build has it read in place. Such an entry is one turn of the
+# straight walk with its site's rule a constant, so it is no longer than that
+# walk out of line, and the reads by the document are larger than the plain ones
+# by at most one such walk for each chain the build names. A loop held at a site,
+# or an entry read in place at one no build names, stands past that.
 #
 # Then the figures: what stands in both reads alike no relation between them
 # shows, so each class is held to `message.budget`, in both directions.
@@ -778,10 +782,10 @@ weigh_message() {
     hold_budget "the straight walk its chains share" "MESSAGE_WALK_$at" "$walk"
     hold_budget "the judgement of its bodies" "MESSAGE_JUDGE_$at" "$judge"
     limit=$((plain + ${#named[@]} * walk))
-    printf '    %-46s %+d B (at most %d for %d loop(s) named)\n' \
+    printf '    %-46s %+d B (at most %d for %d chain(s) named)\n' \
         "by the document over plain" "$((document - plain))" "$((limit - plain))" "${#named[@]}"
     if (( document > limit )); then
-        printf '  [message] %s: the reads by the document hold %d B more than the plain ones, past the %d loop(s) the build names\n' \
+        printf '  [message] %s: the reads by the document hold %d B more than the plain ones, past the %d chain(s) the build names\n' \
             "$label" "$((document - plain))" "${#named[@]}" >&2
         message_refused=1
     fi
@@ -1078,7 +1082,8 @@ for root in sce_codec_frame_bodies_one_quiet_decode sce_codec_frame_bodies_two_q
 done
 walking=0
 for root in sce_codec_frame_bodies_one_by_document_decode sce_codec_frame_bodies_two_by_document_decode \
-    sce_codec_frame_sole_by_document_decode sce_codec_frame_sole_straight_decode; do
+    sce_codec_frame_sole_by_document_decode sce_codec_frame_sole_last_decode \
+    sce_codec_frame_sole_straight_decode; do
     rc=0
     python3 tools/mcu_stack/worst_case_stack.py "$WORK/disassembly" \
         --root "$root" --min-functions 3 "${WALKED[@]}" "${WALKER_CALLS[@]}" \
@@ -1100,11 +1105,10 @@ for root in sce_codec_frame_bodies_one_by_document_decode sce_codec_frame_bodies
     esac
 done
 
-# The site of a chain its build names holds the straight read of it in place
-# (`Straight`, docs/adr/0225, D7, ninth and eleventh amendments): the read of
-# the chain of one identity at one is followed for a call of the straight read
-# out of line, which the same read at a site no build names reaches, the
-# control.
+# A site that holds the straight read of its chain (`Straight`, docs/adr/0225,
+# D7, ninth and eleventh amendments) reaches none out of line: the read of the
+# chain of one identity at one is followed for a call of it, which the same read
+# at a site no build names reaches, the control.
 HELD_CALLS=(--refuse-callee '^sce_forge_runtime::chain::walk_chain_by_document::<')
 control_rc=0
 python3 tools/mcu_stack/worst_case_stack.py "$WORK/disassembly" \
@@ -1146,10 +1150,10 @@ if (( refused || panicking || reaching || stopping || writes_refused || walks_re
         exit 0
     fi
     if (( walking )); then
-        echo "codec_frame_probe: a read by the document's own set reaches the walker or the judgement of a set, or a site read in place the straight read out of line; its admission is a type whose walk is the straight read alone, held at the site of a chain its build names (docs/adr/0225, D7, ninth and eleventh amendments)" >&2
+        echo "codec_frame_probe: a read by the document's own set reaches the walker or the judgement of a set, or a site read in place the straight read out of line; its admission is a type whose walk is the straight read alone (docs/adr/0225, D7, ninth, eleventh and fifteenth amendments)" >&2
     fi
     if (( message_refused )); then
-        echo "codec_frame_probe: a read by the document's own set holds the loop of a chain its build does not name; a codec declared hot holds none, and a chain is walked in place only where a build names it (docs/adr/0225, D7, eleventh amendment)" >&2
+        echo "codec_frame_probe: a read by the document's own set holds more in place than one entry of each chain its build names; a site holds no loop, a codec declared hot holds none, and an entry is read in place only where a build names its chain (docs/adr/0225, D7, eleventh and fifteenth amendments)" >&2
     fi
     if (( budget_refused )); then
         echo "codec_frame_probe: a message of many chains weighs other than $MESSAGE_BUDGET says, measured with $MEASURED_WITH: re-pin it in the commit that moved it and say there what the bytes bought, or what gave them back (docs/adr/0225, D7, eleventh amendment)" >&2
@@ -1188,4 +1192,4 @@ echo "codec_frame_probe: the chains over an entry codec that is handed no input 
 echo "codec_frame_probe: a walk out of line holds its loop once at the consumer's profile"
 echo "codec_frame_probe: a hook that looks at no body has no read of a body generic over it, and no site rule holds data, at both profiles"
 echo "codec_frame_probe: a read by the document's own set reaches no walker and no judgement of a set, and a site read in place no straight read out of line"
-echo "codec_frame_probe: a message of many chains weighs what its budget says, and holds in place no loop its build does not name, at both profiles"
+echo "codec_frame_probe: a message of many chains weighs what its budget says, and holds in place no more than one entry of the chain its build names, at both profiles"

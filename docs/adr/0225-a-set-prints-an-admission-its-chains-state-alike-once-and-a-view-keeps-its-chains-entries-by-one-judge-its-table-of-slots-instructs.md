@@ -54,6 +54,10 @@
 - Amended: 2026-12-26 (D7, fourteenth amendment: a walk that is refused leaves its chain without judging how it ended,
   so no turn of its loop reads what the turn before it declared, the second state for which a compiler held the loop
   twice; and the frame probe holds the walks of its set to five by type, where three was the compiler's fold).
+- Amended: 2026-12-26 (D7, fifteenth amendment: the site of a chain its build names reads the chain's one last entry
+  in place, before the walk its set shares, and holds no loop; a name asks for a chain that knows one identity, and
+  reaches the arms read by one body with the named one; at a downstream consumer's request to read a chain of one
+  entry in place for the bytes of one entry).
 - Amended: 2026-12-26 (D4 and D6: arms that know other identities are read by one body; what a chain knows and what a
   view keeps of it are handed to the shape's read, and a read that names a codec some builds leave out is shared by
   none, at a downstream consumer's request for one read of its undeclarations alike).
@@ -336,7 +340,8 @@ names a codec some builds of the set leave out has no key.
   the set reads hand rules of one type and are read by one instance. An arm that keeps a body whose codec some builds
   leave out names the set's bodies in the builds that have it and a type of its own module in the others (docs/adr/0180,
   D6, amendment of 2026-12-25): there it has an instance of its own, where it had a body of its own. An arm whose chain
-  its build names to be walked in place leaves its shape for its own body, as before (D7, eleventh amendment).
+  its build names for its last entry to be read in place hands a rule of its own type, and so do the arms of its shape
+  that admit the same (D7, fifteenth amendment): those are one instance, and one that admits otherwise is another.
 - **A chain that is always there** keeps its identities in the key: its view holds the first entry apart
   (`NonEmptyListView`, D7, thirteenth amendment), as a local of the read, and the keep that holds it is made there.
 - **A codec some builds leave out** (D6) is named by no shared read: the module of shared bodies is compiled in every
@@ -1124,7 +1129,8 @@ again on them.
   `static`. The consumer's pin held each as an anonymous constant whose address the site passes, 23 rules of 16 bytes
   in the relocated read-only data, 29 in its other images, and that is the form this amendment returns to: 16 bytes
   and 7 at the site against 39 to 54 at the site.
-- **The loop of a chain is held in place only where its build names the chain.** This replaces the ninth amendment's
+- **The loop of a chain is held in place only where its build names the chain** (replaced by the fifteenth amendment:
+  no site holds a loop, and a named one reads one entry in place). This replaces the ninth amendment's
   rule of size, by which every chain of a codec the build declares hot held it. Hot says that a read is made for every
   message, and what it buys is a call less and the reads below held where they are made. A loop in place is a second
   copy of the walk in each read that holds it, and the consumer's hot list of three names had bought four: 738 bytes
@@ -1156,7 +1162,8 @@ again on them.
   named hot as a root, whose parent was not hot, gained nothing by it: its own read called the shared walk. The
   consumer measured that at 0, 0, 0 and 32 bytes less over four images.
 - **What a name costs besides the loop.** An arm read by the one body of its shape (D4) leaves it for a body of its
-  own, since the one body is handed rules of one type; the arms left share theirs as before. A codec off the hot path
+  own, since the one body is handed rules of one type; the arms left share theirs as before (until the fifteenth
+  amendment, by which the name reaches the arms of that body). A codec off the hot path
   is kept printed, as `--printed` keeps one (docs/adr/0180, D1): a table is read by an interpreter, which has no site a
   loop could stand at. The form the build gives its other cold codecs (`--cold-codecs`, docs/adr/0203) does not reach
   it: under `tables` and `smaller` it is printed, states no layout and is priced in no form, and each of the others is
@@ -1184,18 +1191,7 @@ again on them.
   relation shows them: the bytes of the read by the document, of its walk and of the judgement of a body are held to
   figures (`message.budget`), in both directions and at both profiles, as the footprint probe's are. A figure is no
   ceiling to raise: the commit that moves one re-pins it and says what the bytes bought or gave back.
-- **Tests of the name.**
-  - `a_chain_named_in_place_has_its_loop_in_its_own_codecs_reads_alone` reads the units of a dispatcher and four arms:
-    with no codec hot, with the arm hot and with the dispatcher hot, the named arm's own read walks at the rule that
-    says `Straight`, the dispatcher holds no walk, the two arms of its shape hold no loop and share one body that
-    calls the shared walk, and the set compiles.
-  - `a_chain_of_one_identity_read_straight_answers_what_its_walker_answers` reads the frames of three chains in a build
-    that says nothing of them, one that names their codecs hot and one that names the chains too, by the document's set
-    as a type, by `BySet` and by a plain cursor: one answer in every way.
-  - `a_chain_named_to_be_walked_in_place_is_one_its_sites_rule_walks` holds each refusal
-    (`codegen/inline-chain-not-walkable`) and that a name asks no codec to be hot.
-  - `a_chain_walked_in_place_leaves_the_other_cold_codecs_the_form_the_run_names` runs the command with both flags, in
-    each of the three forms, beside the run that keeps the chain's codec printed by its own name.
+- **Tests of the name.** Four tests held it, and hold what the fifteenth amendment makes of it, which lists them.
 
 No verdict moves, and no byte a codec reads or writes.
 
@@ -1334,8 +1330,66 @@ of them are the first turn a second time.
 
 No verdict moves, no byte a codec reads or writes, and no generated text.
 
+Fifteenth amendment of 2026-12-26, at the same consumer's request: three of its undeclarations each hold a chain whose
+document knows one identity, and nearly every frame ends with that one entry. A build that named one of the chains
+(eleventh amendment) got the whole loop at its site, which the consumer measured at 800 bytes more in one image: the
+turn the frame takes, and beside it the turns it does not. It asked for the one turn in place, for a first byte that is
+that entry's head with the flag that says another follows clear, and for the walk its set shares for every other frame,
+the two and the walker answering alike.
+
+- **What a named chain's site holds.** One comparison of the frame's next byte with a constant, the bits of the
+  identity and of the flag, and, where they are the one entry and the last, the read of that entry: its codec, the
+  judgement of its identity, its body, the show and the keep, every one of them at constants of the site. A frame that
+  begins otherwise is walked by the straight read out of line that every other site of the admission shares
+  (`walk_chain_by_document`), and so is one that is empty there. No site holds a loop. The answers are one text: a turn
+  of any walk of the runtime is `read_entry`, and the entry in place is that turn once. The chain has ended after it,
+  since the entry declares no other and the chain ends on that flag, so nothing judges how it ended.
+- **Where the constant comes from.** The first byte is no field an entry codec states of itself, for which docs/adr/0173
+  (decision 4, amendment of 2026-12-25) left the head out. It is known to the chain: its scan table holds the place of
+  the carrier among the entry's fields and the bit of the flag, and its admission the place of the identity in the
+  carrier and the one identity it states. Where the carrier is the entry's first field and both lie in its first byte,
+  the byte is known. `SoleLast` computes it from the two tables (`sole_head`) in the constant of the site's rule, so a
+  chain with no such byte does not compile, and one a feature leaves the identity out of is read by the shared walk.
+- **How the site says it.** The rule of the site is printed at `SoleLast<Tables, Bodies, ADMIT, SCAN>` in place of
+  `AdmitsReading<Tables, Bodies>`, the two places constants of the type, so the byte is a constant whatever the compiler
+  knows of the rule it is handed. A read by the document's own set (`ByDocument`) takes the short road; one by a set
+  named at run time (`BySet`), and a hook that names no admission, walk by the walker as before.
+- **What reads the entry.** The walk its list names, by a second function of it (`ListWalkWith::read_into_in_place`):
+  what the first does, unless the entry codec is on the build's hot path, whose walk then reads the entry by the form
+  held in place (docs/adr/0140). A site that reads an entry in place therefore names no walk of its own, and
+  `{Codec}HeldWalk`, by which the form held in place of a hot codec held its loop, is read by a chain whose scan reads
+  its rule as a type of its own and by no other: the door the eleventh amendment left open is closed. The body of the
+  entry is read and judged where the entry is, by the arm of its codec.
+- **A name asks for a chain that knows one identity.** One that knows two has no entry to name, and one that knows none
+  shows none. The loop in place was what a name of such a chain gave, and it is not given in another form under the same
+  name. `codegen/inline-chain-not-walkable` refuses it before a file is written and says how many identities the chain
+  knows and what to do: drop the name, or state one `<sce:known>`. It refuses as well a chain that ends with its
+  frame, one whose identity or flag is not in the first byte of its entry, and one whose one identity holds the flag
+  that says another follows, each by what it lacks.
+- **What a name reaches.** The arms read by one body with the named one (D4), whose chains admit the same. A shape's one
+  body is handed the rule of each arm's site, so a rule of one arm alone would be a second instance of the whole body
+  for the bytes of one entry. The arms that admit otherwise, such as one that knows no identity, hand the rule they had:
+  the entry in place is of the one identity the named chain knows. Which arms are read by one body is known where the
+  build's forms are, so the reach is decided there and not where the name is read (`rust_reads_last_in_place`). A build
+  that prints the named arm otherwise than the others, as the one it keeps printed beside tables, has the name reach
+  that arm alone.
+- **What it is expected to give, and what is not known yet.** The consumer estimates 170 to 190 instructions for one
+  undeclaration where it counts 532, and 250 to 350 bytes in place of 800. Both are estimates until it builds its
+  images. The figures of the frame probe that move by it (`message.budget`: the read by the document, and its walk) are
+  measured with it.
+- **What was asked and not taken.** A constant by which a hook says that it reads the head of an entry alone, so that
+  the entry need not be built (estimated at 63 instructions). The view an entry is shown as is the hook's contract with
+  every codec (`ChainHook::entry`), and it would need a second one.
+
+No verdict moves, and no byte a codec reads or writes.
+
 ## Alternatives
 
+- **Hold the loop of a chain of several identities in place under the same name, beside the one entry of a chain of one
+  (D7, fifteenth amendment).** Rejected: one name would buy one of two things by a fact of the document the build does
+  not state, and the second of them had no use left that anybody measured.
+- **Reach by a name the codec it names alone (D7, fifteenth amendment).** Rejected: the arms of its shape would be read
+  by a second instance of one body, which costs what the short road saves.
 - **Hold the loop in place at every chain of a codec declared hot (D7, ninth amendment).** Replaced by the eleventh:
   measured, it grew a consumer's image by the loops of four chains, of which it wanted none.
 - **Say it by the type of the read's admission (D7, eleventh amendment).** Rejected: the type reaches every chain below
@@ -1654,6 +1708,29 @@ No verdict moves, no byte a codec reads or writes, and no generated text.
   (`a_walk_judges_no_end_of_a_chain_an_entry_of_which_is_refused`); and a loop whose rule is a type judges how its
   chain ended by the same call, where that may be refused and nowhere else
   (`a_loop_whose_rule_is_a_type_judges_how_its_chain_ended_as_every_loop_does`).
+- `backends/rust/forge-runtime/src/chain.rs`, `tests` (D7, fifteenth amendment): the entry in place is told by its
+  first byte, the identity and the flag (`the_last_entry_of_a_chain_of_one_identity_is_told_by_its_first_byte`), is
+  read by its walk's read in place (`the_entry_a_site_reads_in_place_is_read_by_its_walks_read_in_place`), and a chain
+  with no such entry has no such rule (each assertion of `sole_head` by a test of its own).
+- `sce-build/tests/a_set_prints_an_admission_its_chains_state_alike_once.rs` (D7, fifteenth amendment): the frames of
+  three chains of one identity, in builds that say nothing of them, name their codecs hot, name their chains, and name
+  both, read by the document's set as a type, by `BySet` and by a plain cursor, are answered alike: bytes, count,
+  refusal and what is kept (`a_chain_of_one_identity_read_every_way_answers_what_its_walker_answers`).
+- `sce-build/tests/arms_that_know_other_identities_are_read_by_one_body.rs` (D7, fifteenth amendment): the name of one
+  undeclaration's chain reaches the two that admit the same and not the one that knows no identity, the four read by one
+  body still (`the_name_of_a_chain_reaches_the_arms_that_admit_the_same`), and every arm reads every frame as in the
+  build that names none (`every_arm_reads_every_frame_alike_whether_its_build_names_a_chain_or_none`).
+- `sce-build/tests/a_set_reads_the_arms_of_one_shape_by_one_body.rs` (D7, fifteenth amendment): the reach follows the
+  forms the build prints (`the_name_of_a_chain_reaches_the_arms_read_by_one_body_with_its_own`).
+- `sce-build/src/forge/body_reads.rs`, `tests` (D7, fifteenth amendment): each refusal of a name, by what the chain
+  lacks (`a_chain_with_no_one_last_entry_is_refused_by_what_it_lacks`), and a name asks no codec to be hot
+  (`a_chain_named_for_its_last_entry_is_one_that_knows_one_identity`). `sce-build/tests/generate_with_imports.rs`: the
+  command does as the library
+  (`the_last_entry_of_a_chain_is_read_in_place_only_where_the_run_names_it`,
+  `a_chain_named_leaves_the_other_cold_codecs_the_form_the_run_names`).
+- `scripts/codec_frame_probe.sh` (the `nostd-mcu` gate; D7, fifteenth amendment): the read of one chain at a site its
+  build names reaches no walker, and the message's read by the document is larger than the plain one by no more than one
+  walk for the chain its build names.
 
 ## Consequences
 

@@ -119,7 +119,7 @@ equal code, which the compiler folds; the instrument is a static library, so no 
 sixteen to three instances in all, which says that no walk of the three differs from another, and not that they are one
 by their types.
 
-Three more read one chain that knows one identity (docs/adr/0173, decision 4, amendment of 2026-12-25), the shape a
+Four more read one chain that knows one identity (docs/adr/0173, decision 4, amendment of 2026-12-25), the shape a
 message's one extension it may leave out takes, its entry kept and its body read by a codec of the set. No golden holds
 a site its build reads in place, so this crate states the chain as generated code states a set's, over the walks set's
 entry codec and the set's bodies:
@@ -128,16 +128,17 @@ entry codec and the set's bodies:
 |---|---|---|
 | `sce_codec_frame_sole_walked_decode` | the hook's own walk, the walker's | read out of line |
 | `sce_codec_frame_sole_by_document_decode` | `ByDocument` | read out of line |
-| `sce_codec_frame_sole_straight_decode` | `ByDocument` | read in place (`Straight`), as a chain its build names (`--inline-chain`) |
+| `sce_codec_frame_sole_last_decode` | `ByDocument` | its last entry read in place (`SoleLast`), as a chain its build names (`--inline-chain`, D7, fifteenth amendment), any other frame out of line |
+| `sce_codec_frame_sole_straight_decode` | `ByDocument` | its loop held in place (`Straight`) |
 
-The script prints the three with their bytes among the walks, and their disassembly where it is asked for, and holds
-that the last two reach no walker and no judgement of a set, which the first reaches, and that the last reaches no
+The script prints the four with their bytes among the walks, and their disassembly where it is asked for, and holds
+that the last three reach no walker and no judgement of a set, which the first reaches, and that the last reaches no
 straight read out of line (`chain::walk_chain_by_document`), which the second reaches.
 
 Two more read one message of many chains (docs/adr/0225, D7, eleventh amendment), the shape a consumer's image takes:
 `codec_walks_message` (`documents/`), one dispatch over eight codecs of the walks set, each with a chain and a table of
-identities of its own. Two of the codecs are on the build's hot path, a third has its chain walked in place, and five
-are cold (`documents/message.lists`). No golden is generated with a build's lists, so the script generates this set
+identities of its own. Two of the codecs are on the build's hot path, a third has the last entry of its chain read in
+place, and five are cold (`documents/message.lists`). No golden is generated with a build's lists, so the script generates this set
 into `src/message/`, by the generator of the checkout's sources (`scripts/lib/sce_codegen.sh`), and `--at` does not
 reach it:
 
@@ -152,7 +153,7 @@ wraps it in the second. The script holds, at both profiles:
 - one walk out of line in each read, `chain::walk_chain_with` in the first and `chain::walk_chain_by_document` in the
   second, which holds no walker, and one judgement of a body for the set;
 - the functions of the second read larger than those of the first by at most one walk out of line for each chain the
-  build names in place. A loop held at a chain nobody named stands past that;
+  build names, whose one last entry read in place is one turn of it. A loop held at a site stands past that;
 - the bytes of the second read's functions, of its walk and of the judgement of a body to the figures of
   `message.budget`, in both directions. What every site of a chain pays alike stands in both reads, so no relation
   between them shows it. A figure not measured yet reads `unmeasured`: the script prints the lines to pin and fails.

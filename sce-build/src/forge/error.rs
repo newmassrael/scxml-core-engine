@@ -9586,9 +9586,10 @@ pub enum GenerateError {
 
     /// A codec a build names for its body reads to be inlined
     /// (`generate --inline-decode-for`, docs/adr/0139), to be kept printed
-    /// off its hot path (`generate --printed`, docs/adr/0180, D1), or for a
-    /// chain of it to be walked in place (`generate --inline-chain`,
-    /// docs/adr/0225, D7), that is no codec of the set being generated.
+    /// off its hot path (`generate --printed`, docs/adr/0180, D1), or for the
+    /// last entry of a chain of it to be read in place (`generate
+    /// --inline-chain`, docs/adr/0225, D7), that is no codec of the set being
+    /// generated.
     /// Producer: [`crate::forge::body_reads::BodyReadSites::build_lists`] and
     /// [`crate::forge::body_reads::BodyReadSites::inline_chains`], before any
     /// document of the set is generated. Refused rather than ignored, since a
@@ -9607,8 +9608,8 @@ pub enum GenerateError {
     /// A name a build gives for a codec's body reads to be inlined
     /// (`generate --inline-decode-for`, docs/adr/0140), for a codec to be
     /// kept printed off its hot path (`generate --printed`, docs/adr/0180,
-    /// D1), or for a chain of a codec to be walked in place (`generate
-    /// --inline-chain`, docs/adr/0225, D7), that names two codecs of the set
+    /// D1), or for the last entry of a chain of a codec to be read in place
+    /// (`generate --inline-chain`, docs/adr/0225, D7), that names two codecs of the set
     /// being generated: the stem of one codec's document and an alias an import
     /// gives another, or one alias two imports give two codecs. Producer:
     /// [`crate::forge::body_reads::BodyReadSites::build_lists`] and
@@ -9631,20 +9632,22 @@ pub enum GenerateError {
         list: crate::forge::body_reads::BuildCodecList,
     },
 
-    /// A chain a build names to be walked in place (`generate --inline-chain`,
-    /// docs/adr/0225, D7) that no read of the set would walk so: a name that is
-    /// not a codec's and a chain field's of it, or one no rule of its site
-    /// walks. Producer:
+    /// A chain a build names for its last entry to be read in place (`generate
+    /// --inline-chain`, docs/adr/0225, D7) that no read of the set would read
+    /// so: a name that is not a codec's and a chain field's of it, one no rule of
+    /// its site walks, or one of a chain with no one entry its site could tell as
+    /// the last by the frame's next byte, as a chain that knows several
+    /// identities or none has not. Producer:
     /// [`crate::forge::body_reads::BodyReadSites::inline_chains`], before any
     /// document of the set is generated. Refused rather than ignored, since the
-    /// build would measure an image without the loop it asked for with no word
+    /// build would measure an image without the read it asked for with no word
     /// said. `chain` is the name as given; `why` what it lacks. A codec of the
     /// name the set does not hold, or holds twice, is
     /// [`Self::CodegenInlineDecodeCodecNotInSet`] or
     /// [`Self::CodegenInlineDecodeCodecAmbiguous`]. No document holds the
     /// name, so the record carries no location.
     #[error(
-        "the build names the chain '{chain}' to be walked in place ({}), and {why}",
+        "the build names the chain '{chain}' for its last entry to be read in place ({}), and {why}",
         crate::forge::body_reads::BuildCodecList::InlineChains.flag()
     )]
     CodegenInlineChainNotWalkable {

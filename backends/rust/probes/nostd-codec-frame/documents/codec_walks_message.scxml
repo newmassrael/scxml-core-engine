@@ -5,8 +5,8 @@
      (docs/adr/0225, D7, eleventh amendment): one dispatch over codecs of the
      walks set, each with a chain of its own over codec_walks_entry and a table
      of its own identities. scripts/codec_frame_probe.sh generates the set with
-     its build's lists, so some of the codecs are on the hot path, one chain is
-     walked in place, and the rest are cold.
+     its build's lists, so some of the codecs are on the hot path, the last entry
+     of one chain is read in place, and the rest are cold.
 
        byte 0  : tag    (uint8), which codec the body is
        byte 1..: id     (uint64, VLE)

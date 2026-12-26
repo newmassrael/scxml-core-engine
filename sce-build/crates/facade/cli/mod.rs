@@ -2583,18 +2583,22 @@ struct GenerateArgs {
         requires = "inline_decode_for"
     )]
     cold_codecs: ColdCodecsArg,
-    /// Rust only, with `--inline-decode-for`: the chains the build walks in
-    /// place (docs/adr/0225, D7), each `<codec>.<chain>`: a codec of the set,
-    /// named as `--inline-decode-for` names one, on the hot path or off it, and
-    /// a chain field of it. The reads of that codec's own view by the
-    /// document's own set (`ByDocument`) then hold the walk's loop themselves,
-    /// whoever calls them, rather than the call of the one walk every chain
-    /// over its entry codec shares. No codec that holds it need be named and
-    /// none grows, no chain is walked so that no build names, one of a hot
-    /// codec included, and a codec off the hot path is kept printed, as
-    /// `--printed` keeps one, whatever form `--cold-codecs` gives the others.
-    /// Measure it on the target before keeping it. A name that is no chain of a
-    /// codec's view is refused before anything is written
+    /// Rust only, with `--inline-decode-for`: the chains whose last entry the
+    /// build reads in place (docs/adr/0225, D7), each `<codec>.<chain>`: a codec
+    /// of the set, named as `--inline-decode-for` names one, on the hot path or
+    /// off it, and a chain field of it that knows one identity and ends on a flag
+    /// of its entries. The reads of that codec's own view by the document's own
+    /// set (`ByDocument`), whoever calls them, then compare the frame's next
+    /// byte with the head of that one entry and read it themselves where it is
+    /// there and the last; every other frame goes to the one walk every chain
+    /// over its entry codec shares. A name reaches the views read by one body
+    /// with the one it names whose chain admits the same, and no other. No codec
+    /// that holds it need be named and none grows, no entry is read so that no
+    /// build names, one of a hot codec included, and a codec off the hot path is
+    /// kept printed, as `--printed` keeps one, whatever form `--cold-codecs`
+    /// gives the others. Measure it on the target before keeping it. A name that
+    /// is no chain of a codec's view, or of one that knows several identities or
+    /// none, is refused before anything is written
     /// (`codegen/inline-chain-not-walkable`); the flag takes a list separated
     /// by commas and may be given again; ignored for other languages.
     #[arg(
@@ -9647,8 +9651,9 @@ fn write_set_files(
 /// What the set a document is generated in says of the reads of its codecs'
 /// bodies: the sites of the set that read each body (docs/adr/0137), and the
 /// codecs whose reads the build names as on its hot path, each checked to be a
-/// codec of the set (`--inline-decode-for`, docs/adr/0139), with the chains of
-/// them it names to be walked in place (`--inline-chain`, docs/adr/0225, D7).
+/// codec of the set (`--inline-decode-for`, docs/adr/0139), with the chains it
+/// names for their last entry to be read in place (`--inline-chain`,
+/// docs/adr/0225, D7).
 /// The default is a document generated alone, a set of one: no body of it read
 /// by a site of the set, and no codec named.
 #[derive(Debug, Clone, Default)]

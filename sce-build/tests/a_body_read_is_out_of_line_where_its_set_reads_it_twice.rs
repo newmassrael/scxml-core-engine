@@ -28,7 +28,7 @@
 use std::path::{Path, PathBuf};
 
 use sce_build::forge::body_reads::{
-    BodyReadSites, BodyReads, BuildCodecList, ColdCodecs, HotCodecs, InlineDecode,
+    BodyReadSites, BodyReads, BuildCodecList, ColdCodecs, InlineDecode,
 };
 use sce_build::forge::error::{ForgeError, GenerateError};
 use sce_build::generator::Language;
@@ -319,9 +319,10 @@ fn hot_options(sites: &BodyReadSites, names: &[&str], views: bool) -> ForgeCompi
     }
 }
 
-/// [`hot_options`] with each codec's view and the chains `chains` named to be
-/// walked in place (docs/adr/0225, D7, eleventh amendment).
-fn hot_options_walking(
+/// [`hot_options`] with each codec's view and the chains `chains` named for
+/// their last entry to be read in place (docs/adr/0225, D7, fifteenth
+/// amendment).
+fn hot_options_reading_last(
     sites: &BodyReadSites,
     names: &[&str],
     chains: &[&str],
@@ -329,7 +330,7 @@ fn hot_options_walking(
     let hot = sites
         .hot_codecs(names)
         .and_then(|lists| sites.inline_chains(lists, chains))
-        .unwrap_or_else(|e| panic!("{chains:?} are chains of the hot codecs {names:?}: {e}"));
+        .unwrap_or_else(|e| panic!("{chains:?} are chains of one identity of {names:?}: {e}"));
     ForgeCompileOptions {
         inline_decode: InlineDecode::Codecs(hot),
         ..hot_options(sites, names, true)
@@ -1180,27 +1181,27 @@ fn walk_impl_of<'c>(code: &'c str, inputs: &str, walk: &str) -> &'c str {
 /// A list names its entry's one walk at every site, a hot view's as a cold
 /// view's, and the walk reads each entry by its entry point whatever the body
 /// that holds the list: a walk is a read a consumer makes after the frame is
-/// read. A hot entry's module writes beside it the walk held in place, which no
-/// list names and which only the scan of a chain the build names to be walked in
-/// place reads by, in a hot body's form held in place; every other scan reads by
-/// the list's one walk, a hot body's form held in place as its entry point, so
-/// the runtime's walk is one instance for them all (docs/adr/0140;
-/// docs/adr/0225, D7, eleventh amendment).
+/// read. The walk of a hot entry reads by the entry's form held in place the one
+/// entry a site reads in place where its build names the chain
+/// (`read_into_in_place`), and a hot entry's module writes a walk held in place
+/// beside it, which no list names. Every scan of a chain by the rule of its site
+/// reads by the list's one walk, a hot body's form held in place as its entry
+/// point, so the runtime's walk is one instance for them all (docs/adr/0140;
+/// docs/adr/0225, D7, eleventh and fifteenth amendments).
 ///
-/// Turns red where `generator.rs` hands `scan_walk` a held loop for a chain no
-/// build names or none for one it names, or where `BodyReadSites::hot_sites`
-/// counts the scan of the first a hot site of the entry.
+/// Turns red where `generator.rs` hands `scan_walk` a held loop for a chain
+/// the rule of its site walks, where `BodyReadSites::hot_sites` counts its scan
+/// a hot site of the entry, or where `walk_item` prints a hot entry's read in
+/// place by its entry point, or the read of an entry off the hot path by a form
+/// that is not printed.
 #[test]
 fn a_list_names_its_entrys_one_walk_which_reads_by_the_entry_point_at_every_site() {
     let sites = sites_of(&["codec_zenoh_request.scxml"], true);
     let options = hot_options(&sites, &["codec_zenoh_msg_put"], true);
     let walk = "super::codec_zenoh_ext_entry::CodecZenohExtEntryWalk";
-    let held_walk = "super::codec_zenoh_ext_entry::CodecZenohExtEntryHeldWalk";
 
-    // The put's eager read of its chain is a hot site of the entry, and its
-    // view's scan is one where the build names the chain to be walked in place;
-    // the walk of its list is none, and is counted, with the scan of a chain no
-    // build names, with the sites that place the entry point.
+    // The put's eager read of its chain is a hot site of the entry; its view's
+    // scan and the walk of its list are none.
     let hot = sites
         .hot_codecs(["codec_zenoh_msg_put"])
         .unwrap_or_else(|e| panic!("codec_zenoh_msg_put is a codec of the set: {e}"));
@@ -1209,39 +1210,25 @@ fn a_list_names_its_entrys_one_walk_which_reads_by_the_entry_point_at_every_site
         BodyReads { eager: 1, view: 0 },
         "the hot put's sites of codec_zenoh_ext_entry are not its chain's eager read alone"
     );
-    let named = sites
-        .inline_chains(hot.clone(), ["codec_zenoh_msg_put.extensions"])
-        .unwrap_or_else(|e| panic!("the put is hot and extensions its chain: {e}"));
-    assert_eq!(
-        named.sites_of("codec_zenoh_ext_entry"),
-        BodyReads { eager: 1, view: 1 },
-        "the scan of the put's chain, named to be walked in place, is no hot site of its entry"
-    );
-    let entry_points = |lists: HotCodecs| {
-        InlineDecode::Codecs(lists)
-            .forms("codec_zenoh_ext_entry", &sites)
-            .entry
-            .view
-    };
-    assert_eq!(
-        entry_points(hot),
-        entry_points(named) + 1,
-        "the scan of a chain no build names places no entry point of its entry"
-    );
 
-    // The entry is hot: its one walk reads it by its entry point, and the walk
-    // held in place reads it by its form held in place, carries by the one
-    // walk's `advance` and is no type of the public face.
+    // The entry is hot: its one walk reads it by its entry point, and by its
+    // form held in place the one entry a site reads in place. The walk held in
+    // place reads it by that form at every entry, carries by the one walk's
+    // `advance` and is no type of the public face.
     let entry = rust_with("codec_zenoh_ext_entry", &options);
     assert!(
         !entry.contains("InlineWalk") && !entry.contains("ColdScanWalk"),
         "codec_zenoh_ext_entry writes a walk of a site:\n{entry}"
     );
+    let in_place = "*_out = CodecZenohExtEntryView::read_with_inline(_r, _h);";
     let read = walk_impl(&entry, "CodecZenohExtEntryWalk");
     assert!(
         read.contains("CodecZenohExtEntryView::read_into_with(_r, _out, _h)")
-            && !read.contains("_inline"),
-        "the walk of the hot codec_zenoh_ext_entry does not read it by its entry point:\n{read}"
+            && read.contains("fn read_into_in_place(")
+            && read.contains(in_place)
+            && read.matches("_inline(").count() == 1,
+        "the walk of the hot codec_zenoh_ext_entry does not read it by its entry point, and by \
+         its form held in place where a site reads it in place:\n{read}"
     );
     assert!(
         entry.contains("pub(super) struct CodecZenohExtEntryHeldWalk;"),
@@ -1249,7 +1236,7 @@ fn a_list_names_its_entrys_one_walk_which_reads_by_the_entry_point_at_every_site
     );
     let read = walk_impl(&entry, "CodecZenohExtEntryHeldWalk");
     assert!(
-        read.contains("*_out = CodecZenohExtEntryView::read_with_inline(_r, _h);")
+        read.contains(in_place)
             && read.contains("<CodecZenohExtEntryWalk as ")
             && read.contains("::advance(_e, _s)"),
         "the walk held in place of codec_zenoh_ext_entry does not read it held in place by \
@@ -1276,42 +1263,19 @@ fn a_list_names_its_entrys_one_walk_which_reads_by_the_entry_point_at_every_site
         );
     }
     // The put's form held in place and its entry point both scan by the one
-    // walk; with the chain named to be walked in place, the form held in place
-    // scans by the walk held in place and the entry point still by the one
     // walk. The delete printed scans by the one walk, holding no form held in
     // place, and as a table by the interpreter. The chain carries nothing, so
     // each printed scan reads its rule as data (docs/adr/0173).
-    let in_place = rust_with(
-        "codec_zenoh_msg_put",
-        &hot_options_walking(
-            &sites,
-            &["codec_zenoh_msg_put"],
-            &["codec_zenoh_msg_put.extensions"],
-        ),
+    let (_, held) = held_view_body_read("codec_zenoh_msg_put", &put);
+    let (_, body) = view_body_read("codec_zenoh_msg_put", &put);
+    assert!(
+        held.contains(&format!("ChainHook::walk::<{walk}, "))
+            && body.contains(&format!("ChainHook::walk::<{walk}, "))
+            && held_calls(body).is_empty()
+            && !put.contains("CodecZenohExtEntryHeldWalk"),
+        "the form held in place and the view entry point of codec_zenoh_msg_put do not both \
+         scan its chain by the one walk:\n{put}"
     );
-    for (build, code, scans) in [
-        ("no chain named", &put, walk),
-        ("its chain named", &in_place, held_walk),
-    ] {
-        let (_, held) = held_view_body_read("codec_zenoh_msg_put", code);
-        assert!(
-            held.contains(&format!("ChainHook::walk::<{scans}, ")),
-            "the form held in place of codec_zenoh_msg_put does not scan its chain by \
-             {scans} ({build}):\n{held}"
-        );
-        assert_eq!(
-            code.contains(held_walk) && code.contains("::Straight::of("),
-            build == "its chain named",
-            "codec_zenoh_msg_put holds the loop of its chain otherwise than its build names it \
-             ({build}):\n{code}"
-        );
-        let (_, body) = view_body_read("codec_zenoh_msg_put", code);
-        assert!(
-            body.contains(&format!("ChainHook::walk::<{walk}, ")) && held_calls(body).is_empty(),
-            "the view entry point of codec_zenoh_msg_put does not scan its chain by the one \
-             walk ({build}):\n{body}"
-        );
-    }
     assert!(
         del.contains(&format!("ChainHook::walk::<{walk}, ")) && !del.contains("_inline"),
         "the cold codec_zenoh_msg_del scans its chain by a read held in place:\n{del}"
@@ -1321,8 +1285,8 @@ fn a_list_names_its_entrys_one_walk_which_reads_by_the_entry_point_at_every_site
         "the cold codec_zenoh_msg_del is not read by its table, or holds a read in place:\n{table}"
     );
 
-    // With no codec named, the one walk reads by the entry point and no walk
-    // held in place is written.
+    // With no codec named, the one walk reads by the entry point, the entry a
+    // site reads in place too, and no walk held in place is written.
     let none = ForgeCompileOptions {
         views: true,
         body_reads: sites,
@@ -1331,61 +1295,102 @@ fn a_list_names_its_entrys_one_walk_which_reads_by_the_entry_point_at_every_site
     let entry = rust_with("codec_zenoh_ext_entry", &none);
     let read = walk_impl(&entry, "CodecZenohExtEntryWalk");
     assert!(
-        read.contains("CodecZenohExtEntryView::read_into_with(_r, _out, _h)") && !entry.contains("HeldWalk"),
+        read.contains("CodecZenohExtEntryView::read_into_with(_r, _out, _h)")
+            && !read.contains("read_into_in_place")
+            && !entry.contains("HeldWalk"),
         "codec_zenoh_ext_entry with no codec named reads otherwise than by its entry point:\n{entry}"
     );
 }
 
-/// A chain that carries a value from one entry to the next has a walk of its
-/// own, and where its build names it to be walked in place, the form held in
-/// place of the hot body that holds it scans it by a walk held in place its own
-/// module writes beside that walk: private, reading each entry by its form held
-/// in place and carrying by that walk's own `advance`. The chain's rule held in
-/// place carries and ends by the chain's rule. The list's own walk reads by the
-/// entry point (docs/adr/0140), and with the chain not named the form held in
-/// place scans by it, no walk held in place written (docs/adr/0225, D7,
-/// eleventh amendment).
+/// The name of a chain changes the rule of its site and nothing of the sites
+/// that read its entry: the form held in place and the entry point of the hot
+/// codec that holds it scan by the one walk of the entry as with no name, the
+/// scan is no hot site of the entry with a name or without, and what the rule
+/// says is that the site reads the last entry in place (docs/adr/0225, D7,
+/// fifteenth amendment).
+///
+/// Turns red where `BodyReadSites::hot_sites` counts the scan of a named chain
+/// a hot site, whose entry's entry point then loses a caller it still has, or
+/// where `generator.rs` scans a named chain by a walk held in place, a second
+/// copy of the loop.
 #[test]
-fn a_scan_held_in_place_of_a_chain_with_a_walk_of_its_own_reads_by_its_walk_held_in_place() {
-    let sites = sites_of(&["codec_chain_prev_carrier.scxml"], true);
-    let options = hot_options_walking(
-        &sites,
-        &["codec_chain_prev_carrier"],
-        &["codec_chain_prev_carrier.entries"],
+fn a_name_leaves_a_chains_scan_the_call_of_the_one_walk() {
+    const CODEC: &str = "codec_walks_one_h";
+    const CHAIN: &str = "codec_walks_one_h.extensions";
+    const ENTRY: &str = "codec_walks_entry";
+    let sites = sites_of(&["codec_walks_one_h.scxml"], true);
+    let walk = "ChainHook::walk::<super::codec_walks_entry::CodecWalksEntryWalk, ";
+    let mut entry_points = Vec::new();
+    for (chains, named) in [(&[][..], false), (&[CHAIN][..], true)] {
+        let options = hot_options_reading_last(&sites, &[CODEC], chains);
+        let InlineDecode::Codecs(lists) = &options.inline_decode else {
+            unreachable!("the options name the codecs of a set");
+        };
+        assert_eq!(
+            lists.sites_of(ENTRY).view,
+            0,
+            "the scan of the chain is a hot site of its entry (named {named})"
+        );
+        entry_points.push(options.inline_decode.forms(ENTRY, &sites).entry);
+        let code = rust_with(CODEC, &options);
+        assert_eq!(
+            code.contains("::SoleLast::new("),
+            named,
+            "the rule of the site says otherwise than the build names the chain:\n{code}"
+        );
+        let (_, held) = held_view_body_read(CODEC, &code);
+        let (_, body) = view_body_read(CODEC, &code);
+        assert!(
+            held.contains(walk) && body.contains(walk) && !code.contains("CodecWalksEntryHeldWalk"),
+            "a read of {CODEC} does not scan its chain by the one walk (named {named}):\n{code}"
+        );
+    }
+    assert_eq!(
+        entry_points[0], entry_points[1],
+        "the name of a chain changes the sites that place its entry's entry points"
     );
+}
+
+/// A chain that carries a value from one entry to the next has a walk of its
+/// own, by which every site scans it, the form held in place of the hot body
+/// that holds it among them: the walk reads each entry by its entry point
+/// (docs/adr/0140), and by the entry's form held in place the one entry a site
+/// reads in place, and no walk held in place of the chain is written
+/// (docs/adr/0225, D7, eleventh and fifteenth amendments). The chain's rule held
+/// in place, which its eager read is scanned by, carries and ends by the chain's
+/// rule.
+///
+/// Turns red where `generator.rs` hands the walk of a list of its own whether
+/// another codec than its entry is hot, or scans a chain the rule of its site
+/// walks by a walk held in place.
+#[test]
+fn a_chain_with_a_walk_of_its_own_is_scanned_by_it_at_every_site() {
+    let sites = sites_of(&["codec_chain_prev_carrier.scxml"], true);
+    let options = hot_options(&sites, &["codec_chain_prev_carrier"], true);
     let code = rust_with("codec_chain_prev_carrier", &options);
     let own = "CodecChainPrevCarrierEntriesWalk";
-    let held = "CodecChainPrevCarrierEntriesHeldWalk";
     let inputs = "ListWalk<2> for ";
 
     let read = walk_impl_of(&code, inputs, own);
     assert!(
         read.contains("CodecChainPrevEntryView::read_into_with(_r, _out, _a[0], _a[1], _h)")
-            && !read.contains("_inline"),
-        "the walk of codec_chain_prev_carrier's chain does not read by the entry point:\n{read}"
+            && read.contains(
+                "*_out = CodecChainPrevEntryView::read_with_inline(_r, _a[0], _a[1], _h);"
+            )
+            && read.matches("_inline(").count() == 1,
+        "the walk of codec_chain_prev_carrier's chain does not read by the entry point, and by \
+         the form held in place where a site reads an entry in place:\n{read}"
     );
-    assert!(
-        code.contains(&format!("\nstruct {held};")),
-        "codec_chain_prev_carrier writes no private walk held in place:\n{code}"
-    );
-    let read = walk_impl_of(&code, inputs, held);
-    assert!(
-        read.contains("*_out = CodecChainPrevEntryView::read_with_inline(_r, _a[0], _a[1], _h);")
-            && read.contains(&format!("<{own} as "))
-            && read.contains("::advance(_e, _s)"),
-        "the walk held in place of codec_chain_prev_carrier does not read held in place by \
-         its walk's advance:\n{read}"
-    );
-    let (_, body) = held_view_body_read("codec_chain_prev_carrier", &code);
-    assert!(
-        body.contains(&format!("ChainHook::walk::<{held}, ")),
-        "the form held in place of codec_chain_prev_carrier does not scan by the walk held \
-         in place:\n{body}"
-    );
+    let (_, held) = held_view_body_read("codec_chain_prev_carrier", &code);
     let (_, body) = view_body_read("codec_chain_prev_carrier", &code);
+    // The walk held in place the module still writes is of a list of carriers,
+    // which a hot codec writes as an entry's.
     assert!(
-        body.contains(&format!("ChainHook::walk::<{own}, ")) && held_calls(body).is_empty(),
-        "the view entry point of codec_chain_prev_carrier does not scan by the list's walk:\n{body}"
+        held.contains(&format!("ChainHook::walk::<{own}, "))
+            && body.contains(&format!("ChainHook::walk::<{own}, "))
+            && held_calls(body).is_empty()
+            && !code.contains("CodecChainPrevCarrierEntriesHeldWalk"),
+        "a read of codec_chain_prev_carrier does not scan its chain by the list's walk:\n{code}"
     );
     let rule = chain_rule_read(&code, "CodecChainPrevCarrierEntriesHeldChain");
     for said in [
@@ -1400,19 +1405,7 @@ fn a_scan_held_in_place_of_a_chain_with_a_walk_of_its_own_reads_by_its_walk_held
         );
     }
 
-    // With the codec named and its chain not, the form held in place scans by
-    // the list's walk, and no walk held in place of the chain is written. The
-    // walk held in place the module still writes is of a list of carriers,
-    // which a hot codec writes as an entry's.
-    let hot = hot_options(&sites, &["codec_chain_prev_carrier"], true);
-    let code = rust_with("codec_chain_prev_carrier", &hot);
-    let (_, body) = held_view_body_read("codec_chain_prev_carrier", &code);
-    assert!(
-        body.contains(&format!("ChainHook::walk::<{own}, ")) && !code.contains(held),
-        "codec_chain_prev_carrier, its chain not named, scans it by a walk held in place:\n{code}"
-    );
-
-    // With no codec named, no walk or rule held in place is written.
+    // With no codec named, no walk, read or rule held in place is written.
     let none = ForgeCompileOptions {
         views: true,
         body_reads: sites,
@@ -1420,8 +1413,117 @@ fn a_scan_held_in_place_of_a_chain_with_a_walk_of_its_own_reads_by_its_walk_held
     };
     let code = rust_with("codec_chain_prev_carrier", &none);
     assert!(
-        !code.contains("HeldWalk") && !code.contains("HeldChain") && !code.contains("_inline"),
+        !code.contains("HeldWalk")
+            && !code.contains("HeldChain")
+            && !code.contains("read_into_in_place")
+            && !code.contains("_inline"),
         "codec_chain_prev_carrier with no codec named writes a read held in place:\n{code}"
+    );
+}
+
+/// A chain whose scan reads its rule as a type of its own is scanned where it is
+/// read: by a walk held in place at a hot site, which reads each entry by its
+/// form held in place, and by the entry's one walk at the entry point
+/// (docs/adr/0140, docs/adr/0173 decision 4). The end flag of this one is of a
+/// carrier its entry does not answer: a table names a carrier by its place among
+/// the entry's fields, in a byte, and this one's is past the last such place. No
+/// rule of its site walks it, so no name asks for its last entry to be read in
+/// place (docs/adr/0225, D7).
+///
+/// Turns red where `generator.rs` hands `scan_walk` no held loop for such a
+/// chain, or holds one at the entry point, or where `BodyReadSites::hot_sites`
+/// counts its scan no hot site of its entry.
+#[test]
+fn a_chain_scanned_by_a_rule_of_its_own_type_is_scanned_held_in_place_at_a_hot_site() {
+    const ENTRY: &str = "codec_gated_end_entry";
+    const CODEC: &str = "codec_gated_end";
+    let document = |name: &str, body: &str| {
+        format!(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="{name}">{body}
+</scxml>"#
+        )
+    };
+    let places = usize::from(u8::MAX) + 1;
+    let named: String = (0..places)
+        .map(|at| {
+            format!(
+                r#"
+    <sce:field id="at_{at}" sce:type="uint8" sce:byte="{at}" sce:bit-size="8"/>"#
+            )
+        })
+        .collect();
+    let entry = document(
+        ENTRY,
+        &format!(
+            r#"
+  <datamodel>{named}
+    <sce:flags id="tail" sce:type="uint8" sce:byte="{places}" sce:bit-size="8">
+      <sce:flag name="Z" bit="7"/>
+    </sce:flags>
+  </datamodel>"#
+        ),
+    );
+    let parent = document(
+        CODEC,
+        &format!(
+            r#"
+  <sce:import src="{ENTRY}.scxml" kind="codec" as="{ENTRY}"/>
+  <datamodel>
+    <sce:field id="kind" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:tlv-chain id="entries" type="{ENTRY}" sce:byte="1" max-depth="4"
+                   terminate-on="entry-flag" entry-flag-name="Z"/>
+  </datamodel>"#
+        ),
+    );
+    let dir = tempfile::tempdir().expect("a scratch folder");
+    for (name, text) in [(ENTRY, &entry), (CODEC, &parent)] {
+        std::fs::write(dir.path().join(format!("{name}.scxml")), text)
+            .unwrap_or_else(|e| panic!("write {name}: {e}"));
+    }
+    let path = dir.path().join(format!("{CODEC}.scxml"));
+    let sites = BodyReadSites::of_documents(&[path.display().to_string()], &[], |_| true);
+    let options = hot_options(&sites, &[CODEC], true);
+    let InlineDecode::Codecs(lists) = &options.inline_decode else {
+        unreachable!("the options name the codecs of a set");
+    };
+    // The entry is its own view, so the scan of the chain reads it by its eager
+    // read, beside the site of the chain's own eager read.
+    assert_eq!(
+        lists.sites_of(ENTRY),
+        BodyReads { eager: 2, view: 0 },
+        "the scan of the chain is no hot site of its entry"
+    );
+    let code = sce_build::compile_forge_with_imports(
+        &parent,
+        DocumentLabel::symmetric(CODEC),
+        Language::Rust,
+        dir.path(),
+        &options,
+    )
+    .unwrap_or_else(|e| panic!("{CODEC} generates for Rust: {e}"))
+    .files
+    .into_iter()
+    .map(|(_, code)| code)
+    .collect::<String>();
+    let module = "super::codec_gated_end_entry::CodecGatedEndEntry";
+    let (_, held) = held_view_body_read(CODEC, &code);
+    let (_, body) = view_body_read(CODEC, &code);
+    assert!(
+        held.contains(&format!("::walk_chain::<{module}HeldWalk, "))
+            && body.contains(&format!("::walk_chain::<{module}Walk, "))
+            && !body.contains("HeldWalk"),
+        "{CODEC} does not scan its chain by the walk of each site:\n{code}"
+    );
+    let refusal = sites
+        .hot_codecs([CODEC])
+        .and_then(|lists| sites.inline_chains(lists, ["codec_gated_end.entries"]))
+        .expect_err("a chain no rule of its site walks is named");
+    assert!(
+        refusal
+            .to_string()
+            .contains("scans the chain by a rule of its own type"),
+        "{refusal}"
     );
 }
 

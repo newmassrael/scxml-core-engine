@@ -1770,7 +1770,21 @@ impl ChainAdmit {
         let (Some(rank), Some(set)) = (rank, reader.admission()) else {
             return None;
         };
-        let (site, carrier) = entry_of;
+        self.known_body_by::<B>(set, entry_of, rank, entry)
+    }
+
+    /// [`Self::known_body`] of the entry of the rank `rank`, whose read is
+    /// judged by `set`: what it answers once the reader is asked for its set,
+    /// and all of it where the set is a constant, that of a read by the
+    /// document's own set read in place ([`body_step_in_place`]).
+    #[inline(always)]
+    fn known_body_by<'e, B: ChainBodies>(
+        &self,
+        set: &AdmissionSet,
+        (site, carrier): (&'static ChainSite, u64),
+        rank: u32,
+        entry: &'e [u8],
+    ) -> Option<KnownBody<'e>> {
         let id = self.identity(carrier);
         // A set that names no body, as nearly every set, is asked nothing; one
         // that names one is asked out of line, and compares no name of a codec.
@@ -2245,8 +2259,19 @@ mod sealed {
     pub trait Sealed {
         /// Whether a straight read of a chain of this admission is held in
         /// place at its site, so that the admission is a constant of the walk:
-        /// of [`super::Straight`] alone.
+        /// of [`super::Straight`], and of [`super::SoleLast`], whose one
+        /// entry read in place judges it so.
         const HELD: bool = false;
+
+        /// Whether a straight read of a chain of this admission reads the one
+        /// entry it nearly always ends with where its site stands, at an
+        /// admission that is a constant of the type: of [`super::SoleLast`]
+        /// alone.
+        const SOLE_LAST: bool = false;
+
+        /// The place of the scan this admission is read at, where it states
+        /// one: the scan the rule of its site names ([`super::ChainSiteRule::new`]).
+        const SCAN: Option<u16> = None;
 
         /// The place of the admission in its set's table, [`super::NO_PLACES`]
         /// where it holds none: what a [`super::Rank`] it makes is of.
@@ -2297,6 +2322,52 @@ mod sealed {
         #[inline(always)]
         fn admission_place(self) -> u16 {
             self.at
+        }
+    }
+    impl<T: super::ChainTables, B: super::ChainBodies, const ADMIT: u16, const SCAN: u16> Sealed
+        for super::SoleLast<T, B, ADMIT, SCAN>
+    {
+        const HELD: bool = true;
+        const SOLE_LAST: bool = true;
+        const SCAN: Option<u16> = Some(SCAN);
+
+        #[inline(always)]
+        fn admission_place(self) -> u16 {
+            self.0.admission_place()
+        }
+
+        #[inline(always)]
+        fn walk_by_document<'f, W, H, const K: usize>(
+            reader: &mut SceReader<'f>,
+            hook: &mut H,
+            rule: super::ChainSiteRule<Self>,
+            keep: &mut Kept<
+                '_,
+                W::Entry<'f>,
+                K,
+                impl Judge<W::Entry<'f>>,
+                impl HoldsFirst<W::Entry<'f>>,
+                KeepsOf<'_, 'f, Self>,
+            >,
+        ) -> u32
+        where
+            Self: super::Admits,
+            W: ListWalkWith<'f, H, K>,
+            W::Entry<'f>: EntryCarriers + Clone,
+            H: ChainHook<'f, W::Entry<'f>>,
+            <Self as super::Admits>::Bodies: ChainBodiesShown<'f, H>,
+        {
+            match Self::begins(reader) {
+                Some(carrier) => {
+                    super::read_sole_last::<W, H, Self, K>(reader, hook, rule, carrier, keep)
+                }
+                None => super::walk_chain_by_document::<W, H, <Self as super::Admits>::Walked, K>(
+                    reader,
+                    hook,
+                    rule.walked(),
+                    keep,
+                ),
+            }
         }
     }
     impl<A: Sealed> Sealed for super::Straight<A> {
@@ -2748,6 +2819,199 @@ impl<T: ChainTables, B> Admits for AdmitsReading<T, B> {
     }
 }
 
+/// The admission of the chain of a site its build names to read its last entry
+/// in place (docs/adr/0225, D7, fifteenth amendment): the chain of the
+/// admission at the place `ADMIT` and of the scan at the place `SCAN` of its
+/// set's tables, which states one identity and ends on a flag of its entries,
+/// so its first byte says whether the frame holds what nearly every frame of a
+/// hot path does there, one entry, of that identity, and the last. A read by
+/// the document's own set ([`ByDocument`]) reads that entry where the site
+/// stands, by one turn of the walk every road takes (`read_entry`), its
+/// identity, its rank and the codec of its body constants of the site. Every
+/// other frame, and a build that leaves the identity out, is read by the
+/// straight read every site of the admission shares
+/// (`walk_chain_by_document`), and a read by a set named at run time
+/// ([`BySet`]), or by a hook that names no admission, by the walker every site
+/// shares. What it admits, keeps and reads is [`AdmitsReading`]'s of the same
+/// place; it says only where one entry is read.
+///
+/// The two places are constants of the type and not of the rule alone, so that
+/// what the entry is told by is a constant (`SoleLast::HEAD`) in every build,
+/// whatever the compiler knows of the rule it is handed.
+///
+/// It is a copy of one entry's read in each function that reads the site by the
+/// document's own set, and no loop, so a site has it by this name alone: a
+/// chain on a build's hot path whose rule does not name it is read as every
+/// other chain is.
+pub struct SoleLast<T, B, const ADMIT: u16, const SCAN: u16>(AdmitsReading<T, B>);
+
+/// The first byte of the entry a site reads in place ([`SoleLast`]): the bits
+/// of it that tell the entry, those of its identity and the flag that says
+/// another entry follows, and what they hold, the identity the chain states
+/// and no flag.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct SoleHead {
+    bits: u8,
+    value: u8,
+}
+
+/// The first byte of the one last entry of the chain that admits `admit` and is
+/// scanned by `scan`, and `None` in a build that leaves the one identity the
+/// chain states out, which has no entry to read so. Evaluated in the constant
+/// of the chain's rule, so a chain with no such entry in any build does not
+/// compile: one that states several identities or none, that ends with its
+/// frame, whose entry starts with another field than its identifier carrier or
+/// is told by more than its first byte, or whose one identity holds the flag
+/// that says another entry follows.
+const fn sole_head(admit: &ChainAdmit, scan: &ChainScanTable) -> Option<SoleHead> {
+    let Some(sole) = admit.sole() else {
+        panic!("a chain whose last entry its site reads in place states one identity");
+    };
+    assert!(
+        !scan.chain.end.with_frame(),
+        "a chain whose last entry its site reads in place ends on a flag of its entries"
+    );
+    assert!(
+        !matches!(scan.chain.depth, Some(0)),
+        "a chain whose last entry its site reads in place holds an entry"
+    );
+    assert!(
+        scan.carrier == 0,
+        "an entry its site reads in place starts with its identifier carrier"
+    );
+    let (identity, follows) = (admit.id().in_place(), scan.chain.continues());
+    assert!(
+        identity != 0 && (identity | follows) <= u8::MAX as u64,
+        "an entry its site reads in place is told by its first byte"
+    );
+    // The identity lies within the first byte, so its shift is below eight.
+    let value = sole << admit.id_shift;
+    assert!(
+        value & follows == 0,
+        "the one identity of a chain whose last entry its site reads in place says no other follows"
+    );
+    if !admit.knows(sole) {
+        return None;
+    }
+    // Each lies within the first byte, as asserted above.
+    Some(SoleHead {
+        bits: (identity | follows) as u8,
+        value: value as u8,
+    })
+}
+
+impl<T: ChainTables, B: ChainBodies, const ADMIT: u16, const SCAN: u16>
+    SoleLast<T, B, ADMIT, SCAN>
+{
+    /// What the chain admits: the admission at the place `ADMIT`.
+    const ADMITTED: &'static ChainAdmit = &T::ADMITS[ADMIT as usize];
+
+    /// The first byte of the entry read in place, `None` in a build that
+    /// leaves the identity out ([`sole_head`]).
+    const HEAD: Option<SoleHead> = sole_head(Self::ADMITTED, &T::SCANS[SCAN as usize]);
+
+    /// The admission at the place `ADMIT` of `T`'s table, its site reading its
+    /// one last entry in place. Made in the constant of the chain's rule, so a
+    /// place past a table, and a chain that has no such entry
+    /// (`sole_head`), does not compile.
+    pub const fn new() -> Self {
+        let _told_by = Self::HEAD;
+        Self(AdmitsReading::new(ADMIT))
+    }
+
+    /// This admission, its view keeping and noting the entry of each rank where
+    /// the runs from `slot_of` and `kind_of` hold ([`AdmitsReading::placing`]).
+    pub const fn placing(self, slot_of: u16, kind_of: u16) -> Self {
+        Self(self.0.placing(slot_of, kind_of))
+    }
+
+    /// The identifier carrier of the entry `reader` stands at, where the frame
+    /// holds there the one entry this site reads in place, and `None` where it
+    /// holds another, or no byte: one comparison of the frame's next byte with
+    /// a constant. The carrier is that constant too where the identity and the
+    /// flag are the whole byte.
+    #[inline(always)]
+    fn begins(reader: &SceReader<'_>) -> Option<u64> {
+        let head = Self::HEAD?;
+        let first = *reader.rest().first()?;
+        if first & head.bits != head.value {
+            return None;
+        }
+        Some(u64::from(if head.bits == u8::MAX {
+            head.value
+        } else {
+            first
+        }))
+    }
+}
+
+impl<T: ChainTables, B: ChainBodies, const ADMIT: u16, const SCAN: u16> Default
+    for SoleLast<T, B, ADMIT, SCAN>
+{
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<T, B, const ADMIT: u16, const SCAN: u16> Clone for SoleLast<T, B, ADMIT, SCAN> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T, B, const ADMIT: u16, const SCAN: u16> Copy for SoleLast<T, B, ADMIT, SCAN> {}
+
+impl<T, B, const ADMIT: u16, const SCAN: u16> core::fmt::Debug for SoleLast<T, B, ADMIT, SCAN> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_tuple("SoleLast").field(&self.0).finish()
+    }
+}
+
+impl<T: ChainTables, B: ChainBodies, const ADMIT: u16, const SCAN: u16> Admits
+    for SoleLast<T, B, ADMIT, SCAN>
+{
+    type Bodies = B;
+    type Tables = T;
+    type Walked = AdmitsReading<T, B>;
+
+    /// The rule of the admission this wraps, so a site that reads an entry in
+    /// place is walked out of line by the instance every other site of that
+    /// admission shares.
+    #[inline(always)]
+    fn walked(rule: ChainSiteRule<Self>) -> ChainSiteRule<AdmitsReading<T, B>> {
+        rule.admitting(rule.admit.0)
+    }
+
+    #[inline(always)]
+    fn admission(self) -> Option<&'static ChainAdmit> {
+        Some(Self::ADMITTED)
+    }
+
+    #[inline(always)]
+    fn places_by_rank(self) -> bool {
+        self.0.places_by_rank()
+    }
+
+    #[inline(always)]
+    fn placed(self, rank: Option<Rank<T>>) -> (usize, usize) {
+        self.0.placed(rank)
+    }
+
+    #[inline(always)]
+    fn read_body<'f, H: ?Sized>(
+        self,
+        reader: &mut SceReader<'f>,
+        hook: &mut H,
+        entry_of: (&'static ChainSite, u64),
+        rank: Option<u32>,
+        entry: &'f [u8],
+    ) where
+        B: ChainBodiesShown<'f, H>,
+    {
+        self.0.read_body(reader, hook, entry_of, rank, entry);
+    }
+}
+
 /// The admission `A` of the chain of a site its build names to be walked in
 /// place (docs/adr/0225, D7, amendment of 2026-12-22, as the ninth and the
 /// eleventh amendment amend it): a read by the document's own set
@@ -2781,11 +3045,7 @@ impl<A: Admits> Admits for Straight<A> {
     /// out of line by the instance every other site of that admission shares.
     #[inline(always)]
     fn walked(rule: ChainSiteRule<Self>) -> ChainSiteRule<A::Walked> {
-        A::walked(ChainSiteRule {
-            site: rule.site,
-            scan: rule.scan,
-            admit: rule.admit.0,
-        })
+        A::walked(rule.admitting(rule.admit.0))
     }
 
     #[inline(always)]
@@ -2904,6 +3164,56 @@ fn body_step_keeping<'f, B, H>(
     }
 }
 
+/// [`body_step_keeping`] of an entry read where its site stands
+/// ([`SoleLast`]) by the document's own set ([`ByDocument`]): the same body,
+/// by the same codec, judged, shown and kept alike, and read in place, since
+/// there the admission, the entry's carrier and so the number of the codec are
+/// constants: of the `match` on the number the arm of that codec is left, and
+/// of the finding of the body where it starts. That codec's read stays the one
+/// function it is, and what a body is refused for is recorded by the one every
+/// walk calls (docs/adr/0225, D7, fifteenth amendment).
+///
+/// The document's set names no codec of a body, so the body is read by the one
+/// its chain's document names, whose view the place holds.
+#[inline(always)]
+fn body_step_in_place<'f, B, H>(
+    admit: &ChainAdmit,
+    reader: &mut SceReader<'f>,
+    hook: &mut H,
+    entry_of: (&'static ChainSite, u64),
+    rank: Option<u32>,
+    entry: &'f [u8],
+    keeps: &mut <B as ChainBodies>::Keeps<'_, 'f>,
+) where
+    B: ChainBodiesShown<'f, H>,
+    H: ?Sized,
+{
+    let Some(rank) = rank.filter(|_| <B as ChainBodies>::READS) else {
+        return;
+    };
+    let set = &AdmissionSet::DOCUMENT;
+    let Some(known) = admit.known_body_by::<B>(set, entry_of, rank, entry) else {
+        return;
+    };
+    let place = keeps.place(known.id);
+    let read = if <B as ChainBodiesShown<'f, H>>::SHOWN {
+        B::read(
+            reader,
+            hook,
+            (entry_of.0, known.id),
+            known.number,
+            known.body,
+            known.refuse_unread,
+            place,
+        )
+    } else {
+        judge_body_by::<B>(&known, known.number, place)
+    };
+    if let Err(refused) = read {
+        admit.record_refusal(reader, entry_of.0, known.id, refused);
+    }
+}
+
 /// The body step of an entry whose hook looks at no body of its set
 /// ([`body_step`]): the body found by its admission ([`ChainAdmit::known_body`]),
 /// read as a frame of its own by the codec of its number among the bodies of
@@ -2953,6 +3263,17 @@ pub fn judge_entry_body<'f, B: ChainBodies>(
 /// ([`keep_by_document`]), so an image none of whose sets names one holds it
 /// in the first alone.
 fn judge_body<'n, 'f: 'n, B: ChainBodies>(
+    known: &KnownBody<'f>,
+    number: u8,
+    place: Option<&mut KeptPlaceOf<'n, 'f, B>>,
+) -> Result<(), RefusedFor> {
+    judge_body_by::<B>(known, number, place)
+}
+
+/// The body of [`judge_body`], held in place there and where an entry is read
+/// in place, whose number is a constant ([`body_step_in_place`]).
+#[inline(always)]
+fn judge_body_by<'n, 'f: 'n, B: ChainBodies>(
     known: &KnownBody<'f>,
     number: u8,
     place: Option<&mut KeptPlaceOf<'n, 'f, B>>,
@@ -3280,7 +3601,26 @@ impl<A: Admits> ChainSiteRule<A> {
             (scan as usize) < <A::Tables as ChainTables>::SCANS.len(),
             "a chain's scan is one of its set's table"
         );
+        assert!(
+            match <A as sealed::Sealed>::SCAN {
+                Some(told_by) => told_by == scan,
+                None => true,
+            },
+            "a chain read in place is scanned by the scan its admission names"
+        );
         Self { site, scan, admit }
+    }
+
+    /// This rule, judged by `admit`, the admission this one's wraps: the rule a
+    /// walk out of line is handed for a site read in place, the one rule the
+    /// runtime makes of the parts of another ([`Admits::walked`]).
+    #[inline(always)]
+    fn admitting<O>(self, admit: O) -> ChainSiteRule<O> {
+        ChainSiteRule {
+            site: self.site,
+            scan: self.scan,
+            admit,
+        }
     }
 
     /// The site the chain's entries are shown to a hook at, by which a hook
@@ -3818,31 +4158,7 @@ where
         K,
         "a chain's rule hands its entries the inputs its walk reads them with"
     );
-    // What is constant over the chain is read once, before its first entry:
-    // the site, the carrier's place and whether the view keeps anything at
-    // all. The places of a rank are read where an entry of it is kept.
-    let (site, place) = (rule.site, scan.carrier);
-    debug_assert!(
-        (0..rule.admission().map_or(0, ChainAdmit::stated)).all(|rank| {
-            // SAFETY: `rank` is below the count the admission at the rule's
-            // place states.
-            let rank = u32::try_from(rank)
-                .ok()
-                .map(|rank| unsafe { Rank::stated_at(rule.admit.admission_place(), rank) });
-            let (slot, kind) = rule.placed(rank);
-            let within = |place: usize, places: usize| {
-                place == usize::MAX || place == usize::from(NO_PLACE) || place < places
-            };
-            within(slot, keep.slots.len()) && within(kind, keep.first.len())
-        }),
-        "a kept identity's slot is one of the view's slots, and a noted one's kind one of its kinds"
-    );
-    let keeps = keep.keeps(rule.places_by_rank());
-    // What the chain admits, read off its set's table once: each entry is
-    // judged by one call out of line where the chain states it, and shown
-    // where it states none (`ChainSiteRule::admit`).
-    let admission = rule.admission();
-    let start = reader.position();
+    let walk = WalkOfChain::of(rule, scan.carrier, keep, reader);
     let mut count = 0u32;
     // The identities whose repeat the document refuses that the walk has
     // read, a bit each by rank.
@@ -3850,62 +4166,236 @@ where
     let mut chain = RuleScan::new(&scan.chain);
     let mut another = chain.next(reader);
     while another {
-        let at = reader.mark();
-        // The entry is read into the one place the loop has for it and lent
-        // from there to all that looks at it, the judgement, the hook, the
-        // carried values and the keep's judge: none of them takes it, so no
-        // step copies it. What the view holds of it is moved there last
-        // (`Kept::held`, docs/adr/0227, amendment of 2026-12-26).
-        let mut entry = <W::Entry<'f>>::default();
-        W::read_into_with(reader, &mut entry, &keep.args, hook);
         // A frame refused has its verdict, and how its chain ended cannot move
-        // it (`RuleScan::close`): each step that finds one leaves the walk
+        // it (`RuleScan::close`): the turn that finds one leaves the walk
         // there, and not by the end of the loop, so no turn reads what the turn
         // before it declared (docs/adr/0225, D7, fourteenth amendment).
-        if reader.failed() {
+        let Some(carrier) =
+            read_entry::<W, H, A, S, K>(reader, hook, &walk, keep, &mut seen, (count + 1, None))
+        else {
             return count;
-        }
-        let carrier = entry.carrier(place);
-        let admitted = S::admit(&rule, reader, carrier, &mut seen);
-        if admitted.shown {
-            // An entry shown was read whole and not refused, so the frame has
-            // not failed: the bytes it occupies are asked once, for its body
-            // and its show, and the frame is asked again only where a body was
-            // read.
-            let bytes = reader.since(at);
-            if let Some(admit) = admission {
-                body_step_keeping::<A::Bodies, H>(
-                    admit,
-                    reader,
-                    hook,
-                    (site, carrier),
-                    admitted.rank.map(Rank::get),
-                    bytes,
-                    &mut keep.bodies,
-                );
-                if reader.failed() {
-                    return count;
-                }
-            }
-            if let Err(refused) = hook.entry(*site, &entry, bytes) {
-                reader.fail(refused.into());
-                return count;
-            }
-        } else if reader.failed() {
-            return count;
-        }
+        };
         count += 1;
-        W::advance(&entry, &mut keep.args);
-        if keeps {
-            let end = reader.position() - start;
-            let (slot, kind) = rule.placed(admitted.rank);
-            keep.counted(&entry, count, kind);
-            keep.held(entry, end, slot);
-        }
         another = chain.after(reader, carrier);
     }
     chain.close(reader);
     count
+}
+
+/// What is constant over the walk of one chain, read once before its first
+/// entry ([`walk_chain_by`], [`read_sole_last`]) and lent to the read of each
+/// ([`read_entry`]).
+struct WalkOfChain<A> {
+    /// The rule of the chain's site.
+    rule: ChainSiteRule<A>,
+    /// The place of the entry's identifier carrier among its codec's fields.
+    place: u8,
+    /// What the chain admits, where its document states it.
+    admission: Option<&'static ChainAdmit>,
+    /// Whether the keep does anything with an entry at all.
+    keeps: bool,
+    /// Where the chain starts in the reader's input.
+    start: usize,
+}
+
+impl<A: Admits> WalkOfChain<A> {
+    /// What is constant over the walk of the chain at `rule`, whose entries
+    /// hold their identifier carrier at the place `place`, from where `reader`
+    /// stands, before its first entry, handed to `keep`: the carrier's place,
+    /// what the chain admits, read off its set's table once (each entry is
+    /// judged by it where the chain states it, and shown where it states none),
+    /// and whether the view keeps anything at all. The places of a rank are
+    /// read where an entry of it is kept.
+    #[inline(always)]
+    fn of<E: Clone, const K: usize, J: Judge<E>, F: HoldsFirst<E>, B>(
+        rule: ChainSiteRule<A>,
+        place: u8,
+        keep: &Kept<'_, E, K, J, F, B>,
+        reader: &SceReader<'_>,
+    ) -> Self {
+        debug_assert!(
+            (0..rule.admission().map_or(0, ChainAdmit::stated)).all(|rank| {
+                // SAFETY: `rank` is below the count the admission at the rule's
+                // place states.
+                let rank = u32::try_from(rank)
+                    .ok()
+                    .map(|rank| unsafe { Rank::stated_at(rule.admit.admission_place(), rank) });
+                let (slot, kind) = rule.placed(rank);
+                let within = |place: usize, places: usize| {
+                    place == usize::MAX || place == usize::from(NO_PLACE) || place < places
+                };
+                within(slot, keep.slots.len()) && within(kind, keep.first.len())
+            }),
+            "a kept identity's slot is one of the view's slots, and a noted one's kind one of its \
+             kinds"
+        );
+        Self {
+            place,
+            admission: rule.admission(),
+            keeps: keep.keeps(rule.places_by_rank()),
+            start: reader.position(),
+            rule,
+        }
+    }
+}
+
+/// The read of a chain by the document's own set at a site that reads its one
+/// last entry in place ([`SoleLast`]), of a frame whose next byte is that
+/// entry's identifier carrier, `carrier` (`SoleLast::begins`): the one turn
+/// of the walk (`read_entry`), after which the chain has ended, since the
+/// entry declares none after it and the chain ends on that flag, so there is no
+/// loop and nothing to judge of how it ended. It answers how many entries the
+/// walk of it yields: one, or none where the frame is refused at it.
+#[inline(always)]
+fn read_sole_last<'f, W, H, A, const K: usize>(
+    reader: &mut SceReader<'f>,
+    hook: &mut H,
+    rule: ChainSiteRule<A>,
+    carrier: u64,
+    keep: &mut Kept<
+        '_,
+        W::Entry<'f>,
+        K,
+        impl Judge<W::Entry<'f>>,
+        impl HoldsFirst<W::Entry<'f>>,
+        KeepsOf<'_, 'f, A>,
+    >,
+) -> u32
+where
+    W: ListWalkWith<'f, H, K>,
+    W::Entry<'f>: EntryCarriers + Clone,
+    H: ChainHook<'f, W::Entry<'f>>,
+    A: Admits,
+    A::Bodies: ChainBodiesShown<'f, H>,
+{
+    debug_assert!(
+        rule.scan()
+            .is_some_and(|scan| usize::from(scan.chain.args) == K && scan.carrier == 0),
+        "an entry read in place starts with its carrier and is read with the inputs of its walk"
+    );
+    let walk = WalkOfChain::of(rule, 0, keep, reader);
+    let read = read_entry::<W, H, A, ByDocument, K>(
+        reader,
+        hook,
+        &walk,
+        keep,
+        &mut 0u64,
+        (1, Some(carrier)),
+    );
+    u32::from(read.is_some())
+}
+
+/// One turn of a walk of the chain `walk` is of, the one text of every
+/// straight read and of the walker ([`walk_chain_by`]) and of an entry read
+/// where its site stands ([`read_sole_last`]): the `nth` entry the walk counts
+/// is read, judged as `S` judges, its body read, shown, its values carried,
+/// and noted and kept. Its identifier carrier where the frame holds the entry,
+/// and `None` where the frame is refused at it, which counts and keeps none.
+///
+/// `carrier` is that carrier where the walk knows it before the entry is read,
+/// as a site that read the entry's first byte does, which the compiler then
+/// folds the judgement at; elsewhere it is asked of the entry read.
+///
+/// Where the entry is the one its site reads in place
+/// ([`sealed::Sealed::SOLE_LAST`]), it is read by the walk's read in place
+/// ([`ListWalkWith::read_into_in_place`]) and its body in place too
+/// ([`body_step_in_place`]); elsewhere by the read of the walk's scan and by the
+/// step out of line every walk shares ([`body_step_keeping`]).
+#[inline(always)]
+fn read_entry<'f, W, H, A, S, const K: usize>(
+    reader: &mut SceReader<'f>,
+    hook: &mut H,
+    walk: &WalkOfChain<A>,
+    keep: &mut Kept<
+        '_,
+        W::Entry<'f>,
+        K,
+        impl Judge<W::Entry<'f>>,
+        impl HoldsFirst<W::Entry<'f>>,
+        KeepsOf<'_, 'f, A>,
+    >,
+    seen: &mut u64,
+    (nth, carrier): (u32, Option<u64>),
+) -> Option<u64>
+where
+    W: ListWalkWith<'f, H, K>,
+    W::Entry<'f>: EntryCarriers + Clone,
+    H: ChainHook<'f, W::Entry<'f>>,
+    A: Admits,
+    A::Bodies: ChainBodiesShown<'f, H>,
+    S: judging::Judging,
+{
+    let WalkOfChain {
+        rule,
+        place,
+        admission,
+        keeps,
+        start,
+    } = walk;
+    let site = rule.site;
+    let at = reader.mark();
+    // The entry is read into the one place the walk has for it and lent from
+    // there to all that looks at it, the judgement, the hook, the carried
+    // values and the keep's judge: none of them takes it, so no step copies it.
+    // What the view holds of it is moved there last (`Kept::held`,
+    // docs/adr/0227, amendment of 2026-12-26).
+    let mut entry = <W::Entry<'f>>::default();
+    if <A as sealed::Sealed>::SOLE_LAST {
+        W::read_into_in_place(reader, &mut entry, &keep.args, hook);
+    } else {
+        W::read_into_with(reader, &mut entry, &keep.args, hook);
+    }
+    if reader.failed() {
+        return None;
+    }
+    let carrier = match carrier {
+        Some(carrier) => {
+            debug_assert_eq!(
+                carrier,
+                entry.carrier(*place),
+                "an entry's carrier is the byte its site read it by"
+            );
+            carrier
+        }
+        None => entry.carrier(*place),
+    };
+    let admitted = S::admit(rule, reader, carrier, seen);
+    if admitted.shown {
+        // An entry shown was read whole and not refused, so the frame has not
+        // failed: the bytes it occupies are asked once, for its body and its
+        // show, and the frame is asked again only where a body was read.
+        let bytes = reader.since(at);
+        if let Some(admit) = admission {
+            let (entry_of, rank) = ((site, carrier), admitted.rank.map(Rank::get));
+            let bodies = &mut keep.bodies;
+            if <A as sealed::Sealed>::SOLE_LAST {
+                body_step_in_place::<A::Bodies, H>(
+                    admit, reader, hook, entry_of, rank, bytes, bodies,
+                );
+            } else {
+                body_step_keeping::<A::Bodies, H>(
+                    admit, reader, hook, entry_of, rank, bytes, bodies,
+                );
+            }
+            if reader.failed() {
+                return None;
+            }
+        }
+        if let Err(refused) = hook.entry(*site, &entry, bytes) {
+            reader.fail(refused.into());
+            return None;
+        }
+    } else if reader.failed() {
+        return None;
+    }
+    W::advance(&entry, &mut keep.args);
+    if *keeps {
+        let end = reader.position() - start;
+        let (slot, kind) = rule.placed(admitted.rank);
+        keep.counted(&entry, nth, kind);
+        keep.held(entry, end, slot);
+    }
+    Some(carrier)
 }
 
 #[cfg(test)]
@@ -7943,12 +8433,42 @@ mod tests {
         (answered, take().of(Body::AdmitJudged))
     }
 
+    /// Hold the reads of `bytes` by `admit`, the admission of a site read as
+    /// `place` says, to the hook's own walk of the same chain, which `walked`
+    /// answers for a reader of a set ([`read_by`]): a read by the document's own
+    /// set to the walk of a reader of that set, calling no judgement out of
+    /// line, and a read by each set of [`SETS`] to the walk of a reader of it,
+    /// call for call.
+    fn held_to_the_walker<A>(
+        place: &str,
+        (scan_table, admit): (&'static ChainScanTable, A),
+        bytes: &[u8],
+        walked: &dyn Fn(&'static AdmissionSet) -> (Answered, u32),
+    ) where
+        A: Admits,
+        A::Bodies: for<'f> ChainBodiesShown<'f, Below>
+            + for<'f, 'h> ChainBodiesShown<'f, JudgedBy<'h, ByDocument, Below>>
+            + for<'f, 'h> ChainBodiesShown<'f, JudgedBy<'h, BySet, Below>>
+            + KeepsOne,
+    {
+        assert_eq!(
+            read_by(scan_table, admit, bytes, How::ByDocument),
+            (walked(&AdmissionSet::DOCUMENT).0, 0),
+            "{place}: {bytes:02x?}"
+        );
+        for (name, set) in SETS {
+            assert_eq!(
+                read_by(scan_table, admit, bytes, How::BySet(set)),
+                walked(set),
+                "{name}, {place}: {bytes:02x?}"
+            );
+        }
+    }
+
     /// Hold the reads of `bytes` by `admit` at a site read out of line and at
-    /// one read in place ([`Straight`]) to the hook's own walk: a read by the
-    /// document's own set to the walk of a reader of that set, calling no
-    /// judgement out of line, and a read by each set of [`SETS`] to the walk
-    /// of a reader of it, call for call. Counts in `judged` the frames read
-    /// by the document's set and the calls of the judgement their walker made.
+    /// one read in place ([`Straight`]) to the hook's own walk
+    /// ([`held_to_the_walker`]). Counts in `judged` the frames read by the
+    /// document's set and the calls of the judgement their walker made.
     fn held_by_document<A>(
         scan_table: &'static ChainScanTable,
         admit: A,
@@ -7961,37 +8481,56 @@ mod tests {
             + for<'f, 'h> ChainBodiesShown<'f, JudgedBy<'h, BySet, Below>>
             + KeepsOne,
     {
-        let (walked, walked_calls) =
-            read_by(scan_table, admit, bytes, How::Hook(&AdmissionSet::DOCUMENT));
-        for (place, by_document) in [
-            (
-                "out of line",
-                read_by(scan_table, admit, bytes, How::ByDocument),
-            ),
-            (
-                "in place",
-                read_by(scan_table, Straight::of(admit), bytes, How::ByDocument),
-            ),
-        ] {
-            assert_eq!(by_document, (walked.clone(), 0), "{place}: {bytes:02x?}");
-        }
+        let walked = |set: &'static AdmissionSet| read_by(scan_table, admit, bytes, How::Hook(set));
+        held_to_the_walker("out of line", (scan_table, admit), bytes, &walked);
+        held_to_the_walker(
+            "in place",
+            (scan_table, Straight::of(admit)),
+            bytes,
+            &walked,
+        );
         judged.0 += 1;
-        judged.1 += walked_calls;
-        for (name, set) in SETS {
-            let by_hook = read_by(scan_table, admit, bytes, How::Hook(set));
-            for (place, by_set) in [
-                (
-                    "out of line",
-                    read_by(scan_table, admit, bytes, How::BySet(set)),
-                ),
-                (
-                    "in place",
-                    read_by(scan_table, Straight::of(admit), bytes, How::BySet(set)),
-                ),
-            ] {
-                assert_eq!(by_set, by_hook, "{name}, {place}: {bytes:02x?}");
-            }
-        }
+        judged.1 += walked(&AdmissionSet::DOCUMENT).1;
+    }
+
+    /// The admission of the chain that admits `admit` and is scanned by `scan`,
+    /// its site reading its last entry in place ([`SoleLast`]), the bodies of
+    /// its set `B`: `ADMIT` and `SCAN` are their places in [`Tables`].
+    fn sole_last<B: ChainBodies, const ADMIT: u16, const SCAN: u16>(
+        scan: &ChainScanTable,
+        admit: &ChainAdmit,
+    ) -> SoleLast<Tables, B, ADMIT, SCAN> {
+        assert_eq!(
+            (admit_at(admit), scan_at(scan)),
+            (ADMIT, SCAN),
+            "the places the type names are those of the chain"
+        );
+        SoleLast::new()
+    }
+
+    /// Hold the reads of `bytes` at a site that reads the last entry of the
+    /// chain in place ([`SoleLast`]) to the hook's own walk of the chain as
+    /// every other site admits it ([`held_to_the_walker`]).
+    fn held_by_last_entry<B, const ADMIT: u16, const SCAN: u16>(
+        scan_table: &'static ChainScanTable,
+        admit: &ChainAdmit,
+        bytes: &[u8],
+    ) where
+        B: for<'f> ChainBodiesShown<'f, Below>
+            + for<'f, 'h> ChainBodiesShown<'f, JudgedBy<'h, ByDocument, Below>>
+            + for<'f, 'h> ChainBodiesShown<'f, JudgedBy<'h, BySet, Below>>
+            + KeepsOne,
+    {
+        let walked = |set: &'static AdmissionSet| {
+            read_by(scan_table, reading::<B>(admit), bytes, How::Hook(set))
+        };
+        let last = sole_last::<B, ADMIT, SCAN>(scan_table, admit);
+        held_to_the_walker(
+            "its last entry in place",
+            (scan_table, last),
+            bytes,
+            &walked,
+        );
     }
 
     /// Hold the reads of `bytes` by every admission the differential reads
@@ -8092,8 +8631,14 @@ mod tests {
     /// Hold the reads of `bytes` by every chain that states one identity, in
     /// each form an admission holds its identities in and at each end, its body
     /// read and kept, read and not kept, and read by none
-    /// ([`held_by_document`]).
+    /// ([`held_by_document`]), and, of those that end on a flag, at a site that
+    /// reads the last entry in place ([`held_by_last_entry`]).
     fn held_by_every_sole_identity(bytes: &[u8], judged: &mut (u32, u32)) {
+        held_by_last_entry::<Bodies, 10, 4>(&FLAG_ANY, &SOLE_ONCE, bytes);
+        held_by_last_entry::<Bodies, 11, 4>(&FLAG_ANY, &SOLE_OFF, bytes);
+        held_by_last_entry::<Bodies, 12, 3>(&FLAG_AT_4, &SOLE_WHOLE, bytes);
+        held_by_last_entry::<Bodies, 13, 4>(&FLAG_ANY, &SOLE_LISTED, bytes);
+        held_by_last_entry::<(), 2, 4>(&FLAG_ANY, &ONLY_THREE, bytes);
         let once = reading::<Bodies>(&SOLE_ONCE);
         held_by_document(&FLAG_ANY, once, bytes, judged);
         held_by_document(&FRAME_AT_2, once, bytes, judged);
@@ -8119,6 +8664,13 @@ mod tests {
     /// one stated, where `ChainAdmit::rank_held` answers a rank of an entry
     /// that is not of it, or where `RuleScan::close` leaves a chain unjudged
     /// that its walker judges.
+    ///
+    /// A site that reads the last entry in place is held to the same frames
+    /// (docs/adr/0225, D7, fifteenth amendment), and turns this red where
+    /// `SoleLast::begins` takes a frame whose first entry is of another identity
+    /// or declares another entry, where `read_sole_last` counts an entry the
+    /// frame is refused at or reads on after the last, or where
+    /// `body_step_in_place` reads a body otherwise than `body_step_keeping`.
     #[test]
     fn a_chain_of_one_identity_read_in_place_answers_what_the_walker_answers() {
         let mut judged = (0u32, 0u32);
@@ -8171,6 +8723,8 @@ mod tests {
             ChainSiteRule::new(&SITE, 2, ADMITTED);
         const IN_PLACE: ChainSiteRule<Straight<AdmitsReading<Tables, ()>>> =
             ChainSiteRule::new(&SITE, 2, Straight::of(ADMITTED));
+        const LAST_IN_PLACE: ChainSiteRule<SoleLast<Tables, (), 2, 4>> =
+            ChainSiteRule::new(&SITE, 4, SoleLast::new().placing(NO_PLACES, 3));
         const EVERY_ENTRY: ChainSiteRule<AdmitsEvery<Tables>> = ChainSiteRule::new(&SITE, 6, EVERY);
         let said = |rule: ChainSiteRule<AdmitsReading<Tables, ()>>| {
             (
@@ -8181,6 +8735,7 @@ mod tests {
         };
         assert_eq!(said(walks_itself(OUT_OF_LINE)), (SITE, 2, (0, 0, 3)));
         assert_eq!(said(walks_as(IN_PLACE)), (SITE, 2, (0, 0, 3)));
+        assert_eq!(said(walks_as(LAST_IN_PLACE)), (SITE, 4, (2, NO_PLACES, 3)));
         let every = walks_itself(EVERY_ENTRY);
         assert_eq!((*every.site(), every.scan), (SITE, 6));
     }
@@ -8203,48 +8758,43 @@ mod tests {
 
     /// docs/adr/0173, decision 4, amendment of 2026-12-25: what a chain of one
     /// entry of the one identity its document states costs in calls and asks,
-    /// by the walker, by the straight read out of line and by the one held in
-    /// place: the walker calls the judgement of the entry, neither straight
-    /// read does, and the one in place alone reads the rank by one comparison,
-    /// where the others call the one count of it (docs/adr/0225, D7, twelfth
-    /// amendment); each calls the body step once, asks the entry's bytes once,
+    /// by the walker, by the straight read out of line, by the one held in
+    /// place and by the one that reads the last entry in place: the walker
+    /// calls the judgement of the entry, no straight read does, and the two in
+    /// place alone read the rank by one comparison, where the others call the
+    /// one count of it (docs/adr/0225, D7, twelfth amendment); each calls the
+    /// body step once but the read of the last entry, which reads the body
+    /// where it stands (fifteenth amendment); each asks the entry's bytes once,
     /// and closes the chain with no call. A count of calls and of asks, not of
     /// instructions (`crate::calls`).
     ///
     /// Turns red where a site held in place walks by the admission every site
-    /// shares and not by its own (`Straight`), or where a straight read out of
-    /// line is taken for one in place.
+    /// shares and not by its own (`Straight`, `SoleLast`), where a straight
+    /// read out of line is taken for one in place, or where the body of a last
+    /// entry read in place is read by the step out of line.
     #[test]
     fn a_chain_of_one_identity_makes_this_many_calls() {
         use crate::calls::{take, Body};
-        let walked = |in_place: bool, by_document: bool| {
+        fn walked<A>(admit: A, by_document: bool) -> [u32; 6]
+        where
+            A: Admits,
+            A::Bodies: for<'f> ChainBodiesShown<'f, Below>
+                + for<'f, 'h> ChainBodiesShown<'f, JudgedBy<'h, ByDocument, Below>>
+                + KeepsOne,
+        {
             let _ = take();
             let mut target = Maybe::none();
             let mut hook = below_all();
             let mut r = SceReader::new(&[0x05, 0x02]).admitting(ByDocument.set());
-            let admit = reading::<Bodies>(&SOLE_ONCE);
-            let count = match (in_place, by_document) {
-                (false, false) => walked_by(&mut hook, &mut r, (&FLAG_ANY, admit), &mut target),
-                (false, true) => walked_by(
-                    &mut JudgedBy::<ByDocument, _>::of(&mut hook),
-                    &mut r,
-                    (&FLAG_ANY, admit),
-                    &mut target,
-                ),
-                (true, false) => walked_by(
-                    &mut hook,
-                    &mut r,
-                    (&FLAG_ANY, Straight::of(admit)),
-                    &mut target,
-                ),
-                (true, true) => walked_by(
-                    &mut JudgedBy::<ByDocument, _>::of(&mut hook),
-                    &mut r,
-                    (&FLAG_ANY, Straight::of(admit)),
-                    &mut target,
-                ),
+            let rule = (&FLAG_ANY, admit);
+            let count = if by_document {
+                let mut judged = JudgedBy::<ByDocument, _>::of(&mut hook);
+                walked_by(&mut judged, &mut r, rule, &mut target)
+            } else {
+                walked_by(&mut hook, &mut r, rule, &mut target)
             };
             assert_eq!((count, r.verdict()), (1, Ok(())));
+            assert_eq!(target.as_option(), Some(&2));
             let calls = take();
             [
                 Body::AdmitJudged,
@@ -8255,19 +8805,192 @@ mod tests {
                 Body::ChainClosed,
             ]
             .map(|body| calls.of(body))
-        };
-        assert_eq!(walked(false, false), [1, 1, 0, 1, 1, 0], "the walker");
+        }
+        let shared = reading::<Bodies>(&SOLE_ONCE);
+        let last = sole_last::<Bodies, 10, 4>(&FLAG_ANY, &SOLE_ONCE);
+        for (place, calls) in [
+            ("a site as any other", walked(shared, false)),
+            ("a site read in place", walked(Straight::of(shared), false)),
+            ("a last entry read in place", walked(last, false)),
+        ] {
+            assert_eq!(calls, [1, 1, 0, 1, 1, 0], "the walker, {place}");
+        }
         assert_eq!(
-            walked(true, false),
-            [1, 1, 0, 1, 1, 0],
-            "the walker, in place"
-        );
-        assert_eq!(
-            walked(false, true),
+            walked(shared, true),
             [0, 1, 0, 1, 1, 0],
             "straight, out of line"
         );
-        assert_eq!(walked(true, true), [0, 0, 1, 1, 1, 0], "straight, in place");
+        assert_eq!(
+            walked(Straight::of(shared), true),
+            [0, 0, 1, 1, 1, 0],
+            "straight, in place"
+        );
+        assert_eq!(
+            walked(last, true),
+            [0, 0, 1, 0, 1, 0],
+            "straight, the last entry in place"
+        );
+    }
+
+    /// docs/adr/0225, D7, fifteenth amendment: the first byte a site reads the
+    /// last entry of a chain in place by holds the identity the chain states
+    /// and no flag, each where it lies: whole where the two are the whole byte,
+    /// and else those bits of it alone. A build that leaves the identity out has
+    /// none, so its site reads every entry as every other site does.
+    ///
+    /// Turns red where `sole_head` leaves a bit of the identity or the flag out,
+    /// or answers a head of an identity the build does not know.
+    #[test]
+    fn the_last_entry_of_a_chain_of_one_identity_is_told_by_its_first_byte() {
+        let head = |bits: u8, value: u8| Some(SoleHead { bits, value });
+        assert_eq!(sole_head(&SOLE_ONCE, &FLAG_ANY), head(0x9C, 0x04));
+        assert_eq!(sole_head(&SOLE_WHOLE, &FLAG_AT_4), head(0xFF, 0x55));
+        assert_eq!(sole_head(&SOLE_LISTED, &FLAG_ANY), head(0xFF, 0x55));
+        assert_eq!(sole_head(&ONLY_THREE, &FLAG_ANY), head(0x9C, 0x0C));
+        assert_eq!(sole_head(&SOLE_OFF, &FLAG_ANY), None);
+        type Last = SoleLast<Tables, Bodies, 10, 4>;
+        let begins = |bytes: &[u8]| Last::begins(&SceReader::new(bytes));
+        // The bits that tell nothing of the entry are the carrier's still: the
+        // body, and the one the document reserves.
+        for first in [0x04, 0x05, 0x06, 0x64] {
+            assert_eq!(begins(&[first, 0x02]), Some(u64::from(first)));
+        }
+        // Another identity, another entry after it, and no byte.
+        for bytes in [&[0x08][..], &[0x84, 0x04], &[]] {
+            assert_eq!(begins(bytes), None, "{bytes:02x?}");
+        }
+        let mut failed = SceReader::new(&[0x04]);
+        failed.fail(CodecError::NeedMoreBytes);
+        assert_eq!(Last::begins(&failed), None);
+    }
+
+    /// docs/adr/0225, D7, fifteenth amendment: the one entry a site reads in
+    /// place is read by its walk's read in place, and every other by the read
+    /// each scan of the list makes: an entry another follows and the one after
+    /// it, an entry of another identity, and each of a read by a set named at
+    /// run time.
+    ///
+    /// Turns red where `read_entry` reads the entry of a site read in place by
+    /// the scan's read, or an entry of a walk out of line by the read in place.
+    #[test]
+    fn the_entry_a_site_reads_in_place_is_read_by_its_walks_read_in_place() {
+        /// The hook of a walk by [`TwoReads`]: how many entries each of the
+        /// walk's two reads read.
+        #[derive(Debug, Default, PartialEq)]
+        struct Reads {
+            scanned: u32,
+            in_place: u32,
+        }
+        impl<'f> ChainHook<'f, Entry> for Reads {
+            fn entry(
+                &mut self,
+                _site: ChainSite,
+                _entry: &Entry,
+                _bytes: &'f [u8],
+            ) -> Result<(), EntryRefused> {
+                Ok(())
+            }
+        }
+        /// [`Walk`], its two reads told apart by its hook.
+        struct TwoReads;
+        impl ListWalk<1> for TwoReads {
+            type Entry<'b> = Entry;
+
+            fn read<'b>(r: &mut SceReader<'b>, a: &[u8; 1]) -> Entry {
+                read_entry(r, a)
+            }
+
+            fn advance(e: &Entry, a: &mut [u8; 1]) {
+                carry_second_bit(e, a);
+            }
+        }
+        impl<'f> ListWalkWith<'f, Reads, 1> for TwoReads {
+            fn read_into_with(
+                r: &mut SceReader<'f>,
+                out: &mut Entry,
+                a: &[u8; 1],
+                hook: &mut Reads,
+            ) {
+                hook.scanned += 1;
+                *out = read_entry(r, a);
+            }
+
+            fn read_into_in_place(
+                r: &mut SceReader<'f>,
+                out: &mut Entry,
+                a: &[u8; 1],
+                hook: &mut Reads,
+            ) {
+                hook.in_place += 1;
+                *out = read_entry(r, a);
+            }
+        }
+        fn read<S: judging::Judging>(bytes: &[u8]) -> (u32, Reads) {
+            // The chain that knows identity 3 alone ([`ONLY_THREE`]).
+            const LAST: ChainSiteRule<SoleLast<Tables, (), 2, 4>> =
+                ChainSiteRule::new(&SITE, 4, SoleLast::new());
+            let mut hook = Reads::default();
+            let mut r = SceReader::new(bytes).admitting(ByDocument.set());
+            let count = S::walk::<TwoReads, _, _, 1>(&mut r, &mut hook, LAST, &mut scan());
+            assert_eq!(r.verdict(), Ok(()), "{bytes:02x?}");
+            (count, hook)
+        }
+        let reads = |scanned, in_place| Reads { scanned, in_place };
+        assert_eq!(read::<ByDocument>(&[0x0C]), (1, reads(0, 1)));
+        assert_eq!(read::<ByDocument>(&[0x8C, 0x0C]), (2, reads(2, 0)));
+        assert_eq!(read::<ByDocument>(&[0x04]), (1, reads(1, 0)));
+        assert_eq!(read::<BySet>(&[0x0C]), (1, reads(1, 0)));
+    }
+
+    #[test]
+    #[should_panic(expected = "states one identity")]
+    fn a_chain_of_several_identities_has_no_last_entry_to_read_in_place() {
+        let _ = sole_head(&KNOWS_TWO, &FLAG_ANY);
+    }
+
+    #[test]
+    #[should_panic(expected = "ends on a flag of its entries")]
+    fn a_chain_that_ends_with_its_frame_has_no_last_entry_to_read_in_place() {
+        let _ = sole_head(&SOLE_ONCE, &FRAME_ANY);
+    }
+
+    #[test]
+    #[should_panic(expected = "holds an entry")]
+    fn a_chain_of_no_depth_has_no_last_entry_to_read_in_place() {
+        let _ = sole_head(&SOLE_ONCE, &scan_table(ChainEnd::Flag, Some(0)));
+    }
+
+    #[test]
+    #[should_panic(expected = "starts with its identifier carrier")]
+    fn an_entry_whose_carrier_is_not_its_first_field_is_not_read_in_place() {
+        let _ = sole_head(&SOLE_ONCE, &FLAG_OF_EXTRA);
+    }
+
+    #[test]
+    #[should_panic(expected = "is told by its first byte")]
+    fn an_entry_told_by_more_than_its_first_byte_is_not_read_in_place() {
+        let wide = ChainAdmit::new(&[(1, Repeat::Last)], Span::range(4, 5), Span::range(4, 1));
+        let _ = sole_head(&wide, &FLAG_ANY);
+    }
+
+    #[test]
+    #[should_panic(expected = "says no other follows")]
+    fn an_identity_that_says_another_follows_is_not_read_in_place() {
+        let follows = ChainAdmit::new(
+            &[(0x85, Repeat::Last)],
+            Span::range(0, 8),
+            Span::range(4, 1),
+        );
+        let _ = sole_head(&follows, &FLAG_ANY);
+    }
+
+    /// The rule of a site that reads the last entry in place holds the scan the
+    /// type names, by which its frame is told.
+    #[test]
+    #[should_panic(expected = "the scan its admission names")]
+    fn a_rule_scanned_by_another_scan_than_its_last_entry_is_told_by_is_refused() {
+        let last = sole_last::<Bodies, 10, 4>(&FLAG_ANY, &SOLE_ONCE);
+        let _ = ChainSiteRule::new(&SITE, scan_at(&FLAG_AT_4), last);
     }
 
     /// docs/adr/0225, D7, twelfth amendment: the rank of an entry is read by
