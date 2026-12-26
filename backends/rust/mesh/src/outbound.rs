@@ -187,6 +187,12 @@ impl Outbound {
             .map(|queued| (queued.bytes.as_slice(), queued.enqueued_at_ms))
     }
 
+    /// Let go of what waits for the target, oldest first, which is not sent: the instance it was
+    /// written for ended its incarnation (docs/adr/0116, D1). The target's readiness is as it was.
+    pub(crate) fn let_go(&mut self) -> Vec<Vec<u8>> {
+        self.queue.drain(..).map(|queued| queued.bytes).collect()
+    }
+
     /// Put an envelope a checkpoint held as waiting back behind what waits,
     /// admitted at `enqueued_at_ms`, so its age bound still runs from when it
     /// was first admitted. The moment is one the restore placed exactly on
@@ -221,6 +227,22 @@ pub enum AfterFailure {
 }
 
 impl Attempts {
+    /// What an envelope given up after these attempts is told as, for `transport_error`: exhausted,
+    /// with the attempts made, under a retry `policy`, and a send that failed without one.
+    pub fn given_up(
+        &self,
+        policy: Option<&RetryPolicy>,
+        transport_error: Option<String>,
+    ) -> Signal {
+        match policy {
+            Some(_) => Signal::DeliveryExhausted {
+                attempts: self.made(),
+                transport_error,
+            },
+            None => Signal::SendFailed { transport_error },
+        }
+    }
+
     /// The send just made failed. `retryable` is the transport's reading of
     /// its failure; `draw` is a non-negative number the host drew uniformly
     /// for jitter, so two backends given the same draw wait the same time.
@@ -233,7 +255,7 @@ impl Attempts {
     ) -> Result<AfterFailure, AlgorithmError> {
         let counted = self.failed();
         let Some(policy) = policy else {
-            return Ok(AfterFailure::GiveUp(Signal::SendFailed { transport_error }));
+            return Ok(AfterFailure::GiveUp(self.given_up(None, transport_error)));
         };
         // A count that cannot go on is past the last retry of every policy.
         let exhausted = match counted {
@@ -241,10 +263,9 @@ impl Attempts {
             None => true,
         };
         if exhausted {
-            return Ok(AfterFailure::GiveUp(Signal::DeliveryExhausted {
-                attempts: self.made(),
-                transport_error,
-            }));
+            return Ok(AfterFailure::GiveUp(
+                self.given_up(Some(policy), transport_error),
+            ));
         }
         let backoff = match self.last_backoff_ms() {
             None => policy.initial_backoff_ms,
@@ -323,6 +344,19 @@ mod tests {
             Admitted::Dropped(Signal::BackpressureDrop { depth: 2 })
         );
         assert_eq!(out.mark_ready(0).unwrap().send, vec![bytes(1), bytes(2)]);
+    }
+
+    /// docs/adr/0116, D1: what waits for an incarnation that ended is let go of, oldest first, and
+    /// the link is what it was: one that is not ready still holds back what is sent next. Red if the
+    /// queue keeps what was let go, or the target counts as ready for having nothing that waits.
+    #[test]
+    fn what_waits_is_let_go_of_and_the_target_is_as_ready_as_it_was() {
+        let mut out = buffered(4, 0);
+        out.admit(bytes(1), 0);
+        out.admit(bytes(2), 0);
+        assert_eq!(out.let_go(), vec![bytes(1), bytes(2)]);
+        assert_eq!(out.admit(bytes(3), 0), Admitted::Queued);
+        assert_eq!(out.mark_ready(0).unwrap().send, vec![bytes(3)]);
     }
 
     #[test]

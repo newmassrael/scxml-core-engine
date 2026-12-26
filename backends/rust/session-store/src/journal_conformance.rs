@@ -1314,6 +1314,7 @@ pub fn observations_are_appended_by_the_write_that_keeps_the_checkpoint(
         client: "phone",
         incarnation: "00112233445566778899aabbccddeeff",
         sender: Some("k"),
+        under: None,
         envelope: b"reply",
     }];
     let pulled = |state: &'static [u8], fence: u64| Write {
@@ -1588,6 +1589,7 @@ pub fn a_write_stopped_partway_leaves_its_state_and_its_entries_or_neither(
             client: "phone",
             incarnation: "00112233445566778899aabbccddeeff",
             sender: Some("k"),
+            under: None,
             envelope: b"reply",
         }];
         let write = Write {

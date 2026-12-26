@@ -36,7 +36,7 @@ use tokio_tungstenite::tungstenite::protocol::{CloseFrame, WebSocketConfig};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::WebSocketStream;
 
-use crate::endpoint::{Transport, TransportFailure};
+use crate::endpoint::{Sending, Transport, TransportFailure};
 use crate::frame::{self, LinkVersion};
 use crate::outbound::Attempts;
 
@@ -212,10 +212,9 @@ impl Transport for WssTransport {
     fn transmit_attempt(
         &mut self,
         peer: &str,
-        bytes: &[u8],
-        attempts: Attempts,
+        sending: Sending<'_>,
     ) -> Result<(), TransportFailure> {
-        self.queue(peer, None, bytes, attempts)
+        self.queue(peer, None, sending.bytes, sending.attempts)
     }
 
     /// The answer to a causal vector, to the one member `member` of the group `peer` is

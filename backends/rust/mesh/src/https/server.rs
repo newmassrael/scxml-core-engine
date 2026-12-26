@@ -92,7 +92,7 @@ use super::{
     EPOCH_HEADER, ETAG_HEADER, FIRST_HEADER, HOLD_HEADER, IF_MATCH_HEADER, INSTALL_SCHEME,
     JOINING_PROOF, PATH_ROOT,
 };
-use crate::endpoint::{Transport, TransportFailure};
+use crate::endpoint::{Sending, Transport, TransportFailure};
 use crate::frame::{self, LinkVersion};
 use crate::health::Health;
 use crate::outbox::{Outboxes, Wake};
@@ -597,8 +597,8 @@ struct Client {
     /// its mailbox empty, so an entry removed and made again numbers anew in another, as does the
     /// mailbox of an instance whose next incarnation was confirmed ([`Mailboxes::stand_under`]).
     epoch: String,
-    /// The latest incarnation of its instance's membership an exchange was admitted under;
-    /// `None` before one, and for a client that is no instance.
+    /// The latest incarnation of its instance's membership an exchange was admitted under, or an
+    /// envelope was written for; `None` before one, and for a client that is no instance.
     under: Option<u64>,
     /// The envelopes not yet acknowledged, by number, oldest first; the numbers are consecutive.
     entries: VecDeque<(u64, Vec<u8>)>,
@@ -635,6 +635,15 @@ impl Client {
             arrived: Arc::new(Notify::new()),
             order: Arc::new(tokio::sync::Mutex::new(())),
         }
+    }
+
+    /// The next incarnation of its instance begins: the mailbox lets go of what it was filled with
+    /// for the last, and numbers anew in `epoch`.
+    fn begin_incarnation(&mut self, epoch: String) {
+        self.entries.clear();
+        self.members.clear();
+        self.next = 1;
+        self.epoch = epoch;
     }
 
     /// Whether the entry holds nothing the server owes or is doing for the client (docs/adr/0109,
@@ -793,10 +802,7 @@ impl Mailboxes {
         }
         let last = client.under.replace(incarnation);
         if last.is_some() || confirmed {
-            client.entries.clear();
-            client.members.clear();
-            client.next = 1;
-            client.epoch = epoch;
+            client.begin_incarnation(epoch);
         }
     }
 
@@ -816,7 +822,18 @@ pub struct MailboxTransport {
 
 impl Transport for MailboxTransport {
     fn transmit(&mut self, peer: &str, bytes: &[u8]) -> Result<(), TransportFailure> {
-        self.put(peer, bytes, None)
+        self.put(peer, bytes, None, None)
+    }
+
+    /// The envelope waits for the incarnation it was written for alone (docs/adr/0116, D1): one
+    /// written for an incarnation the instance no longer stands under is refused for good, and one
+    /// written for a later one than any that filled the mailbox begins it.
+    fn transmit_attempt(
+        &mut self,
+        peer: &str,
+        sending: Sending<'_>,
+    ) -> Result<(), TransportFailure> {
+        self.put(peer, sending.bytes, None, sending.under)
     }
 
     /// The answer to a causal vector, to the one member `member` of the group the client `peer`
@@ -830,13 +847,31 @@ impl Transport for MailboxTransport {
         member: &str,
         bytes: &[u8],
     ) -> Result<(), TransportFailure> {
-        self.put(peer, bytes, Some(member))
+        self.put(peer, bytes, Some(member), None)
+    }
+}
+
+/// A send whose mailbox could draw no incarnation to number in.
+fn no_epoch(peer: &str) -> TransportFailure {
+    TransportFailure {
+        retryable: false,
+        message: Some(alloc::format!(
+            "no incarnation could be drawn for the mailbox of {peer}"
+        )),
+        queue_full: None,
     }
 }
 
 impl MailboxTransport {
-    /// Put `bytes` in `peer`'s mailbox, for `member` alone when it names one.
-    fn put(&self, peer: &str, bytes: &[u8], member: Option<&str>) -> Result<(), TransportFailure> {
+    /// Put `bytes` in `peer`'s mailbox, for `member` alone when it names one, written for the
+    /// incarnation `under` of the instance `peer` is, when the machine knew it.
+    fn put(
+        &self,
+        peer: &str,
+        bytes: &[u8],
+        member: Option<&str>,
+        under: Option<u64>,
+    ) -> Result<(), TransportFailure> {
         // docs/adr/0109, D10: a durable client's mailbox is its outbox, appended to only by the
         // write that keeps the checkpoint which holds the envelope; one handed to the transport
         // would be answered from nowhere, so it is refused aloud.
@@ -867,23 +902,32 @@ impl MailboxTransport {
         }
         let client = match self.mailboxes.entry(&mut clients, peer) {
             Ok(client) => client,
-            Err(why) => {
+            Err(NoEntry::Unrandom) => return Err(no_epoch(peer)),
+            Err(NoEntry::Full) => {
                 return Err(TransportFailure {
                     retryable: false,
-                    message: Some(match why {
-                        NoEntry::Full => alloc::format!(
-                            "the server holds {} clients, the most it holds, and {peer} is not \
-                             one of them",
-                            self.mailboxes.max_clients
-                        ),
-                        NoEntry::Unrandom => alloc::format!(
-                            "no incarnation could be drawn for the mailbox of {peer}"
-                        ),
-                    }),
+                    message: Some(alloc::format!(
+                        "the server holds {} clients, the most it holds, and {peer} is not one of \
+                         them",
+                        self.mailboxes.max_clients
+                    )),
                     queue_full: None,
                 })
             }
         };
+        if let Some(under) = under.filter(|under| client.under != Some(*under)) {
+            if client.under > Some(under) {
+                return Err(TransportFailure::of_an_ended_incarnation());
+            }
+            // The machine was told of the incarnation before an exchange of it reached the server
+            // (one restored in another process, or a mailbox made again). What an instance no
+            // incarnation is known of was put in stays, as at an exchange that was admitted.
+            if client.under.is_some() {
+                let epoch = draw_epoch().map_err(|_| no_epoch(peer))?;
+                client.begin_incarnation(epoch);
+            }
+            client.under = Some(under);
+        }
         if client.entries.len() >= self.mailboxes.capacity {
             return Err(TransportFailure {
                 retryable: false,
@@ -2881,6 +2925,54 @@ mod tests {
         (mailboxes, transport)
     }
 
+    /// docs/adr/0116, D1: a mailbox holds what was written for the incarnation that stands and no
+    /// other. An envelope of a session that knows the last one alone, sent once an exchange of the
+    /// next was admitted, is refused for good, whether the last ever filled the mailbox or not; and
+    /// one of a session that knows a later one, which an exchange confirmed at another process,
+    /// begins the mailbox anew, so that the last one's numbers count no more. What was put in before
+    /// any incarnation was known stays, as at the first exchange. Red if the mailbox asks of an
+    /// envelope no incarnation: the next exchange carries it, and the instance may act for another
+    /// person by then.
+    #[test]
+    fn a_mailbox_takes_nothing_written_for_an_incarnation_that_ended() {
+        let (mailboxes, mut transport) = mailbox_transport(4, 4);
+        let mut put = |bytes: &[u8], under: Option<u64>| {
+            transport.transmit_attempt(
+                "phone/a1",
+                Sending {
+                    under,
+                    ..Sending::new(bytes)
+                },
+            )
+        };
+        let held = || {
+            let clients = mailboxes.lock();
+            let client = &clients["phone/a1"];
+            let entries: Vec<(u64, u8)> = client.entries.iter().map(|(n, e)| (*n, e[0])).collect();
+            (client.epoch.clone(), entries)
+        };
+        put(&[1], None).unwrap();
+        put(&[2], Some(7)).unwrap();
+        let (first, entries) = held();
+        assert_eq!(entries, [(1, 1), (2, 2)]);
+
+        put(&[3], Some(9)).unwrap();
+        let (second, entries) = held();
+        assert_ne!(first, second, "it numbers in an incarnation of its own");
+        assert_eq!(entries, [(1, 3)]);
+        let refused = put(&[4], Some(7)).unwrap_err();
+        assert!(!refused.retryable);
+        assert_eq!(refused.queue_full, None);
+        assert_eq!(held(), (second, alloc::vec![(1, 3)]));
+
+        // An exchange of the next one begins the mailbox as an envelope of it does.
+        mailboxes.stand_under("phone/a1", 11, true, EPOCH.to_string());
+        assert_eq!(held(), (EPOCH.to_string(), Vec::new()));
+        assert!(put(&[5], Some(9)).is_err());
+        put(&[6], Some(11)).unwrap();
+        assert_eq!(held(), (EPOCH.to_string(), alloc::vec![(1, 6)]));
+    }
+
     /// docs/adr/0085, section 3.4: an answer to one member of the group a client realises waits in
     /// that client's mailbox and leaves in a link frame naming the member, which the client, the
     /// group's relay, forwards to that member alone; the frames before and after it name no one,
@@ -4639,12 +4731,14 @@ mod tests {
                         client: "phone",
                         incarnation: EPOCH,
                         sender: Some("k"),
+                        under: None,
                         envelope: &[0x01],
                     },
                     Append {
                         client: "phone",
                         incarnation: EPOCH,
                         sender: Some("k"),
+                        under: None,
                         envelope: &[0x02],
                     },
                 ],
@@ -4766,6 +4860,7 @@ mod tests {
                     client: "phone",
                     incarnation: EPOCH,
                     sender: Some("k"),
+                    under: None,
                     envelope: &[envelope],
                 }];
                 store.append(&appends, 1_000).expect("an append")
@@ -4775,10 +4870,10 @@ mod tests {
             poll();
             let first = append(0x01);
             let second = append(0x02);
-            outboxes.committed(&second, &[alloc::vec![0x02]], 1_000, false);
+            outboxes.committed(&second, [("phone", [0x02].as_slice())], 1_000, false);
             poll();
             if first_is_told {
-                outboxes.committed(&first, &[alloc::vec![0x01]], 1_000, false);
+                outboxes.committed(&first, [("phone", [0x01].as_slice())], 1_000, false);
             }
             poll();
             poll();

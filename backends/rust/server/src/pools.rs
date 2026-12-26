@@ -9,14 +9,13 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
-use sce_rust_mesh::endpoint::{Transport, TransportFailure};
+use sce_rust_mesh::endpoint::{Sending, Transport, TransportFailure};
 use sce_rust_mesh::health::Health;
 use sce_rust_mesh::http_api::{Answers, ApiHost, Failed};
 use sce_rust_mesh::https::server::{
     Durability, Judgement, Listening, MailboxTransport, ServerHost,
 };
 use sce_rust_mesh::https::LinkEvent;
-use sce_rust_mesh::outbound::Attempts;
 use sce_rust_mesh::pool::{Pool, Ran, Receipt, SessionFactory, StopReport};
 
 use crate::clock::ServerClock;
@@ -108,10 +107,9 @@ impl Transport for Outgoing {
     fn transmit_attempt(
         &mut self,
         peer: &str,
-        bytes: &[u8],
-        attempts: Attempts,
+        sending: Sending<'_>,
     ) -> Result<(), TransportFailure> {
-        self.sending(peer, |way| way.transmit_attempt(peer, bytes, attempts))
+        self.sending(peer, |way| way.transmit_attempt(peer, sending))
     }
 
     fn transmit_to(

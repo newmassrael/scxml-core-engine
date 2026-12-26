@@ -283,8 +283,20 @@ struct Peer {
     /// this machine holds it ([`Router::acknowledges_once_durable`]).
     acknowledges_once_durable: bool,
     /// The window every envelope to the peer takes a place in, when its binding keeps one
-    /// ([`Router::bound_window`]).
+    /// ([`Router::bound_window`]): then its outbox tells what it was not delivered.
     window: Option<Arc<dyn Window>>,
+    /// The latest incarnation the instance the peer is was told to stand under
+    /// ([`Router::stand`]), which what is written for it is written for; `None` until one was
+    /// told, and for a peer that is no instance.
+    under: Option<u64>,
+}
+
+impl Peer {
+    /// Whether an envelope written for the peer under `under` was written for an incarnation that
+    /// ended: the peer stands under another, or was unbound at its end and bound again since.
+    fn outlived(&self, under: Option<u64>) -> bool {
+        under.is_some() && under != self.under
+    }
 }
 
 /// A sender's side of durable receipt for one peer.
@@ -712,6 +724,7 @@ impl Router {
                 durable_in: None,
                 acknowledges_once_durable: false,
                 window: None,
+                under: None,
             },
         );
     }
@@ -1053,6 +1066,11 @@ impl Router {
             if let Some(out) = bound.durable_out.as_mut() {
                 out.waiting = out.waiting.saturating_sub(1);
             }
+            // docs/adr/0116, D1: one written for an incarnation that ended is released to no other.
+            if bound.outlived(unreleased.under) {
+                effects.extend(undelivered(&unreleased.peer, bound, &unreleased.envelope));
+                continue;
+            }
             effects.extend(release(
                 &unreleased.peer,
                 bound,
@@ -1175,6 +1193,7 @@ impl Router {
                 })
                 .collect::<Result<Vec<_>, CheckpointError>>()?;
             bound.next_sequence = saved.next_sequence;
+            bound.under = saved.under;
             match bound.durable_out.as_mut() {
                 Some(out) => {
                     out.waiting = 0;
@@ -1225,6 +1244,15 @@ impl Router {
             }
         }
         self.inbound.restore(&state.senders, clocks)?;
+        // A checkpoint of a build that wrote no incarnation beside the peer still names the one its
+        // completion records are of.
+        for saved in &state.senders {
+            if let (Some(records), Some(bound)) =
+                (&saved.records, self.peers.get_mut(&saved.source))
+            {
+                bound.under = bound.under.max(Some(records.incarnation));
+            }
+        }
 
         let mut effects = Vec::new();
         if !clean {
@@ -1257,6 +1285,10 @@ impl Router {
                     .entry(unreleased.peer.clone())
                     .or_default()
                     .hold(unreleased.envelope.clone());
+                continue;
+            }
+            if bound.outlived(unreleased.under) {
+                effects.extend(undelivered(&unreleased.peer, bound, &unreleased.envelope));
                 continue;
             }
             effects.extend(release(
@@ -1763,19 +1795,23 @@ impl Router {
     /// peer-down path the C++ core takes for the same requests.
     pub fn peer_not_ready(&mut self, peer: &str) -> Result<Vec<Effect>, RouterError> {
         let mut effects = self.peer_interrupted(peer)?;
-        effects.extend(
-            self.requests
-                .forget_sent_to(peer)
-                .into_iter()
-                .map(|wire_id| Effect::Raise {
-                    peer: Some(peer.to_string()),
-                    signal: Signal::InvokeChildLost {
-                        invoke_id: rpc::uuid_text(&wire_id),
-                        target: peer.to_string(),
-                    },
-                }),
-        );
+        effects.extend(self.lose_requests(peer));
         Ok(effects)
+    }
+
+    /// Forget each request waiting on `peer`, which will answer none of them: §mesh-16.7 row 5.
+    fn lose_requests(&mut self, peer: &str) -> Vec<Effect> {
+        self.requests
+            .forget_sent_to(peer)
+            .into_iter()
+            .map(|wire_id| Effect::Raise {
+                peer: Some(peer.to_string()),
+                signal: Signal::InvokeChildLost {
+                    invoke_id: rpc::uuid_text(&wire_id),
+                    target: peer.to_string(),
+                },
+            })
+            .collect()
     }
 
     /// `peer`'s transport stopped being ready while `peer` keeps what it holds
@@ -1993,18 +2029,25 @@ impl Router {
     }
 
     /// Envelope `bytes` the transport received from `peer`, an instance of
-    /// an open machine whose binding receives durably (docs/adr/0113, D5;
-    /// [`Self::receive_durably`]), at `now_ms`: its edge took it in under
-    /// the incarnation `made_under`, and `standing` is the store's latest
-    /// answer for its member, as late as that one at least.
+    /// an open machine (docs/adr/0113, D4 and D5), at `now_ms`: its edge took
+    /// it in under the incarnation `made_under`, and `standing` is the store's
+    /// latest answer for its member, as late as that one at least.
     ///
-    /// As [`Self::receive`], but judged by the instance's completion records
-    /// in place of a window: one made under an incarnation its member no
-    /// longer stands under is fenced ([`RouterError::Fenced`]), one below the
+    /// As [`Self::receive`], but one made under an incarnation its member no
+    /// longer stands under is fenced ([`RouterError::Fenced`]) and changes
+    /// nothing, and what is written for the instance from now on is written
+    /// for the incarnation it stands under (docs/adr/0116, D1). On a binding
+    /// that receives durably ([`Self::receive_durably`]) the envelope is judged
+    /// by the instance's completion records in place of a window: one below the
     /// mark is one whose answer the instance has, and a repeat of one taken in
     /// is answered from its record. The judgement is made again here, as the
     /// envelope runs, and the last one is the store's: the write that keeps
     /// the checkpoint names the incarnation ([`Self::sealed_under`]).
+    ///
+    /// `standing` is taken as [`Self::stand`] takes it, and what it ends is
+    /// answered before what the envelope does. A host that is to read a refusal
+    /// calls [`Self::stand`] first, which leaves nothing to end here: a refusal
+    /// is answered alone.
     pub fn receive_member(
         &mut self,
         peer: &str,
@@ -2114,16 +2157,62 @@ impl Router {
 
     /// Take `standing`, the store's latest answer for the member whose instance
     /// is `peer` (docs/adr/0113, D5 and D6): the completion records below its
-    /// mark are dropped, since the instance has their answers, and all of them
-    /// when it stands under a later incarnation. What the router keeps of an
-    /// instance is then at most what it has in flight.
-    pub fn stand(&mut self, peer: &str, standing: Standing) {
+    /// mark are dropped, since the instance has their answers. What the router
+    /// keeps of an instance is then at most what it has in flight.
+    ///
+    /// When the instance stands under a later incarnation than the one known
+    /// before, that one ended, and what was sent to it, its answers and what
+    /// waits for it are never given to the next (docs/adr/0116, D1). So every
+    /// completion record goes, and every entry of its window; each request
+    /// waiting on it is §mesh-16.7 row 5; each envelope that waits for its link
+    /// is row 2, as one held for a checkpoint is once that is durable, unless
+    /// its outbox tells of it ([`Self::bound_window`]); and no request of the last incarnation is open to an answer any
+    /// longer, so a reply the document sends to one afterwards is refused as a
+    /// reply to a request the peer has none of. An instance whose incarnation
+    /// was not known before keeps what is held for it, and an incarnation
+    /// before the latest known changes nothing.
+    pub fn stand(&mut self, peer: &str, standing: Standing) -> Vec<Effect> {
+        let effects = self.stand_under(peer, standing.incarnation);
         self.inbound.stand(peer, standing);
+        effects
+    }
+
+    /// The instance `peer` stands under `incarnation`: end what is held for the one before it.
+    fn stand_under(&mut self, peer: &str, incarnation: u64) -> Vec<Effect> {
+        let by_records = self.judges_by_records(peer);
+        let Some(bound) = self.peers.get_mut(peer) else {
+            return Vec::new();
+        };
+        if bound.under >= Some(incarnation) {
+            return Vec::new();
+        }
+        if bound.under.replace(incarnation).is_none() {
+            return Vec::new();
+        }
+        let mut ended = Vec::new();
+        for bytes in bound.outbound.let_go() {
+            ended.extend(undelivered(peer, bound, &bytes));
+        }
+        // The completion records are of an incarnation themselves ([`Inbound::stand`]); a window
+        // is the link's, and knows of none.
+        if !by_records {
+            self.inbound.forget(peer);
+        }
+        let mut effects = self.lose_requests(peer);
+        effects.append(&mut ended);
+        effects
+    }
+
+    /// The latest incarnation the instance `peer` was told to stand under ([`Self::stand`]): what
+    /// leaves for it now is written for that one (docs/adr/0116, D1). `None` when none was told, and
+    /// for a peer that is no instance.
+    pub fn stands_under(&self, peer: &str) -> Option<u64> {
+        self.peers.get(peer).and_then(|bound| bound.under)
     }
 
     /// Envelope `bytes` from `peer`, with the incarnation it was taken in
-    /// under and the standing of its member when its instance is judged by
-    /// its completion records.
+    /// under and the standing of its member when it is an instance whose
+    /// edge judged it.
     fn receive_from(
         &mut self,
         peer: &str,
@@ -2140,13 +2229,6 @@ impl Router {
         if config.causal.is_some() {
             return self.receive_causal(peer, bytes);
         }
-        let delivery = config.delivery;
-        let raise = |signal| {
-            Ok(alloc::vec![Effect::Raise {
-                peer: Some(peer.to_string()),
-                signal,
-            }])
-        };
         let decoded = Envelope::decode(&mut SceCursor::new(&bytes)).ok();
         // SCE_MESH.md section 10.9, invariant 10: the link names the machine
         // at its other end, and `source` is only what the envelope says. One
@@ -2169,12 +2251,60 @@ impl Router {
                 source,
             });
         }
+        let head = decoded.map(|envelope| (envelope.pattern, envelope.sequence_no));
+        // docs/adr/0113, D4: what was made under an incarnation that ended is taken in by nothing,
+        // whatever its binding's receipt, and before anything kept of the instance is changed.
+        let mut effects = match judged {
+            Some((made_under, standing)) => {
+                if self.open_of(peer).is_none() {
+                    return Err(RouterError::NoInstance(peer.to_string()));
+                }
+                let current = self
+                    .stands_under(peer)
+                    .map_or(standing.incarnation, |known| {
+                        known.max(standing.incarnation)
+                    });
+                if made_under != current {
+                    return Err(RouterError::Fenced {
+                        peer: peer.to_string(),
+                        incarnation: made_under,
+                        current,
+                    });
+                }
+                self.stand(peer, standing)
+            }
+            None if self.judges_by_records(peer) => {
+                return Err(RouterError::Unjudged(peer.to_string()))
+            }
+            None => Vec::new(),
+        };
+        effects.extend(self.admit_from(peer, judged, config.delivery, head, bytes, now_ms)?);
+        Ok(effects)
+    }
+
+    /// The envelope `bytes` of `peer`, whose link names its sender and whose instance, when it is
+    /// one, stands under the incarnation it was made under, by the rule of its binding: `head` is its
+    /// pattern and its number, when it is an envelope.
+    fn admit_from(
+        &mut self,
+        peer: &str,
+        judged: Option<(u64, Standing)>,
+        delivery: Delivery,
+        head: Option<(PatternKind, Option<u64>)>,
+        bytes: Vec<u8>,
+        now_ms: i64,
+    ) -> Result<Vec<Effect>, RouterError> {
+        let raise = |signal| {
+            Ok(alloc::vec![Effect::Raise {
+                peer: Some(peer.to_string()),
+                signal,
+            }])
+        };
         // §mesh-14.6: a reply is checked against its request's responder set
         // on arrival, while the binding it came in on is still known — an
         // ordered binding may hold it and release it on a later tick. One
         // from outside the set is refused before the dedup window or the
         // ordering hold sees it, so it takes no slot in either.
-        let head = decoded.map(|envelope| (envelope.pattern, envelope.sequence_no));
         // SCE_MESH.md section 10.11: an acknowledgement releases what this
         // machine held for `peer` up to its mark, and reaches no engine. One
         // without a mark acknowledges nothing.
@@ -2196,34 +2326,26 @@ impl Router {
         // receives durably is judged by its completion records, under the
         // incarnation its edge took the envelope in under and the standing the
         // store holds its member at.
-        let by_records = self.open_of(peer).is_some_and(|open| open.durable);
-        match (by_records, judged) {
-            (true, Some((made_under, standing))) => {
-                return match self.inbound.admit_member(peer, bytes, made_under, standing) {
-                    Ok(Judged::Admitted(outcome)) => {
-                        Ok(self.effects_of(outcome, Some(peer), now_ms))
-                    }
-                    Ok(Judged::Fenced { current }) => Err(RouterError::Fenced {
-                        peer: peer.to_string(),
-                        incarnation: made_under,
-                        current,
-                    }),
-                    Err(AdmitError::Malformed(_)) => raise(Signal::EnvelopeCorrupt {
-                        source: None,
-                        codec: "cbor",
-                    }),
-                    Err(AdmitError::Unstamped) => raise(Signal::MissingSequence {
-                        source: peer.to_string(),
-                    }),
-                    Err(AdmitError::Rule(error)) => Err(RouterError::Rule(error)),
-                    Err(AdmitError::HoldFull) => Err(RouterError::HoldFull {
-                        peer: Some(peer.to_string()),
-                    }),
-                };
-            }
-            (true, None) => return Err(RouterError::Unjudged(peer.to_string())),
-            (false, Some(_)) => return Err(RouterError::NotDurable(peer.to_string())),
-            (false, None) => {}
+        if let Some((made_under, standing)) = judged.filter(|_| self.judges_by_records(peer)) {
+            return match self.inbound.admit_member(peer, bytes, made_under, standing) {
+                Ok(Judged::Admitted(outcome)) => Ok(self.effects_of(outcome, Some(peer), now_ms)),
+                Ok(Judged::Fenced { current }) => Err(RouterError::Fenced {
+                    peer: peer.to_string(),
+                    incarnation: made_under,
+                    current,
+                }),
+                Err(AdmitError::Malformed(_)) => raise(Signal::EnvelopeCorrupt {
+                    source: None,
+                    codec: "cbor",
+                }),
+                Err(AdmitError::Unstamped) => raise(Signal::MissingSequence {
+                    source: peer.to_string(),
+                }),
+                Err(AdmitError::Rule(error)) => Err(RouterError::Rule(error)),
+                Err(AdmitError::HoldFull) => Err(RouterError::HoldFull {
+                    peer: Some(peer.to_string()),
+                }),
+            };
         }
         // SCE_MESH.md section 10.11: on a durable stream a repeat is told by
         // its sequence number, exactly, and is answered with the
@@ -2604,6 +2726,10 @@ pub enum RouterError {
     /// in under: only [`Router::receive_member`] judges it (docs/adr/0113,
     /// D5). Nothing of it was taken in.
     Unjudged(String),
+    /// An envelope of a peer that is no instance of an open machine was handed to
+    /// [`Router::receive_member`] under an incarnation, which only an instance has. Nothing of it
+    /// was taken in.
+    NoInstance(String),
     /// An open machine whose instances cannot be told apart was asked to be
     /// bound ([`Router::open_machine`]); `reason` says why.
     BadOpenMachine {
@@ -2809,8 +2935,33 @@ fn hand_over(
         peer: peer_name.to_string(),
         sequence,
         envelope: bytes,
+        under: peer.under,
     });
     Vec::new()
+}
+
+/// Why an envelope is given up that was written for an incarnation of an instance that ended before
+/// it was sent, and is sent to no other (docs/adr/0116, D1): the instance may act for another person
+/// now.
+pub(crate) const ENDED_INCARNATION: &str =
+    "the instance stands under another incarnation than the one this was sent to";
+
+/// The row of `envelope`, written for an incarnation of the instance `peer_name` that ended and
+/// never sent (docs/adr/0116, D1): §mesh-16.7 row 2. None when the peer's outbox tells it, which the
+/// store did not append it to, and none for a request, whose own row says that it was lost.
+fn undelivered(peer_name: &str, peer: &Peer, envelope: &[u8]) -> Option<Effect> {
+    (peer.window.is_none() && !is_request(envelope)).then(|| Effect::Raise {
+        peer: Some(peer_name.to_string()),
+        signal: Signal::SendFailed {
+            transport_error: Some(ENDED_INCARNATION.to_string()),
+        },
+    })
+}
+
+/// Whether `bytes` are the envelope of a request (§mesh-9.5).
+pub(crate) fn is_request(bytes: &[u8]) -> bool {
+    Envelope::decode(&mut SceCursor::new(bytes))
+        .is_ok_and(|envelope| envelope.pattern == PatternKind::RpcRequest)
 }
 
 /// Release `bytes`, written for `peer` with `sequence`: a binding with durable
@@ -2883,6 +3034,7 @@ fn peer_state(name: &str, bound: &Peer, waiting: Vec<[u8; 16]>, clocks: Clocks) 
             above: input.above.iter().copied().collect(),
         }),
         waiting,
+        under: bound.under,
     }
 }
 
@@ -4625,6 +4777,182 @@ mod tests {
         );
     }
 
+    /// The standing of a member under `incarnation` that has every answer it was given.
+    fn standing(incarnation: u64) -> Standing {
+        Standing {
+            incarnation,
+            mark: 1,
+        }
+    }
+
+    /// The event `remind` for the instance `a1` of `phone`, written by `cloud` under the envelope
+    /// id `[id; 16]`.
+    fn reminded(cloud: &mut Router, id: u8) -> Vec<Effect> {
+        cloud
+            .send(&request("mesh://phone/a1", "remind", "{}"), [id; 16], 0)
+            .unwrap()
+    }
+
+    /// The ids of the envelopes `effects` transmit to `phone/a1`, and how many they give up as
+    /// written for an incarnation of it that ended; nothing else may be among them.
+    fn left_and_given_up(effects: &[Effect]) -> (Vec<u8>, usize) {
+        let (mut left, mut given_up) = (Vec::new(), 0);
+        for effect in effects {
+            match effect {
+                Effect::Transmit { peer, bytes } if peer == "phone/a1" => {
+                    let envelope = Envelope::decode(&mut SceCursor::new(bytes)).unwrap();
+                    left.push(<[u8; 16]>::from(envelope.id)[0]);
+                }
+                Effect::Raise {
+                    peer: Some(peer),
+                    signal:
+                        Signal::SendFailed {
+                            transport_error: Some(why),
+                        },
+                } if peer == "phone/a1" && why == ENDED_INCARNATION => given_up += 1,
+                other => panic!("expected nothing but envelopes of phone/a1, got {other:?}"),
+            }
+        }
+        (left, given_up)
+    }
+
+    /// docs/adr/0116, D1: an envelope is written for the incarnation its instance stood under when
+    /// the document sent it. One that waits for its checkpoint, when that is durable, leaves for no
+    /// other: neither one sealed before the router was told of the next incarnation nor one sealed
+    /// after, and neither from the router that sent it nor from one restored from the checkpoint. A
+    /// request of the last incarnation is open to no answer, and what is sent once the next is known
+    /// is that one's. Red if a release does not compare the two (`Peer::outlived`), if the
+    /// checkpoint does not say whom an envelope is for, or if `stand` leaves the window of a
+    /// `transport` receipt as it is: each hands the next incarnation what was the last one's.
+    #[test]
+    fn what_waits_for_its_checkpoint_leaves_for_the_incarnation_it_was_written_for_alone() {
+        let mut cloud = open_server(4);
+        cloud.enable_checkpoints();
+        cloud
+            .receive_member("phone/a1", 7, standing(7), numbered(1), 0)
+            .unwrap();
+        assert_eq!(cloud.stands_under("phone/a1"), Some(7));
+        assert!(reminded(&mut cloud, 1).is_empty(), "it waits");
+        cloud.seal(1, CLOCKS).unwrap();
+        assert!(reminded(&mut cloud, 2).is_empty(), "it waits");
+
+        assert!(cloud.stand("phone/a1", standing(9)).is_empty());
+        assert_eq!(cloud.stands_under("phone/a1"), Some(9));
+        assert!(reminded(&mut cloud, 3).is_empty(), "it waits");
+        let answer = HostSendRequest {
+            invoke_id: rpc::uuid_text(&[1; 16]),
+            ..request("mesh://phone/a1", "service.response.force", "{}")
+        };
+        let refused = cloud.send(&answer, [4; 16], 0).unwrap();
+        assert!(
+            matches!(
+                refused.as_slice(),
+                [Effect::Raise {
+                    signal: Signal::SendFailed { .. },
+                    ..
+                }]
+            ),
+            "the next incarnation asked nothing: {refused:?}"
+        );
+
+        let state = cloud.seal(2, CLOCKS).unwrap();
+        assert_eq!(
+            left_and_given_up(&cloud.durable(1, 1).unwrap()),
+            (Vec::new(), 1)
+        );
+        assert_eq!(
+            left_and_given_up(&cloud.durable(2, 2).unwrap()),
+            (alloc::vec![3], 1)
+        );
+        let mut restored = open_server(4);
+        restored.enable_checkpoints();
+        let released = restored.restore(&state, &[], 2, true, CLOCKS).unwrap();
+        assert_eq!(left_and_given_up(&released), (alloc::vec![3], 2));
+        assert_eq!(restored.stands_under("phone/a1"), Some(9));
+    }
+
+    /// docs/adr/0113, D4: an envelope is judged by the incarnation its edge took it in under
+    /// whatever the receipt of its instance's binding, so one made under an incarnation that ended is
+    /// fenced and changes nothing: no window is made for it, and the instance stands as it did. One
+    /// of a peer that is no instance has no incarnation to be judged by. Red if only a binding that
+    /// receives durably judges it: the event of the ended incarnation is then the machine's.
+    #[test]
+    fn an_instance_under_a_transport_receipt_is_fenced_as_one_judged_by_records_is() {
+        let mut cloud = open_server(4);
+        cloud
+            .receive_member("phone/a1", 9, standing(9), numbered(1), 0)
+            .unwrap();
+        let window = cloud.inbound.senders();
+        for of in [standing(7), standing(9)] {
+            assert_eq!(
+                cloud.receive_member("phone/a1", 7, of, numbered(2), 1),
+                Err(RouterError::Fenced {
+                    peer: "phone/a1".to_string(),
+                    incarnation: 7,
+                    current: 9,
+                })
+            );
+        }
+        assert_eq!(cloud.inbound.senders(), window);
+        assert_eq!(cloud.stands_under("phone/a1"), Some(9));
+        assert!(
+            matches!(
+                cloud
+                    .receive_member("phone/a1", 9, standing(9), numbered(2), 2)
+                    .unwrap()
+                    .as_slice(),
+                [Effect::Deliver { .. }]
+            ),
+            "the number the fenced one had is free"
+        );
+        assert_eq!(
+            cloud.receive_member("alice", 9, standing(9), force_request_by("alice"), 3),
+            Err(RouterError::NoInstance("alice".to_string()))
+        );
+    }
+
+    /// docs/adr/0116, D1: what waits for the link of an instance whose incarnation ended ends with
+    /// it: each event is given up, and a request, which the last incarnation answers no more, is
+    /// SCE_MESH.md section 16.7 row 5 and no second row for its envelope. What waits when the first
+    /// incarnation is told stays, since whoever stands is whom it was sent to. Red if the queue
+    /// outlives the incarnation: the link's next readiness hands it to the next.
+    #[test]
+    fn what_waits_for_the_link_of_an_ended_incarnation_ends_with_it() {
+        let mut cloud = https_server();
+        cloud
+            .open_machine(
+                "phone",
+                PeerConfig {
+                    transport: "https",
+                    responders: Responders::Instance,
+                    ..UNORDERED
+                },
+                4,
+            )
+            .unwrap();
+        assert!(reminded(&mut cloud, 1).is_empty(), "the link is not ready");
+        assert!(cloud.stand("phone/a1", standing(7)).is_empty());
+        assert!(matches!(
+            cloud.invoke(&ask("mesh://phone/a1", None), WIRE, [2; 16], 0, 0),
+            Ok(Invoked::Started(effects)) if effects.is_empty()
+        ));
+        let ended = cloud.stand("phone/a1", standing(9));
+        let [Effect::Raise {
+            peer: Some(peer),
+            signal: Signal::InvokeChildLost { .. },
+        }, given_up @ ..] = ended.as_slice()
+        else {
+            panic!("expected the request to be lost first, got {ended:?}");
+        };
+        assert_eq!(peer, "phone/a1");
+        assert_eq!(left_and_given_up(given_up), (Vec::new(), 1), "the event");
+        assert!(cloud.stand("phone/a1", standing(9)).is_empty(), "told once");
+        assert!(
+            cloud.peer_ready("phone/a1", 1).unwrap().is_empty(),
+            "nothing waits for the next incarnation"
+        );
+    }
+
     /// docs/formal/OpenInstances.tla, `OpenInstances_without_durable_mark` and `SCrash`: the
     /// records are in the checkpoint with the mark the store held, so a process that restores it
     /// answers a repeat from them and does not run it again; a record is dropped only once the
@@ -4718,7 +5046,7 @@ mod tests {
                 force_request_by("alice"),
                 0
             ),
-            Err(RouterError::NotDurable("alice".to_string()))
+            Err(RouterError::NoInstance("alice".to_string()))
         );
         assert_eq!(
             open_server(4).receive_durably("phone"),
@@ -5453,6 +5781,7 @@ mod tests {
                 unacked: Vec::new(),
                 received: None,
                 waiting: Vec::new(),
+                under: None,
             }],
             ..RouterState::default()
         };

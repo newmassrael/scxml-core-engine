@@ -343,6 +343,7 @@ struct HeldAppend {
     client: String,
     incarnation: String,
     sender: Option<String>,
+    under: Option<u64>,
     envelope: Vec<u8>,
 }
 
@@ -367,6 +368,7 @@ impl HeldWrite {
                     client: append.client.to_string(),
                     incarnation: append.incarnation.to_string(),
                     sender: append.sender.map(str::to_string),
+                    under: append.under,
                     envelope: append.envelope.to_vec(),
                 })
                 .collect(),
@@ -419,6 +421,7 @@ impl HeldWrite {
                 client: &append.client,
                 incarnation: &append.incarnation,
                 sender: append.sender.as_deref(),
+                under: append.under,
                 envelope: &append.envelope,
             })
             .collect()

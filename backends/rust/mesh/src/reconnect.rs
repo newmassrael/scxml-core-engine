@@ -30,12 +30,11 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use crate::endpoint::{Transport, TransportFailure};
+use crate::endpoint::{Sending, Transport, TransportFailure};
 use crate::inbox::{
     check_machine_name, open_into, ClientError, ZenohClient, ZenohError, ZenohEvents,
 };
 use crate::link::LinkEvent;
-use crate::outbound::Attempts;
 
 /// How a new client is made each time a session has to be opened: the first, and every one after
 /// an end. The factory knows the router; a harness or a host makes one that dials it.
@@ -233,15 +232,15 @@ impl Transport for ReconnectingTransport {
         }
     }
 
-    /// The current session's transmission, its attempts handed on, under the same lock.
+    /// The current session's transmission, what the endpoint knows of the envelope handed on, under
+    /// the same lock.
     fn transmit_attempt(
         &mut self,
         peer: &str,
-        bytes: &[u8],
-        attempts: Attempts,
+        sending: Sending<'_>,
     ) -> Result<(), TransportFailure> {
         match locked(&self.slot).as_mut() {
-            Some(transport) => transport.transmit_attempt(peer, bytes, attempts),
+            Some(transport) => transport.transmit_attempt(peer, sending),
             None => Err(reopening()),
         }
     }

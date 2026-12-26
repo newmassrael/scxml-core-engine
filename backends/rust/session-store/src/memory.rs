@@ -269,12 +269,28 @@ impl Records {
     }
 
     /// Append `appends` at `now_ms`, each to its client's outbox, opened in the append's
-    /// incarnation when it is not held, each sent by a session of `machine`.
-    fn append(&mut self, machine: &str, appends: &[Append<'_>], now_ms: u64) -> Vec<Appended> {
+    /// incarnation when it is not held, each sent by a session of `machine`. One written for an
+    /// incarnation its client no longer stands under is let go in place of it.
+    fn append(
+        &mut self,
+        machine: &str,
+        appends: &[Append<'_>],
+        now_ms: u64,
+    ) -> Vec<Option<Appended>> {
         let at_ms = moment(now_ms);
         appends
             .iter()
             .map(|append| {
+                if !judge::receives(self.members.get(append.client), append.under) {
+                    let entry = OutboxEntry {
+                        number: 0,
+                        at_ms,
+                        sender: append.sender.map(str::to_string),
+                        envelope: append.envelope.to_vec(),
+                    };
+                    self.let_go(machine, append.client, &entry);
+                    return None;
+                }
                 let head = self
                     .heads
                     .entry(append.client.to_string())
@@ -298,13 +314,46 @@ impl Records {
                         envelope: append.envelope.to_vec(),
                     },
                 );
-                Appended {
+                Some(Appended {
                     client: append.client.to_string(),
                     incarnation,
                     number,
-                }
+                })
             })
             .collect()
+    }
+
+    /// Let go of `entry`, which a session of `machine` sent `client` and which is not delivered:
+    /// a note for that session, which makes it due at once, while the store holds it. One that
+    /// ended has no next run.
+    fn let_go(&mut self, machine: &str, client: &str, entry: &OutboxEntry) {
+        let Some(sender) = entry
+            .sender
+            .as_deref()
+            .map(|sender| session(machine, sender))
+        else {
+            return;
+        };
+        if !self.sessions.contains_key(&sender) {
+            return;
+        }
+        let id = self.next_number();
+        if let Some(stored) = self.sessions.get_mut(&sender) {
+            stored.earliest_due = Some(rules::DUE_AT_ONCE);
+        }
+        self.notes.insert(
+            id,
+            NoteRow {
+                session: sender,
+                note: Note {
+                    id,
+                    client: client.to_string(),
+                    number: entry.number,
+                    at_ms: entry.at_ms,
+                    envelope: entry.envelope.clone(),
+                },
+            },
+        );
     }
 
     /// The outbox of `client`, if one is held.
@@ -336,33 +385,8 @@ impl Records {
         for entry in old {
             let place = (client.to_string(), entry.number);
             self.entries.remove(&place);
-            // A note is for the session of the machine that sent the entry, while the store holds
-            // it: one that ended has no next run.
             let machine = self.senders.remove(&place).unwrap_or_default();
-            let noted = entry
-                .sender
-                .as_deref()
-                .map(|sender| session(&machine, sender))
-                .filter(|sender| self.sessions.contains_key(sender));
-            if let Some(sender) = noted {
-                let id = self.next_number();
-                self.notes.insert(
-                    id,
-                    NoteRow {
-                        session: sender.clone(),
-                        note: Note {
-                            id,
-                            client: client.to_string(),
-                            number: entry.number,
-                            at_ms: entry.at_ms,
-                            envelope: entry.envelope.clone(),
-                        },
-                    },
-                );
-                if let Some(stored) = self.sessions.get_mut(&sender) {
-                    stored.earliest_due = Some(rules::DUE_AT_ONCE);
-                }
-            }
+            self.let_go(&machine, client, &entry);
             expiry.expired.push(Expired {
                 client: client.to_string(),
                 entry,
@@ -1262,7 +1286,11 @@ impl SessionStore for MemoryStore {
             .collect())
     }
 
-    fn append(&self, appends: &[Append<'_>], now_ms: u64) -> Result<Vec<Appended>, Failure> {
+    fn append(
+        &self,
+        appends: &[Append<'_>],
+        now_ms: u64,
+    ) -> Result<Vec<Option<Appended>>, Failure> {
         Ok(self.records().append(&self.machine, appends, now_ms))
     }
 

@@ -484,26 +484,33 @@ impl Outboxes {
         }
     }
 
-    /// A write appended `appended` at `at_ms`, the envelopes `envelopes` in the same order: keep
-    /// them for the clients' exchanges, give back the places they took when they were `reserved`
-    /// at admit (an answer the host made in a session's place took none), and wake each client's
-    /// held exchange.
-    pub fn committed(
+    /// A write was `given` envelopes at `at_ms`, each with its client, and answered for each in the
+    /// same order what it appended, or `None` for one its client's outbox did not take, which was
+    /// written for an incarnation of the client that ended (docs/adr/0116, D1): keep what was
+    /// appended for the clients' exchanges, give back the places all of them took when they were
+    /// `reserved` at admit (an answer the host made in a session's place took none), count what no
+    /// outbox took among the envelopes let go undelivered, and wake each held exchange of a client
+    /// that something was appended for.
+    pub fn committed<'a>(
         &self,
-        appended: &[Appended],
-        envelopes: &[Vec<u8>],
+        appended: &[Option<Appended>],
+        given: impl IntoIterator<Item = (&'a str, &'a [u8])>,
         at_ms: u64,
         reserved: bool,
     ) {
+        self.count_expired(appended.iter().filter(|kept| kept.is_none()).count());
         let mut woken: Vec<String> = Vec::new();
         {
             let mut clients = lock(&self.clients);
-            for (kept, envelope) in appended.iter().zip(envelopes) {
-                let client = clients.entry(kept.client.clone()).or_default();
+            for (kept, (peer, envelope)) in appended.iter().zip(given) {
+                let client = clients.entry(peer.to_string()).or_default();
                 let before = client.depth();
                 if reserved {
                     client.reserved = client.reserved.saturating_sub(1);
                 }
+                let Some(kept) = kept else {
+                    continue;
+                };
                 // An outbox the process holds none of is read at its first use, this append among
                 // its entries.
                 client.tell(Told::Appended {
@@ -511,12 +518,12 @@ impl Outboxes {
                     entry: Cached {
                         number: kept.number,
                         at_ms,
-                        envelope: envelope.clone(),
+                        envelope: envelope.to_vec(),
                     },
                 });
                 self.moved(before, client.depth());
-                if !woken.contains(&kept.client) {
-                    woken.push(kept.client.clone());
+                if !woken.iter().any(|woken| woken == peer) {
+                    woken.push(peer.to_string());
                 }
             }
         }
@@ -694,7 +701,7 @@ impl Outboxes {
         self.moved(before, slot.depth());
     }
 
-    /// Count `expired` envelopes the store let go of undelivered.
+    /// Count `expired` envelopes the store let go of undelivered, or took into no outbox.
     fn count_expired(&self, expired: usize) {
         if expired > 0 {
             let expired = u64::try_from(expired).unwrap_or(u64::MAX);
@@ -797,7 +804,7 @@ mod tests {
 
     /// The one-byte envelope `byte` appended for the phone in `store` at `at_ms`, as a write of any
     /// process appends one, and the bytes it is.
-    fn append(store: &MemoryStore, byte: u8, at_ms: u64) -> (Vec<Appended>, [Vec<u8>; 1]) {
+    fn append(store: &MemoryStore, byte: u8, at_ms: u64) -> (Vec<Option<Appended>>, [u8; 1]) {
         let envelope = [byte];
         let appended = store
             .append(
@@ -805,12 +812,18 @@ mod tests {
                     client: PHONE,
                     incarnation: FIRST,
                     sender: None,
+                    under: None,
                     envelope: &envelope,
                 }],
                 at_ms,
             )
             .expect("an append");
-        (appended, [envelope.to_vec()])
+        (appended, envelope)
+    }
+
+    /// Tell `outboxes` that the write that appended `sent` at `at_ms` is durable.
+    fn told(outboxes: &Outboxes, sent: &(Vec<Option<Appended>>, [u8; 1]), at_ms: u64) {
+        outboxes.committed(&sent.0, [(PHONE, sent.1.as_slice())], at_ms, false);
     }
 
     /// The first number the phone is answered, and the envelopes behind it.
@@ -838,9 +851,9 @@ mod tests {
         let second = append(&store, 2, 0);
         let third = append(&store, 3, 0);
 
-        outboxes.committed(&second.0, &second.1, 0, false);
+        told(&outboxes, &second, 0);
         assert_eq!(answered(&outboxes), (None, vec![]));
-        outboxes.committed(&third.0, &third.1, 0, false);
+        told(&outboxes, &third, 0);
         assert_eq!(answered(&outboxes), (None, vec![]));
         assert_eq!(
             outboxes.next_expiry_ms(),
@@ -848,15 +861,56 @@ mod tests {
             "one that waits comes to expire as the others do"
         );
 
-        outboxes.committed(&first.0, &first.1, 0, false);
+        told(&outboxes, &first, 0);
         assert_eq!(answered(&outboxes), (Some(1), vec![1, 2, 3]));
 
         // What the phone was handed is all an acknowledgement of it deletes.
         outboxes.acknowledge(PHONE, FIRST, 3, 0).expect("the store");
         assert_eq!(answered(&outboxes), (None, vec![]));
         let fourth = append(&store, 4, 0);
-        outboxes.committed(&fourth.0, &fourth.1, 0, false);
+        told(&outboxes, &fourth, 0);
         assert_eq!(answered(&outboxes), (Some(4), vec![4]));
+    }
+
+    /// docs/adr/0116, D1: an envelope written for an incarnation of its client that ended is in no
+    /// outbox, and the write that was given it says so: its place in the window is given back, it is
+    /// counted among those let go undelivered, and no exchange carries it or is woken for it. Red if
+    /// the place stays taken: the window then fills with envelopes no acknowledgement deletes; and
+    /// if what a write did not append is told as appended.
+    #[test]
+    fn an_envelope_no_outbox_took_gives_its_place_back_and_is_carried_by_nothing() {
+        let store = MemoryStore::new();
+        let recording = Arc::new(Recording::default());
+        let outboxes = Outboxes::new(
+            Arc::new(Committer::observed(
+                Arc::new(store.clone()),
+                Duration::ZERO,
+                Arc::clone(&recording) as Arc<dyn Metrics>,
+            )),
+            [(
+                PHONE.to_string(),
+                OutboxBinding {
+                    window: 1,
+                    retain_ms: RETAIN_MS,
+                },
+            )]
+            .into_iter()
+            .collect(),
+        );
+        open(&outboxes);
+        let woken = Arc::new(Mutex::new(Vec::new()));
+        let wakes = Arc::clone(&woken);
+        outboxes.watch(Arc::new(move |client: &str| {
+            lock(&wakes).push(client.to_string());
+        }));
+        outboxes.reserve(PHONE).expect("a place");
+        assert_eq!(outboxes.reserve(PHONE), Err(1), "the window is full");
+
+        outboxes.committed(&[None], [(PHONE, [9].as_slice())], 0, true);
+        assert_eq!(answered(&outboxes), (None, vec![]));
+        assert!(lock(&woken).is_empty(), "nothing arrived");
+        assert_eq!(recording.counted(Counter::OutboxExpiries), 1);
+        outboxes.reserve(PHONE).expect("the place it gave back");
     }
 
     /// The entry another process appended is told to no thread of this one. Red if the exchange
@@ -869,7 +923,7 @@ mod tests {
         open(&outboxes);
         append(&store, 1, 0);
         let second = append(&store, 2, 0);
-        outboxes.committed(&second.0, &second.1, 0, false);
+        told(&outboxes, &second, 0);
         assert_eq!(answered(&outboxes), (None, vec![]));
         assert!(outboxes.holds(PHONE), "the exchange held meanwhile ends");
         open(&outboxes);
@@ -885,8 +939,8 @@ mod tests {
         let first = append(&store, 1, 0);
         let second = append(&store, 2, 0);
         open(&outboxes);
-        outboxes.committed(&second.0, &second.1, 0, false);
-        outboxes.committed(&first.0, &first.1, 0, false);
+        told(&outboxes, &second, 0);
+        told(&outboxes, &first, 0);
         assert_eq!(answered(&outboxes), (Some(1), vec![1, 2]));
     }
 
@@ -920,14 +974,14 @@ mod tests {
         append(&store, 1, 0);
         let second = append(&store, 2, 0);
         append(&store, 3, 20);
-        outboxes.committed(&second.0, &second.1, 0, false);
+        told(&outboxes, &second, 0);
         let expiry = outboxes.expire(PHONE, RETAIN_MS + 1, 8).expect("the store");
         assert_eq!(expiry.expired.len(), 2);
         assert!(!expiry.closed, "the third entry is kept");
         assert_eq!(outboxes.next_expiry_ms(), None);
 
         let fourth = append(&store, 4, 20);
-        outboxes.committed(&fourth.0, &fourth.1, 20, false);
+        told(&outboxes, &fourth, 20);
         outboxes.acknowledge(PHONE, FIRST, 4, 0).expect("the store");
         assert_eq!(outboxes.next_expiry_ms(), None);
         assert!(!outboxes.holds(PHONE));
@@ -985,7 +1039,7 @@ mod tests {
         // What is sent from now on is the next one's, and a late exchange of the last changes
         // nothing of what the process holds for it.
         let sent = append(&store, 2, 20);
-        processes[0].committed(&sent.0, &sent.1, 20, false);
+        told(&processes[0], &sent, 20);
         processes[0]
             .open(PHONE, Some(first), FIRST, 20)
             .expect("the outbox opened");
@@ -1034,7 +1088,7 @@ mod tests {
             .open(PHONE, Some(second), SECOND, RETAIN_MS)
             .expect("the outbox opened");
         let sent = append(&store, 2, RETAIN_MS);
-        outboxes.committed(&sent.0, &sent.1, RETAIN_MS, false);
+        told(&outboxes, &sent, RETAIN_MS);
         outboxes.ended(PHONE, first, 0);
         assert_eq!(answered(&outboxes), (Some(1), vec![2]));
         assert_eq!(recording.counted(Counter::OutboxExpiries), 1);
@@ -1159,7 +1213,7 @@ mod tests {
             let store = store.clone();
             move |outboxes| {
                 let third = append(&store, 3, 0);
-                outboxes.committed(&third.0, &third.1, 0, false);
+                told(outboxes, &third, 0);
                 outboxes.acknowledge(PHONE, FIRST, 1, 0).expect("the store");
             }
         });

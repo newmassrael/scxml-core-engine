@@ -100,7 +100,7 @@ type Breakage = (&'static str, fn(&mut serde_json::Value));
 fn the_checkpoint_schema_rejects_what_the_core_does_not_write() {
     let checkpoint = checkpoint_schema();
     let (_, valid) = instances().remove(0);
-    let broken: [Breakage; 11] = [
+    let broken: [Breakage; 13] = [
         ("another format", |v| v["format"] = serde_json::json!(2)),
         ("a number as a JSON number", |v| {
             v["checkpoint"] = serde_json::json!(7)
@@ -125,6 +125,12 @@ fn the_checkpoint_schema_rejects_what_the_core_does_not_write() {
         }),
         ("a waiting request named by no 16-byte id", |v| {
             v["endpoints"][0]["peers"][0]["waiting"][0] = serde_json::json!("0505")
+        }),
+        ("an incarnation known as a JSON number", |v| {
+            v["endpoints"][0]["peers"][1]["under"] = serde_json::json!(12)
+        }),
+        ("an envelope written for no incarnation's number", |v| {
+            v["endpoints"][0]["unreleased"][2]["under"] = serde_json::json!("n1")
         }),
         ("a subscription's cursor of no form", |v| {
             v["endpoints"][0]["values"][0]["held"]["held"][0]["cursor"] = serde_json::json!({

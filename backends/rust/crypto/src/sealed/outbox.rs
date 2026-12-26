@@ -9,7 +9,8 @@
 //! session's version is. The sending session is kept as its entry beside the record, so the notes
 //! an expiry writes are found by the entry of the session they are for, and its name inside the
 //! record. The incarnation an outbox numbers in is kept as it is: a random text the client is
-//! shown on every exchange.
+//! shown on every exchange. The incarnation of the client's membership an envelope is written for is
+//! given as it is too, a number of the wrapped store's own, which that store judges.
 
 use sce_forge_runtime::cbor::{
     read_array_len, read_bytes, read_text, write_array_head, write_bytes, write_text,
@@ -33,6 +34,7 @@ const PAGE: usize = 256;
 pub(super) struct SealedAppend {
     client: String,
     sender: Option<String>,
+    under: Option<u64>,
     record: Vec<u8>,
 }
 
@@ -43,6 +45,7 @@ impl SealedAppend {
             client: &self.client,
             incarnation,
             sender: self.sender.as_deref(),
+            under: self.under,
             envelope: &self.record,
         }
     }
@@ -109,6 +112,7 @@ impl<S> Sealed<S> {
                 Ok(SealedAppend {
                     client,
                     sender: append.sender.map(|sender| self.digest_of(sender)),
+                    under: append.under,
                     record,
                 })
             })
@@ -117,13 +121,18 @@ impl<S> Sealed<S> {
 
     /// `appended`, which the wrapped store answered for the appends of `appends`, named by the
     /// clients' names.
-    pub(super) fn named(appended: Vec<Appended>, appends: &[Append<'_>]) -> Vec<Appended> {
+    pub(super) fn named(
+        appended: Vec<Option<Appended>>,
+        appends: &[Append<'_>],
+    ) -> Vec<Option<Appended>> {
         appended
             .into_iter()
             .zip(appends)
-            .map(|(kept, append)| Appended {
-                client: append.client.to_string(),
-                ..kept
+            .map(|(kept, append)| {
+                kept.map(|kept| Appended {
+                    client: append.client.to_string(),
+                    ..kept
+                })
             })
             .collect()
     }
@@ -228,7 +237,7 @@ impl<S: SessionStore> Sealed<S> {
         &self,
         appends: &[Append<'_>],
         now_ms: u64,
-    ) -> Result<Vec<Appended>, Failure> {
+    ) -> Result<Vec<Option<Appended>>, Failure> {
         let sealed = self.seal_appends(appends)?;
         let given: Vec<Append<'_>> = sealed
             .iter()

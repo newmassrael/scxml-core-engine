@@ -53,6 +53,7 @@ fn appends<'a>(
             client,
             incarnation: FIRST,
             sender,
+            under: None,
             envelope,
         })
         .collect()
@@ -74,9 +75,16 @@ fn held(store: &impl SessionStore, client: &str) -> Vec<(u64, Vec<u8>)> {
         .unwrap_or_default()
 }
 
-/// The numbers of `appended`.
-fn numbers(appended: &[Appended]) -> Vec<u64> {
-    appended.iter().map(|kept| kept.number).collect()
+/// The append at `place` of `appended`, every one of which was kept.
+fn kept(appended: &[Option<Appended>], place: usize) -> &Appended {
+    appended[place].as_ref().expect("an append that was kept")
+}
+
+/// The numbers of `appended`, every one of which was kept.
+fn numbers(appended: &[Option<Appended>]) -> Vec<u64> {
+    (0..appended.len())
+        .map(|place| kept(appended, place).number)
+        .collect()
 }
 
 fn lease(store: &impl SessionStore, key: &str) -> Lease {
@@ -108,6 +116,7 @@ pub fn an_outbox_is_appended_to_by_its_sessions_write_or_not_at_all(harness: &im
         written
             .appended
             .iter()
+            .flatten()
             .all(|kept| kept.client == "phone" && kept.incarnation == FIRST),
         "{:?}",
         written.appended
@@ -167,6 +176,7 @@ pub fn an_outbox_is_appended_to_by_its_sessions_write_or_not_at_all(harness: &im
                         client: "phone",
                         incarnation: SECOND,
                         sender: Some("k"),
+                        under: None,
                         envelope: b"three",
                     },
                     other,
@@ -178,10 +188,11 @@ pub fn an_outbox_is_appended_to_by_its_sessions_write_or_not_at_all(harness: &im
         .expect("a write from the session's version");
     assert_eq!(numbers(&next.appended), vec![3, 1]);
     assert_eq!(
-        next.appended[0].incarnation, FIRST,
+        kept(&next.appended, 0).incarnation,
+        FIRST,
         "an outbox the store holds keeps its own incarnation"
     );
-    assert_eq!(next.appended[1].incarnation, SECOND);
+    assert_eq!(kept(&next.appended, 1).incarnation, SECOND);
     assert_eq!(held(&store, "tablet"), vec![(1, b"four".to_vec())]);
     assert_eq!(
         store
@@ -215,6 +226,7 @@ const SECOND_APPEND: Append<'static> = Append {
     client: "tablet",
     incarnation: SECOND,
     sender: None,
+    under: None,
     envelope: b"four",
 };
 
@@ -240,19 +252,20 @@ pub fn an_outbox_is_opened_once_and_numbers_on(harness: &impl Harness) {
     assert_eq!(again.incarnation, FIRST, "the first incarnation is kept");
 
     let other = harness.handle();
-    let kept = other
+    let alone = other
         .append(
             &[Append {
                 client: "phone",
                 incarnation: SECOND,
                 sender: None,
+                under: None,
                 envelope: b"by no session",
             }],
             700,
         )
         .expect("an append under no session");
-    assert_eq!(numbers(&kept), vec![1]);
-    assert_eq!(kept[0].incarnation, FIRST);
+    assert_eq!(numbers(&alone), vec![1]);
+    assert_eq!(kept(&alone, 0).incarnation, FIRST);
     let session = lease(&store, "k");
     let after = appends("phone", Some("k"), &[b"by a session"]);
     let written = store
@@ -472,13 +485,15 @@ pub fn an_old_entry_expires_and_its_sender_is_noted(harness: &impl Harness) {
                 client: "phone",
                 incarnation: SECOND,
                 sender: None,
+                under: None,
                 envelope: b"anew",
             }],
             30_000,
         )
         .expect("an append to a closed outbox");
+    let reopened = kept(&reopened, 0);
     assert_eq!(
-        (reopened[0].incarnation.as_str(), reopened[0].number),
+        (reopened.incarnation.as_str(), reopened.number),
         (SECOND, 1),
         "a closed outbox opens anew, in another incarnation"
     );
@@ -674,7 +689,7 @@ pub fn a_batch_appends_and_acknowledges_item_by_item(harness: &impl Harness) {
                 vec![3],
                 "a refused item of the batch took a number"
             );
-            assert_eq!(written.appended[0].incarnation, FIRST);
+            assert_eq!(kept(&written.appended, 0).incarnation, FIRST);
         }
         other => panic!("a kept item of a batch gave {other:?}"),
     }

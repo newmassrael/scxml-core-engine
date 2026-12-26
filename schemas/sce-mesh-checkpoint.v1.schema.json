@@ -85,7 +85,8 @@
             "properties": {
               "peer": { "type": "string", "minLength": 1 },
               "seq": { "description": "Its sequence number, or null when it carries none.", "oneOf": [{ "$ref": "#/definitions/count" }, { "type": "null" }] },
-              "envelope": { "$ref": "#/definitions/bytes" }
+              "envelope": { "$ref": "#/definitions/bytes" },
+              "under": { "description": "The incarnation of the instance the peer is that it was written for (docs/adr/0116, D1): a restore releases it to no other. Absent when the peer is no instance, or its incarnation was not told.", "$ref": "#/definitions/count" }
             }
           }
         },
@@ -226,7 +227,8 @@
           "type": "array",
           "minItems": 1,
           "items": { "$ref": "#/definitions/id" }
-        }
+        },
+        "under": { "description": "The latest incarnation the instance the peer is was known to stand under (docs/adr/0116, D1). Absent for a peer that is no instance, and for one whose incarnation was not told.", "$ref": "#/definitions/count" }
       }
     },
     "sender": {

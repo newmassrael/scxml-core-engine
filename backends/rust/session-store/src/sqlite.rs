@@ -1109,7 +1109,11 @@ impl SessionStore for SqliteStore {
         Ok(decided)
     }
 
-    fn append(&self, appends: &[Append<'_>], now_ms: u64) -> Result<Vec<Appended>, Failure> {
+    fn append(
+        &self,
+        appends: &[Append<'_>],
+        now_ms: u64,
+    ) -> Result<Vec<Option<Appended>>, Failure> {
         let mut connection = self.writing()?;
         let transaction = begin(&mut connection)?;
         let appended = append_in(&transaction, &self.machine, appends, now_ms)?;
@@ -1659,16 +1663,33 @@ fn acknowledge_in(
 
 /// Append `appends` at `now_ms` in the transaction `connection` holds, each to its client's
 /// outbox, opened in the append's incarnation when the store holds none for the client, each sent
-/// by a session of `machine`.
+/// by a session of `machine`. One written for an incarnation its client no longer stands under is
+/// let go in place of it.
 fn append_in(
     connection: &Connection,
     machine: &str,
     appends: &[Append<'_>],
     now_ms: u64,
-) -> rusqlite::Result<Vec<Appended>> {
+) -> rusqlite::Result<Vec<Option<Appended>>> {
     let at_ms = moment(now_ms);
     let mut appended = Vec::with_capacity(appends.len());
     for append in appends {
+        // The member is read only for an envelope that names an incarnation of one.
+        let receives = match append.under {
+            None => true,
+            under => judge::receives(member_of(connection, append.client)?.as_ref(), under),
+        };
+        if !receives {
+            let entry = OutboxEntry {
+                number: 0,
+                at_ms,
+                sender: append.sender.map(str::to_string),
+                envelope: append.envelope.to_vec(),
+            };
+            let_go(connection, machine, append.client, &entry)?;
+            appended.push(None);
+            continue;
+        }
         connection
             .prepare_cached(
                 "INSERT OR IGNORE INTO outbox_heads (client, incarnation, next, touched_ms) \
@@ -1696,13 +1717,52 @@ fn append_in(
                 append.envelope,
                 machine,
             ))?;
-        appended.push(Appended {
+        appended.push(Some(Appended {
             client: append.client.to_string(),
             incarnation,
             number,
-        });
+        }));
     }
     Ok(appended)
+}
+
+/// Let go of `entry`, which a session of `machine` sent `client` and which is not delivered, in the
+/// transaction `connection` holds: a note for that session, which makes it due at once, while the
+/// store holds it. One that ended has no next run.
+fn let_go(
+    connection: &Connection,
+    machine: &str,
+    client: &str,
+    entry: &OutboxEntry,
+) -> rusqlite::Result<()> {
+    let Some(sender) = &entry.sender else {
+        return Ok(());
+    };
+    if version_of(connection, machine, sender)? == 0 {
+        return Ok(());
+    }
+    let id = next_number(connection)?;
+    connection
+        .prepare_cached(
+            "INSERT INTO outbox_notes \
+             (id, machine, session, client, number, at_ms, envelope) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        )?
+        .execute((
+            id,
+            machine,
+            sender,
+            client,
+            entry.number,
+            entry.at_ms,
+            &entry.envelope,
+        ))?;
+    connection
+        .prepare_cached(
+            "UPDATE sessions SET earliest_due = ?3 WHERE machine = ?1 AND session = ?2",
+        )?
+        .execute((machine, sender, rules::DUE_AT_ONCE))?;
+    Ok(())
 }
 
 /// What [`SessionStore::expire`] does to the outbox of `client`, in the transaction `connection`
@@ -1729,35 +1789,7 @@ fn expire_in(
         connection
             .prepare_cached("DELETE FROM outbox_entries WHERE client = ?1 AND number = ?2")?
             .execute((client, entry.number))?;
-        // A note is written for a session the store holds, of the machine that sent the
-        // entry: one that ended has no next run.
-        let noted = match &entry.sender {
-            Some(sender) if version_of(connection, &machine, sender)? != 0 => Some(sender),
-            _ => None,
-        };
-        if let Some(sender) = noted {
-            let id = next_number(connection)?;
-            connection
-                .prepare_cached(
-                    "INSERT INTO outbox_notes \
-                     (id, machine, session, client, number, at_ms, envelope) \
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                )?
-                .execute((
-                    id,
-                    machine.as_str(),
-                    sender,
-                    client,
-                    entry.number,
-                    entry.at_ms,
-                    &entry.envelope,
-                ))?;
-            connection
-                .prepare_cached(
-                    "UPDATE sessions SET earliest_due = ?3 WHERE machine = ?1 AND session = ?2",
-                )?
-                .execute((machine.as_str(), sender, rules::DUE_AT_ONCE))?;
-        }
+        let_go(connection, &machine, client, &entry)?;
         expiry.expired.push(Expired {
             client: client.to_string(),
             entry,

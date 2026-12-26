@@ -241,17 +241,17 @@ use sce_rust_runtime::json::{self, Value};
 use sce_rust_runtime::saved_state::{SavedInvokes, SavedState};
 use sce_rust_runtime::{Follower, ObservedChange, Principal, RevokedPerson};
 use sce_rust_session_store::{
-    AcquireError, Actor, Append, Change, Conflict, Ended, Enqueue, Expired, Fact, FactData,
-    Failure, FailureKind, Held, HeldLease, Journal, JournalStore, LeaseError, MembershipStore,
-    Observed, PersonKey, Published, PublishingStore, QueueStore, Read, SessionStore, Under, Write,
-    WriteError, Written, LATEST_MOMENT,
+    AcquireError, Actor, Append, Appended, Change, Conflict, Ended, Enqueue, Expired, Fact,
+    FactData, Failure, FailureKind, Held, HeldLease, Journal, JournalStore, LeaseError,
+    MembershipStore, Observed, PersonKey, Published, PublishingStore, QueueStore, Read,
+    SessionStore, Under, Write, WriteError, Written, LATEST_MOMENT,
 };
 use sha2::{Digest, Sha256};
 
 use crate::checkpoint::{self, Checkpoint, EndpointSection, LoadError, Unreleased};
 use crate::commit::{Committer, HeldWrite};
 use crate::endpoint::{
-    Endpoint, EngineCall, Environment, SharedEndpoint, Transport, TransportFailure,
+    Endpoint, EngineCall, Environment, Sending, SharedEndpoint, Transport, TransportFailure,
 };
 use crate::generated::envelope::Envelope;
 use crate::generated::pattern_kind::PatternKind;
@@ -260,7 +260,6 @@ use crate::generated::rpc_status::RpcStatus;
 use crate::health::Health;
 use crate::inbound::ConfigError;
 use crate::key;
-use crate::outbound::Attempts;
 use crate::outbox::Outboxes;
 use crate::peers::{instance_of, Machine, PeerLink, Sessions};
 use crate::queues::Queues;
@@ -559,10 +558,13 @@ pub enum PoolError {
         event: String,
         reason: String,
     },
-    /// The envelope numbered `number` in `client`'s outbox, appended at `at_ms`, was kept longer
-    /// than the binding's `retain_ms` without `client` acknowledging it, and the store let it go
-    /// (docs/adr/0109, D10). `sender`, the session that sent it, is told at its next run, as
-    /// SCE_MESH.md section 16.7 row 15; `None` for an answer the pool made in a session's place.
+    /// The envelope numbered `number` in `client`'s outbox, appended at `at_ms`, was let go by the
+    /// store without `client` acknowledging it: it was kept longer than the binding's `retain_ms`
+    /// (docs/adr/0109, D10), or `client` is an instance whose incarnation ended (docs/adr/0116,
+    /// D1). Under the number `0`, which no outbox gives, it was never in one: it was written for an
+    /// incarnation that had ended when the store was given it, at `at_ms`. `sender`, the session that
+    /// sent it, is told at its next run, as SCE_MESH.md section 16.7 row 15; `None` for an answer the
+    /// pool made in a session's place.
     OutboxExpired {
         client: String,
         number: u64,
@@ -597,18 +599,17 @@ pub struct SessionTransport<T> {
 
 impl<T: Transport> Transport for SessionTransport<T> {
     fn transmit(&mut self, peer: &str, bytes: &[u8]) -> Result<(), TransportFailure> {
-        self.transmit_attempt(peer, bytes, Attempts::default())
+        self.transmit_attempt(peer, Sending::new(bytes))
     }
 
-    /// The pool's own transport's transmission, its attempts handed on, after the request it
-    /// carries is noted and unless a durable outbox keeps it.
+    /// The pool's own transport's transmission, what the endpoint knows of the envelope handed on,
+    /// after the request it carries is noted and unless a durable outbox keeps it.
     fn transmit_attempt(
         &mut self,
         peer: &str,
-        bytes: &[u8],
-        attempts: Attempts,
+        sending: Sending<'_>,
     ) -> Result<(), TransportFailure> {
-        if let Some(wire_id) = request_id(bytes) {
+        if let Some(wire_id) = request_id(sending.bytes) {
             lock(&self.replies).insert(wire_id, self.key.clone());
         }
         // A client with a durable outbox has every envelope a checkpoint released in its outbox
@@ -622,7 +623,7 @@ impl<T: Transport> Transport for SessionTransport<T> {
         {
             return Ok(());
         }
-        lock(&self.inner).transmit_attempt(peer, bytes, attempts)
+        lock(&self.inner).transmit_attempt(peer, sending)
     }
 
     /// The pool's own transport's way to one member (docs/adr/0085, section 3.4). A pooled machine
@@ -715,6 +716,9 @@ struct Settling {
 #[derive(Debug)]
 struct Answer {
     peer: String,
+    /// The incarnation the request it answers was made under, when `peer` is an instance whose
+    /// edge judged it: the one it is written for (docs/adr/0116, D1).
+    under: Option<u64>,
     bytes: Vec<u8>,
 }
 
@@ -849,8 +853,8 @@ enum Input {
         peer: String,
         bytes: Vec<u8>,
         receipt: Receipt,
-        /// For an instance of an open machine judged by its completion records, the incarnation
-        /// its edge took it in under and the store's answer for its member then (docs/adr/0113,
+        /// For an instance of an open machine whose edge judged it, the incarnation it took the
+        /// envelope in under and the store's answer for its member then (docs/adr/0113, D4 and
         /// D5).
         judged: Option<(u64, Standing)>,
         /// For an instance whose incarnation acts for a person, the person, as the edge read the
@@ -865,9 +869,10 @@ enum Input {
     /// The store's latest answer for the member whose instance is the peer named
     /// (docs/adr/0113, D5).
     Stand(String, Standing),
-    /// The membership of the instance named ended (docs/adr/0113, D4): its binding and what the
-    /// router keeps of it are let go.
-    EndMember(String),
+    /// The membership of the instance named ended under the incarnation given (docs/adr/0113, D4):
+    /// its binding and what the router keeps of it are let go, unless it stands under a later one
+    /// by then ([`Endpoint::end_member`]).
+    EndMember(String, u64),
     Ready(String),
     NotReady(String),
     /// Let time pass for the session's endpoint, which reads the clock as it is run: an inbox holds
@@ -1146,6 +1151,10 @@ struct Live<M, T, E> {
     /// D10): the next write takes every note up to it, in the transaction that
     /// keeps what the machine made of them.
     notes_through: u64,
+    /// Whether the last write of it kept a note for it: of an envelope the write was given for an
+    /// incarnation of a client that had ended, which no outbox took (docs/adr/0116, D1). Read in the
+    /// run that made the write; a session let go of before was made due at once by the store.
+    noted: bool,
     /// The entries of the event journal its runs made that no durable write
     /// appended yet (docs/adr/0114, D1), each with what it was decided having
     /// read (docs/adr/0116, D5): the next write of the session, which keeps the
@@ -1438,9 +1447,17 @@ struct Known {
     holders: BTreeMap<String, BTreeSet<String>>,
     /// The instances each session's router binds, by the session's key.
     held: BTreeMap<String, BTreeSet<String>>,
-    /// Each instance's name, by the entry the store keeps its member under
+    /// Each instance, by the entry the store keeps its member under
     /// ([`MembershipStore::member_entry`]).
-    entries: BTreeMap<String, String>,
+    entries: BTreeMap<String, Noted>,
+}
+
+/// An instance the pool noted by the entry of its member.
+struct Noted {
+    instance: String,
+    /// The latest incarnation the pool was told it stands under, `None` before one: the end of an
+    /// earlier one, told after it, lets go of nothing.
+    under: Option<u64>,
 }
 
 /// A machine served as a pool of sessions, one per key. See the module
@@ -1884,11 +1901,12 @@ where
     }
 
     /// [`Self::receive_with_receipt`] for envelope `bytes` of `peer`, an instance of an open
-    /// machine whose binding receives durably (docs/adr/0113, D5): its edge took it in under the
-    /// incarnation `made_under`, while the store held its member as `standing`
-    /// (`MembershipStore::admit`). The session that runs it judges both again
-    /// ([`crate::router::Router::receive_member`]), and the write that keeps what it made of it
-    /// names the incarnation, so nothing of it is kept once the incarnation ended. One the
+    /// machine (docs/adr/0113, D4 and D5): its edge took it in under the incarnation `made_under`,
+    /// while the store held its member as `standing` (`MembershipStore::admit`). The session that
+    /// runs it judges both again ([`crate::router::Router::receive_member`]), and what it sends the
+    /// instance is written for that incarnation and given to no other (docs/adr/0116, D1). Where the
+    /// binding receives durably, the write that keeps what it made of it names the incarnation too,
+    /// so nothing of it is kept once the incarnation ended. One the
     /// session finds fenced is [`Fate::Fenced`]; one whose session binds as many instances as
     /// the deployment's `max_instances` is shed, [`Fate::Lost`] (D6).
     pub fn receive_member(
@@ -1915,7 +1933,7 @@ where
         acting: Option<Principal>,
         bytes: Vec<u8>,
     ) -> (Option<String>, Receipt) {
-        self.know(peer);
+        self.know(peer, Some(standing.incarnation));
         self.receive_as(peer, bytes, true, Some((made_under, standing)), acting)
     }
 
@@ -1969,6 +1987,7 @@ where
         judged: Option<(u64, Standing)>,
         acting: Option<Principal>,
     ) -> (Option<String>, Receipt) {
+        let under = made_under(judged);
         let placed = {
             let Ok(envelope) = Envelope::decode(&mut SceCursor::new(&bytes)) else {
                 self.error(PoolError::Malformed {
@@ -2000,7 +2019,7 @@ where
                     receipt.found_store_away();
                 }
                 match request.filter(|_| !refusal.comes_again(&receipt)) {
-                    Some(request) => self.refuse(peer, &request, &refusal, &receipt),
+                    Some(request) => self.refuse(peer, under, &request, &refusal, &receipt),
                     None => {
                         // The store did not answer the horizon: the envelope is carried again.
                         receipt.settle(if refusal.passes() {
@@ -2064,7 +2083,7 @@ where
                             RpcStatus::InvalidArgument,
                             alloc::format!("the request names no session: {reason}"),
                         );
-                        self.refuse(peer, &request, &refusal, &receipt);
+                        self.refuse(peer, under, &request, &refusal, &receipt);
                     }
                     None => {
                         self.error(PoolError::Unkeyed {
@@ -2087,7 +2106,7 @@ where
     pub fn peer_ready(&self, peer: &str) -> Vec<String> {
         lock(&self.ready).insert(peer.to_string());
         if self.is_instance(peer) {
-            self.know(peer);
+            self.know(peer, None);
             return self.tell_holders(peer, || Input::Ready(peer.to_string()));
         }
         self.broadcast(|| Input::Ready(peer.to_string()))
@@ -2121,6 +2140,7 @@ where
     /// go of what the outbox of the last still owed (docs/adr/0116, D1). The keys answered are the
     /// sessions to run.
     pub fn stand(&self, peer: &str, standing: Standing) -> Vec<String> {
+        self.stands(peer, standing.incarnation);
         let holders = self.tell_holders(peer, || Input::Stand(peer.to_string(), standing));
         self.tell_sessions(holders.iter().cloned(), || Input::Notes);
         holders
@@ -2163,13 +2183,13 @@ where
             undelivered,
         } in ended
         {
-            let known = self.forget_member(&member);
-            if let Some((instance, holders)) = &known {
+            let known = self.forget_member(&member, incarnation);
+            if let Some((instance, Some(holders))) = &known {
                 lock(&self.ready).remove(instance);
                 // A stop that came after the store's end tells no holder, and saves each still
                 // binding the instance; its next load unbinds it (`Self::unbind_ended`).
                 keys.extend(self.tell_sessions(holders.iter().cloned(), || {
-                    Input::EndMember(instance.clone())
+                    Input::EndMember(instance.clone(), incarnation)
                 }));
             }
             if let Some(outboxes) = &self.outboxes {
@@ -2188,18 +2208,28 @@ where
         keys.into_iter().collect()
     }
 
-    /// Forget the instance whose member the store kept under `entry` and removed, and answer its
-    /// name with the sessions that held it; `None` for one this process does not know.
-    fn forget_member(&self, entry: &str) -> Option<(String, BTreeSet<String>)> {
+    /// Forget the instance whose member the store kept under `entry`, and removed under
+    /// `incarnation`, and answer its name with the sessions that held it; `None` for one this
+    /// process does not know. One that confirmed a later incarnation since the store removed the
+    /// member stays known, and is answered with no sessions: the end is not of what they hold.
+    fn forget_member(
+        &self,
+        entry: &str,
+        incarnation: u64,
+    ) -> Option<(String, Option<BTreeSet<String>>)> {
         let mut known = lock(&self.known);
-        let instance = known.entries.remove(entry)?;
+        let noted = known.entries.get(entry)?;
+        if noted.under > Some(incarnation) {
+            return Some((noted.instance.clone(), None));
+        }
+        let instance = known.entries.remove(entry)?.instance;
         let holders = known.holders.remove(&instance).unwrap_or_default();
         for key in &holders {
             if let Some(held) = known.held.get_mut(key) {
                 held.remove(&instance);
             }
         }
-        Some((instance, holders))
+        Some((instance, Some(holders)))
     }
 
     /// Whether `peer` names an instance of an open machine the machine is bound to.
@@ -2208,8 +2238,9 @@ where
     }
 
     /// Note the instance `peer` by the entry the store keeps its member under, so that the end
-    /// of its membership finds it ([`Self::end_members`]).
-    fn know(&self, peer: &str) {
+    /// of its membership finds it ([`Self::end_members`]), and that it stands `under` an
+    /// incarnation, when one is known.
+    fn know(&self, peer: &str, under: Option<u64>) {
         let Some(members) = &self.members else {
             return;
         };
@@ -2217,10 +2248,25 @@ where
             return;
         }
         let entry = members.member_entry(peer);
-        lock(&self.known)
-            .entries
-            .entry(entry)
-            .or_insert_with(|| peer.to_string());
+        let mut known = lock(&self.known);
+        let noted = known.entries.entry(entry).or_insert_with(|| Noted {
+            instance: peer.to_string(),
+            under: None,
+        });
+        noted.under = noted.under.max(under);
+    }
+
+    /// The instance `peer` stands under `incarnation`, which its edge judged: what is told later of
+    /// the end of an earlier one lets go of nothing. One no session holds and whose link is not
+    /// ready is not noted, and has nothing to let go.
+    fn stands(&self, peer: &str, incarnation: u64) {
+        let Some(members) = &self.members else {
+            return;
+        };
+        let entry = members.member_entry(peer);
+        if let Some(noted) = lock(&self.known).entries.get_mut(&entry) {
+            noted.under = noted.under.max(Some(incarnation));
+        }
     }
 
     /// Put an input made by `input` in the inbox of every session in the table whose router binds
@@ -2277,7 +2323,7 @@ where
             return;
         }
         for instance in &bound {
-            self.know(instance);
+            self.know(instance, endpoint.stands_under(instance));
         }
         {
             let mut known = lock(&self.known);
@@ -3071,11 +3117,13 @@ where
             peer,
             bytes,
             receipt,
+            judged,
             ..
         } = input
         else {
             return;
         };
+        let under = made_under(judged);
         let refusal = Refusal::unavailable(match &why {
             Unposted::Full(full) => {
                 self.metrics().count(
@@ -3093,7 +3141,7 @@ where
             return;
         };
         match request_of(&envelope).filter(|_| !refusal.comes_again(&receipt)) {
-            Some(request) => self.refuse(&peer, &request, &refusal, &receipt),
+            Some(request) => self.refuse(&peer, under, &request, &refusal, &receipt),
             None => {
                 let (key, event) = (key.to_string(), envelope.event_type.to_string());
                 let reason = refusal.reason;
@@ -3613,6 +3661,7 @@ where
             unsaved: Vec::new(),
             provisional: loaded.is_none(),
             notes_through,
+            noted: false,
             facts: Vec::new(),
             observed: Vec::new(),
             revoked: Vec::new(),
@@ -3655,16 +3704,15 @@ where
                 client: &unreleased.peer,
                 incarnation: &incarnation,
                 sender: Some(key),
+                under: unreleased.under,
                 envelope: &unreleased.envelope,
             })
             .collect();
         match self.store.append(&appends, now) {
             Ok(appended) => {
-                let envelopes: Vec<Vec<u8>> = held
-                    .iter()
-                    .map(|unreleased| unreleased.envelope.clone())
-                    .collect();
-                outboxes.committed(&appended, &envelopes, now, false);
+                // The load reads the notes this can have written (`Self::raise_notes`).
+                let given = held.iter().copied().map(given_of);
+                self.given(outboxes, &appended, given, now, Some(key), false);
                 Ok(())
             }
             Err(failure) => Err(self.store_failed(key, failure)),
@@ -3683,7 +3731,9 @@ where
     /// Unbind each instance the restored router of the session `key` binds whose member the store
     /// no longer holds at `now` (docs/adr/0113, D4 and D6, amended 2026-12-09): one the store
     /// holds no member of, or holds one whose end is at or before `now`, is unbound as
-    /// [`Input::EndMember`] unbinds it, and the session holds each other ([`Self::hold_bound`]).
+    /// [`Input::EndMember`] unbinds it, and the session holds each other ([`Self::hold_bound`]), its
+    /// router told the standing of its member: what the checkpoint holds for an incarnation that
+    /// ended while the session was out of memory is given to no other (docs/adr/0116, D1).
     /// True when one was unbound, which the session's next write keeps.
     fn unbind_ended(
         &self,
@@ -3700,11 +3750,21 @@ where
             let held = members
                 .membership(&instance)
                 .map_err(|failure| self.store_failed(key, failure))?;
-            if held.member.is_some_and(|member| member.ends_ms() > now) {
-                standing.push(instance);
-            } else {
-                endpoint.remove_peer(&instance);
-                unbound = true;
+            match held.member.filter(|member| member.ends_ms() > now) {
+                Some(member) => {
+                    endpoint.stand(
+                        &instance,
+                        Standing {
+                            incarnation: member.incarnation,
+                            mark: member.mark,
+                        },
+                    );
+                    standing.push(instance);
+                }
+                None => {
+                    endpoint.remove_peer(&instance);
+                    unbound = true;
+                }
             }
         }
         self.hold_bound(key, endpoint, standing);
@@ -4084,16 +4144,17 @@ where
             // docs/adr/0113, D5 and D4: the store's answer for a member drops completion
             // records, and the end of a membership unbinds its instance, each of which the
             // checkpoint holds.
+            // Whatever the binding's receipt, the checkpoint holds the incarnation it stands under.
             let member = matches!(input, Input::Stand(..) | Input::EndMember(..));
             let told = session.notes_through;
             let calls = {
                 let mut endpoint = lock(&session.endpoint);
                 let mut followed = None;
                 match input {
-                    // docs/adr/0113, D5: an instance whose binding receives durably is judged by
-                    // its completion records under the incarnation its edge took it in under;
-                    // every other envelope, an instance's under a `transport` receipt among them,
-                    // by the section 10.5 window.
+                    // docs/adr/0113, D4 and D5: an instance's envelope is judged under the
+                    // incarnation its edge took it in under, whatever its binding's receipt, by its
+                    // completion records where the binding receives durably, and by the section 10.5
+                    // window elsewhere, as every other envelope is.
                     Input::Envelope {
                         peer,
                         bytes,
@@ -4101,7 +4162,7 @@ where
                         judged: Some((made_under, standing)),
                         acting,
                         ..
-                    } if endpoint.judges_by_records(&peer) => {
+                    } => {
                         match endpoint.receive_member_for(
                             &peer,
                             made_under,
@@ -4126,8 +4187,8 @@ where
                             }
                         }
                     }
-                    // D6: an instance under a `transport` receipt is held to the bound as one judged
-                    // by its records is, and shed past it.
+                    // D6: an instance whose edge judged nothing is held to the bound as one it judged
+                    // is, and shed past it.
                     Input::Envelope {
                         peer,
                         bytes,
@@ -4149,7 +4210,9 @@ where
                         }
                     },
                     Input::Stand(peer, standing) => endpoint.stand(&peer, standing),
-                    Input::EndMember(peer) => endpoint.remove_peer(&peer),
+                    Input::EndMember(peer, incarnation) => {
+                        endpoint.end_member(&peer, incarnation);
+                    }
                     Input::Ready(peer) => endpoint.peer_ready(&peer),
                     Input::NotReady(peer) => endpoint.peer_not_ready(&peer),
                     Input::Tick => endpoint.tick(),
@@ -4269,8 +4332,17 @@ where
                 Checkpointed::Lost(reason) => return Served::Lost(reason),
             }
             // What the checkpoint released and the transport refused at once
-            // is a row the machine is told.
-            calls = lock(&session.endpoint).take_calls();
+            // is a row the machine is told, and so is what no outbox took of what it was
+            // given, by the note the write kept of it.
+            calls = {
+                let mut endpoint = lock(&session.endpoint);
+                if core::mem::take(&mut session.noted) {
+                    let told = session.notes_through;
+                    session.notes_through = self.raise_notes(key, &mut endpoint, told);
+                    session.dirty |= session.notes_through > told;
+                }
+                endpoint.take_calls()
+            };
             if calls.is_empty() || session.machine.finished() {
                 break;
             }
@@ -4451,6 +4523,7 @@ where
                     client: &unreleased.peer,
                     incarnation: &incarnation,
                     sender: Some(key),
+                    under: unreleased.under,
                     envelope: &unreleased.envelope,
                 })
                 .collect();
@@ -4542,12 +4615,15 @@ where
                 session.left.clear();
                 session.under.clear();
                 if let Some(outboxes) = &self.outboxes {
-                    let envelopes: Vec<Vec<u8>> = sealed
-                        .outbound
-                        .into_iter()
-                        .map(|unreleased| unreleased.envelope)
-                        .collect();
-                    outboxes.committed(&written.appended, &envelopes, sealed.now, true);
+                    let given = sealed.outbound.iter().map(given_of);
+                    session.noted |= self.given(
+                        outboxes,
+                        &written.appended,
+                        given,
+                        sealed.now,
+                        Some(key),
+                        true,
+                    );
                 }
                 self.appended(&sealed.outgoing);
                 session.earliest_due = sealed.earliest_due;
@@ -4700,6 +4776,7 @@ where
                             client: &unreleased.peer,
                             incarnation: &incarnation,
                             sender: Some(key),
+                            under: unreleased.under,
                             envelope: &unreleased.envelope,
                         })
                         .collect();
@@ -4735,11 +4812,9 @@ where
                         }
                     }
                     if let (Some(written), Some(outboxes)) = (written, &self.outboxes) {
-                        let envelopes: Vec<Vec<u8>> = outbound
-                            .iter()
-                            .map(|unreleased| unreleased.envelope.clone())
-                            .collect();
-                        outboxes.committed(&written.appended, &envelopes, now, true);
+                        // The store kept no note: the session it is of has no next run.
+                        let given = outbound.iter().map(given_of);
+                        self.given(outboxes, &written.appended, given, now, Some(key), true);
                     }
                     endpoint.durable(sequence);
                     self.report(key, &mut endpoint);
@@ -4872,13 +4947,14 @@ where
             );
         }
         for input in held {
-            let (peer, bytes, receipt) = match input {
+            let (peer, under, bytes, receipt) = match input {
                 Input::Envelope {
                     peer,
                     bytes,
                     receipt,
+                    judged,
                     ..
-                } => (peer, bytes, receipt),
+                } => (peer, made_under(judged), bytes, receipt),
                 // docs/adr/0114, D4: an entry no session took in is handed again by the reader;
                 // docs/adr/0182, D3: so is an envelope of a queue.
                 Input::Followed(entry) => {
@@ -4896,7 +4972,7 @@ where
                 continue;
             };
             match request_of(&envelope).filter(|_| !refusal.comes_again(&receipt)) {
-                Some(request) => self.refuse(&peer, &request, refusal, &receipt),
+                Some(request) => self.refuse(&peer, under, &request, refusal, &receipt),
                 None => {
                     self.error(PoolError::Dropped {
                         key: slot.key.clone(),
@@ -4909,19 +4985,28 @@ where
         }
     }
 
-    /// Answer `request`, which arrived on `peer`'s link, with `refusal`: the
+    /// Answer `request`, which arrived on `peer`'s link and, when that is an
+    /// instance whose edge judged it, was made `under` an incarnation, with `refusal`: the
     /// reply a requester ends its invocation with, made by the pool because no
     /// session of it answers. For a host that reads the receipt the answer
     /// waits in it for what carried the request to be acknowledged
     /// ([`Self::acknowledge`]). Otherwise it leaves now, and the request is
     /// settled, or lost when the answer could not leave.
-    fn refuse(&self, peer: &str, request: &Request, refusal: &Refusal, receipt: &Receipt) {
+    fn refuse(
+        &self,
+        peer: &str,
+        under: Option<u64>,
+        request: &Request,
+        refusal: &Refusal,
+        receipt: &Receipt,
+    ) {
         let id = lock(&self.environment).envelope_id();
         let (status, reason) = (refusal.status, refusal.reason.as_str());
         match refusal_envelope(self.machine.name, request, status, reason, id) {
             Ok(bytes) => {
                 let answer = Answer {
                     peer: peer.to_string(),
+                    under,
                     bytes,
                 };
                 if receipt.acknowledged() {
@@ -4944,7 +5029,9 @@ where
     /// Send `answers`, which the pool makes in sessions' places, and answer whether the requests
     /// they are to may be acknowledged. A peer whose binding keeps a durable outbox has its own
     /// appended there (docs/adr/0109, D10), all in one transaction, so that what settles a request
-    /// is durable too; any other is handed them by the transport.
+    /// is durable too; any other is handed them by the transport. One whose request was made under
+    /// an incarnation that ended meanwhile is given to nobody, and told to the host
+    /// (docs/adr/0116, D1).
     ///
     /// When the first cannot leave, none does, and the requests may come again. Once one has left
     /// its request may not, so one after it that the transport does not take is told to the host
@@ -4964,8 +5051,12 @@ where
             });
             return false;
         }
-        for Answer { peer, bytes } in handed {
-            let sent = lock(&self.transport).transmit(&peer, &bytes);
+        for Answer { peer, under, bytes } in handed {
+            let sending = Sending {
+                under,
+                ..Sending::new(&bytes)
+            };
+            let sent = lock(&self.transport).transmit_attempt(&peer, sending);
             match sent {
                 Ok(()) => left = true,
                 Err(failure) => {
@@ -4996,6 +5087,7 @@ where
                 client: &answer.peer,
                 incarnation: &incarnation,
                 sender: None,
+                under: answer.under,
                 envelope: &answer.bytes,
             })
             .collect();
@@ -5003,9 +5095,43 @@ where
             .store
             .append(&appends, now)
             .map_err(|failure| (first.peer.clone(), failure))?;
-        let envelopes: Vec<Vec<u8>> = answers.into_iter().map(|answer| answer.bytes).collect();
-        outboxes.committed(&appended, &envelopes, now, false);
+        let given = answers
+            .iter()
+            .map(|answer| (answer.peer.as_str(), answer.bytes.as_slice()));
+        self.given(outboxes, &appended, given, now, None, false);
         Ok(())
+    }
+
+    /// A write was `given` envelopes at `at_ms`, each with its client, which the session `sender`
+    /// sent, or the pool in a session's place, and answered `appended` of them: tell the process's
+    /// outboxes ([`Outboxes::committed`]), and the host each that was written for an incarnation of
+    /// its client that had ended, which none of them took ([`PoolError::OutboxExpired`]). True when
+    /// there was one, whose sender the store kept a note for.
+    fn given<'a>(
+        &self,
+        outboxes: &Outboxes,
+        appended: &[Option<Appended>],
+        given: impl Iterator<Item = (&'a str, &'a [u8])> + Clone,
+        at_ms: u64,
+        sender: Option<&str>,
+        reserved: bool,
+    ) -> bool {
+        outboxes.committed(appended, given.clone(), at_ms, reserved);
+        let mut noted = false;
+        for (client, _) in given
+            .zip(appended)
+            .filter(|(_, kept)| kept.is_none())
+            .map(|(given, _)| given)
+        {
+            noted = true;
+            self.error(PoolError::OutboxExpired {
+                client: client.to_string(),
+                number: 0,
+                at_ms,
+                sender: sender.map(ToString::to_string),
+            });
+        }
+        noted
     }
 
     /// Forget every request the session `key` sent.
@@ -5150,6 +5276,17 @@ fn persons_of(revoked: &[RevokedPerson]) -> Vec<PersonKey<'_>> {
             subject: &person.subject,
         })
         .collect()
+}
+
+/// An envelope a checkpoint held for a client with a durable outbox, with the client, as a write is
+/// given it ([`Pool::given`]).
+fn given_of(unreleased: &Unreleased) -> (&str, &[u8]) {
+    (&unreleased.peer, &unreleased.envelope)
+}
+
+/// The incarnation an envelope was made under, of what its edge `judged` ([`Input::Envelope`]).
+fn made_under(judged: Option<(u64, Standing)>) -> Option<u64> {
+    judged.map(|(made_under, _)| made_under)
 }
 
 /// The incarnations `under` holds, each with its member's name, as a write names them
@@ -8568,21 +8705,51 @@ mod tests {
     /// The request the instance `instance` of `phone` numbered `number` in its incarnation: a
     /// join of `room`, under the wire invoke id `id(0x44, number)`.
     fn from_instance(instance: &str, room: &str, number: u32) -> Vec<u8> {
-        let (envelope_id, wire_id) = (id(0x33, number), id(0x44, number));
         let data = alloc::format!(r#"{{"room":"{room}"}}"#);
+        sent_by(instance, "service.request.join", &data, number, true)
+    }
+
+    /// The envelope the instance `instance` of `phone` numbered `number` in its incarnation:
+    /// `event` with `data`, a request under the wire invoke id `id(0x44, number)` when `request`.
+    fn sent_by(instance: &str, event: &str, data: &str, number: u32, request: bool) -> Vec<u8> {
+        let (envelope_id, wire_id) = (id(0x33, number), id(0x44, number));
         Envelope {
             id: (&envelope_id).into(),
             source: within("phone").unwrap(),
             instance: Some(within(instance).unwrap()),
-            event_type: within("service.request.join").unwrap(),
-            pattern: PatternKind::RpcRequest,
+            event_type: within(event).unwrap(),
+            pattern: if request {
+                PatternKind::RpcRequest
+            } else {
+                PatternKind::FireForget
+            },
             datacontenttype: PayloadCodec::Json,
             data: within(data.as_bytes()).unwrap(),
-            invoke_id: Some((&wire_id).into()),
+            invoke_id: request.then(|| (&wire_id).into()),
             sequence_no: Some(u64::from(number)),
             ..Envelope::new()
         }
         .encode_to_vec()
+    }
+
+    /// The request of `phone/a1` numbered `number` that r1 answers in a later macrostep: once the
+    /// client answered what r1 asks it for ([`the_client_answers_r1`]).
+    fn relayed_by_a1(number: u32) -> Vec<u8> {
+        let data = r#"{"room":"r1","to":"client","join":"r9"}"#;
+        sent_by("a1", "service.request.relay", data, number, true)
+    }
+
+    /// What r1 waits for to answer the request of [`relayed_by_a1`], the client's `n`th envelope.
+    fn the_client_answers_r1(n: u32) -> Vec<u8> {
+        from_client("service.response.join", r#"{"room":"r1"}"#, n, false)
+    }
+
+    /// An instance that stands under `incarnation` and has every answer it was given.
+    fn standing(incarnation: u64) -> Standing {
+        Standing {
+            incarnation,
+            mark: 1,
+        }
     }
 
     /// The incarnation `store` makes `member` a member under, at the clock's moment: the offer a
@@ -8832,6 +8999,164 @@ mod tests {
             store.notes("r1").expect("the notes").is_empty(),
             "and its write took the note"
         );
+    }
+
+    /// docs/adr/0116, D1: what a session writes for an instance is written for the incarnation the
+    /// session knows, and an outbox takes nothing written for one that ended. So what a session told
+    /// nothing yet of the instance's next confirmation sends it (an event, and the answer of a
+    /// request the last incarnation made) is kept for nobody: the write that would keep it notes it
+    /// for the session, whose machine is told of each in the same run as SCE_MESH.md section 16.7
+    /// row 15, and the host is told of each. Once the session is told, or takes something of the next
+    /// incarnation in, what it sends is that one's. Red if the pool's write names no incarnation, or
+    /// the store appends what is written for one that ended: the next incarnation, which may act for
+    /// another person, is then handed the last one's reminder and answer; and if the notes of a write
+    /// are left to the next run: the machine is told nothing here.
+    #[test]
+    fn an_instance_confirmed_again_is_sent_nothing_meant_for_its_last_incarnation() {
+        let (store, clock, probe) = (MemoryStore::new(), Clock::new(), Arc::new(Probe::default()));
+        let (pool, _wire) = open_pool(&store, &clock, &probe);
+        let first = joined(&store, "phone/a1", "n1", &clock);
+        pool.peer_ready("phone/a1");
+        let remind = sent_by("a1", "remind", r#"{"room":"r1","after_ms":5000}"#, 1, false);
+        for bytes in [remind, relayed_by_a1(2)] {
+            let (key, taken) = pool.receive_member("phone/a1", first, standing(first), bytes);
+            pool.run(key.as_deref().expect("placed"));
+            assert_eq!(taken.fate(), Fate::Settled, "{:?}", pool.take_errors());
+        }
+        assert!(outboxed_of(&store, "phone/a1").is_empty(), "nothing is due");
+
+        let second = joined(&store, "phone/a1", "n2", &clock);
+        clock.advance(5_000);
+        for key in pool.due() {
+            pool.run(&key);
+        }
+        assert!(outboxed_of(&store, "phone/a1").is_empty(), "the reminder");
+        assert_eq!(
+            lock(&probe.unhandled).as_slice(),
+            ["error.communication"],
+            "the session is told in the run that sent it"
+        );
+        deliver(&pool, the_client_answers_r1(1));
+        assert!(outboxed_of(&store, "phone/a1").is_empty(), "the answer");
+        assert_eq!(
+            lock(&probe.unhandled).as_slice(),
+            ["error.communication", "error.communication"]
+        );
+        assert!(
+            store.notes("r1").expect("the notes").is_empty(),
+            "its writes took them"
+        );
+        let told = pool.take_errors();
+        let let_go = |error: &&PoolError| {
+            matches!(
+                error,
+                PoolError::OutboxExpired { client, number: 0, sender: Some(sender), .. }
+                    if client == "phone/a1" && sender == "r1"
+            )
+        };
+        assert_eq!(told.iter().filter(let_go).count(), 2, "{told:?}");
+
+        // Told of the confirmation, the session goes on with the instance that stands.
+        for key in pool.stand("phone/a1", standing(second)) {
+            pool.run(&key);
+        }
+        assert_eq!(lock(&probe.unhandled).len(), 2, "nothing is told twice");
+        let (_, taken) = pool.receive_member(
+            "phone/a1",
+            second,
+            standing(second),
+            from_instance("a1", "r1", 1),
+        );
+        pool.run("r1");
+        assert_eq!(taken.fate(), Fate::Settled, "{:?}", pool.take_errors());
+        assert_eq!(
+            outboxed_of(&store, "phone/a1"),
+            [(1, "service.response.join".to_string())]
+        );
+    }
+
+    /// docs/adr/0116, D1: a refusal the pool answers in a session's place waits for its exchange to
+    /// be acknowledged, and is written for the incarnation the request was made under. Red if
+    /// `Pool::append_answers` names none: the instance's next incarnation is then answered a request
+    /// it never made.
+    #[test]
+    fn a_refusal_the_pool_makes_is_not_given_to_the_next_incarnation() {
+        let (store, clock, probe) = (MemoryStore::new(), Clock::new(), Arc::new(Probe::default()));
+        let (pool, _wire) = open_pool(&store, &clock, &probe);
+        let first = joined(&store, "phone/a1", "n1", &clock);
+        let (key, refused) = pool.receive_member(
+            "phone/a1",
+            first,
+            standing(first),
+            sent_by("a1", "service.request.join", "{}", 1, true),
+        );
+        assert_eq!(
+            (key, refused.fate()),
+            (None, Fate::Refused),
+            "no room named"
+        );
+        joined(&store, "phone/a1", "n2", &clock);
+        assert_eq!(pool.acknowledge(&[refused]), Acknowledgement::Given);
+        assert!(outboxed_of(&store, "phone/a1").is_empty());
+        let told = pool.take_errors();
+        assert!(
+            matches!(
+                told.as_slice(),
+                [PoolError::OutboxExpired { client, number: 0, sender: None, .. }]
+                    if client == "phone/a1"
+            ),
+            "{told:?}"
+        );
+    }
+
+    /// docs/adr/0116, D1: a session out of memory while its instance was confirmed again was told
+    /// nothing of it, and answers a request of the last incarnation in the run that loads it. The
+    /// load tells its router what the store holds, whatever the binding's receipt, so the answer is
+    /// one to a request the instance has not made. Red if `Pool::unbind_ended` tells the endpoint
+    /// nothing of a member that stands.
+    #[test]
+    fn a_session_loaded_after_a_confirmation_answers_the_last_incarnation_nothing() {
+        for durable in [true, false] {
+            let (store, clock, probe) =
+                (MemoryStore::new(), Clock::new(), Arc::new(Probe::default()));
+            let pool = || {
+                if durable {
+                    open_pool(&store, &clock, &probe)
+                } else {
+                    transport_pool(&store, &clock, &probe)
+                }
+            };
+            let first = joined(&store, "phone/a1", "n1", &clock);
+            let (saves, _wire) = pool();
+            let (key, taken) =
+                saves.receive_member("phone/a1", first, standing(first), relayed_by_a1(1));
+            saves.run(key.as_deref().expect("placed"));
+            assert_eq!(taken.fate(), Fate::Settled, "{:?}", saves.take_errors());
+            let stopped = saves.stop(Instant::now() + Duration::from_secs(5));
+            assert_eq!(stopped.saved, ["r1"]);
+
+            joined(&store, "phone/a1", "n2", &clock);
+            let (loads, wire) = pool();
+            deliver(&loads, the_client_answers_r1(1));
+            assert!(
+                probed_relay_is_answered(&store),
+                "r1 took the client's answer in"
+            );
+            assert!(
+                outboxed_of(&store, "phone/a1").is_empty(),
+                "durable: {durable}"
+            );
+            assert!(
+                wire.take().iter().all(|sent| sent.peer != "phone/a1"),
+                "durable: {durable}"
+            );
+        }
+    }
+
+    /// Whether r1, as `store` keeps it, owes nobody the answer of a relayed request any more.
+    fn probed_relay_is_answered(store: &MemoryStore) -> bool {
+        let loaded = checkpoint::load(store, "r1").expect("read").expect("saved");
+        answering_of(&loaded.checkpoint.state).is_none()
     }
 
     /// The incarnation an outbox opened under the membership `incarnation` numbers in, for a test.
@@ -9140,7 +9465,7 @@ mod tests {
                 &self,
                 appends: &[Append<'_>],
                 now_ms: u64,
-            ) -> Result<Vec<Appended>, Failure> {
+            ) -> Result<Vec<Option<Appended>>, Failure> {
                 self.inner.append(appends, now_ms)
             }
 
@@ -9583,6 +9908,7 @@ mod tests {
                     client: "phone/a1",
                     incarnation: &outbox,
                     sender: None,
+                    under: None,
                     envelope: FOR_THE_NEXT,
                 };
                 inner.append(&[sent], since.at()).expect("an envelope kept");
@@ -9601,6 +9927,51 @@ mod tests {
                 )),
                 "what the last incarnation was owed is told"
             );
+        }
+
+        /// docs/adr/0113, D4, and docs/adr/0116, D1: an instance may be confirmed again, and its
+        /// session run for it, between the write of the sweep that removed its member and the pool's
+        /// reading of what that write answered: the pool is told the end of an incarnation its
+        /// session holds no more. Red if the end names no incarnation (`Pool::forget_member` and
+        /// `Endpoint::end_member` unbinding whoever the instance is by then): the session forgets the
+        /// instance that stands, whose readiness and next standing no session is then told.
+        #[test]
+        fn an_end_told_after_the_next_confirmation_ends_nothing_of_it() {
+            let store = Arc::new(HalfDown::default());
+            let inner = &store.inner;
+            let (clock, probe) = (Clock::new(), Arc::new(Probe::default()));
+            let pool = Arc::new(open_pool_over(&store, &clock, &probe));
+            let first = joined(inner, "phone/a1", "n1", &clock);
+            pool.peer_ready("phone/a1");
+            pool.receive_member(
+                "phone/a1",
+                first,
+                standing(first),
+                from_instance("a1", "r1", 1),
+            );
+            pool.run("r1");
+            clock.advance(PHONE.members.lease_ms + 1);
+
+            let (since, told) = (clock.clone(), Arc::clone(&pool));
+            *lock(&store.swept) = Some(Box::new(move |inner| {
+                let second = joined(inner, "phone/a1", "n2", &since);
+                told.stand("phone/a1", standing(second));
+                let (_, taken) = told.receive_member(
+                    "phone/a1",
+                    second,
+                    standing(second),
+                    from_instance("a1", "r1", 1),
+                );
+                told.run("r1");
+                assert_eq!(taken.fate(), Fate::Settled, "{:?}", told.take_errors());
+            }));
+            for key in pool.end_members() {
+                pool.run(&key);
+            }
+            assert_eq!(stored_members(inner, "r1"), 2);
+            assert!(binds(inner, "r1", "phone/a1"), "the instance that stands");
+            assert_eq!(outboxed_of(inner, "phone/a1").len(), 1, "its own answer");
+            assert_eq!(pool.peer_not_ready("phone/a1"), ["r1"], "held still");
         }
     }
 
@@ -9661,8 +10032,9 @@ mod tests {
         store: &MemoryStore,
         clock: &Clock,
         probe: &Arc<Probe>,
-    ) -> Pool<Rooms, Wire, Clock> {
-        Pool::with_members(
+    ) -> (Pool<Rooms, Wire, Clock>, Wire) {
+        let wire = Wire::default();
+        let pool = Pool::with_members(
             TRANSPORT_ROOMS,
             PoolConfig {
                 owner: "p1".to_string(),
@@ -9673,10 +10045,60 @@ mod tests {
                 probe: Arc::clone(probe),
             },
             Arc::new(store.clone()),
-            Wire::default(),
+            wire.clone(),
             clock.clone(),
         )
-        .unwrap_or_else(|error| panic!("a pooled machine: {error:?}"))
+        .unwrap_or_else(|error| panic!("a pooled machine: {error:?}"));
+        pool.peer_ready("client");
+        (pool, wire)
+    }
+
+    /// docs/adr/0116, D1, for a binding that takes a `transport` receipt, whose instances answer in
+    /// a mailbox and not in an outbox: a session told that its instance was confirmed again keeps
+    /// open no request the last incarnation made, so what it answers one leaves for nobody; and an
+    /// envelope an edge took in under the last incarnation is fenced as it runs, as one judged by
+    /// completion records is. Red if `Router::stand` ends only completion records, which such a
+    /// binding keeps none of, or if the pool hands the session the envelope without its judgement.
+    #[test]
+    fn an_instance_under_a_transport_receipt_confirmed_again_is_answered_nothing_of_the_last() {
+        let (store, clock, probe) = (MemoryStore::new(), Clock::new(), Arc::new(Probe::default()));
+        let (pool, wire) = transport_pool(&store, &clock, &probe);
+        let first = joined(&store, "phone/a1", "n1", &clock);
+        let (key, taken) =
+            pool.receive_member("phone/a1", first, standing(first), relayed_by_a1(1));
+        pool.run(key.as_deref().expect("placed"));
+        assert_eq!(taken.fate(), Fate::Settled, "{:?}", pool.take_errors());
+
+        let second = joined(&store, "phone/a1", "n2", &clock);
+        let (_, late) = pool.receive_member(
+            "phone/a1",
+            first,
+            standing(first),
+            from_instance("a1", "r1", 2),
+        );
+        assert_eq!(
+            pool.stand("phone/a1", standing(second)),
+            vec!["r1".to_string()]
+        );
+        // The edge read the store's answer before the confirmation, and its envelope waits ahead of
+        // the word of it: the session takes it in as its last act for that incarnation.
+        pool.run("r1");
+        assert_eq!(late.fate(), Fate::Settled);
+        wire.take();
+        deliver(&pool, the_client_answers_r1(1));
+        assert!(probed_relay_is_answered(&store), "r1 took the answer in");
+        let sent = wire.take();
+        assert!(sent.iter().all(|sent| sent.peer != "phone/a1"), "{sent:?}");
+
+        let (_, fenced) = pool.receive_member(
+            "phone/a1",
+            first,
+            standing(first),
+            from_instance("a1", "r1", 3),
+        );
+        pool.run("r1");
+        assert_eq!(fenced.fate(), Fate::Fenced { current: second });
+        assert_eq!(stored_members(&store, "r1"), 1, "of the late one alone");
     }
 
     /// docs/adr/0113, D5: an instance whose binding takes a `transport` receipt is admitted by its
@@ -9687,7 +10109,7 @@ mod tests {
     #[test]
     fn an_instance_under_a_transport_receipt_is_taken_in_by_the_window() {
         let (store, clock, probe) = (MemoryStore::new(), Clock::new(), Arc::new(Probe::default()));
-        let pool = transport_pool(&store, &clock, &probe);
+        let (pool, _wire) = transport_pool(&store, &clock, &probe);
         let incarnation = joined(&store, "phone/a1", "n1", &clock);
         let (key, taken) = pool.receive_member(
             "phone/a1",
@@ -9711,7 +10133,7 @@ mod tests {
     #[test]
     fn an_instance_under_a_transport_receipt_past_the_bound_is_shed() {
         let (store, clock, probe) = (MemoryStore::new(), Clock::new(), Arc::new(Probe::default()));
-        let pool = transport_pool(&store, &clock, &probe);
+        let (pool, _wire) = transport_pool(&store, &clock, &probe);
         let a1 = joined(&store, "phone/a1", "n1", &clock);
         let (key, first) = pool.receive_member(
             "phone/a1",
@@ -9922,9 +10344,9 @@ mod tests {
             });
         }
 
-        /// The end of phone/a1's membership, as `Pool::end_members` tells it.
-        fn a1_ended() -> Input {
-            Input::EndMember("phone/a1".to_string())
+        /// The end of phone/a1's membership under `a1`, as `Pool::end_members` tells it.
+        fn a1_ended(a1: u64) -> Input {
+            Input::EndMember("phone/a1".to_string(), a1)
         }
 
         /// r1 binds the instance phone/a1, and a tell of the end of its membership to the
@@ -9957,7 +10379,7 @@ mod tests {
                 let teller = {
                     let pool = loom::sync::Arc::clone(&pool);
                     thread::spawn(move || {
-                        let told = pool.tell_holders("phone/a1", a1_ended);
+                        let told = pool.tell_holders("phone/a1", || a1_ended(a1));
                         for key in &told {
                             pool.run(key);
                         }
@@ -9966,7 +10388,7 @@ mod tests {
                 };
                 pool.stop(Instant::now() + Duration::from_secs(30));
                 assert!(
-                    pool.tell_holders("phone/a1", a1_ended).is_empty(),
+                    pool.tell_holders("phone/a1", || a1_ended(a1)).is_empty(),
                     "a tell made after the stop returned was admitted"
                 );
                 let told = teller.join().expect("the teller");

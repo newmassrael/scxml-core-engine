@@ -33,7 +33,9 @@ use sce_rust_runtime::{
 use crate::causal::{CausalLayer, Dot, Refusal, Start};
 use crate::checkpoint::{Checkpoint, CheckpointError, Clocks, EndpointSection, RetryState};
 use crate::outbound::{AfterFailure, Attempts};
-use crate::router::{Effect, Invoked, Router, RouterError, Standing, StoredRefusal};
+use crate::router::{
+    is_request, Effect, Invoked, Router, RouterError, Standing, StoredRefusal, ENDED_INCARNATION,
+};
 use crate::signal::Signal;
 
 /// The `<send type>` a Mesh send is lowered to — the runtime's constant, so
@@ -65,32 +67,68 @@ pub struct TransportFailure {
     pub queue_full: Option<u32>,
 }
 
+impl TransportFailure {
+    /// The end of an envelope written for an incarnation of an instance that ended before it was
+    /// sent, which is sent to no other (docs/adr/0116, D1): the instance may act for another
+    /// person now.
+    pub(crate) fn of_an_ended_incarnation() -> Self {
+        Self {
+            retryable: false,
+            message: Some(ENDED_INCARNATION.to_string()),
+            queue_full: None,
+        }
+    }
+}
+
+/// An envelope the endpoint sends ([`Transport::transmit_attempt`]), with what the endpoint knows
+/// of it beside its peer. A transport that wraps another hands it on whole.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Sending<'a> {
+    /// The envelope's bytes.
+    pub bytes: &'a [u8],
+    /// The attempts made to send it before this one (§mesh-16.7 row 3), none for a new one.
+    pub attempts: Attempts,
+    /// The incarnation it was written for of the instance of an open machine the peer is
+    /// (docs/adr/0116, D1); `None` for a peer that is no instance, and for one whose incarnation
+    /// the machine was not told. A transport that keeps what it is given for an instance until its
+    /// next exchange (the HTTPS binding's mailbox) refuses one written for an incarnation that
+    /// ended, and gives the next incarnation nothing that was written for the last.
+    pub under: Option<u64>,
+}
+
+impl<'a> Sending<'a> {
+    /// `bytes`, sent for the first time, for no incarnation known.
+    pub fn new(bytes: &'a [u8]) -> Self {
+        Self {
+            bytes,
+            attempts: Attempts::default(),
+            under: None,
+        }
+    }
+}
+
 /// Moves envelope bytes to a peer. Bytes that arrive go to
 /// [`Endpoint::receive`]; how they arrive is the transport's.
 pub trait Transport: Send {
     fn transmit(&mut self, peer: &str, bytes: &[u8]) -> Result<(), TransportFailure>;
 
-    /// Move envelope bytes to `peer`, the attempts made to send them before
-    /// this one being `attempts` (§mesh-16.7 row 3). The endpoint transmits
-    /// every envelope through this, a new one with no attempts made.
+    /// Move the envelope `sending` to `peer`. The endpoint transmits every
+    /// envelope through this.
     ///
     /// A transport that answers a transmission at once, as it took it or
-    /// failed it, keeps nothing of `attempts`: the endpoint counts the
-    /// failure it is answered. One that takes the bytes into a queue of its
+    /// failed it, keeps nothing of [`Sending::attempts`]: the endpoint counts
+    /// the failure it is answered. One that takes the bytes into a queue of its
     /// own and may hand them back later, unsent ([`crate::link::LinkEvent::Unsent`]:
     /// the WebSocket link that closed before writing them, the HTTPS exchange
-    /// that did not deliver them), keeps `attempts` with them and hands them
+    /// that did not deliver them), keeps them with the bytes and hands them
     /// back with the bytes, so that the endpoint counts on from them and a
-    /// send its peer keeps refusing runs out of its retries. A transport that
-    /// wraps another hands `attempts` on to it.
+    /// send its peer keeps refusing runs out of its retries.
     fn transmit_attempt(
         &mut self,
         peer: &str,
-        bytes: &[u8],
-        attempts: Attempts,
+        sending: Sending<'_>,
     ) -> Result<(), TransportFailure> {
-        let _ = attempts;
-        self.transmit(peer, bytes)
+        self.transmit(peer, sending.bytes)
     }
 
     /// Move envelope bytes to one member of the group the causal peer `peer`
@@ -675,9 +713,10 @@ impl<T: Transport, E: Environment> Endpoint<T, E> {
         }
     }
 
-    /// Envelope `bytes` the transport received from `peer`, an instance of an open machine
-    /// whose binding receives durably, which its edge took in under the incarnation `made_under`
-    /// while the store held its member as `standing` (see [`Router::receive_member`]).
+    /// Envelope `bytes` the transport received from `peer`, an instance of an open machine, which
+    /// its edge took in under the incarnation `made_under` while the store held its member as
+    /// `standing` (see [`Router::receive_member`]), which is taken first as [`Self::stand`] takes
+    /// it.
     ///
     /// Two refusals are the host's to answer the instance with, and are returned rather than
     /// reported (docs/adr/0113, D4 and D6): [`RouterError::Fenced`], whose exchange is answered
@@ -690,6 +729,7 @@ impl<T: Transport, E: Environment> Endpoint<T, E> {
         standing: Standing,
         bytes: Vec<u8>,
     ) -> Result<(), RouterError> {
+        self.stand(peer, standing);
         let now = self.environment.now_ms();
         match self
             .router
@@ -759,9 +799,47 @@ impl<T: Transport, E: Environment> Endpoint<T, E> {
     }
 
     /// Take `standing`, the store's latest answer for the member whose instance is `peer` (see
-    /// [`Router::stand`]).
+    /// [`Router::stand`]). Under a later incarnation than the one known before, a transmission to
+    /// the last that waits out its backoff ends with what the router holds for it, and is not made
+    /// to the next (docs/adr/0116, D1).
     pub fn stand(&mut self, peer: &str, standing: Standing) {
-        self.router.stand(peer, standing);
+        let known = self.router.stands_under(peer);
+        let effects = self.router.stand(peer, standing);
+        if known.is_some_and(|known| known < standing.incarnation) {
+            let (ended, waiting) = core::mem::take(&mut self.retries)
+                .into_iter()
+                .partition::<Vec<_>, _>(|retry| retry.peer == peer);
+            self.retries = waiting;
+            // A request that waited is a row of its own, which the router raised.
+            for retry in ended.into_iter().filter(|retry| !is_request(&retry.bytes)) {
+                let given_up = retry.attempts.given_up(
+                    self.router.retry_policy(peer).as_ref(),
+                    Some(ENDED_INCARNATION.to_string()),
+                );
+                self.raise(Some(peer), &given_up);
+            }
+        }
+        self.apply(Ok(effects));
+    }
+
+    /// The incarnation `incarnation` of the member whose instance is `peer` ended (docs/adr/0113,
+    /// D4 and D6): the instance is unbound ([`Self::remove_peer`]). One that stands under a later
+    /// incarnation, which it can have confirmed before this is told, stays as it is.
+    pub fn end_member(&mut self, peer: &str, incarnation: u64) {
+        if self
+            .router
+            .stands_under(peer)
+            .is_some_and(|known| known > incarnation)
+        {
+            return;
+        }
+        self.remove_peer(peer);
+    }
+
+    /// The latest incarnation the instance `peer` was told to stand under (see
+    /// [`Router::stands_under`]).
+    pub fn stands_under(&self, peer: &str) -> Option<u64> {
+        self.router.stands_under(peer)
     }
 
     /// The incarnations the run the last checkpoint sealed keeps was made under (see
@@ -999,11 +1077,12 @@ impl<T: Transport, E: Environment> Endpoint<T, E> {
         self.router.is_checkpointed()
     }
 
-    /// An envelope the machine sent `peer` was kept in `peer`'s outbox for
-    /// `age_ms`, longer than the binding's `retain_ms`, without `peer`
-    /// acknowledging it, and the outbox let it go (docs/adr/0109, D10): the
+    /// An envelope the machine sent `peer` was let go by `peer`'s outbox
+    /// `age_ms` after it was sent, without `peer` acknowledging it: kept longer
+    /// than the binding's `retain_ms` (docs/adr/0109, D10), or sent to an
+    /// incarnation of the instance `peer` that ended (docs/adr/0116, D1). The
     /// machine is told, as SCE_MESH.md section 16.7 row 15, with `retain_ms`
-    /// as the bound it outlived.
+    /// as the bound of the outbox.
     pub fn outbox_expired(&mut self, peer: &str, age_ms: u64, retain_ms: u64) {
         let bound = |ms: u64| i64::try_from(ms).unwrap_or(i64::MAX);
         self.raise(
@@ -1333,7 +1412,12 @@ impl<T: Transport, E: Environment> Endpoint<T, E> {
     /// `attempts`. A failure waits out the binding's backoff or is given up
     /// as its row.
     fn transmit(&mut self, peer: String, bytes: Vec<u8>, attempts: Attempts) {
-        if let Err(failure) = self.transport.transmit_attempt(&peer, &bytes, attempts) {
+        let sending = Sending {
+            bytes: &bytes,
+            attempts,
+            under: self.router.stands_under(&peer),
+        };
+        if let Err(failure) = self.transport.transmit_attempt(&peer, sending) {
             self.after_failure(peer, bytes, attempts, failure);
         }
     }
@@ -2351,6 +2435,104 @@ mod tests {
         assert!(raised(&mut ecu).is_empty());
     }
 
+    /// The router of `cloud`, bound to the instances of the open machine `phone` under `retry`.
+    fn open_router(retry: Option<RetryPolicy>) -> Router {
+        let mut router = Router::new("cloud", 8, 50).unwrap();
+        router
+            .open_machine(
+                "phone",
+                PeerConfig {
+                    transport: "https",
+                    buffer: None,
+                    responders: Responders::Instance,
+                    ..config("phone", retry)
+                },
+                4,
+            )
+            .unwrap();
+        router
+    }
+
+    /// The endpoint of [`open_router`].
+    fn open_cloud(retry: Option<RetryPolicy>) -> Endpoint<Recorder, Fixed> {
+        Endpoint::new(open_router(retry), Recorder::default(), Fixed::default())
+    }
+
+    /// The send of `event` to the instance a1 of `phone`.
+    fn to_a1(event: &str) -> HostSendRequest {
+        HostSendRequest {
+            target: "mesh://phone/a1".to_string(),
+            ..send(event, "s-1")
+        }
+    }
+
+    fn standing(incarnation: u64) -> Standing {
+        Standing {
+            incarnation,
+            mark: 1,
+        }
+    }
+
+    /// docs/adr/0116, D1: the transport is told the incarnation each envelope was written for, and
+    /// one that waits out its backoff ends with that incarnation, told with the attempts made of
+    /// it: it is not made again for the next. One sent before any incarnation was known is whoever
+    /// stands first's. Red if `stand` leaves the retries: the reminder of the last incarnation then
+    /// goes to the next at its backoff; and if the transport is told no incarnation: a mailbox that
+    /// another exchange began for the next incarnation takes what was written for the last.
+    #[test]
+    fn a_transmission_waiting_out_its_backoff_ends_with_the_incarnation_it_was_for() {
+        let policy = RetryPolicy {
+            max_retries: 3,
+            initial_backoff_ms: 100,
+            backoff_multiplier: 1.0,
+            max_backoff_ms: 100,
+            jitter_pct: 0,
+        };
+        let mut cloud = open_cloud(Some(policy));
+        cloud.transport.failures.push_back(failure(true));
+        cloud.send(&to_a1("before"));
+        cloud.stand("phone/a1", standing(7));
+        cloud.environment.now = 100;
+        cloud.tick();
+        cloud.send(&to_a1("known"));
+        assert_eq!(cloud.transport.under, [Some(7), Some(7)]);
+        assert!(raised(&mut cloud).is_empty());
+
+        cloud.transport.failures.push_back(failure(true));
+        cloud.send(&to_a1("late"));
+        cloud.stand("phone/a1", standing(9));
+        let events = raised(&mut cloud);
+        let [event] = events.as_slice() else {
+            panic!("expected one row, got {events:?}");
+        };
+        let data = &event.metadata.data;
+        assert!(
+            data.contains(r#""reason":"deliveryExhausted""#)
+                && data.contains(r#""attempts":1"#)
+                && data.contains(ENDED_INCARNATION),
+            "{data}"
+        );
+        cloud.environment.now = 200;
+        cloud.tick();
+        assert_eq!(cloud.transport.sent.len(), 2, "sent to the next");
+        cloud.send(&to_a1("next"));
+        assert_eq!(cloud.transport.under.last(), Some(&Some(9)));
+    }
+
+    /// docs/adr/0113, D4: the end of an incarnation unbinds the instance that stood under it, and
+    /// lets go of nothing of one that confirmed a later incarnation before it was told. Red if
+    /// `end_member` unbinds whoever the instance is by then.
+    #[test]
+    fn the_end_of_an_incarnation_unbinds_no_later_one() {
+        let mut cloud = open_cloud(None);
+        cloud.send(&to_a1("go"));
+        cloud.stand("phone/a1", standing(9));
+        cloud.end_member("phone/a1", 7);
+        assert!(cloud.router.has_peer("phone/a1"));
+        cloud.end_member("phone/a1", 9);
+        assert!(!cloud.router.has_peer("phone/a1"));
+    }
+
     /// docs/adr/0085, section 3.4: the answer to a vector is handed to the
     /// transport for the one member it answers, and a lost one is neither
     /// sent again nor raised, since that member's next vector asks again. Red
@@ -2531,28 +2713,8 @@ mod tests {
 
     /// `cloud`, checkpointing, whose instances of `phone` send to it with durable receipt
     /// (docs/adr/0113, D5): the binding a server whose document reads a person is held to.
-    fn open_cloud() -> Endpoint<Recorder, Fixed> {
-        let mut router = Router::new("cloud", 8, 50).unwrap();
-        router
-            .open_machine(
-                "phone",
-                PeerConfig {
-                    transport: "https",
-                    buffer: None,
-                    retry: None,
-                    stamp_sequence: false,
-                    delivery: Delivery {
-                        dedup: true,
-                        ordered: false,
-                    },
-                    responders: Responders::Instance,
-                    deadline_ms: None,
-                    reply_events: &[],
-                    causal: None,
-                },
-                4,
-            )
-            .unwrap();
+    fn durable_cloud() -> Endpoint<Recorder, Fixed> {
+        let mut router = open_router(None);
         router.enable_checkpoints();
         router.receive_durably("phone").unwrap();
         Endpoint::new(router, Recorder::default(), Fixed::default())
@@ -2594,7 +2756,7 @@ mod tests {
     /// drops the person on the way to the engine.
     #[test]
     fn an_instances_event_carries_the_person_its_incarnation_acts_for() {
-        let mut cloud = open_cloud();
+        let mut cloud = durable_cloud();
         let standing = Standing {
             incarnation: 7,
             mark: 1,
@@ -2624,7 +2786,7 @@ mod tests {
     /// run as nobody's.
     #[test]
     fn an_endpoint_that_holds_an_event_of_a_person_seals_only_once_it_is_applied() {
-        let mut cloud = open_cloud();
+        let mut cloud = durable_cloud();
         let standing = Standing {
             incarnation: 7,
             mark: 1,

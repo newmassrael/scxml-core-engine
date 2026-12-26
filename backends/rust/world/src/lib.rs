@@ -112,8 +112,8 @@ use std::sync::{Arc, Mutex};
 use sce_rust_mesh::causal::{CausalLayer, Start};
 use sce_rust_mesh::checkpoint::Append;
 use sce_rust_mesh::endpoint::{
-    self, Admission, CausalVerdict, Endpoint, EngineCall, Environment, Sealer, SharedEndpoint,
-    Transport, TransportFailure,
+    self, Admission, CausalVerdict, Endpoint, EngineCall, Environment, Sealer, Sending,
+    SharedEndpoint, Transport, TransportFailure,
 };
 use sce_rust_mesh::outbound::Attempts;
 use sce_rust_mesh::peers::{store_session, store_session_of};
@@ -571,7 +571,7 @@ impl NetState {
 
 impl Transport for SimTransport {
     fn transmit(&mut self, peer: &str, bytes: &[u8]) -> Result<(), TransportFailure> {
-        self.transmit_attempt(peer, bytes, Attempts::default())
+        self.transmit_attempt(peer, Sending::new(bytes))
     }
 
     /// A transmission to a peer is queued as a flight with its attempts, which a cut fails
@@ -579,9 +579,11 @@ impl Transport for SimTransport {
     fn transmit_attempt(
         &mut self,
         peer: &str,
-        bytes: &[u8],
-        attempts: Attempts,
+        sending: Sending<'_>,
     ) -> Result<(), TransportFailure> {
+        let Sending {
+            bytes, attempts, ..
+        } = sending;
         let now = self.clock.now_ms();
         let mut net = self.net.lock();
         // A group the sender is a member of is a topic every member publishes to: each

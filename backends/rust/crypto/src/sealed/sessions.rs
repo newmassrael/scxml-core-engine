@@ -598,7 +598,11 @@ impl<S: SessionStore> SessionStore for Sealed<S> {
         self.inner.release_many(&leases_named(held, &named))
     }
 
-    fn append(&self, appends: &[Append<'_>], now_ms: u64) -> Result<Vec<Appended>, Failure> {
+    fn append(
+        &self,
+        appends: &[Append<'_>],
+        now_ms: u64,
+    ) -> Result<Vec<Option<Appended>>, Failure> {
         self.append_sealed(appends, now_ms)
     }
 

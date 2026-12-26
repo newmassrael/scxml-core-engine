@@ -18,6 +18,12 @@
 //! entries, so a restart keeps them (section 22.3: "one that restores its mailboxes keeps
 //! theirs").
 //!
+//! The outbox of an instance of an open machine is of one incarnation of its membership (ADR 0113,
+//! D4), and what was sent to an incarnation is never given to the next one (ADR 0116, D1). The
+//! session that sends it may not have been told yet that another incarnation stands, so the
+//! envelope says which one it was written for ([`Append::under`]), and the store, which holds the
+//! membership, judges it as it appends: a fencing token, as the lease's is.
+//!
 //! [`SessionStore::write`]: crate::SessionStore::write
 //! [`SessionStore::acknowledge`]: crate::SessionStore::acknowledge
 //! [`SessionStore::expire`]: crate::SessionStore::expire
@@ -41,6 +47,12 @@ pub struct Append<'a> {
     /// The session that sent it, which an expiry writes its note for; `None` for an envelope no
     /// session sent (an answer the host made in a session's place).
     pub sender: Option<&'a str>,
+    /// The incarnation of the client's membership the envelope was written for, the latest its
+    /// session knew the client to stand under (ADR 0116, D1): `None` for a client that is no
+    /// instance of an open machine. When the store holds the client under another incarnation, or
+    /// holds it no more, the envelope is not appended: it is let go as an expiry lets one go, with
+    /// a [`Note`] for the session that sent it, in the same transaction.
+    pub under: Option<u64>,
     /// The envelope's bytes, as the client receives them.
     pub envelope: &'a [u8],
 }
@@ -102,9 +114,10 @@ pub struct Note {
     pub id: u64,
     /// The client the entry was for.
     pub client: String,
-    /// The entry's number in the client's outbox.
+    /// The entry's number in the client's outbox; `0` for an envelope that was never in it, written
+    /// for an incarnation of the client that had ended ([`Append::under`]). Numbers begin at 1.
     pub number: u64,
-    /// When the entry was appended.
+    /// When the entry was appended, or, for one that never was, when it was to be.
     pub at_ms: u64,
     /// The envelope that was not delivered.
     pub envelope: Vec<u8>,
@@ -277,12 +290,13 @@ impl<'a> Write<'a> {
 }
 
 /// What a write answered: the session's new version (`0` once removed), where each of its appends
-/// to an outbox was kept, where each of its envelopes was queued (ADR 0182, D2) and what each of
+/// to an outbox was kept (`None` for one kept nowhere, since it was written for an incarnation of its
+/// client that had ended, [`Append::under`]), where each of its envelopes was queued (ADR 0182, D2) and what each of
 /// its observations did (ADR 0243, D2), each in their order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Written {
     pub version: u64,
-    pub appended: Vec<Appended>,
+    pub appended: Vec<Option<Appended>>,
     pub queued: Vec<Queued>,
     pub observed: Vec<Observation>,
 }
@@ -346,6 +360,7 @@ mod tests {
             client: "phone",
             incarnation: "i",
             sender: None,
+            under: None,
             envelope: b"e",
         }];
         let under = [Under {

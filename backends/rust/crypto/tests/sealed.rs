@@ -1355,6 +1355,7 @@ mod members_in_memory {
             no_member_is_taken_past_the_bound,
             what_ran_out_is_swept_and_told,
             a_removed_members_outbox_ends_in_the_write_that_removes_it,
+            an_envelope_is_kept_for_the_incarnation_it_was_written_for_alone,
             an_ended_member_is_ended_to_every_handle,
             a_batch_judges_each_write_by_its_own_incarnations,
             an_offer_for_a_proof_is_confirmed_by_one_alone,
@@ -1384,6 +1385,7 @@ mod members_on_sqlite {
             no_member_is_taken_past_the_bound,
             what_ran_out_is_swept_and_told,
             a_removed_members_outbox_ends_in_the_write_that_removes_it,
+            an_envelope_is_kept_for_the_incarnation_it_was_written_for_alone,
             an_ended_member_is_ended_to_every_handle,
             a_batch_judges_each_write_by_its_own_incarnations,
             an_offer_for_a_proof_is_confirmed_by_one_alone,
@@ -2554,6 +2556,7 @@ fn an_outbox_envelope_is_sealed_for_its_client_and_nothing_of_it_is_in_the_clear
                         client: "phone-of-bob",
                         incarnation,
                         sender: Some("session-of-bob"),
+                        under: None,
                         envelope,
                     }],
                     now_ms: 1_000,
@@ -2561,7 +2564,10 @@ fn an_outbox_envelope_is_sealed_for_its_client_and_nothing_of_it_is_in_the_clear
                 },
             )
             .expect("a write that appends");
-        assert_eq!(written.appended[0].client, "phone-of-bob");
+        let kept = written.appended[0]
+            .as_ref()
+            .expect("an append that was kept");
+        assert_eq!(kept.client, "phone-of-bob");
         let outbox = store
             .outbox("phone-of-bob")
             .expect("the outbox")
@@ -2591,6 +2597,7 @@ fn an_outbox_envelope_is_sealed_for_its_client_and_nothing_of_it_is_in_the_clear
                     client: &store.digest_of("tablet-of-eve"),
                     incarnation,
                     sender: None,
+                    under: None,
                     envelope: &held.entries[0].envelope,
                 }],
                 2_000,
@@ -2823,6 +2830,7 @@ fn a_reseal_pass_moves_every_envelope_and_audit_record_to_the_active_key() {
             client,
             incarnation,
             sender,
+            under: None,
             envelope,
         };
     s.append(

@@ -32,6 +32,9 @@
 //! * [`a_removed_members_outbox_ends_in_the_write_that_removes_it`]: a sweep or a revocation lets
 //!   go of what the outbox of a member it removes still owes, answered with the member and noted
 //!   for the session that sent it, and closes the outbox, a bounded number of envelopes a sweep.
+//! * [`an_envelope_is_kept_for_the_incarnation_it_was_written_for_alone`]: an append written for
+//!   an incarnation its client no longer stands under is kept nowhere, answered as such and noted
+//!   for the session that sent it.
 //! * [`an_ended_member_is_ended_to_every_handle`]: a member a sweep or a revocation removed is
 //!   no member to any handle, and one that ran out and was not yet removed is answered with the
 //!   end it ran out at, which a host checks a session's bindings by (ADR 0113, D4 and D6,
@@ -77,7 +80,7 @@ use crate::membership::{
     Admission, Delegation, Ended, Joining, Member, Membership, MembershipStore, Offer, Offered,
     Person, PersonKey, Renewal, Revocation, Terms, Under,
 };
-use crate::outbox::{Append, Expired, OutboxEntry, Write, Written};
+use crate::outbox::{Append, Appended, Expired, OutboxEntry, Write, Written};
 use crate::{AcquireError, Conflict, Lease, SessionStore, WriteError};
 
 /// What gives the functions of this module their store.
@@ -442,6 +445,7 @@ pub fn a_write_keeps_a_run_only_under_an_incarnation_the_store_holds(
         client: PHONE,
         incarnation: "i1",
         sender: Some("room"),
+        under: None,
         envelope: b"answer",
     }];
     assert_eq!(
@@ -620,6 +624,7 @@ pub fn a_removed_members_outbox_ends_in_the_write_that_removes_it(
             client,
             incarnation: OUTBOX,
             sender: Some("room"),
+            under: None,
             envelope,
         }
     }
@@ -729,6 +734,128 @@ pub fn a_removed_members_outbox_ends_in_the_write_that_removes_it(
     assert_eq!(members(swept), [(phone, 2)]);
     let swept = store.end_expired(9_000, 2).expect("sweeping");
     assert_eq!(members(swept), [(other, 1)]);
+}
+
+/// ADR 0116, D1, amended 2026-12-27: an envelope is kept for the incarnation it was written for
+/// ([`Append::under`]) and for no other. A session that was not yet told that its instance stands
+/// under another one writes for the last, and the store, which holds the member, lets that envelope
+/// go as an expiry does: no outbox takes it, the write answers that it is kept nowhere, and the
+/// session that sent it, if one did and the store holds it, is noted it under number `0` and is due
+/// at once to be told, whatever moment the write itself gave. What is written for the incarnation
+/// that stands is appended beside it. The same holds of an append of no session, of one to a member
+/// that a sweep removed, and of one a removal makes, which no session is left to be told; a member
+/// that ran out and was not yet removed is still the one its envelopes were written for. Red if the
+/// store appends without that judgement: the next incarnation, which can be another person at the
+/// same device, is given what was sent to the last one.
+pub fn an_envelope_is_kept_for_the_incarnation_it_was_written_for_alone(
+    harness: &impl MembershipHarness,
+) {
+    fn append<'a>(sender: Option<&'a str>, under: u64, envelope: &'a [u8]) -> Append<'a> {
+        Append {
+            client: PHONE,
+            incarnation: "00112233445566778899aabbccddeeff",
+            sender,
+            under: Some(under),
+            envelope,
+        }
+    }
+    let numbers = |appended: &[Option<Appended>]| -> Vec<Option<u64>> {
+        appended
+            .iter()
+            .map(|kept| kept.as_ref().map(|kept| kept.number))
+            .collect()
+    };
+    let store = harness.handle();
+    let another = harness.handle();
+    let envelopes = || -> Vec<Vec<u8>> {
+        let outbox = another.outbox(PHONE).expect("reading an outbox");
+        outbox
+            .into_iter()
+            .flat_map(|outbox| outbox.entries)
+            .map(|entry| entry.envelope)
+            .collect()
+    };
+    let notes = || -> Vec<(u64, u64, Vec<u8>)> {
+        let notes = another.notes("room").expect("the sender's notes");
+        notes
+            .into_iter()
+            .map(|note| {
+                assert_eq!(note.client, PHONE);
+                (note.number, note.at_ms, note.envelope)
+            })
+            .collect()
+    };
+    let lease = granted(store.acquire("room", "a", 60_000, 0));
+    let first = joined(&store, PHONE, "n1", 0);
+    let one = store
+        .write(
+            "room",
+            &Write {
+                now_ms: 100,
+                outbox: &[append(Some("room"), first, b"one")],
+                ..Write::put(b"one", None, 0, lease.fence)
+            },
+        )
+        .expect("a run that sends to the incarnation that stands");
+    assert_eq!(numbers(&one.appended), [Some(1)]);
+
+    let next = joined(&store, PHONE, "n2", 200);
+    let two = store
+        .write(
+            "room",
+            &Write {
+                now_ms: 300,
+                outbox: &[
+                    append(Some("room"), first, b"two"),
+                    append(Some("room"), next, b"three"),
+                ],
+                ..Write::put(b"two", Some(9_000), one.version, lease.fence)
+            },
+        )
+        .expect("a run that sends to both incarnations");
+    assert_eq!(numbers(&two.appended), [None, Some(1)]);
+    assert_eq!(envelopes(), [b"three".to_vec()]);
+    let noted = [(1, 100, b"one".to_vec()), (0, 300, b"two".to_vec())];
+    assert_eq!(notes(), noted);
+    let sender = another.get("room").expect("reading the sender");
+    assert_eq!(
+        sender.and_then(|stored| stored.earliest_due),
+        Some(0),
+        "the session that sent it is due at once, to be told"
+    );
+
+    let answered = store
+        .append(
+            &[
+                append(None, first, b"four"),
+                append(Some("lobby"), first, b"four"),
+            ],
+            400,
+        )
+        .expect("answers for an incarnation that ended");
+    assert_eq!(numbers(&answered), [None, None]);
+    assert_eq!(envelopes(), [b"three".to_vec()]);
+    assert_eq!(notes(), noted, "no session the store holds sent them");
+
+    let late = store
+        .append(&[append(None, next, b"five")], 5_000)
+        .expect("an answer for a member that ran out and was not removed");
+    assert_eq!(numbers(&late), [Some(2)]);
+    let swept = store.end_expired(5_000, 10).expect("sweeping");
+    assert_eq!(swept.len(), 1);
+    let removed = store
+        .write(
+            "room",
+            &Write {
+                now_ms: 5_100,
+                outbox: &[append(Some("room"), next, b"six")],
+                ..Write::delete(two.version, lease.fence)
+            },
+        )
+        .expect("a removal that sends to an instance that is no member");
+    assert_eq!(numbers(&removed.appended), [None]);
+    assert_eq!(another.outbox(PHONE).expect("reading an outbox"), None);
+    assert!(notes().is_empty(), "a session that ended is noted nothing");
 }
 
 /// ADR 0113, D4 and D6, amended 2026-12-09: the end of a member is the store's, read by every
@@ -918,6 +1045,7 @@ pub fn a_confirmation_ends_the_outbox_of_the_incarnation_before(harness: &impl M
         client: PHONE,
         incarnation: LAST,
         sender: Some("room"),
+        under: None,
         envelope,
     });
     store

@@ -51,7 +51,7 @@ use super::client_core::{
 };
 use super::signature::{draw_nonce, normalize_target_uri, RequestSigner};
 use super::{is_path_segment, until, Credential, HttpsTransport, LinkEvent, PATH_PREFIX};
-use crate::endpoint::{Transport, TransportFailure, ValueAsk};
+use crate::endpoint::{Sending, Transport, TransportFailure, ValueAsk};
 use crate::frame;
 use crate::key::key_in;
 use crate::outbound::Attempts;
@@ -303,10 +303,9 @@ impl Transport for HttpsClientTransport {
     fn transmit_attempt(
         &mut self,
         peer: &str,
-        bytes: &[u8],
-        attempts: Attempts,
+        sending: Sending<'_>,
     ) -> Result<(), TransportFailure> {
-        self.carry(peer, None, bytes, attempts)
+        self.carry(peer, None, sending.bytes, sending.attempts)
     }
 
     /// The answer to a causal vector, to the one member `member` of the group the server realises

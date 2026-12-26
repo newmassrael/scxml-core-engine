@@ -524,8 +524,13 @@ pub trait SessionStore: Send + Sync {
 
     /// Append `appends` to their clients' outboxes at `now_ms`, in one transaction and under no
     /// session: an answer the host sends a client in a session's place. Answers where each was
-    /// kept, in their order.
-    fn append(&self, appends: &[Append<'_>], now_ms: u64) -> Result<Vec<Appended>, Failure> {
+    /// kept, in their order; `None` for one kept nowhere, since it was written for an incarnation
+    /// of its client that had ended ([`Append::under`]).
+    fn append(
+        &self,
+        appends: &[Append<'_>],
+        now_ms: u64,
+    ) -> Result<Vec<Option<Appended>>, Failure> {
         let _ = (appends, now_ms);
         Err(Failure::refused(NoOutbox))
     }

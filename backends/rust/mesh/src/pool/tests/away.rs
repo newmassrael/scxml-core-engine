@@ -150,7 +150,11 @@ impl SessionStore for Fickle {
         self.inner.expire(client, before_ms, limit)
     }
 
-    fn append(&self, appends: &[Append<'_>], now_ms: u64) -> Result<Vec<Appended>, Failure> {
+    fn append(
+        &self,
+        appends: &[Append<'_>],
+        now_ms: u64,
+    ) -> Result<Vec<Option<Appended>>, Failure> {
         self.answers()?;
         self.inner.append(appends, now_ms)
     }

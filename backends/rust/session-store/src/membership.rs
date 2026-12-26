@@ -597,6 +597,15 @@ pub(crate) mod judge {
         }
     }
 
+    /// Whether the outbox of a client the store holds as `held` takes an envelope written for the
+    /// incarnation `under` ([`crate::Append::under`]): the client is a member under that
+    /// incarnation, or the envelope is for one that is no member. A member whose lease or
+    /// delegation ran out and that no sweep removed yet still takes it: its outbox is the ended
+    /// incarnation's own, and the write that removes the member lets go of all of it.
+    pub(crate) fn receives(held: Option<&Member>, under: Option<u64>) -> bool {
+        under.is_none_or(|under| held.is_some_and(|member| member.incarnation == under))
+    }
+
     /// `member` once a write at `now_ms` kept a run made under it: kept, and leased for its
     /// `lease_ms` from the write, unless it already stands longer. Its delegation is not moved.
     pub(crate) fn kept(member: &Member, now_ms: u64) -> Member {

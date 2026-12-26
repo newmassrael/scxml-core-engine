@@ -12,7 +12,8 @@
   (section "Amendment of 2026-12-25"); items 8, 10 and 11 of "Decided while landing step 5" are extended there.
 - Amended (2026-12-26): a document may say a revocation, which its session's write ends (D6; ADR 0238, order step 8,
   item 14).
-- Amended (2026-12-27): the write that confirms an incarnation is what ends the outbox of the one before it (D1).
+- Amended (2026-12-27): the write that confirms an incarnation is what ends the outbox of the one before it, and an
+  envelope for an instance names the incarnation it is written for (D1).
 - Written under the owner's standing rule (the most long-term correct structure, textbook in its foundations, cost
   ignored) and the owner's scope rule of 2026-11-22: built on the backend a consumer needs, Rust first; the contract is
   general; what is special to one application stays in the application.
@@ -68,6 +69,33 @@ incarnation, confirmed since, was sent. A process that holds what it read of an 
 again for a later incarnation, and a mailbox kept in memory under a `transport` receipt starts empty for one. The other
 way is closed as well: an exchange that carries anything is judged once more after it was read, so one held under an
 incarnation that ended meanwhile is fenced and not given what the next one is sent.
+
+(Amended 2026-12-27.) **What is sent says whom it is for.** An end that lets go of what was written cannot reach what
+is written after it. A session that has not been told yet that its instance confirmed a later incarnation answers a
+request of the last one, or sends it a reminder that comes due, and that write lands after the confirmation's. A check
+before the write would be another step a confirmation can come after. So an envelope for an instance names the
+incarnation it is written for, the one its session knew as it wrote it, and the place that keeps it judges the name,
+as a store judges the fence of a lease (Kleppmann's fencing token):
+
+- **The session's router keeps the latest incarnation each of its instances was told to stand under**: by an envelope
+  of it, by the word of its confirmation, or by the store's answer as the session is loaded. A checkpoint keeps it
+  with the instance's binding and with each envelope it holds (`under`).
+- **The outbox judges it in the transaction that would append it** (`Append::under`): the store holds the member
+  there. A mailbox in the server's memory judges it as it is put in (`Sending::under`), and one written for a later
+  incarnation than any that filled the mailbox begins it anew. An envelope of the router's that waits for a checkpoint
+  is judged as it is released.
+- **One for an incarnation that ended is kept for nobody, and its session is told**: by the note the write keeps, as
+  of an entry an outbox let go (§16.7 row 15), and under a `transport` receipt as a send that failed (row 2, row 3
+  once it was tried under a retry policy). A refusal the pool answers in a session's place is told to the host.
+- **A session told of a later incarnation ends what it holds for the one before**, whatever the receipt: its
+  completion records or its window, each request that waits on it (row 5), what waits for its link. A request of the
+  last incarnation is open to no answer. An envelope an edge took in under it is fenced as the session runs it.
+- **The end of a membership names the incarnation that ended** and ends nothing of a later one, which the instance may
+  have confirmed before the pool reads what its sweep removed.
+
+An envelope for an instance the session was told no incarnation of, one its document reached by its address alone, is
+kept for whoever stands there. A document that keeps an instance's address and goes on sending to it is not told by
+this that the person there changed: it reads the person of each event it is sent (D3).
 
 **Invariant 12 of §10.9**: what a machine reads of a person comes from the delegation its own server holds for the link
 the event came on, and from no field of an envelope.

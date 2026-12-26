@@ -705,6 +705,7 @@ fn a_file_of_layout_4_is_brought_to_layout_5_and_keeps_an_outbox() {
                     client: "phone",
                     incarnation: "0123456789abcdef0123456789abcdef",
                     sender: Some("k"),
+                    under: None,
                     envelope: b"reply",
                 }],
                 now_ms: 5_000,
@@ -712,8 +713,12 @@ fn a_file_of_layout_4_is_brought_to_layout_5_and_keeps_an_outbox() {
             },
         )
         .expect("a write that appends to an outbox in the upgraded file");
-    assert_eq!(written.appended.len(), 1);
-    assert_eq!(written.appended[0].number, 1);
+    let numbers: Vec<Option<u64>> = written
+        .appended
+        .iter()
+        .map(|kept| kept.as_ref().map(|kept| kept.number))
+        .collect();
+    assert_eq!(numbers, [Some(1)]);
 }
 
 /// ADR 0109, D10: an outbox is there when its file is opened again, its incarnation and its next
@@ -731,12 +736,14 @@ fn an_outbox_and_its_notes_are_there_when_the_file_is_opened_again() {
                 client: "phone",
                 incarnation,
                 sender: Some("k"),
+                under: None,
                 envelope: b"one",
             },
             Append {
                 client: "phone",
                 incarnation,
                 sender: Some("k"),
+                under: None,
                 envelope: b"two",
             },
         ];
@@ -788,13 +795,15 @@ fn an_outbox_and_its_notes_are_there_when_the_file_is_opened_again() {
                 client: "phone",
                 incarnation: "another incarnation, not taken",
                 sender: None,
+                under: None,
                 envelope: b"three",
             }],
             2_000,
         )
         .expect("an append after the restart");
-    assert_eq!(appended[0].number, 3, "numbering goes on after the restart");
-    assert_eq!(appended[0].incarnation, incarnation);
+    let kept = appended[0].as_ref().expect("an append that was kept");
+    assert_eq!(kept.number, 3, "numbering goes on after the restart");
+    assert_eq!(kept.incarnation, incarnation);
     store
         .write(
             "k",

@@ -155,6 +155,10 @@ pub(crate) struct PeerState {
     /// with an unknown outcome (docs/adr/0113, D4). Empty for every other router, and then not
     /// written.
     pub waiting: Vec<[u8; 16]>,
+    /// The latest incarnation the instance the peer is was known to stand under (docs/adr/0116,
+    /// D1): what the checkpoint holds for the peer was written for that one. `None`, and then not
+    /// written, for a peer that is no instance and for one whose incarnation was not told.
+    pub under: Option<u64>,
 }
 
 /// An envelope waiting for its link, with the moment it was admitted.
@@ -181,12 +185,14 @@ pub(crate) struct ReceivedState {
 }
 
 /// An envelope produced and not yet released, for `peer`, with its sequence number when it carries
-/// one.
+/// one, and the incarnation of the instance `peer` is that it was written for (docs/adr/0116, D1),
+/// when it is one and its incarnation was told: an envelope is released to no other.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Unreleased {
     pub peer: String,
     pub sequence: Option<u64>,
     pub envelope: Vec<u8>,
+    pub under: Option<u64>,
 }
 
 /// One sender's receive state: its duplicate window, oldest first; the sequence it is expected to
@@ -864,6 +870,10 @@ impl PeerState {
                 Value::Array(self.waiting.iter().map(|id| hex(id)).collect()),
             ));
         }
+        // docs/adr/0116, D1: written only for an instance whose incarnation is known.
+        if let Some(under) = self.under {
+            members.push(("under", count(under)));
+        }
         object(members)
     }
 
@@ -918,6 +928,7 @@ impl PeerState {
                     .map(|id| as_id(id, &path("waiting")))
                     .collect::<Result<_, _>>()?,
             },
+            under: under_of(value, at)?,
         })
     }
 }
@@ -1076,13 +1087,25 @@ impl SenderState {
     }
 }
 
+/// The incarnation the member `under` of `value` names, which is written only where one is known.
+fn under_of(value: &Value, at: &str) -> Result<Option<u64>, CheckpointError> {
+    value
+        .member("under")
+        .map(|under| as_count(under, &format!("{at}.under")))
+        .transpose()
+}
+
 impl Unreleased {
     fn to_value(&self) -> Value {
-        object(alloc::vec![
+        let mut members = alloc::vec![
             ("peer", text(&self.peer)),
             ("seq", self.sequence.map_or(Value::Null, count)),
             ("envelope", hex(&self.envelope)),
-        ])
+        ];
+        if let Some(under) = self.under {
+            members.push(("under", count(under)));
+        }
+        object(members)
     }
 
     fn from_value(value: &Value, at: &str) -> Result<Self, CheckpointError> {
@@ -1093,6 +1116,7 @@ impl Unreleased {
                 seq => Some(as_count(seq, at)?),
             },
             envelope: as_bytes(member(value, "envelope", at)?, at)?,
+            under: under_of(value, at)?,
         })
     }
 }
@@ -2547,23 +2571,35 @@ mod tests {
             endpoints: vec![EndpointSection {
                 machine: "server".to_string(),
                 router: RouterState {
-                    peers: vec![PeerState {
-                        peer: "client".to_string(),
-                        next_sequence: 4,
-                        queued: vec![QueuedState {
-                            envelope: vec![0x00, 0xab],
-                            since: 1_000_050,
-                        }],
-                        unacked: vec![UnackedState {
-                            sequence: 3,
-                            envelope: vec![0xff],
-                        }],
-                        received: Some(ReceivedState {
-                            held: 2,
-                            above: vec![4, 6],
-                        }),
-                        waiting: vec![[5; 16]],
-                    }],
+                    peers: vec![
+                        PeerState {
+                            peer: "client".to_string(),
+                            next_sequence: 4,
+                            queued: vec![QueuedState {
+                                envelope: vec![0x00, 0xab],
+                                since: 1_000_050,
+                            }],
+                            unacked: vec![UnackedState {
+                                sequence: 3,
+                                envelope: vec![0xff],
+                            }],
+                            received: Some(ReceivedState {
+                                held: 2,
+                                above: vec![4, 6],
+                            }),
+                            waiting: vec![[5; 16]],
+                            under: None,
+                        },
+                        PeerState {
+                            peer: "phone/a1".to_string(),
+                            next_sequence: 1,
+                            queued: Vec::new(),
+                            unacked: Vec::new(),
+                            received: None,
+                            waiting: Vec::new(),
+                            under: Some(12),
+                        },
+                    ],
                     senders: vec![
                         SenderState {
                             source: "client".to_string(),
@@ -2619,11 +2655,19 @@ mod tests {
                             peer: "client".to_string(),
                             sequence: Some(3),
                             envelope: vec![0x30],
+                            under: None,
                         },
                         Unreleased {
                             peer: "client".to_string(),
                             sequence: None,
                             envelope: vec![0x31],
+                            under: None,
+                        },
+                        Unreleased {
+                            peer: "phone/a1".to_string(),
+                            sequence: None,
+                            envelope: vec![0x32],
+                            under: Some(12),
                         },
                     ],
                 },

@@ -8,7 +8,7 @@ use alloc::collections::VecDeque;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use crate::endpoint::{Environment, Transport, TransportFailure, ValueAsk};
+use crate::endpoint::{Environment, Sending, Transport, TransportFailure, ValueAsk};
 use crate::outbound::Attempts;
 
 /// A transport that records what it sent and fails as told.
@@ -22,6 +22,8 @@ pub(crate) struct Recorder {
     /// handed them, in the order it took them: what a link that queues hands
     /// back with an envelope it did not write.
     pub attempts: Vec<Attempts>,
+    /// The incarnation each transmission it took was written for, in the same order.
+    pub under: Vec<Option<u64>>,
     /// Whether it carries the subscriptions to its peers' values itself
     /// ([`Transport::subscribe`]), and what it was asked of them: the peer, the value, and
     /// whether the ask ends the subscription. A failure told is taken by an ask too.
@@ -41,11 +43,11 @@ impl Transport for Recorder {
     fn transmit_attempt(
         &mut self,
         peer: &str,
-        bytes: &[u8],
-        attempts: Attempts,
+        sending: Sending<'_>,
     ) -> Result<(), TransportFailure> {
-        self.transmit(peer, bytes)?;
-        self.attempts.push(attempts);
+        self.transmit(peer, sending.bytes)?;
+        self.attempts.push(sending.attempts);
+        self.under.push(sending.under);
         Ok(())
     }
 

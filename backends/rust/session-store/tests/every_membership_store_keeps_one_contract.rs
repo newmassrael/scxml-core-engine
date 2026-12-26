@@ -22,6 +22,7 @@ macro_rules! kit {
                 no_member_is_taken_past_the_bound,
                 what_ran_out_is_swept_and_told,
                 a_removed_members_outbox_ends_in_the_write_that_removes_it,
+                an_envelope_is_kept_for_the_incarnation_it_was_written_for_alone,
                 an_ended_member_is_ended_to_every_handle,
                 a_batch_judges_each_write_by_its_own_incarnations,
                 an_offer_for_a_proof_is_confirmed_by_one_alone,
