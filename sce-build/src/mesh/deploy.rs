@@ -7980,8 +7980,10 @@ fn validate_store_bindings(cfg: &DeployConfig) -> Result<(), DeployError> {
 /// * A binding with `delivery: causal`: its causal layer is one replica of a
 ///   group, and a pool would be as many replicas as it holds sessions.
 /// * A binding with `receipt: durable`, its own or another machine's to it,
-///   other than an `https` binding the pool accepts or a store binding, which
-///   reads no `receipt:` and is refused by [`validate_store_bindings`] for it
+///   other than an `https` binding the pool accepts, or a store or an
+///   `http_api` binding, which read no `receipt:` and are refused for it by
+///   [`validate_store_bindings`] and
+///   [`validate_bindings`](crate::mesh::http_api::validate_bindings)
 ///   ([`pooled_durable_refusal`]): every session sends under the machine's
 ///   one name from a router of its own, and durable receipt keeps one stream
 ///   per peer name, so the sessions would number one stream twice.
@@ -8083,11 +8085,14 @@ fn pooled_durable_refusal(machines: &BTreeMap<&str, &MachineConfig>, pool: &str)
         let mut durable: Vec<(&TargetId, &BindingConfig)> = machine
             .bindings
             .iter()
-            // docs/adr/0182, D1: a store binding reads no `receipt:`, and a `receipt:` written
-            // on one is `validate_store_bindings`'s refusal, which names the key it does not read.
+            // docs/adr/0182, D1, and docs/adr/0238, step 8: a store binding and an `http_api` one
+            // read no `receipt:`, and a `receipt:` written on one is the refusal of the binding's
+            // own rule, which names the key it does not read.
             .filter(|(target, binding)| {
-                binding.transport != "store"
-                    && binding.receipt() == ReceiptMode::Durable
+                !matches!(
+                    binding.transport.as_str(),
+                    "store" | crate::mesh::http_api::TRANSPORT
+                ) && binding.receipt() == ReceiptMode::Durable
                     && (name == pool || target.name() == pool)
             })
             .collect();

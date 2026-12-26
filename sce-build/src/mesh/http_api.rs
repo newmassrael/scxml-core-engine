@@ -666,7 +666,7 @@ mod tests {
                 "max_body_bytes",
                 "a positive integer",
             ),
-            ("answer_ms: 0\n", "answer_ms", "positive"),
+            ("answer_ms: 0\n", "answer_ms", "between 1 and 4294967295"),
             (
                 "rate: { client: { interval_ms: 1, burst: 1 } }\n",
                 "rate",
@@ -813,6 +813,36 @@ topology:
                     assert!(reason.contains(said), "{said}: {reason}");
                 }
                 other => panic!("{said}: expected InvalidHttpApiBinding, got {other:?}"),
+            }
+        }
+    }
+
+    /// A `receipt: durable` of a keyed pool is refused by one rule: on this binding by its own,
+    /// which reads no such key, and on a binding that reads it by the pool's, which says what no
+    /// session could keep, whether the pool has a door beside it or not. Red if the pool's rule
+    /// speaks of the door, whose client numbers nothing, or if a door keeps it from speaking.
+    #[test]
+    fn a_durable_receipt_is_refused_by_the_rule_of_its_binding() {
+        let durable = ", receipt: durable";
+        let door_of = |more: &str| door("#requester", "127.0.0.1:8080", more);
+        let phone = "          \"#phone\": { transport: wss, receipt: durable }\n";
+        match parse_deploy_str(&deployment(&format!("{POOL}{}", door_of(durable)), "")) {
+            Err(DeployError::InvalidHttpApiBinding { target, key, .. }) => {
+                assert_eq!((target.as_str(), key), ("#requester", Some("receipt")));
+            }
+            other => panic!("the door's own: {other:?}"),
+        }
+        for beside in [String::new(), door_of("")] {
+            match parse_deploy_str(&deployment(&format!("{POOL}{beside}{phone}"), "")) {
+                Err(DeployError::InvalidSessions { machine, reason }) => {
+                    assert_eq!(machine, "steward");
+                    assert!(
+                        reason.contains("binding '#phone' of machine 'steward'")
+                            && reason.contains("a keyed pool keeps only on an `https` binding"),
+                        "{reason}"
+                    );
+                }
+                other => panic!("the pool's, beside '{beside}': {other:?}"),
             }
         }
     }
