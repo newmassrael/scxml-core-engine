@@ -4085,27 +4085,29 @@ pub trait StaticTarget {
     /// The type of a list of `elem`.
     fn list_type(&self, elem: &SceType) -> String;
     /// The type a host reads a published list of `elem` through, when it is
-    /// not the list's own type (see [`StaticField::view`]).
-    fn list_view(&self, elem: &SceType) -> Option<String>;
+    /// not the list's own type (see [`StaticField::view`]). `capacity` is the
+    /// bound of the list's variable, for a target whose view names it.
+    fn list_view(&self, elem: &SceType, capacity: Option<u32>) -> Option<String>;
     /// The type of a list of the record type `record` ([`Self::record_type`]).
     fn record_list_type(&self, record: &str) -> String;
     /// The type a host reads a published list of `record` through, when it is
-    /// not the list's own type (see [`StaticField::view`]).
-    fn record_list_view(&self, record: &str) -> Option<String>;
+    /// not the list's own type (see [`StaticField::view`]), of the bound
+    /// `capacity` as [`Self::list_view`]'s is.
+    fn record_list_view(&self, record: &str, capacity: Option<u32>) -> Option<String>;
     /// The type a host reads a published list of texts through, `text` the
     /// type one element is held in, when it is not the list's own type (see
     /// [`StaticField::view`]; docs/adr/0086, section 7.3): by default what a
     /// list of records of that type is read through.
-    fn text_list_view(&self, text: &str) -> Option<String> {
-        self.record_list_view(text)
+    fn text_list_view(&self, text: &str, capacity: Option<u32>) -> Option<String> {
+        self.record_list_view(text, capacity)
     }
     /// The type a host reads a published list of records that hold a list
     /// through, `record` the machine's own record type each element is held in
     /// (docs/adr/0108, D13 item 1), when it is not the list's own type (see
     /// [`StaticField::view`]): by default what a list of records of entries is
     /// read through.
-    fn composed_record_list_view(&self, record: &str) -> Option<String> {
-        self.record_list_view(record)
+    fn composed_record_list_view(&self, record: &str, capacity: Option<u32>) -> Option<String> {
+        self.record_list_view(record, capacity)
     }
     /// The type a host reads a published record variable of the record type `ty`
     /// through, when it is not the record's own type (see [`StaticField::view`]):
@@ -4122,6 +4124,13 @@ pub trait StaticTarget {
     /// answers the field by value, as a C11 record of plain data is.
     fn whole_value_view(&self, ty: &str) -> Option<String> {
         Some(ty.to_string())
+    }
+    /// The type a host reads a published variable of the optional type `ty`
+    /// through, `elem` the type its present value is of, when it is not the
+    /// optional's own type (see [`StaticField::view`]): `None` for a target
+    /// whose reader answers the variable by value.
+    fn optional_view(&self, _ty: &str, _elem: &SceType) -> Option<String> {
+        None
     }
     /// A record `value` — a record variable or a loop's record item, named — as
     /// the copy a list or another variable holds: the name itself for a record
@@ -6319,13 +6328,13 @@ impl StaticTarget for KotlinTarget {
         format!("List<{}>", crate::forge::generator::kotlin_type(elem))
     }
     // An immutable `List` is handed out as it is.
-    fn list_view(&self, _elem: &SceType) -> Option<String> {
+    fn list_view(&self, _elem: &SceType, _capacity: Option<u32>) -> Option<String> {
         None
     }
     fn record_list_type(&self, record: &str) -> String {
         format!("List<{record}>")
     }
-    fn record_list_view(&self, _record: &str) -> Option<String> {
+    fn record_list_view(&self, _record: &str, _capacity: Option<u32>) -> Option<String> {
         None
     }
     fn list_empty(&self) -> String {
@@ -8729,7 +8738,7 @@ impl StaticTarget for RustTarget<'_> {
     }
     // A host reads the elements, never the machine's own list, so it cannot
     // change the list the machine holds.
-    fn list_view(&self, elem: &SceType) -> Option<String> {
+    fn list_view(&self, elem: &SceType, _capacity: Option<u32>) -> Option<String> {
         Some(format!("[{}]", crate::forge::generator::rust_type(elem)))
     }
     fn record_list_type(&self, _record: &str) -> String {
@@ -8737,7 +8746,7 @@ impl StaticTarget for RustTarget<'_> {
     }
     // Plain data by the record rule, so the owned list of them is cloned
     // whole and lent as a slice, as a list of numbers is.
-    fn record_list_view(&self, record: &str) -> Option<String> {
+    fn record_list_view(&self, record: &str, _capacity: Option<u32>) -> Option<String> {
         Some(format!("[{record}]"))
     }
     fn list_empty(&self) -> String {
@@ -14352,7 +14361,7 @@ pub fn lower(
                         let list = declarations.scalar_list(elem, var.capacity());
                         HeldList {
                             ty: list.ty,
-                            view: target.list_view(elem),
+                            view: target.list_view(elem, var.capacity()),
                             saved_kind: "list",
                             saved_type: elem.as_attr(),
                             empty: list.empty,
@@ -14370,7 +14379,7 @@ pub fn lower(
                         let list = declarations.record_list(&text_ty, var.capacity());
                         HeldList {
                             ty: list.ty,
-                            view: target.text_list_view(&text_ty),
+                            view: target.text_list_view(&text_ty, var.capacity()),
                             saved_kind: "list",
                             saved_type: SceType::String.as_attr(),
                             empty: list.empty,
@@ -14396,7 +14405,7 @@ pub fn lower(
                         let list = declarations.record_list(&record_ty, var.capacity());
                         HeldList {
                             ty: list.ty,
-                            view: target.composed_record_list_view(&record_ty),
+                            view: target.composed_record_list_view(&record_ty, var.capacity()),
                             saved_kind: "record_list",
                             saved_type: record_ty.clone(),
                             empty: list.empty,
@@ -14417,7 +14426,7 @@ pub fn lower(
                         let list = declarations.record_list(&record_ty, var.capacity());
                         HeldList {
                             ty: list.ty,
-                            view: target.record_list_view(&record_ty),
+                            view: target.record_list_view(&record_ty, var.capacity()),
                             saved_kind: "record_list",
                             saved_type: record_ty.clone(),
                             empty: list.empty,
@@ -14494,10 +14503,10 @@ pub fn lower(
                 let init = absent_value(target, &record_ty, &what)?;
                 rewrites.note(&var.expr, var.expr_spelling.as_ref(), &init);
                 // A record a host is lent and not handed (one that owns text) is
-                // lent in its optional too.
+                // lent in its optional too, as any value of a composed type is.
                 let view = target
                     .record_view(&record_ty, &place.schema)
-                    .map(|_| ty.clone());
+                    .and_then(|_| target.whole_value_view(&ty));
                 fields.push(StaticField {
                     start: None,
                     id: var.id.clone(),
@@ -14566,10 +14575,10 @@ pub fn lower(
                     start: None,
                     id: var.id.clone(),
                     name,
+                    view: target.optional_view(&ty, &place.elem),
                     ty,
                     init,
                     published,
-                    view: None,
                     read: None,
                     bound: place.bound,
                     // A saved state holds it as `null` or as its present value
@@ -19783,8 +19792,11 @@ impl CppTarget<'_> {
     /// ([`crate::forge::composed_lowering::cpp_algorithm_list`]), and this one to
     /// the variable's, as on every target whatever its lists do.
     fn held_list(value: &str, capacity: u32) -> String {
-        use crate::forge::composed_lowering::{CPP_FORGE, CPP_STORAGE};
-        format!("{CPP_FORGE}::Checked::heldList<{capacity}, {CPP_STORAGE}>(sce_failure_, {value})")
+        use crate::forge::composed_lowering::{CPP_FORGE, CPP_MACHINE_STORAGE};
+        format!(
+            "{CPP_FORGE}::Checked::heldList<{capacity}, {CPP_MACHINE_STORAGE}>(\
+             sce_failure_, {value})"
+        )
     }
 
     /// `value` held in `ty`, the bounded type of the place it is written to,
@@ -20066,8 +20078,8 @@ impl StaticTarget for CppTarget<'_> {
     fn assign_present_field(&self, target: &str, field: &str, value: &str) -> Option<String> {
         Some(format!("(*{target}).{field} = {value};"))
     }
-    // The `std::vector` the adapter answers, held in the variable's
-    // `OwnedList` ([`CppTarget::held_list`]).
+    // The list the adapter answers, of the algorithm's bound, held in the
+    // variable's `OwnedList` ([`CppTarget::held_list`]).
     fn state_list_within(&self, _adapter: &str, value: &str, capacity: u32) -> String {
         Self::held_list(value, capacity)
     }
@@ -20137,7 +20149,7 @@ impl StaticTarget for CppTarget<'_> {
     // handed is a copy, and what it returns is copied, so nothing it does reaches the
     // machine's state.
     fn state_adapter(&self, spec: &AdapterSpec<'_>) -> Option<String> {
-        use crate::forge::composed_lowering::{CPP_ALGORITHM_STORAGE, CPP_STORAGE};
+        use crate::forge::composed_lowering::{CPP_ALGORITHM_STORAGE, CPP_MACHINE_STORAGE};
         use crate::forge::generator::{
             cpp_positional_init, event_schema_field_ident, event_schema_payload_type,
         };
@@ -20168,7 +20180,7 @@ impl StaticTarget for CppTarget<'_> {
                 let schema = plain_schema(spec, alias)?;
                 let storage = match crossing {
                     Crossing::ToAlgorithm => CPP_ALGORITHM_STORAGE,
-                    Crossing::FromAlgorithm => CPP_STORAGE,
+                    Crossing::FromAlgorithm => CPP_MACHINE_STORAGE,
                 };
                 let fields = schema
                     .fields
@@ -20317,7 +20329,16 @@ impl StaticTarget for CppTarget<'_> {
                     slot: StaticSlot::ScalarList(ty),
                     ..
                 } if plain_scalar(ty) => {
-                    declarations.push(format!("const {} &{name}", self.list_type(ty)));
+                    // Lent as a view of the largest bound a list the parameter
+                    // could be lent has, as a list of records is below, which the
+                    // algorithm's own parameter reads as a span.
+                    declarations.push(format!(
+                        "const {} {name}",
+                        crate::forge::composed_lowering::cpp_held_list_view(
+                            crate::forge::generator::cpp_type(ty),
+                            lent_list_bound(spec, index)
+                        )
+                    ));
                     arguments.push(name);
                 }
                 // A list of records is lent as a view of the largest bound a list
@@ -20543,12 +20564,15 @@ impl StaticTarget for CppTarget<'_> {
     fn scalar_type(&self, ty: &SceType) -> String {
         crate::forge::generator::cpp_type(ty).to_string()
     }
-    // A string or a byte string is lent to the host, not copied out of the
-    // machine, and as a constant reference no host can write into it.
+    // A string or a byte string is lent to the host as a view of what the
+    // machine holds, which copies nothing out of it and through which no host
+    // can write. One of a bound is lent by its storage's own view
+    // ([`Self::string_storage`], [`Self::bytes_storage`]).
     fn scalar_view(&self, ty: &SceType) -> Option<String> {
+        use crate::forge::composed_lowering::{CPP_FORGE, CPP_HELD_TEXT_VIEW};
         match ty {
-            SceType::String => Some("const std::string&".to_string()),
-            SceType::Bytes => Some("const std::vector<uint8_t>&".to_string()),
+            SceType::String => Some(CPP_HELD_TEXT_VIEW.to_string()),
+            SceType::Bytes => Some(format!("{CPP_FORGE}::Span<const ::std::uint8_t>")),
             _ => None,
         }
     }
@@ -20839,25 +20863,38 @@ impl StaticTarget for CppTarget<'_> {
     fn enum_number_symbols(&self, ty: &str, _model: &EnumModel) -> (String, String) {
         (format!("{ty}ToUnderlying"), format!("{ty}FromUnderlying"))
     }
-    // The list of numbers an adapter is lent: the plain `std::vector`, which an
-    // algorithm reads as a span and which the machine's own list, an `OwnedList`
-    // ([`Self::bounded_list`]), is lent as.
-    fn list_type(&self, elem: &SceType) -> String {
-        format!("std::vector<{}>", crate::forge::generator::cpp_type(elem))
+    fn list_type(&self, _elem: &SceType) -> String {
+        unreachable!("a C++ list's type names its bound, declared through `bounded_list`")
     }
-    // The vector the machine's own list holds is lent, read only, so a host
-    // cannot change the list the machine holds.
-    fn list_view(&self, elem: &SceType) -> Option<String> {
-        Some(format!(
-            "const std::vector<{}>&",
-            crate::forge::generator::cpp_type(elem)
+    // The elements the machine's own list holds are lent as a view of its bound,
+    // read only, so a host cannot change the list the machine holds.
+    fn list_view(&self, elem: &SceType, capacity: Option<u32>) -> Option<String> {
+        self.record_list_view(crate::forge::generator::cpp_type(elem), capacity)
+    }
+    fn record_list_type(&self, _record: &str) -> String {
+        unreachable!("a C++ list's type names its bound, declared through `bounded_record_list`")
+    }
+    fn record_list_view(&self, record: &str, capacity: Option<u32>) -> Option<String> {
+        let capacity = capacity.expect("a list variable declares its bound where it is read");
+        Some(crate::forge::composed_lowering::cpp_held_list_view(
+            record, capacity,
         ))
     }
-    fn record_list_type(&self, record: &str) -> String {
-        format!("std::vector<{record}>")
+    // A record, a value of a composed type and a text or a byte string that may
+    // be absent are held in the machine, each as large as its bounds
+    // (docs/adr/0086, section 16.12), so each is lent where it stands and a host
+    // copies what it keeps. An optional number, `bool` or enum is answered by
+    // value, as the number is.
+    fn record_view(&self, ty: &str, _schema: &EntrySchema) -> Option<String> {
+        self.whole_value_view(ty)
     }
-    fn record_list_view(&self, record: &str) -> Option<String> {
-        Some(format!("const std::vector<{record}>&"))
+    fn whole_value_view(&self, ty: &str) -> Option<String> {
+        Some(format!("const {ty} &"))
+    }
+    fn optional_view(&self, ty: &str, elem: &SceType) -> Option<String> {
+        matches!(elem, SceType::String | SceType::Bytes)
+            .then(|| self.whole_value_view(ty))
+            .flatten()
     }
     fn list_empty(&self) -> String {
         "{}".to_string()
@@ -20944,7 +20981,7 @@ impl StaticTarget for CppTarget<'_> {
         )
     }
     // A text variable is held in the one text type, its bound in the type
-    // (docs/adr/0086, section 7.4), and lent to a host as the `std::string` it
+    // (docs/adr/0086, section 7.4), and lent to a host as a view of the bytes it
     // holds. It starts at its literal built by [`Self::checked_literal`],
     // which stands in place of `init`. Nothing to declare: the type is the
     // forge runtime's.
@@ -20953,17 +20990,17 @@ impl StaticTarget for CppTarget<'_> {
             ty: crate::forge::composed_lowering::cpp_text_type(capacity),
             def: String::new(),
             init: init.to_string(),
-            view: "const std::string&".to_string(),
+            view: crate::forge::composed_lowering::CPP_HELD_TEXT_VIEW.to_string(),
         })
     }
-    // ... and a byte string in the one byte-string type, lent as the vector it
-    // holds.
+    // ... and a byte string in the one byte-string type, lent as a view of its
+    // bound.
     fn bytes_storage(&self, capacity: u32, init: &str) -> Option<StringStorage> {
         Some(StringStorage {
             ty: crate::forge::composed_lowering::cpp_bytes_type(capacity),
             def: String::new(),
             init: init.to_string(),
-            view: "const std::vector<uint8_t>&".to_string(),
+            view: crate::forge::composed_lowering::cpp_held_bytes_view(capacity),
         })
     }
     fn assign(&self, target: &str, value: &str) -> String {
@@ -21305,10 +21342,11 @@ impl StaticTarget for CppTarget<'_> {
         unreachable!("a C++ host call is received through receiving_host_call")
     }
     // A failed checked operation is a value, so the call could not be stopped
-    // after its arguments were evaluated: each is computed into a local first,
-    // and the host is called only when none of them failed. A lambda of its
-    // own, so two calls in one scope do not declare the same locals, which
-    // answers whether the call was refused.
+    // after its arguments were evaluated: each is bound to a local first, a
+    // place by reference and a computed value for as long as the call, and the
+    // host is called only when none of them failed. A lambda of its own, so two
+    // calls in one scope do not declare the same locals, which answers whether
+    // the call was refused.
     fn receiving_host_call(
         &self,
         _statement: &str,
@@ -21319,7 +21357,7 @@ impl StaticTarget for CppTarget<'_> {
         let locals: String = args
             .iter()
             .enumerate()
-            .map(|(i, arg)| format!("auto sce_arg{i} = {}; ", arg.text))
+            .map(|(i, arg)| format!("const auto &sce_arg{i} = {}; ", arg.text))
             .collect();
         let names: Vec<String> = (0..args.len()).map(|i| format!("sce_arg{i}")).collect();
         format!(
@@ -21442,7 +21480,8 @@ impl StaticTarget for CppTarget<'_> {
     // A message a receive branch's content reads is copied, field by field,
     // into the member the payload channel holds its record's event in, under
     // the tag that says the channel holds it: the schema unit's type and the
-    // machine's are two declarations of one record. An enum field is held in
+    // machine's are two declarations of one record, the first in the storage a
+    // message is held in and the second in the machine's. An enum field is held in
     // the machine's own type for its enum, which a value of the enum unit's is
     // not, so such a message is refused by name.
     fn take_branch(
@@ -21471,16 +21510,14 @@ impl StaticTarget for CppTarget<'_> {
                     .fields
                     .iter()
                     .map(|f| {
-                        (
-                            f.id.clone(),
-                            format!(
-                                "{CPP_RECEIVED_VALUE}.{}",
-                                crate::forge::generator::event_schema_field_ident(
-                                    &f.id,
-                                    Language::Cpp
-                                )
-                            ),
-                        )
+                        let field =
+                            crate::forge::generator::event_schema_field_ident(&f.id, Language::Cpp);
+                        let value = cpp_field_in_storage(
+                            f,
+                            &format!("{CPP_RECEIVED_VALUE}.{field}"),
+                            crate::forge::composed_lowering::CPP_MACHINE_STORAGE,
+                        );
+                        (f.id.clone(), value)
                     })
                     .collect();
                 self.received_record(machine, port, template, Some(&copies), stores)
@@ -21531,9 +21568,9 @@ impl StaticTarget for CppTarget<'_> {
     fn test_statement(&self, statement: &TestStatement, reason: Option<&str>) -> Option<String> {
         Some(match statement {
             TestStatement::Setverdict { verdict, .. } => format!(
-                "{CPP_TEST_CONTEXT}->setverdict(::SCE::Test::Verdict::{}, {});",
+                "{CPP_TEST_CONTEXT}->setverdict(::SCE::Test::Verdict::{}, ::std::string({}));",
                 runtime_verdict(*verdict),
-                reason.unwrap_or("::std::string()")
+                reason.unwrap_or_default()
             ),
             TestStatement::StartTimer {
                 timer, duration, ..
@@ -21585,6 +21622,51 @@ impl StaticTarget for CppTarget<'_> {
         };
         Some(format!("{CPP_TEST_CONTEXT}->log({text});"))
     }
+    // A template's unit holds the values it matches with and sends in the
+    // heap's storage, and the machine in place (docs/adr/0086, section 16.12), so
+    // each value that owns elements is handed over grown, a copy within the same
+    // bounds (`SCE::Forge::grown`), and every other as it is read. No variable
+    // is a buffer an algorithm is building, the literal `null` or a literal of
+    // no declared width.
+    fn template_argument(&self, value: &str, ty: InferredType) -> String {
+        use crate::forge::types::OptionalElem;
+        let grown = match ty {
+            InferredType::Str
+            | InferredType::Bytes
+            | InferredType::BytesBuffer
+            | InferredType::TextBuffer
+            | InferredType::JsonObject
+            | InferredType::List(_)
+            | InferredType::ListBuffer(_) => true,
+            InferredType::Optional(elem) => match elem {
+                OptionalElem::Str
+                | OptionalElem::Bytes
+                | OptionalElem::JsonObject
+                | OptionalElem::List(_) => true,
+                OptionalElem::Number(_)
+                | OptionalElem::Bool
+                | OptionalElem::Enum
+                | OptionalElem::Record => false,
+            },
+            InferredType::UntypedInt
+            | InferredType::UntypedFloat
+            | InferredType::Int { .. }
+            | InferredType::Float { .. }
+            | InferredType::Bool
+            | InferredType::Record(_)
+            | InferredType::Null
+            | InferredType::Unknown
+            | InferredType::Quantity { .. } => false,
+        };
+        if grown {
+            format!(
+                "{}::grown({value})",
+                crate::forge::composed_lowering::CPP_FORGE
+            )
+        } else {
+            value.to_string()
+        }
+    }
     // The specific template's `value`, with the name of its record type and the
     // unit's writer of its canonical form in the test log
     // (docs/SCE_TEST_PROFILE.md §12.5), which the send hands its processor as
@@ -21625,15 +21707,15 @@ impl StaticTarget for CppTarget<'_> {
     fn enum_wire_name(&self, _alias: &str, value: &str) -> Option<String> {
         Some(format!("std::string(sceLogName({value}))"))
     }
-    // The text `SCE::Latin1Bytes` spells a byte vector as, which the string value
-    // holds as the `std::string` it is.
+    // The text `SCE::Latin1Bytes` spells a byte string as, whatever holds it,
+    // which the string value holds as the `std::string` it is.
     fn wire_bytes(&self, value: &str) -> Option<String> {
         Some(self.wire_value(
             InferredType::Str,
             &format!("SCE::Latin1Bytes::textOf({value})"),
         ))
     }
-    // A `std::string` holds the UTF-8 of its text, so its bytes are the vector
+    // A C++ text holds the UTF-8 of its characters, so its bytes are the vector
     // `SCE::Latin1Bytes` spells, taken from the text read once, as a field of
     // bytes written from a text takes them.
     fn wire_text_bytes(&self, value: &str) -> Option<String> {
@@ -22856,13 +22938,13 @@ impl StaticTarget for GoTarget<'_> {
     }
     // The reader answers a copy of the slice (the template's own), so a host
     // cannot write through it into what the machine holds.
-    fn list_view(&self, _elem: &SceType) -> Option<String> {
+    fn list_view(&self, _elem: &SceType, _capacity: Option<u32>) -> Option<String> {
         None
     }
     fn record_list_type(&self, record: &str) -> String {
         format!("[]{record}")
     }
-    fn record_list_view(&self, _record: &str) -> Option<String> {
+    fn record_list_view(&self, _record: &str, _capacity: Option<u32>) -> Option<String> {
         None
     }
     // A list starts empty, and an empty slice is `nil`.
@@ -24372,13 +24454,13 @@ impl StaticTarget for PythonTarget {
         format!("List[{}]", crate::forge::generator::python_type(elem))
     }
     // The machine's own list is never lent: a reader answers a copy.
-    fn list_view(&self, _elem: &SceType) -> Option<String> {
+    fn list_view(&self, _elem: &SceType, _capacity: Option<u32>) -> Option<String> {
         None
     }
     fn record_list_type(&self, record: &str) -> String {
         format!("List[{record}]")
     }
-    fn record_list_view(&self, _record: &str) -> Option<String> {
+    fn record_list_view(&self, _record: &str, _capacity: Option<u32>) -> Option<String> {
         None
     }
     fn list_empty(&self) -> String {
@@ -27354,11 +27436,11 @@ impl StaticTarget for CTarget {
         match &arg.slot {
             StaticSlot::ScalarList(ty) => format!(
                 "({}){{ .data = {held}.data, .len = {held}.len }}",
-                self.list_view(ty).unwrap_or_default()
+                self.list_view(ty, None).unwrap_or_default()
             ),
             StaticSlot::RecordList(alias) => format!(
                 "({}){{ .data = {held}.data, .len = {held}.len }}",
-                self.record_list_view(&self.record_type(machine, alias))
+                self.record_list_view(&self.record_type(machine, alias), None)
                     .unwrap_or_default()
             ),
             // A list of texts is lent as the view of the machine's own buffers,
@@ -27638,7 +27720,7 @@ impl StaticTarget for CTarget {
                     slot: StaticSlot::ScalarList(ty),
                     ..
                 } if plain_scalar(ty) => {
-                    declarations.push(format!("{} {p}", self.list_view(ty)?));
+                    declarations.push(format!("{} {p}", self.list_view(ty, None)?));
                     arguments.push(p);
                 }
                 // A map is the address of the machine's own storage, handed on
@@ -27672,7 +27754,7 @@ impl StaticTarget for CTarget {
                     let bound = lent_list_bound(spec, index);
                     declarations.push(format!(
                         "{} {p}",
-                        self.record_list_view(&machine_record(alias))?
+                        self.record_list_view(&machine_record(alias), None)?
                     ));
                     // Each record written where the storage's element stands
                     // (docs/adr/0175, D11).
@@ -28743,8 +28825,8 @@ impl StaticTarget for CTarget {
     // reads and cannot grow past the bound the machine keeps. It is named by the
     // element's C type, as an algorithm's list parameter names it, and not by the
     // document's type name: the two agree for an integer and differ for a real
-    // (`float64` is a `double`).
-    fn list_view(&self, elem: &SceType) -> Option<String> {
+    // (`float64` is a `double`), so it names no bound.
+    fn list_view(&self, elem: &SceType, _capacity: Option<u32>) -> Option<String> {
         Some(format!(
             "sce_forge_{}_view_t",
             crate::forge::generator::c_type(elem).trim_end_matches("_t")
@@ -28753,19 +28835,19 @@ impl StaticTarget for CTarget {
     fn record_list_type(&self, _record: &str) -> String {
         unreachable!("a C11 list is declared through `bounded_record_list`")
     }
-    fn record_list_view(&self, record: &str) -> Option<String> {
+    fn record_list_view(&self, record: &str, _capacity: Option<u32>) -> Option<String> {
         Some(format!("{}_view_t", record.trim_end_matches("_t")))
     }
     // A list of the machine's own records that hold a list is plain data,
     // which its reader answers by value as it answers a record that holds a
     // list (docs/adr/0108, D13 item 1): no view over one is declared.
-    fn composed_record_list_view(&self, _record: &str) -> Option<String> {
+    fn composed_record_list_view(&self, _record: &str, _capacity: Option<u32>) -> Option<String> {
         None
     }
     // A list of texts holds the buffer of each element inline: plain data,
     // which its reader answers by value as it answers a record of plain data,
     // since the library declares no view over a list of buffers.
-    fn text_list_view(&self, _text: &str) -> Option<String> {
+    fn text_list_view(&self, _text: &str, _capacity: Option<u32>) -> Option<String> {
         None
     }
     fn list_empty(&self) -> String {
@@ -32795,13 +32877,13 @@ impl StaticTarget for SwiftTarget {
     fn list_type(&self, elem: &SceType) -> String {
         format!("[{}]", crate::forge::generator::swift_type(elem))
     }
-    fn list_view(&self, _elem: &SceType) -> Option<String> {
+    fn list_view(&self, _elem: &SceType, _capacity: Option<u32>) -> Option<String> {
         None
     }
     fn record_list_type(&self, record: &str) -> String {
         format!("[{record}]")
     }
-    fn record_list_view(&self, _record: &str) -> Option<String> {
+    fn record_list_view(&self, _record: &str, _capacity: Option<u32>) -> Option<String> {
         None
     }
     fn list_empty(&self) -> String {
@@ -44759,7 +44841,7 @@ mod tests {
         // section 7.4), present or not.
         assert_eq!(
             field("title").ty,
-            "std::optional<::SCE::Forge::OwnedText<4, ::SCE::Forge::Heap>>"
+            "std::optional<::SCE::Forge::OwnedText<4, ::SCE::Forge::Inline>>"
         );
         assert!(
             lowered.saved_shape.is_some(),
@@ -44779,9 +44861,9 @@ mod tests {
         assert_eq!(write[0].native_code, "v_due = std::optional<int64_t>();");
         assert!(
             write[1].native_code.contains(
-                "auto sce_value = std::optional<::SCE::Forge::OwnedText<4, ::SCE::Forge::Heap>>(\
+                "auto sce_value = std::optional<::SCE::Forge::OwnedText<4, ::SCE::Forge::Inline>>(\
                  ::SCE::Forge::Checked::held<::SCE::Forge::OwnedText<4, \
-                 ::SCE::Forge::Heap>>(sce_failure_, "
+                 ::SCE::Forge::Inline>>(sce_failure_, "
             ),
             "{}",
             write[1].native_code
@@ -44854,60 +44936,63 @@ mod tests {
     /// (docs/adr/0086, section 7.4), as Rust does: a list in `OwnedList`, a text
     /// in `OwnedText`, a byte string in `OwnedBytes`, each written through the
     /// runtime's checked construction, appended through the list's own refusing
-    /// `push`, started at a literal the compiler judges against the bound, and
-    /// lent to a host as the plain value it holds; a generated id is held to its
-    /// variable's bound and refused whole past it.
+    /// `push`, started at a literal the compiler judges against the bound, held
+    /// in the machine itself and lent to a host as a view of it (section 16.12);
+    /// a generated id is held to its variable's bound and refused whole past it.
     #[test]
     fn cpp_holds_each_place_with_its_bound_in_its_type() {
         let target = CPP_TARGET;
         assert_eq!(
             target.bounded_list(&SceType::Uint16, Some(3)).ty,
-            "::SCE::Forge::OwnedList<uint16_t, 3, ::SCE::Forge::Heap>"
+            "::SCE::Forge::OwnedList<uint16_t, 3, ::SCE::Forge::Inline>"
         );
         assert_eq!(
             target.bounded_record_list("MItemRecord", Some(2)).ty,
-            "::SCE::Forge::OwnedList<MItemRecord, 2, ::SCE::Forge::Heap>"
+            "::SCE::Forge::OwnedList<MItemRecord, 2, ::SCE::Forge::Inline>"
         );
         assert_eq!(
             target.bounded_string("v_name", 8),
             "::SCE::Forge::Checked::held<::SCE::Forge::OwnedText<8, \
-             ::SCE::Forge::Heap>>(sce_failure_, v_name)"
+             ::SCE::Forge::Inline>>(sce_failure_, v_name)"
         );
         assert_eq!(
             target.bounded_bytes("v_blob", 4),
             "::SCE::Forge::Checked::held<::SCE::Forge::OwnedBytes<4, \
-             ::SCE::Forge::Heap>>(sce_failure_, v_blob)"
+             ::SCE::Forge::Inline>>(sce_failure_, v_blob)"
         );
         assert_eq!(
             target.list_within("call()", 5, "call", &SceType::Uint8),
-            "::SCE::Forge::Checked::heldList<5, ::SCE::Forge::Heap>(sce_failure_, call())"
+            "::SCE::Forge::Checked::heldList<5, ::SCE::Forge::Inline>(sce_failure_, call())"
         );
         let text = target
             .string_storage(8, "\"\"")
             .expect("a text is held in a type");
-        assert_eq!(text.ty, "::SCE::Forge::OwnedText<8, ::SCE::Forge::Heap>");
-        assert_eq!(text.view, "const std::string&");
+        assert_eq!(text.ty, "::SCE::Forge::OwnedText<8, ::SCE::Forge::Inline>");
+        assert_eq!(text.view, "::std::string_view");
         assert!(text.def.is_empty(), "the type is the runtime's");
         let bytes = target.bytes_storage(4, "{}").expect("a byte string too");
-        assert_eq!(bytes.ty, "::SCE::Forge::OwnedBytes<4, ::SCE::Forge::Heap>");
-        assert_eq!(bytes.view, "const std::vector<uint8_t>&");
+        assert_eq!(
+            bytes.ty,
+            "::SCE::Forge::OwnedBytes<4, ::SCE::Forge::Inline>"
+        );
+        assert_eq!(bytes.view, "::SCE::Forge::Bytes<4>");
         assert_eq!(
             target.checked_literal(&SceType::String, 8, "'beta'"),
             Some(Ok(
-                "::SCE::Forge::OwnedText<8, ::SCE::Forge::Heap>::literal(\"beta\")".to_string()
+                "::SCE::Forge::OwnedText<8, ::SCE::Forge::Inline>::literal(\"beta\")".to_string()
             ))
         );
         assert_eq!(
             target.checked_literal(&SceType::Bytes, 4, "'ok'"),
             Some(Ok(
-                "::SCE::Forge::OwnedBytes<4, ::SCE::Forge::Heap>::literal({0x6f, 0x6b})"
+                "::SCE::Forge::OwnedBytes<4, ::SCE::Forge::Inline>::literal({0x6f, 0x6b})"
                     .to_string()
             ))
         );
         assert_eq!(
             target.checked_literal(&SceType::Bytes, 4, "''"),
             Some(Ok(
-                "::SCE::Forge::OwnedBytes<4, ::SCE::Forge::Heap>{}".to_string()
+                "::SCE::Forge::OwnedBytes<4, ::SCE::Forge::Inline>{}".to_string()
             ))
         );
         assert!(

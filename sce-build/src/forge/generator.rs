@@ -2323,15 +2323,6 @@ pub(crate) fn schema_optional_spelled(lang: crate::generator::Language, elem: &S
         || algorithm_optional_spelled(lang, &AlgorithmValueType::of_scalar(elem.clone()))
 }
 
-/// The type a call of a C++ seam holds a byte string that may be absent in
-/// (docs/adr/0212, the order of work, step 6): `std::optional` over the vector a
-/// present one is held in, its bound checked where the seam is called, as a
-/// present one's is.
-pub(crate) fn cpp_optional_bytes_type() -> String {
-    optional_of(crate::generator::Language::Cpp, cpp_type(&SceType::Bytes))
-        .expect("C++ wraps the type of the present value")
-}
-
 /// One parameter or the return of an imported algorithm's signature.
 #[derive(Debug, Clone)]
 pub enum CalleeSlot {
@@ -3411,12 +3402,16 @@ pub(crate) fn rust_param_type(ty: &SceType) -> String {
 /// every other surface of the backend gives the type ([`optional_of`]), and on
 /// C11 the struct `sce/c/forge/optional.h` declares for the element. A text or a
 /// byte string a Rust host borrows is borrowed inside the optional too
-/// (`Option<&str>`, `Option<&[u8]>`), as an algorithm's parameter borrows it;
-/// C++ takes the optional by value over the type the machine holds the present
-/// value in, as its algorithm slots do.
+/// (`Option<&str>`, `Option<&[u8]>`), and one a C++ host views is viewed inside it
+/// (`std::optional<std::string_view>`), as an algorithm's parameter is on each.
 pub(crate) fn host_param_type(lang: crate::generator::Language, ty: &EntryType) -> String {
     let ctx = LangCtx::primitive(lang);
     match ty {
+        // A C++ host is lent a text and a byte string as the views an algorithm's
+        // parameter is, whatever storage the machine holds them in.
+        EntryType::Scalar(scalar) if matches!(lang, crate::generator::Language::Cpp) => {
+            algorithm_scalar_param_type(lang, scalar)
+        }
         EntryType::Scalar(scalar) => ctx.param_type(scalar),
         EntryType::Optional { elem } => match lang {
             crate::generator::Language::C11 => crate::forge::static_lowering::c11_optional_type(
@@ -3430,8 +3425,11 @@ pub(crate) fn host_param_type(lang: crate::generator::Language, ty: &EntryType) 
                 )
             }),
             crate::generator::Language::Rust => format!("Option<{}>", rust_param_type(elem)),
-            crate::generator::Language::Cpp
-            | crate::generator::Language::Kotlin
+            crate::generator::Language::Cpp => {
+                let present = algorithm_scalar_param_type(lang, elem);
+                optional_of(lang, &present).expect("C++ wraps the view in `std::optional`")
+            }
+            crate::generator::Language::Kotlin
             | crate::generator::Language::Go
             | crate::generator::Language::Python
             | crate::generator::Language::Swift => {
@@ -69196,9 +69194,8 @@ mod tests {
     /// The unit of an event schema holds a byte string that may be absent on
     /// every backend but Swift, Rust, C++ and C11 among them, where no
     /// algorithm's slot holds one: the rule of a schema's field is its own, not
-    /// an algorithm's. C++ holds it in the type a call of a seam carries it in.
-    /// Turns red where `schema_optional_spelled` reads the algorithm's rule
-    /// alone, or where C++ spells the two apart.
+    /// an algorithm's. Turns red where `schema_optional_spelled` reads the
+    /// algorithm's rule alone.
     #[test]
     fn a_schema_field_holds_an_optional_byte_string_where_no_algorithm_slot_does() {
         use crate::forge::model::AlgorithmValueType;
@@ -69220,10 +69217,6 @@ mod tests {
         // Every other element is the algorithm's rule.
         assert!(schema_optional_spelled(Language::C11, &SceType::Int64));
         assert!(schema_optional_spelled(Language::Swift, &SceType::String));
-        assert_eq!(
-            cpp_optional_bytes_type(),
-            "std::optional<std::vector<uint8_t>>"
-        );
     }
 
     /// A Rust event-schema payload is `Copy` exactly where every field is a

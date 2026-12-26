@@ -3282,9 +3282,11 @@ impl CppHeld {
     /// The statement that holds `text`, the argument at `position` as the
     /// static lowering wrote it for a C++ machine, in a local of its own, and
     /// the argument as the entry takes it, each parameter behind a comma. A
-    /// text and a byte string are held as the list each is, whichever of the
-    /// machine's types the argument is read from, so the characters and the
-    /// bytes handed over outlive the call.
+    /// text is copied, since the entry takes one ended by a NUL, which the
+    /// machine holds none of. A byte string and a list are bound where they
+    /// stand, whichever of the machine's types the argument is read from, and
+    /// one made where it is written lives as long as the local that names it, so
+    /// the bytes and the elements handed over outlive the call.
     fn hold(&self, position: usize, text: &str) -> (String, String) {
         let local = format!("sce_arg_{position}");
         match self {
@@ -3297,11 +3299,11 @@ impl CppHeld {
                 format!(", static_cast<uint64_t>({}({local}))", number.to_number),
             ),
             Self::Text { .. } => (
-                format!("const std::string {local} = {text};"),
+                format!("const auto {local} = std::string({text});"),
                 format!(", {local}.c_str()"),
             ),
             Self::Bytes { .. } => (
-                format!("const std::vector<uint8_t> {local} = {text};"),
+                format!("const auto &{local} = {text};"),
                 format!(", {local}.data(), {local}.size()"),
             ),
             // The value handed over of one that is absent is zero, which the
@@ -3315,19 +3317,14 @@ impl CppHeld {
             }
             // The bytes of one that is absent are none, at no address.
             Self::AbsentBytes { .. } => (
-                format!(
-                    "const {} {local} = {text};",
-                    crate::forge::generator::cpp_optional_bytes_type()
-                ),
+                format!("const auto {local} = SCE::Forge::optionalBytes({text});"),
                 format!(
                     ", {local}.has_value(), {local}.has_value() ? {local}->data() : nullptr, \
                      {local}.has_value() ? {local}->size() : size_t{{0}}"
                 ),
             ),
-            // The elements are copied out of the list variable, which lends
-            // them through its iterators whatever it holds them in.
-            Self::Listed(spelled) => (
-                format!("const std::vector<{spelled}> {local}({text}.begin(), {text}.end());"),
+            Self::Listed(_) => (
+                format!("const auto &{local} = {text};"),
                 format!(", {local}.data(), {local}.size()"),
             ),
         }
@@ -4157,7 +4154,7 @@ mod tests {
         assert_eq!(
             CppHeld::AbsentBytes { max: 8 }.hold(1, "policy_.seal"),
             (
-                "const std::optional<std::vector<uint8_t>> sce_arg_1 = policy_.seal;".to_string(),
+                "const auto sce_arg_1 = SCE::Forge::optionalBytes(policy_.seal);".to_string(),
                 ", sce_arg_1.has_value(), sce_arg_1.has_value() ? sce_arg_1->data() : nullptr, \
                  sce_arg_1.has_value() ? sce_arg_1->size() : size_t{0}"
                     .to_string()
@@ -4437,8 +4434,7 @@ mod tests {
         assert_eq!(
             CppHeld::Listed("uint32_t").hold(0, "wanted_"),
             (
-                "const std::vector<uint32_t> sce_arg_0(wanted_.begin(), wanted_.end());"
-                    .to_string(),
+                "const auto &sce_arg_0 = wanted_;".to_string(),
                 ", sce_arg_0.data(), sce_arg_0.size()".to_string()
             )
         );
@@ -4769,14 +4765,14 @@ mod tests {
         assert_eq!(
             CppHeld::Text { max: 8 }.hold(2, "who_"),
             (
-                "const std::string sce_arg_2 = who_;".to_string(),
+                "const auto sce_arg_2 = std::string(who_);".to_string(),
                 ", sce_arg_2.c_str()".to_string()
             )
         );
         assert_eq!(
             CppHeld::Bytes { max: 4 }.hold(3, "code_"),
             (
-                "const std::vector<uint8_t> sce_arg_3 = code_;".to_string(),
+                "const auto &sce_arg_3 = code_;".to_string(),
                 ", sce_arg_3.data(), sce_arg_3.size()".to_string()
             )
         );
@@ -4788,7 +4784,7 @@ mod tests {
             locals,
             [
                 "const uint16_t sce_arg_0 = want_;",
-                "const std::string sce_arg_1 = who_;"
+                "const auto sce_arg_1 = std::string(who_);"
             ]
         );
         assert_eq!(passed, ", sce_arg_0, sce_arg_1.c_str()");

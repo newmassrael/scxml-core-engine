@@ -16,7 +16,7 @@
 {% if action.native_sendid_fails %}
     SCE::Forge::AlgorithmFailure sce_failure_;
 {% endif %}
-    std::string sendidToCancel = {{ action.native_sendid }};
+    std::string sendidToCancel = std::string({{ action.native_sendid }});
 {% if action.native_sendid_fails %}
     if (SCE_EXPECT_FALSE(sce_failure_.failed())) {
         engine.raise(Engine::EventWithMetadata::platformError(Event::Error_execution, ::SCE::Common::ErrorReason::ExpressionFailed,

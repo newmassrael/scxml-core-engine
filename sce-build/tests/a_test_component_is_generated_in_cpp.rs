@@ -449,8 +449,9 @@ fn a_component_whose_template_reaches_a_union_is_generated_on_cpp() {
 /// a message of a record that holds a composition (`job_status`: a list, a
 /// text that may be absent, numbers that may be absent) copies it into the
 /// machine's payload member by member, each made from the value the record's
-/// unit holds, which holds each in the runtime's types the machine does, so
-/// each is copied whole.
+/// unit holds: a number as it is, and a text and a list, which the message
+/// holds grown, in the storage of the machine, which holds them in itself
+/// (docs/adr/0086, section 16.12).
 #[test]
 fn a_composed_message_its_content_reads_is_bound_in_the_machines_types_on_cpp() {
     let path =
@@ -479,8 +480,14 @@ fn a_composed_message_its_content_reads_is_bound_in_the_machines_types_on_cpp() 
     );
     assert!(read < first && first < tagged, "{code}");
     for copy in [
-        "pendingJobStatusPayload_.note = sceValue.note;",
-        "pendingJobStatusPayload_.codes = sceValue.codes;",
+        "pendingJobStatusPayload_.note = [&](const auto &sceOptional) -> \
+         std::optional<::SCE::Forge::OwnedText<32, ::SCE::Forge::Inline>> { \
+         if (!sceOptional.has_value()) { return std::nullopt; } \
+         const auto &sceCopied = *sceOptional; \
+         return ::SCE::Forge::OwnedText<32, ::SCE::Forge::Inline>(sceCopied); }(sceValue.note);",
+        "pendingJobStatusPayload_.codes = ::SCE::Forge::widenedMap<uint8_t, \
+         ::SCE::Forge::Inline>(sceValue.codes, [&](const auto &sceCopied) -> uint8_t { \
+         return sceCopied; });",
         "pendingJobStatusPayload_.tag = sceValue.tag;",
         "pendingJobStatusPayload_.retry = sceValue.retry;",
         "pendingJobStatusPayload_.count = sceValue.count;",
@@ -535,10 +542,11 @@ fn a_redirected_part_is_stored_and_the_message_held_nowhere() {
         &code,
         "const auto &sceValue = sceMessage.value.get<::SCE::Generated::OrderLineExact::Value>();",
     );
-    for needle in ["= sceValue.sku;", "= sceValue.quantity;", "sceValue.color"] {
+    let text = "= ::SCE::Forge::OwnedText<16, ::SCE::Forge::Inline>(sceValue.sku);";
+    for needle in [text, "= sceValue.quantity;", "sceValue.color"] {
         assert!(code.contains(needle), "{needle:?} is not in {code}");
     }
-    assert!(read < at(&code, "= sceValue.sku;"), "{code}");
+    assert!(read < at(&code, text), "{code}");
     assert!(!code.contains("OrderLinePayload"), "{code}");
 }
 
@@ -559,7 +567,8 @@ fn a_part_in_a_union_is_stored_and_a_replacement_past_the_end_is_an_error() {
         .collect::<Vec<_>>()
         .join("\n");
     for needle in [
-        "::make(sceValue.messages[1].provenInitiation().cookie).value();",
+        "= ::SCE::Forge::OwnedBytes<4, \
+         ::SCE::Forge::Inline>(sceValue.messages[1].provenInitiation().cookie);",
         "->dynamicError(\"the template 'EchoChanged' replaces octets past the end of its value",
     ] {
         assert!(code.contains(needle), "{needle:?} is not in {code}");

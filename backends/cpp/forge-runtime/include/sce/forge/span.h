@@ -5,10 +5,11 @@
 // The view a generated C++ function takes a list or a byte string through
 // (docs/adr/0059, section 4): `SCE::Forge::Span<const T>`, a pointer to the
 // caller's first element and a count, owning nothing. It is read by `size()`,
-// `data()`, indexing and iteration, and it is made from anything that holds
-// its elements contiguously and says so with `data()` and `size()`: a
-// `std::vector`, a `std::array`, a `std::string_view`, another `Span` and, in
-// a caller built at C++20, a `std::span`. A built-in array converts as well.
+// `data()`, indexing and iteration, compared by the elements it views, and made
+// from anything that holds its elements contiguously and says so with `data()`
+// and `size()`: a `std::vector`, a `std::array`, a `std::string_view`, another
+// `Span` and, in a caller built at C++20, a `std::span`. A built-in array
+// converts as well.
 //
 // It is one type in every language standard. It is not `std::span` under
 // C++20, because a generated header is compiled by translation units of both
@@ -146,6 +147,27 @@ public:
     /// Where iteration ends: one past the last element.
     constexpr T *end() const noexcept {
         return data_ + size_;
+    }
+
+    /// Whether `a` and `b` view equal elements in the same order, wherever each
+    /// views them, as two `std::string_view`s compare: what `===` says of two
+    /// byte strings a generated function is lent, or of one and whatever a
+    /// `Span` is made from.
+    friend constexpr bool operator==(Span a, Span b) {
+        if (a.size_ != b.size_) {
+            return false;
+        }
+        for (std::size_t index = 0; index < a.size_; ++index) {
+            if (!(a.data_[index] == b.data_[index])) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /// Whether `a` and `b` differ.
+    friend constexpr bool operator!=(Span a, Span b) {
+        return !(a == b);
     }
 
 private:

@@ -18,7 +18,7 @@
 // What the cases measure:
 //
 //   * `appendFragmentPayload` reads two typed `_event.data` fields — a `bytes`
-//     payload lowered to `const std::vector<uint8_t>&`, a `uint32` offset —
+//     payload handed as a `Span<const std::uint8_t>` of it, a `uint32` offset —
 //     bound from the event's typed payload;
 //   * `resetSlot` takes no arguments;
 //   * `onIdleEntry` and `onAssemblingExit` appear in NO transition, so they
@@ -49,8 +49,8 @@ using Event = SCE::Generated::statechart_native_action::Event;
 /// event carried.
 class Recorder : public Actions {
 public:
-    void appendFragmentPayload(const std::vector<std::uint8_t> &payload, std::uint32_t offset) override {
-        appended.push_back(payload);
+    void appendFragmentPayload(SCE::Forge::Span<const std::uint8_t> payload, std::uint32_t offset) override {
+        appended.emplace_back(payload.begin(), payload.end());
         offsets.push_back(offset);
     }
 

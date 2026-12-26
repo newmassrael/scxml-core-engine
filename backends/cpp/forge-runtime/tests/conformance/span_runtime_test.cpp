@@ -103,6 +103,19 @@ void a_view_reads_the_elements_it_was_made_from() {
     CHECK(letters.size() == 3 && letters[1] == 'b', "a std::string_view is viewed as its characters");
 }
 
+void two_views_compare_by_the_elements_they_view() {
+    const std::vector<int> held = {4, 5, 6};
+    const std::array<int, 3> same = {4, 5, 6};
+    const Span<const int> view = held;
+    CHECK(view == Span<const int>(same), "equal elements in two places are equal");
+    CHECK(!(view != Span<const int>(same)), "and do not differ");
+    CHECK(view == held && held == view, "a view compares with what one is made from, on either side");
+    CHECK(view != Span<const int>(held.data(), 2), "a view of fewer elements differs");
+    CHECK(view != (std::vector<int>{4, 5, 7}), "one element that differs makes the two differ");
+    CHECK(Span<const int>{} == Span<const int>(held.data(), 0), "two empty views are equal, wherever they point");
+    static_assert(TABLE_VIEW == Span<const int>(TABLE), "a comparison is usable as a constant");
+}
+
 void a_temporary_lasts_the_call_it_is_passed_to() {
     CHECK(sum(std::vector<int>{1, 2, 3}) == 6, "a temporary container is read whole by the call");
 }
@@ -121,6 +134,7 @@ void a_writable_view_writes_through() {
 int main() {
     an_empty_view_views_nothing();
     a_view_reads_the_elements_it_was_made_from();
+    two_views_compare_by_the_elements_they_view();
     a_temporary_lasts_the_call_it_is_passed_to();
     a_writable_view_writes_through();
     if (failures != 0) {

@@ -13,8 +13,8 @@
 //! the two expressions.
 //!
 //! Every type is the one the schema unit spells, a unit over its storage named
-//! in the heap's ([`CPP_STORAGE`]): a message of a test is held to its bound and
-//! grows to it (docs/adr/0086, section 16.12). The template's own type and
+//! in the heap's ([`CPP_GROWN_STORAGE`]): a message of a test is held to its bound
+//! and grows to it (docs/adr/0086, section 16.12). The template's own type and
 //! its parameters' are spelled by [`unit_type`], as a field of that type is.
 //! A position below a record's field is read through the type the record's
 //! unit declares for the field (`decltype(<Record>Payload::<field>)`), and
@@ -47,7 +47,8 @@ use super::test_template_walk::{
 };
 use super::*;
 use crate::forge::composed_lowering::{
-    cpp_case_ident, cpp_case_read, CPP_CASE_VALUE, CPP_STORAGE, CPP_UNION_CASES, CPP_UNREACHED,
+    cpp_case_ident, cpp_case_read, cpp_owned_bytes, cpp_owned_text, CPP_CASE_VALUE,
+    CPP_GROWN_STORAGE, CPP_UNION_CASES, CPP_UNREACHED,
 };
 use crate::forge::schema_unit_type::{
     cpp_storage_arguments, record_holds_storage, union_holds_storage, unit_type, C11Declarations,
@@ -96,7 +97,7 @@ pub(super) fn render_test_template_cpp(
     let names = SchemaUnitNames {
         l: &l,
         imports,
-        cpp_storage: CPP_STORAGE,
+        cpp_storage: CPP_GROWN_STORAGE,
     };
     let spell = |ty: &ValueType| {
         unit_type(Language::Cpp, ty, &names, &mut C11Declarations::default())
@@ -174,7 +175,7 @@ pub(super) fn cpp_record_type(record: &ScopedRecord) -> String {
     format!(
         "::{}{}",
         event_schema_payload_type(&record.name, Language::Cpp),
-        cpp_storage_arguments(record_holds_storage(record), CPP_STORAGE)
+        cpp_storage_arguments(record_holds_storage(record), CPP_GROWN_STORAGE)
     )
 }
 
@@ -184,7 +185,7 @@ fn cpp_union_type(union: &ScopedUnion) -> String {
     format!(
         "::{}{}",
         union_unit_type(&union.name, Language::Cpp),
-        cpp_storage_arguments(union_holds_storage(union), CPP_STORAGE)
+        cpp_storage_arguments(union_holds_storage(union), CPP_GROWN_STORAGE)
     )
 }
 
@@ -968,7 +969,7 @@ impl TemplateSpelling for CppSpelling {
                 Use::Compare => filters::cpp_text_expression(text),
                 Use::Build => self.bounded(format!(
                     "{}::literal({})",
-                    crate::forge::composed_lowering::cpp_text_type(max.max),
+                    cpp_owned_text(max.max, CPP_GROWN_STORAGE),
                     crate::forge::expr::cpp_text_literal(text)
                 )),
             }),
@@ -980,7 +981,7 @@ impl TemplateSpelling for CppSpelling {
                     .map(|pair| pair.iter().map(|b| char::from(*b)).collect::<String>())
                     .map(|pair| format!("0x{pair}"))
                     .collect();
-                let held = crate::forge::composed_lowering::cpp_bytes_type(max.max);
+                let held = cpp_owned_bytes(max.max, CPP_GROWN_STORAGE);
                 Ok(match (purpose, octets.is_empty()) {
                     (Use::Compare, _) => {
                         format!("std::vector<std::uint8_t>{{{}}}", octets.join(", "))
@@ -1042,7 +1043,7 @@ impl TemplateSpelling for CppSpelling {
                 "<sce:replace> stands only at a bytes[N] position (test_profile::matcher_admitted)"
             )
         };
-        let held = crate::forge::composed_lowering::cpp_bytes_type(max.max);
+        let held = cpp_owned_bytes(max.max, CPP_GROWN_STORAGE);
         let written: String = octets
             .iter()
             .zip(index as usize..)

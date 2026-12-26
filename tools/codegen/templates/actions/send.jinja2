@@ -380,7 +380,7 @@ engine.raiseExternal({{ event_cpp }}, eventData, std::nullopt, {{ target_cpp }})
 // hold is refused whole and is the argument error below, raised as
 // error.execution, and nothing is sent.
 [[maybe_unused]] const bool sendIdRefused = {{ action.native_idlocation }};
-std::string sendId = {{ action.native_sendid }};
+std::string sendId = std::string({{ action.native_sendid }});
 {% elif action.id %}
 std::string sendId = "{{ action.id }}";
 {% elif action.auto_send_id and static_saved_shape %}
@@ -522,7 +522,7 @@ std::string dynamicTarget;
 {% if action.native_target_fails %}
     SCE::Forge::AlgorithmFailure sce_failure_;
 {% endif %}
-    std::string sceRoute = {{ action.native_target }};
+    std::string sceRoute = std::string({{ action.native_target }});
 {% if action.native_target_fails %}
     if (SCE_EXPECT_FALSE(sce_failure_.failed())) {
 {{ send_arg_error('ExpressionFailed', "<send> targetexpr could not be evaluated", block_end, '        ') }}
@@ -583,7 +583,7 @@ if (::SCE::SendHelper::isUnreachableTarget(dynamicTarget)) {
 {% if action.native_delay_fails %}
     SCE::Forge::AlgorithmFailure sce_failure_;
 {% endif %}
-    const std::string delayText = {{ action.native_delay }};
+    const std::string delayText = std::string({{ action.native_delay }});
 {% if action.native_delay_fails %}
     if (SCE_EXPECT_FALSE(sce_failure_.failed())) {
 {{ send_arg_error('ExpressionFailed', "<send> delayexpr could not be evaluated", block_end, '        ') }}

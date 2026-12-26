@@ -1413,13 +1413,13 @@ impl StaticTarget for JsTarget {
     fn list_type(&self, elem: &SceType) -> String {
         format!("list<{}>", elem.as_attr())
     }
-    fn list_view(&self, _elem: &SceType) -> Option<String> {
+    fn list_view(&self, _elem: &SceType, _capacity: Option<u32>) -> Option<String> {
         None
     }
     fn record_list_type(&self, record: &str) -> String {
         format!("list<{record}>")
     }
-    fn record_list_view(&self, _record: &str) -> Option<String> {
+    fn record_list_view(&self, _record: &str, _capacity: Option<u32>) -> Option<String> {
         None
     }
     fn list_empty(&self) -> String {

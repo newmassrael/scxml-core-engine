@@ -190,10 +190,10 @@ template <typename L, std::size_t Max2, std::size_t Min2, std::size_t Max, std::
 struct IsBoundedWithin<Bounded<L, Max2, Min2>, Max, Min> : WithinBounds<Max, Min, Max2, Min2> {};
 
 /// The list a `Bounded` holds, lent read only wherever that list is expected:
-/// a host lent a machine's text as a `const std::string &`, a function that
-/// takes a `const std::vector<T> &`, a `std::string` made of it. Only a list
-/// that owns its elements is lent so; a view converts to another view by its
-/// constructor. The conversion is a base's and not a member template of
+/// a function that takes a `const std::vector<T> &` handed a grown list, a
+/// `std::string` made of a grown text. Only a list that owns its elements is
+/// lent so; a view converts to another view by its constructor, and what reads a
+/// place of either storage takes a view of it. The conversion is a base's and not a member template of
 /// `Bounded`, since a conversion function template that yields a reference
 /// is not deduced where a `std::string` is copy-initialized from it by every
 /// compiler: GCC refuses `std::string s = text;` through one.
@@ -674,6 +674,34 @@ OwnedList<T, Max, Storage> widenedMap(const Bounded<L, Max, Min> &from, F &&map)
         }
     }
     return to;
+}
+
+/// `value` with every text, byte string and list it holds in the storage that
+/// grows (`Heap`), each of the bounds it has: a copy of one held in place, and any
+/// other value as it is. What a machine of a test hands a message's template
+/// (docs/SCE_TEST_PROFILE.md §12.3), whose parameters are held as a message is.
+template <typename V> constexpr const V &grown(const V &value) noexcept {
+    return value;
+}
+
+/// ... of a list held in place, each element of it grown as well.
+template <typename T, std::size_t N, std::size_t Max, std::size_t Min>
+auto grown(const Bounded<InlineList<T, N>, Max, Min> &list) {
+    if constexpr (Detail::IsText<InlineList<T, N>>::value) {
+        return OwnedText<Max, Heap, Min>(list);
+    } else {
+        using Element = std::decay_t<decltype(grown(std::declval<const T &>()))>;
+        return widenedMap<Element, Heap>(list, [](const T &element) { return Element(grown(element)); });
+    }
+}
+
+/// ... and of a value that may be absent, its present value.
+template <typename T>
+auto grown(const std::optional<T> &value) -> std::optional<std::decay_t<decltype(grown(std::declval<const T &>()))>> {
+    if (!value.has_value()) {
+        return std::nullopt;
+    }
+    return std::decay_t<decltype(grown(std::declval<const T &>()))>(grown(*value));
 }
 
 /// Two lists of one count (docs/adr/0065 §6 R5): a codec that writes one number

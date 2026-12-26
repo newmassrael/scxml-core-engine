@@ -6838,7 +6838,8 @@ mod tests {
     /// The interface of every backend that lowers an argument that may be absent
     /// declares the method's parameter in the backend's own optional type over the
     /// type a present value is passed as: a Rust host borrows a present text and
-    /// byte string inside the `Option`, C++ takes the `std::optional` by value.
+    /// byte string inside the `Option`, and C++ views them inside the
+    /// `std::optional`.
     #[test]
     fn an_argument_that_may_be_absent_is_the_backends_optional_type_in_the_interface() {
         let sigs = optional_signatures();
@@ -6864,8 +6865,10 @@ mod tests {
             ),
             (
                 Language::Cpp,
-                "    virtual void show(std::optional<int32_t> day, std::optional<std::string> note, \
-                 std::optional<std::vector<uint8_t>> blob, std::optional<bool> urgent) = 0;\n",
+                "    virtual void show(std::optional<int32_t> day, \
+                 std::optional<std::string_view> note, \
+                 std::optional<SCE::Forge::Span<const std::uint8_t>> blob, \
+                 std::optional<bool> urgent) = 0;\n",
             ),
         ] {
             let out = build_interface(lang, "MActions", None, &sigs, &[], false, &[]);

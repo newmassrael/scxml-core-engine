@@ -132,8 +132,8 @@ struct Handed {
     bool functional;
 };
 
-// The host of the machine: each duty keeps what it is handed, as a host keeps
-// what it needs before it returns.
+// The host of the machine: each duty is lent what the machine holds, and keeps
+// a copy of what it needs before it returns.
 struct ServerHost final : Actions {
     Handed handed{};
 
@@ -141,13 +141,13 @@ struct ServerHost final : Actions {
         return ::SCE::ActionRealization::Performs;
     }
 
-    void segment(std::uint16_t id, const std::vector<std::uint8_t> &segment) override {
+    void segment(std::uint16_t id, ::SCE::Forge::Span<const std::uint8_t> segment) override {
         ++handed.segments;
         handed.id = id;
-        handed.segment = segment;
+        handed.segment.assign(segment.begin(), segment.end());
     }
 
-    void request(const std::vector<std::uint8_t> &body, bool functional) override {
+    void request(::SCE::Forge::Span<const std::uint8_t> body, bool functional) override {
         ++handed.requests;
         handed.bodyLen = body.size();
         bool whole = body.size() == BODY;

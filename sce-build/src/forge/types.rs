@@ -2320,6 +2320,11 @@ pub enum SlotCrossing<'a> {
     /// and byte strings lends to a function that borrows one (Rust's `&str`
     /// and `&[u8]`).
     Lent,
+    /// A text handed to a function that is no algorithm (a condition, a
+    /// transform, a lookup, a validator): lent as [`Self::Lent`] is, and made
+    /// the `std::string` such a function takes in C++, whose machine holds a
+    /// text in place and whose algorithms alone take a view.
+    Taken,
 }
 
 /// Whether a record's members are known to the expression that reads it.

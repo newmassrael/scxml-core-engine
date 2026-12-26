@@ -21,7 +21,6 @@
 #include <optional>
 #include <string>
 #include <utility>
-#include <vector>
 
 namespace SCE::Tests::StaticScenario {
 
@@ -30,7 +29,7 @@ struct FramesHost : ::SCE::Generated::static_deployed_frames::StaticDeployedFram
         return ::SCE::ActionRealization::Simulates;
     }
 
-    void txFrame(const std::vector<uint8_t> &frame) override {
+    void txFrame(::SCE::Forge::Span<const std::uint8_t> frame) override {
         std::string digits;
         for (const std::uint8_t byte : frame) {
             char pair[3];

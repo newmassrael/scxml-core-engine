@@ -606,8 +606,8 @@ pub fn transpile_into_lent(
 ///   parameters (`crate::forge::native_action`'s `params_for`);
 /// - every other target and type lowers as [`transpile_into_receiving`] does:
 ///   C++ lends its bounded text and byte string through their conversion to the
-///   `const&` the method takes, and the other targets hold the value in the
-///   type the method takes already.
+///   view the method takes, and the other targets hold the value in the type
+///   the method takes already.
 pub fn transpile_host_argument(
     expr: &str,
     target: ExprTarget,
@@ -1387,8 +1387,13 @@ fn resolve_then_rename(
         lower_c11_adapter_calls(ast, ctx, source)?;
     }
     // A document that is no algorithm takes the byte string a C++ algorithm
-    // answers, while the callee is the name the author wrote.
-    if matches!(target, ExprTarget::Cpp) && !ctx.project_str_args_as_bytes_view {
+    // answers, while the callee is the name the author wrote. A statechart holds
+    // one in place as the algorithm does, and every reader of a place of it reads
+    // the answer where it is.
+    if matches!(target, ExprTarget::Cpp)
+        && !ctx.project_str_args_as_bytes_view
+        && !ctx.texts_stand_as_bytes
+    {
         copy_cpp_algorithm_bytes(ast, ctx, true);
     }
     // A place the context holds as an array and the length beside it is read as
@@ -1437,6 +1442,14 @@ fn cpp_arm(arm: &TypedExpr) -> CppArm {
             CppArm::Literal
         }
         ExprKind::StringLit { .. } | ExprKind::BytesLit { .. } | ExprKind::Binary { .. } => {
+            CppArm::Made
+        }
+        // The `std::vector` a text's bytes, or an answered byte string, is copied
+        // into.
+        ExprKind::Call { callee, .. }
+            if matches!(&callee.kind, ExprKind::Raw(function)
+                if function == CPP_TEXT_BYTES || function == CPP_BYTES_COPIED) =>
+        {
             CppArm::Made
         }
         ExprKind::NumberLit(_)
@@ -1513,9 +1526,10 @@ fn share_cpp_arms(node: &mut TypedExpr, shared: Option<CppShared>, ctx: &TypeCtx
 }
 
 /// Each text a C++ algorithm hands a callee that is no algorithm (a transform, a
-/// condition, a lookup) made the `std::string` that callee takes: an algorithm
-/// is lent a text as a view and holds one in place, neither of which converts
-/// to a `std::string` where it is handed, and another algorithm takes the view.
+/// condition, a lookup) made the `std::string` that callee takes, and each byte
+/// string its `std::vector`: an algorithm is lent either as a view and holds one
+/// in place, neither of which converts to the owner where it is handed, and
+/// another algorithm takes the view.
 fn own_cpp_text_arguments(node: &mut TypedExpr, ctx: &TypeCtx<'_>) {
     for child in node.children_mut() {
         own_cpp_text_arguments(child, ctx);
@@ -1536,6 +1550,8 @@ fn own_cpp_text_arguments(node: &mut TypedExpr, ctx: &TypeCtx<'_>) {
         let owner = match param {
             InferredType::Str => "std::string",
             InferredType::Optional(OptionalElem::Str) => "std::optional<std::string>",
+            InferredType::Bytes => CPP_BYTES_COPIED,
+            InferredType::Optional(OptionalElem::Bytes) => "SCE::Forge::optionalBytes",
             _ => continue,
         };
         if !matches!(arg.kind, ExprKind::NullLit) && cpp_arm(arg) == CppArm::Held {
@@ -1546,21 +1562,22 @@ fn own_cpp_text_arguments(node: &mut TypedExpr, ctx: &TypeCtx<'_>) {
 
 /// The type each arm of `node` is made in C++, where `node` is a conditional of
 /// texts, or of byte strings, whose arms C++ finds no common type for. A
-/// statechart holds each in a type that names the bound of its place
-/// (`OwnedText<N>`, `OwnedBytes<N>`; docs/adr/0086, section 7.4), and so does an
-/// algorithm, which is lent one as a view: two bounds are two types, neither of
-/// which converts to the other, and a literal converts to none of them.
+/// statechart and an algorithm hold each in a type that names the bound of its
+/// place (`OwnedText<N>`, `OwnedBytes<N>`; docs/adr/0086, section 7.4), and an
+/// algorithm is lent one as a view: two bounds are two types, neither of which
+/// converts to the other, and a literal converts to none of them.
 ///
-/// Every reader takes the `std::string` or the `std::vector` of the elements,
-/// so a statechart's arms are each made one. An algorithm's readers all take a
-/// view, so where every arm stands past the conditional ([`cpp_stands`]) its arms
-/// are viewed and nothing is copied. An arm made where it is written ends with
-/// it, so there each arm is made a value that owns its elements.
+/// Every reader of either takes a view, so where every arm stands past the
+/// conditional ([`cpp_stands`]) its arms are viewed and nothing is copied; in a
+/// statechart a place its context declares stands so, and every other value is
+/// one some call or lambda may have answered. An arm made where it is written
+/// ends with it, so there each arm is made a value that owns its elements.
 ///
 /// `None` where the arms are of one type as they stand: literals alone, a
 /// statechart's places declared of one type, and one optional value beside
-/// `null`. One present value beside `null` is made an optional value where it is
-/// written ([`cpp_optional_conditional`]) unless an algorithm views it, and a
+/// `null`. One present value beside `null` that is not viewed is made an optional
+/// value where it is written ([`cpp_optional_conditional`]), but for a byte string
+/// some place holds or some call answers, which converts to no `std::vector`. A
 /// text beside a byte string is made bytes by the place the value lands in
 /// ([`land_strings_in_bytes_slot`]).
 fn cpp_shared_type(node: &TypedExpr, ctx: &TypeCtx<'_>) -> Option<CppShared> {
@@ -1583,42 +1600,48 @@ fn cpp_shared_type(node: &TypedExpr, ctx: &TypeCtx<'_>) -> Option<CppShared> {
     {
         return None;
     }
-    let viewed = if ctx.texts_stand_as_bytes {
-        let declared = |arm: &TypedExpr| Some(ctx.declared_place(&place_path(arm)?)?.ty);
-        let first = declared(arms.first()?);
-        if arms.len() < 2 || (first.is_some() && arms.iter().all(|arm| declared(arm) == first)) {
-            return None;
-        }
-        false
-    } else if ctx.project_str_args_as_bytes_view {
-        let viewed = arms.iter().all(|arm| cpp_stands(arm));
-        if let [only] = arms.as_slice() {
-            if only.ty.is_optional() || !viewed {
+    let statechart = ctx.texts_stand_as_bytes;
+    if !statechart && !ctx.project_str_args_as_bytes_view {
+        return None;
+    }
+    let declared = |arm: &TypedExpr| Some(ctx.declared_place(&place_path(arm)?)?.ty);
+    let viewed = arms.iter().all(|arm| {
+        let held = cpp_arm(arm) == CppArm::Held;
+        cpp_stands(arm) && (!statechart || !held || declared(arm).is_some())
+    });
+    match arms.as_slice() {
+        [] => return None,
+        [only] => {
+            let copied = present == InferredType::Bytes && cpp_arm(only) == CppArm::Held;
+            if only.ty.is_optional() || !(viewed || copied) {
                 return None;
             }
         }
-        viewed
-    } else {
-        return None;
-    };
+        [first, rest @ ..] => {
+            let place = declared(first).filter(|_| statechart);
+            if place.is_some() && rest.iter().all(|arm| declared(arm) == place) {
+                return None;
+            }
+        }
+    }
+    // A byte string a place holds, and the view an algorithm is lent, convert to
+    // no `std::vector`: each is copied by its elements.
     let spelled = match (present == InferredType::Str, node.ty.is_optional(), viewed) {
         (true, false, false) => "std::string",
         (true, false, true) => "std::string_view",
         (true, true, false) => "std::optional<std::string>",
         (true, true, true) => "std::optional<std::string_view>",
-        (false, false, false) if ctx.texts_stand_as_bytes => "std::vector<uint8_t>",
-        // The view an algorithm is lent converts to no `std::vector`.
         (false, false, false) => CPP_BYTES_COPIED,
         (false, false, true) => "SCE::Forge::Span<const std::uint8_t>",
-        (false, true, false) => "std::optional<std::vector<uint8_t>>",
+        (false, true, false) => "SCE::Forge::optionalBytes",
         (false, true, true) => "std::optional<SCE::Forge::Span<const std::uint8_t>>",
     };
     Some((spelled, node.ty))
 }
 
-/// Whether `arm`, a text or a byte string an algorithm reads, stands in C++ past
-/// the expression that reads it, so a view of it is one of what it still holds: a
-/// string literal, a parameter, a local, a field of either and the present value
+/// Whether `arm`, a text or a byte string, stands in C++ past the expression that
+/// reads it, so a view of it is one of what it still holds: a string literal, a
+/// parameter, a local, a variable, a field of any of them and the present value
 /// of one that may be absent. A read at an index answers its element by value
 /// where it is checked, and every other value is made where it is written.
 fn cpp_stands(arm: &TypedExpr) -> bool {
@@ -10114,11 +10137,11 @@ fn land_strings_in_bytes_slot(
 /// (`sce/c/forge/algorithm.h`): a C string is the bytes of its UTF-8.
 const C_TEXT_BYTES: &str = "sce_forge_text_bytes";
 
-/// The C++ function a `std::string` is copied into the `std::vector` of its
-/// bytes by, which are the bytes of its UTF-8: a lambda called where it is
+/// The C++ function a text, whatever holds it, is copied into the `std::vector`
+/// of its bytes by, which are the bytes of its UTF-8: a lambda called where it is
 /// written, so a machine needs no header of its own for it, and the text is
 /// read once.
-const CPP_TEXT_BYTES: &str = "[](const std::string &sceText) { return \
+const CPP_TEXT_BYTES: &str = "[](std::string_view sceText) { return \
                               std::vector<std::uint8_t>(sceText.begin(), sceText.end()); }";
 
 /// The C++ function the bytes of a byte string, whatever holds them in a row, are
@@ -10129,7 +10152,7 @@ const CPP_BYTES_COPIED: &str = "[](const auto &sceBytes) { return \
 
 /// The function `target` makes the byte string of a text's UTF-8 with, where a
 /// text stands where bytes are held (SCE_FORGE.md §3.4, "Typing convention"):
-/// a C string is its bytes, lent as the view of them ([`C_TEXT_BYTES`]); a C++ `std::string`'s are
+/// a C string is its bytes, lent as the view of them ([`C_TEXT_BYTES`]); a C++ text's are
 /// copied into the vector a byte string is ([`CPP_TEXT_BYTES`]); the
 /// Interpreter's library writes them as the text a byte string is held as, one
 /// character to a byte (docs/adr/0005, decision 2). `None` for a target whose
@@ -12882,6 +12905,22 @@ fn lower_call_crossings(expr: &mut TypedExpr, ctx: &TypeCtx<'_>, target: ExprTar
                     // itself.
                     ExprTarget::Cpp if ty == InferredType::Bytes => cpp_lent_bytes(arg),
                     _ => {}
+                },
+                crate::forge::types::SlotCrossing::Taken => match target {
+                    ExprTarget::Rust => wrap_in_call(arg, "&", ty),
+                    // A literal and a text made where it is written convert to the
+                    // parameter by themselves, and one a place holds or a call
+                    // answers does not.
+                    ExprTarget::Cpp if cpp_arm(arg) == CppArm::Held => {
+                        wrap_in_call(arg, "std::string", ty);
+                    }
+                    ExprTarget::Cpp
+                    | ExprTarget::C
+                    | ExprTarget::Js
+                    | ExprTarget::Go
+                    | ExprTarget::Kotlin
+                    | ExprTarget::Python
+                    | ExprTarget::Swift => {}
                 },
             }
         }
@@ -24090,11 +24129,13 @@ mod tests {
     }
 
     /// The arms of a statechart's conditional of texts or of byte strings are of
-    /// one C++ type ([`cpp_shared_type`]): each is made a `std::string` or a
-    /// `std::vector` of its elements where the places it chooses between hold
-    /// values of two bounds, or one of them is a literal or a value made where it
-    /// is written, and stands as it is where the arms are of one type already.
-    /// Red where a literal, or a text of another bound, stands beside a place.
+    /// one C++ type ([`cpp_shared_type`]): each is viewed where the places it
+    /// chooses between hold values of two bounds or one of them is a literal, is
+    /// made a value that owns its elements where one of them is made or answered
+    /// where it is written, and stands as it is where the arms are of one type
+    /// already. Red where a literal, or a text of another bound, stands beside a
+    /// place, where a place is copied that a view reads, and where a value that
+    /// ends with the conditional is viewed.
     #[test]
     fn cpp_gives_the_arms_of_a_conditional_of_texts_one_type() {
         use crate::forge::value_path::Place;
@@ -24120,9 +24161,19 @@ mod tests {
                 InferredType::Optional(OptionalElem::Str),
                 maybe(text(8)),
             ),
+            (
+                "maybe",
+                InferredType::Optional(OptionalElem::Bytes),
+                maybe(bytes(8)),
+            ),
         ];
         let mut ctx = TypeCtx::new();
         ctx.texts_stand_as_bytes = true;
+        ctx.insert_func(
+            "sealed",
+            FuncSig::new(vec![InferredType::Bytes], InferredType::Bytes),
+        );
+        ctx.algorithm_callees.insert("sealed".to_string());
         for flag in ["flag", "deep"] {
             ctx.insert_var(flag, InferredType::Bool);
         }
@@ -24135,12 +24186,12 @@ mod tests {
             (
                 "flag ? label : 'none'",
                 InferredType::Str,
-                "flag ? std::string(label) : std::string(\"none\")",
+                "flag ? std::string_view(label) : std::string_view(\"none\")",
             ),
             (
                 "flag ? label : wide",
                 InferredType::Str,
-                "flag ? std::string(label) : std::string(wide)",
+                "flag ? std::string_view(label) : std::string_view(wide)",
             ),
             (
                 "flag ? label : label + 'x'",
@@ -24150,17 +24201,36 @@ mod tests {
             (
                 "flag ? label : deep ? 'x' : other",
                 InferredType::Str,
-                "flag ? std::string(label) : deep ? std::string(\"x\") : std::string(other)",
+                "flag ? std::string_view(label) : deep ? std::string_view(\"x\") : \
+                 std::string_view(other)",
             ),
             (
                 "flag ? frame : body",
                 InferredType::Bytes,
-                "flag ? std::vector<uint8_t>(frame) : std::vector<uint8_t>(body)",
+                "flag ? SCE::Forge::Span<const std::uint8_t>(frame) : \
+                 SCE::Forge::Span<const std::uint8_t>(body)",
             ),
             (
                 "flag ? title : label",
                 title,
-                "flag ? std::optional<std::string>(title) : std::optional<std::string>(label)",
+                "flag ? std::optional<std::string_view>(title) : \
+                 std::optional<std::string_view>(label)",
+            ),
+            (
+                "flag ? sealed(frame) : frame",
+                InferredType::Bytes,
+                &format!("flag ? {CPP_BYTES_COPIED}(sealed(frame)) : {CPP_BYTES_COPIED}(frame)"),
+            ),
+            (
+                "flag ? sealed(frame) : maybe",
+                InferredType::Optional(OptionalElem::Bytes),
+                "flag ? SCE::Forge::optionalBytes(sealed(frame)) : \
+                 SCE::Forge::optionalBytes(maybe)",
+            ),
+            (
+                "flag ? sealed(frame) : null",
+                InferredType::Optional(OptionalElem::Bytes),
+                "flag ? SCE::Forge::optionalBytes(sealed(frame)) : std::nullopt",
             ),
             // The arms are of one type as they stand.
             (
@@ -24182,7 +24252,7 @@ mod tests {
             (
                 "flag ? label : null",
                 title,
-                "flag ? std::optional<std::string>(label) : std::optional<std::string>()",
+                "flag ? std::optional<std::string_view>(label) : std::nullopt",
             ),
         ] {
             let lowered =
@@ -24266,10 +24336,11 @@ mod tests {
     }
 
     /// A text an algorithm hands a callee that is no algorithm is the
-    /// `std::string` that callee takes, and one it hands another algorithm is
-    /// handed as it stands ([`own_cpp_text_arguments`]). Red where the argument
-    /// of the first is left the view it is lent as, which converts to no
-    /// `std::string`, and where that of the second is copied.
+    /// `std::string` that callee takes, a byte string its `std::vector`, and one
+    /// it hands another algorithm is handed as it stands
+    /// ([`own_cpp_text_arguments`]). Red where the argument of the first is left
+    /// the view it is lent as, which converts to neither, and where that of the
+    /// second is copied.
     #[test]
     fn cpp_owns_a_text_an_algorithm_hands_a_callee_that_is_none() {
         let title = InferredType::Optional(OptionalElem::Str);
@@ -24281,6 +24352,9 @@ mod tests {
         ctx.project_str_args_as_bytes_view = true;
         ctx.insert_var("tag", InferredType::Str);
         ctx.insert_var("title", title);
+        ctx.insert_var("frame", InferredType::Bytes);
+        ctx.insert_func("measure", FuncSig::new(vec![InferredType::Bytes], int));
+        let measured = format!("measure({CPP_BYTES_COPIED}(frame))");
         for name in ["rank", "order"] {
             ctx.insert_func(name, FuncSig::new(vec![InferredType::Str], int));
         }
@@ -24296,6 +24370,7 @@ mod tests {
             ("weigh(title)", "weigh(std::optional<std::string>(title))"),
             ("weigh(null)", "weigh(std::nullopt)"),
             ("order(tag)", "order(tag)"),
+            ("measure(frame)", measured.as_str()),
         ] {
             let lowered = transpile_into(written, ExprTarget::Cpp, &ctx, &empty_renames(), int)
                 .unwrap_or_else(|e| panic!("{written} lowers for C++: {e:?}"));

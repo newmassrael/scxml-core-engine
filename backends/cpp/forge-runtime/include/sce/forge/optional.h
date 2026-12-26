@@ -12,12 +12,15 @@
 // - `otherwise`: `x ?? d`, which evaluates `d` only when `x` is absent;
 // - `mapPresent`: what a present value becomes, an absent one staying absent,
 //   which holds a present text to the bound of the place it is written to;
+// - `optionalBytes`: a byte string beside one that may be absent, where the two
+//   are the arms of one conditional;
 // - `presentText`: a present value as a `<log>` shows it.
 
 #ifndef SCE_CPP_SCE_FORGE_OPTIONAL_H
 #define SCE_CPP_SCE_FORGE_OPTIONAL_H
 
 #include <charconv>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -39,9 +42,9 @@ template <typename T> struct IsOptional<std::optional<T>> : std::true_type {};
 /// text or byte string a machine's or an algorithm's bounded text or byte
 /// string holds (`OwnedText`, `OwnedBytes`; docs/adr/0086, section 7.4), so a
 /// default of another bound, or a literal, is read as the text it is and held
-/// to the bound of the place the answer is written to there. A text an
-/// algorithm is lent as a view answers one that owns its bytes as well: the
-/// default may be a text that ends where it is computed.
+/// to the bound of the place the answer is written to there. A text and a byte
+/// string lent as a view answer one that owns its bytes as well: the default may
+/// be one that ends where it is computed.
 template <typename T> struct Answered {
     using type = T;
 };
@@ -58,9 +61,28 @@ template <> struct Answered<std::string_view> {
     using type = std::string;
 };
 
+template <> struct Answered<Span<const std::uint8_t>> {
+    using type = std::vector<std::uint8_t>;
+};
+
 template <std::size_t Max, std::size_t Min> struct Answered<Bounded<std::vector<std::uint8_t>, Max, Min>> {
     using type = std::vector<std::uint8_t>;
 };
+
+template <std::size_t N, std::size_t Max, std::size_t Min>
+struct Answered<Bounded<InlineList<std::uint8_t, N>, Max, Min>> {
+    using type = std::vector<std::uint8_t>;
+};
+
+/// `value` as the `V` `x ?? d` answers: made of it where it converts, and of its
+/// elements where a byte string holds them in itself.
+template <typename V, typename T> V answered(const T &value) {
+    if constexpr (std::is_constructible_v<V, const T &>) {
+        return V(value);
+    } else {
+        return V(value.begin(), value.end());
+    }
+}
 
 }  // namespace Detail
 
@@ -74,16 +96,25 @@ template <std::size_t Max, std::size_t Min> struct Answered<Bounded<std::vector<
 template <typename T, typename F> auto otherwise(const std::optional<T> &value, F &&fallback) {
     using Fallback = std::decay_t<std::invoke_result_t<F>>;
     using Value = typename Detail::Answered<T>::type;
-    if constexpr (Detail::IsOptional<Fallback>::value || std::is_same_v<Fallback, std::nullopt_t>) {
+    if constexpr (std::is_same_v<Fallback, std::nullopt_t>) {
         if (value.has_value()) {
-            return std::optional<Value>(Value(*value));
+            return std::optional<Value>(Detail::answered<Value>(*value));
         }
         return std::optional<Value>(std::forward<F>(fallback)());
+    } else if constexpr (Detail::IsOptional<Fallback>::value) {
+        if (value.has_value()) {
+            return std::optional<Value>(Detail::answered<Value>(*value));
+        }
+        const Fallback other = std::forward<F>(fallback)();
+        if (!other.has_value()) {
+            return std::optional<Value>();
+        }
+        return std::optional<Value>(Detail::answered<Value>(*other));
     } else {
         if (value.has_value()) {
-            return Value(*value);
+            return Detail::answered<Value>(*value);
         }
-        return static_cast<Value>(std::forward<F>(fallback)());
+        return Detail::answered<Value>(std::forward<F>(fallback)());
     }
 }
 
@@ -98,6 +129,23 @@ auto mapPresent(const std::optional<T> &value, F &&map)
         return std::nullopt;
     }
     return std::forward<F>(map)(*value);
+}
+
+/// The bytes of `value`, a byte string, one that may be absent or none
+/// (`std::nullopt`), in an optional byte string of its own: what an arm of a
+/// conditional is made where another arm of it is a byte string that ends where
+/// it is written, and what a call of a seam's entry holds one it hands over in.
+template <typename V> std::optional<std::vector<std::uint8_t>> optionalBytes(const V &value) {
+    if constexpr (std::is_same_v<V, std::nullopt_t>) {
+        return std::nullopt;
+    } else if constexpr (Detail::IsOptional<V>::value) {
+        if (!value.has_value()) {
+            return std::nullopt;
+        }
+        return std::vector<std::uint8_t>(value->begin(), value->end());
+    } else {
+        return std::vector<std::uint8_t>(value.begin(), value.end());
+    }
 }
 
 /// A present value of an optional as a `<log>` shows it: a `bool` as `true` or

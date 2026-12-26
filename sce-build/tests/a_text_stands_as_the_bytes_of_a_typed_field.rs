@@ -259,7 +259,7 @@ fn the_cpp_machine_includes_what_spells_the_bytes_of_a_text() {
     let text = generate("cpp", &request_doc("label"));
     for said in [
         "#include \"common/Latin1Bytes.h\"",
-        "SCE::Latin1Bytes::textOf([](const std::string &sceText) { return \
+        "SCE::Latin1Bytes::textOf([](std::string_view sceText) { return \
          std::vector<std::uint8_t>(sceText.begin(), sceText.end()); }(",
     ] {
         assert!(

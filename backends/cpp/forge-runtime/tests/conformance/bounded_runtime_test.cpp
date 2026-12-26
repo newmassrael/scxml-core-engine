@@ -14,6 +14,7 @@
 
 #include "sce/forge/algorithm.h"
 #include "sce/forge/optional.h"
+#include "sce/forge/span.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -229,6 +230,32 @@ template <typename Storage> void a_held_list_grows_only_within_its_bound() {
         [](const Shorter &element) -> HeldText<Storage> { return element; });
     const ::SCE::Forge::OwnedList<HeldText<Storage>, 3, Storage> place = widened;
     CHECK(place.size() == 2 && place[0] == "ab" && place[1] == "c", "a list widens element by element");
+}
+
+// What a message's template takes of a machine's value (docs/adr/0086, section
+// 16.12): the same elements within the same bounds, in the storage that grows,
+// and a value that holds none of either as it is.
+void a_value_held_in_place_is_grown_with_what_it_holds() {
+    using Name = ::SCE::Forge::OwnedText<2, Inline>;
+    const auto text = ::SCE::Forge::grown(HeldText<Inline>::literal("beta"));
+    static_assert(std::is_same<decltype(text), const HeldText<Heap>>::value, "a text grows to the bound it has");
+    CHECK(text == "beta", "and holds the text it was made of");
+    const auto names = ::SCE::Forge::grown(
+        ::SCE::Forge::OwnedList<Name, 3, Inline>::literal({Name::literal("ab"), Name::literal("c")}));
+    static_assert(
+        std::is_same<decltype(names), const ::SCE::Forge::OwnedList<::SCE::Forge::OwnedText<2, Heap>, 3, Heap>>::value,
+        "a list grows with each element it holds");
+    CHECK(names.size() == 2 && names[0] == "ab" && names[1] == "c", "and holds them in order");
+    const auto absent = ::SCE::Forge::grown(std::optional<Name>());
+    static_assert(std::is_same<decltype(absent), const std::optional<::SCE::Forge::OwnedText<2, Heap>>>::value,
+                  "a value that may be absent grows its present value");
+    CHECK(!absent.has_value(), "an absent value stays absent");
+    const auto present = ::SCE::Forge::grown(std::optional<Name>(Name::literal("ab")));
+    CHECK(present.has_value() && *present == "ab", "and a present one is what it was");
+    const std::uint16_t seven = 7;
+    CHECK(::SCE::Forge::grown(seven) == seven, "a number is itself");
+    const HeldText<Heap> grown = HeldText<Heap>::literal("beta");
+    CHECK(&::SCE::Forge::grown(grown) == &grown, "and what already grows is not copied");
 }
 
 template <typename Storage> void an_element_is_written_into_a_held_list_only_within_its_bound() {
@@ -502,6 +529,34 @@ void a_default_of_a_text_outlives_what_computes_it() {
           "which may be absent as well");
 }
 
+// `x ?? d` over a byte string held in place, or lent as a view, answers one that
+// owns its bytes; and a byte string beside one that may be absent is made the one
+// type both are, by its elements.
+void a_byte_string_that_may_be_absent_is_read_as_its_bytes() {
+    using Held = ::SCE::Forge::OwnedBytes<4, Inline>;
+    using Lent = ::SCE::Forge::Span<const std::uint8_t>;
+    using Kept = std::vector<std::uint8_t>;
+    const Kept other{1, 2, 3, 4, 5};
+    const auto fallback = [&other] { return other; };
+    const std::optional<Held> held(Held::literal({7, 8}));
+    const auto read = ::SCE::Forge::otherwise(held, fallback);
+    static_assert(std::is_same<decltype(read), const Kept>::value, "a byte string held in place answers its bytes");
+    CHECK((read == Kept{7, 8}), "a present byte string is read");
+    CHECK(::SCE::Forge::otherwise(std::optional<Held>(), fallback) == other,
+          "and an absent one is a default of any length");
+    const auto lent = ::SCE::Forge::otherwise(std::optional<Lent>(Lent(other)), [] { return Kept{}; });
+    static_assert(std::is_same<decltype(lent), const Kept>::value, "a view answers a byte string of its own");
+    CHECK(lent == other, "of the bytes it views");
+    CHECK((::SCE::Forge::otherwise(std::optional<Held>(), [&held] { return held; }) == std::optional<Kept>(Kept{7, 8})),
+          "a default that may be absent is read by its present value");
+
+    CHECK((::SCE::Forge::optionalBytes(Held::literal({9})) == std::optional<Kept>(Kept{9})),
+          "a byte string is one that is present");
+    CHECK((::SCE::Forge::optionalBytes(held) == std::optional<Kept>(Kept{7, 8})), "a present one is its bytes");
+    CHECK(!::SCE::Forge::optionalBytes(std::optional<Held>()).has_value(), "an absent one stays absent");
+    CHECK(!::SCE::Forge::optionalBytes(std::nullopt).has_value(), "and none is absent");
+}
+
 // The list a callee answers is held by a local with room for it, and a callee
 // that failed hands on its failure and leaves the local as it was.
 void a_list_is_taken_whole_from_an_answer() {
@@ -639,6 +694,7 @@ int main() {
     a_held_place_lends_the_string_or_the_vector_it_holds();
     a_held_list_grows_only_within_its_bound<Heap>();
     a_held_list_grows_only_within_its_bound<Inline>();
+    a_value_held_in_place_is_grown_with_what_it_holds();
     an_element_is_written_into_a_held_list_only_within_its_bound<Heap>();
     an_element_is_written_into_a_held_list_only_within_its_bound<Inline>();
     a_held_place_is_written_only_within_its_bound<Heap>();
@@ -653,6 +709,7 @@ int main() {
     a_held_text_is_ordered_by_its_bytes<Heap>();
     a_held_text_is_ordered_by_its_bytes<Inline>();
     a_default_of_a_text_outlives_what_computes_it();
+    a_byte_string_that_may_be_absent_is_read_as_its_bytes();
     a_list_is_taken_whole_from_an_answer();
     if (failures != 0) {
         std::fprintf(stderr, "%d check(s) failed\n", failures);

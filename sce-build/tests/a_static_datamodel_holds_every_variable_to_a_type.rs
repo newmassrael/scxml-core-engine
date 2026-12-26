@@ -4078,7 +4078,7 @@ fn a_send_idlocation_is_lowered_to_a_write_of_the_machines_own_count_and_needs_n
         (
             "cpp",
             "engine.nextAutoSendId()",
-            "std::string sendId = v_id;",
+            "std::string sendId = std::string(v_id);",
             "storeIdInLocation",
         ),
         (
@@ -5231,7 +5231,7 @@ fn a_host_run_invoke_content_expr_is_lowered_to_the_string_it_computes_and_needs
         ),
         (
             "cpp",
-            "std::string computedContent = v_place",
+            "std::string computedContent = std::string(v_place",
             "hostInvoke.content = ::SCE::ScriptResultUtils",
         ),
     ] {
@@ -5517,7 +5517,7 @@ fn a_host_run_invoke_srcexpr_is_lowered_to_the_string_it_computes_and_needs_no_e
         ),
         (
             "cpp",
-            "std::string computedSrc = v_place",
+            "std::string computedSrc = std::string(v_place",
             "hostInvoke.src = ::SCE::ScriptResultUtils",
         ),
     ] {

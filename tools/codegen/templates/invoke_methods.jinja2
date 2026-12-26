@@ -524,7 +524,7 @@
 {% if invoke_info.native_src_fails %}
                             SCE::Forge::AlgorithmFailure sce_failure_;
 {% endif %}
-                            std::string computedSrc = {{ invoke_info.native_src }};
+                            std::string computedSrc = std::string({{ invoke_info.native_src }});
 {% if invoke_info.native_src_fails %}
                             if (SCE_EXPECT_FALSE(sce_failure_.failed())) {
 {% if 'error.execution' in model.events %}
@@ -736,7 +736,7 @@
 {% if invoke_info.native_src_fails %}
                             SCE::Forge::AlgorithmFailure sce_failure_;
 {% endif %}
-                            std::string computedSrc = {{ invoke_info.native_src }};
+                            std::string computedSrc = std::string({{ invoke_info.native_src }});
 {% if invoke_info.native_src_fails %}
                             if (SCE_EXPECT_FALSE(sce_failure_.failed())) {
                                 engine.raise(Engine::EventWithMetadata::platformError(Event::Error_execution, ::SCE::Common::ErrorReason::ExpressionFailed, "<invoke srcexpr> could not be evaluated"));
@@ -756,7 +756,7 @@
 {% if invoke_info.native_content_fails %}
                             SCE::Forge::AlgorithmFailure sce_failure_;
 {% endif %}
-                            std::string computedContent = {{ invoke_info.native_content }};
+                            std::string computedContent = std::string({{ invoke_info.native_content }});
 {% if invoke_info.native_content_fails %}
                             if (SCE_EXPECT_FALSE(sce_failure_.failed())) {
                                 engine.raise(Engine::EventWithMetadata::platformError(Event::Error_execution, ::SCE::Common::ErrorReason::ExpressionFailed, "<invoke> content expr could not be evaluated"));

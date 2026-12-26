@@ -4116,8 +4116,8 @@ lowerings:
 
 Parameter types come from the schema field types — Rust `bytes → &[u8]`
 and `uint32 → u32`, Go `[]byte` / `uint32`, Kotlin `ByteArray` / `UInt`,
-C++ `const std::vector<uint8_t>&`, Python `bytes` / `int`, C11 a
-`const uint8_t *` plus its `size_t` length sibling.
+C++ `SCE::Forge::Span<const std::uint8_t>` and a text as `std::string_view`,
+Python `bytes` / `int`, C11 a `const uint8_t *` plus its `size_t` length sibling.
 
 Kotlin and Rust also generate `Recording<Machine>Actions`, from the same
 signatures: an implementation that performs nothing and records every call, in
@@ -6249,12 +6249,12 @@ stays borrowed (`&str`). A text whose most bytes the build proves are within the
 bound (a literal of that length or less, a variable or a field of no larger
 bound, a join or a conditional of such) cannot fail the store, and is written
 through the constructor that takes the proof, `SceString::<N>::within::<L>(&value)`,
-with no `?` (docs/adr/0133). C++ holds it in an `SCE::Forge::OwnedText<N, Heap>`
+with no `?` (docs/adr/0133). C++ holds it in an `SCE::Forge::OwnedText<N, Inline>`
 (docs/adr/0086, sections 7.4 and 16.12), written through the runtime's checked construction
-(`SCE::Forge::Checked::held<OwnedText<N, Heap>>(sce_failure_, value)`), which records the
+(`SCE::Forge::Checked::held<OwnedText<N, Inline>>(sce_failure_, value)`), which records the
 capacity failure past the bound, or, for a text proven within it, through
-`SCE::Forge::Proven::held<OwnedText<N, Heap>>(value)`, which records none; it is lent to
-a host as the `const std::string &` it holds. Kotlin has one `String` for both.
+`SCE::Forge::Proven::held<OwnedText<N, Inline>>(value)`, which records none; it is lent to
+a host as a `std::string_view` of its bytes. Kotlin has one `String` for both.
 
 **Generated send ids.** A `<send>` with an `idlocation` has the machine generate
 its id (§scxml-6.2.4), and the document keeps it in a variable a later `<cancel
@@ -7628,7 +7628,7 @@ the same value too, and a saved string is read back through the runtime's bounde
 reader. In Python the record is a frozen dataclass changed a field at a time by
 replacement, so a copy is the same value, and a saved string is read back through the
 runtime's bounded reader too. In C++ the record
-is an aggregate with an `SCE::Forge::OwnedText<N, Heap>` member, its bound and the storage
+is an aggregate with an `SCE::Forge::OwnedText<N, Inline>` member, its bound and the storage
 its bytes lie in in its type (docs/adr/0086, sections 7.4 and 16.12), copied by value,
 written through the type's checked construction, and a saved string is read back into that
 type (`savedOwnedText`). In C11 the field is a buffer of the bound, `sce_static_string_<N>_t`, the type
@@ -7750,9 +7750,9 @@ the bound its schema declares. A Go record keeps its fields unexported and answe
 through a reader, which for a byte string is a copy; the machine replaces a slice and
 never writes into it, so a copy of a record shares it safely. A Python record is a frozen
 dataclass of immutable `bytes`, so a host is handed the value itself and two records of
-the same bytes are equal. A C++ record holds an `SCE::Forge::OwnedBytes` of its bound, is handed to a
-host by value (a copy), and a list of records is lent as a constant reference, both asserted
-where the test is compiled. A C11 record holds the buffer of the bound and the length it
+the same bytes are equal. A C++ record holds an `SCE::Forge::OwnedBytes` of its bound, is lent to a
+host as a constant reference, and a list of records as a bounded view of it
+(`SCE::Forge::List<T, N>`), both asserted where the test is compiled. A C11 record holds the buffer of the bound and the length it
 holds, the same type a `bytes` variable of that bound has, declared before the record and
 shared by every field and variable of the bound; it is handed to a host by value and a list
 of them is lent as a view, and a write to the field copies both the bytes and the length.
@@ -7762,7 +7762,7 @@ and hands a host a copy of a published one, so the bound the machine keeps canno
 changed from outside; a Kotlin snapshot's byte string is such a copy, and two snapshots
 are equal by the arrays' identity, as any `ByteArray` in a data class is. A Python
 `bytes` cannot be written into, so a host is handed the value itself, and a C++ host is
-lent a `const std::vector<uint8_t>&` (asserted where the test is compiled) and a C11
+lent an `SCE::Forge::Bytes<N>` (asserted where the test is compiled) and a C11
 host a `sce_forge_bytes_view_t` over the buffer. A C11 byte string is compared by its
 length and then its bytes, assigned by copying both, and held to its bound by the view
 of the value, which carries its length; a comparison of two of the same length and
@@ -9986,7 +9986,7 @@ item of a `<foreach>` over records, or `_event.data` for the payload of the even
 the transition is on — and not by an expression that computes one
 (`expression/unsupported-construct`, naming the call and what it was handed). The
 other slots are scalar expressions as in any call, a text among them handed on as the
-view the algorithm's own parameter takes (`&str` in Rust, `const std::string&` in
+view the algorithm's own parameter takes (`&str` in Rust, `std::string_view` in
 C++). A call of such an algorithm is refused for a backend, naming the slot, where the
 slot is a list of byte strings, or a list of texts on a backend that holds no list of
 texts in a variable (all but the Interpreter, Rust and C11, which lend one: docs/adr/0223,
@@ -10239,12 +10239,15 @@ algorithm's own free function, `SCE::Generated::<Name>::<name>(…)`, wrapped in
 `Checked::take(sce_failure_, …)` when the algorithm can fail, so a failed call
 is received as any failed operation is; the machine's header includes the
 algorithm's header, which is generated on its own (`sce_add_forge()` or
-`sce_add_algorithm()` in CMake) and not by the machine. A list is a bounded
-`std::vector<T>` the machine alone grows (a host reads it as
-`const std::vector<T>&`); an append checks the room first and computes its value
-into a local, so a full list or a failed value leaves it as it was and ends the
-block, and a `<foreach>` walks a copy made when the loop began (`sceCopy`,
-`sceIndexed`). A record is a plain struct, `<Machine><Alias>Record`, whose
+`sce_add_algorithm()` in CMake) and not by the machine. A text, a byte string and
+a list are held in the type of their bound, `OwnedText<N, Inline>`,
+`OwnedBytes<N, Inline>` and `OwnedList<T, N, Inline>` (docs/adr/0086, sections 7.4
+and 16.12): their elements lie in the machine itself, in the room of the bound, so
+a machine that runs allocates none of them and is as large as the bounds it
+declares. The machine alone grows a list; an append checks the room first and
+computes its value into a local, so a full list or a failed value leaves it as it
+was and ends the block, and a `<foreach>` walks a copy made when the loop began
+(`sceCopy`, `sceIndexed`). A record is a plain struct, `<Machine><Alias>Record`, whose
 fields are the schema's in the schema's order; a value is built whole by
 designated initializers, a field is assigned in place after the same
 check-then-write rule as any other target, and a record item of a `<foreach>` is
@@ -10260,7 +10263,13 @@ carried none, raising nothing (the engine already said `error.execution` where
 it failed to read the delivery). Each variable is a member of the
 generated policy, `v_<snake_case id>`, initialised where it is declared; a
 published one has a reader of the author's spelling (`count()`), on the policy
-and forwarded by the machine, by value or as `const std::string&`. The
+and forwarded by the machine: a number, a bool and an enum by value, a text as a
+`std::string_view`, a byte string and a list as the runtime's bounded view
+(`SCE::Forge::Bytes<N>`, `SCE::Forge::List<T, N>`), and a record or a value that
+may be absent by `const` reference. A host copies what it keeps past the machine's
+next step. A `<sce:action>`'s method takes a text as a `std::string_view` and a byte
+string as a `SCE::Forge::Span<const std::uint8_t>`, one that may be absent as the
+`std::optional` of that view, for the length of the call. The
 machine carries no script engine (`NEEDS_SCRIPT_ENGINE = false`) and its entry
 and exit methods are not `static`, because the lowered statements read and write
 the members. A failing integer operation is the runtime's checked one
@@ -11605,10 +11614,10 @@ coupling copies a text into a buffer of its bound and holds a byte string the
 row carries as a field of its own as a view of the bytes it was decoded in
 (docs/adr/0111, amendments of 2026-12-08, "the receive coupling, in C11" and
 "a C11 machine is lent a row's byte string"). What a host keeps, it copies
-before it returns. On C++ the method takes `const std::string &` and
-`const std::vector<uint8_t> &`, the lists the record the machine binds for the
-event holds, lent read only for the call (docs/adr/0233, amendment of
-2026-12-17). Rust, C++, C11 and the Interpreter lower an argument that
+before it returns. On C++ the method takes `std::string_view` and
+`SCE::Forge::Span<const std::uint8_t>`, views of the elements the record the
+machine binds for the event holds, lent read only for the call (docs/adr/0233,
+amendment of 2026-12-17; docs/adr/0086, section 16.12). Rust, C++, C11 and the Interpreter lower an argument that
 reads a payload holding a composition; every other backend refuses it by name
 (`generate/unsupported-feature`, "a host action's argument that reads
 `_event.data` has no <backend> lowering of its <constructor> yet").

@@ -162,22 +162,22 @@ fn the_payload_is_held_in_the_machine_types_each_record_declared_once() {
         &code,
         &[
             "struct BatchReaderBatchSentPayload {\n    \
-             ::SCE::Forge::OwnedList<BatchReaderItemRecord, 3, ::SCE::Forge::Heap> items;\n    \
-             ::SCE::Forge::OwnedList<::SCE::Forge::OwnedList<uint8_t, 2, ::SCE::Forge::Heap>, 2, \
-             ::SCE::Forge::Heap> grid;\n    \
-             ::SCE::Forge::OwnedList<BatchReaderSignalLevelEnum, 2, ::SCE::Forge::Heap> \
+             ::SCE::Forge::OwnedList<BatchReaderItemRecord, 3, ::SCE::Forge::Inline> items;\n    \
+             ::SCE::Forge::OwnedList<::SCE::Forge::OwnedList<uint8_t, 2, ::SCE::Forge::Inline>, 2, \
+             ::SCE::Forge::Inline> grid;\n    \
+             ::SCE::Forge::OwnedList<BatchReaderSignalLevelEnum, 2, ::SCE::Forge::Inline> \
              levels;\n    \
-             ::SCE::Forge::OwnedList<std::optional<uint16_t>, 2, ::SCE::Forge::Heap> maybe;\n    \
-             std::optional<::SCE::Forge::OwnedList<uint8_t, 2, ::SCE::Forge::Heap>> spare;\n    \
-             ::SCE::Forge::OwnedText<4, ::SCE::Forge::Heap> note;\n    \
-             ::SCE::Forge::OwnedList<uint8_t, 2, ::SCE::Forge::Heap> late;\n};",
+             ::SCE::Forge::OwnedList<std::optional<uint16_t>, 2, ::SCE::Forge::Inline> maybe;\n    \
+             std::optional<::SCE::Forge::OwnedList<uint8_t, 2, ::SCE::Forge::Inline>> spare;\n    \
+             ::SCE::Forge::OwnedText<4, ::SCE::Forge::Inline> note;\n    \
+             ::SCE::Forge::OwnedList<uint8_t, 2, ::SCE::Forge::Inline> late;\n};",
             "struct BatchReaderItemRecord {\n    uint32_t id;\n    int64_t amount;\n    \
-             ::SCE::Forge::OwnedText<8, ::SCE::Forge::Heap> label;\n    \
+             ::SCE::Forge::OwnedText<8, ::SCE::Forge::Inline> label;\n    \
              BatchReaderSignalLevelEnum level;\n    \
-             std::optional<int64_t> due;\n    ::SCE::Forge::OwnedBytes<4, ::SCE::Forge::Heap> \
+             std::optional<int64_t> due;\n    ::SCE::Forge::OwnedBytes<4, ::SCE::Forge::Inline> \
              blob;\n    \
-             ::SCE::Forge::OwnedList<::SCE::Forge::OwnedText<8, ::SCE::Forge::Heap>, 4, \
-             ::SCE::Forge::Heap> tags;\n};",
+             ::SCE::Forge::OwnedList<::SCE::Forge::OwnedText<8, ::SCE::Forge::Inline>, 4, \
+             ::SCE::Forge::Inline> tags;\n};",
         ],
     );
     assert_eq!(
@@ -280,15 +280,15 @@ fn the_inject_seam_takes_each_field_in_its_type_and_writes_it_as_its_json() {
         &code,
         &[
             "    void raiseBatchSent(const ::SCE::Forge::OwnedList<BatchReaderItemRecord, 3, \
-             ::SCE::Forge::Heap> &items, \
-             const ::SCE::Forge::OwnedList<::SCE::Forge::OwnedList<uint8_t, 2, ::SCE::Forge::Heap>, \
-             2, ::SCE::Forge::Heap> &grid, \
-             const ::SCE::Forge::OwnedList<BatchReaderSignalLevelEnum, 2, ::SCE::Forge::Heap> \
+             ::SCE::Forge::Inline> &items, \
+             const ::SCE::Forge::OwnedList<::SCE::Forge::OwnedList<uint8_t, 2, ::SCE::Forge::Inline>, \
+             2, ::SCE::Forge::Inline> &grid, \
+             const ::SCE::Forge::OwnedList<BatchReaderSignalLevelEnum, 2, ::SCE::Forge::Inline> \
              &levels, const ::SCE::Forge::OwnedList<std::optional<uint16_t>, 2, \
-             ::SCE::Forge::Heap> &maybe, \
-             const std::optional<::SCE::Forge::OwnedList<uint8_t, 2, ::SCE::Forge::Heap>> &spare, \
-             const ::SCE::Forge::OwnedText<4, ::SCE::Forge::Heap> \
-             &note, const ::SCE::Forge::OwnedList<uint8_t, 2, ::SCE::Forge::Heap> &late) {\n",
+             ::SCE::Forge::Inline> &maybe, \
+             const std::optional<::SCE::Forge::OwnedList<uint8_t, 2, ::SCE::Forge::Inline>> &spare, \
+             const ::SCE::Forge::OwnedText<4, ::SCE::Forge::Inline> \
+             &note, const ::SCE::Forge::OwnedList<uint8_t, 2, ::SCE::Forge::Inline> &late) {\n",
             "        auto &scePayload = sceRaised.typedPayload.template \
              emplace<BatchReaderBatchSentPayload>();\n        \
              scePayload.items = items;\n        scePayload.grid = grid;\n        \
@@ -340,9 +340,9 @@ fn a_list_is_taken_whole_into_a_variable_as_a_copy_by_value() {
     holds(
         &code,
         &[
-            "::SCE::Forge::OwnedList<uint8_t, 4, ::SCE::Forge::Heap> v_late = {};",
+            "::SCE::Forge::OwnedList<uint8_t, 4, ::SCE::Forge::Inline> v_late = {};",
             "v_late = ::SCE::Forge::widenedMap<uint8_t, \
-             ::SCE::Forge::Heap>(pendingBatchSentPayload_.late, [&](const \
+             ::SCE::Forge::Inline>(pendingBatchSentPayload_.late, [&](const \
              auto &sceCopied) -> uint8_t { return sceCopied; });",
         ],
     );

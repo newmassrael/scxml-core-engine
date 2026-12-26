@@ -16,8 +16,9 @@
 //! (docs/adr/0101, section 5.3): the runtime's `OwnedList` of the list's bound,
 //! the payload type of the record's event schema and the type of the union's
 //! unit, inside a `std::optional` for an entry that may be absent. Each text,
-//! byte string and list of them grows on the heap to its bound ([`CPP_STORAGE`]),
-//! the storage a codec names a unit's type in (docs/adr/0086, section 16.12).
+//! byte string and list of them grows on the heap to its bound
+//! ([`CPP_GROWN_STORAGE`]), the storage a codec names a unit's type in
+//! (docs/adr/0086, section 16.12).
 //!
 //! The encoding rule is the one the Rust printer writes (`rust_source::cbor`):
 //! the map head, then each entry present in ascending key order, every head in
@@ -39,8 +40,8 @@ use super::source_readers;
 use crate::forge::cbor_codec::{self, record_holds_storage, union_holds_storage, CborComposite};
 use crate::forge::codec_totality::RefusalKind;
 use crate::forge::composed_lowering::{
-    cpp_bounded_list, cpp_bytes_type, cpp_case_ident, cpp_text_type, CPP_CASE_VALUE, CPP_STORAGE,
-    CPP_UNION_CASES, CPP_UNREACHED,
+    cpp_case_ident, cpp_owned_bytes, cpp_owned_list, cpp_owned_text, CPP_CASE_VALUE,
+    CPP_GROWN_STORAGE, CPP_UNION_CASES, CPP_UNREACHED,
 };
 use crate::forge::encode_plan::{CborEnum, CborItem, CborPlan, CborRecord, CborShape, CborUnion};
 use crate::forge::model::CborEntry;
@@ -142,7 +143,7 @@ fn record_type(record: &CborRecord) -> String {
     format!(
         "{}{}",
         event_schema_payload_type(&record.name, Language::Cpp),
-        cpp_storage_arguments(record_holds_storage(record), CPP_STORAGE)
+        cpp_storage_arguments(record_holds_storage(record), CPP_GROWN_STORAGE)
     )
 }
 
@@ -151,7 +152,7 @@ fn union_type(union: &CborUnion) -> String {
     format!(
         "{}{}",
         union_unit_type(&union.name, Language::Cpp),
-        cpp_storage_arguments(union_holds_storage(union), CPP_STORAGE)
+        cpp_storage_arguments(union_holds_storage(union), CPP_GROWN_STORAGE)
     )
 }
 
@@ -167,12 +168,14 @@ fn held_type(shape: &CborShape) -> String {
         CborShape::Float { bits: 32 } => cpp_type(&SceType::Float32).to_string(),
         CborShape::Float { .. } => cpp_type(&SceType::Float64).to_string(),
         CborShape::Bool => cpp_type(&SceType::Bool).to_string(),
-        CborShape::Text { max } => cpp_text_type(*max),
-        CborShape::Bytes { max, .. } => cpp_bytes_type(*max),
+        CborShape::Text { max } => cpp_owned_text(*max, CPP_GROWN_STORAGE),
+        CborShape::Bytes { max, .. } => cpp_owned_bytes(*max, CPP_GROWN_STORAGE),
         CborShape::Enum(enumeration) => enum_qualified_type(&enumeration.name, Language::Cpp),
         CborShape::Record(record) => record_type(record),
         CborShape::Union(union) => union_type(union),
-        CborShape::List { elem, max, .. } => cpp_bounded_list(&held_type(elem), *max),
+        CborShape::List { elem, max, .. } => {
+            cpp_owned_list(&held_type(elem), *max, CPP_GROWN_STORAGE)
+        }
         CborShape::Nullable(elem) => format!("std::optional<{}>", held_type(elem)),
         CborShape::Unresolved { what } => unresolved(what),
     }

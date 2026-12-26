@@ -2808,7 +2808,7 @@ impl StaticScope {
                         enum_crossing_function(enums, &reference.alias, Crossing::ToDocument)
                             .map_or(SlotCrossing::AsIs, SlotCrossing::Enum)
                     }
-                    SceType::String => SlotCrossing::Lent,
+                    SceType::String => SlotCrossing::Taken,
                     _ => SlotCrossing::AsIs,
                 })
                 .collect();

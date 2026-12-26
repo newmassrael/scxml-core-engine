@@ -512,11 +512,13 @@ template <typename T> const T &sceLogName(const T &value) {
 }
 
 {# docs/adr/0086, section 7.4: a text the machine holds to its bound is shown as
-   the text it holds. Declared before the optional's overload below, which
-   names it for a present text. #}
-template <::std::size_t Max, ::std::size_t Min>
-const ::std::string &sceLogName(const ::SCE::Forge::Bounded<::std::string, Max, Min> &value) {
-    return value.inner();
+   the text it holds, in either storage. A list of anything but characters is no
+   text, and is not viewed as one. Declared before the optional's overload
+   below, which names it for a present text. #}
+template <typename L, ::std::size_t Max, ::std::size_t Min>
+auto sceLogName(const ::SCE::Forge::Bounded<L, Max, Min> &value)
+    -> decltype(::std::string_view(value.data(), value.size())) {
+    return ::std::string_view(value.data(), value.size());
 }
 
 {# docs/adr/0055: an optional value is shown as `null` when it is absent, and
@@ -823,7 +825,9 @@ struct {{ model.name }}Policy {
 {% if field.reader %}
 
     /// W3C SCXML 5.2: what the published `{{ field.id }}` datamodel variable holds now.
-    /// Only the machine writes it.
+    /// Only the machine writes it.{% if field.view %} This lends it where the
+    /// machine holds it: copy it to keep it past the machine's next step.{% endif %}
+
     {% if field.view %}{{ field.view }}{% else %}{{ field.ty }}{% endif %} {{ field.reader }}() const {
         return {{ field.name }};
     }

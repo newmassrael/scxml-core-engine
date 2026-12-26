@@ -787,8 +787,9 @@ the encoder, and ADR 0085's domain bump starts signing with it.**
    the bound (`static_assert`), so a literal past it does not compile; a copy the judge proved to fit through the
    widening constructor, which exists only where the bounds hold (`widenedMap` for a list of a converted element);
    an id a `<send idlocation>` or an `<invoke idlocation>` generates through the variable's type's `make`, refused
-   whole past the bound, as on Rust. A host is lent the plain value a place holds (`const std::string &`,
-   `const std::vector<T> &`) and builds a value for a payload through `make` or `literal`. The type has no mutable
+   whole past the bound, as on Rust. A host is lent a view of what a place holds, whichever storage it holds it in
+   (`std::string_view`, `SCE::Forge::Bytes<N>`, `SCE::Forge::List<T, N>`; before section 16.12 the `const std::string &`
+   and the `const std::vector<T> &`), and builds a value for a payload through `make` or `literal`. The type has no mutable
    access to an element, throws nothing of its own, and is C++17. What waits for section 4.4 on Rust waits on C++
    alike: an entry event's payload struct and a host-run invocation's records keep the wire's `std::string` and
    `std::vector<std::uint8_t>`, the bound held where a value is written into a machine's place.

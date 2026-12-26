@@ -8,20 +8,19 @@
 # `static_record_bytes` writes the field from a literal and from a bytes variable and
 # expects a value past eight bytes to leave the record as it was and `errors` to count
 # it. A C++ machine is not saved, so there is no restore to refuse here; the bound is the
-# assignment's. The test also asserts, where it is compiled, that a published record is
-# handed out by value and a published list of records is lent as a constant reference.
+# assignment's. `AStaticHostIsHandedTypedValuesTest` asserts beside it that a published
+# record is lent where it stands and a published list of records as a view of its bound.
 # The mutants take one decision away each:
 #
 #   a record's bytes field is not among the byte strings an `<assign>` is held to;
-#   a published list of records is handed out as a copy and not lent as a constant
-#     reference.
+#   a published list of records is handed out as a copy and not lent as a view.
 #
 # Anchors are literal slices of the source; an edit that moves one is reported
 # INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_ctest --test-dir build -R '^static_datamodel_generated_cpp$'
 mutation_targets sce-build/src/forge/static_lowering.rs
-mutation_oracles tests/integration/static_scenarios/StaticScenarioReplay.h sce-build/tests/fixtures/static_datamodel/scenarios/static_record_bytes.json
+mutation_oracles tests/integration/static_scenarios/StaticScenarioReplay.h sce-build/tests/fixtures/static_datamodel/scenarios/static_record_bytes.json tests/integration/AStaticHostIsHandedTypedValuesTest.cpp
 
 mutation_case "a record's bytes field is not held to its bound by an assignment" <<'PY'
 edit("sce-build/src/forge/static_lowering.rs",
@@ -31,6 +30,6 @@ PY
 
 mutation_case "a published list of records is handed out as a copy" <<'PY'
 edit("sce-build/src/forge/static_lowering.rs",
-     "        Some(format!(\"const std::vector<{record}>&\"))",
-     "        let _ = record;\n        None")
+     "        Some(crate::forge::composed_lowering::cpp_held_list_view(\n            record, capacity,\n        ))",
+     "        let _ = (record, capacity);\n        None")
 PY

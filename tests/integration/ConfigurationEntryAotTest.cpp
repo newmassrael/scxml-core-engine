@@ -68,7 +68,7 @@ std::vector<LoopState> atWork() {
 /// merely plumbing here.
 class SilentActions : public LinearActions {
 public:
-    void appendFragmentPayload(const std::vector<std::uint8_t> &, std::uint32_t) override {}
+    void appendFragmentPayload(SCE::Forge::Span<const std::uint8_t>, std::uint32_t) override {}
 
     void resetSlot() override {}
 

@@ -397,15 +397,15 @@ fn cpp_hands_a_row_s_fields_off_the_record_the_channel_binds() {
         );
     }
     let teller = cpp_of(teller());
-    // The text and the byte string are lent to the host as the lists the
-    // record holds (`LendsItsList`, `sce/forge/bounded.h`): a `const`
-    // reference to the record's own, so the call copies neither.
+    // The text and the byte string are lent to the host as views of the ones
+    // the record holds in place (docs/adr/0086, section 16.12), so the call
+    // copies neither.
     assert!(
         teller.contains(
-            "virtual void told(const std::string& name, const std::vector<uint8_t>& tag, \
-             uint32_t slot, uint64_t generation) = 0;"
+            "virtual void told(std::string_view name, \
+             SCE::Forge::Span<const std::uint8_t> tag, uint32_t slot, uint64_t generation) = 0;"
         ),
-        "the C++ host takes the text and the byte string by reference:\n{teller}"
+        "the C++ host takes the text and the byte string as views:\n{teller}"
     );
     let call = line_holding(&teller, "actions_->told(");
     assert!(

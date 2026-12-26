@@ -11,9 +11,9 @@
 //!
 //! Each bounded type is the forge runtime's (`sce/forge/bounded.h`), its bound
 //! and the storage `S` it holds its elements in in its type (sections 7.4 and
-//! 16.12, [`CPP_STORAGE`]), as the Rust row's are: a value past it is no value
-//! of the type, so a host cannot build one, and a copy into a place of a larger
-//! bound widens by type. Two places of one type are copied by the assignment,
+//! 16.12, [`CPP_MACHINE_STORAGE`]), as the Rust row's are: a value past it is no
+//! value of the type, so a host cannot build one, and a copy into a place of a
+//! larger bound widens by type. Two places of one type are copied by the assignment,
 //! which copies a list by value at every depth.
 
 use super::*;
@@ -23,11 +23,16 @@ use crate::forge::schema_unit_type::{cpp_storage_arguments, union_holds_storage}
 /// constructions (`sce/forge/bounded.h`, `sce/forge/algorithm.h`).
 pub(crate) const CPP_FORGE: &str = "::SCE::Forge";
 
-/// The storage a bounded value of a generated C++ machine, of a codec and of a
-/// test holds its elements in (docs/adr/0086, section 16.12), the last argument
-/// of each of its types: the runtime's `Heap`, a `std::string` or a
-/// `std::vector` that grows to the bound.
-pub(crate) const CPP_STORAGE: &str = "::SCE::Forge::Heap";
+/// The storage a generated C++ machine holds each bounded value in
+/// (docs/adr/0086, section 16.12), the last argument of each of its types: the
+/// value itself, so a machine that is built allocates nothing for what its
+/// variables hold.
+pub(crate) const CPP_MACHINE_STORAGE: &str = "::SCE::Forge::Inline";
+
+/// The storage a value of a C++ codec and a message of a test hold their
+/// elements in (docs/adr/0086, section 16.12): the runtime's `Heap`, a
+/// `std::string` or a `std::vector` that grows to the bound.
+pub(crate) const CPP_GROWN_STORAGE: &str = "::SCE::Forge::Heap";
 
 /// The storage a generated C++ algorithm holds the lists, texts and byte strings
 /// it builds and returns in, and names the records it reads and returns in
@@ -93,19 +98,35 @@ pub(crate) fn cpp_algorithm_text(max: u32) -> String {
 /// in, every place alike (docs/adr/0086, section 7.4): a variable, a record's
 /// field and a payload's, so two places of one list type are one C++ type.
 pub(crate) fn cpp_bounded_list(elem: &str, max: u32) -> String {
-    cpp_owned_list(elem, max, CPP_STORAGE)
+    cpp_owned_list(elem, max, CPP_MACHINE_STORAGE)
 }
 
 /// The type a C++ machine holds a text of at most `max` bytes in, every place
 /// alike (docs/adr/0086, section 7.4).
 pub(crate) fn cpp_text_type(max: u32) -> String {
-    cpp_owned_text(max, CPP_STORAGE)
+    cpp_owned_text(max, CPP_MACHINE_STORAGE)
 }
 
 /// The type a C++ machine holds a byte string of at most `max` bytes in,
 /// every place alike (docs/adr/0086, section 7.4).
 pub(crate) fn cpp_bytes_type(max: u32) -> String {
-    cpp_owned_bytes(max, CPP_STORAGE)
+    cpp_owned_bytes(max, CPP_MACHINE_STORAGE)
+}
+
+/// The type a host of a C++ machine reads a text it holds through
+/// (docs/adr/0086, section 16.12): a view of the machine's own bytes, which
+/// copies none and through which no host writes one.
+pub(crate) const CPP_HELD_TEXT_VIEW: &str = "::std::string_view";
+
+/// ... a byte string of at most `max` bytes, the view the forge runtime gives
+/// every codec's, its bound in its type.
+pub(crate) fn cpp_held_bytes_view(max: u32) -> String {
+    format!("{CPP_FORGE}::Bytes<{max}>")
+}
+
+/// ... and a list of at most `max` values held in `elem`.
+pub(crate) fn cpp_held_list_view(elem: &str, max: u32) -> String {
+    format!("{CPP_FORGE}::List<{elem}, {max}>")
 }
 
 /// The C++ spellings of the walks, for the machine `machine` (section 7.1, the
@@ -853,18 +874,14 @@ impl ComposedSpelling for CppComposed<'_> {
     // widening, its own bound being at least that one (section 7.4).
     fn copy_list(&self, held: &Held, elem: &str, elem_ty: &str) -> String {
         format!(
-            "{CPP_FORGE}::widenedMap<{elem_ty}, {CPP_STORAGE}>({}, [&](const auto \
+            "{CPP_FORGE}::widenedMap<{elem_ty}, {CPP_MACHINE_STORAGE}>({}, [&](const auto \
              &{CPP_COPY_BINDING}) -> {elem_ty} {{ return {elem}; }})",
             held.text
         )
     }
 
     // A record's unit names its fields as the schema does
-    // ([`crate::forge::generator::event_schema_field_ident`]), and holds a
-    // number, a `bool`, a text, a byte string, and a list or an optional value
-    // of them, in the types the machine holds them in (the runtime's
-    // `OwnedText`, `OwnedBytes`, `OwnedList`, `std::optional`), in the storage
-    // the message's type names ([`CPP_STORAGE`]), so a copy copies each whole.
+    // ([`crate::forge::generator::event_schema_field_ident`]).
     fn unit_field(&self, held: &Held, field: &str) -> Option<String> {
         Some(format!(
             "{}.{}",
@@ -875,16 +892,60 @@ impl ComposedSpelling for CppComposed<'_> {
             )
         ))
     }
-    // A byte string that may be absent is one type in the unit and the machine,
-    // as one that is always there is, so it is copied whole and not element by
-    // element.
-    fn unit_optional_entry_bytes(
-        &self,
-        _max: u32,
-        held: &Held,
-        _machine_ty: &str,
-    ) -> Option<String> {
-        Some(self.copy_whole(held, false))
+    // The unit of a message holds a text, a byte string and a list as the
+    // machine does, in the runtime's `OwnedText`, `OwnedBytes` and `OwnedList` of
+    // one bound, but in the storage the message's type names
+    // ([`CPP_GROWN_STORAGE`]) and not in the machine's
+    // ([`CPP_MACHINE_STORAGE`]): so each is copied into the machine's own type of
+    // it, and a list, or a value that may be absent of one of them, part by
+    // part. A number and a `bool`, and one that may be absent, are one type in
+    // both.
+    fn unit_whole(&self, held: &Held, ty: &ValueType) -> Option<String> {
+        match ty {
+            ValueType::Text { max } | ValueType::Regexp { max } => {
+                Some(self.copy_text(max.max, held))
+            }
+            ValueType::Bytes { max } => Some(self.copy_bytes(max.max, held)),
+            ValueType::Scalar(_) | ValueType::Optional { .. } => {
+                Some(self.copy_whole(held, plain(ty)))
+            }
+            // A list is made part by part, and no unit of a message is asked for
+            // any other of these whole.
+            ValueType::List { .. }
+            | ValueType::Record { .. }
+            | ValueType::Union { .. }
+            | ValueType::Map { .. }
+            | ValueType::Set { .. }
+            | ValueType::Decimal(_)
+            | ValueType::JsonObject(_)
+            | ValueType::Inductive { .. } => None,
+            ValueType::Param { .. } => {
+                unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+            }
+        }
+    }
+    fn unit_entry_bytes(&self, max: u32, held: &Held) -> String {
+        self.copy_bytes(max, held)
+    }
+    fn unit_made_by_parts(&self, unit: &UnitPart<'_>) -> bool {
+        match unit.ty {
+            ValueType::List { .. } => true,
+            ValueType::Optional { elem } => !matches!(**elem, ValueType::Scalar(_)),
+            ValueType::Scalar(_)
+            | ValueType::Text { .. }
+            | ValueType::Regexp { .. }
+            | ValueType::Bytes { .. }
+            | ValueType::Record { .. }
+            | ValueType::Union { .. }
+            | ValueType::Map { .. }
+            | ValueType::Set { .. }
+            | ValueType::Decimal(_)
+            | ValueType::JsonObject(_)
+            | ValueType::Inductive { .. } => false,
+            ValueType::Param { .. } => {
+                unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+            }
+        }
     }
     // An element by the list's index, and the record of a case by the case's
     // proven read the union's unit declares, as an algorithm reads one
@@ -932,7 +993,7 @@ impl ComposedSpelling for CppComposed<'_> {
     // one that holds a record binding it, each answering the machine's case
     // of the same variant; `std::visit` asks for every alternative, so a case
     // either side gains is a build error. The unit's union is named in the
-    // storage a message holds its values in ([`CPP_STORAGE`]).
+    // storage a message holds its values in ([`CPP_GROWN_STORAGE`]).
     fn unit_union(
         &self,
         held: &Held,
@@ -942,7 +1003,7 @@ impl ComposedSpelling for CppComposed<'_> {
         let unit = format!(
             "{}{}",
             crate::forge::generator::union_unit_type(&union.name, crate::generator::Language::Cpp),
-            cpp_storage_arguments(union_holds_storage(union), CPP_STORAGE)
+            cpp_storage_arguments(union_holds_storage(union), CPP_GROWN_STORAGE)
         );
         let ty = self.union_type(&union.name);
         let operators: String = arms
@@ -1538,7 +1599,7 @@ mod tests {
         );
         assert_eq!(
             CPP.empty_list(&CPP.list_type("MRectRecord", 3)).as_deref(),
-            Some("::SCE::Forge::OwnedList<MRectRecord, 3, ::SCE::Forge::Heap>{}")
+            Some("::SCE::Forge::OwnedList<MRectRecord, 3, ::SCE::Forge::Inline>{}")
         );
     }
 
@@ -1590,33 +1651,33 @@ mod tests {
         assert_eq!(spelled("uint16"), "uint16_t");
         assert_eq!(
             spelled("string[8]"),
-            "::SCE::Forge::OwnedText<8, ::SCE::Forge::Heap>"
+            "::SCE::Forge::OwnedText<8, ::SCE::Forge::Inline>"
         );
         assert_eq!(
             spelled("bytes[4]"),
-            "::SCE::Forge::OwnedBytes<4, ::SCE::Forge::Heap>"
+            "::SCE::Forge::OwnedBytes<4, ::SCE::Forge::Inline>"
         );
         assert_eq!(spelled("optional<int64>"), "std::optional<int64_t>");
         assert_eq!(
             spelled("list<list<uint8>[2]>[3]"),
-            "::SCE::Forge::OwnedList<::SCE::Forge::OwnedList<uint8_t, 2, ::SCE::Forge::Heap>, 3, \
-             ::SCE::Forge::Heap>"
+            "::SCE::Forge::OwnedList<::SCE::Forge::OwnedList<uint8_t, 2, ::SCE::Forge::Inline>, 3, \
+             ::SCE::Forge::Inline>"
         );
         assert_eq!(
             spelled("list<enum:Level>[2]"),
-            "::SCE::Forge::OwnedList<MLevelEnum, 2, ::SCE::Forge::Heap>"
+            "::SCE::Forge::OwnedList<MLevelEnum, 2, ::SCE::Forge::Inline>"
         );
         assert_eq!(
             spelled("list<record:Item>[3]"),
-            "::SCE::Forge::OwnedList<MItemRecord, 3, ::SCE::Forge::Heap>"
+            "::SCE::Forge::OwnedList<MItemRecord, 3, ::SCE::Forge::Inline>"
         );
         assert_eq!(
             spelled("optional<list<uint8>[2]>"),
-            "std::optional<::SCE::Forge::OwnedList<uint8_t, 2, ::SCE::Forge::Heap>>"
+            "std::optional<::SCE::Forge::OwnedList<uint8_t, 2, ::SCE::Forge::Inline>>"
         );
         assert_eq!(
             spelled("list<optional<uint16>>[2]"),
-            "::SCE::Forge::OwnedList<std::optional<uint16_t>, 2, ::SCE::Forge::Heap>"
+            "::SCE::Forge::OwnedList<std::optional<uint16_t>, 2, ::SCE::Forge::Inline>"
         );
         let members = record_members("Item", &held, &enums, &CPP).expect("members");
         let checks = record_checks("Item", &held, &CPP).expect("checks");
@@ -1625,10 +1686,10 @@ mod tests {
         assert!(
             def.ends_with(
                 "struct MItemRecord {\n    uint32_t id;\n    MLevelEnum level;\n    \
-                 std::optional<int64_t> due;\n    ::SCE::Forge::OwnedBytes<4, ::SCE::Forge::Heap> \
-                 blob;\n    \
-                 ::SCE::Forge::OwnedList<::SCE::Forge::OwnedText<8, ::SCE::Forge::Heap>, 4, \
-                 ::SCE::Forge::Heap> tags;\n};"
+                 std::optional<int64_t> due;\n    \
+                 ::SCE::Forge::OwnedBytes<4, ::SCE::Forge::Inline> blob;\n    \
+                 ::SCE::Forge::OwnedList<::SCE::Forge::OwnedText<8, ::SCE::Forge::Inline>, 4, \
+                 ::SCE::Forge::Inline> tags;\n};"
             ),
             "{def}"
         );
@@ -1889,7 +1950,7 @@ mod tests {
         assert_eq!(
             copy("list<uint8>[2]", "list<uint8>[4]"),
             Ok(
-                "::SCE::Forge::widenedMap<uint8_t, ::SCE::Forge::Heap>(x, [&](const auto \
+                "::SCE::Forge::widenedMap<uint8_t, ::SCE::Forge::Inline>(x, [&](const auto \
                  &sceCopied) -> uint8_t { \
                  return sceCopied; })"
                     .to_string()
@@ -1898,17 +1959,17 @@ mod tests {
         assert_eq!(
             copy("list<string[4]>[2]", "list<string[8]>[3]"),
             Ok(
-                "::SCE::Forge::widenedMap<::SCE::Forge::OwnedText<8, ::SCE::Forge::Heap>, \
-                 ::SCE::Forge::Heap>(x, [&](const auto \
-                 &sceCopied) -> ::SCE::Forge::OwnedText<8, ::SCE::Forge::Heap> { return \
-                 ::SCE::Forge::OwnedText<8, ::SCE::Forge::Heap>(sceCopied); })"
+                "::SCE::Forge::widenedMap<::SCE::Forge::OwnedText<8, ::SCE::Forge::Inline>, \
+                 ::SCE::Forge::Inline>(x, [&](const auto \
+                 &sceCopied) -> ::SCE::Forge::OwnedText<8, ::SCE::Forge::Inline> { return \
+                 ::SCE::Forge::OwnedText<8, ::SCE::Forge::Inline>(sceCopied); })"
                     .to_string()
             )
         );
         assert_eq!(
             copy("list<record:Item>[2]", "list<record:Item>[3]"),
             Ok(
-                "::SCE::Forge::widenedMap<MItemRecord, ::SCE::Forge::Heap>(x, [&](const auto \
+                "::SCE::Forge::widenedMap<MItemRecord, ::SCE::Forge::Inline>(x, [&](const auto \
                  &sceCopied) -> \
                  MItemRecord { return sceCopied; })"
                     .to_string()
@@ -1917,7 +1978,7 @@ mod tests {
         assert_eq!(
             copy("list<uint8>[2]", "list<optional<uint8>>[2]"),
             Ok(
-                "::SCE::Forge::widenedMap<std::optional<uint8_t>, ::SCE::Forge::Heap>(x, \
+                "::SCE::Forge::widenedMap<std::optional<uint8_t>, ::SCE::Forge::Inline>(x, \
                  [&](const auto &sceCopied) \
                  -> std::optional<uint8_t> { return sceCopied; })"
                     .to_string()
@@ -2024,7 +2085,7 @@ mod tests {
                 &CPP
             ),
             Ok("::SCE::Forge::OwnedList<std::optional<MShapeUnion>, 3, \
-                ::SCE::Forge::Heap>"
+                ::SCE::Forge::Inline>"
                 .to_string())
         );
         assert_eq!(CPP.union_tag_read("type"), Some("kind".to_string()));
@@ -2346,9 +2407,10 @@ mod tests {
     /// A list of records is widened element by element into the machine's
     /// structs, built by position with each member's name in a comment beside
     /// its value (docs/adr/0059, section 5), an enum chosen by the declared
-    /// name of the unit's variant, and every other value, a text, a byte string
-    /// or a list among them, one runtime type in the unit and the machine,
-    /// copied whole.
+    /// name of the unit's variant, a text, a byte string and a list, which the
+    /// unit holds grown, made in the machine's own type of it, in place
+    /// (docs/adr/0086, section 16.12), at every depth, and a number, a `bool`
+    /// and an optional one of them copied whole.
     #[test]
     fn a_cpp_message_is_made_from_its_units_value_field_by_field() {
         let held = held();
@@ -2367,17 +2429,68 @@ mod tests {
         let ids: Vec<&str> = fields.iter().map(|(id, _)| id.as_str()).collect();
         assert_eq!(ids, ["items", "grid", "late"]);
         for needle in [
-            "::SCE::Forge::widenedMap<MItemRecord, ::SCE::Forge::Heap>(sceValue.items, [&](const \
+            "::SCE::Forge::widenedMap<MItemRecord, ::SCE::Forge::Inline>(sceValue.items, [&](const \
              auto &sceCopied) \
              -> MItemRecord { return MItemRecord{/*id=*/sceCopied.id, /*level=*/[&](const ",
             " &sceEnum) -> MLevelEnum { return sceEnum == ",
             " ? MLevelEnum::Low : MLevelEnum::High; }(sceCopied.level), /*due=*/sceCopied.due, \
-             /*blob=*/sceCopied.blob, /*tags=*/sceCopied.tags}; })",
+             /*blob=*/::SCE::Forge::OwnedBytes<4, ::SCE::Forge::Inline>(sceCopied.blob), \
+             /*tags=*/::SCE::Forge::widenedMap<::SCE::Forge::OwnedText<8, ::SCE::Forge::Inline>, \
+             ::SCE::Forge::Inline>(sceCopied.tags, [&](const auto &sceCopied) -> \
+             ::SCE::Forge::OwnedText<8, ::SCE::Forge::Inline> { return \
+             ::SCE::Forge::OwnedText<8, ::SCE::Forge::Inline>(sceCopied); })}; })",
         ] {
             assert!(fields[0].1.contains(needle), "{needle} in {}", fields[0].1);
         }
-        assert_eq!(fields[1].1, "sceValue.grid");
-        assert_eq!(fields[2].1, "sceValue.late");
+        assert_eq!(
+            fields[1].1,
+            "::SCE::Forge::widenedMap<::SCE::Forge::OwnedList<uint8_t, 2, ::SCE::Forge::Inline>, \
+             ::SCE::Forge::Inline>(sceValue.grid, [&](const auto &sceCopied) -> \
+             ::SCE::Forge::OwnedList<uint8_t, 2, ::SCE::Forge::Inline> { return \
+             ::SCE::Forge::widenedMap<uint8_t, ::SCE::Forge::Inline>(sceCopied, [&](const auto \
+             &sceCopied) -> uint8_t { return sceCopied; }); })"
+        );
+        assert_eq!(
+            fields[2].1,
+            "::SCE::Forge::widenedMap<uint8_t, ::SCE::Forge::Inline>(sceValue.late, [&](const auto \
+             &sceCopied) -> uint8_t { return sceCopied; })"
+        );
+    }
+
+    /// The parts of a message that hold no list: a text and a byte string are
+    /// each made in the machine's type of it, and so is a present one that may
+    /// be absent, where a number that may be is one type in the unit and the
+    /// machine.
+    #[test]
+    fn a_cpp_message_s_text_is_made_in_the_machines_storage() {
+        let made = |text: &str| {
+            from_unit(
+                &ty(text),
+                None,
+                &held(),
+                &enums(),
+                &BTreeMap::new(),
+                &CPP,
+                &Held::reference("x"),
+            )
+            .expect("a value is made")
+        };
+        assert_eq!(
+            made("string[8]"),
+            "::SCE::Forge::OwnedText<8, ::SCE::Forge::Inline>(x)"
+        );
+        assert_eq!(
+            made("bytes[4]"),
+            "::SCE::Forge::OwnedBytes<4, ::SCE::Forge::Inline>(x)"
+        );
+        assert_eq!(made("optional<uint8>"), "x");
+        assert_eq!(
+            made("optional<string[8]>"),
+            "[&](const auto &sceOptional) -> std::optional<::SCE::Forge::OwnedText<8, \
+             ::SCE::Forge::Inline>> { if (!sceOptional.has_value()) { return std::nullopt; } const \
+             auto &sceCopied = *sceOptional; return ::SCE::Forge::OwnedText<8, \
+             ::SCE::Forge::Inline>(sceCopied); }(x)"
+        );
     }
 
     /// docs/adr/0092, section 7: a union is made by a `std::visit` of the

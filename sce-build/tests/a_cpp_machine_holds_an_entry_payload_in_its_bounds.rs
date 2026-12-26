@@ -134,8 +134,8 @@ fn an_entry_payload_is_held_raised_and_read_by_its_bounds() {
     generate(documents.path(), out.path());
     let code = std::fs::read_to_string(out.path().join("reading_desk_sm.h"))
         .expect("the machine's header");
-    let text = "::SCE::Forge::OwnedText<8, ::SCE::Forge::Heap>";
-    let bytes = "::SCE::Forge::OwnedBytes<4, ::SCE::Forge::Heap>";
+    let text = "::SCE::Forge::OwnedText<8, ::SCE::Forge::Inline>";
+    let bytes = "::SCE::Forge::OwnedBytes<4, ::SCE::Forge::Inline>";
     let bounds = "::SCE::Common::EventPayloadBounds";
     for needle in [
         format!(

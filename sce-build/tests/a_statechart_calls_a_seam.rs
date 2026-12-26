@@ -1652,8 +1652,8 @@ fn the_cpp_machine_hands_a_byte_string_and_a_text_over_and_takes_each_back() {
     )
     .expect("the C++ machine is written");
     for needle in [
-        "const std::string sce_arg_0 = ",
-        "const std::vector<uint8_t> sce_arg_1 = ",
+        "const auto sce_arg_0 = std::string(",
+        "const auto &sce_arg_1 = ",
         "char sce_out_result[17] = {};",
         "const int sce_kind = ::stamp_enter_tag(actions_->stamp(), sce_arg_0.c_str(), \
          sce_arg_1.data(), sce_arg_1.size(), sce_out_result, sizeof(sce_out_result), \
@@ -2723,7 +2723,7 @@ fn every_lane_hands_a_byte_string_that_may_be_absent_over_and_takes_one_back() {
     for needle in [
         "int meter_enter_sealed(struct meter_caller *sce_seam_caller, bool sce_seam_has_seal, \
          const uint8_t *seal, size_t sce_seam_len_seal, ",
-        "const std::optional<std::vector<uint8_t>> sce_arg_0 = ",
+        "const auto sce_arg_0 = SCE::Forge::optionalBytes(",
         "sce_arg_0.has_value(), sce_arg_0.has_value() ? sce_arg_0->data() : nullptr, \
          sce_arg_0.has_value() ? sce_arg_0->size() : size_t{0}",
     ] {
@@ -3095,7 +3095,7 @@ fn the_cpp_machine_hands_a_list_over_as_its_elements_and_their_count() {
          size_t sce_seam_len_levels, uint16_t slot, uint8_t *sce_seam_out, ",
         "int tally_enter_mark(struct tally_caller *sce_seam_caller, const uint32_t *levels, \
          size_t sce_seam_len_levels, ",
-        "const std::vector<uint32_t> sce_arg_0(v_ranks.begin(), v_ranks.end());",
+        "const auto &sce_arg_0 = v_ranks;",
         "const int sce_kind = ::tally_enter_rank(actions_->tally(), sce_arg_0.data(), \
          sce_arg_0.size(), sce_arg_1, &sce_out_result, &sce_clause, &sce_within_us, \
          &sce_took_us);",

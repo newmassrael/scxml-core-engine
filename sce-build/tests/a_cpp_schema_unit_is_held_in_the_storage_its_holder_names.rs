@@ -385,8 +385,9 @@ fn a_rust_algorithm_names_the_storage_of_a_union_it_takes() {
     );
 }
 
-/// A machine hands an algorithm its record and its union by copies in the algorithm's
-/// storage, and takes the answer back in its own.
+/// A machine hands an algorithm its record and its union by copies in the types the
+/// algorithm's unit declares, and takes the answer back in its own: both hold each text
+/// in place, and each side is spelled with the storage it names.
 #[test]
 fn a_call_copies_each_text_into_the_storage_of_the_side_it_arrives_at() {
     let code = text("card_probe", "cpp", "card_probe_sm.h");
@@ -397,10 +398,9 @@ fn a_call_copies_each_text_into_the_storage_of_the_side_it_arrives_at() {
             "SCE::Generated::SchemaCard::SchemaCardPayload<::SCE::Forge::Inline>{/*count=*/p0.count, \
              /*title=*/::SCE::Forge::OwnedText<16, ::SCE::Forge::Inline>(p0.title), \
              /*note=*/std::optional<::SCE::Forge::OwnedText<8, ::SCE::Forge::Inline>>(p0.note)}",
-            "::SCE::Forge::OwnedText<16, ::SCE::Forge::Heap>(r.title)",
-            "std::optional<::SCE::Forge::OwnedText<8, ::SCE::Forge::Heap>>(r.note)",
+            "::SCE::Forge::OwnedText<16, ::SCE::Forge::Inline>(r.title)",
+            "std::optional<::SCE::Forge::OwnedText<8, ::SCE::Forge::Inline>>(r.note)",
             "::SCE::Forge::OwnedText<16, ::SCE::Forge::Inline>(sceCase.value.title)",
-            "::SCE::Forge::OwnedText<16, ::SCE::Forge::Heap>(sceCase.value.title)",
         ],
     );
 }

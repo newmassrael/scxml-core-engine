@@ -6,9 +6,9 @@
 //! it, whatever expression gives it (`forge::expr::transpile_host_argument`): a Rust
 //! method takes `&[u8]` and `&str`, so the machine lends each value it holds; a
 //! C11 method takes a byte string as its pointer and its length, so the machine
-//! holds the value's view and hands its two parts; a C++ method takes a `const
-//! std::string&` and a `const std::vector<uint8_t>&`, which every value the machine
-//! holds converts to, so a conditional is of one type before it is handed.
+//! holds the value's view and hands its two parts; a C++ method takes a
+//! `std::string_view` and a `Span<const std::uint8_t>`, which every value the
+//! machine holds converts to, so a conditional is of one type before it is handed.
 //!
 //! The document is `static_host_bytes.scxml`, which the Rust lane compiles and runs
 //! with every fixture of its directory (`backends/rust/tests/tests/static_datamodel.rs`)
@@ -177,17 +177,20 @@ fn rust_lends_a_byte_string_and_a_text_as_the_slice_the_method_takes() {
     }
 }
 
-/// C++: the method takes a `const std::string&` and a `const std::vector<uint8_t>&`.
-/// A variable is handed as it is held, and converts to either; so is a conditional
-/// of two byte strings of one bound. A conditional of a text and a literal is made
-/// of two `std::string`s, since C++ finds no type the `OwnedText` of a bound and a
-/// `const char *` share.
+/// C++: the method takes a `std::string_view` and a `Span<const std::uint8_t>`
+/// (docs/adr/0086, section 16.12). A variable is handed as it is held, and converts
+/// to either; so is a conditional of two byte strings of one bound. A conditional of
+/// a text and a literal is made of two views, since C++ finds no type the
+/// `OwnedText` of a bound and a `const char *` share: each stands past the call,
+/// so nothing is copied.
 #[test]
 fn cpp_hands_a_conditional_of_a_text_and_a_literal_as_one_type() {
     let cpp = generated("cpp");
     for call in [
+        "SCE::Forge::Span<const std::uint8_t> frame) = 0;",
+        "std::string_view label) = 0;",
         "v_label)",
-        "v_use_last ? std::string(v_label) : std::string(\"none\"))",
+        "v_use_last ? std::string_view(v_label) : std::string_view(\"none\"))",
         "v_use_last ? v_last.frame : v_outgoing)",
     ] {
         assert!(

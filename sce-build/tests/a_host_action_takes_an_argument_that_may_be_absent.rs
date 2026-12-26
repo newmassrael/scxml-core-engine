@@ -287,8 +287,8 @@ fn an_optional_text_and_byte_string_are_the_backends_optional_over_what_a_presen
         ),
         (
             "cpp",
-            "virtual void say(std::optional<std::string> note) = 0;",
-            "virtual void sendBlob(std::optional<std::vector<uint8_t>> blob) = 0;",
+            "virtual void say(std::optional<std::string_view> note) = 0;",
+            "virtual void sendBlob(std::optional<SCE::Forge::Span<const std::uint8_t>> blob) = 0;",
         ),
     ] {
         let (ok, out, written) = run(

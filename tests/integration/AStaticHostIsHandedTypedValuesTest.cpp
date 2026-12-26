@@ -4,9 +4,10 @@
 // datamodel="sce-static" (docs/SCE_ACCEPTED_SUBSET.md §2.15) under generated C++: what a
 // host is handed. A host action takes the machine's variables as typed arguments, each
 // read when the call is made, and an argument that cannot be computed stops the call; a
-// published byte string is lent, not copied.
+// published byte string, record or list is lent where the machine holds it, not copied.
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <type_traits>
@@ -18,6 +19,7 @@
 #include "static_bytes_sm.h"
 #include "static_host_call_arguments_sm.h"
 #include "static_host_call_sm.h"
+#include "static_record_bytes_sm.h"
 
 namespace SCE::Tests {
 namespace {
@@ -26,6 +28,12 @@ namespace G = ::SCE::Generated;
 
 /// What a host recorded of the calls a machine made, as `(name, value…)` text.
 using Calls = std::vector<std::string>;
+
+/// Whether what stands at `place` stands in `machine`, and in no allocation of its own.
+template <typename Machine> bool lies_in(const Machine &machine, const void *place) {
+    const std::less<const void *> before;
+    return !before(place, &machine) && before(place, &machine + 1);
+}
 
 // A host action takes the machine's variables as typed arguments, each read when the call
 // is made: one call per entry of `idle`, with the datamodel as it stood.
@@ -111,28 +119,52 @@ TEST(AStaticHostIsHandedTypedValuesTest, AnArgumentThatOverflowsStopsTheCallAndR
     EXPECT_EQ(machine.followed(), 1) << "the refused call ends its block, so the element after it does not run";
 }
 
-// A host is handed a byte string as a constant reference: the vector is the machine's own,
-// and a write into it would change the variable behind its bound. A reader that returned a
-// copy would be another type, and a host that kept its answer would go on reading the value
-// the variable held when it asked. Both are asserted when the test runs, so a reader that
-// copies is a test that fails and not a tree that stops compiling. `fill` assigns
+// A host is handed a byte string as a view of the one the machine holds in place
+// (docs/adr/0086, section 16.12): its elements lie in the machine itself, so nothing is
+// allocated and nothing copied, and a view writes into nothing. A view keeps the length
+// it was lent with, so a host that asks again reads the value the variable holds then.
+// Asserted when the test runs, so a reader that copies, or a machine that allocates its
+// byte string, is a test that fails and not a tree that stops compiling. `fill` assigns
 // `abcdefgh` to `frame`, which starts at `ab`.
-TEST(AStaticHostIsHandedTypedValuesTest, APublishedByteStringIsLentAsAConstantReference) {
+TEST(AStaticHostIsHandedTypedValuesTest, APublishedByteStringIsLentWhereTheMachineHoldsIt) {
     namespace Sb = G::static_bytes;
     using Lent = decltype(std::declval<const Sb::static_bytes &>().frame());
-    EXPECT_TRUE((std::is_same_v<Lent, const std::vector<std::uint8_t> &>))
-        << "a published byte string is lent as a constant reference";
+    EXPECT_TRUE((std::is_same_v<Lent, SCE::Forge::Bytes<8>>)) << "a published byte string is lent as a view of it";
 
     Sb::static_bytes machine;
     EXPECT_EQ(machine.initialize(), std::nullopt);
-    const std::vector<std::uint8_t> &lent = machine.frame();
+    const SCE::Forge::Bytes<8> lent = machine.frame();
     EXPECT_EQ(std::string(lent.begin(), lent.end()), "ab");
+    const void *const at = lent.data();
+    EXPECT_TRUE(lies_in(machine, at)) << "what is lent lies in the machine";
 
     machine.raiseExternal("fill");
     machine.step();
     EXPECT_EQ(std::string(machine.frame().begin(), machine.frame().end()), "abcdefgh");
-    EXPECT_EQ(std::string(lent.begin(), lent.end()), "abcdefgh")
-        << "the reader lent the vector the variable holds, so what was lent reads the new value";
+    EXPECT_TRUE(machine.frame().data() == at) << "the variable is written where it stands";
+    EXPECT_EQ(lent.size(), 2u) << "and what was lent before keeps the length it was lent with";
+}
+
+// A record is lent by `const` reference and a list of them as a view of its bound, each
+// where the machine holds it. `keep` appends the record `last` holds to `frames`.
+TEST(AStaticHostIsHandedTypedValuesTest, APublishedRecordAndAListOfThemAreLentWhereTheMachineHoldsThem) {
+    namespace Rb = G::static_record_bytes;
+    using Record = Rb::StaticRecordBytesFramedRecord;
+    using Lent = decltype(std::declval<const Rb::static_record_bytes &>().last());
+    using Listed = decltype(std::declval<const Rb::static_record_bytes &>().frames());
+    EXPECT_TRUE((std::is_same_v<Lent, const Record &>)) << "a published record is lent where it stands";
+    EXPECT_TRUE((std::is_same_v<Listed, SCE::Forge::List<Record, 3>>)) << "and a list as a view of it";
+
+    Rb::static_record_bytes machine;
+    EXPECT_EQ(machine.initialize(), std::nullopt);
+    EXPECT_TRUE(lies_in(machine, machine.last().frame.data())) << "a record's bytes lie in the machine";
+    const void *const at = machine.frames().data();
+    EXPECT_TRUE(lies_in(machine, at)) << "and so do the elements of a list";
+    machine.raiseExternal("keep");
+    machine.step();
+    ASSERT_EQ(machine.frames().size(), 1u);
+    EXPECT_EQ(machine.frames()[0].frame.size(), 2u);
+    EXPECT_TRUE(machine.frames().data() == at) << "a list grows where it stands";
 }
 
 }  // namespace
