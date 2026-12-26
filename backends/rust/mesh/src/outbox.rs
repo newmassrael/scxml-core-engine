@@ -40,7 +40,8 @@
 //!
 //! What the process holds of the outboxes is reported to the committer's metrics
 //! (docs/adr/0109, D16): every envelope the cache takes or lets go moves
-//! `sce_pool_outbox_depth`, and every entry an expiry deleted moves `sce_pool_outbox_expiries`.
+//! `sce_pool_outbox_depth`, and every entry the store let go of undelivered, past its retain or with
+//! the membership it was kept for, moves `sce_pool_outbox_expiries`.
 
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::string::{String, ToString};
@@ -76,8 +77,8 @@ pub struct Outboxes {
     committer: Arc<Committer>,
     bindings: BTreeMap<String, OutboxBinding>,
     /// The open machines whose instances each keep an outbox of their own, named by the pair
-    /// `<machine>/<instance>`, by machine (docs/adr/0113, D4): one ends with its member's lease
-    /// ([`Outboxes::end`]).
+    /// `<machine>/<instance>`, by machine (docs/adr/0113, D4): one ends in the write that ends its
+    /// member's incarnation ([`Outboxes::ended`], [`Outboxes::open`]).
     open: BTreeMap<String, OutboxBinding>,
     clients: Mutex<BTreeMap<String, Client>>,
     wake: Mutex<Option<Wake>>,
@@ -111,8 +112,9 @@ enum Told {
     Acknowledged { incarnation: String, through: u64 },
     /// The entries of these numbers were deleted by an expiry.
     Expired(Vec<u64>),
-    /// The outbox ended: an expiry closed it, or a later incarnation of its instance was confirmed
-    /// ([`Outboxes::stand_under`]); the client's next exchange opens another.
+    /// The outbox ended: an expiry closed it, its instance's membership ended ([`Outboxes::ended`]),
+    /// or a later incarnation of the instance was confirmed ([`Outboxes::stand_under`]); the
+    /// client's next exchange opens another.
     Closed,
 }
 
@@ -661,43 +663,9 @@ impl Outboxes {
         let Some(binding) = self.binding(client) else {
             return Ok(Expiry::default());
         };
-        self.expire_before(client, now_ms.saturating_sub(binding.retain_ms), limit)
-    }
-
-    /// End `client`'s outbox, the outbox of an instance of an open machine whose membership
-    /// ended (docs/adr/0113, D4: a member's records, window and outbox end with its lease). What
-    /// it still owes is let go as `retain_ms` lets an entry go, at most `limit` entries a call,
-    /// each noted in the same transaction for the session that sent it, which is told as
-    /// SCE_MESH.md section 16.7 row 15; and the outbox is closed once it holds nothing, so the
-    /// instance's next exchange opens one in another incarnation. A client whose binding keeps no
-    /// outbox has none to end.
-    pub fn end(&self, client: &str, limit: usize) -> Result<Expiry, Failure> {
-        self.end_before(client, u64::MAX, limit)
-    }
-
-    /// [`Self::end`] of what `client`'s outbox was appended before `before_ms`, for a membership
-    /// that ended then and whose outbox was not ended with it (docs/adr/0248, D4): what was
-    /// appended since is a later membership's, and stays, with the outbox it is in.
-    pub(crate) fn end_before(
-        &self,
-        client: &str,
-        before_ms: u64,
-        limit: usize,
-    ) -> Result<Expiry, Failure> {
-        if !self.keeps(client) {
-            return Ok(Expiry::default());
-        }
-        self.expire_before(client, before_ms, limit)
-    }
-
-    /// Let go of at most `limit` entries of `client`'s outbox appended before `before_ms`, in
-    /// the store and then here, closing it once it holds nothing and nothing touched it since.
-    fn expire_before(&self, client: &str, before: u64, limit: usize) -> Result<Expiry, Failure> {
-        let expiry = self.store().expire(client, before, limit)?;
-        if !expiry.expired.is_empty() {
-            let expired = u64::try_from(expiry.expired.len()).unwrap_or(u64::MAX);
-            self.metrics().count(Counter::OutboxExpiries, expired);
-        }
+        let before_ms = now_ms.saturating_sub(binding.retain_ms);
+        let expiry = self.store().expire(client, before_ms, limit)?;
+        self.count_expired(expiry.expired.len());
         if expiry.closed {
             self.tell(client, Told::Closed);
         } else if !expiry.expired.is_empty() {
@@ -705,6 +673,33 @@ impl Outboxes {
             self.tell(client, Told::Expired(numbers.collect()));
         }
         Ok(expiry)
+    }
+
+    /// The store removed the member `client` is an instance under `incarnation`, and ended its
+    /// outbox in the same write (docs/adr/0113, D4;
+    /// [`sce_rust_session_store::Ended::undelivered`]): count the `undelivered` envelopes that write
+    /// let go of, and let go of what the process holds of the outbox. One of a later incarnation,
+    /// which an exchange can have opened before this is told, stays as it is.
+    pub(crate) fn ended(&self, client: &str, incarnation: u64, undelivered: usize) {
+        self.count_expired(undelivered);
+        let mut clients = lock(&self.clients);
+        let Some(slot) = clients.get_mut(client) else {
+            return;
+        };
+        if slot.under > Some(incarnation) {
+            return;
+        }
+        let before = slot.depth();
+        slot.tell(Told::Closed);
+        self.moved(before, slot.depth());
+    }
+
+    /// Count `expired` envelopes the store let go of undelivered.
+    fn count_expired(&self, expired: usize) {
+        if expired > 0 {
+            let expired = u64::try_from(expired).unwrap_or(u64::MAX);
+            self.metrics().count(Counter::OutboxExpiries, expired);
+        }
     }
 
     /// Tell `client`'s outbox, if the process holds or reads it, of a change the store made.
@@ -777,6 +772,7 @@ fn lock<V>(mutex: &Mutex<V>) -> MutexGuard<'_, V> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sce_rust_metrics::recording::Recording;
     use sce_rust_session_store::{
         AcquireError, Admission, Append, Due, Lease, LeaseError, MembershipStore, MemoryStore,
         Stored, Terms, Write, WriteError, Written,
@@ -994,6 +990,54 @@ mod tests {
             .open(PHONE, Some(first), FIRST, 20)
             .expect("the outbox opened");
         assert_eq!(answered(&processes[0]), (Some(1), vec![2]));
+    }
+
+    /// docs/adr/0113, D4: the store ended the outbox of a member it removed in the write that removed
+    /// it, and the process lets go of what it held of it, each envelope that was not taken counted. An
+    /// exchange of the instance's next incarnation can have opened its outbox before the process reads
+    /// what that write answered: that outbox stays. Red if `Outboxes::ended` leaves what the process
+    /// held, which its next expiry would be reckoned from, or counts nothing; and if it reads no
+    /// incarnation: the next one's exchange is answered from an outbox let go of.
+    #[test]
+    fn the_end_of_a_membership_lets_go_of_its_outbox_and_of_no_later_one() {
+        const SECOND: &str = "b2";
+        let store = MemoryStore::new();
+        let recording = Arc::new(Recording::default());
+        let binding = OutboxBinding {
+            window: 8,
+            retain_ms: RETAIN_MS,
+        };
+        let outboxes = Outboxes::new(
+            Arc::new(Committer::observed(
+                Arc::new(store.clone()),
+                Duration::ZERO,
+                Arc::clone(&recording) as Arc<dyn Metrics>,
+            )),
+            [(PHONE.to_string(), binding)].into_iter().collect(),
+        );
+        let first = confirmed(&store, "n1", 0);
+        append(&store, 1, 0);
+        outboxes
+            .open(PHONE, Some(first), FIRST, 0)
+            .expect("the outbox opened");
+        assert_eq!(recording.level(Gauge::OutboxDepth), 1);
+
+        let ended = store.end_expired(RETAIN_MS, 8).expect("a sweep");
+        assert_eq!(ended.len(), 1);
+        outboxes.ended(PHONE, first, ended[0].undelivered.len());
+        assert_eq!(outboxes.response(PHONE, ALL), None);
+        assert_eq!(recording.level(Gauge::OutboxDepth), 0);
+        assert_eq!(recording.counted(Counter::OutboxExpiries), 1);
+
+        let second = confirmed(&store, "n2", RETAIN_MS);
+        outboxes
+            .open(PHONE, Some(second), SECOND, RETAIN_MS)
+            .expect("the outbox opened");
+        let sent = append(&store, 2, RETAIN_MS);
+        outboxes.committed(&sent.0, &sent.1, RETAIN_MS, false);
+        outboxes.ended(PHONE, first, 0);
+        assert_eq!(answered(&outboxes), (Some(1), vec![2]));
+        assert_eq!(recording.counted(Counter::OutboxExpiries), 1);
     }
 
     /// What a test has happen between the store's answer to an opening and its reader's taking it.

@@ -380,12 +380,23 @@ impl Records {
         expiry
     }
 
-    /// End the outbox of `client`, a member another incarnation now stands for: every envelope it
-    /// still owes is let go as [`Self::expire`] lets one go, and it is closed. Answers how many
-    /// those were.
-    fn end_outbox(&mut self, client: &str) -> u64 {
-        let owed = self.expire(client, u64::MAX, usize::MAX).expired.len();
-        u64::try_from(owed).unwrap_or(u64::MAX)
+    /// End the outbox of `client`, a member whose incarnation ended: every envelope it still owes
+    /// is let go as [`Self::expire`] lets one go, and it is closed. Answers those.
+    fn end_outbox(&mut self, client: &str) -> Vec<Expired> {
+        self.expire(client, u64::MAX, usize::MAX).expired
+    }
+
+    /// Remove the member `name` held under `incarnation`, and with it what ends with its
+    /// incarnation: its subscriptions and the outbox of a client of its name.
+    fn end_member(&mut self, name: String, incarnation: u64) -> Ended {
+        self.members.remove(&name);
+        self.end_subscriptions(incarnation);
+        let undelivered = self.end_outbox(&name);
+        Ended {
+            member: name,
+            incarnation,
+            undelivered,
+        }
     }
 
     /// What [`SessionStore::write`] does to the session of `machine` that `key` names, on these
@@ -1421,9 +1432,9 @@ impl MembershipStore for MemoryStore {
         );
         let undelivered = match judged {
             Judged::Confirm { .. } => records.end_outbox(member),
-            Judged::Renew { .. } | Judged::Refuse(_) => 0,
+            Judged::Renew { .. } | Judged::Refuse(_) => Vec::new(),
         };
-        let admission = judged.admission(undelivered);
+        let admission = judged.admission(&undelivered);
         match judged {
             Judged::Renew { member: renewed } => {
                 records.members.insert(member.to_string(), renewed);
@@ -1469,38 +1480,34 @@ impl MembershipStore for MemoryStore {
             .collect();
         offers.sort();
         offers.truncate(limit);
-        for (_, name, incarnation) in &members {
-            records.members.remove(name);
-            records.end_subscriptions(*incarnation);
-        }
         for (_, name) in &offers {
             records.offers.remove(name);
         }
-        Ok(members
-            .into_iter()
-            .map(|(_, member, incarnation)| Ended {
-                member,
-                incarnation,
-            })
-            .collect())
+        let mut ended: Vec<Ended> = Vec::with_capacity(members.len());
+        let mut let_go = 0;
+        for (_, name, incarnation) in members {
+            if let_go >= limit {
+                break;
+            }
+            let gone = records.end_member(name, incarnation);
+            let_go += gone.undelivered.len();
+            ended.push(gone);
+        }
+        Ok(ended)
     }
 
     fn end_revoked(&self, revocation: Revocation<'_>) -> Result<Vec<Ended>, Failure> {
         let mut records = self.records();
-        let ended: Vec<Ended> = records
+        let named: Vec<(String, u64)> = records
             .members
             .iter()
             .filter(|(name, held)| judge::revokes(&revocation, name, held))
-            .map(|(name, held)| Ended {
-                member: name.clone(),
-                incarnation: held.incarnation,
-            })
+            .map(|(name, held)| (name.clone(), held.incarnation))
             .collect();
-        for gone in &ended {
-            records.members.remove(&gone.member);
-            records.end_subscriptions(gone.incarnation);
-        }
-        Ok(ended)
+        Ok(named
+            .into_iter()
+            .map(|(name, incarnation)| records.end_member(name, incarnation))
+            .collect())
     }
 
     fn renew_delegation(

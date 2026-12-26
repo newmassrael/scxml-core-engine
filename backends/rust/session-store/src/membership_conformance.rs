@@ -29,6 +29,9 @@
 //!   lease ran out does not count.
 //! * [`what_ran_out_is_swept_and_told`]: members and offers that ran out are removed, those that
 //!   ran out first first, and the members are told.
+//! * [`a_removed_members_outbox_ends_in_the_write_that_removes_it`]: a sweep or a revocation lets
+//!   go of what the outbox of a member it removes still owes, answered with the member and noted
+//!   for the session that sent it, and closes the outbox, a bounded number of envelopes a sweep.
 //! * [`an_ended_member_is_ended_to_every_handle`]: a member a sweep or a revocation removed is
 //!   no member to any handle, and one that ran out and was not yet removed is answered with the
 //!   end it ran out at, which a host checks a session's bindings by (ADR 0113, D4 and D6,
@@ -74,7 +77,7 @@ use crate::membership::{
     Admission, Delegation, Ended, Joining, Member, Membership, MembershipStore, Offer, Offered,
     Person, PersonKey, Renewal, Revocation, Terms, Under,
 };
-use crate::outbox::{Append, Write, Written};
+use crate::outbox::{Append, Expired, OutboxEntry, Write, Written};
 use crate::{AcquireError, Conflict, Lease, SessionStore, WriteError};
 
 /// What gives the functions of this module their store.
@@ -135,6 +138,16 @@ fn admit(
 fn in_entry_order(mut ended: Vec<Ended>) -> Vec<Ended> {
     ended.sort_by(|a, b| a.member.cmp(&b.member));
     ended
+}
+
+/// The member `member` as the write that removed it under `incarnation` answers it, when no
+/// outbox was kept under its name, or one that owed nothing.
+fn ended(store: &impl MembershipStore, member: &str, incarnation: u64) -> Ended {
+    Ended {
+        member: store.member_entry(member),
+        incarnation,
+        undelivered: Vec::new(),
+    }
 }
 
 fn held(store: &impl MembershipStore, member: &str) -> Membership {
@@ -570,10 +583,7 @@ pub fn what_ran_out_is_swept_and_told(harness: &impl MembershipHarness) {
         .expect("a join is answered");
     assert_eq!(
         store.end_expired(1_000, 10).expect("sweeping"),
-        vec![Ended {
-            member: store.member_entry(PHONE),
-            incarnation: phone
-        }]
+        vec![ended(&store, PHONE, phone)]
     );
     assert_eq!(held(&store, PHONE), Membership::default());
     assert_eq!(
@@ -589,11 +599,136 @@ pub fn what_ran_out_is_swept_and_told(harness: &impl MembershipHarness) {
     );
     assert_eq!(
         store.end_expired(2_000, 1).expect("sweeping"),
-        vec![Ended {
-            member: store.member_entry(OTHER),
-            incarnation: other
-        }]
+        vec![ended(&store, OTHER, other)]
     );
+}
+
+/// ADR 0113, D4, and ADR 0116, D1, amended 2026-12-27: a member's outbox ends in the write that
+/// removes the member, a sweep's or a revocation's: what it still owes is let go, answered with the
+/// member under the name its client is known by, noted for the session that sent it, which is due at
+/// once to be told, and the outbox is closed. So what the member's next incarnation is sent, which
+/// can come right after that write, is in an outbox nothing of the last has still to end. A sweep
+/// removes no further member once those it removed owed as many envelopes as it was to remove at
+/// most, and the next call removes the rest. Red if the outbox is left for its host to end: the
+/// end then comes when the next incarnation may have mail of its own, and takes that.
+pub fn a_removed_members_outbox_ends_in_the_write_that_removes_it(
+    harness: &impl MembershipHarness,
+) {
+    const OUTBOX: &str = "00112233445566778899aabbccddeeff";
+    fn append<'a>(client: &'a str, envelope: &'a [u8]) -> Append<'a> {
+        Append {
+            client,
+            incarnation: OUTBOX,
+            sender: Some("room"),
+            envelope,
+        }
+    }
+    /// The entry `number` of `client`'s outbox, `envelope` sent by the room at `at_ms`, as it is
+    /// told once let go.
+    fn let_go(client: &str, number: u64, at_ms: u64, envelope: &[u8]) -> Expired {
+        Expired {
+            client: client.to_string(),
+            entry: OutboxEntry {
+                number,
+                at_ms,
+                sender: Some("room".to_string()),
+                envelope: envelope.to_vec(),
+            },
+        }
+    }
+    let store = harness.handle();
+    let another = harness.handle();
+    let lease = granted(store.acquire("room", "a", 60_000, 0));
+    let phone = joined(&store, PHONE, "n1", 0);
+    let other = joined(&store, OTHER, "n1", 500);
+    let sent = [
+        append(PHONE, b"one"),
+        append(OTHER, b"two"),
+        append(PHONE, b"three"),
+    ];
+    let written = store
+        .write(
+            "room",
+            &Write {
+                now_ms: 600,
+                outbox: &sent,
+                ..Write::put(b"sent", None, 0, lease.fence)
+            },
+        )
+        .expect("a run that sends to both");
+    assert_eq!(
+        store.end_expired(1_000, 10).expect("sweeping"),
+        vec![Ended {
+            undelivered: vec![
+                let_go(PHONE, 1, 600, b"one"),
+                let_go(PHONE, 2, 600, b"three")
+            ],
+            ..ended(&store, PHONE, phone)
+        }],
+        "the sweep tells what the member was not given"
+    );
+    assert_eq!(another.outbox(PHONE).expect("reading an outbox"), None);
+    let noted = || -> Vec<(String, Vec<u8>)> {
+        let notes = another.notes("room").expect("the sender's notes");
+        notes
+            .into_iter()
+            .map(|note| (note.client, note.envelope))
+            .collect()
+    };
+    let owed_phone = [
+        (PHONE.to_string(), b"one".to_vec()),
+        (PHONE.to_string(), b"three".to_vec()),
+    ];
+    assert_eq!(noted(), owed_phone);
+    let sender = another.get("room").expect("reading the sender");
+    assert_eq!(
+        sender.and_then(|stored| stored.earliest_due),
+        Some(0),
+        "the session that sent them is due at once, to be told"
+    );
+    let standing = another.outbox(OTHER).expect("reading an outbox");
+    assert_eq!(
+        standing.map(|outbox| outbox.entries.len()),
+        Some(1),
+        "the outbox of a member that stands is as it was"
+    );
+
+    assert_eq!(
+        store
+            .end_revoked(Revocation::Instance(OTHER))
+            .expect("revoking"),
+        vec![Ended {
+            undelivered: vec![let_go(OTHER, 1, 600, b"two")],
+            ..ended(&store, OTHER, other)
+        }],
+        "a revocation ends the outbox with the member it removes"
+    );
+    assert_eq!(another.outbox(OTHER).expect("reading an outbox"), None);
+    assert_eq!(noted().len(), 3);
+
+    // Two members ran out, the first of which is owed as much as a sweep of two lets go.
+    let phone = joined(&store, PHONE, "n2", 2_000);
+    let other = joined(&store, OTHER, "n2", 2_100);
+    store
+        .write(
+            "room",
+            &Write {
+                now_ms: 2_200,
+                outbox: &sent,
+                ..Write::put(b"sent again", None, written.version, lease.fence)
+            },
+        )
+        .expect("a run that sends to both again");
+    let members = |swept: Vec<Ended>| -> Vec<(u64, usize)> {
+        swept
+            .into_iter()
+            .map(|ended| (ended.incarnation, ended.undelivered.len()))
+            .collect()
+    };
+    let swept = store.end_expired(9_000, 2).expect("sweeping");
+    assert_eq!(members(swept), [(phone, 2)]);
+    let swept = store.end_expired(9_000, 2).expect("sweeping");
+    assert_eq!(members(swept), [(other, 1)]);
 }
 
 /// ADR 0113, D4 and D6, amended 2026-12-09: the end of a member is the store's, read by every
@@ -619,10 +754,7 @@ pub fn an_ended_member_is_ended_to_every_handle(harness: &impl MembershipHarness
         store
             .end_expired(TERMS.provisional_ms, 10)
             .expect("sweeping"),
-        vec![Ended {
-            member: store.member_entry(PHONE),
-            incarnation: phone
-        }]
+        vec![ended(&store, PHONE, phone)]
     );
     assert_eq!(
         held(&another, PHONE).member,
@@ -640,10 +772,7 @@ pub fn an_ended_member_is_ended_to_every_handle(harness: &impl MembershipHarness
         store
             .end_revoked(Revocation::Instance(OTHER))
             .expect("revoking"),
-        vec![Ended {
-            member: store.member_entry(OTHER),
-            incarnation: other
-        }]
+        vec![ended(&store, OTHER, other)]
     );
     assert_eq!(
         held(&another, OTHER).member,
@@ -757,9 +886,9 @@ pub fn a_confirmation_binds_its_person_to_its_incarnation_alone(harness: &impl M
 /// never given to the next". The write that confirms an instance's next incarnation lets go of every
 /// envelope the outbox of its name still owes, whichever machine's session sent it, notes each for
 /// its sender, which it makes due at once to be told, and closes the outbox, so the one the next
-/// incarnation opens is another and is empty. It does so as well when a sweep has removed the member
-/// before it and not yet its outbox. An exchange that confirms nothing, and a join, leave the outbox
-/// as it is. Red if a confirmation leaves the outbox standing: the person who joined at the device
+/// incarnation opens is another and is empty. It does so as well when no member stands and an outbox
+/// of its name does, one opened since a sweep removed the member. An exchange that confirms nothing,
+/// and a join, leave the outbox as it is. Red if a confirmation leaves the outbox standing: the person who joined at the device
 /// next reads the mail of the one before.
 pub fn a_confirmation_ends_the_outbox_of_the_incarnation_before(harness: &impl MembershipHarness) {
     const LAST: &str = "00112233445566778899aabbccddeeff";
@@ -866,10 +995,7 @@ pub fn a_confirmation_ends_the_outbox_of_the_incarnation_before(harness: &impl M
         "the next incarnation's outbox is another one, and holds nothing of the last"
     );
 
-    // The member before it was swept, and a process that stopped then did not end its outbox.
-    store
-        .append(&appends[..1], 500)
-        .expect("an envelope for the incarnation that stands");
+    // The member before it was swept, and a session that did not know it sent once more.
     assert_eq!(
         store
             .end_expired(200_000, 10)
@@ -877,6 +1003,9 @@ pub fn a_confirmation_ends_the_outbox_of_the_incarnation_before(harness: &impl M
             .len(),
         1
     );
+    store
+        .append(&appends[..1], 200_000)
+        .expect("an envelope for an instance that is no member");
     let late = offer(&store, PHONE, "n3", 200_000);
     assert_eq!(
         admit(&store, PHONE, late.incarnation, 1, 200_000),
@@ -945,10 +1074,7 @@ pub fn a_delegation_ends_its_incarnation_at_until(harness: &impl MembershipHarne
     );
     assert_eq!(
         store.end_expired(2_000, 10).expect("sweeping"),
-        vec![Ended {
-            member: store.member_entry(PHONE),
-            incarnation: first
-        }],
+        vec![ended(&store, PHONE, first)],
         "a delegation that ran out is swept as a lease that ran out is"
     );
 }
@@ -975,14 +1101,8 @@ pub fn a_revocation_ends_what_it_names_in_one_write(harness: &impl MembershipHar
             .end_revoked(Revocation::Person(person("alice")))
             .expect("revoking"),
         in_entry_order(vec![
-            Ended {
-                member: store.member_entry(PHONE),
-                incarnation: phone
-            },
-            Ended {
-                member: store.member_entry(OTHER),
-                incarnation: other
-            },
+            ended(&store, PHONE, phone),
+            ended(&store, OTHER, other),
         ]),
         "every incarnation of the person ends, in the order of the members' entries"
     );
@@ -1028,10 +1148,7 @@ pub fn a_revocation_ends_what_it_names_in_one_write(harness: &impl MembershipHar
         store
             .end_revoked(Revocation::Instance(PHONE))
             .expect("revoking"),
-        vec![Ended {
-            member: store.member_entry(PHONE),
-            incarnation: nobodys
-        }],
+        vec![ended(&store, PHONE, nobodys)],
         "an instance's revocation ends its incarnation, whoever it acts for"
     );
     assert_eq!(
@@ -1041,10 +1158,7 @@ pub fn a_revocation_ends_what_it_names_in_one_write(harness: &impl MembershipHar
                 incarnation: third
             })
             .expect("revoking"),
-        vec![Ended {
-            member: store.member_entry(THIRD),
-            incarnation: third
-        }]
+        vec![ended(&store, THIRD, third)]
     );
     let waiting = offer(&store, OTHER, "n2", 400);
     assert_eq!(
@@ -1131,10 +1245,7 @@ pub fn a_write_that_revokes_a_person_ends_whom_it_names_with_its_state(
     );
     assert_eq!(
         store.end_expired(200, 10).expect("sweeping"),
-        vec![Ended {
-            member: store.member_entry(PHONE),
-            incarnation: alices
-        }],
+        vec![ended(&store, PHONE, alices)],
         "the sweep tells what the write ended"
     );
     let anew = joined_as(&store, PHONE, "n2", &delegation("alice", 50_000), 300);

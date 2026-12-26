@@ -6,7 +6,7 @@
 //! refuses (docs/adr/0248, D4).
 
 use super::*;
-use sce_rust_session_store::Appended;
+use sce_rust_session_store::{Appended, Expiry};
 
 /// How long a call waits for a store that is away, on the pool's clock. No store's number: it tells
 /// one wait from two.

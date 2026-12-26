@@ -62,7 +62,9 @@ mail. (OWASP's guidance, that a session's id is renewed when its privilege chang
 
 (Amended 2026-12-27.) The outbox ends in the write that confirms the next incarnation, as the member before it does. It
 was left to the sweep of the members whose lease ended (ADR 0113 D4), which never sees one that was replaced, so the
-person who came next was handed what the one before was owed. A process that holds what it read of an outbox reads it
+person who came next was handed what the one before was owed. The sweep itself ends the outbox of a member in the write
+that removes it, for the same reason the other way: an end that came after that write would take what the next
+incarnation, confirmed since, was sent. A process that holds what it read of an outbox reads it
 again for a later incarnation, and a mailbox kept in memory under a `transport` receipt starts empty for one. The other
 way is closed as well: an exchange that carries anything is judged once more after it was read, so one held under an
 incarnation that ended meanwhile is fenced and not given what the next one is sent.

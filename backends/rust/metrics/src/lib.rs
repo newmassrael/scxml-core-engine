@@ -254,7 +254,8 @@ pub static POOL_OUTBOX_EXPIRIES: Family = Family {
     name: "sce_pool_outbox_expiries",
     kind: Kind::Counter,
     unit: "",
-    help: "Outbox entries deleted unacknowledged past their binding's retain_ms.",
+    help:
+        "Outbox entries let go of unacknowledged, past retain_ms or with their client's membership.",
     labels: &[],
     buckets: &[],
 };
@@ -820,7 +821,8 @@ pub enum Counter {
     PoolSheds { reason: PoolShed },
     /// A lease renewal the session store refused.
     LeaseRenewalsRefused,
-    /// An outbox entry deleted unacknowledged past its binding's `retain_ms`.
+    /// An outbox entry let go of unacknowledged: past its binding's `retain_ms`, or with the
+    /// membership of the instance it was for.
     OutboxExpiries,
     /// A send over the store refused at admit, its queue's window full or its depth unread.
     QueueRefusals,

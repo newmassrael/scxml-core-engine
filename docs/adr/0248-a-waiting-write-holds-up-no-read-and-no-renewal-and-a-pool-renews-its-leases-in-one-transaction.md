@@ -9,7 +9,7 @@
   D5); ADR 0109 D1 (what a client is answered when the store is away as room is made for it, D4), D10 (when a stop
   reads its deadline, and how many sessions it saves at once, D6) and D16 (what the readiness check reads is held to a
   time, and the liveness check asks no part, D1); ADR 0113 D4 (an outbox may be ended by a later call than the
-  membership it is of, D4); `docs/SCE_SERVER_DEPLOY.md` ("Waiting for a lock" in section 3, "Choosing the lease" in
+  membership it is of, D4, which ADR 0113 took back on 2026-12-27); `docs/SCE_SERVER_DEPLOY.md` ("Waiting for a lock" in section 3, "Choosing the lease" in
   section 6, `max_live` in section 2.2, what the clock loop's tick is for, section 4.1, D6, section 10.4, and the file
   beside the store with what two processes on one file may count on, D7);
   `SCE_MESH.md` section 14.4 (what an envelope the store was away for is told, D4; what a request no session takes in
@@ -246,7 +246,7 @@ told that there is no room, and neither counts as a shed: the pool may have had 
 |---|---|
 | `Pool::due`, which has the store name each session it holds under a digest | Ends the naming. The rest are still due at the next call. |
 | `Pool::renew_leases` | Ends, as D3 had it end for any failure. It now goes on to the next transaction after one that was refused. |
-| `Pool::end_members`, which ends the outbox of each member that left | Leaves the outboxes still to end to a later call, the one it waited for last. Each is left with the moment, so that what was appended since, which a later membership of the instance is owed, stays. Until then an instance that joined again may be handed what the membership before it was owed, as it was until `retain_ms` before. In a process that stops before that call, `retain_ms` lets go of what they hold. |
+| `Pool::end_members`, which ended the outbox of each member that left | Left the outboxes still to end to a later call, each with the moment, so that what was appended since, which a later membership of the instance is owed, stayed. (Amended 2026-12-27.) It has none to leave: the store ends each in the write that removes the member (ADR 0113 D4), so the pool asks once, and an instance confirmed again is handed nothing the membership before it was owed. |
 | The readers (`Pool::follow`, `Pool::read_queues`): room for a row's session, the stored checkpoint of a session another process serves, the horizon a row's position is judged by, the depth of the queue back | Ends the reading of that stream, and does not ask to keep the mark, which repeats rows that their sessions drop. |
 | A run (`Pool::run`) | Waits once, as D2 says, wherever it waited: a session that could not be read is dropped with its lease left to run out, and not asked to give it up; a lease the store did not take back, of a session that ended or was fenced, ends the run, and what waits for the key is loaded by the next; and a changelog the store could not say it holds is a save that failed, where it was a checkpoint not made, after which the run went on. |
 
@@ -494,8 +494,8 @@ Beside the two, in the crates themselves:
 - D4, the same question elsewhere: `a_reader_that_needs_room_waits_for_a_store_once` (`following.rs`),
   `a_journal_that_is_away_is_asked_for_its_horizon_once_a_reading` (`asking.rs`),
   `a_transaction_of_renewals_that_is_refused_ends_no_pass` (`renewing.rs`), and in `pool.rs`
-  `a_run_that_was_fenced_ends_at_a_store_that_is_away`, `a_run_ends_at_a_changelog_the_store_was_away_for` and
-  `an_outbox_the_store_was_away_for_ends_later_and_takes_nothing_newer`.
+  `a_run_that_was_fenced_ends_at_a_store_that_is_away`, `a_run_ends_at_a_changelog_the_store_was_away_for` and, since
+  2026-12-27, `a_sweep_takes_nothing_from_an_instance_confirmed_since_its_write`.
 - D4, the kinds: a lock another process holds, a turn that did not come and a connection that may not write are a store
   that is away, and a statement SQLite refuses and a row that cannot be read are refusals
   (`a_failure_says_whether_the_store_was_away_or_refused_the_call`); a refused renewal that leaves the others of its

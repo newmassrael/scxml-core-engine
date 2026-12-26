@@ -1775,12 +1775,26 @@ fn expire_in(
     Ok(expiry)
 }
 
-/// End the outbox of `client`, a member another incarnation now stands for, in the transaction
-/// `connection` holds: every envelope it still owes is let go as [`expire_in`] lets one go, and it
-/// is closed. Answers how many those were.
-fn end_outbox(connection: &Connection, client: &str) -> rusqlite::Result<u64> {
-    let owed = expire_in(connection, client, u64::MAX, usize::MAX)?;
-    Ok(u64::try_from(owed.expired.len()).unwrap_or(u64::MAX))
+/// End the outbox of `client`, a member whose incarnation ended, in the transaction `connection`
+/// holds: every envelope it still owes is let go as [`expire_in`] lets one go, and it is closed.
+/// Answers those.
+fn end_outbox(connection: &Connection, client: &str) -> rusqlite::Result<Vec<Expired>> {
+    Ok(expire_in(connection, client, u64::MAX, usize::MAX)?.expired)
+}
+
+/// Remove the member `name` held under `incarnation`, in the transaction `connection` holds, and
+/// with it what ends with its incarnation: its subscriptions and the outbox of a client of its name.
+fn end_member(connection: &Connection, name: String, incarnation: u64) -> rusqlite::Result<Ended> {
+    connection
+        .prepare_cached("DELETE FROM members WHERE member = ?1")?
+        .execute((&name,))?;
+    end_subscriptions(connection, incarnation)?;
+    let undelivered = end_outbox(connection, &name)?;
+    Ok(Ended {
+        member: name,
+        incarnation,
+        undelivered,
+    })
 }
 
 /// An outbox entry from its columns, read in the order `number, at_ms, sender, envelope`.
@@ -2800,7 +2814,7 @@ impl MembershipStore for SqliteStore {
         let undelivered = match &judged {
             Judged::Renew { member: renewed } => {
                 put_member(&transaction, member, renewed)?;
-                0
+                Vec::new()
             }
             Judged::Confirm {
                 member: confirmed,
@@ -2815,10 +2829,10 @@ impl MembershipStore for SqliteStore {
                 }
                 end_outbox(&transaction, member)?
             }
-            Judged::Refuse(_) => 0,
+            Judged::Refuse(_) => Vec::new(),
         };
         transaction.commit()?;
-        Ok(judged.admission(undelivered))
+        Ok(judged.admission(&undelivered))
     }
 
     fn membership(&self, member: &str) -> Result<Membership, Failure> {
@@ -2832,32 +2846,33 @@ impl MembershipStore for SqliteStore {
     fn end_expired(&self, before_ms: u64, limit: usize) -> Result<Vec<Ended>, Failure> {
         let mut connection = self.writing()?;
         let transaction = begin(&mut connection)?;
-        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
-        let ended = {
+        let most = i64::try_from(limit).unwrap_or(i64::MAX);
+        let ran_out = {
             let mut statement = transaction.prepare_cached(
                 "SELECT member, incarnation FROM members WHERE ends_ms <= ?1 \
                  ORDER BY ends_ms, member LIMIT ?2",
             )?;
-            let rows = statement.query_map((moment(before_ms), limit), |row| {
-                Ok(Ended {
-                    member: row.get(0)?,
-                    incarnation: row.get(1)?,
-                })
+            let rows = statement.query_map((moment(before_ms), most), |row| {
+                Ok((row.get(0)?, row.get(1)?))
             })?;
-            rows.collect::<rusqlite::Result<Vec<Ended>>>()?
+            rows.collect::<rusqlite::Result<Vec<(String, u64)>>>()?
         };
-        for ended in &ended {
-            transaction
-                .prepare_cached("DELETE FROM members WHERE member = ?1")?
-                .execute((&ended.member,))?;
-            end_subscriptions(&transaction, ended.incarnation)?;
+        let mut ended: Vec<Ended> = Vec::with_capacity(ran_out.len());
+        let mut let_go = 0;
+        for (name, incarnation) in ran_out {
+            if let_go >= limit {
+                break;
+            }
+            let gone = end_member(&transaction, name, incarnation)?;
+            let_go += gone.undelivered.len();
+            ended.push(gone);
         }
         transaction
             .prepare_cached(
                 "DELETE FROM member_offers WHERE member IN (SELECT member FROM member_offers \
                  WHERE expires_ms <= ?1 ORDER BY expires_ms, member LIMIT ?2)",
             )?
-            .execute((moment(before_ms), limit))?;
+            .execute((moment(before_ms), most))?;
         transaction.commit()?;
         Ok(ended)
     }
@@ -2879,14 +2894,7 @@ impl MembershipStore for SqliteStore {
                 continue;
             };
             if judge::revokes(&revocation, &name, &held) {
-                transaction
-                    .prepare_cached("DELETE FROM members WHERE member = ?1")?
-                    .execute((&name,))?;
-                end_subscriptions(&transaction, held.incarnation)?;
-                ended.push(Ended {
-                    member: name,
-                    incarnation: held.incarnation,
-                });
+                ended.push(end_member(&transaction, name, held.incarnation)?);
             }
         }
         transaction.commit()?;

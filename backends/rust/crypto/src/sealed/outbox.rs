@@ -178,14 +178,39 @@ impl<S> Sealed<S> {
         }
     }
 
+    /// `expired`, an entry the wrapped store let go of, opened by the entry its client is kept
+    /// under, where nothing but the record says the client's name: an outbox that ended with its
+    /// member. One whose record does not open is told as [`Self::opened_expired`] tells it.
+    pub(super) fn opened_let_go(&self, expired: Expired) -> Expired {
+        match self.open_kept(&expired.client, &expired.entry.envelope) {
+            Ok(held) => Expired {
+                client: held.client,
+                entry: OutboxEntry {
+                    number: expired.entry.number,
+                    at_ms: expired.entry.at_ms,
+                    sender: held.sender,
+                    envelope: held.envelope,
+                },
+            },
+            Err(_) => expired,
+        }
+    }
+
+    /// What `record` holds, the record of an envelope of the client the wrapped store keeps under
+    /// `entry`: the client's name is read from it, and one whose entry is another is refused.
+    fn open_kept(&self, entry: &str, record: &[u8]) -> Result<Opened, Failure> {
+        let plaintext = self.open(STORE_OUTBOX, entry.as_bytes(), record)?;
+        let held = opened(&plaintext)?;
+        if self.digest_of(&held.client) != entry {
+            return Err(SealError::Refused.into());
+        }
+        Ok(held)
+    }
+
     /// `note`, a note the wrapped store holds, opened: its client and envelope read from the
     /// record of the entry it is for.
     pub(super) fn opened_note(&self, note: Note) -> Result<Note, Failure> {
-        let plaintext = self.open(STORE_OUTBOX, note.client.as_bytes(), &note.envelope)?;
-        let held = opened(&plaintext)?;
-        if self.digest_of(&held.client) != note.client {
-            return Err(SealError::Refused.into());
-        }
+        let held = self.open_kept(&note.client, &note.envelope)?;
         Ok(Note {
             id: note.id,
             client: held.client,
@@ -284,11 +309,7 @@ impl<S: SessionStore> Sealed<S> {
         else {
             return Ok(false);
         };
-        let plaintext = self.open(STORE_OUTBOX, note.client.as_bytes(), &note.envelope)?;
-        let opened = opened(&plaintext)?;
-        if self.digest_of(&opened.client) != note.client {
-            return Err(SealError::Refused.into());
-        }
+        let opened = self.open_kept(&note.client, &note.envelope)?;
         if opened.envelope != held {
             return Ok(false);
         }

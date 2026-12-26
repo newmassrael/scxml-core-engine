@@ -22,7 +22,8 @@
   of a pooled sender as the instance is of an open machine's, held to the write the store judged rather than to a link
   (ADR 0182 D4). Its origin is `mesh://<machine>/<key>`; envelope key 21 stays the instance's alone.
 - Amended by: ADR 0248 (D4), in D4: an outbox may be ended by a later call than the membership it is of, where the store
-  was away as it was to be ended.
+  was away as it was to be ended. Taken back on 2026-12-27: the write that removes a member ends its outbox (D4), so
+  no later call has one to end.
 - Date: 2026-11-22
 - Written under the owner's standing rule (the most long-term correct structure, textbook in its foundations, cost
   ignored) and the owner's scope rule of 2026-11-22: a new facility is built only on the backends a consumer needs,
@@ -152,7 +153,12 @@ stays refused.
   ahead of the offer is of no use under it. (Amended by the owner, 2026-11-22, before step 4 is built, which lands
   §22.4's and §22.9's change.)
 - **What is forgotten together is dropped together**: a member's records, window and outbox end with its lease, an
-  outbox that still owes what `retain_ms` keeps ending first (ADR 0109 D10).
+  outbox that still owes what `retain_ms` keeps ending first (ADR 0109 D10). (Amended 2026-12-27.) The outbox ends in
+  the write that removes the member, a sweep's (`MembershipStore::end_expired`) or a revocation's (`end_revoked`), as
+  it does in the write that confirms the instance's next incarnation (ADR 0116 D1), and what it still owed is answered
+  with the member (`Ended::undelivered`). The pool ended it by calls of its own after the sweep's: an instance confirmed
+  again in between, and sent an envelope, lost that with what its last incarnation was owed. A sweep removes no further
+  member once those it removed owed as many envelopes as it removes members at most, so its write is bounded.
 
 `lease_ms`, `provisional_ms` and `max_instances` have **no default** and are written by the deployment, as
 `lease_ttl_ms` and `renew_every_ms` have none: no number in this record is guessed.
@@ -399,8 +405,9 @@ What step 5 decided while it landed, each by the record's sources:
   that has not left (a checkpoint not yet durable holds it, or it waits for readiness) waits on.
 - **An instance names itself.** Its router writes the instance into every envelope it makes
   (`Router::speak_as_instance`), since the server holds the pair to the link (invariant 11).
-- **An outbox per instance ends with its membership** as `retain_ms` ends an entry: what it owes is told to its
-  senders as row 15 and the outbox is closed (D4, "what is forgotten together is dropped together").
+- **An outbox per instance ends with its membership**, in the write that ends that, as `retain_ms` ends an entry: what
+  it owes is told to its senders as row 15 and the outbox is closed (D4, "what is forgotten together is dropped
+  together").
 - **A restore is a recovery, and a recovery ends the incarnation it holds** (decided 2026-11-28, where this list had
   left it open). An instance's host that restores its router from a checkpoint of its own never speaks again under the
   incarnation the checkpoint's contents were said under: an incarnation is drawn once and never given again across a

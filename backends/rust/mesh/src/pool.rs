@@ -241,9 +241,9 @@ use sce_rust_runtime::json::{self, Value};
 use sce_rust_runtime::saved_state::{SavedInvokes, SavedState};
 use sce_rust_runtime::{Follower, ObservedChange, Principal, RevokedPerson};
 use sce_rust_session_store::{
-    AcquireError, Actor, Append, Change, Conflict, Enqueue, Expiry, Fact, FactData, Failure,
-    FailureKind, Held, HeldLease, Journal, JournalStore, LeaseError, MembershipStore, Observed,
-    PersonKey, Published, PublishingStore, QueueStore, Read, SessionStore, Under, Write,
+    AcquireError, Actor, Append, Change, Conflict, Ended, Enqueue, Expired, Fact, FactData,
+    Failure, FailureKind, Held, HeldLease, Journal, JournalStore, LeaseError, MembershipStore,
+    Observed, PersonKey, Published, PublishingStore, QueueStore, Read, SessionStore, Under, Write,
     WriteError, Written, LATEST_MOMENT,
 };
 use sha2::{Digest, Sha256};
@@ -1407,10 +1407,6 @@ struct LeftOff {
     room: Option<(u64, String)>,
     /// The client whose outbox [`Pool::expire`] asked for last; `None` when it asked for every one.
     client: Option<String>,
-    /// The instances whose outboxes [`Pool::end_members`] has still to end, each with the moment
-    /// what it holds was appended before: what its outbox holds from then on is a later
-    /// membership's.
-    outboxes: Vec<(String, u64)>,
 }
 
 /// `asked`, which is in order, begun after the ones `tried` answers true for, the first of them:
@@ -2133,16 +2129,16 @@ where
     /// Let go of the members whose leases ended (docs/adr/0113, D4): the store removes at most a
     /// batch of them ([`MembershipStore::end_expired`]), and each session whose router binds one
     /// unbinds it, dropping what it kept of it (its completion records, its place among the
-    /// deployment's `max_instances`). Its outbox ends with it, what it still owes let go as
-    /// `retain_ms` lets an entry go and told to the session that sent it (SCE_MESH.md section
-    /// 16.7 row 15); when the store is away in between, the outboxes still to end are ended by a
-    /// later call (docs/adr/0248, D4), and in a process that stops before one, `retain_ms` lets go
-    /// of what they hold. The keys answered are the sessions to run. The host calls this on its clock
-    /// loop's schedule, as it calls [`Self::expire`]. A stopping pool ends no member: the store
-    /// keeps each, and its outbox, for a process that serves the sessions binding it. A session
-    /// told nothing of an end, being out of memory or saved by a stop that came between the
-    /// store's end and the tell, unbinds the instance when it is next loaded (docs/adr/0113, D4
-    /// and D6, amended 2026-12-09).
+    /// deployment's `max_instances`). Its outbox ends with it, in the write that removes it, so an
+    /// instance confirmed again right after that write is handed nothing of the last and loses
+    /// nothing of its own (docs/adr/0116, D1): what the outbox still owed is let go as `retain_ms`
+    /// lets an entry go and told to the session that sent it (SCE_MESH.md section 16.7 row 15). The
+    /// keys answered are the sessions to run. The host calls this on its clock loop's schedule, as it
+    /// calls [`Self::expire`]. A stopping pool ends no member: the store keeps each, and its
+    /// outbox, for a process that serves the sessions binding it. A session told nothing of an end,
+    /// being out of memory or saved by a stop that came between the store's end and the tell,
+    /// unbinds the instance when it is next loaded (docs/adr/0113, D4 and D6, amended
+    /// 2026-12-09).
     pub fn end_members(&self) -> Vec<String> {
         let Some(members) = &self.members else {
             return Vec::new();
@@ -2155,46 +2151,55 @@ where
         let ended = match members.end_expired(self.wall_now(), WAKE_BATCH) {
             Ok(ended) => ended,
             Err(failure) => {
-                if self.away(None, failure).is_some() {
-                    return Vec::new();
-                }
-                // What a call before this one left is ended all the same.
-                Vec::new()
+                self.away(None, failure);
+                return Vec::new();
             }
         };
         let mut keys = BTreeSet::new();
-        // The outboxes a call before this one left, before those that end now.
-        let mut outboxes: Vec<(String, Option<u64>)> =
-            core::mem::take(&mut lock(&self.left_off).outboxes)
-                .into_iter()
-                .map(|(instance, before)| (instance, Some(before)))
-                .collect();
-        for ended in ended {
-            let (instance, holders) = {
-                let mut known = lock(&self.known);
-                let Some(instance) = known.entries.remove(&ended.member) else {
-                    // No session here holds it: its outbox, named by the entry a store that keeps
-                    // names as they are given keeps it under, ends all the same.
-                    drop(known);
-                    outboxes.push((ended.member, None));
-                    continue;
+        let mut senders = BTreeSet::new();
+        for Ended {
+            member,
+            incarnation,
+            undelivered,
+        } in ended
+        {
+            let known = self.forget_member(&member);
+            if let Some((instance, holders)) = &known {
+                lock(&self.ready).remove(instance);
+                // A stop that came after the store's end tells no holder, and saves each still
+                // binding the instance; its next load unbinds it (`Self::unbind_ended`).
+                keys.extend(self.tell_sessions(holders.iter().cloned(), || {
+                    Input::EndMember(instance.clone())
+                }));
+            }
+            if let Some(outboxes) = &self.outboxes {
+                // One this process does not know is named by what its outbox owed: the entry the
+                // store kept it under may say no name.
+                let client = match (&known, undelivered.first()) {
+                    (Some((instance, _)), _) => instance,
+                    (None, Some(expired)) => &expired.client,
+                    (None, None) => &member,
                 };
-                let holders = known.holders.remove(&instance).unwrap_or_default();
-                for key in &holders {
-                    if let Some(held) = known.held.get_mut(key) {
-                        held.remove(&instance);
-                    }
-                }
-                (instance, holders)
-            };
-            lock(&self.ready).remove(&instance);
-            // A stop that came after the store's end tells no holder, and saves each still
-            // binding the instance; its next load unbinds it (`Self::unbind_ended`).
-            keys.extend(self.tell_sessions(holders, || Input::EndMember(instance.clone())));
-            outboxes.push((instance, None));
+                outboxes.ended(client, incarnation, undelivered.len());
+            }
+            self.expired(undelivered, &mut senders);
         }
-        keys.extend(self.tell_notes(self.end_outboxes(outboxes)));
+        keys.extend(self.tell_notes(senders));
         keys.into_iter().collect()
+    }
+
+    /// Forget the instance whose member the store kept under `entry` and removed, and answer its
+    /// name with the sessions that held it; `None` for one this process does not know.
+    fn forget_member(&self, entry: &str) -> Option<(String, BTreeSet<String>)> {
+        let mut known = lock(&self.known);
+        let instance = known.entries.remove(entry)?;
+        let holders = known.holders.remove(&instance).unwrap_or_default();
+        for key in &holders {
+            if let Some(held) = known.held.get_mut(key) {
+                held.remove(&instance);
+            }
+        }
+        Some((instance, holders))
     }
 
     /// Whether `peer` names an instance of an open machine the machine is bound to.
@@ -3140,7 +3145,7 @@ where
         let mut left_off = None;
         for client in resumed(clients, tried) {
             match outboxes.expire(&client, now, WAKE_BATCH) {
-                Ok(expiry) => self.expired(expiry, &mut senders),
+                Ok(expiry) => self.expired(expiry.expired, &mut senders),
                 Err(failure) => {
                     if self.away(None, failure).is_some() {
                         left_off = Some(client);
@@ -3169,10 +3174,11 @@ where
         away
     }
 
-    /// Tell the host each entry `expiry` let go of an outbox ([`PoolError::OutboxExpired`]), and
-    /// note the session that sent it among `senders`, which read their notes at their next run.
-    fn expired(&self, expiry: Expiry, senders: &mut BTreeSet<String>) {
-        for expired in expiry.expired {
+    /// Tell the host each entry of `let_go`, which the store let go of an outbox
+    /// ([`PoolError::OutboxExpired`]), and note the session that sent it among `senders`, which read
+    /// their notes at their next run.
+    fn expired(&self, let_go: Vec<Expired>, senders: &mut BTreeSet<String>) {
+        for expired in let_go {
             if let Some(sender) = &expired.entry.sender {
                 senders.insert(sender.clone());
             }
@@ -3190,50 +3196,6 @@ where
     /// none: the store keeps each note, which the session reads when it is next loaded.
     fn tell_notes(&self, senders: BTreeSet<String>) -> Vec<String> {
         self.tell_sessions(senders, || Input::Notes)
-    }
-
-    /// End the outbox of each instance of `ended`, whose membership ended (docs/adr/0113, D4;
-    /// [`Outboxes::end`]), and answer the sessions told: what an outbox still owes is let go, each
-    /// entry told the host and noted for the session that sent it, and the outbox is closed. One a
-    /// call before this left is given with the moment it was left at, and what was appended since,
-    /// which a later membership of the instance is owed, stays.
-    ///
-    /// At the first the store is away for they are left to the next call, that one last
-    /// (docs/adr/0248, D4).
-    fn end_outboxes(&self, ended: Vec<(String, Option<u64>)>) -> BTreeSet<String> {
-        let mut senders = BTreeSet::new();
-        let Some(outboxes) = self.outboxes.as_ref() else {
-            return senders;
-        };
-        let mut ended = ended.into_iter();
-        while let Some((client, before)) = ended.next() {
-            let away = loop {
-                let expiry = match before {
-                    Some(before) => outboxes.end_before(&client, before, WAKE_BATCH),
-                    None => outboxes.end(&client, WAKE_BATCH),
-                };
-                match expiry {
-                    Ok(expiry) => {
-                        let done = expiry.closed || expiry.expired.is_empty();
-                        self.expired(expiry, &mut senders);
-                        if done {
-                            break false;
-                        }
-                    }
-                    Err(failure) => break self.away(None, failure).is_some(),
-                }
-            };
-            if away {
-                // What was appended in this millisecond was before the store went away.
-                let now = self.wall_now().saturating_add(1);
-                let left = ended
-                    .chain([(client, before)])
-                    .map(|(client, before)| (client, before.unwrap_or(now)));
-                lock(&self.left_off).outboxes.extend(left);
-                break;
-            }
-        }
-        senders
     }
 
     /// Stop the pool in order (docs/adr/0109, D10): admit nothing from now on (what arrives is
@@ -9060,25 +9022,30 @@ mod tests {
     mod half_down {
         use super::*;
         use sce_rust_session_store::{
-            Address, Admission, Appended, Changelog, Cursor, Delegation, Ended, Joining,
+            Address, Admission, Appended, Changelog, Cursor, Delegation, Ended, Expiry, Joining,
             Membership, Named, Note, Offered, Outbox, Owed, Owing, PersonKey, Renewal, Revocation,
             Subscribing, Subscription, SubscriptionStore, Terms,
         };
 
         /// A store that answers every call as `inner` does but the reading of a membership while
         /// `unread` is set, the save of a session while `unsaved` is, the giving back of a lease
-        /// while `unreleased` is, the expiry of an outbox while `unexpired` is and the reading of
-        /// a changelog while `unlisted` is, each of which then fails as a medium that is down
-        /// fails it.
+        /// while `unreleased` is, the sweep of members while `unswept` is and the reading of a
+        /// changelog while `unlisted` is, each of which then fails as a medium that is down fails
+        /// it. What `swept` holds is done to `inner` once, after a sweep's write and before the
+        /// sweep answers, as another process or another thread does something then.
         #[derive(Default)]
         struct HalfDown {
             inner: MemoryStore,
             unread: AtomicBool,
             unsaved: AtomicBool,
             unreleased: AtomicBool,
-            unexpired: AtomicBool,
+            unswept: AtomicBool,
+            swept: Mutex<Option<Meanwhile>>,
             unlisted: AtomicBool,
         }
+
+        /// What is done to a store while a call of it goes on.
+        type Meanwhile = Box<dyn FnOnce(&MemoryStore) + Send>;
 
         /// A pool of [`OPEN_ROOMS`] over `store`, which keeps the members of `phone` too.
         fn open_pool_over(
@@ -9206,9 +9173,6 @@ mod tests {
                 before_ms: u64,
                 limit: usize,
             ) -> Result<Expiry, Failure> {
-                if self.unexpired.load(Ordering::SeqCst) {
-                    return Err(Failure::new("the medium is down"));
-                }
                 self.inner.expire(client, before_ms, limit)
             }
 
@@ -9258,7 +9222,14 @@ mod tests {
             }
 
             fn end_expired(&self, before_ms: u64, limit: usize) -> Result<Vec<Ended>, Failure> {
-                self.inner.end_expired(before_ms, limit)
+                if self.unswept.load(Ordering::SeqCst) {
+                    return Err(Failure::new("the medium is down"));
+                }
+                let ended = self.inner.end_expired(before_ms, limit)?;
+                if let Some(meanwhile) = lock(&self.swept).take() {
+                    meanwhile(&self.inner);
+                }
+                Ok(ended)
             }
 
             fn end_revoked(&self, revocation: Revocation<'_>) -> Result<Vec<Ended>, Failure> {
@@ -9563,79 +9534,72 @@ mod tests {
             assert_eq!(stored_members(inner, "r1"), 2);
         }
 
-        /// docs/adr/0248, D4, and docs/adr/0113, D4: the outboxes of two members that ended
-        /// together are ended one after another, and a store that goes away in between is asked for
-        /// one of them. Both are ended by a later call. An instance that became a member again
-        /// meanwhile is handed nothing the membership that ended was, which its confirmation let go
-        /// of (docs/adr/0116, D1), and keeps what it is owed since, though the later call ends the
-        /// outbox it knew before. Red while the call waits once for each outbox, if an outbox the
-        /// store was away for is never ended, and if its end takes what a later membership is owed.
+        /// docs/adr/0113, D4, and docs/adr/0116, D1: an instance may be confirmed again, and sent an
+        /// envelope, between the write of the sweep that removed its member and the pool's reading of
+        /// what that write answered. The envelope is the new incarnation's and stays: the outbox of
+        /// the last ended in the write that removed it, and what it owed is told all the same. A
+        /// sweep the store is away for ends nothing, and the next one ends it. Red if the pool ends
+        /// the outbox by a call of its own after the sweep's: the new incarnation's envelope is then
+        /// let go with what the last was owed.
         #[test]
-        fn an_outbox_the_store_was_away_for_ends_later_and_takes_nothing_newer() {
+        fn a_sweep_takes_nothing_from_an_instance_confirmed_since_its_write() {
+            const FOR_THE_NEXT: &[u8] = b"for the next incarnation";
             let store = Arc::new(HalfDown::default());
             let inner = &store.inner;
             let (clock, probe) = (Clock::new(), Arc::new(Probe::default()));
             let pool = open_pool_over(&store, &clock, &probe);
-            let post = |instance: &str, room: &str, nonce: &str, number: u32| {
-                let peer = alloc::format!("phone/{instance}");
-                let incarnation = joined(inner, &peer, nonce, &clock);
-                pool.peer_ready(&peer);
-                let standing = Standing {
-                    incarnation,
-                    mark: 1,
-                };
-                let bytes = from_instance(instance, room, number);
-                let (_, taken) = pool.receive_member(&peer, incarnation, standing, bytes);
-                pool.run(room);
-                assert_eq!(taken.fate(), Fate::Settled, "{:?}", pool.take_errors());
+            let first = joined(inner, "phone/a1", "n1", &clock);
+            pool.peer_ready("phone/a1");
+            let standing = Standing {
+                incarnation: first,
+                mark: 1,
             };
-            // The number each request was asked under whose answer the outbox of `instance` holds.
-            let answers = |instance: &str| -> Vec<Option<u32>> {
-                let held = inner.outbox(instance).expect("the outbox read");
+            let (_, taken) =
+                pool.receive_member("phone/a1", first, standing, from_instance("a1", "r1", 1));
+            pool.run("r1");
+            assert_eq!(taken.fate(), Fate::Settled, "{:?}", pool.take_errors());
+            let owed = || -> Vec<Vec<u8>> {
+                let held = inner.outbox("phone/a1").expect("the outbox read");
                 let entries = held.map(|outbox| outbox.entries).unwrap_or_default();
-                entries
-                    .iter()
-                    .map(|entry| {
-                        let envelope = Envelope::decode(&mut SceCursor::new(&entry.envelope))
-                            .expect("an envelope");
-                        let asked: Option<[u8; 16]> = envelope.invoke_id.map(Into::into);
-                        (1..=2).find(|number| asked == Some(id(0x44, *number)))
-                    })
-                    .collect()
+                entries.into_iter().map(|entry| entry.envelope).collect()
             };
-            post("a1", "r1", "n1", 1);
+            assert_eq!(owed().len(), 1, "the reply the instance is owed");
             clock.advance(PHONE.members.lease_ms + 1);
-            post("b2", "r2", "n2", 1);
-            clock.advance(PHONE.members.lease_ms + 1);
-            pool.take_errors();
 
-            store.unexpired.store(true, Ordering::SeqCst);
-            assert_eq!(pool.end_members(), ["r1", "r2"], "both ended");
+            store.unswept.store(true, Ordering::SeqCst);
+            assert!(pool.end_members().is_empty());
+            assert_eq!(owed().len(), 1, "nothing ended");
             let errors = pool.take_errors();
             assert!(
                 matches!(errors.as_slice(), [PoolError::Store { key: None, .. }]),
-                "the store was asked for one outbox: {errors:?}"
-            );
-            pool.run("r1");
-            pool.run("r2");
-            clock.advance(10);
-            post("a1", "r1", "n3", 2);
-            assert_eq!(
-                (answers("phone/a1"), answers("phone/b2")),
-                (vec![Some(2)], vec![Some(1)]),
-                "a1's confirmation let go of what its ended membership was owed"
+                "the store is asked once: {errors:?}"
             );
 
-            store.unexpired.store(false, Ordering::SeqCst);
-            pool.end_members();
+            store.unswept.store(false, Ordering::SeqCst);
+            let since = clock.clone();
+            *lock(&store.swept) = Some(Box::new(move |inner| {
+                let outbox = epoch_of(joined(inner, "phone/a1", "n2", &since));
+                let sent = Append {
+                    client: "phone/a1",
+                    incarnation: &outbox,
+                    sender: None,
+                    envelope: FOR_THE_NEXT,
+                };
+                inner.append(&[sent], since.at()).expect("an envelope kept");
+            }));
+            assert_eq!(pool.end_members(), ["r1"]);
             assert_eq!(
-                answers("phone/a1"),
-                [Some(2)],
-                "what the member that stands is owed"
+                owed(),
+                [FOR_THE_NEXT],
+                "what the instance that stands is owed"
             );
             assert!(
-                inner.outbox("phone/b2").expect("the outbox read").is_none(),
-                "the outbox of the instance that is no member is closed"
+                pool.take_errors().iter().any(|error| matches!(
+                    error,
+                    PoolError::OutboxExpired { client, sender, .. }
+                        if client == "phone/a1" && sender.as_deref() == Some("r1")
+                )),
+                "what the last incarnation was owed is told"
             );
         }
     }

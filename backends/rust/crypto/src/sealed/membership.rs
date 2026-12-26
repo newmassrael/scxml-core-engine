@@ -148,6 +148,22 @@ impl<S> Sealed<S> {
         })
     }
 
+    /// `ended`, the members a write of the wrapped store removed, what the outbox of each still owed
+    /// opened, named by its client's name.
+    fn opened_ended(&self, ended: Vec<Ended>) -> Vec<Ended> {
+        ended
+            .into_iter()
+            .map(|gone| Ended {
+                undelivered: gone
+                    .undelivered
+                    .into_iter()
+                    .map(|expired| self.opened_let_go(expired))
+                    .collect(),
+                ..gone
+            })
+            .collect()
+    }
+
     /// `member`, as the wrapped store keeps it under the entry `name`, its delegation opened.
     fn opened_member(&self, name: &str, member: Member) -> Result<Member, Failure> {
         let delegation = member
@@ -244,32 +260,35 @@ impl<S: MembershipStore> MembershipStore for Sealed<S> {
         })
     }
 
-    /// The members the wrapped store removed, each by the entry it kept it under: the wrapped
-    /// store's entry of the member's digest ([`Self::member_entry`]).
+    /// The members the wrapped store removed, each by the entry it kept it under, the wrapped
+    /// store's entry of the member's digest ([`Self::member_entry`]), with what its outbox still
+    /// owed opened.
     fn end_expired(&self, before_ms: u64, limit: usize) -> Result<Vec<Ended>, Failure> {
-        self.inner.end_expired(before_ms, limit)
+        let ended = self.inner.end_expired(before_ms, limit)?;
+        Ok(self.opened_ended(ended))
     }
 
     /// A person's revocation by the entry the wrapped store finds them by, and an instance's or an
     /// incarnation's by the entry of the member's name.
     fn end_revoked(&self, revocation: Revocation<'_>) -> Result<Vec<Ended>, Failure> {
-        match revocation {
+        let ended = match revocation {
             Revocation::Person(person) => {
                 let entry = self.person_entry(person);
                 self.inner
-                    .end_revoked(Revocation::Person(person_named(&entry)))
+                    .end_revoked(Revocation::Person(person_named(&entry)))?
             }
             Revocation::Instance(member) => self
                 .inner
-                .end_revoked(Revocation::Instance(&self.digest_of(member))),
+                .end_revoked(Revocation::Instance(&self.digest_of(member)))?,
             Revocation::Incarnation {
                 member,
                 incarnation,
             } => self.inner.end_revoked(Revocation::Incarnation {
                 member: &self.digest_of(member),
                 incarnation,
-            }),
-        }
+            })?,
+        };
+        Ok(self.opened_ended(ended))
     }
 
     fn renew_delegation(

@@ -1354,6 +1354,7 @@ mod members_in_memory {
             a_write_keeps_a_run_only_under_an_incarnation_the_store_holds,
             no_member_is_taken_past_the_bound,
             what_ran_out_is_swept_and_told,
+            a_removed_members_outbox_ends_in_the_write_that_removes_it,
             an_ended_member_is_ended_to_every_handle,
             a_batch_judges_each_write_by_its_own_incarnations,
             an_offer_for_a_proof_is_confirmed_by_one_alone,
@@ -1382,6 +1383,7 @@ mod members_on_sqlite {
             a_write_keeps_a_run_only_under_an_incarnation_the_store_holds,
             no_member_is_taken_past_the_bound,
             what_ran_out_is_swept_and_told,
+            a_removed_members_outbox_ends_in_the_write_that_removes_it,
             an_ended_member_is_ended_to_every_handle,
             a_batch_judges_each_write_by_its_own_incarnations,
             an_offer_for_a_proof_is_confirmed_by_one_alone,
@@ -1496,7 +1498,8 @@ mod members_sealed {
                 .expect("revoking"),
             vec![Ended {
                 member: store.member_entry("phone/a1"),
-                incarnation: phone
+                incarnation: phone,
+                undelivered: Vec::new(),
             }],
             "and so does a revocation, which names the member by its entry"
         );
