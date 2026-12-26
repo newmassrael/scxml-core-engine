@@ -906,8 +906,9 @@ fn string_literal(text: &str) -> String {
 }
 
 /// `n` as a Kotlin literal of the integer type `ty`, which the constructor's
-/// parameter gives the literal: an unsigned literal for an unsigned type, and
-/// a conversion of a signed one for a type no literal of its own spells.
+/// parameter gives the literal: an unsigned literal for an unsigned type,
+/// a conversion of a signed one for a type no literal of its own spells, and
+/// the least `Long` by its name ([`kotlin_long`]).
 fn integer_literal(n: i128, ty: &SceType) -> Result<String, String> {
     let fits = |least: i128, most: i128| {
         if (least..=most).contains(&n) {
@@ -947,7 +948,7 @@ fn integer_literal(n: i128, ty: &SceType) -> Result<String, String> {
         }
         SceType::Int64 => {
             fits(i64::MIN.into(), i64::MAX.into())?;
-            format!("{n}L")
+            kotlin_long(&n.to_string())
         }
         _ => return Err(format!("a `{}` is no integer", ty.as_attr())),
     })
@@ -975,8 +976,8 @@ mod tests {
     /// it, and one its type does not hold is refused by name.
     ///
     /// Turns red where `integer_literal` spells a 64-bit unsigned number without
-    /// its `uL` suffix, a signed byte without its conversion, or lets a number
-    /// past its type through.
+    /// its `uL` suffix, a signed byte without its conversion, the least `Long`
+    /// as its digits, or lets a number past its type through.
     #[test]
     fn a_number_is_a_literal_of_its_elements_type() {
         assert_eq!(integer_literal(255, &SceType::Uint8).as_deref(), Ok("255u"));
@@ -989,6 +990,10 @@ mod tests {
             Ok("(-1).toByte()")
         );
         assert_eq!(integer_literal(-7, &SceType::Int64).as_deref(), Ok("-7L"));
+        assert_eq!(
+            integer_literal(i64::MIN.into(), &SceType::Int64).as_deref(),
+            Ok("Long.MIN_VALUE")
+        );
         assert!(integer_literal(256, &SceType::Uint8).is_err());
         assert!(integer_literal(-1, &SceType::Uint32).is_err());
     }
