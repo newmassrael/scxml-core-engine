@@ -250,6 +250,7 @@ fn a_machine_that_fits_the_stack_keeps_its_by_value_constructors() {
 fn a_payload_past_the_stack_is_refused_naming_its_event() {
     let records = generated(FRAME_READER, &[]).expect_err("a payload past the stack is refused");
     let record = the_refusal(&records);
+    let line = format!("in deploy.yaml the line `{ON_THE_HEAP}`");
     for said in [
         "Rust machine 'big_frames'",
         "keeps its collections in itself (`Inline`)",
@@ -257,6 +258,7 @@ fn a_payload_past_the_stack_is_refused_naming_its_event() {
          `list<string[4096]>[4096]`, at least 16777216 bytes)",
         "reserves at least 16777220 bytes in place",
         "past the stack budget of 2097152 bytes",
+        line.as_str(),
         "platform.stack_budget",
     ] {
         assert!(
@@ -264,25 +266,57 @@ fn a_payload_past_the_stack_is_refused_naming_its_event() {
             "the refusal says {said:?}:\n{record}"
         );
     }
-    let code = generated(FRAME_READER, &["--platform-class", "ap"])
-        .unwrap_or_else(|records| panic!("the payload kept on the heap is built: {records:#?}"));
-    assert!(
-        storage(&code, "Heap"),
-        "the machine keeps its collections on the heap:\n{code}"
-    );
+    for built in [
+        generated(FRAME_READER, &["--platform-class", "ap"])
+            .unwrap_or_else(|records| panic!("kept on the heap it is built: {records:#?}")),
+        placed(FRAME_READER, ON_THE_HEAP)
+            .unwrap_or_else(|why| panic!("the line the refusal names repairs it: {why}")),
+    ] {
+        assert!(
+            storage(&built, "Heap"),
+            "the machine keeps its collections on the heap:\n{built}"
+        );
+    }
 }
+
+/// A machine that keeps its collections on the heap already is told the repairs
+/// that are left, and not the one it has. Turns red when `stack_repairs`
+/// (`sce-build/src/forge/error.rs`) stops reading where the machine keeps them.
+#[test]
+fn a_machine_on_the_heap_is_not_told_to_move_there() {
+    let why = placed(
+        FRAME_READER,
+        "platform: { class: ap, os: linux, stack_budget: 2 }",
+    )
+    .expect_err("a payload of four bytes is past a stack of two");
+    assert!(
+        why.contains("on the heap (`Heap`)") && why.contains("Lower the bounds it holds"),
+        "{why}"
+    );
+    assert!(!why.contains("class: ap"), "{why}");
+}
+
+/// The line of a deployment that keeps a machine's collections on the heap.
+const ON_THE_HEAP: &str = "platform: { class: ap, os: linux }";
 
 /// The Rust `document` is generated as for a deployment that places it on a
 /// microcontroller whose threads are given `stack_budget` bytes.
 fn deployed(document: &str, stack_budget: u64) -> String {
+    let platform =
+        format!("platform: {{ class: mcu, os: bare_metal, stack_budget: {stack_budget} }}");
+    placed(document, &platform).unwrap_or_else(|why| panic!("the deployed machine is built: {why}"))
+}
+
+/// The Rust `document` is generated as for a deployment whose entry of the
+/// machine says `platform` beside its source, or why it was refused.
+fn placed(document: &str, platform: &str) -> Result<String, String> {
     let (dir, path) = written(document);
     let deploy = dir.path().join("deploy.yaml");
     std::fs::write(
         &deploy,
         format!(
             "version: \"1.0\"\ntopology:\n  device:\n    machines:\n      big_frames:\n        \
-             source: big_frames.scxml\n        platform:\n          class: mcu\n          \
-             os: bare_metal\n          stack_budget: {stack_budget}\n"
+             source: big_frames.scxml\n        {platform}\n"
         ),
     )
     .expect("the deployment");
@@ -293,11 +327,14 @@ fn deployed(document: &str, stack_budget: u64) -> String {
         &deploy,
         None,
     )
-    .unwrap_or_else(|why| panic!("the deployed machine is built: {why}"))
-    .files
-    .into_iter()
-    .map(|(_, content)| content)
-    .collect()
+    .map(|written| {
+        written
+            .files
+            .into_iter()
+            .map(|(_, content)| content)
+            .collect()
+    })
+    .map_err(|why| why.to_string())
 }
 
 /// A deployment states the stack its platform's threads are given: a machine

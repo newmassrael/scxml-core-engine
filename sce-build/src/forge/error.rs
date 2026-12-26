@@ -8877,6 +8877,23 @@ fn collections_kept(inline: bool) -> &'static str {
     }
 }
 
+/// What repairs a payload past the stack, as
+/// [`GenerateError::CodegenInlineValueOverStackBudget`] says it: for a machine
+/// that keeps its collections in itself first the line that moves them to the
+/// heap, whole, since a `platform:` that leaves out its `os` is refused in its
+/// turn; for one that keeps them there already, what is left.
+fn stack_repairs(inline: bool) -> &'static str {
+    if inline {
+        "Keep its collections on the heap (in deploy.yaml the line `platform: { class: ap, os: \
+         linux }` of the machine, `os` the system it runs on; `--platform-class ap`; or \
+         `compile_scxml_for_class(.., PlatformClass::Ap)` in a build script), lower the bounds \
+         it holds, or state the stack its threads are given (`platform.stack_budget`)"
+    } else {
+        "Lower the bounds it holds, or state the stack its threads are given \
+         (`platform.stack_budget`)"
+    }
+}
+
 /// The message of [`GenerateError::CodegenStandardHostBoundRelation`]: the
 /// `<invoke>`, the two bounds by their names and the numbers the build gave
 /// them, why one is held to the other, and the `--limit` that repairs the
@@ -10170,11 +10187,9 @@ pub enum GenerateError {
     #[error(
         "Rust machine '{document}' keeps its collections {}, and {value} reserves at least \
          {bytes} bytes in place, past the stack budget of {budget} bytes: a frame that holds it \
-         whole overflows the stack. Keep its collections on the heap (`platform.class: ap`, \
-         `--platform-class ap`, or `compile_scxml_for_class(.., PlatformClass::Ap)` in a build \
-         script), lower the bounds it holds, or state the stack its threads are given \
-         (`platform.stack_budget`) (ADR 0086 §16.11)",
-        collections_kept(*.inline)
+         whole overflows the stack. {} (ADR 0086 §16.11)",
+        collections_kept(*.inline),
+        stack_repairs(*.inline)
     )]
     CodegenInlineValueOverStackBudget {
         document: String,
