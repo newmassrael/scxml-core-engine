@@ -2295,7 +2295,10 @@ Rust: the suite unit's `main`, over `sce_rust_runtime::test::runner`). The other
 `TestCaseRun::run_unless_stopped`, beside `run`, which nothing stops; no other runtime has it yet). A stop is outside
 the semantics of §2 to §5: it is no step of the test case and no dynamic error, and a run that is not stopped is the run
 `run` makes. The caller makes the stop (Rust: `Stop`, a flag whose clones are one flag) and raises it from any thread,
-and it stays raised. The run looks for it:
+and it stays raised. Raising it makes the calls registered with it, on the thread that raises it, by which an adapter
+that waits for something else, a socket or a channel, is woken; an adapter takes its call back when its wait is over
+(Rust: `Stop::on_stop`, whose `StopCallback` takes the call back as it is dropped; docs/adr/0247, D6). The run looks for
+it:
 
 - before it starts, where it creates no component, sends nothing and writes no record;
 - at the boundary of each round, before the first one too, once it has asked whether the test case ended: a test case
