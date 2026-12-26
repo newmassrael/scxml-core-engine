@@ -282,6 +282,11 @@ pub enum Word {
     /// matchers inside a record, a list, a union case, a value list or a
     /// complement are nested under it.
     Matcher,
+    /// A module parameter of a test suite (docs/SCE_TEST_PROFILE.md §11.8),
+    /// what it is for nested under it, so its line names the word a shape
+    /// closes the block with; and the one a component reads or a map's value
+    /// is taken from, by the same word.
+    ModuleParameter,
     Worker,
     /// The traceability family (docs/SCE_ACCEPTED_SUBSET.md §2.10): what
     /// a node says it implements, where the specification says so, and
@@ -355,7 +360,9 @@ pub enum Word {
     /// The refinement a properties document declares, each map of it, each
     /// case of a map and each prophecy (docs/adr/0156, D6). Each opens a
     /// block, so its line names the word a shape closes it with. A case's
-    /// condition follows [`Word::When`].
+    /// condition follows [`Word::When`]. [`Word::Map`] opens a test
+    /// configuration's map as well (docs/SCE_TEST_PROFILE.md §11.6), the block
+    /// of what it hands the system adapter.
     Refines,
     Map,
     Case,
@@ -616,6 +623,7 @@ impl Word {
         Word::TestCase,
         Word::TestSuite,
         Word::Matcher,
+        Word::ModuleParameter,
         Word::Worker,
         Word::Req,
         Word::Provenance,
@@ -887,6 +895,7 @@ fn en_word(w: Word) -> &'static str {
         Word::TestCase => "test-case",
         Word::TestSuite => "test-suite",
         Word::Matcher => "matcher",
+        Word::ModuleParameter => "module-parameter",
         Word::Worker => "worker",
         Word::Req => "req",
         Word::Provenance => "provenance",
@@ -1572,6 +1581,7 @@ fn ko_word(w: Word) -> &'static str {
         Word::TestCase => "시험사례",
         Word::TestSuite => "시험묶음",
         Word::Matcher => "대조",
+        Word::ModuleParameter => "모듈매개변수",
         Word::Worker => "작업자",
         // `미결` rather than `미해결`: the page's other words are short,
         // and `미처리` (unhandled) already spends the `미` shape for a
