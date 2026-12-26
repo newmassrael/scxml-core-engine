@@ -1567,7 +1567,7 @@ calls; its fixture is `sce-build/tests/fixtures/formal_seam_call`, a chart `door
 **Writing and judging the model.** `sce-codegen model <chart> --module <Module>` writes the module, and with `--flat`
 and `--assumptions` the flat module and the assumptions module it extends; `--queue-slots` and `--delayed-slots` name
 the slots the queues are held in. This repository writes `Door.tla`, `DoorFlat.tla` and `DoorAssumptions.tla` so, with
-`--w3c-verdict`, in the step `formal-models` of `scripts/regen_all_committed_trees.sh`. The configurations are written
+`--w3c-verdict`, in the step `document-models` of `scripts/regen_all_committed_trees.sh`. The configurations are written
 by hand: `docs/formal/Door.cfg` gives `SeamsKeepContracts = TRUE` and checks `NeverFails`, `CallsKeepPreconditions`,
 `NoOverflow`, `TypeOK`, `QueueBound` and the property `Refines`. The models manifest declares the runs, among them the
 two that take the part out:

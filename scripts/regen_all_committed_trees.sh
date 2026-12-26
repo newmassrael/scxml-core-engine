@@ -370,7 +370,12 @@ step_embed_manifest() {
     rm -rf "$scratch" "$work"
 }
 
-# ── formal-models: the models of documents over Appendix D ───
+# ── document-models: the models of documents over Appendix D ─────
+#
+# The generator writes them and nothing here checks one, so the step is not
+# called what the gate `formal-models` is, which runs TLC over them: bx reads a
+# word of a run that is a gate's name as that gate's need of its tools
+# (`run_tool_failures` of tools/git-hooks/gate_registry.py).
 #
 # Each a module of docs/formal that instantiates AppendixD.tla, written by
 # `sce-codegen model` from its document of the W3C corpus, the flat module
@@ -530,7 +535,7 @@ write_formal_module() {
     rm -f "$written"
 }
 
-step_formal_models() {
+step_document_models() {
     require_codegen
 
     stage "Models of the W3C documents over Appendix D"

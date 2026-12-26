@@ -6358,6 +6358,35 @@ def bx_tool_tables(repo_root: Path) -> dict[str, dict]:
     return tables
 
 
+# What parts a line into the words a tool's `needed_by` is read against,
+# beside white space: the shell's own characters, which join or quote words and
+# are part of none (bx, `BX_DECL_WORD_BREAKS` of bin/bx-decl.sh).
+BX_WORD_BREAKS = str.maketrans({c: " " for c in ";&|()<>'\"`"})
+
+
+def bx_needed_by_entry(needed_by: list[str], lines: list[str]) -> str | None:
+    """The entry of a tool's `needed_by` that makes the tool a requirement of
+    the run known by `lines` (its command line, and the name of its action,
+    command or unit), or None where none does.
+
+    bx's own rule (bx RFC 0004, section 9; `bx_decl_tool_entry` of
+    bin/bx-decl.sh): the first entry whose words are words of one line, one
+    after another, a word of the line being the entry's word or a path that
+    ends with it. Not a substring: the entry `targets` is no word of
+    `cargo check --all-targets`.
+    """
+    parted = [line.translate(BX_WORD_BREAKS).split() for line in lines]
+    for entry in needed_by:
+        want = entry.translate(BX_WORD_BREAKS).split()
+        if want and any(
+                all(word == asked or word.endswith("/" + asked)
+                    for word, asked in zip(words[at:], want))
+                for words in parted
+                for at in range(len(words) - len(want) + 1)):
+            return entry
+    return None
+
+
 def bx_tool_version(repo_root: Path, table: dict):
     """A tool table's version as bx resolves it, or None when it has none.
 
@@ -7636,7 +7665,7 @@ def rust_toolchain_failures(repo_root: Path) -> list[str]:
         lines[slug] = " ".join(unit[0]["argv"]) if unit else ""
 
     def named(name: str, line: str) -> bool:
-        return any(e and e in line for e in tables[name].get("needed_by", []))
+        return bx_needed_by_entry(tables[name].get("needed_by", []), [line]) is not None
 
     for name in sorted(versions):
         if name == release:
@@ -7754,6 +7783,95 @@ def bx_action_runs(repo_root: Path, kind: str = "actions") -> dict[str, str]:
         if current is not None and pair:
             runs[current] = pair.group(2)
     return runs
+
+
+# ── The tools a run of bx.toml is given ───────────────────────────
+#
+# A tool with a `needed_by` is a requirement of each run one of its entries
+# names by a word (`bx_needed_by_entry`), and a machine without the tool is not
+# given the run. bx reads the word and not what the command behind it does. The
+# step of the regeneration that writes the models of documents was called
+# `formal-models`, the name of the gate that runs TLC over them, so the landing
+# queue's derive asked for Apalache, the JDK, TLC, Storm and cosign, and the
+# step starts none of them. On 2026-12-26 a landing that moved the store keys of
+# the first four had no machine for its derive until they had been installed
+# again (docs/adr/0097, the amendment of that day).
+#
+# So a tool a run's words name is one the run starts, and the row says how: by
+# the kind of the run's table, the tool, and the run's name. A row nothing names
+# is refused as well, or a list of reasons outlives what it excused.
+RUN_TOOLS: dict[str, dict[str, dict[str, str]]] = {
+    "actions": {
+        "go": GO_ACTIONS,
+        "swift": {
+            "capture-cbor-pin": "`capture_swift` builds the Swift capture package "
+                                "with the toolchain the table installs",
+        },
+    },
+    "commands": {"go": GO_COMMANDS},
+}
+
+
+def regeneration_steps(repo_root: Path) -> list[str]:
+    """The steps of the regeneration script, from the one list that names them."""
+    listed = subprocess.run(
+        ["bash", "-c", "source scripts/lib/sce_generated_tree.sh && sce_regen_steps"],
+        cwd=repo_root, check=True, capture_output=True, text=True)
+    return listed.stdout.split()
+
+
+def run_tool_failures(repo_root: Path, tables=None, runs=None, steps=None,
+                      reasons=None) -> list[str]:
+    """Each tool of bx.toml a run is given and does not start, and each row of
+    `RUN_TOOLS` nothing names, as sentences.
+
+    `tables`, `runs` (by the kind of their tables), `steps` and `reasons`
+    replace bx.toml's tool tables and run lines, the regeneration's steps and
+    `RUN_TOOLS`, so the self-test can show each refused.
+    """
+    tables = bx_tool_tables(repo_root) if tables is None else tables
+    runs = ({kind: bx_action_runs(repo_root, kind) for kind in RUN_TOOLS}
+            if runs is None else runs)
+    steps = regeneration_steps(repo_root) if steps is None else steps
+    reasons = RUN_TOOLS if reasons is None else reasons
+    failures = []
+    for kind, lines in sorted(runs.items()):
+        for name, run in sorted(lines.items()):
+            for tool, spec in sorted(tables.items()):
+                entry = bx_needed_by_entry(spec.get("needed_by") or [], [name, run])
+                why = reasons.get(kind, {}).get(tool, {}).get(name)
+                if entry is not None and not why:
+                    failures.append(
+                        f"[{kind}.{name}] has the words of {entry!r}, an entry of the "
+                        f"needed_by of [platform.linux.tools.{tool}], so bx gives the run "
+                        f"to no machine without {tool}: name the run or its step "
+                        f"otherwise, or say in RUN_TOOLS how the run starts {tool}")
+                elif entry is None and why:
+                    failures.append(
+                        f"RUN_TOOLS says how [{kind}.{name}] starts {tool}, and no entry "
+                        f"of the needed_by of [platform.linux.tools.{tool}] names it, so "
+                        f"bx may give the run to a machine without {tool}")
+        for tool, rows in sorted(reasons.get(kind, {}).items()):
+            for name in sorted(rows):
+                if tool not in tables or name not in lines:
+                    failures.append(
+                        f"RUN_TOOLS says how [{kind}.{name}] starts {tool}, and bx.toml "
+                        f"declares {'no such run' if tool in tables else 'no such tool'}")
+    # A step by itself, whatever action runs it today: an entry that names it is
+    # one a run given that step alone would meet.
+    for step in steps:
+        given = {name for name, run in runs.get("actions", {}).items()
+                 if step in run.split()}
+        for tool, spec in sorted(tables.items()):
+            entry = bx_needed_by_entry(spec.get("needed_by") or [], [step])
+            if entry is not None \
+                    and not given & set(reasons.get("actions", {}).get(tool, {})):
+                failures.append(
+                    f"the step {step!r} of the regeneration has the name {entry!r}, an "
+                    f"entry of the needed_by of [platform.linux.tools.{tool}], and no "
+                    f"action RUN_TOOLS says starts {tool} runs it: call the step "
+                    f"something else")
+    return failures
 
 
 # ── What an action that builds the generator reads ────────────────
@@ -8833,7 +8951,7 @@ def go_toolchain_failures(repo_root: Path, tables=None, actions=None,
                             f"(`sce_go_select` of {GO_TOOLCHAIN_LIB})")
 
     def named(line: str) -> bool:
-        return any(e and e in line for e in spec.get("needed_by", []))
+        return bx_needed_by_entry(spec.get("needed_by", []), [line]) is not None
 
     for slug in sorted(go_gates_by_scan(repo_root) - set(GO_GATES)):
         failures.append(f"scripts/gates/{slug}.sh runs go and GO_GATES does not "
@@ -17621,6 +17739,65 @@ def self_test(repo_root: Path) -> int:
         failures.append(f"go-toolchain-refuses: the scan for go commands found "
                         f"{sorted(scanned)}, not forge-go and w3c-go, whose scripts "
                         f"run `go test`")
+
+    # a-run-is-given-only-the-tools-it-starts. A word of a run that is an entry
+    # of a tool's needed_by gives the run that tool ("The tools a run of bx.toml
+    # is given"). The drifted declarations show the check reads: the regeneration
+    # with the step named as the gate is, that step in no action's run, a tool
+    # with no row, and rows for a tool nothing names, a run and a tool that are
+    # not declared. The lines show the words are read as bx reads them.
+    cases += 1
+    failures.extend(f"run-tools: {f}" for f in run_tool_failures(repo_root))
+    rt_tables = bx_tool_tables(repo_root)
+    rt_runs = {kind: bx_action_runs(repo_root, kind) for kind in RUN_TOOLS}
+    rt_steps = regeneration_steps(repo_root)
+    rt_derive = rt_runs["actions"].get("regen-trees", "")
+    if "document-models" not in rt_steps or "document-models" not in rt_derive.split():
+        failures.append("run-tools: the step document-models is not one of the "
+                        "regeneration's or not in the run of regen-trees, so the "
+                        "drifted run below drifts from nothing")
+    rt_as_the_gate = {**rt_runs, "actions": {
+        **rt_runs["actions"],
+        "regen-trees": rt_derive.replace("document-models", "formal-models")}}
+
+    def rt_reasons(tool: str, rows: dict[str, str]) -> dict:
+        return {**RUN_TOOLS, "actions": {**RUN_TOOLS["actions"], tool: rows}}
+
+    for label, drift, said in (
+            ("whose derive runs a step named as the gate formal-models",
+             {"runs": rt_as_the_gate}, "[actions.regen-trees] has the words of 'formal-models'"),
+            ("with a step named as the gate formal-models that no action runs",
+             {"steps": [*rt_steps, "formal-models"]}, "the step 'formal-models'"),
+            ("with no reason for the Go of the forge goldens",
+             {"reasons": rt_reasons("go", {
+                 name: how for name, how in GO_ACTIONS.items()
+                 if name != "regen-forge-goldens"})},
+             "[actions.regen-forge-goldens] has the words of"),
+            ("with a reason for a tool no word names",
+             {"reasons": rt_reasons("tlc", {"regen-trees": "it does not"})},
+             "names it, so bx may give the run to a machine without tlc"),
+            ("with a reason for a run bx.toml does not declare",
+             {"reasons": rt_reasons("tlc", {"regen-nothing": "it does not"})},
+             "declares no such run"),
+            ("with a reason for a tool bx.toml does not declare",
+             {"reasons": rt_reasons("no-tool", {"regen-trees": "it does not"})},
+             "declares no such tool")):
+        found = run_tool_failures(repo_root, **drift)
+        if not any(said in failure for failure in found):
+            failures.append(f"run-tools: a bx.toml {label} was not refused so: {found}")
+    for entry, line, want in (
+            ("targets", "cargo check --workspace --all-targets", False),
+            ("targets", "scripts/gate targets", True),
+            ("cpp-suite", "bash scripts/gate cpp-suite-wasm", False),
+            ("scripts/gate --rust", "bash ./scripts/gate --rust 1.90.0 clippy", True),
+            ("scripts/gate --rust", "bash scripts/gate clippy --rust", False),
+            ("sce_go_select", ". lib.sh||exit 2;(sce_go_select verify)||true", True),
+            ("formal-models", "", False),
+            ("", "bash scripts/gate clippy", False)):
+        if (bx_needed_by_entry([entry], [line]) == entry) != want:
+            failures.append(f"run-tools: the entry {entry!r} "
+                            f"{'names no word' if want else 'was read as words'} of "
+                            f"{line!r}, which bx reads otherwise")
 
     # a-formal-judge-that-judged-nothing-is-read-in-one-place. Every gate that
     # runs a judge, and the shapes the check must refuse: a judge whose status

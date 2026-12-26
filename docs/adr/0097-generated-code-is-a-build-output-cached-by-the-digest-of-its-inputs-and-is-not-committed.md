@@ -1678,6 +1678,30 @@ forced writes took 23 of the 136 s the tree took one action after another, and 2
 
 *Rollback*: revert. The older generator reads `ac` again and makes again what is not there.
 
+## Amendment (2026-12-26): no step of the regeneration has the name of a gate whose tools it does not start
+
+The step that writes the models of documents was called `formal-models`, as the gate that runs TLC over them is. The
+amendment "the landing queue compiles the generator once" said what follows and took it as the cost: bx gives a run to a
+machine only where every tool is that a word of the action's name or run line names by its `needed_by` (bx RFC 0004,
+section 9), so `regen-trees` asked for TLC, Apalache, the JDK, Storm and cosign. The step starts none of them. It calls
+`sce-codegen model` and `sce-codegen contract-module`.
+
+What that costs was seen on 2026-12-26. A landing moved the store keys of the first four, and its derive had no machine
+until the tools had been installed again. Every landing that moves a key of a formal tool would have waited so, for
+tools its derive does not run.
+
+- **The step is `document-models`.** The records above and those of other decisions call it by the name it had when they
+  were written, and `replaces` of `[actions.regen-trees]` still names `regen-formal-models`, an action of the past.
+- **A tool a run is given is one it starts.** `RUN_TOOLS` of `tools/git-hooks/gate_registry.py` says of each action and
+  each named command of `bx.toml` which declared tools it starts, and how. A run whose words name another tool is
+  refused, and so are a step of the regeneration whose name would, and a reason nothing names. The words are read as bx
+  reads them.
+- **What the rule finds beside this one** is meant, and each has its reason: Go for `regen-forge-goldens`, for
+  `capture-cbor-pin` and for `[commands.verify]`, and Swift for `capture-cbor-pin`.
+- **What holds it.** The registry's self-test, case `a-run-is-given-only-the-tools-it-starts`.
+
+*Rollback*: revert. The derive asks for the five tools again.
+
 ## References
 
 - `scripts/regen_all_committed_trees.sh`, `scripts/lib/sce_generated_tree.sh`, `bx.toml` `[actions.regen-*]` and

@@ -9,7 +9,7 @@
   answers false or the call broke its contract.
 
   Its model, docs/formal/Waiter.tla and its flat module WaiterFlat.tla, is
-  written by scripts/regen_all_committed_trees.sh (the step formal-models), and
+  written by scripts/regen_all_committed_trees.sh (the step document-models), and
   judged as docs/formal/models.json declares it: the call is made at the
   start and its completion held, and the session passes only where the
   environment puts that completion on the queue; with the part CallsComplete

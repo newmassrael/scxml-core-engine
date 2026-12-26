@@ -10,7 +10,7 @@
   call refused its precondition.
 
   Its model, docs/formal/Door.tla and its flat module DoorFlat.tla, is written
-  by scripts/regen_all_committed_trees.sh (the step formal-models), and judged
+  by scripts/regen_all_committed_trees.sh (the step document-models), and judged
   as docs/formal/models.json declares it: under the seam's guarantee the
   session passes and every call keeps the gate's preconditions, and without it
   TLC finds a session that fails and a call made while the gate is shut.

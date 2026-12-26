@@ -67,10 +67,10 @@ bind the declaration those operators read too, since TLC evaluates them within A
 The three W3C modules are generated: `sce-codegen model <document> --module <name> --w3c-verdict` writes each from the
 tables the generated code is printed from, row `r` of `DocTransitions` being the transition the code numbers `r - 1`,
 with the corpus's verdict (`NeverFails`, `Passes`) as properties. Their configurations and their entries in
-`models.json` are written by hand. Regenerate them with `scripts/regen_all_committed_trees.sh formal-models`, never edit
-them; `regen-reproduces` holds them to their documents. A document carrying a construct the generator has no translation
-for (an `<invoke>` of a child session or of a peer, a `<log>`, a string, `In()`, ...: `Construct` in `sce-build/src/formal/document_model.rs` is the
-list) is refused by name with `formal/no-translation` and has no model, never a model of part of it.
+`models.json` are written by hand. Regenerate them with `scripts/regen_all_committed_trees.sh document-models`, never
+edit them; `regen-reproduces` holds them to their documents. A document carrying a construct the generator has no
+translation for (an `<invoke>` of a child session or of a peer, a `<log>`, a string, `In()`, ...: `Construct` in
+`sce-build/src/formal/document_model.rs` is the list) is refused by name with `formal/no-translation` and has no model, never a model of part of it.
 
 A model is of one machine, and a document carrying feature conditions (ADR 0057) is a machine only once the features
 it is built with are named: `sce-codegen model <document> --features <list>` writes the model of the variant they

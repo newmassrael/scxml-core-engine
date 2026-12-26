@@ -1172,9 +1172,15 @@ run = '. scripts/lib/go_toolchain.sh || exit 2; sce_go_select verify || true; ct
 # reads the trees two of these steps write, so it is ordered after this action and compiles no
 # generator. The steps whose trees git ignores and the forge goldens are derived by no landing.
 #
-# ONE STEP'S NAME IS ALSO A GATE'S. `formal-models` in the run makes the tools whose `needed_by` names
-# that gate this action's requirements (Apalache, the JDK, TLC, Storm, cosign), as it did of
-# `regen-formal-models`: it is placed where the derive as a whole had to be placed before.
+# NO WORD OF A RUN IS A GATE'S NAME, UNLESS THE RUN STARTS THAT GATE'S TOOLS. bx gives a run to a
+# machine only where every tool is that a word of the action's name or run line names by its
+# `needed_by` (bx RFC 0004, section 9), and it reads the word, not what the step behind it does. The
+# step that writes the models of documents was called `formal-models` as the gate is, so this action
+# asked for Apalache, the JDK, TLC, Storm and cosign, and started none of them. On 2026-12-26 a landing
+# that moved the store keys of the first four had no machine for its derive until they had been installed
+# again. The step is called `document-models` since, and `run_tool_failures` of
+# tools/git-hooks/gate_registry.py holds every run of this file to it: a tool a word names is one
+# `RUN_TOOLS` says how the run starts.
 #
 # What each step writes, where that is not said by its name:
 #   - `runtime-c`: the C11 runtime's engine tree (tools/codegen/trees/runtime-c.toml), under the
@@ -1190,7 +1196,7 @@ run = '. scripts/lib/go_toolchain.sh || exit 2; sce_go_select verify || true; ct
 #     (tools/codegen/trees/seam-conformance.toml), under the crate's `src`, beside the bodies `formal
 #     seams` proves against them, and the C11 header of the seam whose state holds a text, under the
 #     crate's `c11` beside its C11 body. Its seam documents are the crate's own (`documents`).
-#   - `formal-models`: the models of three W3C documents and of a chart that calls a seam over
+#   - `document-models`: the models of three W3C documents and of a chart that calls a seam over
 #     Appendix D (docs/adr/0115, D7; docs/adr/0170, the amendment in order step 8), each its module,
 #     its flat module and the assumptions module the flat module extends (docs/adr/0156, D4), and
 #     each W3C document's timed module (D15), which the step writes beside the modules of
@@ -1225,7 +1231,7 @@ run = '. scripts/lib/go_toolchain.sh || exit 2; sce_go_select verify || true; ct
 # under 100, so what the figure promises does not rest on how many cores the run is given. A run of it by itself takes the largest figure of the actions it
 # runs, the build of the generator among them.
 [actions.regen-trees]
-run = 'scripts/regen_all_committed_trees.sh runtime-kotlin runtime-go runtime-python runtime-swift runtime-c link-runtime seam-conformance formal-models runtime-rust'
+run = 'scripts/regen_all_committed_trees.sh runtime-kotlin runtime-go runtime-python runtime-swift runtime-c link-runtime seam-conformance document-models runtime-rust'
 memory = { floor_mb = 2048, want_mb = 2048 }
 replaces = { actions = [
     "regen-runtime-rust",
@@ -1351,7 +1357,7 @@ inputs = [
     "scripts/regen_all_committed_trees.sh",
     # seam-conformance
     "backends/rust/seam-conformance/documents/**",
-    # formal-models
+    # document-models
     "resources/388/**",
     "resources/570/**",
     "resources/403/**",
@@ -1374,7 +1380,7 @@ outputs = [
     # seam-conformance
     "backends/rust/seam-conformance/src/generated/**",
     "backends/rust/seam-conformance/c11/generated/**",
-    # formal-models
+    # document-models
     "docs/formal/W3CTest388.tla",
     "docs/formal/W3CTest388Flat.tla",
     "docs/formal/W3CTest388Timed.tla",

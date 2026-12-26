@@ -196,7 +196,7 @@ sce_regen_steps() {
         python-integration \
         forge-goldens \
         embed-manifest \
-        formal-models
+        document-models
 }
 
 # The trees STEP regenerates whole, relative to the repository root, one per
@@ -272,7 +272,7 @@ sce_generated_trees() {
             # public header directory the manifest reads.
             printf '%s\n' sce/include/generated
             ;;
-        runtime-rust | python-integration | forge-goldens | formal-models)
+        runtime-rust | python-integration | forge-goldens | document-models)
             ;;
         *)
             echo "sce_generated_trees: no step named '$1'" >&2
@@ -303,7 +303,7 @@ sce_regen_step_writes() {
         embed-manifest)
             printf '%s\n' embed/MANIFEST.json embed/MANIFEST.inputs
             ;;
-        formal-models)
+        document-models)
             printf '%s\n' docs/formal
             ;;
     esac
