@@ -202,7 +202,7 @@
       <sce:set name="with_members" expr="false"/>
       <sce:set name="place" expr="''"/>
       <sce:set name="extended" expr="false"/>
-      <sce:set name="extension" expr="false"/>
+      <sce:set name="in_urn" expr="false"/>
       <sce:set name="opened" expr="false"/>
       <sce:set name="another" expr="false"/>
       <sce:set name="owner_key" expr="''"/>
@@ -298,7 +298,7 @@
       <sce:set name="with_members" expr="false"/>
       <sce:set name="place" expr="''"/>
       <sce:set name="extended" expr="false"/>
-      <sce:set name="extension" expr="false"/>
+      <sce:set name="in_urn" expr="false"/>
       <sce:set name="opened" expr="false"/>
       <sce:set name="another" expr="false"/>
       <sce:set name="owner_key" expr="''"/>
@@ -430,8 +430,8 @@
       <sce:set name="path" expr="''"/>
       <sce:set name="valued" expr="false"/>
       <sce:set name="first" expr="0"/>
-      <sce:set name="from" expr="0"/>
-      <sce:set name="to" expr="0"/>
+      <sce:set name="begins" expr="0"/>
+      <sce:set name="ends" expr="0"/>
     </data>
     <data id="no_operation" sce:type="record:ScimOperation">
       <sce:set name="known" expr="false"/>
@@ -440,8 +440,8 @@
       <sce:set name="path" expr="''"/>
       <sce:set name="valued" expr="false"/>
       <sce:set name="first" expr="0"/>
-      <sce:set name="from" expr="0"/>
-      <sce:set name="to" expr="0"/>
+      <sce:set name="begins" expr="0"/>
+      <sce:set name="ends" expr="0"/>
     </data>
     <data id="value" sce:type="record:ScimSaid">
       <sce:set name="of" expr="-1"/>
@@ -518,10 +518,12 @@
     <data id="why" sce:type="optional&lt;record:LiftRefusal&gt;" expr="null"/>
     <data id="put" sce:type="enum:put_outcome" expr="put_outcome.inserted"/>
     <data id="low" sce:type="string[scim_key=256]" expr="''"/>
-    <data id="long" sce:type="string[json_text=4096]" expr="''"/>
+    <data id="folded" sce:type="string[json_text=4096]" expr="''"/>
     <data id="quoted" sce:type="string[scim_quoted=4352]" expr="''"/>
     <data id="stamp" sce:type="string[24]" expr="''"/>
     <data id="person" sce:type="optional&lt;string[directory_subject=256]&gt;" expr="null"/>
+    <data id="revoked" sce:type="string[directory_subject=256]" expr="''"/>
+    <data id="group_name" sce:type="string[directory_name=1024]" expr="''"/>
     <data id="key" sce:type="optional&lt;string[directory_key=256]&gt;" expr="null"/>
     <data id="etag" sce:type="optional&lt;string[http_tag=128]&gt;" expr="null"/>
     <data id="location" sce:type="optional&lt;string[http_location=1024]&gt;" expr="null"/>
@@ -536,6 +538,10 @@
     <data id="values" sce:type="list&lt;record:ScimPlaced&gt;[scim_values=256]"/>
     <data id="rows" sce:type="list&lt;record:ScimRow&gt;[scim_values=256]"/>
     <data id="before" sce:type="list&lt;record:ScimRow&gt;[scim_values=256]"/>
+    <!-- The values of a resource read out of its table: a record that holds a
+         list is taken from a key a field at a time, and its list a value at a
+         time. -->
+    <data id="stored" sce:type="list&lt;record:ScimRow&gt;[scim_values=256]"/>
     <data id="came" sce:type="set&lt;string[36], order:IdBefore&gt;[scim_group_members=1024]"/>
     <data id="left" sce:type="set&lt;string[36], order:IdBefore&gt;[scim_group_members=1024]"/>
     <data id="begins" sce:type="list&lt;record:ScimMembership&gt;[scim_group_members=1024]"/>
@@ -556,7 +562,16 @@
 
   <state id="serving">
     <transition event="service.request.http" target="working">
-      <assign location="request" expr="_event.data"/>
+      <!-- A payload that holds a list is taken a field at a time. -->
+      <assign location="request.method" expr="_event.data.method"/>
+      <assign location="request.path" expr="_event.data.path"/>
+      <assign location="request.query" expr="_event.data.query"/>
+      <assign location="request.if_match" expr="_event.data.if_match"/>
+      <assign location="request.if_none_match" expr="_event.data.if_none_match"/>
+      <assign location="request.media_type" expr="_event.data.media_type"/>
+      <assign location="request.at" expr="_event.data.at"/>
+      <assign location="request.body_read" expr="_event.data.body_read"/>
+      <assign location="request.body" expr="_event.data.body"/>
       <assign location="w.request" expr="_event.invokeid"/>
     </transition>
   </state>
@@ -729,34 +744,47 @@
             <assign location="w.id" expr="w.second"/>
           </if>
           <if cond="w.people &amp;&amp; has(accounts, w.id)">
-            <assign location="old" expr="accounts[w.id]"/>
+            <assign location="old.version" expr="accounts[w.id].version"/>
+            <assign location="old.created" expr="accounts[w.id].created"/>
+            <assign location="old.modified" expr="accounts[w.id].modified"/>
+            <assign location="old.members" expr="accounts[w.id].members"/>
+            <foreach array="accounts[w.id].rows" item="stored_row">
+              <sce:append target="before" expr="stored_row"/>
+            </foreach>
           <elseif cond="!w.people &amp;&amp; has(groups, w.id)"/>
-            <assign location="old" expr="groups[w.id]"/>
+            <assign location="old.version" expr="groups[w.id].version"/>
+            <assign location="old.created" expr="groups[w.id].created"/>
+            <assign location="old.modified" expr="groups[w.id].modified"/>
+            <assign location="old.members" expr="groups[w.id].members"/>
+            <foreach array="groups[w.id].rows" item="stored_row">
+              <sce:append target="before" expr="stored_row"/>
+            </foreach>
           <else/>
             <assign location="w.status" expr="404"/>
             <assign location="w.detail" expr="'The path names no resource of this server.'"/>
           </if>
+          <assign location="old.rows" expr="before"/>
         </if>
         <if cond="w.status === 0 &amp;&amp; old.version &gt; 0">
           <!-- What the resource is before the request: the values its facts
                and its indexes are made of. -->
-          <foreach array="old.rows" item="row">
-            <if cond="row.attribute === 'username'">
-              <assign location="long" expr="LowerText(row.text)"/>
-              <assign location="w.old_name" expr="long"/>
+          <foreach array="old.rows" item="kept_row">
+            <if cond="kept_row.attribute === 'username'">
+              <assign location="folded" expr="LowerText(kept_row.text)"/>
+              <assign location="w.old_name" expr="folded"/>
             </if>
-            <if cond="row.attribute === 'displayname'">
-              <assign location="w.old_display" expr="row.text"/>
+            <if cond="kept_row.attribute === 'displayname'">
+              <assign location="w.old_display" expr="kept_row.text"/>
             </if>
-            <if cond="row.attribute === 'active'">
-              <assign location="w.old_active" expr="row.text"/>
+            <if cond="kept_row.attribute === 'active'">
+              <assign location="w.old_active" expr="kept_row.text"/>
             </if>
-            <if cond="row.attribute === w.chosen_key &amp;&amp; has(known, row.attribute)">
-              <assign location="w.old_chosen" expr="row.text"/>
-              <assign location="w.old_index" expr="row.text"/>
-              <if cond="!known[row.attribute].exact">
-                <assign location="long" expr="LowerText(row.text)"/>
-                <assign location="w.old_index" expr="long"/>
+            <if cond="kept_row.attribute === w.chosen_key &amp;&amp; has(known, kept_row.attribute)">
+              <assign location="w.old_chosen" expr="kept_row.text"/>
+              <assign location="w.old_index" expr="kept_row.text"/>
+              <if cond="!known[kept_row.attribute].exact">
+                <assign location="folded" expr="LowerText(kept_row.text)"/>
+                <assign location="w.old_index" expr="folded"/>
               </if>
             </if>
           </foreach>
@@ -815,20 +843,20 @@
         <!-- A patch works on the values the resource has; a create and a
              replace start from none. -->
         <if cond="w.task === scim_task.patch">
-          <foreach array="old.rows" item="row">
-            <if cond="has(known, row.attribute)">
-              <assign location="attribute" expr="known[row.attribute]"/>
+          <foreach array="old.rows" item="kept_row">
+            <if cond="has(known, kept_row.attribute)">
+              <assign location="attribute" expr="known[kept_row.attribute]"/>
               <assign location="slot.top" expr="attribute.top"/>
-              <assign location="slot.element" expr="row.element"/>
+              <assign location="slot.element" expr="kept_row.element"/>
               <assign location="slot.place" expr="attribute.place"/>
               <assign location="placed.top" expr="attribute.top"/>
-              <assign location="placed.element" expr="row.element"/>
+              <assign location="placed.element" expr="kept_row.element"/>
               <assign location="placed.place" expr="attribute.place"/>
-              <assign location="placed.kind" expr="row.kind"/>
-              <assign location="placed.text" expr="row.text"/>
+              <assign location="placed.kind" expr="kept_row.kind"/>
+              <assign location="placed.text" expr="kept_row.text"/>
               <sce:put target="work" key="slot" expr="placed"/>
-              <if cond="row.element &gt;= w.next">
-                <assign location="w.next" expr="row.element + 1"/>
+              <if cond="kept_row.element &gt;= w.next">
+                <assign location="w.next" expr="kept_row.element + 1"/>
               </if>
             </if>
           </foreach>
@@ -837,17 +865,17 @@
                body, whatever the order of its members. The names of the
                members and the word of `op` are read in either case. -->
           <assign location="w.base" expr="3"/>
-          <foreach array="request.body" item="node" index="i">
-            <assign location="w.deep" expr="len(node.path)"/>
+          <foreach array="request.body" item="entry" index="i">
+            <assign location="w.deep" expr="len(entry.path)"/>
             <if cond="w.status === 0 &amp;&amp; w.deep &gt;= 1 &amp;&amp; w.deep &lt;= 3">
               <if cond="w.open">
-                <assign location="operation.to" expr="i"/>
+                <assign location="operation.ends" expr="i"/>
                 <assign location="w.open" expr="false"/>
               </if>
-              <assign location="low" expr="LowerName(node.path[w.deep - 1])"/>
+              <assign location="low" expr="LowerName(entry.path[w.deep - 1])"/>
               <if cond="w.deep === 1">
                 <assign location="w.within" expr="low === 'operations'"/>
-                <if cond="w.within &amp;&amp; node.kind !== json_kind.list">
+                <if cond="w.within &amp;&amp; entry.kind !== json_kind.list">
                   <assign location="w.status" expr="400"/>
                   <assign location="w.fault" expr="'invalidSyntax'"/>
                   <assign location="w.detail" expr="'Operations is a list.'"/>
@@ -859,36 +887,36 @@
                 <assign location="w.begun" expr="true"/>
                 <assign location="operation" expr="no_operation"/>
                 <assign location="operation.first" expr="i"/>
-                <if cond="node.kind !== json_kind.object">
+                <if cond="entry.kind !== json_kind.object">
                   <assign location="w.status" expr="400"/>
                   <assign location="w.fault" expr="'invalidSyntax'"/>
                   <assign location="w.detail" expr="'An operation is an object.'"/>
                 </if>
               <elseif cond="w.within &amp;&amp; low === 'op'"/>
-                <if cond="node.kind === json_kind.text">
-                  <assign location="long" expr="LowerText(node.text)"/>
-                  <assign location="operation.known" expr="long === 'add' || long === 'replace' || long === 'remove'"/>
-                  <assign location="operation.op" expr="long === 'remove' ? scim_op.remove : (long === 'replace' ? scim_op.replace : scim_op.add)"/>
+                <if cond="entry.kind === json_kind.text">
+                  <assign location="folded" expr="LowerText(entry.text)"/>
+                  <assign location="operation.known" expr="folded === 'add' || folded === 'replace' || folded === 'remove'"/>
+                  <assign location="operation.op" expr="folded === 'remove' ? scim_op.remove : (folded === 'replace' ? scim_op.replace : scim_op.add)"/>
                 </if>
               <elseif cond="w.within &amp;&amp; low === 'path'"/>
-                <if cond="node.kind === json_kind.text">
-                  <assign location="operation.path" expr="node.text"/>
-                  <assign location="operation.pathed" expr="node.text !== ''"/>
-                <elseif cond="node.kind !== json_kind.json_null"/>
+                <if cond="entry.kind === json_kind.text">
+                  <assign location="operation.path" expr="entry.text"/>
+                  <assign location="operation.pathed" expr="entry.text !== ''"/>
+                <elseif cond="entry.kind !== json_kind.json_null"/>
                   <assign location="w.status" expr="400"/>
                   <assign location="w.fault" expr="'invalidPath'"/>
                   <assign location="w.detail" expr="'The path of an operation is a text.'"/>
                 </if>
               <elseif cond="w.within &amp;&amp; low === 'value'"/>
-                <assign location="operation.from" expr="i"/>
-                <assign location="operation.to" expr="i + 1"/>
-                <assign location="operation.valued" expr="node.kind !== json_kind.json_null"/>
+                <assign location="operation.begins" expr="i"/>
+                <assign location="operation.ends" expr="i + 1"/>
+                <assign location="operation.valued" expr="entry.kind !== json_kind.json_null"/>
                 <assign location="w.open" expr="true"/>
               </if>
             </if>
           </foreach>
           <if cond="w.open">
-            <assign location="operation.to" expr="len(request.body)"/>
+            <assign location="operation.ends" expr="len(request.body)"/>
             <assign location="w.open" expr="false"/>
           </if>
           <if cond="w.begun">
@@ -909,7 +937,7 @@
                 <assign location="w.status" expr="400"/>
                 <assign location="w.fault" expr="'noTarget'"/>
                 <assign location="w.detail" expr="'A remove names a path.'"/>
-              <elseif cond="stated.op !== scim_op.remove &amp;&amp; stated.to === 0"/>
+              <elseif cond="stated.op !== scim_op.remove &amp;&amp; stated.ends === 0"/>
                 <assign location="w.status" expr="400"/>
                 <assign location="w.fault" expr="'invalidValue'"/>
                 <assign location="w.detail" expr="'An add and a replace state a value.'"/>
@@ -919,7 +947,7 @@
         <else/>
           <assign location="operation.known" expr="true"/>
           <assign location="operation.valued" expr="true"/>
-          <assign location="operation.to" expr="len(request.body)"/>
+          <assign location="operation.ends" expr="len(request.body)"/>
           <sce:append target="operations" expr="operation"/>
           <!-- The members a replace gives are all the group has after it. -->
           <assign location="w.casting" expr="true"/>
@@ -937,9 +965,9 @@
         <!-- One walk over the body carries out every operation in its order.
              A node of it begins an operation, names an attribute, holds a
              value, or two of these. -->
-        <foreach array="request.body" item="node" index="i">
+        <foreach array="request.body" item="entry" index="i">
           <if cond="w.status === 0">
-            <assign location="w.deep" expr="len(node.path)"/>
+            <assign location="w.deep" expr="len(entry.path)"/>
             <assign location="w.naming" expr="false"/>
             <if cond="w.turn &lt; len(operations) &amp;&amp; operations[w.turn].first === i">
               <assign location="operation" expr="operations[w.turn]"/>
@@ -952,14 +980,14 @@
                 <assign location="w.depth" expr="w.base"/>
               </if>
             </if>
-            <assign location="w.valued" expr="i &gt;= operation.from &amp;&amp; i &lt; operation.to"/>
+            <assign location="w.valued" expr="i &gt;= operation.begins &amp;&amp; i &lt; operation.ends"/>
 
             <!-- The value of an operation without a path is an object, whose
                  names are paths. The URN of a schema as a name holds the
                  names of that schema. -->
             <if cond="w.valued &amp;&amp; !operation.pathed">
               <if cond="w.deep === w.base">
-                <if cond="node.kind !== json_kind.object">
+                <if cond="entry.kind !== json_kind.object">
                   <assign location="w.status" expr="400"/>
                   <assign location="w.fault" expr="'invalidValue'"/>
                   <assign location="w.detail" expr="'The value of an operation without a path is an object.'"/>
@@ -967,18 +995,18 @@
               <elseif cond="w.deep === w.base + 1"/>
                 <assign location="w.live" expr="false"/>
                 <assign location="w.depth" expr="w.deep"/>
-                <assign location="low" expr="LowerName(node.path[w.base])"/>
+                <assign location="low" expr="LowerName(entry.path[w.base])"/>
                 <assign location="w.leads" expr="low === 'urn:ietf:params:scim:schemas:core:2.0:user' || low === 'urn:ietf:params:scim:schemas:core:2.0:group' || low === 'urn:ietf:params:scim:schemas:extension:enterprise:2.0:user'"/>
                 <if cond="w.leads">
-                  <assign location="w.lead" expr="node.path[w.base] + ':'"/>
+                  <assign location="w.lead" expr="entry.path[w.base] + ':'"/>
                 <else/>
-                  <assign location="w.name" expr="node.path[w.base]"/>
+                  <assign location="w.name" expr="entry.path[w.base]"/>
                   <assign location="w.naming" expr="true"/>
                 </if>
               <elseif cond="w.leads &amp;&amp; w.deep === w.base + 2"/>
                 <assign location="w.live" expr="false"/>
                 <assign location="w.depth" expr="w.deep"/>
-                <assign location="w.name" expr="w.lead + node.path[w.base + 1]"/>
+                <assign location="w.name" expr="w.lead + entry.path[w.base + 1]"/>
                 <assign location="w.naming" expr="true"/>
               </if>
             </if>
@@ -1063,9 +1091,9 @@
                 <!-- Which of its values the filter names. The text of the
                      operand is a JSON string, whose escapes the reader of
                      JSON reads. -->
-                <assign location="long" expr="LowerText(element.value.operand)"/>
-                <if cond="long === 'true' || long === 'false'">
-                  <assign location="w.operand" expr="long"/>
+                <assign location="folded" expr="LowerText(element.value.operand)"/>
+                <if cond="folded === 'true' || folded === 'false'">
+                  <assign location="w.operand" expr="folded"/>
                 <else/>
                   <if cond="len(element.value.operand) + 11 &gt; _x.limits.scim_quoted">
                     <assign location="w.status" expr="400"/>
@@ -1103,16 +1131,16 @@
                   <else/>
                     <assign location="w.sought" expr="w.operand"/>
                     <if cond="!compared.exact">
-                      <assign location="long" expr="LowerText(w.operand)"/>
-                      <assign location="w.sought" expr="long"/>
+                      <assign location="folded" expr="LowerText(w.operand)"/>
+                      <assign location="w.sought" expr="folded"/>
                     </if>
                     <foreach array="work" item="held">
                       <if cond="held.place === compared.place">
-                        <assign location="long" expr="held.text"/>
+                        <assign location="folded" expr="held.text"/>
                         <if cond="!compared.exact">
-                          <assign location="long" expr="LowerText(held.text)"/>
+                          <assign location="folded" expr="LowerText(held.text)"/>
                         </if>
-                        <if cond="long === w.sought">
+                        <if cond="folded === w.sought">
                           <sce:put target="picked" key="held.element"/>
                         </if>
                       </if>
@@ -1140,9 +1168,9 @@
                       </if>
                       <assign location="w.next" expr="w.next + 1"/>
                     <elseif cond="operation.op === scim_op.remove || (operation.op === scim_op.replace &amp;&amp; w.part === '')"/>
-                      <foreach array="work" item="held" sce:key="where">
+                      <foreach array="work" item="held" sce:key="held_slot">
                         <if cond="held.top === owner.place &amp;&amp; has(picked, held.element) &amp;&amp; (w.part === '' || held.place === target.place)">
-                          <sce:remove target="work" key="where"/>
+                          <sce:remove target="work" key="held_slot"/>
                         </if>
                       </foreach>
                     </if>
@@ -1162,9 +1190,9 @@
                   <sce:clear target="came"/>
                   <sce:clear target="left"/>
                 <else/>
-                  <foreach array="work" item="held" sce:key="where">
+                  <foreach array="work" item="held" sce:key="held_slot">
                     <if cond="held.top === owner.place &amp;&amp; (w.part === '' || held.place === target.place)">
-                      <sce:remove target="work" key="where"/>
+                      <sce:remove target="work" key="held_slot"/>
                     </if>
                   </foreach>
                 </if>
@@ -1179,11 +1207,11 @@
             <assign location="w.writes" expr="false"/>
             <if cond="w.status === 0 &amp;&amp; w.valued &amp;&amp; w.live &amp;&amp; w.deep &gt;= w.depth &amp;&amp; (operation.op !== scim_op.remove || (w.taking &amp;&amp; element === null))">
               <if cond="w.deep === w.depth">
-                <assign location="w.listed" expr="owner.many &amp;&amp; element === null &amp;&amp; node.kind === json_kind.list"/>
+                <assign location="w.listed" expr="owner.many &amp;&amp; element === null &amp;&amp; entry.kind === json_kind.list"/>
               </if>
               <if cond="!w.listed || w.deep &gt; w.depth">
                 <assign location="w.level" expr="w.deep - w.depth - (w.listed ? 1 : 0)"/>
-                <if cond="w.level === 0 &amp;&amp; owner.many &amp;&amp; element === null &amp;&amp; node.kind !== json_kind.json_null">
+                <if cond="w.level === 0 &amp;&amp; owner.many &amp;&amp; element === null &amp;&amp; entry.kind !== json_kind.json_null">
                   <sce:clear target="picked"/>
                   <sce:put target="picked" key="w.next"/>
                   <assign location="w.next" expr="w.next + 1"/>
@@ -1194,13 +1222,13 @@
                 <if cond="w.level === 0 &amp;&amp; target.form !== scim_type.complex">
                   <assign location="attribute" expr="target"/>
                   <assign location="w.writes" expr="true"/>
-                <elseif cond="w.level === 0 &amp;&amp; node.kind === json_kind.json_null"/>
-                  <foreach array="work" item="held" sce:key="where">
+                <elseif cond="w.level === 0 &amp;&amp; entry.kind === json_kind.json_null"/>
+                  <foreach array="work" item="held" sce:key="held_slot">
                     <if cond="!owner.many &amp;&amp; held.top === owner.place">
-                      <sce:remove target="work" key="where"/>
+                      <sce:remove target="work" key="held_slot"/>
                     </if>
                   </foreach>
-                <elseif cond="w.level === 0 &amp;&amp; node.kind !== json_kind.object"/>
+                <elseif cond="w.level === 0 &amp;&amp; entry.kind !== json_kind.object"/>
                   <!-- A text for an attribute with parts is its `value`. -->
                   <assign location="low" expr="owner.key + '.value'"/>
                   <if cond="has(known, low)">
@@ -1213,8 +1241,8 @@
                   </if>
                 <elseif cond="w.level === 1 &amp;&amp; target.form === scim_type.complex"/>
                   <assign location="low" expr="''"/>
-                  <if cond="len(node.path[w.deep - 1]) &lt;= 64">
-                    <assign location="w.longer" expr="owner.key + '.' + node.path[w.deep - 1]"/>
+                  <if cond="len(entry.path[w.deep - 1]) &lt;= 64">
+                    <assign location="w.longer" expr="owner.key + '.' + entry.path[w.deep - 1]"/>
                     <assign location="low" expr="LowerName(w.longer)"/>
                   </if>
                   <if cond="!has(known, low)">
@@ -1241,18 +1269,18 @@
             <if cond="w.writes">
               <!-- What it says. Null and the empty text say that there is
                    none (RFC 7643, section 2.5). -->
-              <assign location="w.gone" expr="node.kind === json_kind.json_null || (node.kind === json_kind.text &amp;&amp; node.text === '')"/>
-              <assign location="w.text" expr="node.text"/>
+              <assign location="w.gone" expr="entry.kind === json_kind.json_null || (entry.kind === json_kind.text &amp;&amp; entry.text === '')"/>
+              <assign location="w.text" expr="entry.text"/>
               <if cond="!w.gone">
                 <if cond="attribute.form === scim_type.boolean">
-                  <assign location="long" expr="LowerText(node.text)"/>
-                  <assign location="w.text" expr="long"/>
-                  <if cond="(node.kind !== json_kind.boolean &amp;&amp; node.kind !== json_kind.text) || (long !== 'true' &amp;&amp; long !== 'false')">
+                  <assign location="folded" expr="LowerText(entry.text)"/>
+                  <assign location="w.text" expr="folded"/>
+                  <if cond="(entry.kind !== json_kind.boolean &amp;&amp; entry.kind !== json_kind.text) || (folded !== 'true' &amp;&amp; folded !== 'false')">
                     <assign location="w.status" expr="400"/>
                     <assign location="w.fault" expr="'invalidValue'"/>
                     <assign location="w.detail" expr="attribute.key + ' is true or false.'"/>
                   </if>
-                <elseif cond="node.kind !== json_kind.text"/>
+                <elseif cond="entry.kind !== json_kind.text"/>
                   <assign location="w.status" expr="400"/>
                   <assign location="w.fault" expr="'invalidValue'"/>
                   <assign location="w.detail" expr="attribute.key + ' is a text.'"/>
@@ -1294,24 +1322,24 @@
                     <assign location="w.given_out" expr="w.given_out + 1"/>
                     <assign location="w.sought" expr="w.text"/>
                     <if cond="!attribute.exact">
-                      <assign location="long" expr="LowerText(w.text)"/>
-                      <assign location="w.sought" expr="long"/>
+                      <assign location="folded" expr="LowerText(w.text)"/>
+                      <assign location="w.sought" expr="folded"/>
                     </if>
                     <sce:clear target="picked"/>
                     <foreach array="work" item="held">
                       <if cond="held.place === attribute.place">
-                        <assign location="long" expr="held.text"/>
+                        <assign location="folded" expr="held.text"/>
                         <if cond="!attribute.exact">
-                          <assign location="long" expr="LowerText(held.text)"/>
+                          <assign location="folded" expr="LowerText(held.text)"/>
                         </if>
-                        <if cond="long === w.sought">
+                        <if cond="folded === w.sought">
                           <sce:put target="picked" key="held.element"/>
                         </if>
                       </if>
                     </foreach>
-                    <foreach array="work" item="held" sce:key="where">
+                    <foreach array="work" item="held" sce:key="held_slot">
                       <if cond="held.top === owner.place &amp;&amp; has(picked, held.element)">
-                        <sce:remove target="work" key="where"/>
+                        <sce:remove target="work" key="held_slot"/>
                       </if>
                     </foreach>
                   </if>
@@ -1338,11 +1366,11 @@
                   <!-- One value of an attribute is the primary one: the last
                        that is given as such (RFC 7643, section 2.4). -->
                   <if cond="attribute.part === 'primary' &amp;&amp; w.text === 'true' &amp;&amp; !w.gone">
-                    <foreach array="work" item="held" sce:key="where">
+                    <foreach array="work" item="held" sce:key="held_slot">
                       <if cond="held.place === attribute.place &amp;&amp; !has(picked, held.element)">
                         <assign location="placed" expr="held"/>
                         <assign location="placed.text" expr="'false'"/>
-                        <sce:put target="work" key="where" expr="placed"/>
+                        <sce:put target="work" key="held_slot" expr="placed"/>
                       </if>
                     </foreach>
                   </if>
@@ -1402,8 +1430,8 @@
             <assign location="row.text" expr="kept.text"/>
             <sce:append target="rows" expr="row"/>
             <if cond="attribute.key === 'username'">
-              <assign location="long" expr="LowerText(kept.text)"/>
-              <assign location="w.new_name" expr="long"/>
+              <assign location="folded" expr="LowerText(kept.text)"/>
+              <assign location="w.new_name" expr="folded"/>
             </if>
             <if cond="attribute.key === 'displayname'">
               <assign location="w.new_display" expr="kept.text"/>
@@ -1412,8 +1440,8 @@
               <assign location="w.new_chosen" expr="kept.text"/>
               <assign location="w.new_index" expr="kept.text"/>
               <if cond="!attribute.exact">
-                <assign location="long" expr="LowerText(kept.text)"/>
-                <assign location="w.new_index" expr="long"/>
+                <assign location="folded" expr="LowerText(kept.text)"/>
+                <assign location="w.new_index" expr="folded"/>
               </if>
             </if>
           </foreach>
@@ -1480,7 +1508,6 @@
         </if>
 
         <if cond="w.status === 0">
-          <assign location="before" expr="old.rows"/>
           <assign location="w.same" expr="w.task !== scim_task.create &amp;&amp; SameRows(before, rows) &amp;&amp; len(begins) === 0 &amp;&amp; len(ends) === 0"/>
         </if>
         <!-- A precondition that fails is no failure for a request that would
@@ -1587,9 +1614,9 @@
                 <assign location="w.detail" expr="'A filter compares no attribute this server keeps.'"/>
               <else/>
                 <assign location="attribute" expr="known[low]"/>
-                <assign location="long" expr="LowerText(term.operand)"/>
-                <assign location="w.operand" expr="long"/>
-                <if cond="long !== 'true' &amp;&amp; long !== 'false'">
+                <assign location="folded" expr="LowerText(term.operand)"/>
+                <assign location="w.operand" expr="folded"/>
+                <if cond="folded !== 'true' &amp;&amp; folded !== 'false'">
                   <if cond="len(term.operand) + 11 &gt; _x.limits.scim_quoted">
                     <assign location="w.status" expr="400"/>
                     <assign location="w.fault" expr="'invalidFilter'"/>
@@ -1633,8 +1660,8 @@
                     <assign location="test.exact" expr="attribute.exact"/>
                     <assign location="test.text" expr="w.operand"/>
                     <if cond="!attribute.exact">
-                      <assign location="long" expr="LowerText(w.operand)"/>
-                      <assign location="test.text" expr="long"/>
+                      <assign location="folded" expr="LowerText(w.operand)"/>
+                      <assign location="test.text" expr="folded"/>
                     </if>
                     <sce:append target="tests" expr="test"/>
                     <if cond="attribute.key === 'username'">
@@ -1666,15 +1693,15 @@
           </if>
           <foreach array="candidates" item="candidate">
             <assign location="w.fits" expr="true"/>
-            <foreach array="tests" item="test">
+            <foreach array="tests" item="asked_test">
               <assign location="w.hit" expr="false"/>
               <foreach array="accounts[candidate].rows" item="asked_row">
-                <if cond="!w.hit &amp;&amp; asked_row.attribute === test.key">
-                  <if cond="test.exact">
-                    <assign location="w.hit" expr="asked_row.text === test.text"/>
+                <if cond="!w.hit &amp;&amp; asked_row.attribute === asked_test.key">
+                  <if cond="asked_test.exact">
+                    <assign location="w.hit" expr="asked_row.text === asked_test.text"/>
                   <else/>
-                    <assign location="long" expr="LowerText(asked_row.text)"/>
-                    <assign location="w.hit" expr="long === test.text"/>
+                    <assign location="folded" expr="LowerText(asked_row.text)"/>
+                    <assign location="w.hit" expr="folded === asked_test.text"/>
                   </if>
                 </if>
               </foreach>
@@ -1702,15 +1729,15 @@
           </if>
           <foreach array="group_candidates" item="candidate">
             <assign location="w.fits" expr="true"/>
-            <foreach array="tests" item="test">
+            <foreach array="tests" item="asked_test">
               <assign location="w.hit" expr="false"/>
               <foreach array="groups[candidate].rows" item="asked_row">
-                <if cond="!w.hit &amp;&amp; asked_row.attribute === test.key">
-                  <if cond="test.exact">
-                    <assign location="w.hit" expr="asked_row.text === test.text"/>
+                <if cond="!w.hit &amp;&amp; asked_row.attribute === asked_test.key">
+                  <if cond="asked_test.exact">
+                    <assign location="w.hit" expr="asked_row.text === asked_test.text"/>
                   <else/>
-                    <assign location="long" expr="LowerText(asked_row.text)"/>
-                    <assign location="w.hit" expr="long === test.text"/>
+                    <assign location="folded" expr="LowerText(asked_row.text)"/>
+                    <assign location="w.hit" expr="folded === asked_test.text"/>
                   </if>
                 </if>
               </foreach>
@@ -2104,11 +2131,25 @@
           <if cond="w.status === 0">
             <if cond="w.listing">
               <assign location="value.of" expr="position"/>
+              <sce:clear target="stored"/>
               <if cond="w.people">
-                <assign location="made" expr="accounts[shown_id]"/>
+                <assign location="made.version" expr="accounts[shown_id].version"/>
+                <assign location="made.created" expr="accounts[shown_id].created"/>
+                <assign location="made.modified" expr="accounts[shown_id].modified"/>
+                <assign location="made.members" expr="accounts[shown_id].members"/>
+                <foreach array="accounts[shown_id].rows" item="stored_row">
+                  <sce:append target="stored" expr="stored_row"/>
+                </foreach>
               <else/>
-                <assign location="made" expr="groups[shown_id]"/>
+                <assign location="made.version" expr="groups[shown_id].version"/>
+                <assign location="made.created" expr="groups[shown_id].created"/>
+                <assign location="made.modified" expr="groups[shown_id].modified"/>
+                <assign location="made.members" expr="groups[shown_id].members"/>
+                <foreach array="groups[shown_id].rows" item="stored_row">
+                  <sce:append target="stored" expr="stored_row"/>
+                </foreach>
               </if>
+              <assign location="made.rows" expr="stored"/>
             </if>
             <if cond="len(said) + 16 &gt; _x.limits.http_answer_nodes">
               <assign location="w.status" expr="507"/>
@@ -2156,7 +2197,7 @@
               <sce:append target="said" expr="value"/>
             </if>
             <assign location="w.opened" expr="false"/>
-            <assign location="w.extension" expr="false"/>
+            <assign location="w.in_urn" expr="false"/>
             <assign location="w.nth" expr="0"/>
             <foreach array="made.rows" item="shown_row">
               <if cond="w.status === 0 &amp;&amp; has(known, shown_row.attribute)">
@@ -2171,7 +2212,7 @@
                     <!-- The object or the list that holds the value stands
                          before the first value it holds. -->
                     <if cond="attribute.schema === scim_schema.enterprise">
-                      <if cond="!w.extension">
+                      <if cond="!w.in_urn">
                         <assign location="value.a" expr="'urn:ietf:params:scim:schemas:extension:enterprise:2.0:User'"/>
                         <assign location="value.i" expr="-1"/>
                         <assign location="value.b" expr="''"/>
@@ -2180,7 +2221,7 @@
                         <assign location="value.kind" expr="json_kind.object"/>
                         <assign location="value.text" expr="''"/>
                         <sce:append target="said" expr="value"/>
-                        <assign location="w.extension" expr="true"/>
+                        <assign location="w.in_urn" expr="true"/>
                       </if>
                       <if cond="w.another &amp;&amp; attribute.part !== ''">
                         <assign location="value.a" expr="'urn:ietf:params:scim:schemas:extension:enterprise:2.0:User'"/>
@@ -2352,10 +2393,15 @@
           <!-- The groups the account was a member of, each changed by its
                going. -->
           <foreach array="leaves" item="leave">
-            <assign location="group" expr="groups[leave.group]"/>
-            <assign location="group.version" expr="group.version + 1"/>
+            <sce:clear target="stored"/>
+            <foreach array="groups[leave.group].rows" item="stored_row">
+              <sce:append target="stored" expr="stored_row"/>
+            </foreach>
+            <assign location="group.version" expr="groups[leave.group].version + 1"/>
+            <assign location="group.created" expr="groups[leave.group].created"/>
             <assign location="group.modified" expr="request.at"/>
-            <assign location="group.members" expr="group.members - 1"/>
+            <assign location="group.members" expr="groups[leave.group].members - 1"/>
+            <assign location="group.rows" expr="stored"/>
             <sce:put target="groups" key="leave.group" expr="group"/>
             <sce:remove target="memberships" key="leave"/>
             <assign location="w.group_version" expr="'' + group.version"/>
@@ -2377,9 +2423,10 @@
             <param name="at" expr="request.at"/>
           </send>
           <if cond="w.old_chosen !== ''">
+            <assign location="revoked" expr="w.old_chosen"/>
             <send type="sce:revocation" event="person.revoked">
               <param name="issuer" expr="issuer"/>
-              <param name="subject" expr="w.old_chosen"/>
+              <param name="subject" expr="revoked"/>
             </send>
           </if>
         <elseif cond="w.task === scim_task.remove"/>
@@ -2419,15 +2466,17 @@
             <!-- The subject the account had and has no longer, and the one it
                  has once it is inactive: neither is vouched for. -->
             <if cond="w.old_chosen !== '' &amp;&amp; w.new_chosen !== w.old_chosen">
+              <assign location="revoked" expr="w.old_chosen"/>
               <send type="sce:revocation" event="person.revoked">
                 <param name="issuer" expr="issuer"/>
-                <param name="subject" expr="w.old_chosen"/>
+                <param name="subject" expr="revoked"/>
               </send>
             </if>
             <if cond="w.active !== 'true' &amp;&amp; w.new_chosen !== ''">
+              <assign location="revoked" expr="w.new_chosen"/>
               <send type="sce:revocation" event="person.revoked">
                 <param name="issuer" expr="issuer"/>
-                <param name="subject" expr="w.new_chosen"/>
+                <param name="subject" expr="revoked"/>
               </send>
             </if>
           </if>
@@ -2441,10 +2490,11 @@
                account it does not: the group is said first, then the members
                that go, then those that come. -->
           <if cond="old.version === 0 || w.new_chosen !== w.old_chosen || w.new_display !== w.old_display">
+            <assign location="group_name" expr="w.new_display"/>
             <send type="sce:journal" event="directory.group_changed" sce:origin="w.id" sce:version="w.version">
               <param name="group" expr="w.id"/>
               <param name="key" expr="key"/>
-              <param name="name" expr="w.new_display"/>
+              <param name="name" expr="group_name"/>
               <param name="at" expr="request.at"/>
             </send>
           </if>
@@ -2630,6 +2680,7 @@
       <sce:clear target="values"/>
       <sce:clear target="rows"/>
       <sce:clear target="before"/>
+      <sce:clear target="stored"/>
       <sce:clear target="came"/>
       <sce:clear target="left"/>
       <sce:clear target="begins"/>
@@ -2653,10 +2704,12 @@
       <assign location="why" expr="null"/>
       <assign location="put" expr="put_outcome.inserted"/>
       <assign location="low" expr="''"/>
-      <assign location="long" expr="''"/>
+      <assign location="folded" expr="''"/>
       <assign location="quoted" expr="''"/>
       <assign location="stamp" expr="''"/>
       <assign location="person" expr="null"/>
+      <assign location="revoked" expr="''"/>
+      <assign location="group_name" expr="''"/>
       <assign location="key" expr="null"/>
       <assign location="etag" expr="null"/>
       <assign location="location" expr="null"/>

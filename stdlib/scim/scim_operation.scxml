@@ -6,8 +6,8 @@
   3.5.2), found in the body of its request: `known` once its `op` was read as one
   of the three, whether it has a `path` and which, and whether its `value` is
   something other than null. `first` is the place of the operation among the
-  values of the body, and its own value stands from the place `from` up to the
-  place `to`, 0 where the operation states none.
+  values of the body, and its own value stands from the place `begins` up to the
+  place `ends`, 0 where the operation states none.
 
   A create and a replace are carried out as one `add` without a path whose value
   is the body.
@@ -26,7 +26,7 @@
     <data id="path" sce:type="string[json_text=4096]" sce:direction="in" sce:sensitivity="personal"/>
     <data id="valued" sce:type="bool" sce:direction="in"/>
     <data id="first" sce:type="uint32" sce:direction="in"/>
-    <data id="from" sce:type="uint32" sce:direction="in"/>
-    <data id="to" sce:type="uint32" sce:direction="in"/>
+    <data id="begins" sce:type="uint32" sce:direction="in"/>
+    <data id="ends" sce:type="uint32" sce:direction="in"/>
   </datamodel>
 </scxml>

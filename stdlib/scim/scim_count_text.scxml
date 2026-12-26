@@ -12,8 +12,7 @@
        sce:kind="codec"
        name="scim_count_text"
        sce:encoding="grammar"
-       sce:type="record:ScimCount"
-       sce:encode-may-fail="true">
+       sce:type="record:ScimCount">
   <sce:import kind="event-schema" src="scim_count.scxml" as="ScimCount"/>
   <sce:token name="number" regexp="-?[0-9]+" value="decimal"/>
   <sce:rule name="count" type="record:ScimCount">

@@ -108,7 +108,7 @@
     <data id="with_members" sce:type="bool" sce:direction="in"/>
     <data id="place" sce:type="string[http_location=1024]" sce:direction="in"/>
     <data id="extended" sce:type="bool" sce:direction="in"/>
-    <data id="extension" sce:type="bool" sce:direction="in"/>
+    <data id="in_urn" sce:type="bool" sce:direction="in"/>
     <data id="opened" sce:type="bool" sce:direction="in"/>
     <data id="another" sce:type="bool" sce:direction="in"/>
     <data id="owner_key" sce:type="string[scim_key=256]" sce:direction="in"/>
