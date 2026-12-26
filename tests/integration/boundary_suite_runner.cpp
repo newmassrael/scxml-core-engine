@@ -8,7 +8,7 @@
 // from sce-build/tests/fixtures/test_profile/boundary/boundary_suite.scxml; this
 // file only makes it a program, as runtime_suite_runner.cpp does for
 // runtime_suite. The Rust twin is
-// backends/rust/tests/src/bin/boundary_suite_runner.rs.
+// backends/rust/suite-runners/src/bin/boundary_suite_runner.rs.
 //
 //   boundary_suite_runner --trace-dir <dir> --log-dir <dir>
 //       [--world <feature>,...] [--module-parameter <id>=<value>]...

@@ -4,8 +4,8 @@
 // An input a Rust machine's host provides and the instant a turn opened at (docs/adr/0172,
 // D1 to D3; docs/SCE_ACCEPTED_SUBSET.md §2.15, "An input the host provides" and "The
 // turn's instant"), run with no script engine on a manual clock. The machine is generated
-// from `sce-build/tests/fixtures/static_datamodel/static_lease.scxml` by the crate's build
-// script (the `rust-static-datamodel` tree).
+// from `sce-build/tests/fixtures/static_datamodel/static_lease.scxml` by the build script
+// of `sce-rust-scenarios` (tree `rust-static-datamodel`).
 //
 // The machine keeps a lease re-armed lazily: the host writes the instant the peer was last
 // heard into its own row on every receipt, and the lease's event, when it comes due, reads
@@ -17,7 +17,7 @@
 use std::cell::Cell;
 
 use sce_rust_runtime::{Engine, SceClock};
-use sce_rust_tests::integration::static_datamodel::static_lease_sm::{
+use sce_rust_scenarios::integration::static_datamodel::static_lease_sm::{
     StaticLeaseActions, StaticLeasePolicy,
 };
 

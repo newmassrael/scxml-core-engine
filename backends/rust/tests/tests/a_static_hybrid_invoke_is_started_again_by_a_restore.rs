@@ -20,7 +20,7 @@
 
 use sce_rust_runtime::saved_state::{SavedInvokes, SavedState};
 use sce_rust_runtime::{Engine, SceClock};
-use sce_rust_tests::integration::static_datamodel::static_invoke_hybrid_saved_sm::{
+use sce_rust_scenarios::integration::static_datamodel::static_invoke_hybrid_saved_sm::{
     StaticInvokeHybridSavedPersist, StaticInvokeHybridSavedPolicy, StaticInvokeHybridSavedState,
 };
 

@@ -139,7 +139,7 @@ fn a_run_of_test_403c_is_the_recorded_run_of_its_model() {
 /// variables with it, as every lane's is.
 #[test]
 fn a_run_of_the_overflow_scenario_is_the_recorded_run_of_its_model() {
-    use sce_rust_tests::integration::static_datamodel::static_overflow_sm::{
+    use sce_rust_scenarios::integration::static_datamodel::static_overflow_sm::{
         StaticOverflowPersist, StaticOverflowPolicy,
     };
     let trace = scenario_run(Engine::new(StaticOverflowPolicy::new()), |engine| {
@@ -158,7 +158,7 @@ fn a_run_of_the_overflow_scenario_is_the_recorded_run_of_its_model() {
 /// saturates and ends, is the recorded run of its model.
 #[test]
 fn a_run_of_the_wrapping_scenario_is_the_recorded_run_of_its_model() {
-    use sce_rust_tests::integration::static_datamodel::static_wrapping_counter_sm::{
+    use sce_rust_scenarios::integration::static_datamodel::static_wrapping_counter_sm::{
         StaticWrappingCounterPersist, StaticWrappingCounterPolicy,
     };
     let trace = scenario_run(Engine::new(StaticWrappingCounterPolicy::new()), |engine| {

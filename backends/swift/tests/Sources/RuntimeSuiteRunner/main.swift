@@ -6,7 +6,7 @@
 // others. The program is the suite's unit's entry, `RuntimeSuite.main()`, which sce-codegen writes from
 // sce-build/tests/fixtures/test_profile/runtime/runtime_suite.scxml into `StaticDatamodelMachines`; this
 // target only makes it a program, as a package that holds a generated suite does. The Rust twin is
-// backends/rust/tests/src/bin/runtime_suite_runner.rs, the C++ one tests/integration/runtime_suite_runner.cpp.
+// backends/rust/suite-runners/src/bin/runtime_suite_runner.rs, the C++ one tests/integration/runtime_suite_runner.cpp.
 //
 //   RuntimeSuiteRunner --trace-dir <dir> --log-dir <dir> [--world <feature>,...] [--module-parameter <id>=<value>]...
 

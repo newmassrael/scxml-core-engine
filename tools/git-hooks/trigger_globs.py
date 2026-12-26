@@ -1130,41 +1130,72 @@ def climbs_between(crate: str, code: str) -> bool:
     return False
 
 
-def _build_script_reads(repo_root: Path, crate: str) -> tuple[list[str], list[str]]:
+def _build_script_code(repo_root: Path, crate: str) -> list[str]:
+    """What cargo builds of each source of the build script of `crate`
+    (`_built_code`), none for a crate with no build script."""
     script, _ = cargo_build_targets(repo_root, crate)
     if script is None:
+        return []
+    found = []
+    for source in rust_module_walk(repo_root, [script])[1]:
+        try:
+            found.append(_built_code((repo_root / source).read_text(encoding="utf-8")))
+        except (OSError, UnicodeDecodeError):
+            continue
+    return found
+
+
+def trees_named_in(repo_root: Path, code: list[str]) -> list[str]:
+    """The trees a build script names that has any written (`_WRITES_TREES`), of
+    `code`, its sources (`_build_script_code`): each word of a string of it that
+    is the name of a manifest under `TREE_MANIFESTS`, once."""
+    if not any(_WRITES_TREES in text for text in code):
+        return []
+    tracked = set(tracked_paths(repo_root, TREE_MANIFESTS))
+    return list(dict.fromkeys(
+        word for text in code for word in _RUST_PATH_LITERAL.findall(text)
+        if f"{TREE_MANIFESTS}/{word}.toml" in tracked))
+
+
+def trees_of_two_crates(repo_root: Path) -> dict[str, list[str]]:
+    """Each tree the build scripts of two crates or more have written, with the
+    directories of those crates, over every crate the checkout holds."""
+    writers: dict[str, list[str]] = {}
+    for manifest in tracked_paths(repo_root, "*Cargo.toml"):
+        crate = posixpath.dirname(manifest) or "."
+        for tree in trees_named_in(repo_root, _build_script_code(repo_root, crate)):
+            writers.setdefault(tree, []).append(crate)
+    return {tree: crates for tree, crates in sorted(writers.items())
+            if len(crates) > 1}
+
+
+def _build_script_reads(repo_root: Path, crate: str) -> tuple[list[str], list[str]]:
+    code_of_script = _build_script_code(repo_root, crate)
+    if not code_of_script:
         return [], []
     ordered = sorted(tracked_paths(repo_root))
     tracked = set(ordered)
     directories = tracked_directories(ordered)
     globs: list[str] = []
     listed: list[str] = []
-    trees: list[str] = []
-    writes_trees = False
-    for source in rust_module_walk(repo_root, [script])[1]:
-        try:
-            code = _built_code((repo_root / source).read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError):
-            continue
+    for code in code_of_script:
         if climbs_between(crate, code):
             return ["**"], []
-        writes_trees |= _WRITES_TREES in code
         for word in dict.fromkeys(_RUST_PATH_LITERAL.findall(code)):
             if not set(word.split("/")) - {"", ".", ".."}:
                 continue
-            if f"{TREE_MANIFESTS}/{word}.toml" in tracked:
-                trees.append(word)
             for base in (crate, ""):
                 path = posixpath.normpath(posixpath.join(base, word))
                 if path in tracked:
                     globs.append(path)
                 elif path in directories:
                     globs.append(f"{path}/**")
-    if writes_trees:
+    trees = trees_named_in(repo_root, code_of_script)
+    if any(_WRITES_TREES in code for code in code_of_script):
         if not trees:
             return ["**"], []
         globs.append(f"{TREE_MANIFESTS}/**")
-    for tree in dict.fromkeys(trees):
+    for tree in trees:
         reads, members = tree_reads(repo_root, tree, tracked, directories)
         globs.extend(reads)
         listed.extend(members)
@@ -1498,6 +1529,28 @@ def cargo_reads_beside(repo_root: Path, crates, in_workspace=True) -> list[str]:
             reads.extend(f"{listed}**" for listed
                          in build_script_reads(repo_root, crate)[1])
     return list(dict.fromkeys(reads))
+
+
+def cargo_lone_targets(repo_root: Path) -> list[str]:
+    """For each package cargo loads that has no `src/lib.rs` nor `src/main.rs`
+    and whose manifest has no table of a target, the first of the targets cargo
+    finds in the directories it lists, sorted. cargo refuses to load a package it
+    finds no target of ("no targets specified in the manifest"), whatever it
+    builds, and one is enough. A build that is given files alone needs it for
+    the reason `cargo_named_targets` says."""
+    lone: list[str] = []
+    for package in cargo_loaded_packages(repo_root):
+        tables = {table for table, _
+                  in cargo_manifest_lines(repo_root, package) or ()}
+        tracked = tracked_paths(repo_root, package)
+        if tables & {"lib", *CARGO_TARGET_DIRS} or any(
+                f"{package}/src/{root}.rs" in tracked for root in ("lib", "main")):
+            continue
+        found = [path for folder in CARGO_DISCOVERED_DIRS for path in tracked
+                 if path.startswith(f"{package}/{folder}/") and re.fullmatch(
+                     r"[^/]+\.rs|[^/]+/main\.rs", path[len(f"{package}/{folder}/"):])]
+        lone.extend(found[:1])
+    return sorted(lone)
 
 
 def cargo_named_targets(repo_root: Path) -> list[str]:

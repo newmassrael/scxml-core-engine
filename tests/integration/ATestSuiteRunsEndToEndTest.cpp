@@ -168,7 +168,7 @@ TEST(ATestSuite, FailsAJobTheSystemUnderTestAnswersWithAFailure) {
 /// The test log every runtime writes of `answers_the_job` in a world with no
 /// feature, answered with success: one file the C++ and the Rust runs are both
 /// held to (`a_generated_test_case_writes_its_test_log` in
-/// backends/rust/tests/tests/a_test_suite_runs_through_its_runner.rs), so the
+/// backends/rust/suite-runners/tests/a_test_suite_runs_through_its_runner.rs), so the
 /// agreement of the backends is one set of bytes. The file ends in a newline,
 /// which no canonical text holds, so it is read without it.
 std::string sharedLog(const std::string &testCase) {

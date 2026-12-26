@@ -13,5 +13,5 @@
 //! ```
 
 fn main() -> std::process::ExitCode {
-    sce_rust_tests::integration::static_datamodel::unreadable_octets_suite::main()
+    sce_rust_scenarios::integration::static_datamodel::unreadable_octets_suite::main()
 }

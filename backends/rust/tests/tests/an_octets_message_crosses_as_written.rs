@@ -12,9 +12,9 @@
 // which no codec reads, the probe's octets are sent back and pass, any others
 // fail, one past the bound of the type among them, whose record holds every one
 // of its octets (amendment of 2026-12-26). The suite and its configurations are
-// what sce-codegen writes into `src/integration/static_datamodel/` (the crate's
-// build script, tree `rust-static-datamodel`); only the system adapter, which
-// plays the system under test, is written here.
+// what sce-codegen writes into the module `static_datamodel` (the build script of
+// `sce-rust-scenarios`, tree `rust-static-datamodel`); only the system adapter,
+// which plays the system under test, is written here.
 
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -24,7 +24,7 @@ use sce_rust_runtime::test::{
     LogKind, Message, Recorded, RecordingAdapter, SystemAdapter, TraceMessage, TracePayload,
     Verdict,
 };
-use sce_rust_tests::integration::static_datamodel::{
+use sce_rust_scenarios::integration::static_datamodel::{
     octets_message_configuration, octets_message_echo_configuration, octets_message_suite,
 };
 

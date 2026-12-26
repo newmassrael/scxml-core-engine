@@ -423,7 +423,7 @@ What is in place, on Rust:
 - The tests. The trace of `answers_the_job`, `sce-build/tests/fixtures/test_profile/runtime/traces/answers_the_job.json`,
   is the input the Rust suite runner's test adapter gives that test case, as a file; the generated `runtime_suite`
   replayed from it writes `expected_logs/answers_the_job.json` byte for byte, through `run_suite_with_traces` and
-  through the program (`backends/rust/tests/tests/a_test_suite_runs_through_its_runner.rs`). The configuration of
+  through the program (`backends/rust/suite-runners/tests/a_test_suite_runs_through_its_runner.rs`). The configuration of
   `sce-build/tests/fixtures/test_profile/trace_forms/` takes on its system port a record of every form of the
   canonical value (`order_placed`, `job_status` and `form_extras`), so its unit's reader and writer of each form are
   compiled; a value of each reads back from the text its writer gives, a malformed spelling of each is refused by
@@ -634,7 +634,7 @@ to it, so a change of native behaviour shows in SCE before it reaches the lane. 
 
   The suite's Rust runner, `boundary_suite_runner`, replays the directory and each log is held to its expected log
   and each record to its expected record, `expected_records/<test case>.json` (docs/adr/0102, C-8), and the records
-  it writes replay to the same logs (`backends/rust/tests/tests/the_corpus_replays_to_its_expected_logs.rs`, which
+  it writes replay to the same logs (`backends/rust/suite-runners/tests/the_corpus_replays_to_its_expected_logs.rs`, which
   holds `job_suite`, `orders_suite` and `nested_suite` the same way); `sce-codegen check-trace` holds each
   trace to fit the suite, and the validator holds its export (`a_ttcn3_export_is_validated_apart_from_the_exporter`).
   The expected logs and records are written by the Rust runner, `scripts/regen_corpus_expected_logs.sh`, and

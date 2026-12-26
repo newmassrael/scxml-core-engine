@@ -8,7 +8,7 @@
 // and log files are read. The program is tests/integration/runtime_suite_runner.cpp,
 // whose path the build gives as SCE_RUNTIME_SUITE_RUNNER. The twin of the Rust
 // `the_suites_runner_program_writes_the_log_of_each_trace`
-// (backends/rust/tests/tests/a_test_suite_runs_through_its_runner.rs).
+// (backends/rust/suite-runners/tests/a_test_suite_runs_through_its_runner.rs).
 
 #include <gtest/gtest.h>
 

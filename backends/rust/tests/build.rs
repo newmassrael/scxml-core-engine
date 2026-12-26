@@ -1,15 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 //
-// build.rs for the Rust test crate: the three trees it compiles are build
+// build.rs for the Rust test crate: the two trees it compiles are build
 // outputs (docs/adr/0097), written into OUT_DIR by their declared actions
 // (tools/codegen/trees/<tree>.toml) through this machine's action cache, and
 // declared as modules from what was placed:
 //
 //   - `rust-w3c`: the W3C machines, the module `generated` of src/lib.rs, and
 //     a test file each, the modules of the one target tests/w3c.rs;
-//   - `rust-integration` and `rust-static-datamodel`: a directory each under
-//     src/integration, the modules src/integration/mod.rs declares.
+//   - `rust-integration`: a directory for each document under src/integration,
+//     the modules src/integration/mod.rs declares.
+//
+// The machines of datamodel="sce-static" the tests here run are those of
+// `sce-rust-scenarios`, whose build script has their tree written: a tree is
+// written by one crate, which compiles it for the others too.
 //
 // This script is the generator of each action it runs: Cargo builds no binary
 // of another package for a build script, so it links sce-build with its
@@ -22,7 +26,7 @@ use sce_build::action::build_script::{
 };
 
 /// The trees this crate compiles.
-const TREES: &[&str] = &["rust-w3c", "rust-integration", "rust-static-datamodel"];
+const TREES: &[&str] = &["rust-w3c", "rust-integration"];
 
 /// Each file of declarations the crate includes, and the directory, under the
 /// checkout's root, whose placed modules it declares.

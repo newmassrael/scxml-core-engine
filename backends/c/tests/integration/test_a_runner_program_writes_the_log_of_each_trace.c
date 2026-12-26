@@ -12,7 +12,7 @@
 // (tests/integration/ATestSuiteRunsEndToEndTest.cpp) and
 // ARunnerProgramWritesTheLogOfEachTraceTest.cpp, and through them of the Rust
 // `the_suites_runner_program_writes_the_log_of_each_trace`
-// (backends/rust/tests/tests/a_test_suite_runs_through_its_runner.rs).
+// (backends/rust/suite-runners/tests/a_test_suite_runs_through_its_runner.rs).
 //
 // A hosted POSIX program: it starts a process and waits for it, names its
 // scratch directories by its process id, makes them through the runtime's

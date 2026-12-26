@@ -1640,6 +1640,8 @@ inputs = [
     "tests/server/build.rs",
     "tests/server/src/lib.rs",
     "tests/server/src/main.rs",
+    # one target of a package that has no library and names none, which cargo loads no workspace without
+    "backends/rust/suite-runners/src/bin/boundary_suite_runner.rs",
     # the targets a manifest names without a path
     "backends/rust/forge-runtime/tests/an_inline_list_is_projected_onto_the_heap_in_a_stack_of_twice_its_size.rs",
     "backends/rust/mesh/examples/https_echo.rs",

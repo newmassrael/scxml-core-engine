@@ -44,14 +44,14 @@ use sce_rust_runtime::{
     IScriptEngine, InboxInput, InboxInputOf, InboxRefusal, InboxWaker, SceClock, StatePolicy,
     StdHal,
 };
-use sce_rust_tests::integration::host_processor::{
-    InboxProbeEvent as Event, InboxProbePolicy as Policy,
-};
-use sce_rust_tests::integration::static_datamodel::static_invoke_ending_order_sm::{
+use sce_rust_scenarios::integration::static_datamodel::static_invoke_ending_order_sm::{
     StaticInvokeEndingOrderActions, StaticInvokeEndingOrderEvent, StaticInvokeEndingOrderPolicy,
 };
-use sce_rust_tests::integration::static_datamodel::static_invoke_tree_sm::{
+use sce_rust_scenarios::integration::static_datamodel::static_invoke_tree_sm::{
     StaticInvokeTreePersist, StaticInvokeTreePolicy,
+};
+use sce_rust_tests::integration::host_processor::{
+    InboxProbeEvent as Event, InboxProbePolicy as Policy,
 };
 
 /// The type the fixture was generated for (`--host-invoker` in

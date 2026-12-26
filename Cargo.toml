@@ -57,6 +57,8 @@ members = [
     # with the machine its node hosts, and the server it reaches.
     "backends/rust/browser-node/kit/machine",
     "backends/rust/scenarios",
+    # The runner programs of the generated test suites, over the machines of the scenario replay.
+    "backends/rust/suite-runners",
     "backends/rust/host-features",
     # The network transport of the host features' HTTP operation, with its destination policy
     # (docs/adr/0109, decision D4).

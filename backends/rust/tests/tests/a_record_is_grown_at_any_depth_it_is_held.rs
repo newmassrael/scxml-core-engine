@@ -12,13 +12,13 @@
 // their defaults. The C++ half is tests/integration/ARecordIsGrownAtAnyDepthItIsHeldTest.cpp.
 //
 // Both machines are generated from sce-build/tests/fixtures/static_datamodel/ by the
-// crate's build script (tree `rust-static-datamodel`).
+// build script of `sce-rust-scenarios` (tree `rust-static-datamodel`).
 
 use sce_rust_runtime::json::{self, Value};
 use sce_rust_runtime::saved_state::{PersistentPolicy, SavedState};
 use sce_rust_runtime::{Engine, SceClock};
-use sce_rust_tests::integration::static_datamodel::static_grow_1_sm::StaticGrow1Policy;
-use sce_rust_tests::integration::static_datamodel::static_grow_2_sm::StaticGrow2Policy;
+use sce_rust_scenarios::integration::static_datamodel::static_grow_1_sm::StaticGrow1Policy;
+use sce_rust_scenarios::integration::static_datamodel::static_grow_2_sm::StaticGrow2Policy;
 
 /// The wall-clock moment both machines are saved and restored at.
 const SAVED_AT_MS: u64 = 1_700_000_000_000;

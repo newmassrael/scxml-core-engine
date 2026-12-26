@@ -9,7 +9,7 @@
 // world of every feature, so every trace of the directory is replayed, and hold
 // each log written to its case's expected log byte for byte. The rule is the
 // Rust `assert_every_log_is_its_expected_log`
-// (backends/rust/tests/tests/a_test_suite_runs_through_its_runner.rs).
+// (backends/rust/suite-runners/tests/a_test_suite_runs_through_its_runner.rs).
 
 #pragma once
 

@@ -9,9 +9,9 @@
 // into the frame's record view, which the tester's template matches, and
 // encodes a value of the view back with the codec's own encode. The suite, its
 // configuration, the codecs and the units of their record views are what
-// sce-codegen writes into `src/integration/static_datamodel/` (the crate's
-// build script, tree `rust-static-datamodel`); only the system adapter, which
-// plays the system under test, is written here.
+// sce-codegen writes into the module `static_datamodel` (the build script of
+// `sce-rust-scenarios`, tree `rust-static-datamodel`); only the system
+// adapter, which plays the system under test, is written here.
 
 use std::sync::PoisonError;
 
@@ -21,7 +21,7 @@ use sce_rust_runtime::test::{
     LogKind, Message, Recorded, RecordingAdapter, SystemAdapter, TraceMessage, TracePayload,
     Verdict,
 };
-use sce_rust_tests::integration::static_datamodel::{
+use sce_rust_scenarios::integration::static_datamodel::{
     codec_message_attr_arm, codec_message_attr_body_arm, codec_message_batch_message,
     codec_message_bundle_message, codec_message_configuration, codec_message_envelope_arm,
     codec_message_envelope_message, codec_message_ext_arm, codec_message_frame_arm,

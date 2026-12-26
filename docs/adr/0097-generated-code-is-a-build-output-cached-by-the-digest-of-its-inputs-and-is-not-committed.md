@@ -1746,6 +1746,37 @@ and take 467 s on two.
 
 *Rollback*: revert. The bytes are the same.
 
+## Amendment (2026-12-26): a tree is written by one crate
+
+`rust-static-datamodel` was written by the build scripts of two crates, `sce-rust-tests` and `sce-rust-scenarios`, each
+into its own `OUT_DIR`, and compiled by each. The second generation was meant to be answered by the action cache. Two
+scripts of one build run beside each other, so each found the cache as empty as the other did and ran the 294 actions
+itself. Nothing answers the second compile at all: a check of every target compiled the machines of the tree four times,
+in each library and in its unit tests.
+
+- **One crate has a tree written**, and compiles it. Another that wants the modules depends on that crate and names them
+  there. The machines of `rust-static-datamodel` are those of `sce-rust-scenarios`, which the wasm32 lane builds and
+  which depends on nothing of an operating system. The tests of `sce-rust-tests` that run them stand where they stood.
+- **The runner programs are a package**, `sce-rust-suite-runners` (`backends/rust/suite-runners`): one program for each
+  generated test suite, and the two tests that start them. cargo tells a test the path of a program of its own package
+  alone, so the tests are where the programs are. Neither crate could hold them: one would link the machines of the W3C
+  suite into each, and the other would build eight programs for wasm32.
+- **What the machines run at in a test** is level 0, the level `sce-rust-scenarios` states for the stack its machines
+  are held to (docs/adr/0175, D7).
+- **What holds it.** The registry's self-test, case `a-tree-is-written-by-one-crate`, refuses a tree that the build
+  scripts of two crates of the checkout have written, naming the tree and the crates.
+- **A package with no library is loaded where files alone are given.** The action that makes the generator runs in a
+  copy of its inputs, and cargo refuses to load a workspace with a package it finds no target of. Its inputs name one
+  program of such a package, and `cargo_lone_targets` of `tools/git-hooks/trigger_globs.py` says which, held to
+  `bx.toml` by the case `the-generator-is-built-once-for-a-landing`.
+
+Measured before it, on 2026-12-26 in the compile of the workspace a landing waits for: the build script of
+`sce-rust-tests`, which writes two other trees too, took 147 CPU seconds, and that of `sce-rust-scenarios`, which writes
+this one alone, 235. One of the two generations is gone from each such compile, and one of the two compiles of its
+machines.
+
+*Rollback*: revert. The tree is generated and compiled by both crates again.
+
 ## References
 
 - `scripts/regen_all_committed_trees.sh`, `scripts/lib/sce_generated_tree.sh`, `bx.toml` `[actions.regen-*]` and

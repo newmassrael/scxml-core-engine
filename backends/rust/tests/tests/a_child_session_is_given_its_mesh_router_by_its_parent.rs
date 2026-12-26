@@ -16,7 +16,7 @@ use sce_rust_runtime::{
     mesh_event_metadata, ChildMeshRouter, Engine, HostInvokeEvent, HostInvokeResponse,
     HostSendRequest, HostSendResponse, MeshCall, SceClock,
 };
-use sce_rust_tests::integration::static_datamodel::static_child_mesh_sm::{
+use sce_rust_scenarios::integration::static_datamodel::static_child_mesh_sm::{
     StaticChildMeshPersist, StaticChildMeshPolicy,
 };
 use std::sync::{Arc, Mutex};

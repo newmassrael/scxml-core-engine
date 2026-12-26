@@ -14,5 +14,5 @@
 //! ```
 
 fn main() -> std::process::ExitCode {
-    sce_rust_tests::integration::static_datamodel::runtime_suite::main()
+    sce_rust_scenarios::integration::static_datamodel::runtime_suite::main()
 }

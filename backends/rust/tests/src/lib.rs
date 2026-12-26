@@ -10,9 +10,9 @@
 //! - [`generated`]: the W3C state machines, the tree `rust-w3c`
 //!   (`tools/codegen/trees/rust-w3c.toml`), which `build.rs` writes into
 //!   `OUT_DIR` and declares in `generated.rs` there (docs/adr/0097).
-//! - [`integration`]: hand-curated non-W3C-IRP fixtures, the trees
-//!   `rust-integration` and `rust-static-datamodel`, written and declared
-//!   the same way. Its `mod.rs` is hand-authored.
+//! - [`integration`]: hand-curated non-W3C-IRP fixtures, the tree
+//!   `rust-integration`, written and declared the same way. Its `mod.rs` is
+//!   hand-authored.
 //! - [`transition_function_equivalence`]: the drive that holds a generated
 //!   machine to the transition function generated beside it, which the
 //!   drivers of the stems that declare one (`docs/SCE_TRANSITION_FUNCTION.md`)

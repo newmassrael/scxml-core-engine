@@ -11,10 +11,10 @@
 // elements and never how many there may be, so one saved state means one thing
 // on every storage.
 //
-// The machines are written into OUT_DIR by the crate's build script (build.rs,
-// tree `rust-static-datamodel`, the module `static_datamodel_ap`).
+// The machines are written by the build script of `sce-rust-scenarios` (tree
+// `rust-static-datamodel`, the module `static_datamodel_ap`).
 
 use sce_rust_scenarios::integration::static_datamodel as scenarios_tree;
-use sce_rust_tests::integration::static_datamodel_ap as tree;
+use sce_rust_scenarios::integration::static_datamodel_ap as tree;
 
 include!("static_scenarios/replay.rs");

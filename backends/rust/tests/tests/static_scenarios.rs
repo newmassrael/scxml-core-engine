@@ -12,13 +12,13 @@
 // saved state, the text every backend saves byte for byte, so one scenario
 // judges every backend by the same answer and needs no per-type glue.
 //
-// The machines are written into OUT_DIR by the crate's build script
-// (build.rs, tree `rust-static-datamodel`).
+// The machines are written by the build script of `sce-rust-scenarios` (tree
+// `rust-static-datamodel`).
 //
 // The replay itself is `sce_rust_scenarios::replay`, the one the wasm32 arm runs
 // too; this file is what picks each machine and its scenario.
 
 use sce_rust_scenarios::integration::static_datamodel as scenarios_tree;
-use sce_rust_tests::integration::static_datamodel as tree;
+use sce_rust_scenarios::integration::static_datamodel as tree;
 
 include!("static_scenarios/replay.rs");

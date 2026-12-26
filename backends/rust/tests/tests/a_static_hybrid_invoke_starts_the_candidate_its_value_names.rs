@@ -23,7 +23,7 @@
 // would stop short of `over`.
 
 use sce_rust_runtime::{Engine, SceClock};
-use sce_rust_tests::integration::static_datamodel::static_invoke_hybrid_sm::StaticInvokeHybridPolicy;
+use sce_rust_scenarios::integration::static_datamodel::static_invoke_hybrid_sm::StaticInvokeHybridPolicy;
 
 fn started() -> Engine<StaticInvokeHybridPolicy> {
     let mut engine = Engine::new(StaticInvokeHybridPolicy::new());

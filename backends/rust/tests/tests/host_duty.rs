@@ -15,7 +15,7 @@
 //! run the machine on a recorder is the entry that says so.
 
 use sce_rust_runtime::{ActionRealization, Engine};
-use sce_rust_tests::integration::static_datamodel::static_host_duty_sm::{
+use sce_rust_scenarios::integration::static_datamodel::static_host_duty_sm::{
     RecordingStaticHostDutyActions, StaticHostDutyActions, StaticHostDutyActionsCall,
     StaticHostDutyPolicy,
 };

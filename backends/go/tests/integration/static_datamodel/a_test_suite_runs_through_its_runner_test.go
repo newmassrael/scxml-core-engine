@@ -16,7 +16,7 @@
 // through the suite's runner program (§4) as a process.
 //
 // Each test is the twin of the Rust case of the same name in
-// backends/rust/tests/tests/a_test_suite_runs_through_its_runner.rs, named
+// backends/rust/suite-runners/tests/a_test_suite_runs_through_its_runner.rs, named
 // `TestATestSuiteRunsThroughItsRunner_<Case>` after it in Pascal case
 // (`runs_every_test_case_of_a_world_with_the_verdict_it_expects` is
 // TestATestSuiteRunsThroughItsRunner_RunsEveryTestCaseOfAWorldWithTheVerdictItExpects),
@@ -222,7 +222,7 @@ func TestATestSuiteRunsThroughItsRunner_FailsAJobTheSystemUnderTestAnswersWithAF
 // suiteAnswersTheJobLog is the test log of the run of answers_the_job that
 // every runtime writes, the one file the Rust, C++ and Kotlin runs are held to
 // too (`a_generated_test_case_writes_its_test_log` in
-// backends/rust/tests/tests/a_test_suite_runs_through_its_runner.rs), so the
+// backends/rust/suite-runners/tests/a_test_suite_runs_through_its_runner.rs), so the
 // agreement of the backends is one set of bytes. The file ends in a newline,
 // which no canonical text holds.
 func suiteAnswersTheJobLog(t *testing.T) string {

@@ -8046,7 +8046,7 @@ this list):
 
 <!-- composed-lowering-harnesses: begin -->
 - `rust`: the tree `tools/codegen/trees/rust-static-datamodel.toml` declares
-  commits the generated machines, and `backends/rust/tests/tests/a_composed_payload_is_read_at_any_depth.rs`
+  the generated machines, which `sce-rust-scenarios` compiles, and `backends/rust/tests/tests/a_composed_payload_is_read_at_any_depth.rs`
   and `backends/rust/tests/tests/a_composed_value_is_sent_by_its_name.rs` drive
   them.
 

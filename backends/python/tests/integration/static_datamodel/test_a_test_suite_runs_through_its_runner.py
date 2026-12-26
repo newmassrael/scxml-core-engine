@@ -12,7 +12,7 @@ committed). Only the system adapter, which plays the system under test, is
 written here.
 
 Each test is the twin of the Rust case of the same name in
-``backends/rust/tests/tests/a_test_suite_runs_through_its_runner.rs``, named
+``backends/rust/suite-runners/tests/a_test_suite_runs_through_its_runner.rs``, named
 ``test_<case>`` after it, itself the twin of the C++ gtest in
 ``tests/integration/ATestSuiteRunsEndToEndTest.cpp``, of the Kotlin
 ``ATestSuiteRunsThroughItsRunnerTest.kt`` and of the Go
@@ -193,7 +193,7 @@ def test_fails_a_job_the_system_under_test_answers_with_a_failure() -> None:
 #: The test log every runtime writes of ``answers_the_job`` in a world with no
 #: feature, answered with success: one file the Rust, C++, Kotlin and Python runs
 #: are held to (``a_generated_test_case_writes_its_test_log`` in
-#: ``backends/rust/tests/tests/a_test_suite_runs_through_its_runner.rs``), so the
+#: ``backends/rust/suite-runners/tests/a_test_suite_runs_through_its_runner.rs``), so the
 #: agreement of the backends is one set of bytes, named by the path every other
 #: reader uses.
 ANSWERS_THE_JOB_LOG = (

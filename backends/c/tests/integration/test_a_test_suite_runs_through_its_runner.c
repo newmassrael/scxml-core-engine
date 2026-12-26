@@ -355,7 +355,7 @@ static void test_fails_a_job_the_system_under_test_answers_with_a_failure(void) 
 // The test log every runtime writes of `test_case` in a world with no feature,
 // answered with success: one file the C11, the C++ and the Rust runs are all
 // held to (`a_generated_test_case_writes_its_test_log` in
-// backends/rust/tests/tests/a_test_suite_runs_through_its_runner.rs), so the
+// backends/rust/suite-runners/tests/a_test_suite_runs_through_its_runner.rs), so the
 // agreement of the backends is one set of bytes. The file ends in a newline,
 // which no canonical text holds, so it is read without it. False when it cannot
 // be read whole, or does not end in one newline.

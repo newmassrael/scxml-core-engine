@@ -3,9 +3,9 @@
 //
 // A Rust machine reads a payload that holds a union by testing its tag
 // (docs/adr/0092, section 6.1), run with no script engine. The
-// machine under `src/integration/static_datamodel/` is generated from
-// `sce-build/tests/fixtures/static_datamodel/static_union.scxml` by the
-// crate's build script (build.rs, tree `rust-static-datamodel`).
+// machine of the module `static_datamodel` is generated from
+// `sce-build/tests/fixtures/static_datamodel/static_union.scxml` by the build
+// script of `sce-rust-scenarios` (tree `rust-static-datamodel`).
 //
 // A delivery is lifted tag first into the machine's own sum (section 4), each
 // branch the tag's test proves reads the fields of its case, a field two cases
@@ -16,7 +16,7 @@
 
 use sce_rust_runtime::saved_state::SavedState;
 use sce_rust_runtime::{Engine, SceClock, StatePolicy};
-use sce_rust_tests::integration::static_datamodel::static_union_sm::{
+use sce_rust_scenarios::integration::static_datamodel::static_union_sm::{
     StaticUnionEvent, StaticUnionPersist, StaticUnionPolicy,
 };
 

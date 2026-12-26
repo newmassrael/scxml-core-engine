@@ -5,7 +5,7 @@
 // slice 6), run end to end by the profile's runtime, `TestCaseRun`. The
 // machines are the statecharts sce-codegen writes from the fixtures under
 // `sce-build/tests/fixtures/test_profile/runtime/` into
-// `src/integration/static_datamodel/` (the crate's build script, build.rs, tree
+// the module `static_datamodel` (the build script of `sce-rust-scenarios`, tree
 // `rust-static-datamodel`), driven only through the doors of
 // §12.3; the configuration, the factory of machines and the system adapter are
 // written here, so that each component is held apart from the generated
@@ -23,7 +23,7 @@ use sce_rust_runtime::test::{
     ComponentMachine, Configuration, Crossing, Duration, Endpoint, Instant, LogKind,
     MachineFactory, Message, ModuleParameters, SystemAdapter, TestCaseResult, TestCaseRun, Verdict,
 };
-use sce_rust_tests::integration::static_datamodel::{
+use sce_rust_scenarios::integration::static_datamodel::{
     answerer_sm, asker_sm, coordinator_sm, idler_sm, job_reply, job_request, ptc_keeper_sm,
     reply_ok,
 };

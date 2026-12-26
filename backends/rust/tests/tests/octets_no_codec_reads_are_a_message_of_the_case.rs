@@ -15,7 +15,7 @@
 // expected logs by `the_corpus_replays_to_its_expected_logs.rs`; here each is
 // handed to a case as a system adapter hands it. The suite and its
 // configurations are what sce-codegen writes into
-// `src/integration/static_datamodel/` (the crate's build script, tree
+// the module `static_datamodel` (the build script of `sce-rust-scenarios`, tree
 // `rust-static-datamodel`); only the system adapter, which plays the system
 // under test, is written here.
 
@@ -25,7 +25,7 @@ use sce_rust_runtime::test::{
     run_suite, run_suite_with_traces, CaseResult, Crossing, Duration, Features, GivenValues,
     Instant, LogKind, Recorded, RecordingAdapter, SystemAdapter, Verdict,
 };
-use sce_rust_tests::integration::static_datamodel::{
+use sce_rust_scenarios::integration::static_datamodel::{
     unreadable_octets_listener_configuration, unreadable_octets_suite,
 };
 

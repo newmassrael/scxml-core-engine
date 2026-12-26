@@ -21,9 +21,9 @@
 //!
 //! What the generated components do when they run is held by
 //! `backends/rust/tests/tests/a_test_component_runs_through_its_doors.rs`,
-//! which compiles them from the same fixtures (the tree
-//! `rust-static-datamodel`, which its crate's build script writes) and runs them through
-//! `sce_rust_runtime::test::TestCaseRun`.
+//! which runs them through `sce_rust_runtime::test::TestCaseRun`, compiled from
+//! the same fixtures (the tree `rust-static-datamodel`, which the build script
+//! of `sce-rust-scenarios` writes).
 
 mod common;
 

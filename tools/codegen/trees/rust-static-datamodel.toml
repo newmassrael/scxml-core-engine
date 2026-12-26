@@ -2,10 +2,10 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 #
 # The Rust machines of datamodel="sce-static" (ADR 0097; SCE Accepted Subset
-# §2.15), compiled with `cargo test -p sce-rust-tests`, so their variables
-# really are fields of the policy and every lowered expression really
-# type-checks; tests/static_datamodel.rs and the scenario replay drive them
-# with no script engine. One flat module directory: a machine names what it
+# §2.15), compiled by sce-rust-scenarios, so their variables really are fields
+# of the policy and every lowered expression really type-checks;
+# backends/rust/tests/tests/static_datamodel.rs and the scenario replay drive
+# them with no script engine. One flat module directory: a machine names what it
 # imports as `super::<name>`, so every unit is generated beside the others,
 # and the module index names each file the actions placed.
 #
@@ -15,10 +15,12 @@
 # `generate` generates it alone. The list of algorithms, records and enums a
 # machine calls is the import closure the generator walks, not a list here.
 #
-# Not committed: a build output of sce-rust-tests and sce-rust-scenarios,
-# whose build scripts write it into their OUT_DIR and declare the module
-# `static_datamodel` over the index placed here (docs/adr/0097, landing 1).
-# Its bytes are the generator's own, so no formatter runs over it.
+# Not committed: a build output of sce-rust-scenarios, whose build script writes
+# it into its OUT_DIR and declares the module `static_datamodel` over the index
+# placed here (docs/adr/0097, landing 1). Its bytes are the generator's own, so
+# no formatter runs over it. The tests of sce-rust-tests (`tests/` below, in
+# backends/rust/tests) and the runner programs of sce-rust-suite-runners run the
+# machines that crate compiled: a tree is written by one crate.
 
 [tree]
 name = "rust-static-datamodel"
@@ -222,9 +224,9 @@ keep = ["*.rs"]
 # tests/a_test_template_matches_its_values.rs matches against values (§11.4,
 # §11.9), with the records, enums and unions they name; the components
 # tests/a_test_component_runs_through_its_doors.rs runs (§12.3); the suites
-# tests/a_test_suite_runs_through_its_runner.rs,
+# backends/rust/suite-runners/tests/a_test_suite_runs_through_its_runner.rs,
 # tests/a_record_reads_back_the_form_it_writes.rs and
-# tests/the_corpus_replays_to_its_expected_logs.rs run (§11.6 to §11.8,
+# backends/rust/suite-runners/tests/the_corpus_replays_to_its_expected_logs.rs run (§11.6 to §11.8,
 # §12.2; docs/SCE_TTCN3_LANE.md §10, §12.2, §12.4), with every test case,
 # configuration, component, port type and record each reaches; and the suite
 # tests/a_codec_message_crosses_its_door.rs runs, whose system port carries a

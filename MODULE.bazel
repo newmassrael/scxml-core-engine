@@ -104,6 +104,7 @@ crate.from_cargo(
         "//:backends/rust/seam-conformance/Cargo.toml",
         "//:backends/rust/server/Cargo.toml",
         "//backends/rust/session-store:Cargo.toml",
+        "//:backends/rust/suite-runners/Cargo.toml",
         "//backends/rust/tensor-graph-reference:Cargo.toml",
         "//:backends/rust/tests/Cargo.toml",
         "//:backends/rust/tls/Cargo.toml",

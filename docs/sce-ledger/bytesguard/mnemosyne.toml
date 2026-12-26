@@ -148,6 +148,10 @@ scan_exclusions = [
     # `backends/rust/tests/` so the wasm32 build can run it. Measured 2026-10-08:
     # no §bytesguard- cite in it; its one section citation is the SCXML ledger's.
     "backends/rust/scenarios/",
+    # The runner programs of the generated test suites (`sce-rust-suite-runners`), taken out
+    # of `backends/rust/tests/`. Measured 2026-12-26 over its 9 Rust sources: no citation of
+    # any ledger.
+    "backends/rust/suite-runners/",
     # The world simulation (`sce-rust-world`). Measured 2026-10-13: no §bytesguard-
     # cite in it; its five section citations are the Mesh ledger's.
     "backends/rust/world/",

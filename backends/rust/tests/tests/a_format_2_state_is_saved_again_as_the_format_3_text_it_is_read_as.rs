@@ -19,10 +19,10 @@
 
 use sce_rust_runtime::saved_state::{SavedState, StateRefusal, FORMAT, FORMAT_2};
 use sce_rust_runtime::{Engine, SceClock};
-use sce_rust_tests::integration::static_datamodel::static_invoke_tree_sm::{
+use sce_rust_scenarios::integration::static_datamodel::static_invoke_tree_sm::{
     StaticInvokeTreePersist, StaticInvokeTreePolicy,
 };
-use sce_rust_tests::integration::static_datamodel::static_timers_sm::{
+use sce_rust_scenarios::integration::static_datamodel::static_timers_sm::{
     StaticTimersPersist, StaticTimersPolicy,
 };
 

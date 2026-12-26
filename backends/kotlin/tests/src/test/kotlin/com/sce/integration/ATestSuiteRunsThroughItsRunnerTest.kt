@@ -15,7 +15,7 @@
 // trace, each to its expected log, through the suite's runner program (§4).
 //
 // Each case is the twin of the Rust case of the same name in
-// backends/rust/tests/tests/a_test_suite_runs_through_its_runner.rs
+// backends/rust/suite-runners/tests/a_test_suite_runs_through_its_runner.rs
 // (`runs_every_test_case_of_a_world_with_the_verdict_it_expects` is
 // `runsEveryTestCaseOfAWorldWithTheVerdictItExpects`), itself the twin of the
 // C++ gtest in tests/integration/ATestSuiteRunsEndToEndTest.cpp, with the same
@@ -199,7 +199,7 @@ class ATestSuiteRunsThroughItsRunnerTest {
      * The test log every runtime writes of `answers_the_job` in a world with no
      * feature, answered with success: one file the Rust, C++ and Kotlin runs are
      * held to (`a_generated_test_case_writes_its_test_log` in
-     * backends/rust/tests/tests/a_test_suite_runs_through_its_runner.rs), so the
+     * backends/rust/suite-runners/tests/a_test_suite_runs_through_its_runner.rs), so the
      * agreement of the backends is one set of bytes. The file ends in one
      * newline, which no canonical text holds.
      */

@@ -11,8 +11,8 @@
 // arm and receives it back, and this file, which plays the system under test,
 // holds the octets each crossed as to octets worked out by hand. The suite, its
 // configuration, the codecs and the units of their record views are what
-// sce-codegen writes into `src/integration/static_datamodel/` (the crate's
-// build script, tree `rust-static-datamodel`).
+// sce-codegen writes into the module `static_datamodel` (the build script of
+// `sce-rust-scenarios`, tree `rust-static-datamodel`).
 
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -21,7 +21,7 @@ use sce_rust_runtime::test::{
     run_suite, CaseResult, Crossing, Features, GivenValues, Instant, Message, SystemAdapter,
     Verdict,
 };
-use sce_rust_tests::integration::static_datamodel::{
+use sce_rust_scenarios::integration::static_datamodel::{
     codec_message_attr_body_arm, codec_message_choice_arm, codec_message_choice_message,
     codec_message_hint_message, codec_message_stamp_message, codec_message_tagged_configuration,
     codec_message_tagged_message, codec_message_tagged_suite,

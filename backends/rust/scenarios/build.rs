@@ -6,8 +6,9 @@
 // (tools/codegen/trees/rust-static-datamodel.toml), a build output
 // (docs/adr/0097) written into OUT_DIR by its declared actions, through this
 // machine's action cache, and mounted by src/integration.rs from the
-// declaration this script writes. sce-rust-tests compiles the same tree from
-// its own OUT_DIR; the actions are one, so the cache answers the second.
+// declaration this script writes. This crate alone has the tree written: the
+// tests of sce-rust-tests, the runner programs of sce-rust-suite-runners and
+// the world simulation run the machines compiled here.
 //
 // This script is the generator of each action it runs
 // (`sce_build::action::build_script`), and it names to Cargo every file a

@@ -10,8 +10,8 @@
 // integers, optional integers) and form_extras (an enum of an open set, a list
 // of optional elements, a 64-bit integer, a list with a lower count, an
 // optional list and a list of lists). The units are generated from
-// `sce-build/tests/fixtures/test_profile/trace_forms/` by the crate's build
-// script (build.rs, tree `rust-static-datamodel`).
+// `sce-build/tests/fixtures/test_profile/trace_forms/` by the build script of
+// `sce-rust-scenarios` (tree `rust-static-datamodel`).
 //
 // A value written by `canonical_<record>` and read back by `read_<record>` is
 // the value it was, through the canonical text; each malformed spelling of a
@@ -24,7 +24,7 @@ use sce_rust_runtime::test::{
     run_suite_with_traces, Execute, Features, GivenValues, Suite, Trace, TraceMessage,
     TracePayload, TraceRefusal, Verdict,
 };
-use sce_rust_tests::integration::static_datamodel::{
+use sce_rust_scenarios::integration::static_datamodel::{
     card_payment, form_extras, forms_configuration, job_status, order_customer, order_line,
     order_payment, order_placed, paint_color, replays_every_form, shape_kind_open, voucher_payment,
 };

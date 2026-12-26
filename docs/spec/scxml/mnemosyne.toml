@@ -271,6 +271,12 @@ scan_exclusions = [
     # declared out. The existence axis still reads it, so excluding the crate
     # swallows no section from this gate.
     "backends/rust/scenarios/",
+    # The runner programs of the generated test suites and the tests that run them
+    # (`sce-rust-suite-runners`), taken out of `backends/rust/tests/` with the machines they
+    # run (ADR 0097, the amendment of 2026-12-26). They implement no clause. Measured that
+    # day over its 9 Rust sources: not one carries a citation of this ledger, so excluding
+    # them swallows no section from this gate.
+    "backends/rust/suite-runners/",
     # The world simulation (`sce-rust-world`): several generated machines on Mesh
     # endpoints over a network it owns. It implements no clause of the Recommendation.
     # Measured 2026-10-13: five citations, all of the Mesh ledger's namespace, none in

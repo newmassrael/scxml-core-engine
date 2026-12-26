@@ -19,7 +19,7 @@
 
 use sce_rust_runtime::saved_state::SavedState;
 use sce_rust_runtime::{Engine, SceClock};
-use sce_rust_tests::integration::static_datamodel::static_send_idlocation_sm::{
+use sce_rust_scenarios::integration::static_datamodel::static_send_idlocation_sm::{
     StaticSendIdlocationPersist as Persist, StaticSendIdlocationPolicy as Policy,
 };
 

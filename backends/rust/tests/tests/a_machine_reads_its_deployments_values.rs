@@ -3,9 +3,9 @@
 //
 // A Rust machine is built from the values its deployment supplies (docs/adr/0109, D12;
 // docs/SCE_ACCEPTED_SUBSET.md §2.15, "A value the deployment supplies"), run with no
-// script engine. The committed machine under `src/integration/static_datamodel/` is
-// generated from `sce-build/tests/fixtures/static_datamodel/static_deployment.scxml`
-// (regen: `scripts/regen_static_datamodel_rust.sh`).
+// script engine. The machine of the module `static_datamodel` is generated from
+// `sce-build/tests/fixtures/static_datamodel/static_deployment.scxml` by the build
+// script of `sce-rust-scenarios` (tree `rust-static-datamodel`).
 //
 // The machine reads a record and a list, from the configuration its deployment writes
 // under it (`deployment/deploy.yaml`, which the build checks and writes as
@@ -25,10 +25,10 @@
 use sce_rust_runtime::event_payload::RefusalCode;
 use sce_rust_runtime::saved_state::SavedState;
 use sce_rust_runtime::{Engine, SceClock};
-use sce_rust_tests::integration::static_datamodel::static_deployed_table_sm::{
+use sce_rust_scenarios::integration::static_datamodel::static_deployed_table_sm::{
     StaticDeployedTableDeployment, StaticDeployedTablePersist, StaticDeployedTablePolicy,
 };
-use sce_rust_tests::integration::static_datamodel::static_deployment_sm::{
+use sce_rust_scenarios::integration::static_datamodel::static_deployment_sm::{
     StaticDeploymentDeployment, StaticDeploymentPersist, StaticDeploymentPolicy,
 };
 

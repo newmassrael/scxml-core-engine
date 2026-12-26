@@ -11,9 +11,9 @@
 // one answer for both: the storage decides where a collection keeps its
 // elements and never what the machine holds.
 //
-// A machine replayed with a host the replay crate records for it is that
-// crate's own copy (`scenarios_tree`), whose types the recording is written
-// over.
+// A machine replayed with a host the replay crate records for it is of
+// `scenarios_tree` under either driver, the machines that keep their
+// collections in themselves: the recording is written over their types.
 
 use sce_rust_runtime::{Engine, SceClock};
 use sce_rust_scenarios::{hosts, replay, replay_with_host, replay_with_hosts, Hosts};

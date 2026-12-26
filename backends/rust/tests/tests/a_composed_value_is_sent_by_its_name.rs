@@ -2,10 +2,10 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 //
 // A Rust machine sends a composed value by its name (docs/adr/0086, section
-// 5.2), run with no script engine. The machine under
-// `src/integration/static_datamodel/` is generated from
-// `sce-build/tests/fixtures/static_datamodel/static_composed_send.scxml`
-// by the crate's build script (build.rs), tree `rust-static-datamodel`.
+// 5.2), run with no script engine. The machine of the module
+// `static_datamodel` is generated from
+// `sce-build/tests/fixtures/static_datamodel/static_composed_send.scxml` by
+// the build script of `sce-rust-scenarios` (tree `rust-static-datamodel`).
 //
 // The first delivery of `batch.sent` is forwarded to the machine itself: four
 // lists and an optional list named as the parts of the payload they are, and a
@@ -15,7 +15,7 @@
 // from it at depths 1 to 3 is what the first delivery held.
 
 use sce_rust_runtime::Engine;
-use sce_rust_tests::integration::static_datamodel::static_composed_send_sm::StaticComposedSendPolicy;
+use sce_rust_scenarios::integration::static_datamodel::static_composed_send_sm::StaticComposedSendPolicy;
 
 /// One item of the batch: `tags` holds `tags` texts.
 fn item(id: u32, tags: usize) -> String {

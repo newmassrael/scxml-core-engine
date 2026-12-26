@@ -8,16 +8,17 @@
 // the place would move the value out of the borrow and not compile; the copy writes
 // each field into the one it replaces, a list element by element.
 //
-// The machine under `src/integration/static_datamodel/` is generated from
-// `sce-build/tests/fixtures/in_place/copied_where_it_stands.scxml` by the crate's
-// build script (tree `rust-static-datamodel`), with every document it imports, so it
-// is really type-checked. Each delivery is copied over what the one before left, once
-// into longer lists and once into shorter ones, so every place is written both ways.
+// The machine of the module `static_datamodel` is generated from
+// `sce-build/tests/fixtures/in_place/copied_where_it_stands.scxml` by the build
+// script of `sce-rust-scenarios` (tree `rust-static-datamodel`), with every document
+// it imports, so it is really type-checked. Each delivery is copied over what the one
+// before left, once into longer lists and once into shorter ones, so every place is
+// written both ways.
 
 use sce_rust_runtime::json::Value;
 use sce_rust_runtime::saved_state::{PersistentPolicy, SavedState};
 use sce_rust_runtime::Engine;
-use sce_rust_tests::integration::static_datamodel::copied_where_it_stands_sm::CopiedWhereItStandsPolicy as Policy;
+use sce_rust_scenarios::integration::static_datamodel::copied_where_it_stands_sm::CopiedWhereItStandsPolicy as Policy;
 
 /// A record of `copied_scope.scxml` as a delivery carries it and a saved state
 /// holds it: its label, its names and its counts.

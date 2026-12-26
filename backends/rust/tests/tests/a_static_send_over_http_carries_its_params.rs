@@ -8,14 +8,14 @@
 //
 // Fixture: sce-build/tests/fixtures/static_datamodel/static_send_http.scxml
 //
-// Regeneration: none by hand. The crate's build script (build.rs) writes the
-//   `rust-static-datamodel` tree into OUT_DIR again when a fixture or template changes.
+// Regeneration: none by hand. The build script of `sce-rust-scenarios` writes the tree
+// `rust-static-datamodel` again when a fixture or template changes.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use sce_rust_runtime::{Engine, HttpSendRequest};
-use sce_rust_tests::integration::static_datamodel::static_send_http_sm::{
+use sce_rust_scenarios::integration::static_datamodel::static_send_http_sm::{
     StaticSendHttpPersist, StaticSendHttpPolicy,
 };
 use serde_json::Value;

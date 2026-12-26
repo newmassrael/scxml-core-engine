@@ -18,9 +18,9 @@
 #   scripts/regen_corpus_expected_logs.sh           write every expected log
 #   scripts/regen_corpus_expected_logs.sh --check   exit 1 where one differs
 #
-# Requires nothing beyond cargo: the runner programs of sce-rust-tests are built
-# from the tree `rust-static-datamodel`, which the crate's build script writes
-# into its OUT_DIR (docs/adr/0097).
+# Requires nothing beyond cargo: the runner programs of sce-rust-suite-runners
+# are built over the machines of the tree `rust-static-datamodel`, which the
+# build script of sce-rust-scenarios writes into its OUT_DIR (docs/adr/0097).
 
 set -euo pipefail
 
@@ -49,7 +49,7 @@ SUITES=(
     "unreadable_octets_suite_runner|$PROFILE/runs/unreadable_octets_suite|"
 )
 
-cargo build -q -p sce-rust-tests --bins
+cargo build -q -p sce-rust-suite-runners --bins
 TARGET_DIR="$(cargo metadata --format-version 1 --no-deps | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"
 
 TMP="$(mktemp -d)"

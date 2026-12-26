@@ -7,7 +7,7 @@
 // The program is the suite's header's `main`, which sce-codegen writes from
 // sce-build/tests/fixtures/test_profile/runtime/runtime_suite.scxml; this file
 // only makes it a program, as a build that holds a generated suite does. The
-// Rust twin is backends/rust/tests/src/bin/runtime_suite_runner.rs.
+// Rust twin is backends/rust/suite-runners/src/bin/runtime_suite_runner.rs.
 //
 //   runtime_suite_runner --trace-dir <dir> --log-dir <dir> [--world <feature>,...] [--module-parameter <id>=<value>]...
 

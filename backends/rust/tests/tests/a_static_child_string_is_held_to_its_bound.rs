@@ -16,7 +16,7 @@
 // Python, C++ and C halves state the same two numbers.
 
 use sce_rust_runtime::{Engine, SceClock};
-use sce_rust_tests::integration::static_datamodel::static_invoke_string_sm::StaticInvokeStringPolicy;
+use sce_rust_scenarios::integration::static_datamodel::static_invoke_string_sm::StaticInvokeStringPolicy;
 
 /// Let the children run and report to their parent.
 fn settle(engine: &mut Engine<StaticInvokeStringPolicy>) {

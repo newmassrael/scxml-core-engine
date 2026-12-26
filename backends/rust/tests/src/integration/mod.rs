@@ -7,9 +7,8 @@
 //! policy governing this layer. Each sub-module is a state machine
 //! generated from the canonical fixture at
 //! `integration_resources/<stem>/<stem>.scxml` by the actions declared in
-//! `tools/codegen/trees/rust-integration.toml`, and `static_datamodel` by
-//! those of `rust-static-datamodel.toml`. The crate's build script writes
-//! both trees into `OUT_DIR` and declares a module for each directory they
+//! `tools/codegen/trees/rust-integration.toml`. The crate's build script
+//! writes the tree into `OUT_DIR` and declares a module for each directory it
 //! placed there (docs/adr/0097), so adding or dropping an integration fixture
 //! is an edit of the tree manifest alone. The files under each sub-directory,
 //! their `mod.rs` included, carry a generated header and `SCE-MAP:` markers;
@@ -135,7 +134,7 @@
 //! `tests/integration/revoking/doorkeeper.scxml`, and
 //! `tests/a_revocation_reaches_the_processor_its_host_serves.rs` runs it.
 
-// One module per directory the trees placed under src/integration, each read
+// One module per directory the tree placed under src/integration, each read
 // from its `mod.rs` in OUT_DIR: `#[path]` cannot take `env!("OUT_DIR")`, so
 // the build script writes the declarations.
 include!(concat!(env!("OUT_DIR"), "/integration.rs"));

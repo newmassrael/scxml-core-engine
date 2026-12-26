@@ -4529,6 +4529,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "sce-rust-suite-runners"
+version = "0.1.0"
+dependencies = [
+ "sce-rust-runtime",
+ "sce-rust-scenarios",
+]
+
+[[package]]
 name = "sce-rust-tests"
 version = "0.1.0"
 dependencies = [

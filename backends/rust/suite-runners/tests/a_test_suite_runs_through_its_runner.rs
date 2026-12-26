@@ -6,7 +6,7 @@
 // `sce_rust_runtime::test::run_suite`. The suite, its test cases and their
 // configurations are the tables sce-codegen writes from the fixtures under
 // `sce-build/tests/fixtures/test_profile/runtime/` into
-// `src/integration/static_datamodel/` (the crate's build script, build.rs, tree
+// the module `static_datamodel` (the build script of `sce-rust-scenarios`, tree
 // `rust-static-datamodel`), and the components are the
 // machines it writes from the components there. Only the system adapter, which
 // plays the system under test, is written here.
@@ -27,7 +27,7 @@ use sce_rust_runtime::test::{
     GivenValues, Instant, LogKind, Message, Misfit, Refusal, SystemAdapter, Trace, ValueMisfit,
     Verdict,
 };
-use sce_rust_tests::integration::static_datamodel::{
+use sce_rust_scenarios::integration::static_datamodel::{
     answers_the_job, asking_configuration, job_reply, job_request, reply_ok, runtime_suite,
 };
 

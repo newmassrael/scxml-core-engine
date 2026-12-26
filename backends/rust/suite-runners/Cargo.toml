@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+
+[package]
+name = "sce-rust-suite-runners"
+version.workspace = true
+edition.workspace = true
+# What `sce-build` declares, which the build script of the machines links.
+rust-version = "1.88"
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "The runner programs of the generated test suites, and the tests that run them"
+publish = false
+
+# A program for each test suite sce-codegen writes from the fixtures of the test
+# profile (docs/SCE_TTCN3_LANE.md §4), and the tests that hold them to their
+# expected logs. The suites are of the tree `rust-static-datamodel`
+# (tools/codegen/trees/rust-static-datamodel.toml), which `sce-rust-scenarios`
+# writes and compiles once for whoever runs a machine of it. The programs are a
+# package of their own because a test finds the path of a program
+# (`CARGO_BIN_EXE_<name>`) only of its own package, and because a program there
+# links that crate and not the machines of the W3C suite beside it.
+
+[dependencies]
+sce-rust-scenarios = { path = "../scenarios" }
+
+[dev-dependencies]
+# The profile's runner and the values its suites exchange, which
+# `tests/a_test_suite_runs_through_its_runner.rs` runs in its own process.
+sce-rust-runtime = { path = "../runtime", default-features = false, features = ["std", "test-component"] }
+
+[lints]
+workspace = true

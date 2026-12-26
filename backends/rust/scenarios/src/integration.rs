@@ -2,10 +2,10 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 //
 //! The `datamodel="sce-static"` machines, the tree `rust-static-datamodel`
-//! (docs/adr/0097), mounted under the path `sce-rust-tests` gives them and read
-//! by the compiler as the generator wrote them: the build script writes the
-//! tree into OUT_DIR and the declaration of its module beside it, so a change
-//! to a fixture or a template reaches this crate with no step of its own.
+//! (docs/adr/0097), read by the compiler as the generator wrote them: the build
+//! script writes the tree into OUT_DIR and the declaration of its module beside
+//! it, so a change to a fixture or a template reaches this crate with no step of
+//! its own. Every crate that runs one of them runs it from here.
 //!
 //! A machine that reserves more in place than the stack it is held to has no
 //! constructor that returns it by value, since each would hold it whole in a

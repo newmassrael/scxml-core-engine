@@ -11,15 +11,16 @@
 // refused as one of another document.
 //
 // Both machines are generated from `sce-build/tests/fixtures/static_datamodel/`
-// (`scripts/regen_static_datamodel_rust.sh`). The C++ half is
+// by the build script of `sce-rust-scenarios` (tree `rust-static-datamodel`).
+// The C++ half is
 // `tests/integration/ASavedStateIsMigratedIntoTheNextVersionTest.cpp`.
 
 use sce_rust_runtime::saved_state::{SavedState, StateRefusal};
 use sce_rust_runtime::{Engine, SceClock};
-use sce_rust_tests::integration::static_datamodel::static_migration_1_sm::{
+use sce_rust_scenarios::integration::static_datamodel::static_migration_1_sm::{
     StaticMigration1Persist, StaticMigration1Policy,
 };
-use sce_rust_tests::integration::static_datamodel::static_migration_2_sm::{
+use sce_rust_scenarios::integration::static_datamodel::static_migration_2_sm::{
     StaticMigration2Persist, StaticMigration2Policy, StaticMigration2State,
 };
 

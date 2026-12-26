@@ -12,7 +12,7 @@
 // The expected logs are the files every backend is held to, the canonical logs
 // a reviewed run of the Rust runner wrote. Each test is the twin of the Rust
 // case of the same name in
-// backends/rust/tests/tests/the_corpus_replays_to_its_expected_logs.rs.
+// backends/rust/suite-runners/tests/the_corpus_replays_to_its_expected_logs.rs.
 
 package static_datamodel
 

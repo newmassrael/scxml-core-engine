@@ -1241,7 +1241,7 @@ first-class vs AOT-only" framing.
 
 | Backend | Committed generated tree? | Source |
 |---|---|---|
-| Rust | no — W3C `src/generated/` and integration `src/integration/` are written into `OUT_DIR` by the crate's `build.rs` | declared trees (ADR 0097) `rust-w3c`, `rust-integration` and `rust-static-datamodel`, materialized by the build script |
+| Rust | no — W3C `src/generated/` and integration `src/integration/` are written into `OUT_DIR` by the crate's `build.rs`, and the machines of `datamodel="sce-static"` by that of `backends/rust/scenarios` | declared trees (ADR 0097) `rust-w3c`, `rust-integration` and `rust-static-datamodel`, each materialized by the build script of one crate |
 | Kotlin | no — W3C `backends/kotlin/w3c/…/com/sce/generated/` (a module of its own) and integration `backends/kotlin/tests/…/com/sce/integration/` (with the static datamodel's algorithms and the test profile's machines under that module's own `com/sce/generated/`) are written into each module's sources by its build and ignored by git | declared trees (ADR 0097) `kotlin-w3c`, `kotlin-integration` and `kotlin-static-datamodel`, materialized by `gradle/sce-generated-trees.gradle.kts` |
 | Go | no — W3C `backends/go/tests/generated/` is `.gitignore`d (CI regen); the integration machines under `backends/go/tests/integration/` are written by `go generate ./integration` and ignored by git, beside the tests written by hand | W3C: CI regen; integration: declared trees (ADR 0097) `go-integration` and `go-static-datamodel`, materialized by `backends/go/tests/integration/generate.sh` |
 | C++ | no — `${CMAKE_CURRENT_BINARY_DIR}/w3c_static_generated/` | CMake build-time |

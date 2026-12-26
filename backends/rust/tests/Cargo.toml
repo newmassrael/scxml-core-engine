@@ -17,34 +17,22 @@ description = "SCE W3C SCXML 1.0 conformance test harness (202 tests)"
 # (`truncated_macrosteps` and its siblings), which is a feature of its own
 # (docs/adr/0053) and not part of `http-send`'s `std`. `transition-observer`: the
 # tests that hold the rows a run takes to the machine's emitted transition table
-# (docs/adr/0089). `test-component`: the tree `rust-static-datamodel` holds the
-# test components of the test profile, whose policies implement the take step
-# (docs/SCE_TEST_PROFILE.md §4.4), which only that feature declares.
-# `record-cbor`: a machine that signs or seals a record by name writes it, and
-# reads one back, with the runtime's record codec (docs/adr/0109, D9). `log`:
+# (docs/adr/0089). `test-component`: the tests that run the components and the
+# suites of the test profile do it with the runtime's `test` module, which only
+# that feature declares. `record-cbor`: the tests write the records a key and a
+# position are over with the runtime's record codec (docs/adr/0109, D9). `log`:
 # the tests install `env_logger`, and the engine and the generated machines
 # write their diagnostics to it only with the facade (docs/adr/0053, amendment
 # of 2026-11-25). `trace-port`: the tests that record a run of a W3C document
 # as the trace `sce-codegen formal traces` judges against the document's model
 # (docs/adr/0115, D4 and D8). `inbox-preemption`: the inbox history test that
 # preempts a post to a bounded inbox between the write of its input and its
-# publication, and holds that run to the promise (docs/adr/0147, D5). `regexp`:
-# a machine that holds a `regexp[N]` checks one a saved state or a host hands it
-# (docs/adr/0149, D3).
-sce-rust-runtime = { path = "../runtime", default-features = false, features = ["http-send", "macrostep-diagnostics", "transition-observer", "test-component", "record-cbor", "log", "trace-port", "inbox-preemption", "regexp"] }
+# publication, and holds that run to the promise (docs/adr/0147, D5).
+sce-rust-runtime = { path = "../runtime", default-features = false, features = ["http-send", "macrostep-diagnostics", "transition-observer", "test-component", "record-cbor", "log", "trace-port", "inbox-preemption"] }
 # A `datamodel="sce-static"` machine checks its integer operations with the
 # forge runtime's helpers, and the algorithms it calls answer through the
 # same crate's error type (SCE Accepted Subset §2.15, SCE_FORGE.md §3.4.1).
-# `grammar-text`: a machine that lifts a text by the grammar of a text codec
-# reads it with the runtime's reader (docs/adr/0163, D12), which needs the Rust
-# 1.87 this crate declares. `view-maintenance`: a machine that holds a view keeps
-# it by the circuit the view's unit prints over the runtime's view operators,
-# which keep their state on the heap (docs/adr/0151, D4 and D9).
-# `regexp`: a machine that normalises a text, or tests whether one is normalised
-# or stabilised, calls the normal forms of the pinned Unicode data through the
-# runtime's `regexp` re-export, and asserts at compile time that it holds the
-# version the machine was built against (docs/adr/0188, D5).
-sce-forge-runtime = { path = "../forge-runtime", features = ["grammar-text", "regexp", "view-maintenance"] }
+sce-forge-runtime = { path = "../forge-runtime" }
 # The bounded types the hand-written tests build the values of a generated
 # record with. Generated code names them through the runtime's `portable`
 # re-export (docs/adr/0053, amendment of 2026-12-07); the tests name the crate.
@@ -67,9 +55,9 @@ reqwest = { version = "0.12", features = ["blocking"] }
 serde_json = "1"
 
 # The generator, with its commands (`cli`): the build script is the generator
-# of every action of the three trees this crate compiles (`rust-w3c`,
-# `rust-integration`, `rust-static-datamodel`), which it writes into OUT_DIR
-# (docs/adr/0097, section 4 and items 9 to 11 of its 2026-11-16 amendment).
+# of every action of the two trees this crate compiles (`rust-w3c` and
+# `rust-integration`), which it writes into OUT_DIR (docs/adr/0097, section 4
+# and items 9 to 11 of its 2026-11-16 amendment).
 [build-dependencies]
 sce-build = { path = "../../../sce-build", features = ["cli"] }
 
@@ -84,7 +72,9 @@ sce-rust-lua = { path = "../lua" }
 # `<invoke type="sce:mesh-rpc">` through the router a host actually
 # registers rather than a stand-in (SCE_MESH.md §mesh-9.5, §mesh-19).
 sce-rust-mesh = { path = "../mesh" }
-# The scenario replay of the Rust arm, shared with the wasm32 build of it.
+# The machines of datamodel="sce-static" the tests run, which that crate has
+# written and compiles once for whoever runs one, and the scenario replay over
+# them, shared with the wasm32 build of it.
 sce-rust-scenarios = { path = "../scenarios" }
 # The runner of the reference host's calls of seams that wait, which the test
 # of a call that waits restores a machine through (docs/adr/0243, D10).

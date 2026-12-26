@@ -5,14 +5,14 @@
 // §11.4, §12.6 slice 6), matched against concrete values: each mechanism of
 // ES 201 873-1 Annex B.1 the profile holds, true and false, the value of each
 // specific template matching its own template, and a union matched by the
-// variant of its case (docs/adr/0092). The units under
-// `src/integration/static_datamodel/` are generated from the fixtures under
-// `sce-build/tests/fixtures/test_profile/` and `sce-build/tests/fixtures/union/`
-// by the crate's build script (build.rs, tree `rust-static-datamodel`); the C++ suite holds the
-// same templates to the same values (`tests/integration/ATestTemplateMatchesItsValuesTest.cpp`).
+// variant of its case (docs/adr/0092). The units of the module `static_datamodel` are generated
+// from the fixtures under `sce-build/tests/fixtures/test_profile/` and
+// `sce-build/tests/fixtures/union/` by the build script of `sce-rust-scenarios` (tree
+// `rust-static-datamodel`); the C++ suite holds the same templates to the same values
+// (`tests/integration/ATestTemplateMatchesItsValuesTest.cpp`).
 
 use sce_portable_bytes::{BoundedList, Inline, SceString};
-use sce_rust_tests::integration::static_datamodel::{
+use sce_rust_scenarios::integration::static_datamodel::{
     card_payment, card_within, elapsed_at_most, every_matcher, job_report, job_report_of,
     job_status, order_customer, order_line, order_line_bounded, order_line_exact, order_payment,
     order_placed, order_placed_match, paint_color, report_within, shape_is_circle,

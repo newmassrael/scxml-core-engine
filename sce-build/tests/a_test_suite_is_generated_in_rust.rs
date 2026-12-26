@@ -12,10 +12,10 @@
 //! same fixtures.
 //!
 //! What the generated tables do when they run is held by
-//! `backends/rust/tests/tests/a_test_suite_runs_through_its_runner.rs`, which
-//! compiles them from the same fixtures (the tree `rust-static-datamodel`,
-//! which its crate's build script writes) and runs the suite through
-//! `sce_rust_runtime::test::run_suite`.
+//! `backends/rust/suite-runners/tests/a_test_suite_runs_through_its_runner.rs`, which
+//! runs the suite through `sce_rust_runtime::test::run_suite` over the machines
+//! compiled from the same fixtures (the tree `rust-static-datamodel`, which the
+//! build script of `sce-rust-scenarios` writes).
 
 mod common;
 

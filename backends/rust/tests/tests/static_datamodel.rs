@@ -5,9 +5,9 @@
 // compile+run gate, the twin of the Kotlin `StaticDatamodelTest` over the same
 // fixtures.
 //
-// The SMs under `src/integration/static_datamodel/` are generated
-// from `sce-build/tests/fixtures/static_datamodel/<machine>.scxml` by the crate's
-// build script (build.rs, tree `rust-static-datamodel`). Their variables are fields of
+// The SMs of the module `static_datamodel` are generated from
+// `sce-build/tests/fixtures/static_datamodel/<machine>.scxml` by the build script of
+// `sce-rust-scenarios` (tree `rust-static-datamodel`). Their variables are fields of
 // the policy and every expression — the guard reading `count` and `In()`, the
 // `<assign>`s, the `<if>` / `<elseif>` pair, a record's field updates, a
 // bounded list — was lowered to Rust, so each machine is constructed with NO
@@ -18,66 +18,66 @@
 use sce_rust_runtime::helpers::session_id::SessionIdRefusal;
 use sce_rust_runtime::saved_state::{wall_clock_ms, SavedState, StateRefusal};
 use sce_rust_runtime::{Engine, SceClock};
-use sce_rust_tests::integration::static_datamodel::static_bytes_sm::{
+use sce_rust_scenarios::integration::static_datamodel::static_bytes_sm::{
     StaticBytesPersist, StaticBytesPolicy,
 };
-use sce_rust_tests::integration::static_datamodel::static_counter_sm::{
+use sce_rust_scenarios::integration::static_datamodel::static_counter_sm::{
     StaticCounterData, StaticCounterObserve, StaticCounterPersist, StaticCounterPolicy,
     StaticCounterState,
 };
-use sce_rust_tests::integration::static_datamodel::static_enum_sm::{
+use sce_rust_scenarios::integration::static_datamodel::static_enum_sm::{
     StaticEnumObserve, StaticEnumPersist, StaticEnumPolicy, StaticEnumViewModeEnum,
 };
-use sce_rust_tests::integration::static_datamodel::static_history_sm::{
+use sce_rust_scenarios::integration::static_datamodel::static_history_sm::{
     StaticHistoryObserve, StaticHistoryPersist, StaticHistoryPolicy, StaticHistoryState,
 };
-use sce_rust_tests::integration::static_datamodel::static_host_bytes_sm::{
+use sce_rust_scenarios::integration::static_datamodel::static_host_bytes_sm::{
     RecordingStaticHostBytesActions, StaticHostBytesActionsCall, StaticHostBytesPolicy,
 };
-use sce_rust_tests::integration::static_datamodel::static_host_call_sm::{
+use sce_rust_scenarios::integration::static_datamodel::static_host_call_sm::{
     RecordingStaticHostCallActions, StaticHostCallActionsCall, StaticHostCallObserve,
     StaticHostCallPersist, StaticHostCallPolicy, StaticHostCallState,
 };
-use sce_rust_tests::integration::static_datamodel::static_list_sm::{
+use sce_rust_scenarios::integration::static_datamodel::static_list_sm::{
     StaticListDayPickedPayload, StaticListInject, StaticListObserve, StaticListPersist,
     StaticListPolicy, StaticListState,
 };
-use sce_rust_tests::integration::static_datamodel::static_optional_record_sm::{
+use sce_rust_scenarios::integration::static_datamodel::static_optional_record_sm::{
     StaticOptionalRecordItemRecord, StaticOptionalRecordObserve, StaticOptionalRecordPersist,
     StaticOptionalRecordPolicy,
 };
-use sce_rust_tests::integration::static_datamodel::static_optional_sm::{
+use sce_rust_scenarios::integration::static_datamodel::static_optional_sm::{
     StaticOptionalDueRecord, StaticOptionalObserve, StaticOptionalPersist, StaticOptionalPolicy,
     StaticOptionalStatusEnum,
 };
-use sce_rust_tests::integration::static_datamodel::static_optional_unwidened_sm::{
+use sce_rust_scenarios::integration::static_datamodel::static_optional_unwidened_sm::{
     StaticOptionalUnwidenedPersist, StaticOptionalUnwidenedPolicy,
 };
-use sce_rust_tests::integration::static_datamodel::static_overflow_sm::StaticOverflowPolicy;
-use sce_rust_tests::integration::static_datamodel::static_record_bytes_sm::{
+use sce_rust_scenarios::integration::static_datamodel::static_overflow_sm::StaticOverflowPolicy;
+use sce_rust_scenarios::integration::static_datamodel::static_record_bytes_sm::{
     StaticRecordBytesPersist, StaticRecordBytesPolicy,
 };
-use sce_rust_tests::integration::static_datamodel::static_record_sm::{
+use sce_rust_scenarios::integration::static_datamodel::static_record_sm::{
     StaticRecordDayPickedPayload, StaticRecordDayRecord, StaticRecordInject, StaticRecordObserve,
     StaticRecordPersist, StaticRecordPolicy,
 };
-use sce_rust_tests::integration::static_datamodel::static_record_string_sm::{
+use sce_rust_scenarios::integration::static_datamodel::static_record_string_sm::{
     StaticRecordStringPersist, StaticRecordStringPolicy,
 };
-use sce_rust_tests::integration::static_datamodel::static_schema_pending_sm::{
+use sce_rust_scenarios::integration::static_datamodel::static_schema_pending_sm::{
     StaticSchemaPendingPersist, StaticSchemaPendingPolicy,
 };
-use sce_rust_tests::integration::static_datamodel::static_schema_revision_sm::{
+use sce_rust_scenarios::integration::static_datamodel::static_schema_revision_sm::{
     StaticSchemaRevisionPersist, StaticSchemaRevisionPolicy,
 };
-use sce_rust_tests::integration::static_datamodel::static_session_named_sm::{
+use sce_rust_scenarios::integration::static_datamodel::static_session_named_sm::{
     StaticSessionNamedObserve, StaticSessionNamedPersist, StaticSessionNamedPolicy,
     StaticSessionNamedState,
 };
-use sce_rust_tests::integration::static_datamodel::static_string_capacity_sm::{
+use sce_rust_scenarios::integration::static_datamodel::static_string_capacity_sm::{
     StaticStringCapacityPersist, StaticStringCapacityPolicy,
 };
-use sce_rust_tests::integration::static_datamodel::static_timers_sm::{
+use sce_rust_scenarios::integration::static_datamodel::static_timers_sm::{
     StaticTimersPersist, StaticTimersPolicy,
 };
 

@@ -20,7 +20,7 @@ import XCTest
 // suite's entry.
 //
 // Each test is the twin of the Rust case of the same name in
-// `backends/rust/tests/tests/a_test_suite_runs_through_its_runner.rs`, itself the twin of the C++ gtest
+// `backends/rust/suite-runners/tests/a_test_suite_runs_through_its_runner.rs`, itself the twin of the C++ gtest
 // in `tests/integration/ATestSuiteRunsEndToEndTest.cpp`, of the Kotlin
 // `ATestSuiteRunsThroughItsRunnerTest.kt`, of the Go `a_test_suite_runs_through_its_runner_test.go`, of
 // the Python `test_a_test_suite_runs_through_its_runner.py` and of the C11
@@ -109,7 +109,7 @@ private func logged(_ result: CaseResult, _ kind: LogKind) -> Bool {
 
 /// The test log every runtime writes of `answers_the_job` in a world with no feature, answered with
 /// success: one file the Rust, C++ and Kotlin runs are held to (`a_generated_test_case_writes_its_test_log`
-/// in backends/rust/tests/tests/a_test_suite_runs_through_its_runner.rs), read where it is, so the
+/// in backends/rust/suite-runners/tests/a_test_suite_runs_through_its_runner.rs), read where it is, so the
 /// agreement of the backends is one set of bytes. The file ends in one newline, which no canonical text
 /// holds.
 private func answersTheJobLog() throws -> String {

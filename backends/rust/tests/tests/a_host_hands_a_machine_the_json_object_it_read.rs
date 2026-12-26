@@ -17,7 +17,7 @@ use sce_portable_bytes::Inline;
 use sce_rust_runtime::json_object::{self, Refusal};
 use sce_rust_runtime::trace_port::{StepKind, TraceStep};
 use sce_rust_runtime::Engine;
-use sce_rust_tests::integration::static_datamodel::static_json_object_sm::{
+use sce_rust_scenarios::integration::static_datamodel::static_json_object_sm::{
     StaticJsonObjectInject, StaticJsonObjectItemChangedPayload, StaticJsonObjectPersist,
     StaticJsonObjectPolicy,
 };

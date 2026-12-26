@@ -9,7 +9,7 @@
 // file only makes it a program, as a module that holds a generated suite does.
 // It stands under cmd/, apart from the generated packages, which the
 // regeneration clears and writes again. The Rust twin is
-// backends/rust/tests/src/bin/runtime_suite_runner.rs, the C++ one
+// backends/rust/suite-runners/src/bin/runtime_suite_runner.rs, the C++ one
 // tests/integration/runtime_suite_runner.cpp.
 //
 //	go run ./cmd/runtime_suite_runner --trace-dir <dir> --log-dir <dir> [--world <feature>,...] [--module-parameter <id>=<value>]...

@@ -13,7 +13,7 @@
 //! How a trace replays, and the refusal of a value that does not belong to its
 //! type, are held by the runtime's own tests
 //! (`backends/rust/runtime/tests/a_trace_replays_to_its_test_log.rs`) and by
-//! the generated suite's (`backends/rust/tests/tests/a_test_suite_runs_through_its_runner.rs`).
+//! the generated suite's (`backends/rust/suite-runners/tests/a_test_suite_runs_through_its_runner.rs`).
 
 use std::path::{Path, PathBuf};
 

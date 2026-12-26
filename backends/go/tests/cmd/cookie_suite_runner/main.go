@@ -8,7 +8,7 @@
 // which sce-codegen writes from
 // sce-build/tests/fixtures/ttcn3_export/cookie_suite.scxml; this file only makes
 // it a program, as cmd/runtime_suite_runner does for runtime_suite. The Rust
-// twin is backends/rust/tests/src/bin/cookie_suite_runner.rs.
+// twin is backends/rust/suite-runners/src/bin/cookie_suite_runner.rs.
 //
 //	go run ./cmd/cookie_suite_runner --trace-dir <dir> --log-dir <dir> [--world <feature>,...] [--module-parameter <id>=<value>]...
 package main

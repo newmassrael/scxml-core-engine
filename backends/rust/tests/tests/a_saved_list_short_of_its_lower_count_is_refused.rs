@@ -14,7 +14,7 @@
 
 use sce_rust_runtime::saved_state::SavedState;
 use sce_rust_runtime::Engine;
-use sce_rust_tests::integration::static_datamodel::static_lift_list_sm::{
+use sce_rust_scenarios::integration::static_datamodel::static_lift_list_sm::{
     StaticLiftListPersist as Persist, StaticLiftListPolicy as Policy,
 };
 

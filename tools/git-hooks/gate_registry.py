@@ -137,6 +137,7 @@ from trigger_globs import (  # noqa: E402
     searched_reads,
     shell_code,
     tracked_paths,
+    trees_of_two_crates,
     workflow_paths,
 )
 
@@ -9111,12 +9112,13 @@ def generator_product_reads(repo_root: Path, run: str) -> list[str]:
     """The tracked files the build `run` of the generator has to find, sorted,
     less its bootstrap (`GENERATOR_BOOTSTRAP`): what the build compiles
     (`built_inputs`), what cargo reads of each package to load the workspace
-    (`cargo_package_load_reads`, with `cargo_named_targets` in place of its
-    listings), the release rustup reads, and the scripts the run names and
-    those source. The rest of a crate that has a build script, which cargo
-    fingerprints whole (`built_reads`), is not among them: cargo takes the
-    files of a package from git, and the copy an action runs in is a repository
-    of its inputs alone, so what they leave out is not looked for there."""
+    (`cargo_package_load_reads`, with `cargo_named_targets` and
+    `cargo_lone_targets` in place of its listings), the release rustup reads,
+    and the scripts the run names and those source. The rest of a crate that has
+    a build script, which cargo fingerprints whole (`built_reads`), is not among
+    them: cargo takes the files of a package from git, and the copy an action
+    runs in is a repository of its inputs alone, so what they leave out is not
+    looked for there."""
     tracked = tracked_paths(repo_root)
     names = set(tracked)
     files = paths_given_by(sorted(tracked), [
@@ -9124,7 +9126,8 @@ def generator_product_reads(repo_root: Path, run: str) -> list[str]:
         *(p for package in trigger_globs.cargo_loaded_packages(repo_root)
           for p in trigger_globs.cargo_package_load_reads(repo_root, package)
           if not p.endswith("/")),
-        "rust-toolchain.toml", *trigger_globs.cargo_named_targets(repo_root)])
+        "rust-toolchain.toml", *trigger_globs.cargo_named_targets(repo_root),
+        *trigger_globs.cargo_lone_targets(repo_root)])
     pending = named_files_in(run, names)
     while pending:
         script = pending.pop()
@@ -16560,8 +16563,9 @@ def self_test(repo_root: Path) -> int:
         {"forge-goldens"} | transitive_deps("forge-goldens"),
         None, triggers_of_inputs, reads_of_inputs) or []
     for read in ("backends/rust/runtime/tests/", "backends/rust/tests/build.rs",
-                 "backends/rust/tests/src/bin/", "backends/rust/tests/src/lib.rs",
-                 "backends/rust/tests/tests/", "tests/server/src/bin/"):
+                 "backends/rust/suite-runners/src/bin/",
+                 "backends/rust/tests/src/lib.rs", "backends/rust/tests/tests/",
+                 "tests/server/src/bin/"):
         if not any(pattern_gives(p, read) for p in goldens_inputs):
             failures.append(
                 f"cargo-reads: the unit of forge-goldens is not keyed on "
@@ -16974,9 +16978,8 @@ def self_test(repo_root: Path) -> int:
             '--features "$FEATURES" \\\n    || sce_gate_fail "it"\n',
     }
 
-    def compiled_from(files, asked=cargo_answer_globs):
-        """What `asked` derives of the script over a repository that tracks
-        `files`, its answer unless said, and the tracked files that gives."""
+    def asked_over(files, asked):
+        """What `asked` answers of a repository that tracks `files`."""
         with tempfile.TemporaryDirectory() as scratch, fixture_git_environment():
             fixture_root = Path(scratch)
             for path, text in files.items():
@@ -16984,7 +16987,12 @@ def self_test(repo_root: Path) -> int:
                 (fixture_root / path).write_text(text, encoding="utf-8")
             fixture_git(fixture_root, "init", "-q")
             fixture_git(fixture_root, "add", "-A")
-            globs = asked(fixture_root, compile_script)
+            return asked(fixture_root)
+
+    def compiled_from(files, asked=cargo_answer_globs):
+        """What `asked` derives of the script over a repository that tracks
+        `files`, its answer unless said, and the tracked files that gives."""
+        globs = asked_over(files, lambda root: asked(root, compile_script))
         return globs, paths_given_by(sorted(files), globs)
 
     whole_fixture = {**compile_fixture, **beside_fixture}
@@ -17072,6 +17080,35 @@ def self_test(repo_root: Path) -> int:
                 f"compile of the workspace is read as reading the whole tree; "
                 f"name the trees and files it reads by literal paths, each in one "
                 f"string from the crate's directory or from the root")
+
+    # a-tree-is-written-by-one-crate. A tree the build scripts of two crates
+    # have written is generated for each and compiled for each. The action cache
+    # answers the second generation only where the first has ended, and two
+    # scripts of one build run beside each other; nothing answers the second
+    # compile. `rust-static-datamodel`, 294 generations, was written by
+    # sce-rust-tests and by sce-rust-scenarios until 2026-12-26 (docs/adr/0097,
+    # the amendment of that day on it). Asked over every crate the checkout
+    # holds, and first of a repository of two crates, so that a reader that
+    # stopped reading cannot pass this by finding none.
+    cases += 1
+    for label, script, wanted in (
+            ("a second crate that has the tree of the first written",
+             whole_fixture["one/build.rs"], {"machines": ["one", "two"]}),
+            ("a second crate that names the tree and has none written",
+             'fn main() {\n    println!("{}", "machines");\n}\n', {}),
+            ("a second crate whose remark says it has the tree written",
+             'fn main() {\n    // materialize_trees("machines")\n}\n', {})):
+        found = asked_over({**whole_fixture, "two/build.rs": script},
+                           trees_of_two_crates)
+        if found != wanted:
+            failures.append(f"one-crate-a-tree: {label} was read as {found}")
+    for tree, crates in trees_of_two_crates(repo_root).items():
+        failures.append(
+            f"one-crate-a-tree: the build scripts of {' and '.join(crates)} each "
+            f"have the tree {tree} written, so it is generated and compiled for "
+            f"each; have one of them write it, and let the others use the "
+            f"modules of that crate")
+
     everything = sorted(tracked_paths(repo_root))
     compile_gate = "workspace-compiles"
     compile_selects = paths_given_by(everything, triggers_of_inputs[compile_gate])
@@ -19891,7 +19928,8 @@ def self_test(repo_root: Path) -> int:
                    "scripts/lib/reproducible_paths.sh", "rust-toolchain.toml",
                    "Cargo.lock", "sce-build/src/lib.rs", "sce-build/build.rs",
                    "backends/rust/tests/src/lib.rs", "tests/server/Cargo.toml",
-                   "backends/rust/mesh/examples/mesh_probe.rs"):
+                   "backends/rust/mesh/examples/mesh_probe.rs",
+                   "backends/rust/suite-runners/src/bin/boundary_suite_runner.rs"):
         if needed not in opened:
             failures.append(f"{once}: what a build of the generator opens was "
                             f"read without {needed}")

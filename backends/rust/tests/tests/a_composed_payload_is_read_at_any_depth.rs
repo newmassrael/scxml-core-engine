@@ -2,10 +2,10 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 //
 // A Rust machine reads a composed payload at any depth (docs/adr/0086,
-// section 6), run with no script engine. The machine under
-// `src/integration/static_datamodel/` is generated from
+// section 6), run with no script engine. The machine of the module
+// `static_datamodel` is generated from
 // `sce-build/tests/fixtures/static_datamodel/static_composed_payload.scxml`
-// by the crate's build script (build.rs, tree `rust-static-datamodel`).
+// by the build script of `sce-rust-scenarios` (tree `rust-static-datamodel`).
 //
 // A delivery whose every list is full is lifted into the machine's own types,
 // and each read at depths 1 to 3 is what a host reads back. A delivery one
@@ -14,7 +14,7 @@
 // the place as a JSON Pointer.
 
 use sce_rust_runtime::{Engine, StatePolicy};
-use sce_rust_tests::integration::static_datamodel::static_composed_payload_sm::{
+use sce_rust_scenarios::integration::static_datamodel::static_composed_payload_sm::{
     StaticComposedPayloadEvent, StaticComposedPayloadPolicy,
 };
 

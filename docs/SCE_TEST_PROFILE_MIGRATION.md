@@ -387,7 +387,7 @@ Write the documents from the bottom of the import graph up, so that each one is 
    | Backend | Runner | Adapter interface | An adapter to read |
    |---|---|---|---|
    | C++ | `SCE::Test::runSuite` (`sce/include/test/Suite.h`) | `SCE::Test::SystemAdapter` (`sce/include/test/TestCaseRun.h`) | `tests/integration/ATestSuiteRunsEndToEndTest.cpp` |
-   | Rust | `sce_rust_runtime::test::run_suite` | `sce_rust_runtime::test::SystemAdapter` | `backends/rust/tests/tests/a_test_suite_runs_through_its_runner.rs` |
+   | Rust | `sce_rust_runtime::test::run_suite` | `sce_rust_runtime::test::SystemAdapter` | `backends/rust/suite-runners/tests/a_test_suite_runs_through_its_runner.rs` |
    | Kotlin | `com.sce.runtime.test.runSuite` | `com.sce.runtime.test.SystemAdapter` | `backends/kotlin/tests/src/test/kotlin/com/sce/integration/ATestSuiteRunsThroughItsRunnerTest.kt` |
    | Go | `testprofile.RunSuite` | `testprofile.SystemAdapter` | `backends/go/tests/integration/static_datamodel/a_test_suite_runs_through_its_runner_test.go` |
    | Python | `sce_runtime.testprofile.run_suite` | `sce_runtime.testprofile.run.SystemAdapter` | `backends/python/tests/integration/static_datamodel/test_a_test_suite_runs_through_its_runner.py` |

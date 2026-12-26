@@ -8,7 +8,7 @@
 // Main, which sce-codegen writes from
 // sce-build/tests/fixtures/ttcn3_export/keepalive_suite.scxml; this file only
 // makes it a program, as cmd/runtime_suite_runner does for runtime_suite. The
-// Rust twin is backends/rust/tests/src/bin/keepalive_suite_runner.rs.
+// Rust twin is backends/rust/suite-runners/src/bin/keepalive_suite_runner.rs.
 //
 //	go run ./cmd/keepalive_suite_runner --trace-dir <dir> --log-dir <dir> [--world <feature>,...] [--module-parameter <id>=<value>]...
 package main

@@ -24,17 +24,17 @@ use std::sync::{Arc, Mutex};
 
 use sce_rust_runtime::saved_state::SavedState;
 use sce_rust_runtime::{Engine, SceClock, StatePolicy};
-use sce_rust_tests::integration::static_datamodel::static_child_host__sce_synth_invoke__worker_sm::StaticChildHostSceSynthInvokeWorkerActions;
-use sce_rust_tests::integration::static_datamodel::static_child_host_hybrid_sm::{
+use sce_rust_scenarios::integration::static_datamodel::static_child_host__sce_synth_invoke__worker_sm::StaticChildHostSceSynthInvokeWorkerActions;
+use sce_rust_scenarios::integration::static_datamodel::static_child_host_hybrid_sm::{
     RecordingStaticChildHostHybridActions, StaticChildHostHybridActionsCall,
     StaticChildHostHybridPolicy,
 };
-use sce_rust_tests::integration::static_datamodel::static_child_host_sm::{
+use sce_rust_scenarios::integration::static_datamodel::static_child_host_sm::{
     RecordingStaticChildHostActions, StaticChildHostActionsCall, StaticChildHostPersist,
     StaticChildHostPolicy,
 };
-use sce_rust_tests::integration::static_datamodel::static_hosted_first_sm::StaticHostedFirstActions;
-use sce_rust_tests::integration::static_datamodel::static_hosted_second_sm::StaticHostedSecondActions;
+use sce_rust_scenarios::integration::static_datamodel::static_hosted_first_sm::StaticHostedFirstActions;
+use sce_rust_scenarios::integration::static_datamodel::static_hosted_second_sm::StaticHostedSecondActions;
 
 /// What a child asked of its host, shared with the test that reads it: the
 /// machine owns the host it was built with, so a test keeps a handle of its own.
