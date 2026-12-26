@@ -1234,6 +1234,12 @@ of them are the first turn a second time.
   first refusal, and the reader of a refused frame has no byte left, so on such a frame it changed nothing. What an
   entry declares is now read in the turn that read the entry and, after the last turn, by the judgement of the end. No
   turn is handed it.
+- **The two loops whose rule is a type decide by the same scan.** `read_chain_into` and `walk_chain` each held the state
+  too, and wrote out the tests of the scan a third and a fourth time. They have the scan now (`RuleScan::ending`,
+  `RuleScan::declared`), with how the chain ends and its depth as constants and the flag of an entry as their rule
+  answers it, and judge how the chain ended by the one function out of line. The walk leaves at a refusal as the others
+  do. The eager read keeps the entry whose read is refused, as it did, and is refused in the same turn. How large either
+  is for it has not been measured.
 - **What the script held of the four chains over an entry that is handed an input.** Four statements of the probe were
   refused, and one of them stated a bound that was wrong. The walk of such a chain is a type of its chain, so the four
   ask for an instance each (tenth amendment), and the script held the set's sixteen chains to three instances because
@@ -1552,7 +1558,9 @@ No verdict moves, no byte a codec reads or writes, and no generated text.
   each kind that makes the call is the control.
 - `backends/rust/forge-runtime/src/chain.rs`, `tests` (D7, fourteenth amendment): a walk refused at its second entry,
   by the entry's read, the admission, the codec of its body or the hook, calls no judgement of how the chain ended
-  (`a_walk_judges_no_end_of_a_chain_an_entry_of_which_is_refused`).
+  (`a_walk_judges_no_end_of_a_chain_an_entry_of_which_is_refused`); and a loop whose rule is a type judges how its
+  chain ended by the same call, where that may be refused and nowhere else
+  (`a_loop_whose_rule_is_a_type_judges_how_its_chain_ended_as_every_loop_does`).
 
 ## Consequences
 

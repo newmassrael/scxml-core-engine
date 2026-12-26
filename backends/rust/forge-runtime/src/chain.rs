@@ -223,32 +223,21 @@ where
     L: HeldList,
     C: ChainRule<'f, L::Entry, K>,
 {
-    let with_frame = C::END.with_frame();
-    let mut left = C::DEPTH;
     let mut full = false;
-    let mut more = false;
-    while take_one(&mut left) {
-        if with_frame && reader.remaining() == 0 {
-            break;
-        }
-        if reader.failed() {
-            break;
-        }
+    let mut chain = RuleScan::ending(C::END, C::DEPTH);
+    let mut another = chain.next(reader);
+    while another {
         let entry = C::read(reader, &args);
-        if !with_frame {
-            more = C::follows(&entry);
-        }
+        let more = !C::END.with_frame() && C::follows(&entry);
         C::carry(&entry, &mut args);
         let kinds = <C::Kinds as EntryKinds<L::Entry>>::COUNT;
         for (kind, seen) in found.iter_mut().enumerate().take(kinds) {
             *seen |= <C::Kinds as EntryKinds<L::Entry>>::is(&entry, kind);
         }
         push_keeping::<L, C::Kinds>(list, entry, &mut full);
-        if !with_frame && !more {
-            break;
-        }
+        another = chain.declared(reader, more);
     }
-    close_chain(reader, C::END, C::DEPTH, more);
+    chain.close(reader);
     if full {
         Err(CodecError::CapacityExceeded)
     } else {
@@ -3082,62 +3071,55 @@ where
     C: ChainScanRule<W::Entry<'f>>,
     H: ChainHook<'f, W::Entry<'f>>,
 {
-    let with_frame = C::END.with_frame();
-    let mut left = C::DEPTH;
     let start = reader.position();
     let mut count = 0u32;
-    let mut more = false;
-    while take_one(&mut left) {
-        if reader.failed() {
-            break;
-        }
-        if with_frame && reader.remaining() == 0 {
-            break;
-        }
+    let mut chain = RuleScan::ending(C::END, C::DEPTH);
+    let mut another = chain.next(reader);
+    while another {
         let at = reader.mark();
         // Read into its one place and lent from there, as [`walk_chain_by`]
         // reads an entry.
         let mut entry = <W::Entry<'f>>::default();
         W::read_into_with(reader, &mut entry, &keep.args, hook);
+        // A frame refused is left at once, as [`walk_chain_by`] leaves one.
         if reader.failed() {
-            break;
+            return count;
         }
         show_entry(reader, hook, C::SITE, &entry, at);
         if reader.failed() {
-            break;
+            return count;
         }
         count += 1;
         W::advance(&entry, &mut keep.args);
-        if !with_frame {
-            more = C::follows(&entry);
-        }
+        let more = !C::END.with_frame() && C::follows(&entry);
         let end = reader.position() - start;
         keep.counted(&entry, count, usize::MAX);
         keep.held(entry, end, usize::MAX);
-        if !with_frame && !more {
-            break;
-        }
+        another = chain.declared(reader, more);
     }
-    close_chain(reader, C::END, C::DEPTH, more);
+    chain.close(reader);
     count
 }
 
-/// The decisions of a view's scan of one chain by its rule as data, made in
-/// the loop that reads its entries ([`walk_chain_with`], docs/adr/0173
-/// decision 4): whether another entry is read, whether the entry just read
-/// declares another, and whether how the chain ended is judged. What they read
-/// of the chain's [`ChainTable`], how it ends, its depth and the bits of its
-/// flag, is read once, where the scan starts, into the scan's own fields, so no
-/// turn of the loop reads the table. Whether another entry is read is held in
-/// place in the loop, and its tests of how the chain ends are combined without
-/// a branch, so the loop of an instance holds no branch on the rule for the
-/// compiler to copy the loop per value of it; how the chain ended is judged
-/// once, out of line and generic over nothing, and only where there is anything
-/// to judge ([`Self::close`]). What the chain admits is the admission its
-/// site's rule holds ([`Admits`]), what it carries is its walk's `advance`,
-/// and its count is the instance's, kept where the entry is judged. The walker
-/// of a table's chain makes the same decisions by the same code
-/// (docs/adr/0180, D4).
+/// The decisions of the read of one chain, made in the loop that reads its
+/// entries, by every loop of this runtime (docs/adr/0173 decision 4): whether
+/// another entry is read, whether the entry just read declares another, and
+/// whether how the chain ended is judged. A scan by a rule as data
+/// ([`walk_chain_with`]) reads them of the chain's [`ChainTable`], how it ends,
+/// its depth and the bits of its flag, once, where it starts, into the scan's
+/// own fields, so no turn of the loop reads the table; a read by a rule that is
+/// a type ([`read_chain_into`], [`walk_chain`]) has them as constants and asks
+/// its rule for the flag of an entry ([`Self::ending`], [`Self::declared`]).
+///
+/// Whether another entry is read is held in place in the loop, and its tests of
+/// how the chain ends are combined without a branch, so the loop of an instance
+/// holds no branch on the rule for the compiler to copy the loop per value of
+/// it; how the chain ended is judged once, out of line and generic over
+/// nothing, and only where there is anything to judge ([`Self::close`]). What
+/// the chain admits is the admission its site's rule holds ([`Admits`]), what
+/// it carries is its walk's `advance`, and its count is the instance's, kept
+/// where the entry is judged. The walker of a table's chain makes the same
+/// decisions by the same code (docs/adr/0180, D4).
 ///
 /// A consumer counted the two calls a turn made of the decisions out of line,
 /// each reading the table again, in every chain of its receive path.
@@ -3148,7 +3130,8 @@ pub(crate) struct RuleScan {
     /// entry, and no flag is asked.
     with_frame: bool,
     /// The bits of an entry's carrier, where they lie in it, that say another
-    /// entry follows; none where the chain ends with its frame.
+    /// entry follows; none where the chain ends with its frame, or where its
+    /// rule is a type.
     follows: u64,
     /// The chain's depth, `None` where it has none.
     depth: Option<u32>,
@@ -3169,11 +3152,22 @@ impl RuleScan {
     #[inline(always)]
     pub(crate) fn new(chain: &ChainTable) -> Self {
         Self {
-            end: chain.end,
-            with_frame: chain.end.with_frame(),
             follows: chain.continues(),
-            depth: chain.depth,
-            left: chain.depth,
+            ..Self::ending(chain.end, chain.depth)
+        }
+    }
+
+    /// The scan of a chain that ends as `end` at the depth `depth`, before its
+    /// first entry, whose rule is a type and says itself whether an entry
+    /// declares another ([`Self::declared`]).
+    #[inline(always)]
+    fn ending(end: ChainEnd, depth: Option<u32>) -> Self {
+        Self {
+            end,
+            with_frame: end.with_frame(),
+            follows: 0,
+            depth,
+            left: depth,
             more: false,
         }
     }
@@ -3201,19 +3195,25 @@ impl RuleScan {
     /// its bits being none.
     #[inline(always)]
     pub(crate) fn after(&mut self, reader: &SceReader<'_>, carrier: u64) -> bool {
-        self.more = carrier & self.follows != 0;
-        let declared = self.with_frame | self.more;
+        self.declared(reader, carrier & self.follows != 0)
+    }
+
+    /// [`Self::after`] where the entry just read declares another as `more`
+    /// says, which is false of every entry of a chain that ends with its frame.
+    #[inline(always)]
+    fn declared(&mut self, reader: &SceReader<'_>, more: bool) -> bool {
+        self.more = more;
+        let declared = self.with_frame | more;
         declared & self.another(reader)
     }
 
-    /// Judge how the chain ended, as [`read_chain_into`] does, where there is
-    /// anything to judge ([`close_chain`]): the last entry read declares
-    /// another, or the chain ends with its frame at a depth. A chain whose last
-    /// entry declares none after it ended whole, and so did one that ends with
-    /// its frame and has no depth: they are answered here, with no call. Of a
-    /// frame that is refused already there is nothing to judge, since
-    /// [`SceReader::fail`] keeps the first refusal, so a walk that is refused
-    /// leaves without asking.
+    /// Judge how the chain ended, where there is anything to judge
+    /// ([`close_chain`]): the last entry read declares another, or the chain
+    /// ends with its frame at a depth. A chain whose last entry declares none
+    /// after it ended whole, and so did one that ends with its frame and has no
+    /// depth: they are answered here, with no call. Of a frame that is refused
+    /// already there is nothing to judge, since [`SceReader::fail`] keeps the
+    /// first refusal, so a walk that is refused leaves without asking.
     ///
     /// The judgement is one function out of line that is handed three values
     /// and not the scan (docs/adr/0173, decision 4, amendment of 2026-12-25), so
@@ -3226,8 +3226,8 @@ impl RuleScan {
     }
 }
 
-/// [`close_chain`] of a chain whose rule is data, out of line and generic
-/// over nothing: one copy for every walk that scans by a [`RuleScan`].
+/// [`close_chain`], out of line and generic over nothing: one copy for every
+/// loop that decides by a [`RuleScan`].
 #[inline(never)]
 fn close_by_rule(reader: &mut SceReader<'_>, end: ChainEnd, depth: Option<u32>, more: bool) {
     #[cfg(test)]
@@ -8426,6 +8426,55 @@ mod tests {
             assert_eq!((count, verdict), (1, Err(why)), "refused by {step}");
             assert_eq!(judged, 0, "refused by {step}");
         }
+    }
+
+    /// docs/adr/0225, D7, fourteenth amendment: a loop whose rule is a type
+    /// decides by the scan every other loop decides by, so it judges how its
+    /// chain ended by the same call and only where that may be refused, and a
+    /// walk of it leaves a chain at the entry that is refused.
+    ///
+    /// Turns red where `read_chain_into` or `walk_chain` judges the end of a
+    /// chain that ended whole, or by a judgement of its own; and, by its walks
+    /// refused at their second entry, where such a walk leaves by the end of
+    /// its loop.
+    #[test]
+    fn a_loop_whose_rule_is_a_type_judges_how_its_chain_ended_as_every_loop_does() {
+        use crate::calls::{take, Body};
+        /// The entries a loop read, the frame's verdict and the judgements made.
+        type Judged = (usize, Result<(), CodecError>, u32);
+        fn read<C: ChainRule<'static, Entry, 1>>(bytes: &'static [u8]) -> Judged {
+            let _ = take();
+            let (list, verdict, _) = read_all::<C>(bytes);
+            (list.len(), verdict, take().of(Body::ChainClosed))
+        }
+        fn walk<C: ChainScanRule<Entry>>(bytes: &'static [u8], limit: u8) -> Judged {
+            let _ = take();
+            let mut r = SceReader::new(bytes);
+            let mut hook = Below {
+                limit,
+                seen: heapless::Vec::new(),
+            };
+            let count = walk_chain::<Walk, C, _, 1>(&mut r, &mut hook, &mut scan());
+            (count as usize, r.verdict(), take().of(Body::ChainClosed))
+        }
+        // Ended whole: at the entry whose flag is clear, with the frame, and
+        // with the frame at a depth, which alone has a byte left to look for.
+        assert_eq!(read::<FlagAny>(&[0x84, 0x04, 0x04]), (2, Ok(()), 0));
+        assert_eq!(walk::<FlagAny>(&[0x84, 0x04, 0x04], 0xFF), (2, Ok(()), 0));
+        assert_eq!(read::<FrameAny>(&[0x04, 0x04]), (2, Ok(()), 0));
+        assert_eq!(walk::<FrameAny>(&[0x04, 0x04], 0xFF), (2, Ok(()), 0));
+        assert_eq!(read::<FrameAt2>(&[0x04, 0x04]), (2, Ok(()), 1));
+        assert_eq!(walk::<FrameAt2>(&[0x04, 0x04], 0xFF), (2, Ok(()), 1));
+        // At its depth, the last entry declaring another.
+        let past = Err(CodecError::TooManyElements);
+        assert_eq!(read::<FlagAt2>(&[0x84, 0x84, 0x04]), (2, past, 1));
+        assert_eq!(walk::<FlagAt2>(&[0x84, 0x84, 0x04], 0xFF), (2, past, 1));
+        // Refused at the second entry, by its read and by the hook, after a
+        // first that declares it.
+        let short = Err(CodecError::NeedMoreBytes);
+        assert_eq!(walk::<FlagAny>(&[0x84, 0x05], 0xFF), (1, short, 0));
+        let refused = Err(CodecError::ChainEntryRefused);
+        assert_eq!(walk::<FlagAny>(&[0x84, 0x88], 0x85), (1, refused, 0));
     }
 
     /// What a frame of one chain answers: the count where it was read whole,
