@@ -5634,7 +5634,10 @@ impl<'a> Judge<'a> {
             crate::forge::value_type::TypeIdentity::same_union(&names, from, alias)
         };
         Some(match self.whole_place(ctx, written) {
-            Some(held) if takes(&held) => Ok(()),
+            Some(held) if takes(&held) => match self.taken_past_an_element(written) {
+                None => Ok(()),
+                Some(why) => Err(refused(&why)),
+            },
             _ => Err(refused(&format!(
                 "a union is put into one whole from another value of union:{alias} by its \
                  name (a variable, a payload field, a <foreach> item, the present value of an \
@@ -6831,6 +6834,13 @@ impl<'a> Judge<'a> {
         // element carries JSON, and as no text (docs/adr/0163, "Amendment
         // (2026-12-25)", A6).
         self.json_object_crosses(ctx, param, element, carrier)?;
+        if matches!(
+            ty,
+            InferredType::JsonObject
+                | InferredType::Optional(crate::forge::types::OptionalElem::JsonObject)
+        ) {
+            self.carried_through_an_index(param, || construct.clone(), state)?;
+        }
         if ty == InferredType::JsonObject {
             return Ok(());
         }
@@ -8123,7 +8133,7 @@ impl<'a> Judge<'a> {
                 // A JSON object of no schema is taken whole from a place whose
                 // value fits by its three bounds (docs/adr/0163, "Amendment
                 // (2026-12-25)", A1).
-                if let Some(judged) = self.json_object_assign(ctx, action) {
+                if let Some(judged) = self.json_object_assign(ctx, action, state) {
                     return judged;
                 }
                 // Nothing in an expression makes a record, so a whole record is
@@ -8205,36 +8215,11 @@ impl<'a> Judge<'a> {
                     {
                         return self.state_from_call(ctx, action, list, callee);
                     }
-                    // A list held at a key of a map is taken whole only into a
-                    // variable of exactly its type (docs/adr/0108, D12 rule 6).
-                    if let Some(Ok(at)) = self.scope.map_place(&action.expr) {
-                        let exact = crate::forge::value_path::variable_place(list)
-                            .is_some_and(|to| to.ty == at.place.ty);
-                        if !at.steps.is_empty() && !exact {
-                            let written = action.expr.trim();
-                            return Err(Located::in_file(
-                                ExpressionSite::new(&action.expr, action.spellings.get("expr"))
-                                    .place(
-                                        crate::forge::error::ExprError::UnsupportedConstruct {
-                                            construct: format!(
-                                                "an assignment to the whole list `{location}` of \
-                                                 `{written}`, a value of `{}` held at a key of \
-                                                 the map `{}` (a value held at a key is taken \
-                                                 whole only into a variable of exactly its type, \
-                                                 docs/adr/0108, D12 rule 6)",
-                                                at.place.ty, at.variable.id
-                                            ),
-                                            observed: Some(written.to_string()),
-                                        }
-                                        .at(None),
-                                    ),
-                                self.diag_label,
-                            ));
-                        }
-                    }
                     // A list a place holds, at any depth, taken whole: a copy that
                     // cannot fail when its type fits the variable's
-                    // (docs/adr/0086, section 6.1).
+                    // (docs/adr/0086, section 6.1), and one read through an index
+                    // or at a key of a map, whose read can, refused
+                    // ([`Self::taken_through_an_index`]).
                     if let Some(held) = self.whole_place(ctx, &action.expr) {
                         return self.list_copy(ctx, action, list, &held, state);
                     }
@@ -8266,10 +8251,10 @@ impl<'a> Judge<'a> {
                     ));
                 }
                 // A map, a set or a list held at a key of a map is no value of
-                // one entry (docs/adr/0108, D12 rule 6): it is taken whole only
-                // into a variable of exactly its type, which the branches above
-                // take, and read through `len`, `has`, a further key and a
-                // <foreach>.
+                // one entry (docs/adr/0108, D12 rule 6): it is read through `len`,
+                // `has`, a further key and a <foreach>, and a map or a set is
+                // taken whole into a variable of exactly its type, which the
+                // branches above take.
                 if let Some(Ok(held)) = self.scope.map_place(&action.expr) {
                     if !held.steps.is_empty() && held.place.ty.is_container() {
                         let written = action.expr.trim();
@@ -8280,8 +8265,9 @@ impl<'a> Judge<'a> {
                                         "an assignment to `{location}` of `{written}`, a value of \
                                          `{}` held at a key of the map `{}` (a map, a set or a \
                                          list held at a key is read through len, has, a further \
-                                         key and a <foreach>, and is taken whole only into a \
-                                         variable of exactly its type, docs/adr/0108, D12 rule 6)",
+                                         key and a <foreach>, and a map or a set is taken whole \
+                                         only into a variable of exactly its type, \
+                                         docs/adr/0108, D12 rule 6)",
                                         held.place.ty, held.variable.id
                                     ),
                                     observed: Some(written.to_string()),
@@ -8438,6 +8424,9 @@ impl<'a> Judge<'a> {
                     if self.json_object_param(ctx, action, &wire)?
                         || self.composed_param(ctx, action, &wire, state)?
                     {
+                        let construct =
+                            || wire.construct(&format!("<send event=\"{}\">", action.event));
+                        self.carried_through_an_index(&wire, construct, state)?;
                         continue;
                     }
                     self.wire_param(ctx, &wire, "<send>", carrier, state)?;
@@ -8660,6 +8649,13 @@ impl<'a> Judge<'a> {
                 Expected::Hint(InferredType::Unknown),
             )?;
         }
+        // A list held at a key of a map is walked where it is held
+        // (docs/adr/0108, D12 rule 8), and no other one read through an index.
+        if !matches!(self.scope.map_place(array), Some(Ok(_))) {
+            if let Some(why) = self.taken_through_an_index(array) {
+                return Err(place("array", why, array));
+            }
+        }
         let item = action.item.trim();
         let index = action.index.trim();
         let key = action.key.trim();
@@ -8860,6 +8856,84 @@ impl<'a> Judge<'a> {
         .map(|_| ())
     }
 
+    /// Why a composed value `written` names through an index of a list or at a
+    /// key of a map (`rows[i].tags`, `lists[k]`) is not taken whole where it is
+    /// written, and what takes it; `None` for a value nothing indexes. A whole
+    /// copy, the head of a loop and a pair of a `<send>` each read a place that
+    /// is there, while the read of an element or of an entry can fail, which none
+    /// of them says, so no backend lowers one (docs/adr/0086, section 7.3;
+    /// docs/adr/0108, D12 rule 6). This is the one judgement of it, made where the
+    /// document is read, so that a document accepted here is refused by no backend
+    /// for it. A `<sce:print>` is not asked: its `expr` is a path of names, so an
+    /// index in it is refused as no name (`scxml_identifier`).
+    ///
+    /// What a statement does take through an index is asked before this: an
+    /// element of a list of records, unions or JSON objects of no schema
+    /// (docs/adr/0099, section 5.3; [`Self::taken_past_an_element`]), a map or a
+    /// set held at a key, and a loop over a list held at one (docs/adr/0108, D12
+    /// rules 6 and 8).
+    fn taken_through_an_index(&self, written: &str) -> Option<String> {
+        let path = crate::forge::expr::written_place(written)?;
+        if !path.contains(crate::forge::value_path::ELEMENT) {
+            return None;
+        }
+        let written = written.trim();
+        let walked = matches!(
+            self.scope.map_place(written),
+            Some(Ok(at)) if at.place.list_bound().is_some()
+        );
+        let repair = if walked {
+            format!(
+                "fill a list variable from it instead, an <sce:append> of each element in a \
+                 <foreach> over `{written}`"
+            )
+        } else {
+            "take it from the item of a <foreach> over the list or the map that holds it, which \
+             is such a place"
+                .to_string()
+        };
+        Some(format!(
+            "`{written}` is read through an index or at a key, and a composed value is taken \
+             whole only from a place that is there, since the read of an element can fail and the \
+             statement has no way to say so (docs/adr/0086, section 7.3): {repair}"
+        ))
+    }
+
+    /// [`Self::taken_through_an_index`] for a variable of a union or of a JSON
+    /// object of no schema, which takes the element of a list whole
+    /// (`<assign location="u" expr="us[i]"/>`) and nothing read past one
+    /// (`us[i].inner`; docs/adr/0099, section 5.3).
+    fn taken_past_an_element(&self, written: &str) -> Option<String> {
+        match crate::forge::expr::written_elements(written) {
+            Some(_) => None,
+            None => self.taken_through_an_index(written),
+        }
+    }
+
+    /// Refuses the pair `param` an element carries, `construct` naming it, where
+    /// it gives a composed value read through an index
+    /// ([`Self::taken_through_an_index`]). Asked of a composed value alone: a
+    /// value of one entry is read there as any expression is.
+    fn carried_through_an_index(
+        &self,
+        param: &WireParam<'_>,
+        construct: impl FnOnce() -> String,
+        state: &str,
+    ) -> Result<(), Located<ForgeError>> {
+        let Some(why) = self.taken_through_an_index(param.written) else {
+            return Ok(());
+        };
+        let at = param.location();
+        Err(self.rule_at(
+            construct(),
+            &why,
+            at.as_ref().and_then(|at| at.line),
+            at.as_ref().and_then(|at| at.col),
+            state,
+            param.written.trim(),
+        ))
+    }
+
     /// The place `location` names where it is a field of a record variable, or of
     /// the present value of an optional record variable where a test proves it
     /// present (`pick.value.tags`, docs/adr/0055, step 9), whose type is a
@@ -8943,6 +9017,9 @@ impl<'a> Judge<'a> {
             )));
         };
         self.judge_whole_source(ctx, written, spelling)?;
+        if let Some(why) = self.taken_through_an_index(written) {
+            return Err(refused(why));
+        }
         let base = &self.scope.type_scope;
         let names = ScopedNames {
             from: crate::forge::value_path::scope_at(base, &held.scope),
@@ -9143,6 +9220,17 @@ impl<'a> Judge<'a> {
         let spelling = action.spellings.get("expr");
         // Its names and indices are judged as any expression's are.
         self.judge_whole_source(ctx, &action.expr, spelling)?;
+        if let Some(why) = self.taken_through_an_index(&action.expr) {
+            let written = action.expr.trim();
+            return Err(self.rule_at(
+                format!("<assign location=\"{}\" expr=\"{written}\">", list.id),
+                &why,
+                spelling.map(|s| s.row()),
+                spelling.map(|s| s.col()),
+                state,
+                written,
+            ));
+        }
         let base = &self.scope.type_scope;
         let names = ScopedNames {
             from: crate::forge::value_path::scope_at(base, &held.scope),

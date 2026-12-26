@@ -31,6 +31,8 @@
   storages a host lends, sized at run time, a host reads the slot each entry is held in as SCE's one generational
   index (a 64-bit generation, a slot that would wrap retired), and a map an algorithm builds or copies is kept in the
   owned storage of the map it follows.
+  Amended 2026-12-27 (D12 rule 6): a list held at a key is taken whole by no statement, and the document is refused
+  where it is read, since no lane lowers a copy whose read can fail.
   Amended by: ADR 0165 (accepted 2026-11-29), D6 items 2 and 3: a graph statement is a writer of every result it
   names, and `<sce:prune>` of its graph's two tables, so a `<foreach>` over one copies it and an `inout` argument is
   never one of them.
@@ -533,6 +535,11 @@ lowers a map:
 6. **A container value is no operand.** `m[k]` of a map, set or list type is read through `has`, `len`, a further
    step and a loop, and is taken whole only into a variable of exactly the same type. Widening a nested value between
    two bounds is not decided here.
+   *Amended 2026-12-27.* That holds of a map and a set. A list at a key was accepted into a list variable of exactly
+   its type by `check` and lowered by no lane: its copy is ADR 0086's, which cannot fail, and the read of a key
+   can. The judge refuses it (`scxml/static-datamodel-rule`, ADR 0086, section 6, item 1), as it refuses every
+   composed value read through an index, and names the walk that fills the variable: `<foreach array="m[k]">` (rule
+   8) with an `<sce:append>` of each element.
 7. **Inner seeds.** Each inner map's hash seed (D8) is derived from the outer map's seed with a fixed ordinal per
    depth (Rust `derived_seed`, C11 `sce_map_seed_derive`), and a restore seeds each inner map as the lane seeds every map it
    restores (Rust draws a seed of its own; C11 derives it again), which no reading can tell apart, since a seed is

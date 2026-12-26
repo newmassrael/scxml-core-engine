@@ -18,6 +18,9 @@
 //! * A list that may not fit the variable it is taken into is
 //!   `scxml/static-datamodel-rule`, naming the first place it may not and the
 //!   narrowing, an `<sce:append>` of each element in a `<foreach>`.
+//! * A list read through an index, taken whole or walked, is
+//!   `scxml/static-datamodel-rule`: the read can fail, no backend lowers it, and
+//!   the item of a `<foreach>` over the list that holds it is taken instead.
 //! * A composed value as an operand, or two compared, is
 //!   `expression/unsupported-construct`; tested against `null` it is read.
 //! * What no backend lowers is refused by name where the machine is generated:
@@ -163,8 +166,8 @@ fn a_field_an_element_does_not_declare_is_no_place() {
 #[test]
 fn a_loop_walks_a_list_the_payload_or_an_enclosing_item_holds() {
     let kept = r#"<data id="kept" sce:type="list&lt;record:Item&gt;[3]"/>"#;
-    // The payload's list, a list of an element of it, a list an enclosing
-    // loop's item holds, and a list variable's item's list.
+    // The payload's list, a list an enclosing loop's item holds, and a list
+    // variable's item's list.
     accepted(
         kept,
         r#"<foreach array="_event.data.items" item="each" index="i">
@@ -173,7 +176,6 @@ fn a_loop_walks_a_list_the_payload_or_an_enclosing_item_holds() {
                <assign location="seen" expr="seen + len(_event.data.items[i].tags)"/>
              </foreach>
            </foreach>
-           <foreach array="_event.data.items[0].tags" item="word"/>
            <foreach array="_event.data.grid" item="row">
              <foreach array="row" item="n">
                <assign location="cell" expr="n"/>
@@ -212,8 +214,58 @@ fn a_list_is_taken_whole_into_a_variable_whose_type_it_fits() {
     );
     accepted(
         r#"<data id="tags" sce:type="list&lt;string[8]&gt;[4]"/>"#,
-        &assign("tags", "_event.data.items[0].tags"),
+        &format!(
+            r#"<foreach array="_event.data.items" item="each">{}</foreach>"#,
+            assign("tags", "each.tags")
+        ),
     );
+}
+
+/// docs/adr/0086, section 7.3: a list an element of a list holds, or an element
+/// that is a list, is read through an index, which can fail, so no backend takes
+/// one whole or walks it, and the document is refused where it is read. Turns
+/// red where `Judge::taken_through_an_index`
+/// (`sce-build/src/forge/static_datamodel.rs`) is not asked by the copy or by
+/// the loop: the document is then accepted here and lowered by no backend.
+#[test]
+fn a_list_read_through_an_index_is_refused_naming_the_item_that_is_taken() {
+    let tags = r#"<data id="tags" sce:type="list&lt;string[8]&gt;[4]"/>"#;
+    let row = r#"<data id="row" sce:type="list&lt;uint8&gt;[2]"/>"#;
+    for (data, body, construct, read) in [
+        (
+            tags,
+            assign("tags", "_event.data.items[0].tags"),
+            r#"<assign location="tags" expr="_event.data.items[0].tags">"#,
+            "_event.data.items[0].tags",
+        ),
+        (
+            row,
+            assign("row", "_event.data.grid[1]"),
+            r#"<assign location="row" expr="_event.data.grid[1]">"#,
+            "_event.data.grid[1]",
+        ),
+        (
+            "",
+            r#"<foreach array="_event.data.items[0].tags" item="word"/>"#.to_string(),
+            r#"<foreach array="_event.data.items[0].tags">"#,
+            "_event.data.items[0].tags",
+        ),
+    ] {
+        let code = "scxml/static-datamodel-rule";
+        refused(data, &body, code, construct);
+        refused(
+            data,
+            &body,
+            code,
+            &format!("`{read}` is read through an index or at a key"),
+        );
+        refused(
+            data,
+            &body,
+            code,
+            "take it from the item of a <foreach> over the list or the map that holds it",
+        );
+    }
 }
 
 #[test]
@@ -237,9 +289,12 @@ fn a_list_that_may_not_fit_is_refused_naming_the_narrowing() {
     // An inner bound: a tag of 8 bytes does not fit 4.
     refused(
         r#"<data id="short" sce:type="list&lt;string[4]&gt;[4]"/>"#,
-        &assign("short", "_event.data.items[0].tags"),
+        &format!(
+            r#"<foreach array="_event.data.items" item="each">{}</foreach>"#,
+            assign("short", "each.tags")
+        ),
         "scxml/static-datamodel-rule",
-        "'_event.data.items[0].tags/*' is a string[8], which may hold more than the string[4]",
+        "'each.tags/*' is a string[8], which may hold more than the string[4]",
     );
 }
 

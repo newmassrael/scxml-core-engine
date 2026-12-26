@@ -119,10 +119,10 @@ fn line_of(text: &str, needle: &str) -> u64 {
         + 1
 }
 
-/// A record read through an index, sent whole: its list field has no lowering of
-/// a send read through an index, and the refusal is said of the `<content
-/// expr>` the author wrote, on its line, never of a `<param>` the pairs of the
-/// record were made into.
+/// A record read through an index, sent whole: its list field would be read
+/// through the index, which no send does (docs/adr/0086, section 7.3), and the
+/// refusal is said of the `<content expr>` the author wrote, on its line, never of
+/// a `<param>` the pairs of the record were made into.
 #[test]
 fn a_refused_field_of_a_content_record_names_the_content_where_it_is() {
     let document = statechart(
@@ -136,17 +136,19 @@ fn a_refused_field_of_a_content_record_names_the_content_where_it_is() {
     let (ok, out) = check(&document);
     assert!(
         !ok,
-        "a composed value read through an index is not sent yet:\n{out}"
+        "a composed value read through an index is not sent:\n{out}"
     );
     let diagnostic: serde_json::Value = out
         .lines()
         .filter(|line| line.starts_with('{'))
         .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
-        .find(|diagnostic| diagnostic["code"] == "generate/unsupported-feature")
-        .unwrap_or_else(|| panic!("no generate/unsupported-feature diagnostic in:\n{out}"));
+        .find(|diagnostic| diagnostic["code"] == "scxml/static-datamodel-rule")
+        .unwrap_or_else(|| panic!("no scxml/static-datamodel-rule diagnostic in:\n{out}"));
     let message = diagnostic["message"].as_str().unwrap_or_default();
     assert!(
-        message.contains(r#"<content expr="_event.data.slots[0]">, its field"#),
+        message.contains(
+            r#"<content expr="_event.data.slots[0]"> of <send event="slot.held">, its field `tags`"#
+        ),
         "the refusal names the content the author wrote: {diagnostic}"
     );
     assert!(

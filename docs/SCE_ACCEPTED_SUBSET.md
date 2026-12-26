@@ -7866,7 +7866,15 @@ element, a `<foreach>` over any list the payload, a variable or an enclosing
 loop's item holds, and `<assign location="kept" expr="_event.data.items"/>`, a
 copy into a list variable whose type the value's fits (section 5.1); one that
 may not fit is `scxml/static-datamodel-rule`, naming the first place it may not
-and the narrowing, an `<sce:append>` of each element in a `<foreach>`. A
+and the narrowing, an `<sce:append>` of each element in a `<foreach>`. A list
+read through an index (`_event.data.items[i].tags`, `_event.data.grid[i]`) is
+read by `len` and a further index alone: it is copied whole into no place,
+walked by no `<foreach>` and carried by no `<param>`, since the read of an
+element can fail and none of them has a way to say so. Each is
+`scxml/static-datamodel-rule` for every backend, and so is any composed value so
+read (docs/adr/0086, section 6, item 1); the item of a `<foreach>` over the list
+that holds it is a place that is there, and is taken instead. An element of a
+list of records or unions is still taken whole into a variable of its type. A
 composed value (a list, a record, an optional value of either) as an operand, or
 two compared, is `expression/unsupported-construct`; it is read through its
 fields, elements and length, and tested against `null` where it may be absent.
@@ -7883,10 +7891,9 @@ constructor and refuses the delivery whole, naming the path, at the first value
 outside its type, and `len`, an index, a field of a record element and a
 `<foreach>` over a list the payload or an enclosing loop's item holds lower at
 any depth. A list a place holds is taken whole into a list variable whose type
-it fits, each text copied into the larger bound of the place. A `<foreach>` over
-a list reached through an index, a whole copy from one, and a byte string copied
-into a larger bound are refused by name on Rust, and so is every composed value
-of a machine built without an allocator (`--no-std`).
+it fits, each text copied into the larger bound of the place. A byte string
+copied into a larger bound is refused by name on Rust, and so is every composed
+value of a machine built without an allocator (`--no-std`).
 
 The Kotlin backend reads a composed payload as the Rust backend does (docs/adr/0086,
 section 7.1, the Kotlin row): its payload class holds each field in `List<T>`,
@@ -8033,53 +8040,48 @@ the Swift row).
 The Interpreter's lowering reads a composed payload whole at the event's door, at
 any depth, and sends one by its name, as "It runs once lowered" below states.
 
-A `<send>` of the event of a schema whose field is composed gives that field by
-a `<param>` naming the place that holds the value whole (docs/adr/0086, section
-5.2): a variable, a field of a record variable, or a part of the payload of the
-event the transition is on, forwarded (`<param name="items"
-expr="_event.data.items"/>`). `check` accepts it when the place's type fits the
-field's (section 5.1), so the send checks nothing of it when it runs; one that
-may not fit is `scxml/static-datamodel-rule`, naming the field, the schema that
-reads it and the first place, by path, where it may not, and a value that names
-no place is refused as the expression it is or by the same rule. The Rust
-backend writes the value by walking its type into the `ScriptValue` its send
-holds each param in, a list as an array and a record as an object, which the
-runtime writes as the event's JSON, keys ascending at every depth; a place read
-through an index is refused by name on Rust. The Kotlin backend writes it the same
-way into the value its send holds each param in, a list as a `List`, a record as a
-`Map` and an absent value as `null`, each scalar as a scalar param crosses, which
-the engine writes as the event's JSON, keys ascending at every depth; a place read
-through an index is refused by name on Kotlin too. The Go backend writes it into
-the value its send holds each param in, a list as an `[]any`, a record as a
-`map[string]any` and an absent value as `nil`, each scalar as a scalar param
-crosses, which the runtime's `ScriptValueToJSON` writes as the event's JSON, keys
-ascending at every depth; a place read through an index is refused by name on Go
-too. The Python backend writes it as the plain value its send's `ScriptValue` is
-made of, a list as a `list`, a record as a `dict` and an absent value as `None`,
-each scalar as a scalar param crosses, which the runtime writes as the event's JSON,
-keys ascending at every depth; a place read through an index is refused by name on
-Python too. The C++ backend writes it into the `ScriptValue` its send holds each
+A `<send>` of the event of a schema whose field is composed gives that field by a
+`<param>` naming the place that holds the value whole (docs/adr/0086, section 5.2):
+a variable, a field of a record variable, or a part of the payload of the event the
+transition is on, forwarded (`<param name="items" expr="_event.data.items"/>`).
+`check` accepts it when the place's type fits the field's (section 5.1), so the send
+checks nothing of it when it runs; one that may not fit is
+`scxml/static-datamodel-rule`, naming the field, the schema that reads it and the
+first place, by path, where it may not, a value that names no place is refused as
+the expression it is or by the same rule, and a place read through an index by the
+rule above. The Rust backend writes the value by walking its type into the
+`ScriptValue` its send holds each param in, a list as an array and a record as an
+object, which the runtime writes as the event's JSON, keys ascending at every depth.
+The Kotlin backend writes it the same way into the value its send holds each param
+in, a list as a `List`, a record as a `Map` and an absent value as `null`, each
+scalar as a scalar param crosses, which the engine writes as the event's JSON, keys
+ascending at every depth. The Go backend writes it into the value its send holds
+each param in, a list as an `[]any`, a record as a `map[string]any` and an absent
+value as `nil`, each scalar as a scalar param crosses, which the runtime's
+`ScriptValueToJSON` writes as the event's JSON, keys ascending at every depth. The
+Python backend writes it as the plain value its send's `ScriptValue` is made of, a
+list as a `list`, a record as a `dict` and an absent value as `None`, each scalar as
+a scalar param crosses, which the runtime writes as the event's JSON, keys ascending
+at every depth. The C++ backend writes it into the `ScriptValue` its send holds each
 param in, a list as a `ScriptArray`, a record as a `ScriptObject` and an absent
 value as `ScriptNull`, each scalar as a scalar param crosses, which
 `EventDataHelper::buildEventDataJson` writes as the event's JSON, keys ascending at
-every depth; a place read through an index is refused by name on C++ too. The C11
-backend has no value a composed param could be held in until it is written, so it
-writes the value where its pair stands, part by part, through the wire writer
-(`sce/c/forge/wire.h`): a list as an array, a record as an object, keys ascending at
-every depth, an absent value as `null` and each scalar as a scalar param crosses. A
-`<send>` a host serves (a Mesh peer's included) carries the same payload, and hands
-the host each composed pair as text too: the value's JSON, read back from the payload
-it was written into, so it is written once. A BasicHTTP `<send>` carries no payload,
-only its form, so it writes each composed pair's JSON alone into the text the form
-carries, and builds no object. A part past its room, or a list short of
-its lower count, refuses the whole send with `error.execution`. A place read through
-an index is refused by name on C11 too, and so is a composed value an `<invoke>`'s
-`<param>`, a `<donedata>` or a `<content expr>` carries, whose writers open no pair
-for one yet. The Swift backend writes the value as its JSON by walking its type
-(`listJSON`, `recordJSON`, `optionalJSON`, each scalar as the `WireValue` a scalar
-param crosses as), keys ascending by their bytes at every depth, and holds that text
-as the `WireValue.composed` its send holds each param in; a place read through an
-index is refused by name on Swift too.
+every depth. The C11 backend has no value a composed param could be held in until it
+is written, so it writes the value where its pair stands, part by part, through the
+wire writer (`sce/c/forge/wire.h`): a list as an array, a record as an object, keys
+ascending at every depth, an absent value as `null` and each scalar as a scalar
+param crosses. A `<send>` a host serves (a Mesh peer's included) carries the same
+payload, and hands the host each composed pair as text too: the value's JSON, read
+back from the payload it was written into, so it is written once. A BasicHTTP
+`<send>` carries no payload, only its form, so it writes each composed pair's JSON
+alone into the text the form carries, and builds no object. A part past its room, or
+a list short of its lower count, refuses the whole send with `error.execution`. A
+composed value an `<invoke>`'s `<param>`, a `<donedata>` or a `<content expr>`
+carries is refused by name on C11, whose writers open no pair for one yet. The Swift
+backend writes the value as its JSON by walking its type (`listJSON`, `recordJSON`,
+`optionalJSON`, each scalar as the `WireValue` a scalar param crosses as), keys
+ascending by their bytes at every depth, and holds that text as the
+`WireValue.composed` its send holds each param in.
 
 **Which backend lowers a composed value** (docs/adr/0086, section 7.3). One table
 decides what each backend lowers of a composed value, a row per backend
@@ -8387,8 +8389,8 @@ variable's byte field is (`spare = frames[0].frame`, `len(frames[i].frame)`,
 an enum as a record variable's enum field is (`shown.layout = seen[0].layout`,
 `seen[i].layout === ViewMode.week`): stored in a variable of its own enum, logged,
 or compared with `===` and `!==` to a value of that same enum, and no more than
-that. The record whole is read through a `<foreach>` item (`last = days[0]` is
-`scxml/static-datamodel-rule`, as any record not named is). A field the schema
+that. The record whole is taken into a record variable of its schema (`last =
+days[0]`, "An element taken whole" below). A field the schema
 does not declare is refused, and a field is read and never written
 (`<assign location="days[0].year">` is refused). An index outside the list reads
 nothing for a string, a byte string or an enum as for a number: the statement is
@@ -8474,23 +8476,24 @@ buffer's address, and copies none. A list of another element is
 holds it on the Interpreter, Rust and C11.
 
 **A list of records that hold a list** (docs/adr/0108, D13 item 1).
-`sce:type="list<record:Row>[2]"` whose schema `Row` holds a list or a record, at
-any depth and with no map, holds each element as the machine's own record, the type
-a record variable of `Row` is held in (above) and a map holds at a key (D12 rule 9).
+`sce:type="list<record:Row>[2]"` whose schema `Row` holds a list or a record, at any
+depth and with no map, holds each element as the machine's own record, the type a
+record variable of `Row` is held in (above) and a map holds at a key (D12 rule 9).
 `<sce:append target="rows" expr="row"/>` takes a record by its name, as a list of
 records of one entry does, and the list holds a copy of it as it stands then, so a
 later write of `row` leaves the element as it was; `<sce:clear>` empties the list.
 An element is read through its index, `rows[i].id`, `len(rows[i].locators)` and
 `rows[i].locators[j]`, each index outside its list a failure, and the item of a
 `<foreach>` over the list is a closed record of `Row` whose list is read as
-`len(r.locators)`. A saved state writes the list as the array of its records'
-objects. The Interpreter holds
-it in an array of plain objects, Rust in the `BoundedList` of the machine's record
-and C11 in the machine's list layout over its record
-(`<machine>_record_row_list_2_t`, whose reader answers it by value); every other
-generated lane refuses the variable by name (`generate/unsupported-feature`,
-naming D13). `scenarios/static_record_list_rows.json` holds this on the
-Interpreter, Rust and C11, and the C++ suite lists it as not yet lowered.
+`len(r.locators)` and taken whole (`<assign location="kept" expr="r.locators"/>`),
+as `rows[i].locators` is not: a list read through an index is taken whole by no
+statement (section 2.15, above). A saved state writes the list as the array of its
+records' objects. The Interpreter holds it in an array of plain objects, Rust in the
+`BoundedList` of the machine's record and C11 in the machine's list layout over its
+record (`<machine>_record_row_list_2_t`, whose reader answers it by value); every
+other generated lane refuses the variable by name (`generate/unsupported-feature`,
+naming D13). `scenarios/static_record_list_rows.json` holds this on the Interpreter,
+Rust and C11, and the C++ suite lists it as not yet lowered.
 
 **A record that holds a map** (docs/adr/0108, D13 item 2). An event schema's field
 may be `map<K, V>[B]` or `set<K>[B]`, outermost: `sce:type="map&lt;uint8,
@@ -8827,17 +8830,19 @@ outcome of a put or a remove through a place is the inner map's: `full` says the
 inner map is full. Reads compose by the type: `m[k][k2]`, `has(m[k], k2)`,
 `len(m[k])`, `m[k].tags[i]`, and `<foreach array="m[k]">`, which walks the value held
 at the key, a body that writes the variable along any path writing the variable and
-not the walk. A map, a set or a list held at a key is no operand, and is taken whole
-only into a variable of exactly its type, as is a loop's item bound to one
-(`expression/unsupported-construct`). The Interpreter holds the value as the nested
+not the walk. A map, a set or a list held at a key is no operand. A map or a set is
+taken whole only into a variable of exactly its type, as is a loop's item bound to
+one (`expression/unsupported-construct`). A list held at a key, and any list, union or
+JSON object a record held there holds, is taken whole by no statement: the key may
+be absent, and a copy has no way to say so (`scxml/static-datamodel-rule`,
+docs/adr/0108, D12 rule 6). A list variable is filled from it by a `<foreach>` over
+it and an `<sce:append>`. The Interpreter holds the value as the nested
 array it is, the saved form `[[k, [[k2, v], ...]], ...]`, `[[k, [e1, e2]], ...]` and
 `[[k, {..., "tags": [...]}], ...]`; each write through a place is a `<script>` that
 writes the variable again, the library's `mapUpdate` copying the path to the root
 and failing a key that is absent before anything is written; and a read of a map
 held at a key is resolved by the place the author wrote before its parts are lowered,
-so `m[k][k2]` is a `mapGet` of a `mapGet`. A list held at a key taken whole into a
-list variable is judged and has no Interpreter lowering of the copy yet, refused by
-name as every list read through an index is. The scenarios `static_map_nested.json`
+so `m[k][k2]` is a `mapGet` of a `mapGet`. The scenarios `static_map_nested.json`
 (a put, a remove, `len`, `has` and a read through the place, a full inner map, a walk
 of it, and a key that is absent), `static_map_list.json` (an append through the
 place to a full list, `len`, a walk and a clear) and `static_map_record_list.json`

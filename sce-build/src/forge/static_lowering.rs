@@ -38616,9 +38616,9 @@ enum WalkedElement {
 /// element type that the body reads by walking that type. The loop walks the
 /// list as it was when it began (§scxml-4.6), as a loop over a variable does.
 ///
-/// Refused by name, for a target that spells no composed value, and for a list
-/// reached through an index, whose read can fail where a loop's head cannot
-/// say so.
+/// Refused by name, for a target that spells no composed value. A list reached
+/// through an index the judge refused where the document was read
+/// ([`place_text`]), but for one held at a key of a map, whose walk `nested` is.
 fn walked_place(
     list: &str,
     nested: Option<String>,
@@ -38647,12 +38647,6 @@ fn walked_place(
              (docs/adr/0086, section 7.3)"
         )));
     };
-    if nested.is_none() && path.contains(crate::forge::value_path::ELEMENT) {
-        return Err(refused(format!(
-            ": a list read through an index has no {lang} lowering of a loop over it yet \
-             (docs/adr/0086, section 7.3)"
-        )));
-    }
     // The list and its element are typed in the document the place is reached
     // through, each enum under the name the machine holds it by.
     let typed = |ty: &crate::forge::value_type::ValueType| {
@@ -38700,8 +38694,7 @@ fn walked_place(
 /// for an `<assign>` that is no such copy: its location is no list variable,
 /// or its value no place that holds a list.
 ///
-/// Refused by name, for a target that spells no composed value, and for a list
-/// reached through an index, whose read can fail where the copy cannot say so.
+/// Refused by name, for a target that spells no composed value.
 fn whole_list_copy(
     action: &Action,
     ctx: &crate::forge::types::TypeCtx<'_>,
@@ -38864,8 +38857,8 @@ fn whole_call_into_place(written: &str, rewrites: &Rewrites<'_>) -> bool {
 /// ([`write_copy`]), but for a value read out of the place it is written to.
 ///
 /// Refused by name, `what` naming the value, for a target that spells no composed
-/// value, and for a value reached through an index, whose read can fail where the
-/// copy cannot say so.
+/// value. A value reached through an index the judge refused where the document
+/// was read ([`place_text`]).
 #[allow(clippy::too_many_arguments)]
 fn place_copy(
     action: &Action,
@@ -38896,12 +38889,6 @@ fn place_copy(
              7.3)"
         )));
     };
-    if path.contains(crate::forge::value_path::ELEMENT) {
-        return Err(refused(format!(
-            "{what} read through an index has no {lang} lowering of a whole copy yet \
-             (docs/adr/0086, section 7.3)"
-        )));
-    }
     let held_place =
         |place: &crate::forge::value_path::Place| composed::held_place(place, &names.records);
     held_place(from)
@@ -39349,7 +39336,8 @@ fn record_fields_text(
 /// the target makes of it ([`crate::forge::expr::present_place`]), never the
 /// `.value` the author wrote, which names a member of the held value on C11
 /// alone; the judge admitted it only where a test proves it present. `Err`
-/// names a member of a union the spelling does not read.
+/// names a member of a union the spelling does not read, and a path that reads
+/// an element.
 fn place_text(
     path: &str,
     ctx: &crate::forge::types::TypeCtx<'_>,
@@ -39358,6 +39346,14 @@ fn place_text(
     spelling: &dyn crate::forge::composed_lowering::ComposedSpelling,
 ) -> Result<Held, String> {
     use crate::forge::value_type::ValueType;
+    // Where a value is taken whole through an index is the judge's to answer
+    // ([`crate::forge::static_datamodel`], where the document was read), and an
+    // element taken whole is read by its own walk ([`whole_composed_copy`]).
+    if path.contains(crate::forge::value_path::ELEMENT) {
+        return Err(format!(
+            "`{path}` is a place read through an index, which is taken whole by no statement"
+        ));
+    }
     let payload = crate::forge::event_schema_check::EVENT_DATA_PATH;
     let (base, root, rest) = match path.strip_prefix(payload) {
         Some(rest) if rest.is_empty() || rest.starts_with('.') => (
@@ -40238,10 +40234,10 @@ fn lower_wire_value(
 /// [`crate::forge::value_type::fits_but_for_count`]). Its write is then held
 /// to the count when it runs ([`crate::forge::composed_lowering::ComposedSpelling::send_counted`])
 /// and can fail, which [`ComposedWire::fails`] says, and a list short of it
-/// refuses the event whole ([`ComposedWire::least`]). A place read through an
-/// index, whose read can fail where the write cannot say so, a target that
-/// sends no composed value and one that holds no such count are refused by
-/// name.
+/// refuses the event whole ([`ComposedWire::least`]). A target that sends no
+/// composed value and one that holds no such count are refused by name, and a
+/// place read through an index the judge refused where the document was read
+/// ([`place_text`]).
 fn composed_wire_value(
     param: &crate::forge::static_datamodel::WireParam<'_>,
     sent_as: Option<&str>,
@@ -40275,11 +40271,6 @@ fn composed_wire_value(
             "a composed value a <send> carries has no {lang} lowering yet"
         )));
     };
-    if path.contains(crate::forge::value_path::ELEMENT) {
-        return Err(refused(format!(
-            "a composed value read through an index has no {lang} lowering of a send yet"
-        )));
-    }
     let held = place_text(&path, ctx, renames, target, &*spelling).map_err(refused)?;
     // The place's type as its document declares it, each enum under the name the
     // machine holds it by, so a field of a record the statechart holds through a

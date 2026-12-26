@@ -29,8 +29,10 @@
   Amended again on 2026-12-26, at a downstream consumer's request: a C++ machine holds a text, a byte string and a
   list in place, a deployment names what may grow, and a payload past the stack is refused as Rust's is (section
   16.12).
+  Amended again on 2026-12-27: a composed value read through an index is taken whole by no statement, and the
+  document is refused where it is read (section 6, item 1).
 - Date: 2026-11-03; amended 2026-11-04, 2026-11-06, 2026-11-08, 2026-11-28, 2026-12-03, 2026-12-06, 2026-12-08,
-  2026-12-22 and 2026-12-26; section 16 accepted 2026-11-29
+  2026-12-22, 2026-12-26 and 2026-12-27; section 16 accepted 2026-11-29
 - Amended by: ADR 0108 D1 and D7 (2026-11-19): section 1's grammar gains `map<K, T>[B]` and `set<K>[B]`, whose
   key is a fixed-width integer, `bool`, an enum, a bounded text or byte string, or a record whose every field is
   a key (`validation/map-key-type`), whose bracket states no lower count, and which no event schema's field holds
@@ -611,6 +613,17 @@ the encoder, and ADR 0085's domain bump starts signing with it.**
    does not fit is refused (`scxml/static-datamodel-rule`), naming the narrowing to use: an append in a `<foreach>`.
    A composed value as an operand, or a comparison of two composed values, is refused
    (`expression/unsupported-construct`).
+
+   **Amended 2026-12-27: what is taken whole is read through no index.** A list an element holds
+   (`_event.data.items[i].tags`) or an element that is a list (`_event.data.grid[i]`) is read by `len` and a
+   further index wherever it stands. No statement takes it whole: not an `<assign>`, not the head of a `<foreach>`
+   and not a pair of a `<send>`; a `<sce:print>` names what it writes by a path of names (ADR 0185, D1), so an index
+   in it was no such path already. The read of an element can fail (ADR 0099, section 1), and none
+   of these has a way to say so. No backend lowered one, and `check` accepted the document, so its author learnt it
+   from the backend, one at a time. The judge now refuses it where the document is read
+   (`scxml/static-datamodel-rule`), once for every backend, and names what takes it: the item of a `<foreach>` over
+   the list that holds it, which is a place that is there. An element of a list of records or unions is still taken
+   whole into a variable of its type (ADR 0099, section 5.3), and what a map holds at a key is ADR 0108, D12 rule 6.
 2. **The typing.** A payload path is typed by the one value type, so a statechart rule of section 2.15 is written
    once for every type and every depth.
 3. **The queue bound** (ADR 0076). A `<foreach>` over a list with a declared bound runs its body at most that many

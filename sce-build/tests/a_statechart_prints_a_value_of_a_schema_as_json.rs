@@ -202,6 +202,43 @@ fn a_value_that_is_not_a_present_value_of_the_schema_is_a_type_mismatch() {
     }
 }
 
+/// What a print writes is named by a path of names (docs/adr/0185, D1), so a
+/// record read through an index is refused as no such path, and once; the item of
+/// a `<foreach>` over the list is a name and is printed. Turns red where an index
+/// passes: the read of an element can fail, and a print has no way to say so
+/// (docs/adr/0086, section 7.3).
+#[test]
+fn a_record_read_through_an_index_is_not_printed() {
+    let mut siblings = siblings("value");
+    let listed = schema("listed", &[("answers", "list&lt;record:Answer&gt;[2]")]).replace(
+        "  <datamodel>",
+        r#"  <sce:import kind="event-schema" src="answer.scxml" as="Answer"/><datamodel>"#,
+    );
+    siblings.push(("listed.scxml", listed));
+    let holder = r#"<sce:import kind="event-schema" src="holder.scxml" as="Holder"/>"#;
+    // The import stands on the holder's line, so the statement stays on its own.
+    let imports =
+        format!(r#"{holder}<sce:import kind="event-schema" src="listed.scxml" as="Listed"/>"#);
+    let doc = |body: &str| statechart("sce-static", "listed", body).replace(holder, &imports);
+    let (ok, out) = run(
+        &["check"],
+        &doc(&print("_event.data.answers[0]", "Answer", "out", "")),
+        &siblings,
+    );
+    assert!(!ok, "a read that can fail is not printed:\n{out}");
+    assert_refused_at(&out, "validation/malformed-code-identifier", PRINT_LINE);
+    assert!(!out.contains("scxml/static-datamodel-rule"), "{out}");
+    let (ok, out) = run(
+        &["check"],
+        &doc(&format!(
+            r#"<foreach array="_event.data.answers" item="one">{}</foreach>"#,
+            print("one", "Answer", "out", "")
+        )),
+        &siblings,
+    );
+    assert!(ok, "the item of the loop is printed:\n{out}");
+}
+
 /// A number, no variable, an optional record, and a text field of the record
 /// the statement prints. Turns red if a print may write any of them.
 #[test]

@@ -88,9 +88,11 @@ impl Judge<'_> {
         &self,
         ctx: &TypeCtx<'_>,
         action: &Action,
+        state: &str,
     ) -> Option<Result<(), Located<ForgeError>>> {
         let location = action.location.trim();
-        let to = match self.scope.variables.iter().find(|v| v.id == location) {
+        let variable = self.scope.variables.iter().find(|v| v.id == location);
+        let to = match variable {
             Some(var) => variable_place(var)?,
             None => self.composed_field(ctx, location)?,
         };
@@ -98,7 +100,28 @@ impl Judge<'_> {
         if is_null_literal(&action.expr) && to.ty.optional_elem().is_some() {
             return Some(Ok(()));
         }
-        Some(self.json_object_into(ctx, &to, &action.expr, action.spellings.get("expr")))
+        let (written, spelling) = (action.expr.trim(), action.spellings.get("expr"));
+        if let Err(refusal) = self.json_object_into(ctx, &to, &action.expr, spelling) {
+            return Some(Err(refusal));
+        }
+        // A variable takes an element of a list whole and nothing read past
+        // one, and a field of a record variable nothing read through an index,
+        // as a list is taken whole.
+        let refused = match variable {
+            Some(_) => self.taken_past_an_element(written),
+            None => self.taken_through_an_index(written),
+        };
+        Some(match refused {
+            None => Ok(()),
+            Some(why) => Err(self.rule_at(
+                format!("<assign location=\"{location}\" expr=\"{written}\">"),
+                &why,
+                spelling.map(|s| s.row()),
+                spelling.map(|s| s.col()),
+                state,
+                written,
+            )),
+        })
     }
 
     /// `written` put into the place `to`, which holds a JSON object of no

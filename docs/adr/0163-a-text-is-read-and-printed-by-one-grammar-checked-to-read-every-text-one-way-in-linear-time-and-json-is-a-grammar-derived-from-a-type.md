@@ -2168,8 +2168,8 @@ Where the sections above are silent, the change that builds the type decides, an
     (`{"hex": ...}`) is refused as `hex-not-bytes`, since JSON has none.
 11. **An object behind an index** (`items[i].extra`) is taken whole by no statement: an `<assign>` takes at most an element
     of a list and nothing read past one, whatever the type it names (ADR 0099 section 5.3), and a `<param>` takes
-    nothing composed read through an index (ADR 0086 section 7.3). It is refused as `generate/unsupported-feature`,
-    naming the statement. A `<foreach>` over the list reaches it, since its item names the element: `one.extra` is taken
+    nothing composed read through an index (ADR 0086 section 6, item 1). It is refused as `scxml/static-datamodel-rule`
+    where the document is read, naming the statement. A `<foreach>` over the list reaches it, since its item names the element: `one.extra` is taken
     whole as a field of any record is. `member(items[i].extra, 'k')` reads one member of it where it stands.
 12. **A literal past the bounds of the object it is compared with.** The check of item 4 asks whether the literal is the
     canonical text of a JSON value, and not whether an object of this `B`, `D` and `K` could hold it. So

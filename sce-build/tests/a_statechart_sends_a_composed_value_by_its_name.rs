@@ -30,7 +30,8 @@
 //!   param crosses.
 //! * A value whose type may not fit the field's is refused where it is
 //!   written, naming the field, the schema that reads it and the place.
-//! * A value that names no place is refused.
+//! * A value that names no place is refused, and so is one read through an
+//!   index, whose read can fail where the send cannot say so.
 
 mod common;
 
@@ -336,6 +337,30 @@ fn counted_send(data: &str, on: &str, kept: &str, hops: &str) -> String {
 </scxml>
 "##
     )
+}
+
+/// docs/adr/0086, section 7.3: an element that is a list fits the field, and is
+/// read through an index, which can fail where the send cannot say so, so the
+/// document is refused where it is read. Turns red where the pairs of a `<send>`
+/// are not asked of `Judge::carried_through_an_index`
+/// (`sce-build/src/forge/static_datamodel.rs`).
+#[test]
+fn a_list_read_through_an_index_is_not_sent() {
+    let (ok, out) = run(
+        &["check"],
+        &sender("", r#"<param name="late" expr="_event.data.grid[0]"/>"#),
+    );
+    assert!(!ok, "a read that can fail is not sent whole:\n{out}");
+    assert!(
+        out.contains("\"code\":\"scxml/static-datamodel-rule\""),
+        "{out}"
+    );
+    for named in [
+        r#"<param name=\"late\"> of <send event=\"batch.sent\">"#,
+        "`_event.data.grid[0]` is read through an index or at a key",
+    ] {
+        assert!(out.contains(named), "expected {named}:\n{out}");
+    }
 }
 
 /// Pinned by `Judge::wire_param` (`sce-build/src/forge/static_datamodel.rs`),

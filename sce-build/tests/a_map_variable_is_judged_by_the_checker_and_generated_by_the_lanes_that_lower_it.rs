@@ -1818,6 +1818,7 @@ fn nested_places() -> String {
         "<data id=\"order\"",
         "<data id=\"nested\" sce:type=\"map&lt;uint32, map&lt;uint32, uint8&gt;[2]&gt;[2]\"/>\n    \
          <data id=\"lists\" sce:type=\"map&lt;uint32, list&lt;uint8&gt;[2]&gt;[2]\"/>\n    \
+         <data id=\"row\" sce:type=\"list&lt;uint8&gt;[2]\"/>\n    \
          <data id=\"inner\" sce:type=\"map&lt;uint32, uint8&gt;[2]\"/>\n    \
          <data id=\"order\"",
     );
@@ -1851,7 +1852,8 @@ fn nested_places() -> String {
 /// that reads the variable written, an index of a list, a key of a set, a key or
 /// a value of another type, a container put from a variable of another type, a
 /// map held at a key taken into a variable of another type or into a number,
-/// and a container held at a key as an operand.
+/// a list held at a key taken whole into a variable of any type, which no lane
+/// lowers, and a container held at a key as an operand.
 #[test]
 fn a_write_through_a_nested_place_is_judged_and_refused_naming_what_it_takes() {
     let document = nested_places();
@@ -1940,9 +1942,15 @@ fn a_write_through_a_nested_place_is_judged_and_refused_naming_what_it_takes() {
         (
             "<assign location=\"inner\" expr=\"nested[1]\"/>",
             "<assign location=\"order\" expr=\"lists[1]\"/>",
-            unsupported,
-            "an assignment to the whole list `order` of `lists[1]`, a value of \
-             `list<uint8>[2]` held at a key of the map `lists`",
+            rule,
+            "`lists[1]` is read through an index or at a key",
+        ),
+        (
+            "<assign location=\"inner\" expr=\"nested[1]\"/>",
+            "<assign location=\"row\" expr=\"lists[1]\"/>",
+            rule,
+            "fill a list variable from it instead, an <sce:append> of each element in a \
+             <foreach> over `lists[1]`",
         ),
         (
             "<assign location=\"walked\" expr=\"len(nested[1])\"/>",

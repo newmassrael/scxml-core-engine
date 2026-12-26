@@ -439,8 +439,9 @@ fn a_guard_compares_a_member_with_a_canonical_text() {
 /// A1: an object a record in a list holds is read where it stands and taken whole as the
 /// field of a `<foreach>`'s item, since an `<assign>` takes an element whole and nothing
 /// read past one (docs/adr/0099, section 5.3) and a `<param>` nothing composed read through
-/// an index (docs/adr/0086, section 7.3). Red if the lane writes one of them, or if the
-/// refusal names neither the statement nor the rule.
+/// an index (docs/adr/0086, section 7.3). Each is refused where the document is read, for
+/// every lane. Red if one is accepted there, or if the refusal names neither the statement
+/// nor the rule.
 #[test]
 fn an_object_behind_an_index_is_taken_as_the_field_of_a_loops_item() {
     let listed = r#"<?xml version="1.0"?>
@@ -460,7 +461,10 @@ fn an_object_behind_an_index_is_taken_as_the_field_of_a_loops_item() {
                 r#"as="Item"/>"#,
                 "as=\"Item\"/>\n  <sce:import kind=\"event-schema\" src=\"listed.scxml\" as=\"Listed\"/>",
             )
-            .replace(r#"event="item.changed""#, r#"event="item.listed""#)
+            .replace(
+                r#"<transition event="item.changed""#,
+                r#"<transition event="item.listed""#,
+            )
     };
     let out = tempfile::tempdir().expect("tempdir");
     let dir = out.path().to_str().expect("a UTF-8 path");
@@ -489,7 +493,15 @@ fn an_object_behind_an_index_is_taken_as_the_field_of_a_loops_item() {
             r#"<assign location="kept" expr="_event.data.items[0].extra"/>"#,
             [
                 r#"<assign location="kept" expr="_event.data.items[0].extra">"#,
-                "only where the whole of the value is the element read",
+                "`_event.data.items[0].extra` is read through an index or at a key",
+            ],
+        ),
+        (
+            "an object behind an index, assigned to a field",
+            r#"<if cond="whole !== null"><assign location="whole.value.extra" expr="_event.data.items[0].extra"/></if>"#,
+            [
+                r#"<assign location="whole.value.extra" expr="_event.data.items[0].extra">"#,
+                "`_event.data.items[0].extra` is read through an index or at a key",
             ],
         ),
         (
@@ -497,17 +509,25 @@ fn an_object_behind_an_index_is_taken_as_the_field_of_a_loops_item() {
             r#"<send event="told"><param name="extra" expr="_event.data.items[0].extra"/></send>"#,
             [
                 r#"<param name="extra""#,
-                "a composed value read through an index",
+                "`_event.data.items[0].extra` is read through an index or at a key",
+            ],
+        ),
+        (
+            "an object behind an index, sent as a field of its schema",
+            r#"<send event="item.changed"><param name="id" expr="1"/><param name="extra" expr="_event.data.items[0].extra"/></send>"#,
+            [
+                r#"<param name="extra"> of <send event="item.changed">"#,
+                "`_event.data.items[0].extra` is read through an index or at a key",
             ],
         ),
     ] {
         refused_beside(
             what,
-            &generate,
+            &["check"],
             &probe(action),
             &siblings,
             &[],
-            "generate/unsupported-feature",
+            "scxml/static-datamodel-rule",
             &naming,
         );
     }

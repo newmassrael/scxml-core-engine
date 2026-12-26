@@ -267,6 +267,26 @@ fn a_call_whose_list_does_not_fit_the_field_is_refused_by_name() {
     );
 }
 
+/// docs/adr/0086, section 7.3: a list an element of a list holds is read through
+/// an index, which can fail, so a field takes none whole and the document is
+/// refused where it is read, for every lane. Turns red where
+/// `composed_field_copy` (`sce-build/src/forge/static_datamodel.rs`) does not
+/// ask `taken_through_an_index`.
+#[test]
+fn a_list_an_element_holds_is_not_taken_into_a_field_through_an_index() {
+    let (_dir, path) = written(
+        &grant_machine("list&lt;record:Grant&gt;[2]", "kept[0].bits"),
+        &["schema_grant.scxml"],
+        &[],
+    );
+    let refusal = generated(Language::Rust, &path).expect_err("the read of an element can fail");
+    assert!(
+        refusal.contains("StaticDatamodelRule")
+            && refusal.contains("`kept[0].bits` is read through an index or at a key"),
+        "{refusal}"
+    );
+}
+
 /// ... and a list variable of a larger bound does not fit it either, refused as
 /// a list variable's copy is. Turns red where `whole_variable` takes a variable
 /// without judging its type against the field's.

@@ -289,6 +289,103 @@ fn rust_reads_an_element_of_a_present_list_through_its_slice() {
     );
 }
 
+/// docs/adr/0099, section 5.3: a union variable takes the element of a list, and
+/// nothing read past one: a union a field of an element holds is read through the
+/// index, which can fail where the copy has no element to answer for, so the
+/// document is refused where it is read, for every lane. The item of a
+/// `<foreach>` is taken instead. Turns red where `union_assign`
+/// (`sce-build/src/forge/static_datamodel.rs`) does not ask
+/// `taken_past_an_element`.
+#[test]
+fn a_union_past_an_element_is_refused_where_the_document_is_read() {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/static_datamodel");
+    let dir = tempfile::tempdir().expect("tempdir");
+    for sibling in [
+        "enum_shape_kind.scxml",
+        "shape_radius.scxml",
+        "shape_rect.scxml",
+        "shape_label.scxml",
+        "shape_path.scxml",
+        "union_shape.scxml",
+    ] {
+        std::fs::copy(fixtures.join(sibling), dir.path().join(sibling)).expect("copy a sibling");
+    }
+    for (name, event, imported, field) in [
+        (
+            "holder",
+            "shape.held",
+            r#"<sce:import kind="union" src="union_shape.scxml" as="Shape"/>"#,
+            r#"<data id="shape" sce:type="union:Shape" sce:direction="in"/>"#,
+        ),
+        (
+            "holders",
+            "shapes.held",
+            r#"<sce:import kind="event-schema" src="holder.scxml" as="Holder"/>"#,
+            r#"<data id="held" sce:type="list&lt;record:Holder&gt;[2]" sce:direction="in"/>"#,
+        ),
+    ] {
+        std::fs::write(
+            dir.path().join(format!("{name}.scxml")),
+            format!(
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="{name}" sce:event-name="{event}">
+  {imported}
+  <datamodel>
+    {field}
+  </datamodel>
+</scxml>
+"#
+            ),
+        )
+        .expect("write a schema");
+    }
+    let judged = |taken: &str| {
+        let path = dir.path().join("held_shapes.scxml");
+        std::fs::write(
+            &path,
+            format!(
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="idle" datamodel="sce-static" name="held_shapes">
+  <sce:import kind="enum" src="enum_shape_kind.scxml" as="Kind"/>
+  <sce:import kind="event-schema" src="shape_radius.scxml" as="Radius"/>
+  <sce:import kind="event-schema" src="shape_rect.scxml" as="Rect"/>
+  <sce:import kind="event-schema" src="shape_label.scxml" as="Label"/>
+  <sce:import kind="event-schema" src="shape_path.scxml" as="Path"/>
+  <sce:import kind="union" src="union_shape.scxml" as="Shape"/>
+  <sce:import kind="event-schema" src="holder.scxml" as="Holder"/>
+  <sce:import kind="event-schema" src="holders.scxml" as="Holders"/>
+  <datamodel>
+    <data id="picked" sce:type="optional&lt;union:Shape&gt;" expr="null"/>
+  </datamodel>
+  <state id="idle">
+    <transition event="shapes.held" type="internal">
+      {taken}
+    </transition>
+  </state>
+</scxml>
+"#
+            ),
+        )
+        .expect("write the machine");
+        sce_build::parser::SCXMLParser::new().parse_file(path.to_str().expect("a utf-8 path"))
+    };
+    let refusal = judged(r#"<assign location="picked" expr="_event.data.held[0].shape"/>"#)
+        .expect_err("a union past an element is taken by no lane")
+        .to_string();
+    for named in [
+        r#"<assign location="picked" expr="_event.data.held[0].shape">"#,
+        "`_event.data.held[0].shape` is read through an index or at a key",
+    ] {
+        assert!(refusal.contains(named), "expected {named}: {refusal}");
+    }
+    judged(
+        r#"<foreach array="_event.data.held" item="one"><assign location="picked" expr="one.shape"/></foreach>"#,
+    )
+    .unwrap_or_else(|refusal| panic!("the item's union is taken whole: {refusal}"));
+}
+
 /// Pinned by `StaticTarget::element_within`'s nesting and `SwiftTarget::record_at`.
 #[test]
 fn swift_reads_each_index_in_turn_each_read_marked() {
