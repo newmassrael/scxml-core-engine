@@ -337,6 +337,10 @@ peek-byte flag, the caller's.
   of eight bits cover 256 tags, a default arm holds one of eight bits, and an arm of the value 0x101 is refused at its
   `value` (`validation/attribute-rule-violated`): its encode would write the tag 0x01, which is another arm's. The
   identity a chain reads off a whole field (`entry-id`) is a number of the same bits.
+- Amendment of 2026-12-26: an arm's `value` in a caller-tag variant is held there as well, to the flag each importing
+  codec dispatches on, as `M` and `V` are. Under a two-bit flag no frame reaches an arm of the value 0x05, and the
+  encode of a body that held it wrote 1 into the flag, the arm 0x01's. A variant that reads a tag of its own is not held
+  so: the flag beside it takes the low bits of a tag the frame holds whole.
 
 #### 2.2 Decode
 

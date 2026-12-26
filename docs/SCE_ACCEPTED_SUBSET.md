@@ -2506,6 +2506,10 @@ Cross-doc constraints (parent-local validator):
   (`Fix::ReplaceOneOf` candidates = available carriers / flags).
 - The named flag's `width` must fit the imported variant's arm count →
   `codec/variant-dispatch-bit-width-mismatch`.
+- Where the imported variant has no `tag=`, so that the flag is its tag,
+  the `value` of each `<sce:arm>` and the `mask` and `value` of each
+  `<sce:refuse>` lie inside the flag's bits (docs/adr/0100 §2.1) →
+  `validation/attribute-rule-violated`.
 - A parent without `<sce:variant-dispatch>` importing a variant codec
   without a `default="true"` arm cannot resolve the dispatch tag →
   `codec/variant-dispatch-arms-not-distinguishable-without-default`.

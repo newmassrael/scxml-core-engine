@@ -13,8 +13,6 @@ before, and written as before of every value a frame holds.
   pair, and its frame read back as one of the tag 3. `{codec}_default_arm_make` now answers
   `SCE_FORGE_CODEC_INCONSISTENT_SOURCE` for it, and so does `{codec}_encode` of a value that holds it, before a byte is
   written; `{Codec}DefaultArm<B>::make` answers `std::nullopt` and `{Codec}Variant.Default.of` answers `null`.
-- **The same holds of an arm whose `value` has a bit past the flag's**, on those three and on Go, whose
-  `Make{Codec}VariantDefault` answers `false`: such an arm is one no tag of the parent names.
 - **Make the body with the tag the flag has**: `(tag >> bit) & mask`, the number the decode hands it. A body made that
   way, as one a decode read, is the half of a pair as before.
-- Rust and Python refused both pairs before. Swift does not print such a codec.
+- Rust, Go and Python refused such a pair before. Swift does not print such a codec.

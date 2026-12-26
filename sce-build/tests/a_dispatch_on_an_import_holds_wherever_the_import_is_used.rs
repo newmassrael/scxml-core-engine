@@ -795,6 +795,104 @@ fn a_body_that_reads_its_own_tag_is_dispatched_outside_the_tag_alone() {
     }
 }
 
+/// An arm of a body whose tag its caller supplies lies inside the flag that
+/// caller dispatches it on: no frame reaches an arm past it, whose tag the
+/// encode would write as the low bits of another's. The arm is refused at an
+/// embed, an arm and the default arm, outside the tag and inside it, on every
+/// lane, whatever else the body names.
+///
+/// Turns red where `validate_cross_codec_variant_dispatch` holds the refusals
+/// of such a body to the flag and not its arms, or holds them at some of its
+/// uses, and where a lane answers before it.
+#[test]
+fn an_arm_of_a_body_lies_inside_the_flag_its_caller_dispatches_it_on() {
+    let docs = Documents::new("arm_past_the_flag");
+    docs.write(
+        "ext_body_by_enc",
+        &body_by_enc(r#"<sce:arm value="0x05" type="reserved"/>"#),
+    );
+    docs.write(
+        "two_arms",
+        &body_by_enc("")
+            .replace("ext_body_by_enc", "two_arms")
+            .replace(r#"<sce:arm value="0x1" type="zint"/>"#, ""),
+    );
+    let alone = |at_arm: &str, at_default: &str| dispatch_at_arm(HDR, at_arm, at_default);
+    let known = entry(r#"<sce:arm value="0x62" type="known_body"/>"#).replace(
+        r#"<sce:default type="unknown_body"/>"#,
+        r#"<sce:default type="qos"/>"#,
+    );
+    let uses: [(&str, String, &str, &str); 5] = [
+        (
+            "read_beside_a_dispatch",
+            read_beside_a_dispatch("", "two_arms", "", ""),
+            "0x2",
+            "1 bits of the flag 'hdr.K'",
+        ),
+        (
+            "dispatch_at_arm",
+            alone(AT_ARM, ""),
+            "0x05",
+            "2 bits of the flag 'hdr.enc'",
+        ),
+        (
+            "dispatch_at_arm",
+            alone("", AT_DEFAULT),
+            "0x05",
+            "2 bits of the flag 'hdr.alt'",
+        ),
+        (
+            "push_ext_entry",
+            known,
+            "0x05",
+            "2 bits of the flag 'header.enc'",
+        ),
+        (
+            "push_ext_entry",
+            entry(""),
+            "0x05",
+            "2 bits of the flag 'header.enc'",
+        ),
+    ];
+    for (name, text, arm, flag) in &uses {
+        for &lang in Language::ALL {
+            match validation(compile(&docs, name, text, lang)) {
+                ValidationError::AttributeRuleViolated {
+                    element,
+                    attr,
+                    value,
+                    rule,
+                } => {
+                    assert_eq!((attr.as_str(), value.as_str()), ("value", *arm), "{lang:?}");
+                    assert!(
+                        element.starts_with(&format!("<sce:arm value=\"{arm}\"> of '")),
+                        "{lang:?}: {element}"
+                    );
+                    assert!(
+                        rule.contains(&format!("a value inside the {flag} the codec '{name}'")),
+                        "{lang:?}: {rule}"
+                    );
+                }
+                other => panic!("{name} on {lang:?}: expected the arm refused, got {other:?}"),
+            }
+        }
+    }
+
+    // A body that reads its own tag loses none of an arm's bits: the flag
+    // beside it holds the low ones, and the frame holds the tag.
+    let (own, tag) = OWN_TAGS[0];
+    docs.write(
+        "ext_body_by_enc",
+        &body_by_own_tag(own, tag).replace(
+            "<sce:default",
+            r#"<sce:arm value="0x05" type="reserved"/><sce:default"#,
+        ),
+    );
+    let text = alone(AT_ARM, AT_DEFAULT);
+    compile(&docs, "dispatch_at_arm", &text, Language::Rust)
+        .unwrap_or_else(|e| panic!("an arm the body's own tag names: {e:?}"));
+}
+
 /// The Kotlin file the document `name` of the tree's resources generates, the
 /// one that declares its data class.
 fn kotlin_resource(name: &str) -> String {

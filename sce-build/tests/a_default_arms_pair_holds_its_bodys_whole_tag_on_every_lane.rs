@@ -10,8 +10,9 @@
 //! where its whole tag is their number: a body of the tag 7 beside a two-bit
 //! flag of 3 has the bits of the flag for its low ones and is another value,
 //! since the frame of the pair reads back as a body of the tag 3. C11, C++ and
-//! Kotlin compared the low bits alone and wrote that frame, and Go did for an
-//! arm the document names, where Rust and Python refused.
+//! Kotlin compared the low bits alone and wrote that frame, where Rust, Go and
+//! Python refused. Of the arms the body names, each lies inside the flag: a
+//! document with one past it is refused.
 //!
 //! [`VECTORS`] states each pair and what every lane answers for it: the frame
 //! it is written as, which reads back as it, or none. Each lane compiles its
@@ -43,8 +44,6 @@ enum Held {
     Near,
     /// The arm of the tag 1.
     Far,
-    /// The arm of the tag 5, which has a bit no two-bit flag holds.
-    Past,
     /// The catch-all, and the tag it holds.
     Other(u8),
 }
@@ -68,8 +67,8 @@ const VECTORS: [Vector; 9] = [
         body: Held::Near,
         frame: Some([0x05, 9]),
     },
-    // 1 names the arm of the tag 1, and not the one of the tag 5, whose low
-    // bits are 1.
+    // 1 names the arm of the tag 1, and not the catch-all of the tag 5, whose
+    // low bits are 1.
     Vector {
         tag: 0x25,
         body: Held::Far,
@@ -77,7 +76,7 @@ const VECTORS: [Vector; 9] = [
     },
     Vector {
         tag: 0x25,
-        body: Held::Past,
+        body: Held::Other(5),
         frame: None,
     },
     // 2 names no arm, so the catch-all that holds it: not another arm, and not
@@ -130,7 +129,7 @@ fn codec(name: &str, imports: &str, body: &str) -> String {
     )
 }
 
-/// The documents, each after those it imports: three codecs of one byte, the
+/// The documents, each after those it imports: two codecs of one byte, the
 /// variant of them whose tag its caller hands it, and the codec whose default
 /// arm hands it the bits 5 and 6 of its tag.
 fn documents() -> Vec<(&'static str, String)> {
@@ -144,18 +143,15 @@ fn documents() -> Vec<(&'static str, String)> {
     vec![
         ("pair_near", leaf("pair_near")),
         ("pair_far", leaf("pair_far")),
-        ("pair_past", leaf("pair_past")),
         (
             "pair_body",
             codec(
                 "pair_body",
                 r#"<sce:import src="pair_near.scxml" kind="codec" as="pair_near"/>
-  <sce:import src="pair_far.scxml" kind="codec" as="pair_far"/>
-  <sce:import src="pair_past.scxml" kind="codec" as="pair_past"/>"#,
+  <sce:import src="pair_far.scxml" kind="codec" as="pair_far"/>"#,
                 r#"<sce:variant>
       <sce:arm value="0x00" type="pair_near" default="true"/>
       <sce:arm value="0x01" type="pair_far"/>
-      <sce:arm value="0x05" type="pair_past"/>
       <sce:default type="pair_near"/>
     </sce:variant>"#,
             ),
@@ -290,60 +286,42 @@ fn write(dir: &Path, name: &str, text: &str) {
     std::fs::write(&path, text).unwrap_or_else(|e| panic!("write {name}: {e}"));
 }
 
-/// Each lane that prints the pair reads the tag of the body's arm whole: the
-/// catch-all's with no mask, and the arm of the tag 5 as 5.
+/// Each lane that prints the pair reads the tag the body's catch-all holds
+/// whole, with no mask.
 ///
 /// Turns red with the run tests below, where no toolchain of a lane is here to
 /// run it: where `body_arm_tag` of `c11_source.rs`, `body_arm_switch` of
 /// `cpp_source.rs` or `body_arm_bits` of `kotlin_source.rs` is handed the
-/// flag's mask by the pair, or where `arm_dispatches` of `encode_plan.rs` masks
-/// the tag of an arm the tag's own bits name.
+/// flag's mask by the pair.
 #[test]
 fn each_lane_reads_the_tag_of_the_bodys_arm_whole() {
-    let lanes: [(Language, &[&str]); 6] = [
+    let lanes: [(Language, &str); 6] = [
         (
             Language::Rust,
-            &["super::pair_body::PairBodyWire::tag_of(&body) == (tag.get() >> 5) & 0x3"],
+            "super::pair_body::PairBodyWire::tag_of(&body) == (tag.get() >> 5) & 0x3",
         ),
         (
             Language::C11,
-            &[
-                "            _said |= 0x5ull;\n",
-                "            _said |= (uint64_t)_v.default_tag;\n",
-            ],
+            "            _said |= (uint64_t)_v.default_tag;\n",
         ),
         (
             Language::Cpp,
-            &[
-                "case 2: _named |= 0x5ull; break;\n",
-                "case 3: _named |= static_cast<std::uint64_t>(std::get_if<3>(&_v)->tag); break;\n",
-            ],
+            "case 2: _named |= static_cast<std::uint64_t>(std::get_if<2>(&_v)->tag); break;\n",
         ),
-        (
-            Language::Go,
-            &["\t\t_n |= 0x5\n", "\t\t_n |= uint64(_b.Tag().Value())\n"],
-        ),
-        (
-            Language::Kotlin,
-            &[
-                "PairBodyVariant.PairPast -> 0x5uL\n",
-                "PairBodyVariant.Default -> _v.tag.wide\n",
-            ],
-        ),
-        (Language::Python, &["return sce_pair_body.tag(body)\n"]),
+        (Language::Go, "\t\t_n |= uint64(_b.Tag().Value())\n"),
+        (Language::Kotlin, "PairBodyVariant.Default -> _v.tag.wide\n"),
+        (Language::Python, "return sce_pair_body.tag(body)\n"),
     ];
-    for (language, needles) in lanes {
+    for (language, needle) in lanes {
         let code: String = compiled(language, "pair_frame")
             .unwrap_or_else(|refused| panic!("pair_frame generates for {language:?}: {refused}"))
             .into_iter()
             .map(|(_, code)| code)
             .collect();
-        for needle in needles {
-            assert!(
-                code.contains(needle),
-                "{language:?} prints no `{needle}` in:\n{code}"
-            );
-        }
+        assert!(
+            code.contains(needle),
+            "{language:?} prints no `{needle}` in:\n{code}"
+        );
     }
 }
 
@@ -373,7 +351,6 @@ use pair_body::{PairBody, PairBodyUnknownTag, PairBodyVariant};
 use pair_far::PairFar;
 use pair_frame::{PairFrame, PairFrameDefaultArm, PairFrameUnknownTag, PairFrameVariant};
 use pair_near::PairNear;
-use pair_past::PairPast;
 
 /// The catch-all of the body, and the tag it holds.
 fn other(tag: u8) -> PairBodyVariant {
@@ -426,7 +403,6 @@ fn the_rust_pair_is_each_vectors_answer() {
         |body| match body {
             Held::Near => "PairBodyVariant::PairNear(PairNear { v: 9 })".to_string(),
             Held::Far => "PairBodyVariant::PairFar(PairFar { v: 9 })".to_string(),
-            Held::Past => "PairBodyVariant::PairPast(PairPast { v: 9 })".to_string(),
             Held::Other(tag) => format!("other({tag:#04x})"),
         },
         |tag, body, frame| format!("    pair({tag}, {body}, &[{frame}]);"),
@@ -474,14 +450,6 @@ static pair_body_t far_body(void) {
     memset(&held, 0, sizeof held);
     held.body.kind = PAIR_BODY_BODY_KIND_PAIR_FAR;
     held.body.arm.pair_far.v = 9;
-    return held;
-}
-
-static pair_body_t past_body(void) {
-    pair_body_t held;
-    memset(&held, 0, sizeof held);
-    held.body.kind = PAIR_BODY_BODY_KIND_PAIR_PAST;
-    held.body.arm.pair_past.v = 9;
     return held;
 }
 
@@ -547,8 +515,7 @@ int main(void) {
 /// value holds it.
 ///
 /// Turns red where `default_arm_maker` of `c11_source.rs` hands `body_arm_tag`
-/// the flag's mask, or `arm_dispatches` of `encode_plan.rs` masks the tag of an
-/// arm the tag's own bits name.
+/// the flag's mask.
 #[test]
 fn the_c_pair_is_each_vectors_answer() {
     let Some(gcc) = require_or_skip("gcc", "compile and run the C pair of a tag and a body") else {
@@ -562,7 +529,6 @@ fn the_c_pair_is_each_vectors_answer() {
         |body| match body {
             Held::Near => "near_body()".to_string(),
             Held::Far => "far_body()".to_string(),
-            Held::Past => "past_body()".to_string(),
             Held::Other(tag) => format!("other_body({tag:#04x})"),
         },
         |tag, body, frame| {
@@ -615,7 +581,6 @@ using ::SCE::Generated::PairFrame::PairFrame;
 using ::SCE::Generated::PairFrame::PairFrameDefaultArm;
 using ::SCE::Generated::PairFrame::PairFrameVariant;
 using ::SCE::Generated::PairNear::PairNear;
-using ::SCE::Generated::PairPast::PairPast;
 
 namespace {
 
@@ -672,8 +637,7 @@ int main() {
 /// The C++ pair is each vector's answer.
 ///
 /// Turns red where `default_pair` of `cpp_source.rs` hands `body_arm_switch` the
-/// flag's mask, or `arm_dispatches` of `encode_plan.rs` masks the tag of an arm
-/// the tag's own bits name.
+/// flag's mask.
 #[test]
 fn the_cpp_pair_is_each_vectors_answer() {
     let Some(gxx) = require_or_skip("g++", "compile and run the C++ pair of a tag and a body")
@@ -688,7 +652,6 @@ fn the_cpp_pair_is_each_vectors_answer() {
         |body| match body {
             Held::Near => "PairBodyVariant(PairNear(9))".to_string(),
             Held::Far => "PairBodyVariant(PairFar(9))".to_string(),
-            Held::Past => "PairBodyVariant(PairPast(9))".to_string(),
             Held::Other(tag) => format!("other({tag:#04x})"),
         },
         |tag, body, frame| format!("    pair({tag}, {body}, {{{frame}}});"),
@@ -723,7 +686,6 @@ from pairs.pair_body import PairBody, PairBodyDefault
 from pairs.pair_far import PairFar
 from pairs.pair_frame import PairFrame, PairFrameDefault
 from pairs.pair_near import PairNear
-from pairs.pair_past import PairPast
 
 failed = False
 
@@ -780,7 +742,6 @@ fn the_python_pair_is_each_vectors_answer() {
         |body| match body {
             Held::Near => "PairNear(v=9)".to_string(),
             Held::Far => "PairFar(v=9)".to_string(),
-            Held::Past => "PairPast(v=9)".to_string(),
             Held::Other(tag) => format!("other({tag:#04x})"),
         },
         |tag, body, frame| format!("pair({tag}, {body}, bytes([{frame}]))"),
@@ -813,7 +774,6 @@ import (
 	"example.com/sce-default-pair/pair_far"
 	"example.com/sce-default-pair/pair_frame"
 	"example.com/sce-default-pair/pair_near"
-	"example.com/sce-default-pair/pair_past"
 )
 
 var failed bool
@@ -833,11 +793,6 @@ func near() pair_body.PairBodyVariant {
 func far() pair_body.PairBodyVariant {
 	body := pair_far.MakePairFar(9)
 	return pair_body.MakePairBodyVariantPairFar(&body)
-}
-
-func past() pair_body.PairBodyVariant {
-	body := pair_past.MakePairPast(9)
-	return pair_body.MakePairBodyVariantPairPast(&body)
 }
 
 // other is the catch-all of the body, and the tag it holds.
@@ -890,8 +845,7 @@ func main() {
 /// The Go pair is each vector's answer.
 ///
 /// Turns red where `pair_maker` of `go_source.rs` hands `body_arm_tag` the
-/// flag's mask, or `arm_dispatches` of `encode_plan.rs` masks the tag of an arm
-/// the tag's own bits name.
+/// flag's mask.
 #[test]
 fn the_go_pair_is_each_vectors_answer() {
     let Some(go) = require_or_skip("go", "build and run the Go pair of a tag and a body") else {
@@ -917,7 +871,6 @@ fn the_go_pair_is_each_vectors_answer() {
         |body| match body {
             Held::Near => "near()".to_string(),
             Held::Far => "far()".to_string(),
-            Held::Past => "past()".to_string(),
             Held::Other(tag) => format!("other({tag:#04x})"),
         },
         |tag, body, frame| format!("\tpair({tag}, {body}, []byte{{{frame}}})"),
@@ -947,7 +900,6 @@ import com.sce.generated.pair_frame.PairFrame
 import com.sce.generated.pair_frame.PairFrameUnknownTag
 import com.sce.generated.pair_frame.PairFrameVariant
 import com.sce.generated.pair_near.PairNear
-import com.sce.generated.pair_past.PairPast
 import kotlin.system.exitProcess
 
 var failed = false
@@ -964,8 +916,6 @@ fun frame(vararg octets: Int): ByteArray = ByteArray(octets.size) { octets[it].t
 fun near(): PairBodyVariant = PairBodyVariant.PairNear(PairNear(9u))
 
 fun far(): PairBodyVariant = PairBodyVariant.PairFar(PairFar(9u))
-
-fun past(): PairBodyVariant = PairBodyVariant.PairPast(PairPast(9u))
 
 /** The catch-all of the body, and the tag it holds. */
 fun other(tag: Int): PairBodyVariant {
@@ -1004,8 +954,7 @@ fun main() {
 /// The Kotlin pair is each vector's answer.
 ///
 /// Turns red where `default_pair_declaration` of `kotlin_source.rs` hands
-/// `body_arm_bits` the flag's mask, or `arm_dispatches` of `encode_plan.rs` masks
-/// the tag of an arm the tag's own bits name.
+/// `body_arm_bits` the flag's mask.
 #[test]
 fn the_kotlin_pair_is_each_vectors_answer() {
     let purpose = "compile and run the Kotlin pair of a tag and a body";
@@ -1026,7 +975,6 @@ fn the_kotlin_pair_is_each_vectors_answer() {
         |body| match body {
             Held::Near => "near()".to_string(),
             Held::Far => "far()".to_string(),
-            Held::Past => "past()".to_string(),
             Held::Other(tag) => format!("other({tag:#04x})"),
         },
         |tag, body, frame| format!("    pair({tag}, {body}, frame({frame}))"),

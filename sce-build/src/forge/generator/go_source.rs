@@ -3029,11 +3029,10 @@ fn pair_zero_tag(
         .find(|arm| arm.is_default)
         .or(arms.first())
         .map_or(0, |arm| arm.value);
+    // The arm lies inside the flag's bits, as every one of a body whose tag its
+    // caller supplies does.
     let flag = crate::forge::codec_constraints::flag_bits(dispatch.flag.bit, dispatch.flag.width);
-    let named = by_default.checked_shl(dispatch.flag.bit)?;
-    if named & !flag != 0 {
-        return None;
-    }
+    let named = by_default << dispatch.flag.bit;
     // The tags of the domain whose flag holds that value, ascending: the
     // other bits of the discriminant counted up. Of the first one more than
     // the arms there are, one is no arm's where any is.

@@ -26224,7 +26224,10 @@ pub(crate) fn chain_identifier_masks(
 /// 3. Flag has no static `value=` constant (would conflict
 ///    with the derived bit value from the variant's arm choice)
 /// 4. Flag width can encode the imported variant's arm count
-///    (1 << width ≥ arms.len())
+///    (1 << width ≥ arms.len()), and, where the body's tag is the one its
+///    caller supplies, each arm's `value` and each refusal's `mask` and
+///    `value` lie inside the flag's bits, which are that tag's domain
+///    (`validation/attribute-rule-violated`)
 /// 5. Carrier field is declared BEFORE an embed field that uses the import
 ///    (declaration order matches wire order; carrier-first convention). A
 ///    variant is the codec's suffix, so every carrier precedes an arm.
@@ -26388,37 +26391,43 @@ pub(crate) fn validate_cross_codec_variant_dispatch(
             }
         }
 
-        // (4b) docs/adr/0100 §2.1: a refusal of a body whose tag its caller
-        // supplies lies inside the bits of the flag the caller dispatches it
-        // on, which are the tag's domain.
-        if imp.codec_variant_is_caller_tag {
+        // (4b) docs/adr/0100 §2.1: an arm and a refusal of a body whose tag its
+        // caller supplies lie inside the bits of the flag the caller dispatches
+        // it on, which are the tag's domain. No frame reaches an arm past them,
+        // and the encode would leave its bits out and write the tag of another.
+        let caller_tagged = imp.codec_variant.as_ref().filter(|v| v.tag_field.is_none());
+        if let Some(body) = caller_tagged {
             let domain = crate::forge::codec_constraints::flag_bits(0, flag_def.width.max(1));
-            let refusals = imp.codec_variant.iter().flat_map(|v| v.refusals.iter());
-            for refusal in refusals {
-                for (attr, written, bits) in [
-                    ("mask", &refusal.mask_text, refusal.mask),
-                    ("value", &refusal.value_text, refusal.value),
-                ] {
-                    if bits & !domain != 0 {
-                        return Err(ForgeError::Validation(Box::new(
-                            ValidationError::AttributeRuleViolated {
-                                element: format!(
-                                    "<sce:refuse mask=\"{}\" value=\"{}\"> of '{}'",
-                                    refusal.mask_text, refusal.value_text, imp.document_name
-                                ),
-                                attr: attr.into(),
-                                value: written.clone(),
-                                rule: format!(
-                                    "a {attr} inside the {} bits of the flag '{carrier_name}.{flag_name}' \
-                                     the codec '{}' dispatches it on, at most {domain:#x}",
-                                    flag_def.width.max(1),
-                                    parent.name
-                                ),
-                            },
-                        ))
-                        .at_line(dispatch.line));
-                    }
-                }
+            let arms = body.arms.iter().map(|arm| {
+                let element = format!("<sce:arm value=\"{}\">", arm.value_text);
+                (element, "value", &arm.value_text, arm.value)
+            });
+            let refusals = body.refusals.iter().flat_map(|refusal| {
+                let (mask, value) = (&refusal.mask_text, &refusal.value_text);
+                let element = format!("<sce:refuse mask=\"{mask}\" value=\"{value}\">");
+                [
+                    (element.clone(), "mask", mask, refusal.mask),
+                    (element, "value", value, refusal.value),
+                ]
+            });
+            let past = arms
+                .chain(refusals)
+                .find(|(_, _, _, bits)| bits & !domain != 0);
+            if let Some((element, attr, written, _)) = past {
+                return Err(ForgeError::Validation(Box::new(
+                    ValidationError::AttributeRuleViolated {
+                        element: format!("{element} of '{}'", imp.document_name),
+                        attr: attr.into(),
+                        value: written.clone(),
+                        rule: format!(
+                            "a {attr} inside the {} bits of the flag '{carrier_name}.{flag_name}' \
+                             the codec '{}' dispatches it on, at most {domain:#x}",
+                            flag_def.width.max(1),
+                            parent.name
+                        ),
+                    },
+                ))
+                .at_line(dispatch.line));
             }
         }
 
