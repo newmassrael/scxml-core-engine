@@ -593,6 +593,7 @@ with `SqliteStore::open(path)`, which makes the file when it is not there.
   loss. The store refuses to open a file it cannot put in WAL mode, or that does not take `synchronous=FULL`.
 - **A local file system.** WAL keeps an index in shared memory beside the database, so the file lives on a local file
   system, never a network one. Beside `<file>` SQLite keeps `<file>-wal` and `<file>-shm`; all three are the store.
+  A fourth, `<file>-turns`, is empty and is the lock the processes of the store take turns by.
 - **Waiting for a lock** (ADR 0248, D2). The writes of a process take turns at one connection, and a write that finds
   the database locked by another process's waits for that one to end. A write waits for both 5 s in all
   (`SqliteStore::BUSY_TIMEOUT`, or the bound given to `open_with_busy_timeout`) and then fails. A renewal of leases
@@ -601,6 +602,18 @@ with `SqliteStore::open(path)`, which makes the file when it is not there.
   leaves what else its inbox holds, and the save, to its next run, which `Pool::tick` brings if no input does (section
   1). A save that failed may be in the store all the same, its commit having failed as it was made durable; the next is
   then refused as made over a version that is gone, and the session is restored from what the store holds.
+- **Processes take turns at the file** (ADR 0248, D7). A process that writes one transaction after another, as one under
+  load does and one that stops, does not pass another process that waits to write. The turn is a lock on
+  `<file>-turns`, which each write takes before it asks for the database and lets go of once it has it. Section 6 says
+  what two processes may count on.
+  - The file is made when a store is first opened, with the permissions and the group of the database. A store that
+    cannot make or lock it does not open, and names it. Let the account of the server write the directory, and where two
+    accounts share a store, give the database a group both are in.
+  - Do not remove it while a process has the store open: the next to open the store makes a file of its own, and the two
+    take no turns with each other.
+  - Of the 5 s a write waits, it waits for the turn of its process half at most, and then asks for the database without
+    it: a process that was stopped, and not killed, while it had the turn makes the writes of the others late and fails
+    none.
 - **A store that is away, and one that refuses** (ADR 0248, D4). A call the store did not answer within its bound (the
   database locked, its disk gone or full) fails for whatever is asked next as well, and one the store refused (a value
   it cannot hold) fails for its session alone: `Failure::kind` says which. What asks for one session after another, or
@@ -1041,6 +1054,12 @@ Open question 2). The deployment this supports is one active process with a stan
   and reservations are still that process's), and routing a key to the process that holds its lease is not built
   (ADR 0107, Open question 2; ADR 0109, D18, which builds it only on measured need). Send all traffic to the active
   process, and move it to the standby only once the active one is gone.
+- **What two processes on one file may count on.** Neither keeps the other from the store, however much it writes: a
+  write waits for the one the other process is making and for no second one, and then takes its own time (ADR 0248, D7).
+  With more than two processes that all write without a pause, a write waits for as many others as there are in the
+  mean, and no number bounds it. The disk is shared all the same: each commit waits for a sync, so two processes under
+  load each have about half of the commits a second that one would have. A process of an earlier build takes no turns,
+  and under load may still make a write of the other fail; so may another program that writes the file.
 - **What the standby does meanwhile.** A request that reaches it for a key the active process leases is not taken in,
   and the key is left alone until that lease runs out (`PoolError::LeaseHeld`). Over `https` its exchange is answered
   `503`, and the client's binding makes it again until it is served or its deadline ends it: the client is told of no
@@ -1111,7 +1130,7 @@ inspecting proxy is a machine that does not trust the proxy's authority, and `Pr
 
 | What | Why | How |
 |---|---|---|
-| The session store: `<file>`, with its `-wal` and `-shm` | every session of every machine, its replies and its timers; every durable client's outbox; the credentials; the key ring's keys, wrapped; the key-value feature's values with their first results; the audit log; the event journal, with how far each reader of it has read | a consistent copy while the server runs, by SQLite's own backup (the `sqlite3` shell's `.backup`, or `VACUUM INTO` on SQLite 3.27 or later); a plain file copy only while no process has the store open. The store has no backup command of its own. |
+| The session store: `<file>`, with its `-wal` and `-shm` (`-turns` holds nothing, and is made again) | every session of every machine, its replies and its timers; every durable client's outbox; the credentials; the key ring's keys, wrapped; the key-value feature's values with their first results; the audit log; the event journal, with how far each reader of it has read | a consistent copy while the server runs, by SQLite's own backup (the `sqlite3` shell's `.backup`, or `VACUUM INTO` on SQLite 3.27 or later); a plain file copy only while no process has the store open. The store has no backup command of its own. |
 | The server's TLS key and certificate chain | the clients' trust in the server | as the program keeps them |
 | The client authorities of `mtls`, and the material a `BearerCheck` of the program's own verifies with | who may claim a name | as the program keeps them; the pins and tokens of the credential store are in the session store's file, backed up with it |
 | The key-encryption key of the key ring (section 3.2) | the sealing keys and the index key of a sealed store (section 3), the issuing key of tokens, the audit keys, and the keys a host generated and derived: without it a copy of the store opens nothing, and with it beside the copy the copy is in the clear | apart from the store and from its backups, which hold every key it protects wrapped and none of them in the clear: in the program's secret store or a key management service, with a copy kept where a loss of the server's machine does not reach it |

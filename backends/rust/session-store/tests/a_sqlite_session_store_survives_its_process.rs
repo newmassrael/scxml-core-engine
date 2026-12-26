@@ -7,9 +7,10 @@
 
 mod common;
 
-use std::time::Duration;
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
 
-use rusqlite::{Connection, TransactionBehavior};
+use rusqlite::{Connection, ErrorCode, Transaction, TransactionBehavior};
 use sce_rust_session_store::{
     AcquireError, Append, Batched, Committed, CredentialStore, Decided, Due, Held, KeyRow,
     KeyState, KeyStore, KeyUse, PinStore, SessionStore, SqliteStore, Stored, TokenRow, TokenStore,
@@ -1100,6 +1101,95 @@ fn a_batch_item_that_fails_partway_leaves_nothing_and_the_rest_is_kept() {
     store
         .put("after", b"again", None, kept_after, after.fence)
         .expect("a write under the lease taken before the file was opened again");
+}
+
+/// The file the child process of the test below opens.
+const WAITS_FILE: &str = "SCE_SESSION_STORE_WAITS_FILE";
+
+/// Longer than the child process waits before it is killed, so that nothing but its end lets go of
+/// what it has.
+const LONG: Duration = Duration::from_secs(60);
+
+/// A child process, killed however the test that started it ends.
+struct Killed(Child);
+
+impl Killed {
+    fn kill(&mut self) {
+        self.0.kill().expect("a process that is killed");
+        self.0.wait().expect("the process that was killed");
+    }
+}
+
+impl Drop for Killed {
+    fn drop(&mut self) {
+        // One that ended already is no error here.
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// Whether another process has the turn at the store in `scratch` now (docs/adr/0248, D7).
+fn the_turn_is_had(scratch: &Scratch) -> bool {
+    let looks = Connection::open(scratch.path().join("sessions.db-turns")).expect("the turns");
+    looks
+        .busy_timeout(Duration::ZERO)
+        .expect("a look that waits for nothing");
+    let looked = Transaction::new_unchecked(&looks, TransactionBehavior::Immediate);
+    match looked {
+        Ok(_) => false,
+        Err(error) if error.sqlite_error_code() == Some(ErrorCode::DatabaseBusy) => true,
+        Err(error) => panic!("the turn could not be looked at: {error}"),
+    }
+}
+
+/// A process that is killed while it has the turn, waiting for the database, leaves the turn free at
+/// once (docs/adr/0248, D7). Red if a turn is anything a process has to give back: the next would
+/// wait for a dead one.
+#[test]
+fn a_process_killed_while_it_has_the_turn_leaves_it_free() {
+    if let Ok(file) = std::env::var(WAITS_FILE) {
+        // The child: to open the store asks for the database, which is not let go of.
+        let opened = SqliteStore::open_with_busy_timeout(file, LONG);
+        panic!("the child was not killed: {:?}", opened.err());
+    }
+    let scratch = Scratch::new("turn-of-a-killed-process");
+    let store = SqliteStore::open(scratch.database()).expect("making the store");
+    let mut raw = Connection::open(scratch.database()).expect("a connection of another program");
+    let holding = raw
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .expect("the write lock");
+    let mut child = Killed(
+        Command::new(std::env::current_exe().expect("this test's program"))
+            .args([
+                "--exact",
+                "a_process_killed_while_it_has_the_turn_leaves_it_free",
+            ])
+            .env(WAITS_FILE, scratch.database())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("the process that waits"),
+    );
+    // It has the turn for a moment as it opens the file of turns, and then for as long as it waits.
+    let started = Instant::now();
+    let mut had = 0;
+    while had < 20 {
+        assert!(
+            started.elapsed() < LONG,
+            "the process that waits took no turn"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+        had = if the_turn_is_had(&scratch) {
+            had + 1
+        } else {
+            0
+        };
+    }
+
+    child.kill();
+    assert!(!the_turn_is_had(&scratch), "a dead process has the turn");
+    holding.rollback().expect("letting the write lock go");
+    store.acquire("k", "a", 1_000, 0).expect("a lease");
 }
 
 #[test]

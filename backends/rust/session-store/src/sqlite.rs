@@ -3,12 +3,12 @@
 
 //! The reference session store: SQLite in WAL mode.
 
-use std::ops::{Deref, DerefMut};
+use std::ops::Deref;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
+use rusqlite::{Connection, OptionalExtension, Transaction};
 
 use crate::audit::{
     rules as audit_rules, AuditAppend, AuditCheckpoint, AuditHead, AuditRow, AuditStore, Chain,
@@ -53,11 +53,13 @@ use crate::{
     Stored, WriteError,
 };
 
+mod processes;
 mod turns;
 
 #[cfg(test)]
 mod tests;
 
+use processes::SharedFile;
 use turns::{Asks, Turn, Turns};
 
 /// The layout this store writes, kept in the database's `user_version`; a database of a layout a
@@ -597,6 +599,10 @@ const LAYOUT_22: &str = "
 /// waits for its turn and for the database's lock as one, no longer than the bound the store was
 /// opened with, and says that it failed then. A renewal of leases takes the next turn, ahead of the
 /// writes that wait.
+///
+/// The processes that write one file take turns at it as well (docs/adr/0248, D7), by a lock on an
+/// empty file beside it, `<file>-turns`: a process that writes on and on, as one under load does,
+/// does not pass another that waits.
 pub struct SqliteStore {
     /// The connection every read goes through and no write: SQLite refuses it one.
     reading: Arc<Mutex<Connection>>,
@@ -607,7 +613,10 @@ pub struct SqliteStore {
 
 impl SqliteStore {
     /// How long a write waits before it fails, for the writes of its own process before it and for
-    /// another connection's to end, unless the store was opened with another bound.
+    /// another connection's to end, unless the store was opened with another bound. What a write
+    /// may wait of it for the turn of its process among those of the file is half of what is left
+    /// when its own turn in the process came: it then asks for the database without one, so that a
+    /// process that was stopped while it had the turn fails no write of another (docs/adr/0248, D7).
     pub const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
     /// Open the store in the file at `path`, making it if it does not exist, with
@@ -618,23 +627,25 @@ impl SqliteStore {
 
     /// Open the store in the file at `path`, making it if it does not exist; a write waits
     /// `busy_timeout` at most before it fails, for the writes of its own process before it and for
-    /// another connection's that holds the database locked.
+    /// another connection's that holds the database locked, as [`Self::BUSY_TIMEOUT`] says.
     ///
-    /// Refused when the file cannot be put in WAL mode (a database in memory, or a file system
-    /// without the shared memory WAL needs), when it holds a layout this build does not know, and
-    /// when it holds tables this store did not make.
+    /// Refused when the database is in memory, when the file its processes take turns by,
+    /// `<path>-turns`, cannot be made or locked, when the database cannot be put in WAL mode (a file
+    /// system without the shared memory WAL needs), when it holds a layout this build does not know,
+    /// and when it holds tables this store did not make.
     pub fn open_with_busy_timeout(
         path: impl AsRef<Path>,
         busy_timeout: Duration,
     ) -> Result<Self, Failure> {
         let path = path.as_ref();
-        let mut connection = Connection::open(path)?;
-        // Before anything else, so that a store opened while another connection writes waits for
-        // it, the change of journal mode included.
-        connection.busy_timeout(busy_timeout)?;
+        let mut file = SharedFile::of(Connection::open(path)?, path)?;
         // Before the journal mode is changed, so that a file this store refuses is left as it was
         // found.
-        lay_out(&mut connection)?;
+        lay_out(&mut file, busy_timeout)?;
+        let connection = &file.database;
+        // The change of journal mode is no transaction, so it waits as SQLite does for another
+        // connection that writes.
+        connection.busy_timeout(busy_timeout)?;
         let journal: String =
             connection.pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get(0))?;
         if !journal.eq_ignore_ascii_case("wal") {
@@ -662,7 +673,7 @@ impl SqliteStore {
             reading: Arc::new(Mutex::new(reading)),
             writer: Arc::new(Writer {
                 turns: Turns::default(),
-                connection: Mutex::new(connection),
+                file: Mutex::new(file),
                 bound: busy_timeout,
             }),
             machine: String::new(),
@@ -705,13 +716,13 @@ impl SqliteStore {
 /// the turns the writes take at it.
 struct Writer {
     turns: Turns,
-    connection: Mutex<Connection>,
+    file: Mutex<SharedFile>,
     /// How long a call waits, for its turn and for the database's lock together.
     bound: Duration,
 }
 
 impl Writer {
-    /// Wait for the turn of a call that asks for `asks`, and leave SQLite what remains of the bound
+    /// Wait for the turn of a call that asks for `asks`. What remains of the bound is [`begin`]'s,
     /// to wait for the lock another connection may hold.
     fn take(&self, asks: Asks) -> Result<Writing<'_>, Failure> {
         let Some(turn) = self.turns.take(asks, self.bound) else {
@@ -723,37 +734,17 @@ impl Writer {
         };
         // Whatever a thread that panicked while it held the connection left: nothing, since a
         // transaction that is dropped unfinished, as unwinding drops it, is rolled back.
-        let connection = self
-            .connection
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        connection.busy_timeout(turn.left())?;
-        Ok(Writing {
-            connection,
-            _turn: turn,
-        })
+        let file = self.file.lock().unwrap_or_else(PoisonError::into_inner);
+        Ok(Writing { file, turn })
     }
 }
 
-/// The connection that writes, for as long as a call has its turn at it.
+/// The connection that writes, for as long as a call has its turn at it. Nothing is written by it but
+/// in a transaction of [`begin`], which waits for the turn of this process.
 struct Writing<'a> {
     // Let go of before the turn is, so that the next call finds it free.
-    connection: MutexGuard<'a, Connection>,
-    _turn: Turn<'a>,
-}
-
-impl Deref for Writing<'_> {
-    type Target = Connection;
-
-    fn deref(&self) -> &Connection {
-        &self.connection
-    }
-}
-
-impl DerefMut for Writing<'_> {
-    fn deref_mut(&mut self) -> &mut Connection {
-        &mut self.connection
-    }
+    file: MutexGuard<'a, SharedFile>,
+    turn: Turn<'a>,
 }
 
 /// One read of a [`SqliteStore`], however many statements it makes: a transaction on the connection
@@ -788,15 +779,16 @@ fn end_read(connection: &Connection) -> rusqlite::Result<()> {
 
 /// Make the tables in a database that has none, bring one of an earlier layout to
 /// [`LAYOUT_VERSION`], or check that the ones there are this store's. A database is changed in one
-/// transaction, so a failed upgrade leaves it at the layout it had.
-fn lay_out(connection: &mut Connection) -> Result<(), Failure> {
+/// transaction, so a failed upgrade leaves it at the layout it had. Another connection that holds
+/// the database is waited for `within` at most.
+fn lay_out(file: &mut SharedFile, within: Duration) -> Result<(), Failure> {
     // Each layout's additions, in order: layout `n` is the first `n` of them.
     const ADDITIONS: [&str; 22] = [
         LAYOUT_1, LAYOUT_2, LAYOUT_3, LAYOUT_4, LAYOUT_5, LAYOUT_6, LAYOUT_7, LAYOUT_8, LAYOUT_9,
         LAYOUT_10, LAYOUT_11, LAYOUT_12, LAYOUT_13, LAYOUT_14, LAYOUT_15, LAYOUT_16, LAYOUT_17,
         LAYOUT_18, LAYOUT_19, LAYOUT_20, LAYOUT_21, LAYOUT_22,
     ];
-    let transaction = begin(connection)?;
+    let transaction = file.begin(within)?;
     let layout: i64 = transaction.pragma_query_value(None, "user_version", |row| row.get(0))?;
     match layout {
         LAYOUT_VERSION => return Ok(()),
@@ -830,9 +822,11 @@ fn lay_out(connection: &mut Connection) -> Result<(), Failure> {
     Ok(())
 }
 
-/// A transaction that holds the write lock from its start (see [`SqliteStore`]).
-fn begin(connection: &mut Connection) -> rusqlite::Result<Transaction<'_>> {
-    connection.transaction_with_behavior(TransactionBehavior::Immediate)
+/// A transaction that holds the write lock from its start (see [`SqliteStore`]). It is waited for no
+/// longer than what is left of the call's bound.
+fn begin<'a>(writing: &'a mut Writing<'_>) -> rusqlite::Result<Transaction<'a>> {
+    let left = writing.turn.left();
+    writing.file.begin(left)
 }
 
 /// The lease held on the session of `machine` that `key` names, if one is.
@@ -2341,9 +2335,10 @@ impl ExchangeStore for SqliteStore {
         held: &[u8],
         request: &[u8],
     ) -> Result<bool, Failure> {
-        let connection = self.writing()?;
+        let mut connection = self.writing()?;
+        let transaction = begin(&mut connection)?;
         let changed = match identity {
-            OperationIdentity::Invocation(identity) => connection
+            OperationIdentity::Invocation(identity) => transaction
                 .prepare_cached(
                     "UPDATE exchange_requests SET request = ?5 \
                      WHERE session = ?1 AND incarnation = ?2 AND invoke = ?3 AND start = ?4 \
@@ -2357,7 +2352,7 @@ impl ExchangeStore for SqliteStore {
                     request,
                     held,
                 ))?,
-            OperationIdentity::Fact(fact) => connection
+            OperationIdentity::Fact(fact) => transaction
                 .prepare_cached(
                     "UPDATE fact_requests SET request = ?6 \
                      WHERE store = ?1 AND position = ?2 AND machine = ?3 AND seam = ?4 \
@@ -2373,6 +2368,7 @@ impl ExchangeStore for SqliteStore {
                     held,
                 ))?,
         };
+        transaction.commit()?;
         Ok(changed == 1)
     }
 }
@@ -2621,10 +2617,12 @@ impl OutboundCredentialStore for SqliteStore {
     }
 
     fn remove_outbound(&self, name: &str) -> Result<bool, Failure> {
-        let removed = self
-            .writing()?
+        let mut connection = self.writing()?;
+        let transaction = begin(&mut connection)?;
+        let removed = transaction
             .prepare_cached("DELETE FROM outbound_credentials WHERE name = ?1")?
             .execute((name,))?;
+        transaction.commit()?;
         Ok(removed == 1)
     }
 
@@ -2655,12 +2653,14 @@ impl OutboundCredentialStore for SqliteStore {
     }
 
     fn reseal_outbound(&self, name: &str, held: &[u8], secrets: &[u8]) -> Result<bool, Failure> {
-        let changed = self
-            .writing()?
+        let mut connection = self.writing()?;
+        let transaction = begin(&mut connection)?;
+        let changed = transaction
             .prepare_cached(
                 "UPDATE outbound_credentials SET secrets = ?3 WHERE name = ?1 AND secrets = ?2",
             )?
             .execute((name, held, secrets))?;
+        transaction.commit()?;
         Ok(changed == 1)
     }
 }
