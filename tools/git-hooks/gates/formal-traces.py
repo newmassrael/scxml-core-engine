@@ -26,7 +26,7 @@
     "container": "tools/ci-images/host/Containerfile",
     "needs": ["docker"],
     # One part of the recorded runs when SCE_FORMAL_TRACES_SHARD names `k/N`
-    # (`shard_runs` in sce-build/src/formal/traces.rs): a unit is every run of
+    # (`shard_runs` in sce-build/crates/formal/src/formal/traces.rs): a unit is every run of
     # one model under one of its configurations, each weighing one, so the
     # seven lanes' runs of a document are judged in one part, where each run of
     # a checker they ask alike is made once. A plan makes one unit per part
@@ -35,7 +35,8 @@
     # The judge, its pins and the reader of the run trace format are sce-build's
     # (docs/adr/0146); the runs and the models they are judged against are
     # docs/formal's.
-    "extra": ["docs/formal/**", "sce-build/src/formal/**", "sce-build/crates/facade/formal/**", "sce-build/src/run_trace.rs",
+    "extra": ["docs/formal/**", "sce-build/crates/formal/**", "sce-build/crates/facade/formal/**",
+              "tools/formal/**", "sce-build/src/run_trace.rs",
               # The fixture of event runs (docs/adr/0211, D9), which the first
               # part judges whole: a model a person wrote, its maps and its runs.
               "sce-build/tests/fixtures/formal_events/**",

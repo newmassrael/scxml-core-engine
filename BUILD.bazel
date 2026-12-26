@@ -10,8 +10,9 @@ load("//tools/bazel/trees:runtime_c.bzl", "RUNTIME_C")
 
 # The members of the generator's witness that are in this package
 # (`WITNESS_FILES` and `WITNESS_TREES` of sce-build/src/generator_witness.rs),
-# which sce-build's build script reads to name the generator by its sources and
-# the core's (//sce-build/src) copies for its library to compile in. A member the script is not given would
+# which sce-build's build script reads to name the generator by its sources, and
+# those of its core (//sce-build/src) and its judges (//sce-build/crates/formal)
+# copy for their libraries to compile in. A member the script is not given would
 # leave the binary unnamed (`unavailable`), so the parity test
 # (sce-build/tests/the_bazel_trial_declares_what_the_generator_writes.rs) holds
 # every member to a filegroup that gives it.
@@ -69,9 +70,22 @@ filegroup(
         "sce/include/static/StaticExecutionEngine.h",
         "sce/src/parsing/scxml_content_model.json",
         "tools/codegen/default.clang-format",
+        "tools/formal/install/apalache.sh",
+        "tools/formal/install/cbmc.sh",
+        "tools/formal/install/java.sh",
+        "tools/formal/install/kani.sh",
+        "tools/formal/install/source_of_commit.sh",
+        "tools/formal/install/storm.sh",
+        "tools/formal/install/tlaps.sh",
+        "tools/formal/install/tlapm-switch.export",
+        "tools/formal/install/tlc.sh",
+        "tools/formal/install/verus.sh",
+        "tools/formal/install_tool.sh",
+        "tools/formal/toolchain.json",
     ] + glob(["stdlib/**"]),
     visibility = [
         "//sce-build:__pkg__",
+        "//sce-build/crates/formal:__pkg__",
         "//sce-build/src:__pkg__",
     ],
 )

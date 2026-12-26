@@ -32,7 +32,8 @@
     # `the_seams_lane_is_started_by_every_file_a_judgement_reads` holds the
     # workflow's paths, which are these, to every file the judge itself lists
     # (`formal seams --list-units`, docs/adr/0238, D3).
-    "extra": ["docs/formal/seams.json", "sce-build/src/formal/**", "sce-build/crates/facade/formal/**",
+    "extra": ["docs/formal/seams.json", "sce-build/crates/formal/**", "sce-build/crates/facade/formal/**",
+              "tools/formal/**",
               "sce-build/src/forge/generator/seam_contract.rs",
               "sce-build/src/forge/generator/seam_harness.rs",
               "sce-build/src/forge/generator/seam_harness_c11.rs",

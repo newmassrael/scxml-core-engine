@@ -14,7 +14,7 @@
 (*                                package_naming_refusal.scxml             *)
 (*   3  a(b|c)*d                  one of those the model's printed         *)
 (*                                automaton is held to the build's by, in  *)
-(*                                sce-build/src/formal/static_terms.rs     *)
+(*                 sce-build/crates/formal/src/formal/static_terms.rs      *)
 (* The first two are documents of a consumer, whose generated Rust runs    *)
 (* the deterministic automaton made of the same one, over bytes            *)
 (* (docs/adr/0149, D2, item 3). Over every text of at most three code      *)

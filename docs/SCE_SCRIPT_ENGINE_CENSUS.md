@@ -186,7 +186,7 @@ the judge it feeds reads no other data model.
   docs/adr/0115, D15 translates into a model. That translation parses each
   `<data expr>` and `<assign expr>` with the ECMAScript frontend and refuses
   a `sce-static` document by name (`Construct::Datamodel` in
-  `sce-build/src/formal/document_model.rs`), so neither can be written
+  `sce-build/crates/formal/src/formal/document_model.rs`), so neither can be written
   `sce-static` while that refusal stands; the day it lifts, both are rewritten
   and the ceilings fall with them.
 

@@ -20,7 +20,7 @@
 # ran 274 to 332 seconds on a hosted runner against the 300 a binary may run, so
 # the round's baseline never came back (Mutation Rounds jobs 137852541202,
 # 138446041529, 138659849678).
-mutation_tests -p sce-gen-core --features cli --lib chain
+mutation_tests -p sce-gen-core --lib chain
 mutation_targets sce-build/src/forge/generator.rs
 mutation_oracles sce-build/src/forge/generator.rs
 

@@ -148,7 +148,6 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
         "src/build.rs",
         Why::Repository,
         &[
-            ("emit_checkout_files", 1),
             ("emit_template_names", 1),
             ("emit_schema_registry", 1),
             ("emit_embedded_tree", 1),
@@ -158,7 +157,7 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
     (
         "src/build_support.rs",
         Why::Repository,
-        &[("copy_into_out_dir", 1)],
+        &[("copy_into_out_dir", 1), ("copy_checkout_files", 1)],
     ),
     (
         "src/acceptance_record.rs",
@@ -261,7 +260,7 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
     // the models, configurations and proved files it declares in the operator's repository, and
     // the scratch TLC runs in. A model or a proof is no document a document names.
     (
-        "src/formal/models.rs",
+        "crates/formal/src/formal/models.rs",
         Why::Operator,
         &[
             ("read", 1),
@@ -276,7 +275,7 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
         ],
     ),
     (
-        "src/formal/proofs.rs",
+        "crates/formal/src/formal/proofs.rs",
         Why::Operator,
         // `declared` also looks for each specification file a proof includes and reads the one
         // a mutant is made in, `check` reads that one to make the mutant, and `staged_changed`
@@ -287,7 +286,7 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
     // directory the judge made for the run and reads it while TLC writes it, or, off Linux,
     // reads back the file TLC wrote there once it has ended.
     (
-        "src/formal/tlc.rs",
+        "crates/formal/src/formal/tlc.rs",
         Why::Output,
         &[("graph_read_as_written", 3)],
     ),
@@ -295,17 +294,21 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
     // and the temporary directory swept of those a judge that is gone left behind
     // (`formal::ending`): the judge's own scratch, never a file a document names.
     (
-        "src/formal/ending.rs",
+        "crates/formal/src/formal/ending.rs",
         Why::Output,
         &[("locked", 1), ("sweep", 2)],
     ),
     // The high-water mark of the memory a tool the judge runs held: the `VmHWM` line of
     // `/proc/<pid>/status`.
-    ("src/formal/ending.rs", Why::Host, &[("high_water_kb", 1)]),
+    (
+        "crates/formal/src/formal/ending.rs",
+        Why::Host,
+        &[("high_water_kb", 1)],
+    ),
     // The memory the judge may give TLC: `/proc/self/cgroup`, each `memory.max` up to
     // `/sys/fs/cgroup`, and `/proc/meminfo`.
     (
-        "src/formal/tlc.rs",
+        "crates/formal/src/formal/tlc.rs",
         Why::Host,
         &[("read_allowed_megabytes", 3)],
     ),
@@ -314,7 +317,7 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
     // one of the semantics the judge carries, and at the head of each module there, for the
     // semantics a module `sce-codegen model` wrote names (docs/adr/0211, D6).
     (
-        "src/formal/mod.rs",
+        "crates/formal/src/formal/mod.rs",
         Why::Operator,
         &[
             // The one account of the files a run is staged with, which the copy writes
@@ -327,14 +330,14 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
     // The properties and exploration documents the operator names on the command line,
     // read whole before they are parsed as documents of their kinds.
     (
-        "src/formal/properties.rs",
+        "crates/formal/src/formal/properties.rs",
         Why::Operator,
         &[("read_text", 1)],
     ),
     // The quantities manifest the operator names, the documents, modules, configurations
     // and recorded runs it declares beside it (ADR 0119).
     (
-        "src/formal/quantities.rs",
+        "crates/formal/src/formal/quantities.rs",
         Why::Operator,
         &[("runs_of", 1), ("declared", 4), ("check", 1)],
     ),
@@ -342,22 +345,30 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
     // extends there, read for the events from outside it a declaration states: the one reader
     // those judges share.
     (
-        "src/formal/outside.rs",
+        "crates/formal/src/formal/outside.rs",
         Why::Operator,
         &[("module_text", 1)],
     ),
     // The modules and configurations of the symbolic runs a models manifest declares beside it
     // (docs/adr/0156, D17).
-    ("src/formal/symbolic.rs", Why::Operator, &[("declared", 4)]),
+    (
+        "crates/formal/src/formal/symbolic.rs",
+        Why::Operator,
+        &[("declared", 4)],
+    ),
     // The deployments and the schedules the operator names on the command line
     // (`formal schedules`).
-    ("src/formal/schedules.rs", Why::Operator, &[("check", 2)]),
+    (
+        "crates/formal/src/formal/schedules.rs",
+        Why::Operator,
+        &[("check", 2)],
+    ),
     // The documents the operator names on the command line (`formal obligations`), read whole
     // for the kind their root declares before they are parsed, and read first to find the
     // explorations among them, under each of which an invariant's obligations are stated, and
     // the properties documents among them for the statements of two runs they declare.
     (
-        "src/formal/obligations.rs",
+        "crates/formal/src/formal/obligations.rs",
         Why::Operator,
         &[("derive_written", 2), ("stated_noninterference", 1)],
     ),
@@ -366,22 +377,38 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
     // (`--base-obligations`), the hand-written models, proofs and traces manifests, the
     // grandfather list, the executors file and an executor's signing key. The operator's
     // records of a judgement, not documents a document names.
-    ("src/formal/derived.rs", Why::Operator, &[("read", 1)]),
-    ("src/formal/discharges.rs", Why::Operator, &[("read", 1)]),
-    ("src/formal/grandfather.rs", Why::Operator, &[("read", 1)]),
     (
-        "src/formal/attestation.rs",
+        "crates/formal/src/formal/derived.rs",
+        Why::Operator,
+        &[("read", 1)],
+    ),
+    (
+        "crates/formal/src/formal/discharges.rs",
+        Why::Operator,
+        &[("read", 1)],
+    ),
+    (
+        "crates/formal/src/formal/grandfather.rs",
+        Why::Operator,
+        &[("read", 1)],
+    ),
+    (
+        "crates/formal/src/formal/attestation.rs",
         Why::Operator,
         &[("read_executors", 1)],
     ),
     (
-        "src/formal/discharger.rs",
+        "crates/formal/src/formal/discharger.rs",
         Why::Operator,
         &[("signing_key", 1)],
     ),
     // The record of an obligation's discharge, read back from the integrator's namespace of
     // the store the executors write them to.
-    ("src/formal/attestation.rs", Why::Output, &[("find", 1)]),
+    (
+        "crates/formal/src/formal/attestation.rs",
+        Why::Output,
+        &[("find", 1)],
+    ),
     // The allowlist manifest the operator names (`formal allowlist`).
     (
         "crates/facade/formal/allowlist.rs",
@@ -407,13 +434,13 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
     // headers are searched in. Each of those is then read through `confine`, as every document
     // of the manifest is, so the trace of a judgement holds it.
     (
-        "src/formal/seams.rs",
+        "crates/formal/src/formal/seams.rs",
         Why::Repository,
         // Whether a directory a C11 implementation declares is there.
         &[("c11", 1)],
     ),
     (
-        "src/formal/seams/inputs.rs",
+        "crates/formal/src/formal/seams/inputs.rs",
         Why::Repository,
         &[
             ("is_no_source", 4),
@@ -425,44 +452,84 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
     // The directory of the tools a run of the judge of seams declares (`--tools`,
     // docs/adr/0238, D3), and whether a configuration of cargo's stands above the
     // directory a run is given, where cargo would read it and no input names it.
-    ("src/formal/tools.rs", Why::Installation, &[("declared", 1)]),
-    ("src/formal/tools.rs", Why::Host, &[("lay_out", 1)]),
+    (
+        "crates/formal/src/formal/tools.rs",
+        Why::Installation,
+        &[("declared", 1)],
+    ),
+    (
+        "crates/formal/src/formal/tools.rs",
+        Why::Host,
+        &[("lay_out", 1)],
+    ),
     // The archives of the packages of a registry such a run declares (`--crates`), each
     // named by the lock and held to the checksum there.
     (
-        "src/formal/seams/packages.rs",
+        "crates/formal/src/formal/seams/packages.rs",
         Why::Operator,
         &[("admitted", 1)],
     ),
     // The `cargo-kani` beside the pinned Kani the toolchain admitted.
-    ("src/formal/kani.rs", Why::Installation, &[("admitted", 1)]),
+    (
+        "crates/formal/src/formal/kani.rs",
+        Why::Installation,
+        &[("admitted", 1)],
+    ),
     // The programs beside the pinned CBMC the toolchain admitted.
-    ("src/formal/cbmc.rs", Why::Installation, &[("admitted", 1)]),
+    (
+        "crates/formal/src/formal/cbmc.rs",
+        Why::Installation,
+        &[("admitted", 1)],
+    ),
     // The state space Storm exported into the judge's own scratch (ADR 0119, D4.1).
-    ("src/formal/storm.rs", Why::Operator, &[("build", 1)]),
+    (
+        "crates/formal/src/formal/storm.rs",
+        Why::Operator,
+        &[("build", 1)],
+    ),
     // The recorded runs of each lane beside the scenarios the operator names (D15).
-    ("src/formal/replay.rs", Why::Operator, &[("read_dir", 2)]),
+    (
+        "crates/formal/src/formal/replay.rs",
+        Why::Operator,
+        &[("read_dir", 2)],
+    ),
     // The directory a paths run writes its suite into, read to remove each scenario a suite
     // written there before chose and this one does not.
-    ("src/formal/paths.rs", Why::Output, &[("write_suite", 2)]),
+    (
+        "crates/formal/src/formal/paths.rs",
+        Why::Output,
+        &[("write_suite", 2)],
+    ),
     // The modules beside the promise module the operator names that it extends or
     // instantiates.
     (
-        "src/formal/properties/refinement.rs",
+        "crates/formal/src/formal/properties/refinement.rs",
         Why::Operator,
         &[("read_promise", 1)],
     ),
     // A record of a discharged obligation, read back from the store the judge writes them to.
-    ("src/formal/discharge.rs", Why::Output, &[("get", 1)]),
+    (
+        "crates/formal/src/formal/discharge.rs",
+        Why::Output,
+        &[("get", 1)],
+    ),
     // The name of the machine a record says its obligation was discharged on.
-    ("src/formal/discharge.rs", Why::Host, &[("host_name", 1)]),
+    (
+        "crates/formal/src/formal/discharge.rs",
+        Why::Host,
+        &[("host_name", 1)],
+    ),
     // The proofs manifest the operator names.
-    ("src/formal/tlaps.rs", Why::Operator, &[("check", 1)]),
+    (
+        "crates/formal/src/formal/tlaps.rs",
+        Why::Operator,
+        &[("check", 1)],
+    ),
     // The standard modules of the pinned Apalache, which a proof of a module that extends
     // them is given, and the z3 the pinned TLAPS bundles beside its tlapm, which the judge
     // runs each obligation's SMT with (docs/adr/0217, D2).
     (
-        "src/formal/tlaps.rs",
+        "crates/formal/src/formal/tlaps.rs",
         Why::Installation,
         // The standard modules of Apalache and those of proofs of TLAPS are each read by
         // the one reader of the `.tla` files of an installed directory.
@@ -470,12 +537,20 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
     ),
     // What z3 spent on each obligation, which the solver command the judge gives tlapm
     // writes into a directory of the judge's own run (docs/adr/0217, D2).
-    ("src/formal/tlaps.rs", Why::Output, &[("measure", 1)]),
+    (
+        "crates/formal/src/formal/tlaps.rs",
+        Why::Output,
+        &[("measure", 1)],
+    ),
     // The configurations the inductive runs of the operator's manifest name, beside it.
-    ("src/formal/inductive.rs", Why::Operator, &[("declared", 1)]),
+    (
+        "crates/formal/src/formal/inductive.rs",
+        Why::Operator,
+        &[("declared", 1)],
+    ),
     // The configuration each Houdini entry of the operator's manifest names, beside it.
     (
-        "src/formal/houdini.rs",
+        "crates/formal/src/formal/houdini.rs",
         Why::Operator,
         &[("declared_one", 1)],
     ),
@@ -483,7 +558,7 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
     // found and admitted by their digest, and the process's own descriptors a jobserver is named
     // by.
     (
-        "src/formal/toolchain.rs",
+        "crates/formal/src/formal/toolchain.rs",
         Why::Installation,
         &[
             ("sha256_of", 1),
@@ -515,7 +590,7 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
         ],
     ),
     (
-        "src/formal/proofs.rs",
+        "crates/formal/src/formal/proofs.rs",
         Why::Installation,
         &[("descriptor_is_open", 1)],
     ),
@@ -523,7 +598,7 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
     // beside it, and the module and configurations of a symbolic run it declares: read where
     // the manifest is judged, and again where each recorded or observed run is judged.
     (
-        "src/formal/traces.rs",
+        "crates/formal/src/formal/traces.rs",
         Why::Operator,
         &[
             ("declared", 1),
@@ -542,7 +617,7 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
     // The configuration and the recorded run a door or a link table declares beside the traces
     // manifest: read where the declaration is judged, and again where its run is.
     (
-        "src/formal/traces/door.rs",
+        "crates/formal/src/formal/traces/door.rs",
         Why::Operator,
         &[
             ("door_problems", 1),
@@ -551,7 +626,7 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
         ],
     ),
     (
-        "src/formal/traces/link.rs",
+        "crates/formal/src/formal/traces/link.rs",
         Why::Operator,
         &[("link_problems", 1)],
     ),
@@ -559,7 +634,7 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
     // manifest, and the modules of the libraries it names beside the manifest's directory: read
     // where the declaration is judged, and again where its run is.
     (
-        "src/formal/traces/events.rs",
+        "crates/formal/src/formal/traces/events.rs",
         Why::Operator,
         &[
             ("library_of", 2),

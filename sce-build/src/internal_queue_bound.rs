@@ -478,7 +478,7 @@ impl InternalQueueBound {
     /// without end (docs/adr/0169, D2 item 4,
     /// `obligation/state-unbounded`). `None` for a proven depth, and for one
     /// this bound does not count: that is not judged, and the obligation
-    /// manifest names it (`crate::formal::obligations`).
+    /// manifest names it (`sce_gen_formal::formal::obligations`).
     pub fn refusal(&self, machine: &str) -> Option<ValidationError> {
         match self {
             Self::NotProven {

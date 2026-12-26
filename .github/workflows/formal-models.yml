@@ -17,7 +17,7 @@ name: Formal Models
 # host image (tools/ci-images/host, docs/adr/0145), which carries what the
 # generator builds with; the gate fetches the pinned tools there with
 # `sce-codegen formal install` and admits them by the digests
-# sce-build/src/formal/toolchain.json pins, into the image's home, which is
+# tools/formal/toolchain.json pins, into the image's home, which is
 # cached under a key made of that file. The image's JDK is the Kotlin lanes',
 # and no formal judge runs on it (docs/adr/0146, D3).
 #
@@ -33,8 +33,9 @@ on:
     branches: [ main, develop ]
     paths:
       - 'docs/formal/**'
-      - 'sce-build/src/formal/**'
+      - 'sce-build/crates/formal/**'
       - 'sce-build/crates/facade/formal/**'
+      - 'tools/formal/**'
       - 'sce-build/tests/fixtures/formal_consumer/**'
       - 'sce-build/tests/fixtures/formal_theorems/**'
       - 'sce-build/tests/fixtures/formal_houdini/**'
@@ -54,8 +55,9 @@ on:
     branches: [ main ]
     paths:
       - 'docs/formal/**'
-      - 'sce-build/src/formal/**'
+      - 'sce-build/crates/formal/**'
       - 'sce-build/crates/facade/formal/**'
+      - 'tools/formal/**'
       - 'sce-build/tests/fixtures/formal_consumer/**'
       - 'sce-build/tests/fixtures/formal_theorems/**'
       - 'sce-build/tests/fixtures/formal_houdini/**'
@@ -129,7 +131,7 @@ jobs:
             ~/.cache/sce-gate-containers/formal-parse/home/.local/tlc
           # What a procedure puts in a place is its own as much as the pins': the
           # key reads both, as a build machine's tool store does.
-          key: tlc-apalache-parse-${{ hashFiles('sce-build/src/formal/toolchain.json', 'sce-build/src/formal/install/java.sh', 'sce-build/src/formal/install/tlc.sh', 'sce-build/src/formal/install/source_of_commit.sh', 'sce-build/src/formal/install/apalache.sh') }}
+          key: tlc-apalache-parse-${{ hashFiles('tools/formal/toolchain.json', 'tools/formal/install/java.sh', 'tools/formal/install/tlc.sh', 'tools/formal/install/source_of_commit.sh', 'tools/formal/install/apalache.sh') }}
 
       - name: Formal parse gate
         run: scripts/gate formal-parse
@@ -139,7 +141,7 @@ jobs:
         run: sccache --show-stats
 
   # The runs and the inductive runs in three parts, one job each, spread by the
-  # states each run records (`shard_runs` in sce-build/src/formal/models.rs,
+  # states each run records (`shard_runs` in sce-build/crates/formal/src/formal/models.rs,
   # whose unit test holds the parts to every run once); the symbolic runs are
   # formal-symbolic.yml's. Whole, the runs took 1042 s
   # (job 138489726305, 2026-11-24), the largest 248 s, so three parts are
@@ -193,7 +195,7 @@ jobs:
             ~/.cache/sce-gate-containers/formal-models/home/.local/storm
           # What a procedure puts in a place is its own as much as the pins': the
           # key reads both, as a build machine's tool store does.
-          key: tlc-apalache-storm-${{ hashFiles('sce-build/src/formal/toolchain.json', 'sce-build/src/formal/install/java.sh', 'sce-build/src/formal/install/tlc.sh', 'sce-build/src/formal/install/source_of_commit.sh', 'sce-build/src/formal/install/apalache.sh', 'sce-build/src/formal/install/storm.sh') }}
+          key: tlc-apalache-storm-${{ hashFiles('tools/formal/toolchain.json', 'tools/formal/install/java.sh', 'tools/formal/install/tlc.sh', 'tools/formal/install/source_of_commit.sh', 'tools/formal/install/apalache.sh', 'tools/formal/install/storm.sh') }}
 
       - name: Formal models gate
         env:

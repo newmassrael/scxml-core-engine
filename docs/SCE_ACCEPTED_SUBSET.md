@@ -16066,7 +16066,7 @@ or SCE-internal issues.
 ## Appendix — the property a construct requires (ADR 0169 D3)
 
 A document that uses a construct of this table requires the property the table names (docs/adr/0169, D3). The table is
-data of the generator, `sce-build/src/formal/requires.rs`, and this copy is held to it row for row
+data of the generator, `sce-build/crates/formal/src/formal/requires.rs`, and this copy is held to it row for row
 (`the_accepted_subset_prints_the_table`). A row whose construct names its property is derived: given a deployment,
 `sce-codegen formal obligations` lists, of each binding that declares `delivery: causal`, `ordering: required` or
 `receipt: durable`, the obligation that the connector the declaration names refines its promise, one per

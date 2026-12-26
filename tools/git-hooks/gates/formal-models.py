@@ -22,7 +22,7 @@
     "container": "tools/ci-images/host/Containerfile",
     "needs": ["docker"],
     # Its runs are spread over the lane's three jobs when SCE_FORMAL_MODELS_SHARD
-    # names `k/N` (`shard_runs` in sce-build/src/formal/models.rs): whole, they took
+    # names `k/N` (`shard_runs` in sce-build/crates/formal/src/formal/models.rs): whole, they took
     # 1042 s on a hosted runner (job 138489726305). A plan makes one unit per
     # part (`shard_count`).
     "shard_env": "SCE_FORMAL_MODELS_SHARD",
@@ -30,7 +30,8 @@
     # fixture is judged with this repository's models. The quantities judge
     # (docs/adr/0119, D4) writes the JANI model of W3C test 403c again from its
     # document and holds it to the committed one, so that document is read too.
-    "extra": ["docs/formal/**", "sce-build/src/formal/**", "sce-build/crates/facade/formal/**",
+    "extra": ["docs/formal/**", "sce-build/crates/formal/**", "sce-build/crates/facade/formal/**",
+              "tools/formal/**",
               "sce-build/tests/fixtures/formal_consumer/**",
               # The fixture of the judge of theorems (docs/adr/0179), whose
               # runs are judged as any models manifest's.
@@ -44,7 +45,7 @@
               "resources/403/**",
               # The suite of the tests named in `ignored_tests` below, and
               # what runs them by name (the deployment verdicts' unit test is
-              # under sce-build/src/formal, above).
+              # under sce-build/crates/formal/src/formal, above).
               "sce-build/tests/formal_judge.rs",
               "sce-build/tests/a_judgment_and_a_grandfather_list_are_written_by_the_generator.rs",
               "scripts/lib/ignored_tests.sh"],
@@ -67,7 +68,7 @@
             "a_judgement_asked_again_reads_each_run_whose_key_did_not_move",
             "a_deployment_judges_again_the_member_that_moved_alone",
         ],
-        "sce-build/src/formal/verdicts.rs": [
+        "sce-build/crates/formal/src/formal/verdicts.rs": [
             "the_graph_of_the_states_decides_each_check_as_tlc_does",
             "each_verdict_of_a_judgement_is_tlcs_of_its_check_alone",
             # The fairness to the first send pending of each kind, judged
@@ -81,10 +82,10 @@
             "owed_by_kind_as_by_mark_turnstile_unpaid_refines",
             "owed_by_kind_as_by_mark_timer_errors",
         ],
-        "sce-build/src/formal/verdicts/deployment.rs": [
+        "sce-build/crates/formal/src/formal/verdicts/deployment.rs": [
             "the_run_without_discarding_stale_frames_comes_back_as_document_lines",
         ],
-        "sce-build/src/formal/tlc.rs": [
+        "sce-build/crates/formal/src/formal/tlc.rs": [
             "the_labelled_graph_is_the_graph_tlc_writes_whole",
             "the_graph_labelled_by_the_step_is_the_graph_of_the_module",
             "a_model_of_the_manifest_keeps_its_states_and_its_verdicts_under_its_labels",

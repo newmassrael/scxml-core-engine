@@ -19626,7 +19626,7 @@ enum FormalCommand {
         #[arg(long, requires = "base_obligations")]
         range: Option<String>,
         /// A path of the deriver, or a directory of it, one flag per path
-        /// (this repository's `sce-build/src/formal/obligations.rs` where none
+        /// (this repository's `sce-build/crates/formal/src/formal/obligations.rs` where none
         /// is given).
         #[arg(long, requires = "range")]
         deriver: Vec<String>,
@@ -19755,7 +19755,7 @@ enum FormalCommand {
         #[command(flatten)]
         reading: ReadingArgs,
     },
-    /// Print the tools the judges run, as `sce-build/src/formal/toolchain.json`
+    /// Print the tools the judges run, as `tools/formal/toolchain.json`
     /// pins them (`schemas/sce-formal-toolchain.v1.schema.json`).
     Toolchain,
     /// Fetch each pinned tool, admit it by its digest and put it where the

@@ -253,7 +253,7 @@ gains one line beside it, in the first commit of the cut, and none in the later 
 | Package | Directory | Files moved there |
 |---|---|---|
 | `sce-gen-core` | `sce-build/src` | none; it keeps 445 files |
-| `sce-gen-formal` | `sce-build/crates/formal/src/formal/` | `src/formal/**` but `allowlist.rs` |
+| `sce-gen-formal` | `sce-build/crates/formal/src/formal/` | `src/formal/**` but `allowlist.rs`, and but the pins and the procedures of the tools, which go to `tools/formal/` |
 | `sce-gen-diagram` | `sce-build/crates/diagram/src/diagram/` | `src/diagram/**` |
 | `sce-gen-ttcn3` | `sce-build/crates/ttcn3/src/ttcn3_export/` | `src/ttcn3_export/**` |
 | `sce-build` | `sce-build/crates/facade/` | `src/cli/**`, `src/action/**`, `src/bin/**`, `src/ffi.rs`, `src/formal/allowlist.rs` |
@@ -368,11 +368,21 @@ What a person writes in each commit:
   (`a_crate_only_the_generators_core_binds_is_linked_here`). A package that stands inside another one's directory was
   also new to the reader of what a build script reads: the `..` its paths start from named the outer package, and every
   gate that builds the generator was keyed on the whole tree.
-- **6b, 6c, 6d**: a manifest, a root of a few lines, a `BUILD.bazel`, the profile table, the line of the core's
-  `lib.rs` that leaves and the `pub use` in the facade that takes its place. 6d has `formal`'s build script,
-  `seam_contract_module_file`, the feature `cli` that leaves the core, and the macro `checkout_file`, which the core
-  exports and hides from its documentation. `toml` stays a development dependency of the core, for the unit test that
-  finds the packages.
+- **6d**: a manifest, a root of a few lines with `seam_contract_module_file`, a build script, a `BUILD.bazel`, the
+  profile table, the line of the core's `lib.rs` that leaves and the `pub use` in the facade that takes its place. The
+  feature `cli` leaves the core, whose `toml` stays a development dependency for the unit test that finds the
+  packages, and the core exports the macro `checkout_file`, hidden from its documentation. Both build scripts copy by
+  one function, and one question of the witness's list, `compiled_in_by_the_judges`, says which of the two copies a
+  file, so a change of a module of `docs/formal` compiles the judges again and not the core. The 20 casefiles that
+  asked for the core's unit tests with the feature `cli` drop it, `doc-content` runs three libraries, and
+  `formal-models` asks this crate for its ignored tests. The filters of the formal workflows and gates name the crate's
+  directory, since its manifest decides what is compiled as much as its sources do. In Bazel a glob gives no file of a
+  package below its own, so the test that holds the witness to the BUILD files reads each package below a tree of the
+  witness as a member of its own. The pins of the judges' tools, their installer and its procedures go to `tools/formal`
+  and not with the crate, which carries them by `checkout_file!`: a build machine keys a tool it built by the path and
+  the text of its procedure, so in a crate each move of that crate would build all eight again on every machine, TLAPS
+  for over an hour. The registry's self-test refuses a procedure that names a place under `sce-build`.
+- **6b, 6c**: a manifest, a root of a few lines, a `BUILD.bazel`, the profile table, and the same two lines.
 - The bindings, through Mnemosyne's primitives. The crate that is cut leaves `layers.toml`, since cargo refuses a back
   reference between packages by itself. The lock file of the workspace gains the package.
 
@@ -447,7 +457,7 @@ and the gate runs the cases of both.
 | Gate triggers and workflow filters | 33 workflows, 27 gate entries, 8 actions of `bx.toml` | `gate_registry.py --self-test` and `workflow_trigger_coverage.rs`. New crates stand under `sce-build/crates`, so a filter of `sce-build/**` covers them and one of `sce-build/src/**` does not: each of the latter gains `sce-build/crates/**` in commit 6a, and none is touched again |
 | Tests that read sources by path | 138 test files; `a_backend_is_decided_at_every_site_and_listed_once.rs` parses all of `sce-build/src` | Their floors on the number of files read. A walk of `sce-build/src` becomes a walk of the crates' roots in the first landing that moves a file it has to see |
 | The bindings of claims to source files | 344 references in the SCXML ledger, 741 in the synthesis ledger, three more ledgers enrol `sce-build/src` | The gate `ledger-citations`. Bindings move by Mnemosyne's primitives and never by hand; the enrolled paths widen with them. Landing 1 moves 55 |
-| `docs/formal` and the judges' toolchain files | the flat modules cite `sce-build/src/document_tables.rs`, which stays; `bx.toml` and two Bazel labels name `sce-build/src/formal/toolchain.json` and `install_tool.sh` | The formal gates, and the first landing rewrites the labels |
+| `docs/formal` and the judges' toolchain files | the flat modules cite `sce-build/src/document_tables.rs`, which stays; `bx.toml`, the caches of the formal lanes and the Bazel labels of the tools name the pins, the installer and its procedures | The formal gates, and the first landing rewrites the names once, to `tools/formal/`, where no crate stands |
 
 ## The branches in flight
 

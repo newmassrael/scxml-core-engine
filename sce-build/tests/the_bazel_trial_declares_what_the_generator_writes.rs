@@ -21,8 +21,8 @@
 //   (`crate_universe_is_given_every_member_of_the_cargo_workspace`);
 // - the generator's build script is given every member of its witness
 //   (`the_build_script_is_given_every_member_of_the_witness`), and the core's
-//   everything its library compiles in from outside its package
-//   (`the_cores_build_script_is_given_every_file_it_copies`).
+//   and the judges' everything their libraries compile in from a copy
+//   (`each_build_script_is_given_every_file_it_copies`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -32,7 +32,8 @@ use std::process::Command;
 use sce_build::action::generation::{OUTPUT_PLACEHOLDER, READS_FLAG};
 use sce_build::action::tree::{tree, PlacedGeneration};
 use sce_build::generator_witness::{
-    compiled_in_files, RUN_TIME_SCHEMAS, RUN_TIME_TREE, WITNESS_FILES, WITNESS_TREES,
+    compiled_in_by_the_judges, compiled_in_files, RUN_TIME_SCHEMAS, RUN_TIME_TREE, WITNESS_FILES,
+    WITNESS_TREES,
 };
 use sce_build::run_time_files::{COMPILED_IN, VARIABLE};
 use serde::Deserialize;
@@ -49,11 +50,12 @@ const JSON_CLOSES: &str = "\"\"\"";
 const SOURCE: &str = "{src}";
 const STEM: &str = "{stem}";
 
-/// The root package of the module, the package of the generator and that of its
-/// core.
+/// The root package of the module, the package of the generator, that of its
+/// core and that of its judges.
 const ROOT_BUILD: &str = "BUILD.bazel";
 const GENERATOR_BUILD: &str = "sce-build/BUILD.bazel";
 const CORE_BUILD: &str = "sce-build/src/BUILD.bazel";
+const JUDGES_BUILD: &str = "sce-build/crates/formal/BUILD.bazel";
 
 fn sce_codegen_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_sce-codegen"))
@@ -672,12 +674,42 @@ fn given_to_the_build_script(build: &str) -> BTreeSet<String> {
         .collect()
 }
 
+/// The packages below the directory `tree`, each by its path from the root: a
+/// filegroup gives no file of a package below its own, whatever its glob says.
+fn packages_below(root: &Path, tree: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut pending = vec![tree.to_string()];
+    while let Some(directory) = pending.pop() {
+        let entries = fs::read_dir(root.join(&directory))
+            .unwrap_or_else(|e| panic!("read the directory {directory}: {e}"));
+        for entry in entries {
+            let entry = entry.expect("a directory entry");
+            if !entry.file_type().expect("the entry's type").is_dir() {
+                continue;
+            }
+            let name = entry.file_name();
+            let path = format!("{directory}/{}", name.to_str().expect("a name of text"));
+            if root.join(&path).join("BUILD.bazel").is_file() {
+                found.push(path.clone());
+            }
+            pending.push(path);
+        }
+    }
+    found.sort();
+    found
+}
+
 #[test]
 fn the_build_script_is_given_every_member_of_the_witness() {
     let root = repo_root();
     let given = given_to_the_build_script(GENERATOR_BUILD);
     let mut report = Vec::new();
-    for member in WITNESS_FILES.iter().chain(WITNESS_TREES) {
+    let below: Vec<String> = WITNESS_TREES
+        .iter()
+        .flat_map(|tree| packages_below(&root, tree))
+        .collect();
+    let members = WITNESS_FILES.iter().chain(WITNESS_TREES).copied();
+    for member in members.chain(below.iter().map(String::as_str)) {
         let label = witness_label(&root, member, &mut report);
         if !given.contains(&label) {
             report.push(format!(
@@ -685,24 +717,35 @@ fn the_build_script_is_given_every_member_of_the_witness() {
             ));
         }
     }
+    assert!(
+        below.contains(&package_of(&root, "sce-build/crates/formal")),
+        "the judges are a package of their own below a tree of the witness: {below:?}"
+    );
     assert!(report.is_empty(), "{}", report.join("\n"));
 }
 
-/// The core's script copies each file outside its package the library compiles
-/// in, and a file it is not given is one the library cannot find.
+/// The scripts of the core and of the judges copy what their libraries compile
+/// in from outside their sources, and a file one is not given is one its
+/// library cannot find.
 #[test]
-fn the_cores_build_script_is_given_every_file_it_copies() {
+fn each_build_script_is_given_every_file_it_copies() {
     let root = repo_root();
     let given = given_to_the_build_script(CORE_BUILD);
+    let to_the_judges = given_to_the_build_script(JUDGES_BUILD);
     let mut report = Vec::new();
     for file in compiled_in_files().chain(std::iter::once("stdlib")) {
+        let (build, given) = if compiled_in_by_the_judges(file) {
+            (JUDGES_BUILD, &to_the_judges)
+        } else {
+            (CORE_BUILD, &given)
+        };
         if given.contains(file) {
             continue;
         }
         let label = witness_label(&root, file, &mut report);
         if !given.contains(&label) {
             report.push(format!(
-                "{file}: the build script of {CORE_BUILD} is not given {label}"
+                "{file}: the build script of {build} is not given {label}"
             ));
         }
     }

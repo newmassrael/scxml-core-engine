@@ -9686,7 +9686,7 @@
       "type": "object"
     },
     "PropertyDischarge": {
-      "description": "One `<sce:discharge assume of by from>` of the properties of a deployment (docs/adr/0214, D9): the assumption `assume` of the machine `of` is discharged by the guarantee `by` of the machine `from`, over the wire from the one to the other. Whether the guarantee implies the assumption, and whether it holds, are judged where the machines are in hand (`crate::formal::properties::composition`).",
+      "description": "One `<sce:discharge assume of by from>` of the properties of a deployment (docs/adr/0214, D9): the assumption `assume` of the machine `of` is discharged by the guarantee `by` of the machine `from`, over the wire from the one to the other. Whether the guarantee implies the assumption, and whether it holds, are judged where the machines are in hand (`sce_gen_formal::formal::properties::composition`).",
       "properties": {
         "assume": {
           "description": "The `sce:req` token of the assumption discharged.",
@@ -9802,7 +9802,7 @@
       "type": "object"
     },
     "PropertyRefinement": {
-      "description": "`<sce:refines req src spec>` of a [`PropertiesModel`] (docs/adr/0156, D6): the machine refines a promise module its user writes, under a map of each of the promise's constants and variables (Abadi and Lamport 1991). Which names the promise declares, and what a map reads, are judged where the promise is in hand (`crate::formal::properties`).",
+      "description": "`<sce:refines req src spec>` of a [`PropertiesModel`] (docs/adr/0156, D6): the machine refines a promise module its user writes, under a map of each of the promise's constants and variables (Abadi and Lamport 1991). Which names the promise declares, and what a map reads, are judged where the promise is in hand (`sce_gen_formal::formal::properties`).",
       "properties": {
         "clauses": {
           "description": "The `<sce:clause>` elements in document order: the actions of the promise whose steps of the mapped state are exported (D16).",

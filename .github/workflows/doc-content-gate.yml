@@ -90,6 +90,7 @@ on:
       - 'docs/formal/ReceiptService.tla'
       - 'docs/formal/Values.tla'
       - 'docs/formal/View.tla'
+      - 'tools/formal/**'
       # The library suite compiles the module its tests include by path.
       - 'sce-build/tests/common/**'
       - 'SCE_ERROR_CONTRACT.md'
@@ -184,6 +185,7 @@ on:
       - 'docs/formal/ReceiptService.tla'
       - 'docs/formal/Values.tla'
       - 'docs/formal/View.tla'
+      - 'tools/formal/**'
       # The library suite compiles the module its tests include by path.
       - 'sce-build/tests/common/**'
       - 'SCE_ERROR_CONTRACT.md'
@@ -272,7 +274,7 @@ jobs:
 
     # Delegates to the gate runner rather than restating the command, so
     # the scope has one spelling for both callers.
-    - name: cargo test -p sce-gen-core -p sce-build --features cli --lib
+    - name: cargo test -p sce-gen-core -p sce-gen-formal -p sce-build --features cli --lib
       env:
         SCE_DOC_CONTENT_SHARD: ${{ matrix.shard }}/3
       run: scripts/gate doc-content

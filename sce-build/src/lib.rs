@@ -4,11 +4,11 @@
 // sce-gen-core — the generator but its command line (docs/adr/0245).
 //
 // Everything between a document and the files generated of it: the readers,
-// the checks, the lowerings, the printers of every language, the diagrams, the
-// TTCN-3 export and the formal judges. The library `sce-build` (its root is
-// `crates/facade/lib.rs`) re-exports all of it beside the command line and the
-// action store, and is what a consumer names: `sce_build::compile_scxml` is
-// this crate's `compile_scxml`.
+// the checks, the lowerings, the printers of every language, the diagrams and
+// the TTCN-3 export. The library `sce-build` (its root is
+// `crates/facade/lib.rs`) re-exports all of it beside the command line, the
+// action store and the formal judges (`crates/formal`), and is what a consumer
+// names: `sce_build::compile_scxml` is this crate's `compile_scxml`.
 
 // This is an internal crate of the generator, and its documentation is built with
 // `--document-private-items`: a link to a private item is navigation its
@@ -30,6 +30,12 @@
 /// no other file of the checkout compiles in.
 /// `tools/crate-layers/crate_layers.py` refuses an `include_str!` of any file
 /// outside the package.
+///
+/// Exported for the other crates of the generator, each of which has a build
+/// script of its own that makes the copies: `OUT_DIR` is that of the crate the
+/// macro is written in. It is no part of what a consumer is given.
+#[doc(hidden)]
+#[macro_export]
 macro_rules! checkout_file {
     ($path:literal) => {
         include_str!(concat!(env!("OUT_DIR"), "/tree/", $path))
@@ -126,13 +132,6 @@ pub mod feature_model;
 pub mod feature_selector;
 pub mod filters;
 pub mod forge;
-// The formal judges of ADR 0115 and the model of a document they judge. No
-// generator asks it anything: which events' data a run trace says, the one
-// thing a lane must know of that model, is `forge::held_kinds`'s. Every build
-// holds it, a wasm build too; only the judges of a seam's harnesses are native
-// (`formal`'s own list), and the one of a downstream allowlist, which reads the
-// action store, is the library `sce-build`'s.
-pub mod formal;
 pub mod formatter;
 pub mod generator;
 /// Content witness binding the `sce-codegen` binary to the sources it was
@@ -505,20 +504,12 @@ mod test_generator_sources;
 /// and no test changes. This crate's manifest stands in the package's `src`.
 /// Only a test build has it, so no build that ships holds the path of a checkout.
 #[cfg(test)]
-pub(crate) const PACKAGE_DIR: &str = directory_above(env!("CARGO_MANIFEST_DIR"));
-/// The directory that holds `directory`, a path as cargo writes one.
+pub(crate) const PACKAGE_DIR: &str = test_directory::directory_above(env!("CARGO_MANIFEST_DIR"));
+/// How far from this crate's manifest that directory is: the one rule each
+/// crate of the generator counts by.
 #[cfg(test)]
-const fn directory_above(directory: &str) -> &str {
-    let bytes = directory.as_bytes();
-    let mut end = bytes.len();
-    while end > 0 {
-        end -= 1;
-        if bytes[end] == b'/' || bytes[end] == b'\\' {
-            return directory.split_at(end).0;
-        }
-    }
-    panic!("the directory of a manifest is a directory of a checkout")
-}
+#[path = "../tests/common/directory_above.rs"]
+mod test_directory;
 // Where a generation's time goes, by phase and by document
 // (`sce-codegen generate --timings`).
 pub mod timings;
@@ -3741,56 +3732,6 @@ pub fn compile_forge_file(
     Ok(output)
 }
 
-/// The contract module of the seam at `path` and the configuration of the run
-/// that explores it (docs/adr/0170, D4), read as `compile_forge_file` reads the
-/// seam: expanded, parsed, and held to every rule `generate` holds it to. Those
-/// rules are judged before a backend is chosen, so the judgment of the first
-/// lane of a seam is the document's, and the interface it writes is not kept.
-/// `None` for a document that is no seam, and for a seam of no abstract state
-/// and no world state, whose world holds no seam below that holds one
-/// (`formal::seam_model::write`).
-pub fn seam_contract_module_file(
-    path: &Path,
-    include_dirs: &[PathBuf],
-    options: &ForgeCompileOptions,
-) -> Result<
-    Option<formal::seam_model::ContractModule>,
-    forge::error::Located<forge::error::ForgeError>,
-> {
-    use forge::error::Located;
-
-    let loaded = load_forge_source(path, include_dirs)?;
-    let path_text = path.to_string_lossy();
-    let label = DocumentLabel::for_input_path(&path_text);
-    let base_dir = path.parent().unwrap_or_else(|| Path::new("."));
-    let Some(parsed) = forge::parser::parse_forge_with_imports(loaded.text(), label)
-        .map_err(|err| loaded.positions.authored(err))?
-    else {
-        return Ok(None);
-    };
-    if !matches!(parsed.document, forge::model::ForgeDocument::Seam(_)) {
-        return Ok(None);
-    }
-    compile_forge_from_parsed(
-        &parsed,
-        label,
-        forge::codegen_matrix::SEAM_BACKENDS[0],
-        base_dir,
-        options,
-    )
-    .map_err(|err| loaded.positions.authored(err))?;
-    // The seams below, whose states the world of its module holds
-    // (docs/adr/0170, the amendment for the first seam written above another,
-    // item 2).
-    let below = forge::seam::belows(&parsed, base_dir, label.diagnostic_label)
-        .map_err(|err| loaded.positions.authored(err))?;
-    formal::seam_model::write(&parsed, base_dir, label.diagnostic_label, &below).map_err(|err| {
-        loaded
-            .positions
-            .authored(Located::in_file(err, label.diagnostic_label))
-    })
-}
-
 /// A seam as one lane reads it: what [`read_seam`] hands its reader.
 #[cfg(not(target_arch = "wasm32"))]
 struct SeamRead<'a> {
@@ -3808,7 +3749,7 @@ struct SeamRead<'a> {
     text: &'a str,
 }
 
-/// Read the seam at `path` as [`seam_contract_module_file`] reads it (expanded,
+/// Read the seam at `path` as `sce_build::seam_contract_module_file` reads it (expanded,
 /// parsed, and held to every rule `generate` holds it to for `language`), its
 /// imports resolved and enriched as that lane resolves them, and answer what
 /// `read` reads of it. `None` for a document that is no seam.

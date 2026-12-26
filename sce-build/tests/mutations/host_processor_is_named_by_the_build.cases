@@ -23,7 +23,7 @@
 # Anchors are literal slices of the source; an edit that moves one is reported
 # INCONCLUSIVE with the anchor quoted, never as a pass.
 
-mutation_tests -p sce-gen-core --features cli --lib
+mutation_tests -p sce-gen-core --lib
 mutation_targets sce-build/src/host_processor_analyzer.rs sce-build/src/parser.rs
 # The assertions that produce every verdict below live in the two `tests`
 # modules the repair added: the analyzer's own, and the manifest's two

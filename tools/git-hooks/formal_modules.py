@@ -12,7 +12,7 @@ build: it prints each such module of `docs/formal`, one per line, and nothing
 where there is none. A commit with no module there answers nothing.
 
 The rule is the generator's, `written_against_problem` of
-sce-build/src/formal/mod.rs, and what it goes by is not written here a second
+sce-build/crates/formal/src/formal/mod.rs, and what it goes by is not written here a second
 time: which modules the digest is of and in what order, the word that opens the
 line, and the words that say who wrote a module are read out of SEMANTICS as the
 commit has it. The Rust test
@@ -30,7 +30,7 @@ import subprocess
 import sys
 
 DIRECTORY = "docs/formal"
-SEMANTICS = "sce-build/src/formal/semantics.rs"
+SEMANTICS = "sce-build/crates/formal/src/formal/semantics.rs"
 # How much of a digest is printed, as the generator prints one.
 SHORT = 12
 

@@ -9,7 +9,7 @@
 //! same of a directory (`formal::written_against_problem`), by the digest the
 //! generator writes into each module. The reader takes the list of the semantics'
 //! modules and the words of a generated module's head out of
-//! `sce-build/src/formal/semantics.rs`, which the judge is compiled from, and this
+//! `sce-build/crates/formal/src/formal/semantics.rs`, which the judge is compiled from, and this
 //! suite holds the two to one answer: over a repository that holds the semantics
 //! of this build, one module of each kind of head is asked of both.
 //!
@@ -27,7 +27,7 @@ use std::process::{Command, Output};
 use sce_build::formal::document_model::SEMANTICS_MODULES;
 use sce_build::formal::{iteration, semantics_digest, written_against_problem};
 
-const LIST: &str = "sce-build/src/formal/semantics.rs";
+const LIST: &str = "sce-build/crates/formal/src/formal/semantics.rs";
 
 fn write(repository: &Path, rel: &str, text: &str) {
     let path = repository.join(rel);
@@ -65,7 +65,7 @@ fn reader(modules: &[(&str, String)]) -> Output {
     write(repository.path(), LIST, &list);
     for (module, text) in SEMANTICS_MODULES {
         let rel = if module == iteration::MODULE {
-            "sce-build/src/formal/iteration/Iteration.tla".to_string()
+            "sce-build/crates/formal/src/formal/iteration/Iteration.tla".to_string()
         } else {
             format!("docs/formal/{module}.tla")
         };

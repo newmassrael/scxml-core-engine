@@ -33,9 +33,13 @@ use std::path::{Path, PathBuf};
 /// script helpers a backend embeds, the SCXML content model
 /// the Interpreter's parser reads as well (`crate::scxml_content_model`), the
 /// modules and configurations of the connectors whose promises a binding or a
-/// keyed pool of a deployment names (`crate::formal::requires`), the mapping a
-/// simulation host's schedule is judged through (`crate::formal::schedules`),
-/// and the default formatting style. They are named one by one because the directories that
+/// keyed pool of a deployment names (`sce_gen_formal::formal::requires`), the mapping a
+/// simulation host's schedule is judged through (`sce_gen_formal::formal::schedules`),
+/// the default formatting style, and the pins of the tools the judges run with the
+/// installer and the procedures that put each together
+/// (`sce_gen_formal::formal::toolchain`), which stand in `tools/formal` because a
+/// build machine keys an installed tool by the path of its procedure, and no crate's
+/// place may be part of that. They are named one by one because the directories that
 /// hold them hold much else the generator never reads;
 /// `every_file_of_this_tree_the_binary_compiles_in_is_witnessed` reads the
 /// compiler's own list of what the binary read and fails on a file missing
@@ -43,10 +47,10 @@ use std::path::{Path, PathBuf};
 /// `Iteration` are named although each is in a witness tree, because this list
 /// is also what the build script copies.
 ///
-/// The build script of the core copies each of those the library compiles in
-/// ([`compiled_in_files`]) into `$OUT_DIR/` [`OUT_DIR_TREE`], and the library
-/// compiles one in from there (`checkout_file!` in `lib.rs`), never by its
-/// place in the checkout. Cargo records a file outside the package by its
+/// The build script of each library that compiles some of them in
+/// ([`compiled_in_files`]) copies its own into `$OUT_DIR/` [`OUT_DIR_TREE`],
+/// and the library compiles one in from there (`checkout_file!` in `lib.rs`),
+/// never by its place in the checkout. Cargo records a file outside the package by its
 /// absolute path, so a file compiled in from the checkout ties the build to
 /// where the checkout is: a copy of the same tree at another path, which is
 /// where a landing judges a unit (bx RFC 0026), compiled the whole crate
@@ -56,7 +60,7 @@ pub const WITNESS_FILES: &[&str] = &[
     "Cargo.lock",
     "sce-build/Cargo.toml",
     "sce-build/build.rs",
-    "sce-build/src/formal/iteration/Iteration.tla",
+    "sce-build/crates/formal/src/formal/iteration/Iteration.tla",
     "backends/rust/runtime/Cargo.toml",
     "backends/rust/portable-bytes/Cargo.toml",
     "backends/rust/decimal/Cargo.toml",
@@ -120,6 +124,18 @@ pub const WITNESS_FILES: &[&str] = &[
     "sce/include/static/StaticExecutionEngine.h",
     "sce/src/parsing/scxml_content_model.json",
     "tools/codegen/default.clang-format",
+    "tools/formal/install/apalache.sh",
+    "tools/formal/install/cbmc.sh",
+    "tools/formal/install/java.sh",
+    "tools/formal/install/kani.sh",
+    "tools/formal/install/source_of_commit.sh",
+    "tools/formal/install/storm.sh",
+    "tools/formal/install/tlaps.sh",
+    "tools/formal/install/tlapm-switch.export",
+    "tools/formal/install/tlc.sh",
+    "tools/formal/install/verus.sh",
+    "tools/formal/install_tool.sh",
+    "tools/formal/toolchain.json",
 ];
 
 /// Directories walked recursively, relative to the workspace root. Every
@@ -190,6 +206,16 @@ pub fn compiled_in_files() -> impl Iterator<Item = &'static str> {
             Some("Cargo.lock" | "Cargo.toml" | "build.rs")
         )
     })
+}
+
+/// Whether the library of the formal judges (`crates/formal`) compiles `file`,
+/// one of [`compiled_in_files`], in, and not the core: the modules and the
+/// configurations of `docs/formal` a judge lays out for a checker, the pins, the
+/// installer and the procedures of `tools/formal`, and its own module `Iteration`.
+/// All of them, and nothing the core compiles in, stand under a directory of that
+/// name.
+pub fn compiled_in_by_the_judges(file: &str) -> bool {
+    file.split('/').any(|directory| directory == "formal")
 }
 
 /// The directory of the run-time files the binary compiles in without the
@@ -692,16 +718,18 @@ mod tests {
             package: &Path::new(crate::PACKAGE_DIR).join("src"),
             root: &root,
             derived: &[("SCE_GENERATOR_RUN_TIME_DIGEST", &run_time)],
-            inputs: &[
-                WITNESS_FILES,
-                WITNESS_TREES,
-                RUN_TIME_SCHEMAS,
-                &[RUN_TIME_TREE],
-            ]
-            .concat(),
+            inputs: &compiled_in_files()
+                .filter(|file| !compiled_in_by_the_judges(file))
+                .chain(CORE_TREES.iter().copied())
+                .chain(RUN_TIME_SCHEMAS.iter().copied())
+                .chain([RUN_TIME_TREE])
+                .collect::<Vec<_>>(),
         }
         .says_only_what_the_tree_determines();
     }
+
+    /// The members of [`WITNESS_TREES`] the core compiles in beside its sources.
+    const CORE_TREES: [&str; 2] = ["sce-build/kind-examples", "stdlib"];
 
     /// A build script copies, and so watches, what a library compiles in, and
     /// not the files that say what is compiled and how.

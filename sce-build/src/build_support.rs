@@ -83,6 +83,20 @@ pub fn copy_into_out_dir(source: &Path, relative: &str) -> String {
     within
 }
 
+/// Copy each of `files`, named from the root `workspace` of the checkout, into
+/// `$OUT_DIR`, where `checkout_file!` compiles it in from, and watch it. A
+/// crate built without its workspace holds none of them, and a library line
+/// that compiles one in names the copy it could not find.
+pub fn copy_checkout_files(workspace: &Path, files: impl Iterator<Item = &'static str>) {
+    for file in files {
+        let source = workspace.join(file);
+        if source.is_file() {
+            watch(&source);
+            copy_into_out_dir(&source, file);
+        }
+    }
+}
+
 /// Ask cargo to re-run this script when `path` changes.
 ///
 /// The path is given relative to this package, which cargo reads it

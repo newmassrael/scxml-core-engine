@@ -436,11 +436,11 @@ packages = ["g++-14", "clang-19", "llvm-19-dev", "cmake", "ninja-build", "libffi
 needed_by = ["genmc-queue"]
 
 # THE FORMAL JUDGE'S TOOLS (docs/adr/0146, D3): Verus, Apalache, the JDK TLC and Apalache run on,
-# TLC, Storm, TLAPS, Kani and CBMC, each at the release sce-build/src/formal/toolchain.json pins by version, URL and
+# TLC, Storm, TLAPS, Kani and CBMC, each at the release tools/formal/toolchain.json pins by version, URL and
 # sha256 (TLC and TLAPS at the commit of their source). That file is the one place a pin is decided, and each table
 # reads its version from the tool's line there. What a tool is put together from is its `sources`: the files its pins
 # name, which bx fetches once, admits by their sha256 and lays at {sources} (bx RFC 0102, 5.5), so no machine reaches
-# an address for them. The tool's own procedure, sce-build/src/formal/install/<tool>.sh, puts them together in
+# an address for them. The tool's own procedure, tools/formal/install/<tool>.sh, puts them together in
 # {prefix}, working in {scratch}; the words after those are further fields of the pins.
 #
 # A tool's entry is keyed by its version, that command, its procedure (`install_inputs`, with what the procedure runs
@@ -448,9 +448,11 @@ needed_by = ["genmc-queue"]
 # it, a procedure that changes is one of its tool, and nothing else builds a tool again. Until 2026-12-26 one script
 # fetched and built all eight and was an input of each, with the pins file beside it: a change of how it fetches moved
 # all eight keys, TLAPS's build of tens of minutes with them, and no machine could take a unit that needs one until it
-# had been built again.
+# had been built again. The command and `install_inputs` name the procedure by its path, so the path is part of the
+# key: the procedures stand in tools/formal and in no crate of the generator, which only carries them compiled in, and
+# a crate that moves builds no tool again.
 #
-# The pins, the names and the words are written here again and decided there: `sce-build/src/formal/install_tool.sh
+# The pins, the names and the words are written here again and decided there: `tools/formal/install_tool.sh
 # --declared` prints what these tables have to say, and the self-test of tools/git-hooks/gate_registry.py refuses a
 # table that says otherwise. That script is what `sce-codegen formal install` runs where no machine installed the tool,
 # with the same pins and procedures compiled in, and a gate that finds the entry these tables link fetches nothing.
@@ -461,13 +463,13 @@ needed_by = ["genmc-queue"]
 # Rust release of the table after these; it answers `--version` by itself, so `check` asks nothing
 # of that release.
 [platform.linux.tools.verus]
-version_file = "sce-build/src/formal/toolchain.json"
+version_file = "tools/formal/toolchain.json"
 version_pattern = '^  "verus": \{"version": "([0-9a-f.]+)"'
 path = "~/.local/verus/{version}/bin/verus"
 check = "verus {version}"
 prefix_link = "~/.local/verus/{version}"
-install = "bash sce-build/src/formal/install/verus.sh {version} {sources} {prefix} {scratch} 1.99.1"
-install_inputs = ["sce-build/src/formal/install/verus.sh"]
+install = "bash tools/formal/install/verus.sh {version} {sources} {prefix} {scratch} 1.99.1"
+install_inputs = ["tools/formal/install/verus.sh"]
 needed_by = ["formal-proofs", "formal-seams"]
 
 [[platform.linux.tools.verus.sources]]
@@ -487,13 +489,13 @@ sha256 = "f3a0119292df8855e4435da8130bee1873b0e6a60c306accf81a08ea687bba3c"
 # so its unit needs the release too, and `scripts/gates/formal-theorems.sh` gives `Variants` to tlapm
 # for a theorem whose model reads it, as a model over the semantics does through `Values`.
 [platform.linux.tools.apalache]
-version_file = "sce-build/src/formal/toolchain.json"
+version_file = "tools/formal/toolchain.json"
 version_pattern = '^  "apalache": \{"version": "([0-9.]+)"'
 path = "~/.local/apalache/{version}/bin/apalache"
 check = "apalache {version}"
 prefix_link = "~/.local/apalache/{version}"
-install = "bash sce-build/src/formal/install/apalache.sh {version} {sources} {prefix} {scratch}"
-install_inputs = ["sce-build/src/formal/install/apalache.sh"]
+install = "bash tools/formal/install/apalache.sh {version} {sources} {prefix} {scratch}"
+install_inputs = ["tools/formal/install/apalache.sh"]
 needed_by = ["formal-models", "formal-parse", "formal-symbolic", "formal-theorems", "formal-traces"]
 
 [[platform.linux.tools.apalache.sources]]
@@ -510,12 +512,12 @@ sha256 = "a756e96af249bf33cd7629667a49472cb26ac8227c48583da139b414834d59df"
 # and TLC beside TLAPS. Until 2026-12-10 the pin was the JRE, at ~/.local/jre/{version}; the place
 # moved with the archive, so an entry of the JRE is never taken for the JDK.
 [platform.linux.tools.jdk]
-version_file = "sce-build/src/formal/toolchain.json"
+version_file = "tools/formal/toolchain.json"
 version_pattern = '^  "java": \{"version": "([0-9.+]+)"'
 path = "~/.local/jdk/{version}/bin/java"
 prefix_link = "~/.local/jdk/{version}"
-install = "bash sce-build/src/formal/install/java.sh {version} {sources} {prefix} {scratch}"
-install_inputs = ["sce-build/src/formal/install/java.sh"]
+install = "bash tools/formal/install/java.sh {version} {sources} {prefix} {scratch}"
+install_inputs = ["tools/formal/install/java.sh"]
 needed_by = ["formal-models", "formal-parse", "formal-symbolic", "formal-theorems", "formal-traces"]
 
 [[platform.linux.tools.jdk.sources]]
@@ -539,13 +541,13 @@ sha256 = "bb8a93f9ae6e7a693b2b721e85dbeff26ae1a77447985a8d7afcdd9c7cf6222e"
 # formal-symbolic and formal-traces, formal-parse, and formal-theorems, whose tests run SANY and TLC
 # beside TLAPS.
 [platform.linux.tools.tlc]
-version_file = "sce-build/src/formal/toolchain.json"
+version_file = "tools/formal/toolchain.json"
 version_pattern = '^  "tlc": \{"version": "([0-9a-f]{40})"'
 path = "~/.local/tlc/{version}/bin/tla2tools"
 check = "tla2tools {version}"
 prefix_link = "~/.local/tlc/{version}"
-install = "bash sce-build/src/formal/install/tlc.sh {version} {sources} {prefix} {scratch}"
-install_inputs = ["sce-build/src/formal/install/tlc.sh", "sce-build/src/formal/install/source_of_commit.sh"]
+install = "bash tools/formal/install/tlc.sh {version} {sources} {prefix} {scratch}"
+install_inputs = ["tools/formal/install/tlc.sh", "tools/formal/install/source_of_commit.sh"]
 packages = ["git"]
 needed_by = ["formal-models", "formal-parse", "formal-symbolic", "formal-theorems", "formal-traces"]
 
@@ -571,13 +573,13 @@ sha256 = "bb8a93f9ae6e7a693b2b721e85dbeff26ae1a77447985a8d7afcdd9c7cf6222e"
 # libraries it asks of the system are the packages below, as the host image names them
 # (tools/ci-images/host/Containerfile, group 4).
 [platform.linux.tools.storm]
-version_file = "sce-build/src/formal/toolchain.json"
+version_file = "tools/formal/toolchain.json"
 version_pattern = '^  "storm": \{"version": "([0-9.]+)"'
 path = "~/.local/storm/{version}/bin/storm"
 check = "storm {version}"
 prefix_link = "~/.local/storm/{version}"
-install = "bash sce-build/src/formal/install/storm.sh {version} {sources} {prefix} {scratch}"
-install_inputs = ["sce-build/src/formal/install/storm.sh"]
+install = "bash tools/formal/install/storm.sh {version} {sources} {prefix} {scratch}"
+install_inputs = ["tools/formal/install/storm.sh"]
 packages = ["libgmpxx4ldbl", "libcln6", "libginac11", "libglpk40", "libz3-4", "libarchive13t64"]
 needed_by = ["formal-models"]
 
@@ -606,13 +608,13 @@ sha256 = "54d5c0b15c1ae7687897b43d118f62a3b6d7a2d1c30eec69dc760c0c37bf655a"
 # (`scripts/gates/formal-theorems.sh`); `formal-arithmetic` names the judge ADR 0156 plans, which no
 # run's command line holds yet.
 [platform.linux.tools.tlaps]
-version_file = "sce-build/src/formal/toolchain.json"
+version_file = "tools/formal/toolchain.json"
 version_pattern = '^  "tlaps": \{"version": "([0-9a-z.+-]+)"'
 path = "~/.local/tlaps/{version}/bin/tlaps"
 check = "tlaps {version}"
 prefix_link = "~/.local/tlaps/{version}"
-install = "bash sce-build/src/formal/install/tlaps.sh {version} {sources} {prefix} {scratch} 8759f9cb99d3b52d2ba8b7b904b9fd73438f5de0 932d35ec2b9fdb3d3e4d0a3321689c634a1f6b43 5c72e343eeec9a0b0dff77b43cdaa9653028686c"
-install_inputs = ["sce-build/src/formal/install/tlaps.sh", "sce-build/src/formal/install/tlc.sh", "sce-build/src/formal/install/source_of_commit.sh", "sce-build/src/formal/tlapm-switch.export"]
+install = "bash tools/formal/install/tlaps.sh {version} {sources} {prefix} {scratch} 8759f9cb99d3b52d2ba8b7b904b9fd73438f5de0 932d35ec2b9fdb3d3e4d0a3321689c634a1f6b43 5c72e343eeec9a0b0dff77b43cdaa9653028686c"
+install_inputs = ["tools/formal/install/tlaps.sh", "tools/formal/install/tlc.sh", "tools/formal/install/source_of_commit.sh", "tools/formal/install/tlapm-switch.export"]
 packages = ["git", "make", "g++", "patch", "unzip", "pkg-config", "zlib1g-dev", "rsync", "gawk", "time"]
 needed_by = ["formal-arithmetic", "formal-theorems"]
 
@@ -673,13 +675,13 @@ sha256 = "bb8a93f9ae6e7a693b2b721e85dbeff26ae1a77447985a8d7afcdd9c7cf6222e"
 # `bin/cargo-kani` under the entry run its driver with no rustup; `bin/kani` answers `--version` by
 # itself. The gate `formal-seams` runs it (`scripts/gates/formal-seams.sh`, docs/adr/0170 D6).
 [platform.linux.tools.kani]
-version_file = "sce-build/src/formal/toolchain.json"
+version_file = "tools/formal/toolchain.json"
 version_pattern = '^  "kani": \{"version": "([0-9.]+)"'
 path = "~/.local/kani/{version}/bin/kani"
 check = "kani {version}"
 prefix_link = "~/.local/kani/{version}"
-install = "bash sce-build/src/formal/install/kani.sh {version} {sources} {prefix} {scratch} nightly-2026-08-21"
-install_inputs = ["sce-build/src/formal/install/kani.sh"]
+install = "bash tools/formal/install/kani.sh {version} {sources} {prefix} {scratch} nightly-2026-08-21"
+install_inputs = ["tools/formal/install/kani.sh"]
 needed_by = ["formal-seams"]
 
 [[platform.linux.tools.kani.sources]]
@@ -695,13 +697,13 @@ sha256 = "32e2b484d73ede0bbf64a2cf0879c4259422497d8aec4ee67d448de9ae7843d3"
 # gate `formal-seams` runs it: its judge proves by it the C11 bodies docs/formal/seams.json declares
 # (docs/adr/0170, the amendment of order step 4).
 [platform.linux.tools.cbmc]
-version_file = "sce-build/src/formal/toolchain.json"
+version_file = "tools/formal/toolchain.json"
 version_pattern = '^  "cbmc": \{"version": "([0-9.]+)"'
 path = "~/.local/cbmc/{version}/bin/cbmc"
 check = "cbmc {version}"
 prefix_link = "~/.local/cbmc/{version}"
-install = "bash sce-build/src/formal/install/cbmc.sh {version} {sources} {prefix} {scratch}"
-install_inputs = ["sce-build/src/formal/install/cbmc.sh"]
+install = "bash tools/formal/install/cbmc.sh {version} {sources} {prefix} {scratch}"
+install_inputs = ["tools/formal/install/cbmc.sh"]
 packages = ["gcc"]
 needed_by = ["formal-seams"]
 
@@ -714,7 +716,7 @@ sha256 = "b3721aa541038384d7801ea3aeabbcddc3e8845ac8f1cbff637cf8dec7481ac8"
 # from the same pins, so a move of Verus moves it with it. Verus reads its compiler libraries and
 # its standard library, and no component is added. Both judges that run Verus need it.
 [platform.linux.tools.rust-verus]
-version_file = "sce-build/src/formal/toolchain.json"
+version_file = "tools/formal/toolchain.json"
 version_pattern = '^  "verus": \{.*"toolchain": "([0-9.]+)"'
 path = "~/.local/rust/{version}/bin/cargo"
 check = "cargo {version}"
@@ -729,7 +731,7 @@ needed_by = ["formal-proofs", "formal-seams"]
 # bundle's own, so the minimal profile is enough and no component is added. A nightly's cargo prints
 # the date of its commit, not of the channel, so `check` asks only that it is a nightly.
 [platform.linux.tools.rust-kani]
-version_file = "sce-build/src/formal/toolchain.json"
+version_file = "tools/formal/toolchain.json"
 version_pattern = '^  "kani": \{.*"toolchain": "(nightly-[0-9-]+)"'
 path = "~/.local/rust/{version}/bin/cargo"
 check = "nightly"
@@ -1416,6 +1418,7 @@ inputs = [
     "docs/formal/Values.tla",
     "docs/formal/View.tla",
     "docs/formal/sim_schedule_inbox_service.json",
+    "tools/formal/**",
     "sce/include/*.h",
     "sce/include/actions/**",
     "sce/include/backends/**",
@@ -1759,6 +1762,7 @@ inputs = [
     "docs/formal/executors.json",
     "docs/formal/grandfathered.json",
     "docs/formal/sim_schedule_inbox_service.json",
+    "tools/formal/**",
     "sce-build/kind-examples/**",
     "sce-build/tests/fixtures/scenario_sets/**",
     "sce-build/tests/fixtures/host_processor/host_invoke_deadline_values.json",
@@ -1864,6 +1868,7 @@ inputs = [
     "docs/formal/Values.tla",
     "docs/formal/View.tla",
     "docs/formal/sim_schedule_inbox_service.json",
+    "tools/formal/**",
     "sce/include/*.h",
     "sce/include/actions/**",
     "sce/include/backends/**",
@@ -1973,6 +1978,7 @@ inputs = [
     "docs/formal/Values.tla",
     "docs/formal/View.tla",
     "docs/formal/sim_schedule_inbox_service.json",
+    "tools/formal/**",
     "sce/include/*.h",
     "sce/include/actions/**",
     "sce/include/backends/**",
@@ -2082,6 +2088,7 @@ inputs = [
     "docs/formal/Values.tla",
     "docs/formal/View.tla",
     "docs/formal/sim_schedule_inbox_service.json",
+    "tools/formal/**",
     "sce/include/*.h",
     "sce/include/actions/**",
     "sce/include/backends/**",
@@ -2197,6 +2204,7 @@ inputs = [
     "docs/formal/Values.tla",
     "docs/formal/View.tla",
     "docs/formal/sim_schedule_inbox_service.json",
+    "tools/formal/**",
     "sce/include/*.h",
     "sce/include/actions/**",
     "sce/include/backends/**",
@@ -2378,6 +2386,7 @@ inputs = [
     "docs/formal/Values.tla",
     "docs/formal/View.tla",
     "docs/formal/sim_schedule_inbox_service.json",
+    "tools/formal/**",
     "backends/c/forge-runtime/include/**",
     "backends/rust/runtime/src/**",
     "backends/rust/portable-bytes/src/**",
@@ -2532,6 +2541,7 @@ inputs = [
     "docs/formal/Values.tla",
     "docs/formal/View.tla",
     "docs/formal/sim_schedule_inbox_service.json",
+    "tools/formal/**",
     "sce/include/*.h",
     "sce/include/actions/**",
     "sce/include/backends/**",
@@ -2839,6 +2849,7 @@ inputs = [
     "docs/formal/Values.tla",
     "docs/formal/View.tla",
     "docs/formal/sim_schedule_inbox_service.json",
+    "tools/formal/**",
     "sce/include/*.h",
     "sce/include/actions/**",
     "sce/include/backends/**",

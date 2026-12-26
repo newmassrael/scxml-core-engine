@@ -27,8 +27,9 @@
     # `sce-codegen formal install` fetches and unpacks the pinned tools with.
     "container": "tools/ci-images/host/Containerfile",
     "needs": ["docker"],
-    # The judge, its pins and the installer of TLAPS (sce-build/src/formal,
-    # tlapm-switch.export among them), the manifest whose theorems it proves
+    # The judge (sce-build/crates/formal/src/formal), its pins and the installer
+    # of TLAPS (tools/formal, install/tlapm-switch.export among them), the
+    # manifest whose theorems it proves
     # and every module beside it (a theorem's model, its assumptions and its
     # lemmas, which the self-test reads from the manifest; a pathspec's `*`
     # crosses `/`, so the workflow's `paths:` spells the same set
@@ -37,7 +38,8 @@
     # tests named in `ignored_tests` below, and what runs them by name.
     "extra": ["docs/formal/models.json",
               "docs/formal/*.tla",
-              "sce-build/src/formal/**", "sce-build/crates/facade/formal/**",
+              "sce-build/crates/formal/**", "sce-build/crates/facade/formal/**",
+              "tools/formal/**",
               "sce-build/tests/fixtures/formal_theorems/**",
               "sce-build/tests/fixtures/formal_houdini/**",
               "sce-build/tests/formal_judge.rs",

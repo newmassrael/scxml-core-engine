@@ -3,7 +3,7 @@
   "$id": "https://github.com/newmassrael/scxml-core-engine/blob/main/schemas/sce-discharge-record.v1.schema.json",
   "x-sce-schema-status": "pre-release",
   "title": "SCE discharge record (wire schema v1)",
-  "description": "One record of the discharge cache (docs/adr/0169, D6; docs/adr/0179, D5): a discharger's statement that every obligation of what it was given was discharged, kept under the sha256 of every input the discharger declares, at <root>/local/<first two digits of the key>/<key>.json. Of a prover only a discharge is kept: no refutation, and no result that is no verdict. Written and read by sce-build/src/formal/discharge.rs, whose first discharger is TLAPS on one module of a theorem's proof (sce-build/src/formal/tlaps.rs), whose second is Kani on the harnesses of one implementation of a seam (sce-build/src/formal/seams.rs; docs/adr/0170, D6), and whose third is Verus on the specification of one implementation of a pure seam (sce-build/src/formal/seam_verus.rs; docs/adr/0170, the amendment in order step 7). Beside the provers, TLC on one run of the properties judge (sce-build/src/formal/run_store.rs; docs/adr/0230), of which the record keeps the answer TLC gave, a property held or the behaviour that breaks one, where every part of it is a function of the key, and never a result that is no verdict; its verdict is `answered`, and a prover's is `discharged`. A record of the local namespace carries no attestation: it is a machine's memory of its own runs, and the integrator's signed namespace is not built. The stability status of this surface lives in this header alone; see SCE_WIRE_CONTRACTS.md.",
+  "description": "One record of the discharge cache (docs/adr/0169, D6; docs/adr/0179, D5): a discharger's statement that every obligation of what it was given was discharged, kept under the sha256 of every input the discharger declares, at <root>/local/<first two digits of the key>/<key>.json. Of a prover only a discharge is kept: no refutation, and no result that is no verdict. Written and read by sce-build/crates/formal/src/formal/discharge.rs, whose first discharger is TLAPS on one module of a theorem's proof (sce-build/crates/formal/src/formal/tlaps.rs), whose second is Kani on the harnesses of one implementation of a seam (sce-build/crates/formal/src/formal/seams.rs; docs/adr/0170, D6), and whose third is Verus on the specification of one implementation of a pure seam (sce-build/crates/formal/src/formal/seam_verus.rs; docs/adr/0170, the amendment in order step 7). Beside the provers, TLC on one run of the properties judge (sce-build/crates/formal/src/formal/run_store.rs; docs/adr/0230), of which the record keeps the answer TLC gave, a property held or the behaviour that breaks one, where every part of it is a function of the key, and never a result that is no verdict; its verdict is `answered`, and a prover's is `discharged`. A record of the local namespace carries no attestation: it is a machine's memory of its own runs, and the integrator's signed namespace is not built. The stability status of this surface lives in this header alone; see SCE_WIRE_CONTRACTS.md.",
   "type": "object",
   "required": [
     "record",
@@ -69,7 +69,7 @@
         "sha256": {
           "type": "string",
           "pattern": "^[0-9a-f]{64}$",
-          "description": "The digest its pin admits it by (sce-build/src/formal/toolchain.json)."
+          "description": "The digest its pin admits it by (tools/formal/toolchain.json)."
         }
       }
     },

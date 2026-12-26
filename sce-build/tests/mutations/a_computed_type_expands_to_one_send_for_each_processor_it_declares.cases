@@ -23,7 +23,7 @@
 # literal slices of the source; an edit that moves one is reported INCONCLUSIVE with
 # the anchor quoted, never as a pass.
 
-mutation_tests -p sce-gen-core --features cli --lib forge::static_lowering::tests::a_computed_type
+mutation_tests -p sce-gen-core --lib forge::static_lowering::tests::a_computed_type
 mutation_targets sce-build/src/forge/static_lowering.rs
 mutation_oracles sce-build/src/forge/static_lowering.rs
 

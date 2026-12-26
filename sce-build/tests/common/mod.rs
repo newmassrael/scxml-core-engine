@@ -38,6 +38,7 @@ pub mod cmake_text;
 pub mod composed_lowering;
 pub mod corpus;
 pub mod cpp_engine;
+pub mod directory_above;
 pub mod executable;
 pub mod gate_selectors;
 pub mod generator_sources;

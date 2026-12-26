@@ -8,8 +8,8 @@
 # `sce_seam_tools` holds Kani, Verus and CBMC and the Rust releases the first two run
 # on, laid out under `.local` as an account's are under its home. It installs none of
 # them itself. Each is put there by the one installer of the formal judges
-# (sce-build/src/formal/install_tool.sh, which `sce-codegen formal install` carries),
-# which fetches what sce-build/src/formal/toolchain.json pins, admits it by the
+# (tools/formal/install_tool.sh, which `sce-codegen formal install` carries),
+# which fetches what tools/formal/toolchain.json pins, admits it by the
 # digest there and runs the tool's own procedure over it, and each release by the one
 # installer of Rust (scripts/install_rust.sh). A change of an installer, or of a
 # procedure one of them runs (`runs`), makes the repository again. The repository is
@@ -33,7 +33,7 @@
 
 SEAM_TOOLS = json.decode("""
 {
-    "pins": "//sce-build/src:formal/toolchain.json",
+    "pins": "//:tools/formal/toolchain.json",
     "kept": ".local",
     "releases": {
         "of": ["kani", "verus"],
@@ -45,8 +45,8 @@ SEAM_TOOLS = json.decode("""
     },
     "tools": {
         "of": ["kani", "verus", "cbmc"],
-        "script": "//sce-build/src:formal/install_tool.sh",
-        "runs": ["//sce-build/src:formal/install/{tool}.sh"],
+        "script": "//:tools/formal/install_tool.sh",
+        "runs": ["//:tools/formal/install/{tool}.sh"],
         "place": "{tool}/{version}",
         "arguments": ["{tool}", "{place}", "{scratch}"],
         "environment": {"HOME": "{home}"}
@@ -165,7 +165,7 @@ filegroup(
 sce_seam_tools = repository_rule(
     implementation = _sce_seam_tools_impl,
     doc = "Kani, Verus, CBMC and the Rust releases they run on, as " +
-          "sce-build/src/formal/toolchain.json pins them, put there by the installer of the " +
+          "tools/formal/toolchain.json pins them, put there by the installer of the " +
           "formal judges.",
 )
 

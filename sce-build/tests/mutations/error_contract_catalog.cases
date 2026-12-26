@@ -17,7 +17,7 @@
 # under a case; that is reported as INCONCLUSIVE with the anchor quoted, never
 # as a pass.
 
-mutation_tests -p sce-gen-core --features cli --lib
+mutation_tests -p sce-gen-core --lib
 mutation_targets sce-build/src/forge/diagnostic.rs SCE_ERROR_CONTRACT.md
 # `--lib` names no test target, so nothing here is derivable from the selector.
 # Measured instead, out of the round's own record: five of the six cases red

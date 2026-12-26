@@ -37,7 +37,7 @@
 # a comment.
 #
 # Superseded 2026-12-03. The Kani seams of docs/adr/0170 put two real reads
-# into `sce-build/src/formal/seams.rs`, so the library population is no longer
+# into `sce-build/crates/formal/src/formal/seams.rs`, so the library population is no longer
 # empty and the tripwire became a derivation: `library_helpers` keys each read
 # by the name its module gives the function holding it, and the registry test
 # follows those names into every integration target. What remains of the
@@ -154,8 +154,8 @@ PY
 
 mutation_case "a library this suite links reads the workflow tree outside any function" <<'PY'
 edit("sce-build/src/lib.rs",
-     "pub mod formal;\n",
-     "pub mod formal;\n"
+     "pub mod forge;\n",
+     "pub mod forge;\n"
      "const _LANES: &str = \".github/workflows\";\n")
 PY
 

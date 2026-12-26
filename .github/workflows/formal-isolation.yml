@@ -31,8 +31,9 @@ on:
     branches: [ main, develop ]
     paths:
       - 'docs/formal/**'
-      - 'sce-build/src/formal/**'
+      - 'sce-build/crates/formal/**'
       - 'sce-build/crates/facade/formal/**'
+      - 'tools/formal/**'
       - 'backends/rust/mesh/src/https/**'
       - 'backends/rust/mesh/src/outbound.rs'
       - 'backends/rust/mesh/src/outbound/**'
@@ -71,8 +72,9 @@ on:
     branches: [ main ]
     paths:
       - 'docs/formal/**'
-      - 'sce-build/src/formal/**'
+      - 'sce-build/crates/formal/**'
       - 'sce-build/crates/facade/formal/**'
+      - 'tools/formal/**'
       - 'backends/rust/mesh/src/https/**'
       - 'backends/rust/mesh/src/outbound.rs'
       - 'backends/rust/mesh/src/outbound/**'

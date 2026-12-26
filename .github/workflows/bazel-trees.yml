@@ -64,6 +64,7 @@ on:
       - 'tools/codegen/**'
       - 'schemas/**'
       - 'docs/formal/**'
+      - 'tools/formal/**'
       - 'backends/go/tests/go.sum'
       - 'backends/go/tests/harness/**'
       - 'backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt'

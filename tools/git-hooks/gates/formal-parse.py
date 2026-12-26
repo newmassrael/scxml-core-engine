@@ -31,10 +31,11 @@
     # What a run of formal-models reads of a module: the modules of docs/formal
     # and of the fixture manifests it judges, the documents of the properties
     # fixture the properties judge writes its modules of, and the semantics,
-    # the runner and the pins of the judge (sce-build/src/formal). The gate
-    # reads formal-models.sh too, for the pairs of documents that gate judges,
-    # each of which it reads.
-    "extra": ["docs/formal/**", "sce-build/src/formal/**", "sce-build/crates/facade/formal/**",
+    # the runner and the pins of the judge (sce-build/crates/formal/src/formal and
+    # tools/formal). The gate reads formal-models.sh too, for the pairs of
+    # documents that gate judges, each of which it reads.
+    "extra": ["docs/formal/**", "sce-build/crates/formal/**", "sce-build/crates/facade/formal/**",
+              "tools/formal/**",
               "sce-build/tests/fixtures/formal_consumer/**",
               "sce-build/tests/fixtures/formal_theorems/**",
               "sce-build/tests/fixtures/formal_houdini/**",
@@ -85,7 +86,7 @@
     # build of the generator in its image, the build of sce-build's
     # `formal_judge` suite for the tests it runs by name, and eight virtual
     # machines of SANY at once, each given a share of the unit's memory
-    # (`readers` and `memory_share` in sce-build/src/formal/models.rs).
+    # (`readers` and `memory_share` in sce-build/crates/formal/src/formal/models.rs).
     # MEASURED (bx peaks.tsv, the unit `formal-parse` of the set `prepush` on
     # one build machine, eight job slots, each run declared at 5): 12.8 GiB
     # committed (22.3 GiB memory.peak) on 2026-12-10, 14.1 (19.7) on

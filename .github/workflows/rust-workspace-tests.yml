@@ -338,7 +338,7 @@ on:
       # schema and to the judge's declaration.
       - 'docs/formal/seams.json'
       # The mapping of a simulation host's door to the inbox promise, which
-      # `sce-build/src/formal/schedules.rs` compiles in and the judge of
+      # `sce-build/crates/formal/src/formal/schedules.rs` compiles in and the judge of
       # schedules reads every schedule through.
       - 'docs/formal/sim_schedule_inbox_service.json'
       # The generated diff's renderer, the locator it resolves the generator
@@ -678,7 +678,7 @@ on:
       # schema and to the judge's declaration.
       - 'docs/formal/seams.json'
       # The mapping of a simulation host's door to the inbox promise, which
-      # `sce-build/src/formal/schedules.rs` compiles in and the judge of
+      # `sce-build/crates/formal/src/formal/schedules.rs` compiles in and the judge of
       # schedules reads every schedule through.
       - 'docs/formal/sim_schedule_inbox_service.json'
       # The generated diff's renderer, the locator it resolves the generator

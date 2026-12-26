@@ -6,7 +6,7 @@
   takes. The model of a document that calls it reads each from the table the
   build computes over the texts each call hands it (docs/adr/0156, D17,
   amended 2026-12-09). Read by the tests of the
-  document's model in sce-build/src/formal/document_model.rs; no lane
+  document's model in sce-build/crates/formal/src/formal/document_model.rs; no lane
   generates it.
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"

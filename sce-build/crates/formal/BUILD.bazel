@@ -1,0 +1,91 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+#
+# The formal judges of the generator (docs/adr/0245), on its core. The features
+# are the ones cargo resolves for this package in
+# `cargo build --bin sce-codegen --features cli -p sce-build`, and an external
+# dependency is taken from crate_universe's reading of Cargo.lock.
+
+load("@crates//:defs.bzl", "crate_deps")
+load("@rules_rust//cargo:defs.bzl", "cargo_build_script")
+load("@rules_rust//rust:defs.bzl", "rust_library")
+
+_FEATURES = [
+    "base64ct",
+    "cli",
+    "default",
+    "flate2",
+    "sce-rust-crypto",
+    "tar",
+]
+
+# This package's members of the generator's witness
+# (sce-build/src/generator_witness.rs), which sce-build's build script reads.
+filegroup(
+    name = "witness",
+    srcs = glob(["**"]),
+    visibility = ["//sce-build:__pkg__"],
+)
+
+# The build script compiles in the modules of docs/formal and the module
+# `Iteration`, each from the copy it is given here. `CARGO_MANIFEST_DIR` is this
+# package in the directory those files are laid out in, so the script finds them
+# where it finds them in a checkout.
+cargo_build_script(
+    name = "build_script",
+    srcs = ["build.rs"],
+    compile_data = [
+        "//sce-build/src:build_support.rs",
+        "//sce-build/src:generator_witness.rs",
+    ],
+    crate_features = _FEATURES,
+    crate_root = "build.rs",
+    data = [
+        "src/formal/iteration/Iteration.tla",
+        "//:witness",
+    ],
+    edition = "2021",
+    pkg_name = "sce-gen-formal",
+    version = "0.1.0",
+    deps = crate_deps(["sha2"]),
+)
+
+rust_library(
+    name = "sce_gen_formal",
+    srcs = glob(["src/**/*.rs"]),
+    # What the library compiles in by a path rather than as a module: its files
+    # that are not Rust.
+    compile_data = glob(
+        ["src/**"],
+        exclude = ["**/*.rs"],
+    ),
+    crate_features = _FEATURES,
+    crate_root = "src/lib.rs",
+    edition = "2021",
+    version = "0.1.0",
+    visibility = ["//sce-build:__pkg__"],
+    deps = [
+        ":build_script",
+        "//backends/rust/crypto:sce_rust_crypto",
+        "//backends/rust/regexp:sce_rust_regexp",
+        "//backends/rust/runtime:sce_rust_runtime",
+        "//backends/rust/view-reference:sce_view_reference",
+        "//sce-build/src:sce_gen_core",
+    ] + crate_deps([
+        "base64ct",
+        "dunce",
+        "flate2",
+        "proc-macro2",
+        "quote",
+        "regex",
+        "rustix",
+        "serde",
+        "serde_json",
+        "sha2",
+        "signal-hook",
+        "syn",
+        "tar",
+        "thiserror",
+        "toml",
+    ]),
+)

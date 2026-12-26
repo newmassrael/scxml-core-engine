@@ -308,8 +308,8 @@ fi
 # out below as formal-modules-gate.sh's reader is to find it. HEAD is the commit each case pushes, so
 # a hook that did not ask would hand 46 to bx: what 44 and 46 turn red on is the hook's loop, and 47
 # on a check that refuses every module.
-mkdir -p "$REPO/docs/formal" "$REPO/sce-build/src/formal"
-cat >"$REPO/sce-build/src/formal/semantics.rs" <<'RS'
+mkdir -p "$REPO/docs/formal" "$REPO/sce-build/crates/formal/src/formal"
+cat >"$REPO/sce-build/crates/formal/src/formal/semantics.rs" <<'RS'
 semantics_modules! {
     "AppendixD" => "docs/formal/AppendixD.tla",
 }

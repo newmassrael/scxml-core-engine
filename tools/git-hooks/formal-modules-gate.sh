@@ -31,7 +31,7 @@ formal_modules_gate_commit() {
     if ! stale="$(python3 -I "$here/formal_modules.py" "$commit")"; then
         printf '\nERROR formal-modules: which semantics wrote the formal modules of %s could not be\n' "${commit:0:12}" >&2
         printf 'read (above), so %s is not pushed. A commit from before\n' "$ref" >&2
-        printf 'sce-build/src/formal/semantics.rs is rebased onto main first.\n' >&2
+        printf 'sce-build/crates/formal/src/formal/semantics.rs is rebased onto main first.\n' >&2
         return 1
     fi
     [[ -z "$stale" ]] && return 0

@@ -1,14 +1,16 @@
 # SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 # SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 #
-# sce-gen-core — the generator but its command line (docs/adr/0245).
+# sce-gen-core — the generator but its command line and its judges
+# (docs/adr/0245).
 #
 # The readers, the checks, the lowerings and the printers of every language,
-# the diagrams, the TTCN-3 export and the formal judges. The package
-# `sce-build`, whose manifest stands one directory above, is the command line,
-# the action store and the name a consumer takes all of this by: it re-exports
-# what this crate offers and forwards its features. Nothing but the packages of
-# the generator depends on this one, and it carries no published version.
+# the diagrams and the TTCN-3 export. The package `sce-build`, whose manifest
+# stands one directory above, is the command line, the action store and the name
+# a consumer takes all of this by: it re-exports what this crate offers and
+# forwards its features. The formal judges are `sce-gen-formal`
+# (../crates/formal), which stands on this crate. Nothing but the packages of the
+# generator depends on this one, and it carries no published version.
 #
 # This manifest stands beside `lib.rs` and not above a `src`, so that no file
 # moved when the command line left: a file moves once, when its own crate is cut.
@@ -115,32 +117,11 @@ yaml-rust2 = { version = "0.11", default-features = false }
 regex = "1"
 # Derive macros for std::error::Error — structured error hierarchy
 thiserror = "2"
-# A resolved path without Windows' verbatim prefix, so the workspace a judge of `formal` is given
-# compares with the paths cargo says of it (`formal::seams`).
-dunce = "1"
 # Python Jinja2 compatibility (dict.items(), str.strip(), etc.)
 minijinja-contrib = { version = "2", features = ["pycompat"] }
 # SHA-256 for spec §6.2.6 generated-source drift detection. See
 # `forge::drift` — computes `source-hash` over input SCXML + deploy.yaml.
 sha2 = { workspace = true }
-# The manifest and the lock file of a workspace a judge of seams is given its packages of, and the
-# file of the tools it pins (`formal::seams::packages`, `formal::toolchain`).
-toml = "0.8"
-# The one Ed25519 of the workspace's hosts, which checks the signature of a discharge an executor
-# of the integrator attests (docs/adr/0169, D6, `formal::attestation`), and RustCrypto's base64
-# its envelope is written in. Only the `cli` feature takes them: the judge is the command
-# line's, and the crypto crate draws the operating system's randomness, which a browser build of
-# this crate has none of.
-sce-rust-crypto = { path = "../../backends/rust/crypto", optional = true }
-base64ct = { version = "1.8", features = ["alloc"], optional = true }
-# The archive a registry serves of a package, a gzipped tar, unpacked where a
-# judgement of seams is given its packages as declared inputs
-# (`formal::seams::packages`, docs/adr/0238, order step 3), by the two crates cargo
-# itself packs and unpacks one with. Of the command alone (`cli`), so no build
-# script that links this crate builds them. `rust_backend` is flate2 with no C, and
-# tar without the extended attributes no package's archive holds.
-flate2 = { version = "1", default-features = false, features = ["rust_backend"], optional = true }
-tar = { version = "0.4", default-features = false, optional = true }
 # The translation validation of a lifted Rust machine (ADR 0057 §9): the output
 # that keeps every configuration is read as Rust, each variant's `#[cfg]` is
 # resolved on it, and what is left is compared token for token with the
@@ -162,16 +143,6 @@ proc-macro2 = { version = "1", features = ["span-locations"] }
 tree-sitter = { version = "0.25", optional = true }
 tree-sitter-swift = { version = "0.7.4", optional = true }
 
-[target.'cfg(unix)'.dependencies]
-# A judge of `formal` that a signal ends leaves no directory of a run and no
-# process of a tool behind (`formal::ending`): `signal-hook` takes the signal
-# on a thread of its own, where removing them may run, and then ends the
-# process as the signal would have; `rustix` gives each tool its own process
-# group, ends it, and locks a run's directory, so another judge never removes
-# one whose run is still going.
-signal-hook = { version = "0.3", default-features = false, features = ["iterator"] }
-rustix = { version = "1", features = ["process", "fs"] }
-
 [build-dependencies]
 # The build script reads `generator_witness.rs` for the lists of the files it
 # copies and for the digest of the run-time files it embeds.
@@ -190,8 +161,6 @@ regex = "1"
 # success as a validating one.
 default = ["xsd", "swift-reader"]
 xsd = ["libxml"]
-# What the judges the command line alone runs need beside the others'.
-cli = ["sce-rust-crypto", "base64ct", "flate2", "tar"]
 # The Swift output for every build of a product line (ADR 0057 §10).
 swift-reader = ["tree-sitter", "tree-sitter-swift"]
 
@@ -217,6 +186,9 @@ jsonschema = { version = "0.18", default-features = false, features = ["draft202
 # `#[test]` build a transient file tree without touching the crate's
 # own files (avoids race conditions under `cargo test -- --test-threads`).
 tempfile = "3"
+# Reads the members of the workspace, for the unit test that walks the sources of every
+# package of the generator (`tests/common/generator_sources.rs`).
+toml = "0.8"
 
 [lints]
 workspace = true

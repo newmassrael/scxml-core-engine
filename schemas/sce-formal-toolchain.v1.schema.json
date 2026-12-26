@@ -3,7 +3,7 @@
   "$id": "https://github.com/newmassrael/scxml-core-engine/blob/main/schemas/sce-formal-toolchain.v1.schema.json",
   "x-sce-schema-status": "pre-release",
   "title": "SCE formal toolchain (wire schema v1)",
-  "description": "The tools the formal judges run (TLC, Verus, Apalache, Storm, TLAPS, Kani and CBMC), the Java runtime TLC and Apalache run on, the Ant TLC is built by, and the inputs of TLAPS's build (opam, the opam repository at one commit, the back ends Isabelle, Z3 and LS4, and the TLA+ Community Modules its standard library ships), each with its release, where it is fetched from and the sha256 of what is fetched (docs/adr/0146, D3; TLC and TLAPS by the commit of their source, docs/adr/0179). Kept in sce-build/src/formal/toolchain.json, compiled into sce-codegen and printed by `sce-codegen formal toolchain`, so a consumer's cache key or installer reads the pins of the revision it builds. Authoritative reader is sce-build/src/formal/toolchain.rs. The stability status of this surface lives in this header alone; see SCE_WIRE_CONTRACTS.md.",
+  "description": "The tools the formal judges run (TLC, Verus, Apalache, Storm, TLAPS, Kani and CBMC), the Java runtime TLC and Apalache run on, the Ant TLC is built by, and the inputs of TLAPS's build (opam, the opam repository at one commit, the back ends Isabelle, Z3 and LS4, and the TLA+ Community Modules its standard library ships), each with its release, where it is fetched from and the sha256 of what is fetched (docs/adr/0146, D3; TLC and TLAPS by the commit of their source, docs/adr/0179). Kept in tools/formal/toolchain.json, compiled into sce-codegen and printed by `sce-codegen formal toolchain`, so a consumer's cache key or installer reads the pins of the revision it builds. Authoritative reader is sce-build/crates/formal/src/formal/toolchain.rs. The stability status of this surface lives in this header alone; see SCE_WIRE_CONTRACTS.md.",
   "type": "object",
   "required": [
     "tlc",
@@ -270,7 +270,7 @@
           }
         ]
       },
-      "description": "The opam repository TLAPS's OCaml packages are installed from, at one commit (docs/adr/0179): version is that commit's full hash, url GitHub's archive of it, which the installer holds to the commit it records; each package's source is admitted by the digest the repository holds for it. The packages and their versions are sce-build/src/formal/tlapm-switch.export."
+      "description": "The opam repository TLAPS's OCaml packages are installed from, at one commit (docs/adr/0179): version is that commit's full hash, url GitHub's archive of it, which the installer holds to the commit it records; each package's source is admitted by the digest the repository holds for it. The packages and their versions are tools/formal/install/tlapm-switch.export."
     },
     "isabelle": {
       "allOf": [

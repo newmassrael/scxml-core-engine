@@ -38,7 +38,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 # names as this gate's dependency.
 # In parts (ADR 0120, D3): when SCE_FORMAL_SYMBOLIC_SHARD names `k/N`, as the
 # lane's jobs and a landing's units do, the k-th part of this repository's
-# symbolic runs (`shard_runs` in sce-build/src/formal/models.rs, whose unit test
+# symbolic runs (`shard_runs` in sce-build/crates/formal/src/formal/models.rs, whose unit test
 # holds the parts to every symbolic run once and to no other unit). Each weighs
 # one, so as many parts as symbolic runs are one run each. Unset, every one.
 SHARD_ARGS=()

@@ -12,14 +12,9 @@ load("@rules_rust//cargo:defs.bzl", "cargo_build_script")
 load("@rules_rust//rust:defs.bzl", "rust_library")
 
 _FEATURES = [
-    "base64ct",
-    "cli",
     "default",
-    "flate2",
     "libxml",
-    "sce-rust-crypto",
     "swift-reader",
-    "tar",
     "tree-sitter",
     "tree-sitter-swift",
     "xsd",
@@ -33,13 +28,16 @@ filegroup(
     visibility = ["//sce-build:__pkg__"],
 )
 
-# What both build scripts take by path.
+# What the build script of every crate of the generator includes by path.
 exports_files(
     [
         "build_support.rs",
         "generator_witness.rs",
     ],
-    visibility = ["//sce-build:__pkg__"],
+    visibility = [
+        "//sce-build:__pkg__",
+        "//sce-build/crates/formal:__pkg__",
+    ],
 )
 
 # The build script compiles in the templates, the schemas, the standard library,
@@ -64,7 +62,6 @@ cargo_build_script(
     crate_features = _FEATURES,
     crate_root = "build.rs",
     data = [
-        "formal/iteration/Iteration.tla",
         "//:run_time",
         "//:witness",
         "//backends/rust/runtime:witness",
@@ -103,10 +100,12 @@ rust_library(
     crate_root = "lib.rs",
     edition = "2021",
     version = "0.1.0",
-    visibility = ["//sce-build:__pkg__"],
+    visibility = [
+        "//sce-build:__pkg__",
+        "//sce-build/crates/formal:__pkg__",
+    ],
     deps = [
         ":build_script",
-        "//backends/rust/crypto:sce_rust_crypto",
         "//backends/rust/decimal:sce_decimal",
         "//backends/rust/json-text:sce_json_text",
         "//backends/rust/regexp:sce_rust_regexp",
@@ -114,9 +113,6 @@ rust_library(
         "//backends/rust/tensor-graph-reference:sce_tensor_graph_reference",
         "//backends/rust/view-reference:sce_view_reference",
     ] + crate_deps([
-        "base64ct",
-        "dunce",
-        "flate2",
         "libxml",
         "minijinja",
         "minijinja-contrib",
@@ -124,16 +120,12 @@ rust_library(
         "quote",
         "regex",
         "roxmltree",
-        "rustix",
         "serde",
         "serde_json",
         "serde_yaml_ng",
         "sha2",
-        "signal-hook",
         "syn",
-        "tar",
         "thiserror",
-        "toml",
         "tree-sitter",
         "tree-sitter-swift",
         "yaml-rust2",

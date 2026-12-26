@@ -8,7 +8,7 @@ name: Formal Proofs
 #
 # It needs the pinned Verus and the Rust release Verus runs on, which is not the one
 # this repository builds with (rust-toolchain.toml) and which no other lane needs. Both
-# are pinned by sce-build/src/formal/toolchain.json. The gate runs in the host image
+# are pinned by tools/formal/toolchain.json. The gate runs in the host image
 # (tools/ci-images/host, docs/adr/0145): the runner installs the Rust release here,
 # which scripts/gate mounts into the image with every release under ~/.local/rust,
 # and the gate fetches Verus there with `sce-codegen formal install`, admitted by its
@@ -22,8 +22,9 @@ on:
     branches: [ main, develop ]
     paths:
       - 'docs/formal/proofs.json'
-      - 'sce-build/src/formal/**'
+      - 'sce-build/crates/formal/**'
       - 'sce-build/crates/facade/formal/**'
+      - 'tools/formal/**'
       - 'backends/rust/mesh/src/https/**'
       - 'backends/rust/mesh/src/outbound.rs'
       - 'backends/rust/mesh/src/outbound/**'
@@ -53,8 +54,9 @@ on:
     branches: [ main ]
     paths:
       - 'docs/formal/proofs.json'
-      - 'sce-build/src/formal/**'
+      - 'sce-build/crates/formal/**'
       - 'sce-build/crates/facade/formal/**'
+      - 'tools/formal/**'
       - 'backends/rust/mesh/src/https/**'
       - 'backends/rust/mesh/src/outbound.rs'
       - 'backends/rust/mesh/src/outbound/**'
@@ -119,12 +121,12 @@ jobs:
             ~/.local/rust
           # What a procedure puts in a place is its own as much as the pins': the
           # key reads both, as a build machine's tool store does.
-          key: verus-${{ hashFiles('sce-build/src/formal/toolchain.json', 'sce-build/src/formal/install/verus.sh', 'scripts/install_rust.sh') }}
+          key: verus-${{ hashFiles('tools/formal/toolchain.json', 'tools/formal/install/verus.sh', 'scripts/install_rust.sh') }}
 
       # The release the pins name, read from them as they are compiled in.
       - name: Install the Rust release Verus runs on
         run: |
-          release="$(python3 -c 'import json; print(json.load(open("sce-build/src/formal/toolchain.json"))["verus"]["toolchain"])')"
+          release="$(python3 -c 'import json; print(json.load(open("tools/formal/toolchain.json"))["verus"]["toolchain"])')"
           bash scripts/install_rust.sh --declared "$release"
 
       - name: Formal proofs gate

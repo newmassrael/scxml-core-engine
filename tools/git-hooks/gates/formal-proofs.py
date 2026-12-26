@@ -19,7 +19,8 @@
     # `sce-codegen formal install` fetches and unpacks the pinned tool with.
     "container": "tools/ci-images/host/Containerfile",
     "needs": ["docker"],
-    "extra": ["docs/formal/proofs.json", "sce-build/src/formal/**", "sce-build/crates/facade/formal/**",
+    "extra": ["docs/formal/proofs.json", "sce-build/crates/formal/**", "sce-build/crates/facade/formal/**",
+              "tools/formal/**",
               "backends/rust/mesh/src/https/**", "backends/rust/mesh/src/outbound.rs",
               "backends/rust/mesh/src/outbound/**", "backends/rust/runtime/src/inbox.rs",
               "backends/rust/runtime/src/inbox/**", "backends/rust/session-store/src/rules.rs",

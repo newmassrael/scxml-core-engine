@@ -33,7 +33,7 @@
 # Runs in the host image. The pinned Java runtime and TLC are fetched by
 # `sce-codegen formal install` below and admitted by their digests, and TLAPS is
 # built there from the source its pin names, every input of its build admitted
-# by a pin of its own (sce-build/src/formal/install/tlaps.sh), into the image's
+# by a pin of its own (tools/formal/install/tlaps.sh), into the image's
 # home, where a lane keeps it under a key of the pins; a tool already there is
 # found and not fetched again. The pinned Apalache brings its standard module
 # `Variants`, which the judge gives tlapm where a theorem's model reads it, as

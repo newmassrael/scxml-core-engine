@@ -22,7 +22,7 @@
 # Anchors are literal slices of the source; an edit that moves one is
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.
 
-mutation_tests -p sce-gen-core --features cli --lib conformance::
+mutation_tests -p sce-gen-core --lib conformance::
 mutation_targets sce-build/src/conformance.rs sce-build/src/forge/generator/rust_source.rs sce-build/src/forge/generator/cpp_source/source_case.rs
 mutation_oracles sce-build/src/conformance.rs
 

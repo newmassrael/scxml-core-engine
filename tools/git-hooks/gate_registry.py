@@ -2595,7 +2595,7 @@ def installer_texts(repo_root: Path) -> dict[str, str]:
     what it is: the scripts, the installer the generator carries, and the
     commands of bx.toml's tool tables."""
     scripts = [*sorted((repo_root / "scripts").glob("install_*.sh")),
-               repo_root / "sce-build/src/formal/install_tool.sh"]
+               repo_root / "tools/formal/install_tool.sh"]
     texts = {str(path.relative_to(repo_root)): script_code(path) for path in scripts}
     texts.update((f"[platform.linux.tools.{name}] of bx.toml", spec.get("install", ""))
                  for name, spec in sorted(bx_tool_tables(repo_root).items()))
@@ -6574,7 +6574,7 @@ RUST_TOOLCHAIN_FILE = "rust-toolchain.toml"
 RUST_TOOLCHAIN_PLACE = "~/.local/rust/{version}"
 # The file that pins Verus and the Rust release it runs on (docs/adr/0146, D3), and
 # the judge that runs it, which a gate body names to need that release.
-VERUS_MANIFEST = "sce-build/src/formal/toolchain.json"
+VERUS_MANIFEST = "tools/formal/toolchain.json"
 VERUS_JUDGE = "formal proofs --manifest"
 # The same file pins Kani and the dated nightly its bundle was built against
 # (docs/adr/0146, D3), which one table installs as it installs Verus's release.
@@ -6914,11 +6914,11 @@ SKIP_CONDITIONS = {
     "backends/rust/peer-capi/tests/a_c_abi_is_what_the_lanes_call_and_replays_the_recorded_scenario.rs": (
         ("tool",), "a lane's compiler or runtime, or a replay another lane builds; "
         "SCE_REQUIRE_TOOLS fails the case"),
-    "sce-build/src/formal/tlc.rs": (
+    "sce-build/crates/formal/src/formal/tlc.rs": (
         ("tool",), "the pinned Java and TLC, which sce-codegen formal install puts in place"),
-    "sce-build/src/formal/verdicts.rs": (
+    "sce-build/crates/formal/src/formal/verdicts.rs": (
         ("tool",), "the pinned Java and TLC, which sce-codegen formal install puts in place"),
-    "sce-build/src/formal/verdicts/deployment.rs": (
+    "sce-build/crates/formal/src/formal/verdicts/deployment.rs": (
         ("tool",), "the pinned Java and TLC, which sce-codegen formal install puts in place"),
     "sce-build/src/target_atomics.rs": (("tool",), "rustc"),
     "sce-build/src/toolchain.rs": (
@@ -7763,7 +7763,7 @@ def rustup_proxy_failures(repo_root: Path, proxied: dict[str, dict],
 
 
 def verus_rust_release(repo_root: Path) -> str | None:
-    """The Rust release sce-build/src/formal/toolchain.json says Verus runs on."""
+    """The Rust release tools/formal/toolchain.json says Verus runs on."""
     manifest = repo_root / VERUS_MANIFEST
     if not manifest.is_file():
         return None
@@ -7771,7 +7771,7 @@ def verus_rust_release(repo_root: Path) -> str | None:
 
 
 def kani_rust_release(repo_root: Path) -> str | None:
-    """The nightly sce-build/src/formal/toolchain.json says Kani runs on."""
+    """The nightly tools/formal/toolchain.json says Kani runs on."""
     manifest = repo_root / KANI_MANIFEST
     if not manifest.is_file():
         return None
@@ -7872,7 +7872,7 @@ def rust_toolchain_failures(repo_root: Path) -> list[str]:
                     f"{RUST_TOOLCHAIN_FILE} lists {key[:-1]} {item!r} and the install "
                     f"line of [platform.linux.tools.{release}] has no `{flag} {item}`, "
                     f"so a build machine's release lacks what every other checkout's has")
-    # The release Verus runs on (sce-build/src/formal/toolchain.json), which is no package's
+    # The release Verus runs on (tools/formal/toolchain.json), which is no package's
     # and not this tree's: one table, read from the manifest that pins Verus.
     pins["VERUS_RUST"] = verus_rust_release(repo_root) or ""
     verus = table_of("VERUS_RUST")
@@ -8155,7 +8155,7 @@ def run_tool_failures(repo_root: Path, tables=None, runs=None, steps=None,
 
 # ── The tools the formal judges pin ───────────────────────────────
 #
-# sce-build/src/formal/toolchain.json is the one place their pins are written
+# tools/formal/toolchain.json is the one place their pins are written
 # (docs/adr/0146, D3). A build machine's store is given each tool by a table of
 # bx.toml, which says again what the pins decide: the files the tool is put
 # together from, by address and digest (its `sources`), and the words its
@@ -8169,14 +8169,21 @@ def run_tool_failures(repo_root: Path, tables=None, runs=None, steps=None,
 # script and the pins were inputs of each, so a change of how a file is fetched
 # moved eight keys, TLAPS's build of tens of minutes among them. A cache a hosted
 # lane keeps a tool in is keyed the same way.
-FORMAL_INSTALLER = "sce-build/src/formal/install_tool.sh"
-FORMAL_PROCEDURES = "sce-build/src/formal/install"
+#
+# The key holds the path of each of those files and its text, so they stand in a
+# directory of their own and in no crate of the generator, which only carries them
+# compiled in (`checkout_file!` of the judge's `toolchain.rs`), and none of them
+# names a place of the generator's crates: a crate that moves then moves no key.
+FORMAL_INSTALLER = "tools/formal/install_tool.sh"
+FORMAL_PROCEDURES = "tools/formal/install"
 FORMAL_ARGUMENTS = "{version} {sources} {prefix} {scratch}"
 # The key of `critical` by which a release of bx that reads no `sources` refuses
 # the file, rather than build a tool without the files it is put together from.
 BX_TOOL_SOURCES = "platform.*.tools.*.sources"
 # How a procedure names a file beside it.
 FORMAL_BESIDE = re.compile(r'"\$beside/([A-Za-z0-9_./-]+)"')
+# Where the generator's crates are, which no keyed file names.
+FORMAL_NOT_NAMED = "sce-build/"
 
 
 def formal_declared(repo_root: Path) -> dict[str, dict]:
@@ -8215,13 +8222,14 @@ def formal_procedure_files(repo_root: Path, tool: str) -> list[str]:
 
 
 def formal_tool_failures(repo_root: Path, tables=None, declared=None, critical=None,
-                         workflows=None) -> list[str]:
+                         workflows=None, texts=None) -> list[str]:
     """Where bx.toml, or a cache of a hosted lane, says another thing of a tool
     of the formal judges than its pins and its procedure do, as sentences.
 
     `tables`, `declared`, `critical` and `workflows` replace bx.toml's tool
     tables, what the pins say, the keys bx.toml calls critical and the texts of
-    .github, so the self-test can show each drift refused.
+    .github, and `texts` the text of a file a tool is keyed by, by its path, so
+    the self-test can show each drift refused.
     """
     tables = bx_tool_tables(repo_root) if tables is None else tables
     declared = formal_declared(repo_root) if declared is None else declared
@@ -8278,6 +8286,14 @@ def formal_tool_failures(repo_root: Path, tables=None, declared=None, critical=N
         rel = str(path.relative_to(repo_root))
         if rel not in read:
             failures.append(f"{rel} is a procedure of no tool the pins name, and none runs it")
+    for rel in sorted(read):
+        text = (texts or {}).get(rel)
+        if text is None:
+            text = (repo_root / rel).read_text(encoding="utf-8")
+        if FORMAL_NOT_NAMED in text:
+            failures.append(f"{rel} names a file under {FORMAL_NOT_NAMED}, and a build machine "
+                            f"keys a tool by its text: a crate that moves would build the tool "
+                            f"again on every machine")
     if any("sources" in spec for spec in tables.values()) and BX_TOOL_SOURCES not in critical:
         failures.append(f"a tool of bx.toml has sources and its `critical` does not name "
                         f"{BX_TOOL_SOURCES!r}, so a release of bx that does not read them "
@@ -13952,7 +13968,7 @@ def self_test(repo_root: Path) -> int:
             f"{expected}, and the reader read {read}")
     for source, selector in (
             ("sce-build/tests/formal_judge.rs", "--test formal_judge"),
-            ("sce-build/src/formal/verdicts/deployment.rs", "--lib")):
+            ("sce-build/crates/formal/src/formal/verdicts/deployment.rs", "--lib")):
         told = ignored_test_selector(source)
         if told != selector:
             failures.append(
@@ -16409,11 +16425,12 @@ def self_test(repo_root: Path) -> int:
     if with_script != ["./", "backends/", "backends/rust/",
                        "backends/rust/mesh/**", "stdlib/mesh/**",
                        "stdlib/rate/**", "sce-build/**", "sce-build/",
+                       "sce-build/crates/", "sce-build/crates/formal/**",
                        "sce-build/src/**"]:
         failures.append(f"cargo-reads: a build from outside the workspace of a "
                         f"crate whose build script compiles sce-build was read "
                         f"as reading {with_script[:12]} beside what it compiles, "
-                        f"not that crate and the two of the generator whole, each "
+                        f"not that crate and those of the generator whole, each "
                         f"directory above them and whole the two the script lists "
                         f"for its documents")
     for unkeyed in ("scripts/gates/license-ssot.sh", "no/such.sh"):
@@ -18250,7 +18267,7 @@ def self_test(repo_root: Path) -> int:
     # cannot be read passes; or when the refusal leaves out what to run or how
     # the modules are committed.
     cases += 1
-    semantics = "sce-build/src/formal/semantics.rs"
+    semantics = "sce-build/crates/formal/src/formal/semantics.rs"
     list_text = (repo_root / semantics).read_text(encoding="utf-8")
     listed_modules = re.findall(r'^    "(\w+)" => "([\w./-]+)",$', list_text, re.M)
     own_semantics = {path: (repo_root / path).read_bytes() for _, path in listed_modules}
@@ -18515,8 +18532,9 @@ def self_test(repo_root: Path) -> int:
     # again what the pins decide of each tool ("The tools the formal judges pin"),
     # and no reader of bx knows of the pins. The drifts show the check reads each
     # part: a source, a word, an input too few and one too many, a table that is
-    # not there, the key that keeps an older bx away, and a cache of a hosted
-    # lane; and that a pin that moves is said of the tools that read it alone.
+    # not there, the key that keeps an older bx away, a procedure that names a
+    # crate's file, and a cache of a hosted lane; and that a pin that moves is said
+    # of the tools that read it alone.
     cases += 1
     failures.extend(f"formal-tools: {f}" for f in formal_tool_failures(repo_root))
     ft_tables = bx_tool_tables(repo_root)
@@ -18567,6 +18585,9 @@ def self_test(repo_root: Path) -> int:
              {"workflows": {"x.yml": [*ft_cache, ft_key % (
                  f", '{FORMAL_PROCEDURES}/verus.sh', '{FORMAL_INSTALLER}'")]}},
              f"x.yml:1 keeps verus under a key that hashes {FORMAL_INSTALLER}"),
+            ("whose TLC is built by a procedure that names a file of a crate",
+             {"texts": {ft_procedure: "# held to its pins by sce-build/src/lib.rs\n"}},
+             f"{ft_procedure} names a file under sce-build/"),
             ("beside no cache of a tool", {"workflows": {}}, "no cache of a tool")):
         found = formal_tool_failures(repo_root, **drift)
         if not any(said in failure for failure in found):

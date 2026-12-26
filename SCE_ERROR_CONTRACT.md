@@ -1694,7 +1694,7 @@ and flip-to-`stable` procedure for every wire surface.
   the per-code table here is the documented counterpart.
 - Goldens: `sce-build/src/forge/diagnostic.rs` →
   `diagnostic_goldens_are_byte_stable` test, and
-  `sce-build/src/formal/error.rs` →
+  `sce-build/crates/formal/src/formal/error.rs` →
   `every_formal_code_has_a_record_pinned_to_the_byte`.
 - Non-overlap invariant: `sce-build/src/forge/diagnostic.rs` →
   `non_overlap_class`, `fix_carries_candidates_emitters_obey_non_overlap`,

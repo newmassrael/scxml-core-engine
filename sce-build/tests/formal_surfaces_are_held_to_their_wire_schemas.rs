@@ -731,7 +731,7 @@ fn the_traces_schema_holds_an_observed_run_as_the_judge_does() {
 #[test]
 fn the_pinned_toolchain_validates_against_the_wire_schema() {
     let schema = compile(TOOLCHAIN_SCHEMA);
-    let found = errors(&schema, &instance("sce-build/src/formal/toolchain.json"));
+    let found = errors(&schema, &instance("tools/formal/toolchain.json"));
     assert!(
         found.is_empty(),
         "the toolchain is not of its schema:\n{}",
@@ -742,7 +742,7 @@ fn the_pinned_toolchain_validates_against_the_wire_schema() {
 #[test]
 fn the_toolchain_schema_rejects_what_the_judge_refuses() {
     let schema = compile(TOOLCHAIN_SCHEMA);
-    let whole = instance("sce-build/src/formal/toolchain.json");
+    let whole = instance("tools/formal/toolchain.json");
     let refused = |what: &str, edit: &dyn Fn(&mut serde_json::Value)| {
         let mut value = whole.clone();
         edit(&mut value);

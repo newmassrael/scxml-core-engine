@@ -5892,7 +5892,7 @@ pub struct SCXMLModel {
     /// (`crate::mesh::topology::followed_journal_entries`): which events a
     /// state that takes a journal (`State::takes`) holds from the machine
     /// while no such state is active. Set where a model of the machine is read
-    /// under its deployment (`crate::formal::document_model::read_document`)
+    /// under its deployment (`sce_gen_formal::formal::document_model::read_document`)
     /// where a state takes a journal, never by parsing, and `None` with no
     /// deployment. Not serialized, as [`Self::principal_proved`] is not.
     #[serde(skip)]

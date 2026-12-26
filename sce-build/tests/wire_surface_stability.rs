@@ -268,7 +268,7 @@ const INSTANCE_VALIDATION: &[(&str, &str, &str)] = &[
     (
         "schemas/sce-diagnostic.v1.schema.json",
         "every_formal_record_validates_against_the_wire_schema",
-        "sce-build/src/formal/error.rs",
+        "sce-build/crates/formal/src/formal/error.rs",
     ),
     (
         "schemas/sce-diagnostic.v1.schema.json",
@@ -443,7 +443,7 @@ const INSTANCE_VALIDATION: &[(&str, &str, &str)] = &[
     (
         "schemas/sce-formal-seams.v1.schema.json",
         "a_seams_manifest_validates_against_the_wire_schema",
-        "sce-build/src/formal/seams.rs",
+        "sce-build/crates/formal/src/formal/seams.rs",
     ),
     (
         "schemas/sce-formal-traces.v1.schema.json",
@@ -458,7 +458,7 @@ const INSTANCE_VALIDATION: &[(&str, &str, &str)] = &[
     (
         "schemas/sce-event-run.v1.schema.json",
         "every_line_of_an_event_run_the_reader_reads_validates_against_the_wire_schema",
-        "sce-build/src/formal/event_run.rs",
+        "sce-build/crates/formal/src/formal/event_run.rs",
     ),
     (
         "schemas/sce-formal-toolchain.v1.schema.json",
@@ -473,12 +473,12 @@ const INSTANCE_VALIDATION: &[(&str, &str, &str)] = &[
     (
         "schemas/sce-formal-verdicts.v1.schema.json",
         "a_record_validates_against_the_wire_schema",
-        "sce-build/src/formal/verdicts.rs",
+        "sce-build/crates/formal/src/formal/verdicts.rs",
     ),
     (
         "schemas/sce-formal-unit-list.v1.schema.json",
         "every_line_of_a_unit_list_validates_against_the_wire_schema",
-        "sce-build/src/formal/units.rs",
+        "sce-build/crates/formal/src/formal/units.rs",
     ),
     (
         "schemas/sce-sim-schedule.v1.schema.json",
@@ -493,22 +493,22 @@ const INSTANCE_VALIDATION: &[(&str, &str, &str)] = &[
     (
         "schemas/sce-formal-paths.v1.schema.json",
         "a_suite_validates_against_the_wire_schema",
-        "sce-build/src/formal/paths.rs",
+        "sce-build/crates/formal/src/formal/paths.rs",
     ),
     (
         "schemas/sce-discharge-record.v1.schema.json",
         "a_record_validates_against_the_wire_schema",
-        "sce-build/src/formal/discharge.rs",
+        "sce-build/crates/formal/src/formal/discharge.rs",
     ),
     (
         "schemas/sce-obligations.v1.schema.json",
         "a_manifest_validates_against_the_wire_schema",
-        "sce-build/src/formal/obligations.rs",
+        "sce-build/crates/formal/src/formal/obligations.rs",
     ),
     (
         "schemas/sce-costs.v1.schema.json",
         "a_listing_validates_against_the_wire_schema",
-        "sce-build/src/formal/costs.rs",
+        "sce-build/crates/formal/src/formal/costs.rs",
     ),
     (
         "schemas/sce-formal-allowlist.v1.schema.json",
@@ -560,17 +560,17 @@ const INSTANCE_VALIDATION: &[(&str, &str, &str)] = &[
     (
         "schemas/sce-formal-grandfathered.v1.schema.json",
         "a_grandfather_list_validates_against_the_wire_schema",
-        "sce-build/src/formal/grandfather.rs",
+        "sce-build/crates/formal/src/formal/grandfather.rs",
     ),
     (
         "schemas/sce-discharge-judgment.v1.schema.json",
         "a_judgment_validates_against_the_wire_schema",
-        "sce-build/src/formal/attestation.rs",
+        "sce-build/crates/formal/src/formal/attestation.rs",
     ),
     (
         "schemas/sce-formal-executors.v1.schema.json",
         "an_executors_file_validates_against_the_wire_schema",
-        "sce-build/src/formal/attestation.rs",
+        "sce-build/crates/formal/src/formal/attestation.rs",
     ),
     (
         "schemas/sce-diagram.v1.schema.json",
@@ -745,7 +745,7 @@ const NEGATIVE_VALIDATION: &[(&str, &str, &str)] = &[
     (
         "schemas/sce-formal-seams.v1.schema.json",
         "the_seams_schema_rejects_what_the_judge_refuses",
-        "sce-build/src/formal/seams.rs",
+        "sce-build/crates/formal/src/formal/seams.rs",
     ),
     (
         "schemas/sce-formal-traces.v1.schema.json",
@@ -760,7 +760,7 @@ const NEGATIVE_VALIDATION: &[(&str, &str, &str)] = &[
     (
         "schemas/sce-event-run.v1.schema.json",
         "the_event_run_schema_rejects_what_the_reader_refuses",
-        "sce-build/src/formal/event_run.rs",
+        "sce-build/crates/formal/src/formal/event_run.rs",
     ),
     (
         "schemas/sce-formal-toolchain.v1.schema.json",
@@ -775,12 +775,12 @@ const NEGATIVE_VALIDATION: &[(&str, &str, &str)] = &[
     (
         "schemas/sce-formal-verdicts.v1.schema.json",
         "the_verdicts_schema_rejects_what_the_judge_does_not_write",
-        "sce-build/src/formal/verdicts.rs",
+        "sce-build/crates/formal/src/formal/verdicts.rs",
     ),
     (
         "schemas/sce-formal-unit-list.v1.schema.json",
         "the_unit_list_schema_rejects_what_the_judge_does_not_write",
-        "sce-build/src/formal/units.rs",
+        "sce-build/crates/formal/src/formal/units.rs",
     ),
     (
         "schemas/sce-sim-schedule.v1.schema.json",
@@ -795,22 +795,22 @@ const NEGATIVE_VALIDATION: &[(&str, &str, &str)] = &[
     (
         "schemas/sce-formal-paths.v1.schema.json",
         "the_paths_schema_rejects_what_the_generator_does_not_write",
-        "sce-build/src/formal/paths.rs",
+        "sce-build/crates/formal/src/formal/paths.rs",
     ),
     (
         "schemas/sce-discharge-record.v1.schema.json",
         "the_record_schema_rejects_what_the_store_does_not_write",
-        "sce-build/src/formal/discharge.rs",
+        "sce-build/crates/formal/src/formal/discharge.rs",
     ),
     (
         "schemas/sce-obligations.v1.schema.json",
         "the_obligations_schema_rejects_what_the_generator_does_not_write",
-        "sce-build/src/formal/obligations.rs",
+        "sce-build/crates/formal/src/formal/obligations.rs",
     ),
     (
         "schemas/sce-costs.v1.schema.json",
         "the_costs_schema_rejects_what_the_generator_does_not_write",
-        "sce-build/src/formal/costs.rs",
+        "sce-build/crates/formal/src/formal/costs.rs",
     ),
     (
         "schemas/sce-formal-allowlist.v1.schema.json",
@@ -855,17 +855,17 @@ const NEGATIVE_VALIDATION: &[(&str, &str, &str)] = &[
     (
         "schemas/sce-formal-grandfathered.v1.schema.json",
         "the_grandfather_schema_rejects_what_the_reader_refuses",
-        "sce-build/src/formal/grandfather.rs",
+        "sce-build/crates/formal/src/formal/grandfather.rs",
     ),
     (
         "schemas/sce-discharge-judgment.v1.schema.json",
         "the_judgment_schema_rejects_what_the_reader_refuses",
-        "sce-build/src/formal/attestation.rs",
+        "sce-build/crates/formal/src/formal/attestation.rs",
     ),
     (
         "schemas/sce-formal-executors.v1.schema.json",
         "the_executors_schema_rejects_what_the_reader_refuses",
-        "sce-build/src/formal/attestation.rs",
+        "sce-build/crates/formal/src/formal/attestation.rs",
     ),
     (
         "schemas/sce-diagram.v1.schema.json",

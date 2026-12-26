@@ -61,7 +61,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 # In parts (ADR 0120, D3): when SCE_FORMAL_MODELS_SHARD names `k/N`, as the
 # lane's jobs and a landing's units do, the k-th part of this repository's runs
 # and inductive runs (`--units runs`), spread by their recorded weight
-# (`shard_runs` in sce-build/src/formal/models.rs, whose unit test holds the
+# (`shard_runs` in sce-build/crates/formal/src/formal/models.rs, whose unit test holds the
 # parts to every run once). Unset, every run. Whole,
 # the runs took 1042 s on a hosted runner (job 138489726305, 2026-11-24). The
 # consumer fixture is four states and is judged by the first part alone.
@@ -938,7 +938,7 @@ if [[ "$FIRST_PART" == 1 ]]; then
         a_unit_named_is_the_only_unit_judged \
         a_judgement_asked_again_reads_each_run_whose_key_did_not_move \
         a_deployment_judges_again_the_member_that_moved_alone
-    sce_gate_ignored_tests -p sce-gen-core --features cli --lib -- \
+    sce_gate_ignored_tests -p sce-gen-formal --features cli --lib -- \
         formal::verdicts::tests::the_graph_of_the_states_decides_each_check_as_tlc_does \
         formal::verdicts::tests::each_verdict_of_a_judgement_is_tlcs_of_its_check_alone \
         formal::verdicts::tests::owed_by_kind_as_by_mark_pulse \

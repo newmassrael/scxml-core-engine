@@ -36,8 +36,9 @@ on:
     branches: [ main, develop ]
     paths:
       - 'docs/formal/**'
-      - 'sce-build/src/formal/**'
+      - 'sce-build/crates/formal/**'
       - 'sce-build/crates/facade/formal/**'
+      - 'tools/formal/**'
       - 'tools/ci-images/host/**'
       - 'scripts/gate'
       - 'scripts/gates/lib.sh'
@@ -47,8 +48,9 @@ on:
     branches: [ main ]
     paths:
       - 'docs/formal/**'
-      - 'sce-build/src/formal/**'
+      - 'sce-build/crates/formal/**'
       - 'sce-build/crates/facade/formal/**'
+      - 'tools/formal/**'
       - 'tools/ci-images/host/**'
       - 'scripts/gate'
       - 'scripts/gates/lib.sh'
@@ -63,7 +65,7 @@ concurrency:
 jobs:
   # The symbolic runs of docs/formal/models.json under Apalache (docs/adr/0156,
   # D17), one job each: the gate `formal-symbolic` takes them alone
-  # (`--units symbolic`), and `shard_runs` in sce-build/src/formal/models.rs
+  # (`--units symbolic`), and `shard_runs` in sce-build/crates/formal/src/formal/models.rs
   # gives each its own part when there are as many parts as runs. A symbolic
   # run's cost is the SMT solver's at its bound, not its run's count of states.
   # Measured 2026-12-04 on a build machine, one core each: about 95 minutes for
@@ -123,7 +125,7 @@ jobs:
             ~/.cache/sce-gate-containers/formal-symbolic/home/.local/tlc
           # What a procedure puts in a place is its own as much as the pins': the
           # key reads both, as a build machine's tool store does.
-          key: tlc-apalache-${{ hashFiles('sce-build/src/formal/toolchain.json', 'sce-build/src/formal/install/java.sh', 'sce-build/src/formal/install/tlc.sh', 'sce-build/src/formal/install/source_of_commit.sh', 'sce-build/src/formal/install/apalache.sh') }}
+          key: tlc-apalache-${{ hashFiles('tools/formal/toolchain.json', 'tools/formal/install/java.sh', 'tools/formal/install/tlc.sh', 'tools/formal/install/source_of_commit.sh', 'tools/formal/install/apalache.sh') }}
 
       - name: Formal symbolic gate
         env:

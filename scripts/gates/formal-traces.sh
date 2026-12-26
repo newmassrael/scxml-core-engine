@@ -48,7 +48,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 # names as this gate's dependency.
 # In parts (ADR 0120, D3): when SCE_FORMAL_TRACES_SHARD names `k/N`, as the
 # lane's jobs and a landing's units do, the k-th part of the recorded runs
-# (`shard_runs` in sce-build/src/formal/traces.rs, whose unit test holds the
+# (`shard_runs` in sce-build/crates/formal/src/formal/traces.rs, whose unit test holds the
 # parts to every unit once). A unit is every run of one model under one of its
 # configurations, so the seven lanes' runs of a document, which ask the
 # checkers the same runs, are judged in one part and each run of a checker is
@@ -74,11 +74,11 @@ done
 # The processors this unit was given (`sce_build_jobs`: a build machine's
 # grant, `BX_GRANT_CORES`, before anything the machine reads of itself), each
 # run of TLC given them one after another, never TLC's `auto`
-# (sce-build/src/formal/tlc.rs says why).
+# (sce-build/crates/formal/src/formal/tlc.rs says why).
 #
 # The memory, 14000 megabytes and not `auto`: each virtual machine the judge
 # runs, one at a time, may use that much, of which Apalache's heap is 8400
-# (`Memory::of_total` in sce-build/src/formal/tlc.rs: a tenth kept back, two
+# (`Memory::of_total` in sce-build/crates/formal/src/formal/tlc.rs: a tenth kept back, two
 # thirds of the rest). Measured 2026-12-06, the heap of 3600 megabytes a total
 # of 6000 gives ran out validating W3CTest388 and StaticHostCall, and the heap
 # of 8400 a total of 14000 gives validated both. `auto` is what the process may use when the judge

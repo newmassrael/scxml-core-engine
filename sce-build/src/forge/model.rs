@@ -10636,7 +10636,7 @@ impl ForgeDocument {
 /// ([`PropertyForm`]), each named by the `sce:req` token it states. The
 /// parser holds the document to its shape; what a condition reads, and which
 /// forms the model has a translation for, are judged where the machine is in
-/// hand (`crate::formal::properties`).
+/// hand (`sce_gen_formal::formal::properties`).
 ///
 /// A properties document may be of a deployment of machines in place of one
 /// machine (docs/adr/0214, D8): one `<sce:deployment src>` where the
@@ -10764,7 +10764,7 @@ pub struct PropertyContract {
 /// discharged by the guarantee `by` of the machine `from`, over the wire
 /// from the one to the other. Whether the guarantee implies the assumption,
 /// and whether it holds, are judged where the machines are in hand
-/// (`crate::formal::properties::composition`).
+/// (`sce_gen_formal::formal::properties::composition`).
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct PropertyDischarge {
@@ -10887,7 +10887,7 @@ impl PropertyForm {
 /// the machine refines a promise module its user writes, under a map of each
 /// of the promise's constants and variables (Abadi and Lamport 1991). Which
 /// names the promise declares, and what a map reads, are judged where the
-/// promise is in hand (`crate::formal::properties`).
+/// promise is in hand (`sce_gen_formal::formal::properties`).
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct PropertyRefinement {

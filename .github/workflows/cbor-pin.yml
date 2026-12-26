@@ -93,6 +93,7 @@ on:
       - 'docs/formal/Values.tla'
       - 'docs/formal/View.tla'
       - 'docs/formal/sim_schedule_inbox_service.json'
+      - 'tools/formal/**'
       - 'sce/include/*.h'
       - 'sce/include/actions/**'
       - 'sce/include/backends/**'

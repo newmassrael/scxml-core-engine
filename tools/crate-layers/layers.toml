@@ -74,6 +74,7 @@ modules = [
     "template_lexing",
     "template_names",
     "test_build_instructions",
+    "test_directory",
     "test_executable",
     "test_generator_sources",
     "timings",
@@ -502,19 +503,6 @@ modules = [
     "conformance",
 ]
 
-# The models, the proofs and their judges.
-[[crate]]
-name = "formal"
-step = 11
-closed = true
-package = "sce-gen-formal"
-at = "sce-build/crates/formal"
-sources = "src"
-modules = [
-    "formal",
-    "seam_contract_module_file",
-]
-
 # The other crates of this repository the sources name. `by` says which crates may link one: those that need it for what
 # they are for, so that a change of it leaves the rest compiled. One with no `by` is a leaf that any crate may link.
 [[linked]]
@@ -524,15 +512,11 @@ name = "sce_decimal"
 name = "sce_json_text"
 
 [[linked]]
-name = "sce_rust_crypto"
-by = ["formal"]
-
-[[linked]]
 name = "sce_rust_regexp"
 
 [[linked]]
 name = "sce_rust_runtime"
-by = ["ttcn3", "formal"]
+by = ["ttcn3"]
 
 [[linked]]
 name = "sce_tensor_graph_reference"

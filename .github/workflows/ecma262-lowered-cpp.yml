@@ -114,6 +114,7 @@ on:
       - 'docs/formal/ReceiptService.tla'
       - 'docs/formal/Values.tla'
       - 'docs/formal/View.tla'
+      - 'tools/formal/**'
       - 'backends/rust/portable-bytes/**'
       - 'backends/rust/decimal/**'
       - 'backends/rust/view-reference/**'

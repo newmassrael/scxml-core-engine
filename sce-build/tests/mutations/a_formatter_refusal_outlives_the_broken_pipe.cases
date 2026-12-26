@@ -19,7 +19,7 @@
 # Anchors are literal slices of the source; an edit that moves one is
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.
 
-mutation_tests -p sce-gen-core --features cli --lib
+mutation_tests -p sce-gen-core --lib
 mutation_targets sce-build/src/formatter.rs
 mutation_oracles sce-build/src/formatter.rs
 

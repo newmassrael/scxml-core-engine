@@ -18,8 +18,9 @@
 //
 // The generator is cut into crates (docs/adr/0245), and this is the topmost: the
 // command line, the action store, the C interface and the generator's own
-// name. Everything else is `sce-gen-core`'s and is given on from here, so a
-// consumer names one crate, and a path of it is one whichever crate holds it.
+// name. The formal judges are `sce-gen-formal`'s and everything else is
+// `sce-gen-core`'s; both are given on from here, so a consumer names one crate,
+// and a path of it is one whichever crate holds it.
 
 // This is the generator's internal crate, and its documentation is built with
 // `--document-private-items`: a link to a private item is navigation its
@@ -29,6 +30,7 @@
 #![allow(rustdoc::private_intra_doc_links)]
 
 pub use sce_gen_core::*;
+pub use sce_gen_formal::seam_contract_module_file;
 
 // Generated code as a build output, kept in an action cache under the
 // digest of its inputs (ADR 0097). Absent from the WASM build, which has no
@@ -49,14 +51,15 @@ pub mod cli;
 // same contract.
 #[cfg(feature = "ffi")]
 pub mod ffi;
-/// The formal judges, the core's and the one that reads the action store.
+/// The formal judges, those of `sce-gen-formal` and the one that reads the
+/// action store.
 ///
 /// - `allowlist` (a native build's): what a downstream repository may hold
 ///   beside its documents, generated, a seam's body or exempted with its
 ///   reason, judged at the revision of SCE it pins: `sce-codegen formal
 ///   allowlist` (ADR 0169, D13 and D14).
 pub mod formal {
-    pub use sce_gen_core::formal::*;
+    pub use sce_gen_formal::formal::*;
 
     #[cfg(not(target_arch = "wasm32"))]
     pub mod allowlist;

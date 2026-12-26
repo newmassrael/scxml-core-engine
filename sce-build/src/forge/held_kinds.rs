@@ -7,7 +7,7 @@
 //! A run trace is judged against the model of its document, so a lane says the
 //! data of exactly the events whose data that model gives a type: every
 //! generator asks [`events_with_data`], and so do the judges
-//! (`crate::formal`). What decides it is said here: which kinds of value there
+//! (`sce_gen_formal::formal`). What decides it is said here: which kinds of value there
 //! are ([`Held`]), which type of a document is of one, and why another is of
 //! none ([`held`], [`Unheld`]). How TLA+ writes a value of a kind is asked by
 //! the judges alone and stands with them.
@@ -162,7 +162,7 @@ impl Width {
 }
 
 /// What a value of the model holds, by kind (docs/adr/0156, D17). How TLA+
-/// writes a value of a kind is the judges' own (`crate::formal`).
+/// writes a value of a kind is the judges' own (`sce_gen_formal::formal`).
 #[derive(Debug, Clone)]
 pub enum Held {
     /// An integer of the width, as the mathematical integer it is.

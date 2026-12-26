@@ -22,7 +22,7 @@ the row.
 
 ## The tools
 
-The places `sce-codegen formal install` puts the pins of `sce-build/src/formal/toolchain.json`, and the nightly the
+The places `sce-codegen formal install` puts the pins of `tools/formal/toolchain.json`, and the nightly the
 Kani bundle was built against, which `scripts/install_rust.sh --declared nightly-2026-08-21` installs. Every command
 is run from the repository's root, in one shell that has set:
 

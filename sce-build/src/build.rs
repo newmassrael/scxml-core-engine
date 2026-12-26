@@ -61,14 +61,20 @@ mod template_lexing;
 #[allow(dead_code)]
 mod template_names;
 
-use build_support::{copy_into_out_dir, instruct, keep_instructions, out_dir, package_root, watch};
+use build_support::{
+    copy_checkout_files, copy_into_out_dir, instruct, keep_instructions, out_dir, package_root,
+    watch,
+};
 use generator_witness::{
-    compiled_in_files, run_time_digest_hex, OUT_DIR_TREE, RUN_TIME_SCHEMAS,
-    RUN_TIME_TEMPLATE_EXTENSION, RUN_TIME_TREE,
+    compiled_in_by_the_judges, compiled_in_files, run_time_digest_hex, OUT_DIR_TREE,
+    RUN_TIME_SCHEMAS, RUN_TIME_TEMPLATE_EXTENSION, RUN_TIME_TREE,
 };
 
 fn main() {
-    emit_checkout_files();
+    copy_checkout_files(
+        &workspace_root(),
+        compiled_in_files().filter(|file| !compiled_in_by_the_judges(file)),
+    );
     emit_kind_examples();
     emit_template_registry();
     emit_schema_registry();
@@ -80,21 +86,6 @@ fn main() {
 /// Workspace root, two levels above this crate.
 fn workspace_root() -> PathBuf {
     package_root().join("..").join("..")
-}
-
-/// Copy each of [`compiled_in_files`] the checkout holds into `$OUT_DIR`,
-/// where `checkout_file!` compiles it in from. A crate built without its
-/// workspace holds none of them, and a library line that compiles one in
-/// names the copy it could not find.
-fn emit_checkout_files() {
-    let workspace = workspace_root();
-    for file in compiled_in_files() {
-        let source = workspace.join(file);
-        if source.is_file() {
-            watch(&source);
-            copy_into_out_dir(&source, file);
-        }
-    }
 }
 
 /// The example of each kind (`forge::kind_catalog::EXAMPLE_DIR`), relative to
@@ -140,7 +131,7 @@ fn emit_template_registry() {
 /// and write them as `$OUT_DIR/template_names.rs`, a static `TEMPLATE_NAMES`
 /// that `reader_names` answers from (`template_names` says why here). A template
 /// is watched by [`emit_embedded_tree`]. A runtime source is read from the copy
-/// [`emit_checkout_files`] made, as `checkout_file!` reads one, so a file the
+/// [`copy_checkout_files`] made, as `checkout_file!` reads one, so a file the
 /// witness does not cover, which nothing would watch, cannot be read.
 fn emit_template_names(templates: &[(String, PathBuf)]) {
     let read = |path: &Path| {

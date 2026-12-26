@@ -4033,6 +4033,7 @@ dependencies = [
  "roxmltree",
  "sce-codegen-build",
  "sce-gen-core",
+ "sce-gen-formal",
  "sce-rust-lua",
  "sce-rust-regexp",
  "sce-rust-runtime",
@@ -4122,9 +4123,6 @@ dependencies = [
 name = "sce-gen-core"
 version = "0.1.0"
 dependencies = [
- "base64ct",
- "dunce",
- "flate2",
  "jsonschema",
  "libxml",
  "minijinja",
@@ -4133,10 +4131,8 @@ dependencies = [
  "quote",
  "regex",
  "roxmltree",
- "rustix",
  "sce-decimal",
  "sce-json-text",
- "sce-rust-crypto",
  "sce-rust-regexp",
  "sce-rust-runtime",
  "sce-tensor-graph-reference",
@@ -4146,15 +4142,41 @@ dependencies = [
  "serde_json",
  "serde_yaml_ng",
  "sha2 0.10.9",
- "signal-hook",
  "syn 2.0.117",
- "tar",
  "tempfile",
  "thiserror 2.0.18",
  "toml",
  "tree-sitter",
  "tree-sitter-swift",
  "yaml-rust2",
+]
+
+[[package]]
+name = "sce-gen-formal"
+version = "0.1.0"
+dependencies = [
+ "base64ct",
+ "dunce",
+ "flate2",
+ "jsonschema",
+ "proc-macro2",
+ "quote",
+ "regex",
+ "rustix",
+ "sce-gen-core",
+ "sce-rust-crypto",
+ "sce-rust-regexp",
+ "sce-rust-runtime",
+ "sce-view-reference",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "signal-hook",
+ "syn 2.0.117",
+ "tar",
+ "tempfile",
+ "thiserror 2.0.18",
+ "toml",
 ]
 
 [[package]]

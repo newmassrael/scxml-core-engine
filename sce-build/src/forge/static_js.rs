@@ -3039,7 +3039,7 @@ fn lowered_algorithms(
 /// An algorithm document, read to be lowered: its model, the directory the
 /// imports it makes are resolved from, and the label a refusal of the document
 /// itself is located in, the path it was read from. The model of a document
-/// reads an algorithm it calls the same way (`crate::formal`).
+/// reads an algorithm it calls the same way (`sce_gen_formal::formal`).
 pub struct ReadAlgorithm {
     pub parsed: ParsedForge,
     pub dir: PathBuf,

@@ -1,0 +1,110 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+#
+# sce-gen-formal — the formal judges of the generator (docs/adr/0245).
+#
+# The model of a document, the proofs and the judges that run them (docs/adr/0115,
+# docs/adr/0146). It stands on the core and below the command line: no reader, check or
+# printer of a document asks it anything, so a change of a judge compiles this crate and
+# the command line, and not the core. A consumer names it by `sce_build::formal`, which
+# the package `sce-build` re-exports. It carries no published version.
+
+[package]
+name = "sce-gen-formal"
+version.workspace = true
+edition.workspace = true
+# The core's own, which a build of this crate compiles.
+rust-version = "1.88"
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "The formal judges of the SCXML code generator sce-build"
+publish = false
+
+# The generator's crates are read by its own developers, so the rustdoc gate
+# (scripts/gates/rustdoc-links.sh) documents them with their private items, and
+# their docs link to them (src/lib.rs allows rustdoc::private_intra_doc_links).
+[package.metadata.sce]
+document-private-items = true
+
+[dependencies]
+# The readers a judge reads a document by, and the text a lane prints of it. Its defaults
+# are forwarded by the table below.
+sce-gen-core = { path = "../../src", default-features = false }
+# The Appendix D core and the reader of a recorded run: a model's transitions are held to
+# the order a machine takes them in, and a run to the form it was written in. `std` alone,
+# as the core asks for it.
+sce-rust-runtime = { path = "../../../backends/rust/runtime", default-features = false, features = ["std"] }
+# The reference evaluator of a view (docs/adr/0151, D11), whose trees the model of one is
+# written from.
+sce-view-reference = { path = "../../../backends/rust/view-reference" }
+# The regular expressions of docs/adr/0149: the automaton of a literal, which the module of
+# a document holds as a table.
+sce-rust-regexp = { path = "../../../backends/rust/regexp", features = ["build"] }
+# The manifests a judge reads and the records it writes. `float_roundtrip` as the core asks
+# for it, whose manifest says why.
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+# The words of a module of TLA+, of a proof and of what a tool printed.
+regex = "1"
+# Derive macros for std::error::Error — the errors of a judge
+thiserror = "2"
+# A resolved path without Windows' verbatim prefix, so the workspace a judge of seams is given
+# compares with the paths cargo says of it (`formal::seams`).
+dunce = "1"
+# SHA-256 of what a judge read, by which a discharge and a verdict are kept.
+sha2 = { workspace = true }
+# The manifest and the lock file of a workspace a judge of seams is given its packages of
+# (`formal::seams::packages`).
+toml = "0.8"
+# The one Ed25519 of the workspace's hosts, which checks the signature of a discharge an executor
+# of the integrator attests (docs/adr/0169, D6, `formal::attestation`), and RustCrypto's base64
+# its envelope is written in. Only the `cli` feature takes them: the judge is the command
+# line's, and the crypto crate draws the operating system's randomness, which a browser build of
+# this crate has none of.
+sce-rust-crypto = { path = "../../../backends/rust/crypto", optional = true }
+base64ct = { version = "1.8", features = ["alloc"], optional = true }
+# The archive a registry serves of a package, a gzipped tar, unpacked where a
+# judgement of seams is given its packages as declared inputs
+# (`formal::seams::packages`, docs/adr/0238, order step 3), by the two crates cargo
+# itself packs and unpacks one with. Of the command alone (`cli`), so no build
+# script that links this crate builds them. `rust_backend` is flate2 with no C, and
+# tar without the extended attributes no package's archive holds.
+flate2 = { version = "1", default-features = false, features = ["rust_backend"], optional = true }
+tar = { version = "0.4", default-features = false, optional = true }
+# The body of a seam, read as Rust and held to the completeness condition (`formal::seam_rule`,
+# docs/adr/0170, D5), and printed into what Verus reads (`formal::seam_verus`).
+syn = { version = "2", features = ["parsing", "full", "visit", "visit-mut", "printing"] }
+quote = "1"
+proc-macro2 = { version = "1", features = ["span-locations"] }
+
+[target.'cfg(unix)'.dependencies]
+# A judge that a signal ends leaves no directory of a run and no process of a
+# tool behind (`formal::ending`): `signal-hook` takes the signal
+# on a thread of its own, where removing them may run, and then ends the
+# process as the signal would have; `rustix` gives each tool its own process
+# group, ends it, and locks a run's directory, so another judge never removes
+# one whose run is still going.
+signal-hook = { version = "0.3", default-features = false, features = ["iterator"] }
+rustix = { version = "1", features = ["process", "fs"] }
+
+[build-dependencies]
+# The build script reads `generator_witness.rs` for the list of the files it copies, which
+# digests by the same file.
+sha2 = { workspace = true }
+
+[features]
+# The core's own defaults and none of this crate's, so that a build of either package with its
+# defaults compiles one core. The package `sce-build` forwards both features.
+default = ["sce-gen-core/default"]
+# What the judges the command line alone runs need beside the others'.
+cli = ["sce-rust-crypto", "base64ct", "flate2", "tar"]
+
+[dev-dependencies]
+# Holds each record a judge writes to its published schema (`schemas/`).
+jsonschema = { version = "0.18", default-features = false, features = ["draft202012"] }
+# The directory a test lays the files of a manifest out in.
+tempfile = "3"
+
+[lints]
+workspace = true

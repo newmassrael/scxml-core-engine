@@ -13,7 +13,7 @@ name: Formal Traces
 # carries what the generator builds with (its JDK is the Kotlin lanes', and no
 # formal judge runs on it); the gate fetches the pinned tools there with
 # `sce-codegen formal install` and admits them by the digests
-# sce-build/src/formal/toolchain.json pins, into the image's home, which is
+# tools/formal/toolchain.json pins, into the image's home, which is
 # cached under a key made of that file.
 #
 # ## Why in parts
@@ -26,7 +26,7 @@ name: Formal Traces
 # StaticOverflow, 296 to 407 s for StaticWrappingCounter and 150 to 210 s for
 # StaticHostCall. The seven lanes' runs of a document are the same run, and one
 # judgement makes each run of a checker once, so the judge's parts
-# (`shard_runs` in sce-build/src/formal/traces.rs) keep every run of one model
+# (`shard_runs` in sce-build/crates/formal/src/formal/traces.rs) keep every run of one model
 # under one configuration in one part: eight units today, the six documents,
 # the run of StaticOverflow declared without `AdditionChecked` and the observed
 # runs of ObservedCalls, one job each. The runs of the door of host handles
@@ -55,8 +55,9 @@ on:
     branches: [ main, develop ]
     paths:
       - 'docs/formal/**'
-      - 'sce-build/src/formal/**'
+      - 'sce-build/crates/formal/**'
       - 'sce-build/crates/facade/formal/**'
+      - 'tools/formal/**'
       - 'sce-build/src/run_trace.rs'
       - 'sce-build/src/observed_run.rs'
       - 'sce-build/tests/fixtures/formal_events/**'
@@ -71,8 +72,9 @@ on:
     branches: [ main ]
     paths:
       - 'docs/formal/**'
-      - 'sce-build/src/formal/**'
+      - 'sce-build/crates/formal/**'
       - 'sce-build/crates/facade/formal/**'
+      - 'tools/formal/**'
       - 'sce-build/src/run_trace.rs'
       - 'sce-build/src/observed_run.rs'
       - 'sce-build/tests/fixtures/formal_events/**'
@@ -91,7 +93,7 @@ concurrency:
 
 jobs:
   # The recorded runs of docs/formal/traces.json in eight parts, one job each:
-  # `shard_runs` in sce-build/src/formal/traces.rs gives each model under each
+  # `shard_runs` in sce-build/crates/formal/src/formal/traces.rs gives each model under each
   # of its configurations a part of its own when there are as many parts as
   # those, and `the_parts_of_this_repositorys_traces_manifest_hold_every_run_once`
   # in sce-build/tests/formal_judge.rs holds the manifest to that count. A
@@ -146,7 +148,7 @@ jobs:
             ~/.cache/sce-gate-containers/formal-traces/home/.local/tlc
           # What a procedure puts in a place is its own as much as the pins': the
           # key reads both, as a build machine's tool store does.
-          key: tlc-apalache-${{ hashFiles('sce-build/src/formal/toolchain.json', 'sce-build/src/formal/install/java.sh', 'sce-build/src/formal/install/tlc.sh', 'sce-build/src/formal/install/source_of_commit.sh', 'sce-build/src/formal/install/apalache.sh') }}
+          key: tlc-apalache-${{ hashFiles('tools/formal/toolchain.json', 'tools/formal/install/java.sh', 'tools/formal/install/tlc.sh', 'tools/formal/install/source_of_commit.sh', 'tools/formal/install/apalache.sh') }}
 
       - name: Formal traces gate
         env:

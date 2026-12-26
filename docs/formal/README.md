@@ -70,7 +70,8 @@ with the corpus's verdict (`NeverFails`, `Passes`) as properties. Their configur
 `models.json` are written by hand. Regenerate them with `scripts/regen_all_committed_trees.sh document-models`, never
 edit them; `regen-reproduces` holds them to their documents. A document carrying a construct the generator has no
 translation for (an `<invoke>` of a child session or of a peer, a `<log>`, a string, `In()`, ...: `Construct` in
-`sce-build/src/formal/document_model.rs` is the list) is refused by name with `formal/no-translation` and has no model, never a model of part of it.
+`sce-build/crates/formal/src/formal/document_model.rs` is the list) is refused by name with `formal/no-translation`
+and has no model, never a model of part of it.
 
 A model is of one machine, and a document carrying feature conditions (ADR 0057) is a machine only once the features
 it is built with are named: `sce-codegen model <document> --features <list>` writes the model of the variant they
@@ -137,7 +138,7 @@ A document's author states what a machine promises in a document of its own, `sc
 search of it is made over in another, `sce:kind="exploration"`; neither is part of the machine's document, which a build
 reads and an author edits. `sce-codegen formal properties --properties <document> --exploration <document>` writes the
 machine's model as `sce-codegen model` does, and beside it a module of the properties
-(`sce-build/src/formal/properties.rs`): an observation at the end of each macrostep (the event it took, the states the
+(`sce-build/crates/formal/src/formal/properties.rs`): an observation at the end of each macrostep (the event it took, the states the
 machine is in, the data it publishes and the sends out of its session the macrostep told), each observer a statechart of its own over Appendix D that takes every
 observation's event as its event, and each guarantee as the formula of its form. Appendix D is compiled into the
 generator (`document_model::SEMANTICS_MODULES`), so the judge stages the semantics the model was written against. An
@@ -238,7 +239,7 @@ observer calls no host: an `<sce:action>` of one is refused.
 
 - **A violation is a scenario** (D15, and D8's converse). The properties module names each kind of step by an action of
   its own (`PStart`, `PEventless`, `PInternal`, `PExternal`, `PStop`, `PArrive`, `PDueAny`), so the behaviour TLC
-  reports says which step of Appendix D each state was reached by; `sce-build/src/formal/behaviour.rs` reads it back as
+  reports says which step of Appendix D each state was reached by; `sce-build/crates/formal/src/formal/behaviour.rs` reads it back as
   a run in the run trace format, with the events the environment put on the external queue as its `inputs` (each an
   `arrive` or a delayed send come `due`, after the count of steps over when it came) and, for a run that ends in a
   cycle, the step the `cycle` starts at. The record holds it with the verdict; a violation whose behaviour is not read
@@ -249,7 +250,7 @@ observer calls no host: an `<sce:action>` of one is refused.
   `settles.scenario.json` for a machine that does not settle again, `capacities.scenario.json` for a step that
   passes a declared capacity).
 - **Every lane replays it.** A lane's harness gives the machine a scenario's inputs, on a manual clock, with its trace
-  port on, and records the run the port is told as `<req>.<lane>.json` beside it; `sce-build/src/formal/replay.rs`
+  port on, and records the run the port is told as `<req>.<lane>.json` beside it; `sce-build/crates/formal/src/formal/replay.rs`
   judges each such run to be the scenario's, step for step, the configurations as sets. Every lane replays the
   fixture's scenarios, each with the fixture's machine generated in its test tree and its trace port on (D8), and
   `sce-build/tests/a_scenario_is_the_run_of_every_lane.rs` holds each lane's runs to them without TLC:
@@ -267,7 +268,7 @@ observer calls no host: an `<sce:action>` of one is refused.
   can, so a scenario whose environment put an event on the queue in the middle of a macrostep that also sends to its
   own external queue, whose model made a later delayed send due before an earlier one, or made sends of one deadline
   due around another event, is one no harness replays as the model ran it, and the judge finds the runs part.
-- **Coverage.** `--coverage` alters the machine in each way of a closed list (`sce-build/src/formal/coverage.rs`: a
+- **Coverage.** `--coverage` alters the machine in each way of a closed list (`sce-build/crates/formal/src/formal/coverage.rs`: a
   transition's condition made false, which takes it out, or made true; an action taken out; the event an action sends
   or raises changed to one no transition names; the value an `<assign>` writes changed, an integer by one more and a
   boolean to its negation) and judges every guarantee that held over each altered machine. A guarantee no alteration
@@ -545,7 +546,7 @@ still, and that it stays possible that the post stands or the gate is closed hol
 **A machine that starts a child** (docs/adr/0214, the amendment of 2026-12-09, S20 to S28). The properties module of a
 machine whose document invokes another holds each `<invoke>` of a SCXML document beside it as a copy of that document's
 flat module, `C<n> == INSTANCE ... WITH` over the variables `c<n>_...`, numbered in pre-order over the tree of
-invocations (`sce-build/src/formal/properties/children.rs`). Whether a child runs is a field of its parent's model,
+invocations (`sce-build/crates/formal/src/formal/properties/children.rs`). Whether a child runs is a field of its parent's model,
 `_x_invoked_<k>`, set as its start is handed to it, cleared as its session ends and as its state exits; a send to
 `#_<id>` with no delay is the output where the child runs and `error.communication` where it does not. A step that
 starts a child or sends one an event puts the hand-off on `handing`, a hand-off is made only where no session below
@@ -668,7 +669,7 @@ guarantee of the two is not judged.
 ## A machine's paths as its tests (D16)
 
 `sce-codegen formal paths --properties <document> --exploration <document> --suite <dir>` chooses the paths of a
-machine's model that every lane replays as its tests (`sce-build/src/formal/paths.rs`, docs/adr/0156, D16 and its
+machine's model that every lane replays as its tests (`sce-build/crates/formal/src/formal/paths.rs`, docs/adr/0156, D16 and its
 amendment). The method is the trap property's (Gargantini and Heitmeyer, 1999): each row of the machine's transition
 table, a written transition by its source state and its place among that state's transitions, is a goal, and its trap
 says that the goal is never met where the machine is quiet. TLC's counterexample to a trap, searched breadth first with
@@ -811,7 +812,7 @@ is inductive only beside `x = y`.
 A statechart that calls a seam (ADR 0170, the amendment of order step 8) is composed with the seam's contract as its
 environment: each call is a step of the semantics, `Call`, that takes any answer `Invoke` allows from the state the
 seam is in (`services`), the contract read by the one translation the contract module writes it in
-(`sce-build/src/formal/seam_model.rs`). The precondition is the chart's obligation, `CallsKeepPreconditions`, checked at
+(`sce-build/crates/formal/src/formal/seam_model.rs`). The precondition is the chart's obligation, `CallsKeepPreconditions`, checked at
 every call; the chart's own properties are judged under the seam's guarantee, the part `SeamsKeepContracts` of the
 document's flat module, whose run without it shows what they rest on. The fixture
 `sce-build/tests/fixtures/formal_seam_call` is such a chart, judged by its own manifest. A host-run `<invoke>` of a
@@ -827,7 +828,7 @@ same fixture is such a chart.
 
 `sce-codegen formal models --manifest docs/formal/models.json` (`--only <module>` for one, `--shard k/N` for a part,
 `--units runs` or `--units symbolic` for one kind of unit, `--units parse` for no run) checks every model as `models.json` declares it, with the
-TLC the judge pins by digest (`sce-build/src/formal/toolchain.json`, printed by `sce-codegen formal toolchain`), run on
+TLC the judge pins by digest (`tools/formal/toolchain.json`, printed by `sce-codegen formal toolchain`), run on
 the Java runtime pinned with it (Eclipse Temurin's JRE 21, run by its path and never a `java` a search path finds).
 `sce-codegen formal install` fetches
 the pinned tools and admits each by its digest, the runtime with TLC or Apalache; a judge never fetches. `--tool` names
@@ -842,7 +843,7 @@ memory available), never by the tool's launcher or the machine. The judge is
 one command of the code generator (docs/adr/0146), which another repository runs on its own manifest at the revision it
 pins, as this one does; `sce-build/tests/fixtures/formal_consumer` is a manifest shaped like a consumer's, judged by the
 same gate, and what such a repository writes is "A repository's own models and runs" below. The judge's own checks are
-the unit tests of `sce-build/src/formal` and `sce-build/crates/facade/formal`.
+the unit tests of `sce-build/crates/formal/src/formal` and `sce-build/crates/facade/formal`.
 
 A judgement is made of units (docs/adr/0226): the declaration of the manifest, judged every time over every file beside it
 and every file its imports read, and each run of TLC, inductive run, Houdini entry and symbolic run, each judged over
@@ -1275,7 +1276,7 @@ is the judgement's time, up to about 1300 s for `W3CTest570`, so the gate `forma
 A run seen from outside is `traces.json`'s `observed` (ADR 0190): a file of the observed run format
 (`schemas/sce-observed-run.v1.schema.json`, `sce-build/src/observed_run.rs`) that states only what was seen at the
 chart's boundary, the events it received, the calls of its host it made (an `<sce:action>`) and the events it sent
-out, each perhaps at a time. The judge writes a module (`sce-build/src/formal/observed.rs`) whose cursor moves only on
+out, each perhaps at a time. The judge writes a module (`sce-build/crates/formal/src/formal/observed.rs`) whose cursor moves only on
 what can be seen: a step of the interpreter is hidden but for its calls (`told.called`), which are shown one at a time
 before anything else happens, each the observation at the cursor; an event from outside is the receive at the cursor;
 a delayed send that comes due is hidden but for an output it tells. TLC chooses the hidden steps, which the model's finite state space bounds, and
@@ -1293,7 +1294,7 @@ altered, and a run declared with `refused_at` must be refused at that observatio
 
 A run of a door's tables of host handles is `traces.json`'s `doors` (ADR 0111, D3, as amended 2026-12-06): a file of
 the run trace format whose `handles` say each step the door's tables took, which a lane's contract observer told its
-run's trace (the Rust lane's `Tracing`). The judge (`sce-build/src/formal/traces/door.rs`) writes each as the action of
+run's trace (the Rust lane's `Tracing`). The judge (`sce-build/crates/formal/src/formal/traces/door.rs`) writes each as the action of
 `HostHandle` its op names, at the entry of its handle: the declaration names which of the run's kinds is the model's
 sessions and which its subscribers, a handle's slot is its entry among them, and the configuration's `Cs` and `Cb`
 bound both. A `take` is held to the session it names, a `take-end` and a `flush` to the end at the head of the inbox
@@ -1309,8 +1310,8 @@ the run whose host dropped a handle is a behaviour under `HostHandle_with_drops.
 among the machine's steps, is no state of the door's model, and the judge reads none.
 
 A run of code that is no document's is `traces.json`'s `events` (ADR 0211, D8 to D12): a file of the event run format
-(`schemas/sce-event-run.v1.schema.json`, `sce-build/src/formal/event_run.rs`), read as a behaviour of a model a person
-wrote through a map module its repository writes. The judge (`sce-build/src/formal/traces/events.rs`) knows nothing of
+(`schemas/sce-event-run.v1.schema.json`, `sce-build/crates/formal/src/formal/event_run.rs`), read as a behaviour of a model a person
+wrote through a map module its repository writes. The judge (`sce-build/crates/formal/src/formal/traces/events.rs`) knows nothing of
 the model: it writes the cursor every trace module has (`traces/cursor.rs`, which writes a door's and a link table's
 too), applies the map's step to the event at the cursor, and holds every step to the model's next-state relation, so
 no map makes it accept a run the model has not. This repository declares none in `docs/formal/traces.json`; the
@@ -1323,7 +1324,7 @@ a digit and written in hex after `_` where not), which a configuration cannot wr
 `models.json`, and a model of `quantities.json`) states them instead as `outside`, each as the document spells its
 name (`"outside": ["session.open", "go"]`); the judge writes beside the staged sources a module
 `<configuration>_Outside` that extends the model and defines `OutsideEvents` as the model writes event values
-(`sce-build/src/formal/outside.rs`, with the generator's own printer), checks the run over it, and stages the
+(`sce-build/crates/formal/src/formal/outside.rs`, with the generator's own printer), checks the run over it, and stages the
 configuration with `Outside <- OutsideEvents` in its `CONSTANTS`. `MaxOutside` stays as the configuration gives it,
 but for a recorded run, which the judge gives as many events from outside as it has external steps, as it gives an
 observed run its receives, so a run of any length is judged under the configuration of its model's own runs.

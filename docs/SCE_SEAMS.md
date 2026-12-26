@@ -1352,7 +1352,7 @@ unassigned.
 
 ### 6.2 The tools
 
-The judge runs only pinned tools, each admitted by its digest, as `sce-build/src/formal/toolchain.json` pins them
+The judge runs only pinned tools, each admitted by its digest, as `tools/formal/toolchain.json` pins them
 (`sce-codegen formal toolchain` prints them):
 
 | Tool | Pin | Runs on | Judges |
@@ -1499,7 +1499,7 @@ a seam document an implementation is held to, whole but for its comments, and th
 mutants, as checks: a commit that changes one changes nothing else but documents (`docs/**.md`) and names its reason in
 a bullet `- Spec: <why>` of its message, and the regenerated units come in a commit after it. What is added (a new seam,
 a new implementation) is no change of a check, and a body, its abstraction and its invariant are no check at all: the
-judge of seams holds them (D6, "Isolation"; `sce-build/src/formal/isolation.rs`).
+judge of seams holds them (D6, "Isolation"; `sce-build/crates/formal/src/formal/isolation.rs`).
 
 ### 6.6 A body held to its signatures downstream
 
@@ -1559,7 +1559,7 @@ calls; its fixture is `sce-build/tests/fixtures/formal_seam_call`, a chart `door
   does (ADR 0243 D1). A precondition the call checks is refused at the start, as before. `Waiter.tla`, of
   `waiter.scxml` beside `door.scxml`, passes with the part and waits forever without it.
 - **The contract is the contract module's.** A clause is translated once, as the contract module writes it
-  (`sce-build/src/formal/seam_model.rs`), and an integer is explored over `IntValues` within its type's range
+  (`sce-build/crates/formal/src/formal/seam_model.rs`), and an integer is explored over `IntValues` within its type's range
   (item 4). `sce-codegen contract-module <seam>` writes a seam's contract module on standard output, and `--config` the
   configuration of the run that explores it; `docs/formal/LinkTx.tla` is `link_tx`'s, committed and declared in
   `docs/formal/models.json` as a run that states no property ("Amended in order step 2", item 13).

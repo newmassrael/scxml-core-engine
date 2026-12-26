@@ -9894,7 +9894,7 @@ pub enum ConcatOperand {
 }
 
 /// How an operand of the type `ty` reaches the text a concatenation makes: the one
-/// reading every lane joins by, and the model of a document too (`crate::formal`).
+/// reading every lane joins by, and the model of a document too (`sce_gen_formal::formal`).
 pub fn concat_operand(ty: InferredType) -> ConcatOperand {
     match ty {
         InferredType::Str => ConcatOperand::Text,

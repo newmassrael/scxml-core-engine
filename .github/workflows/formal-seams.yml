@@ -12,7 +12,7 @@ name: Formal Seams
 # against, which is not the release this repository builds with
 # (rust-toolchain.toml) and which no other lane needs, the pinned Verus and the
 # release it runs on, which formal-proofs.yml needs too, and the pinned CBMC
-# for the C11 bodies. All five are pinned by sce-build/src/formal/toolchain.json.
+# for the C11 bodies. All five are pinned by tools/formal/toolchain.json.
 # The gate runs in the host image (tools/ci-images/host, docs/adr/0145): the
 # runner installs both releases here, which scripts/gate mounts into the image
 # with every release under ~/.local/rust, and the gate fetches Kani, Verus and
@@ -38,8 +38,9 @@ on:
     branches: [ main, develop ]
     paths:
       - 'docs/formal/seams.json'
-      - 'sce-build/src/formal/**'
+      - 'sce-build/crates/formal/**'
       - 'sce-build/crates/facade/formal/**'
+      - 'tools/formal/**'
       - 'sce-build/src/forge/generator/seam_contract.rs'
       - 'sce-build/src/forge/generator/seam_harness.rs'
       - 'sce-build/src/forge/generator/seam_harness_c11.rs'
@@ -93,8 +94,9 @@ on:
     branches: [ main ]
     paths:
       - 'docs/formal/seams.json'
-      - 'sce-build/src/formal/**'
+      - 'sce-build/crates/formal/**'
       - 'sce-build/crates/facade/formal/**'
+      - 'tools/formal/**'
       - 'sce-build/src/forge/generator/seam_contract.rs'
       - 'sce-build/src/forge/generator/seam_harness.rs'
       - 'sce-build/src/forge/generator/seam_harness_c11.rs'
@@ -190,18 +192,18 @@ jobs:
             ~/.local/rust
           # What a procedure puts in a place is its own as much as the pins': the
           # key reads both, as a build machine's tool store does.
-          key: seams-tools-${{ hashFiles('sce-build/src/formal/toolchain.json', 'sce-build/src/formal/install/kani.sh', 'sce-build/src/formal/install/verus.sh', 'sce-build/src/formal/install/cbmc.sh', 'scripts/install_rust.sh') }}
+          key: seams-tools-${{ hashFiles('tools/formal/toolchain.json', 'tools/formal/install/kani.sh', 'tools/formal/install/verus.sh', 'tools/formal/install/cbmc.sh', 'scripts/install_rust.sh') }}
 
       # The nightly the pins name, read from them as they are compiled in.
       - name: Install the Rust release Kani runs on
         run: |
-          release="$(python3 -c 'import json; print(json.load(open("sce-build/src/formal/toolchain.json"))["kani"]["toolchain"])')"
+          release="$(python3 -c 'import json; print(json.load(open("tools/formal/toolchain.json"))["kani"]["toolchain"])')"
           bash scripts/install_rust.sh --declared "$release"
 
       # The release Verus runs on, for the body of a pure seam.
       - name: Install the Rust release Verus runs on
         run: |
-          release="$(python3 -c 'import json; print(json.load(open("sce-build/src/formal/toolchain.json"))["verus"]["toolchain"])')"
+          release="$(python3 -c 'import json; print(json.load(open("tools/formal/toolchain.json"))["verus"]["toolchain"])')"
           bash scripts/install_rust.sh --declared "$release"
 
       - name: Formal seams gate

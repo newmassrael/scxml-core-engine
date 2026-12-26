@@ -4316,7 +4316,7 @@ fn render_yaml_value(v: &serde_yaml_ng::Value) -> String {
 /// document the deployment places no machine on leaves a build with
 /// ([`build_resolved_targets`]); a reader that takes a document for a machine
 /// of the deployment without making its transport asks here too
-/// (`crate::formal::document_model::read_document`).
+/// (`sce_gen_formal::formal::document_model::read_document`).
 pub fn find_machine_bindings<'a>(
     deploy: &'a DeployConfig,
     machine_name: &str,

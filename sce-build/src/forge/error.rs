@@ -2281,7 +2281,7 @@ pub enum ValidationError {
     },
 
     /// docs/adr/0169, D3: a document of the set judged uses a construct of
-    /// D3's table (`crate::formal::requires::ROWS`), and no document of the
+    /// D3's table (`sce_gen_formal::formal::requires::ROWS`), and no document of the
     /// set declares the property the table names for it. `subject` is the
     /// construct as the document writes it, `construct` and `property` the
     /// row of the table, and `declaration` the declaration that is missing and

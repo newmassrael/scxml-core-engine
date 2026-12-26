@@ -59,7 +59,7 @@
               "backends/rust/forge-runtime/**", "backends/rust/crypto/**",
               "backends/rust/session-store/**",
               "stdlib/**", "tools/codegen/**", "schemas/**",
-              "docs/formal/**",
+              "docs/formal/**", "tools/formal/**",
               "backends/go/tests/go.sum", "backends/go/tests/harness/**",
               "backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt",
               "backends/kotlin/test-harness/src/main/**",
