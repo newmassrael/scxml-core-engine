@@ -164,6 +164,13 @@ fn positions(parsed: &ParsedForge) -> Vec<Position> {
                     message.source_line,
                 )
             })
+            .chain(port.map_parameters.iter().map(|parameter| {
+                Position::nowhere(
+                    format!("map parameter '{}'", parameter.id),
+                    parameter.parameter_type.written(),
+                    parameter.source_line,
+                )
+            }))
             .collect(),
         ForgeDocument::TestSuite(suite) => suite
             .module_parameters

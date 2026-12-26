@@ -2129,10 +2129,10 @@ Where the sections above are silent, the change that builds the type decides, an
 1. **A root of another kind** is `wrongKind` whatever it holds: a string of any length or one with a U+0000 in it is no
    object before it is anything else.
 2. **The refusal of a place** (A1) is `generate/unsupported-feature`, naming the place, the type and where it may stand.
-   Four places keep the code of the older rule that already refused them: the key of a map or a set
-   (`validation/map-key-type`), a module's parameter of a test suite and a bound of 0 in any of the three brackets
-   (`validation/attribute-rule-violated`), and a statechart variable that is neither `optional` nor given a value
-   (`scxml/static-datamodel-rule`). A test template, the message of a test port, a `<log>` and the value a deployment
+   Five places keep the code of the older rule that already refused them: the key of a map or a set
+   (`validation/map-key-type`), a module's parameter of a test suite, a map parameter of a test port and a bound of 0 in
+   any of the three brackets (`validation/attribute-rule-violated`), and a statechart variable that is neither
+   `optional` nor given a value (`scxml/static-datamodel-rule`). A test template, the message of a test port, a `<log>` and the value a deployment
    gives a variable refuse it too, and a machine under the data model `ecmascript` or `null` imports no schema that
    holds one, since its script engine holds a number as a double.
 3. **An argument of a host's method** (`<sce:action>`) is refused as `validation/native-action-argument`: the method
