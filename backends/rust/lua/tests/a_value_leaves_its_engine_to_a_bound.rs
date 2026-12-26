@@ -48,6 +48,9 @@ fn depth_of(value: &ScriptValue) -> usize {
         | ScriptValue::Double(_)
         | ScriptValue::String(_)
         | ScriptValue::Dom(_) => 0,
+        ScriptValue::Json(text) => {
+            panic!("the engine answers its own values, not a text of JSON: {text}")
+        }
     }
 }
 
