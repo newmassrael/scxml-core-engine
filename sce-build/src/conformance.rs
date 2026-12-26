@@ -1388,14 +1388,6 @@ pub enum FixtureSpec {
         /// ([`lang_supports_fixture`]). Never present in fixtures.json.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         may_fail: bool,
-        /// Derived at harness-rendering time: the algorithm builds the text it
-        /// returns in a text buffer (docs/adr/0184, D3), read with the parse
-        /// the generator reads. C11 writes such a text into a destination its
-        /// caller holds, `<fn>_text_t`, and answers whether it was written, so
-        /// its harness holds one and reads the text there. Never present in
-        /// fixtures.json.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        builds_text: bool,
         /// Derived at harness-rendering time: the algorithm builds working lists
         /// (SCE_FORGE.md §4.12, v2), takes a list whole from a call, or calls an
         /// algorithm that holds work ([`crate::forge::static_imports::holds_work`]),
@@ -2424,21 +2416,12 @@ impl Manifest {
                     function,
                     has_test_vectors,
                     may_fail,
-                    builds_text,
                     holds_work,
                 } => {
                     if *may_fail {
                         return Err(format!(
                             "fixture {}: algorithm `may_fail` is derived from the \
                              SCXML (<sce:return may-fail>); remove it from fixtures.json",
-                            f.name
-                        ));
-                    }
-                    if *builds_text {
-                        return Err(format!(
-                            "fixture {}: algorithm `builds_text` is derived from the \
-                             SCXML (a text buffer, docs/adr/0184 D3); remove it from \
-                             fixtures.json",
                             f.name
                         ));
                     }
@@ -6379,12 +6362,10 @@ pub fn render_harness(
                 function,
                 has_test_vectors,
                 may_fail,
-                builds_text,
                 holds_work,
             } => {
                 *has_test_vectors = has_test_vectors_in_file(&document)?;
                 *may_fail = read_algorithm_may_fail(&document, &fixture_name)?;
-                *builds_text = read_algorithm_builds_text(&document, &fixture_name)?;
                 *holds_work = read_algorithm_holds_work(&document, &fixture_name)?;
                 // A record's fields come from its event-schema document, as
                 // this language spells them.

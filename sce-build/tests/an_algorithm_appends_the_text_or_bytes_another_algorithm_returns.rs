@@ -1432,6 +1432,46 @@ const FRAMING: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 </scxml>
 "#;
 
+/// A transform that measures the byte string [`u32_bytes`] returns.
+const MEASURING: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="transform" name="measuring">
+  <sce:import kind="algorithm" src="u32_bytes.scxml" as="U32"/>
+  <datamodel>
+    <data id="id" sce:type="uint32" sce:direction="in"/>
+    <data id="size" sce:type="uint32" sce:direction="out" expr="len(U32(id))"/>
+  </datamodel>
+</scxml>
+"#;
+
+/// A C11 algorithm writes a text and a byte string into a destination its caller
+/// holds (docs/adr/0082; docs/adr/0184, D1), which no document that is no
+/// algorithm holds one of: the call is refused by the return. Turns red where
+/// the call is generated, which hands the function no destination and does not
+/// compile.
+#[test]
+fn a_document_that_is_no_algorithm_cannot_call_one_on_c11() {
+    let refused = [
+        "which it writes into a destination its caller holds",
+        "on C11 no document that is no algorithm hands it one",
+    ];
+    no_other_document_calls_label_of(Language::C11, &refused);
+    let said = lane_said(Language::C11, "measuring", MEASURING);
+    assert_eq!(
+        said.code,
+        DiagnosticCode::ExpressionUnsupportedConstruct,
+        "{}",
+        said.message
+    );
+    for piece in ["`U32`", "returns bytes[8], "].iter().chain(&refused) {
+        assert!(
+            said.message.contains(piece),
+            "no `{piece}`: {}",
+            said.message
+        );
+    }
+}
+
 /// An algorithm of these lanes answers a text beside the failure of one past its
 /// bound (docs/adr/0184, D1), and a document that is no algorithm receives no
 /// failure: the call of one from a transform, a condition or a validator is

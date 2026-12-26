@@ -235,6 +235,18 @@ static inline bool sce_forge_algorithm_text_append(char *text, size_t *len, size
     return sce_forge_algorithm_text_append_bytes(text, len, capacity, src, sce_text_length(src));
 }
 
+/* The text `src`, its bytes up to its terminator, written whole over what the
+ * destination held, or false with the destination as its caller handed it where
+ * `src` holds more than `capacity` bytes. `src` is no part of the destination. */
+static inline bool sce_forge_algorithm_text_assign(char *text, size_t *len, size_t capacity, const char *src) {
+    const size_t n = sce_text_length(src);
+    if (n > capacity) {
+        return false;
+    }
+    *len = 0u;
+    return sce_forge_algorithm_text_append_bytes(text, len, capacity, src, n);
+}
+
 /* The code point `code_point` appended as its UTF-8 bytes, all of them or none. */
 static inline bool sce_forge_algorithm_text_append_code_point(char *text, size_t *len, size_t capacity,
                                                               uint32_t code_point) {

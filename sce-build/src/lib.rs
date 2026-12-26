@@ -11294,11 +11294,11 @@ fn validate_and_enrich_imports(
                 // holds it for every call it makes of it.
                 ctx.holds_work =
                     forge::static_imports::holds_work(&doc, &parsed.imports, &callee_base);
-                // docs/adr/0184, D1: a Rust algorithm writes such a value into
-                // a destination its caller holds. An algorithm's body hands it
-                // the room of a buffer it declares (docs/adr/0210, D8); a
-                // document that is no algorithm declares none, so its call is
-                // refused by that return. A C++, a Go, a Kotlin, a Python and a
+                // docs/adr/0184, D1: a Rust and a C11 algorithm write such a
+                // value into a destination its caller holds. A Rust algorithm's
+                // body hands it the room of a buffer it declares (docs/adr/0210,
+                // D8); a document that is no algorithm declares none, so its call
+                // is refused by that return. A C++, a Go, a Kotlin, a Python and a
                 // Swift algorithm answer a text beside the failure of one past
                 // its bound, a failure no such document receives; each answers a
                 // byte string by value.
@@ -11310,6 +11310,12 @@ fn validate_and_enrich_imports(
                                 "returns {}, which it writes into a destination its caller holds: \
                                  on Rust an algorithm's body alone hands it one, the buffer its \
                                  value is appended to whole (docs/adr/0210, D2)",
+                                returned.written
+                            )),
+                            generator::Language::C11 => Some(format!(
+                                "returns {}, which it writes into a destination its caller holds: \
+                                 on C11 no document that is no algorithm hands it one \
+                                 (docs/adr/0184, D1)",
                                 returned.written
                             )),
                             generator::Language::Cpp
@@ -11331,7 +11337,6 @@ fn validate_and_enrich_imports(
                             | generator::Language::Kotlin
                             | generator::Language::Go
                             | generator::Language::Python
-                            | generator::Language::C11
                             | generator::Language::Swift => None,
                         });
                 ctx.enum_slots =

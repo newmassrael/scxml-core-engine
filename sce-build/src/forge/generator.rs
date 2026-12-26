@@ -63507,7 +63507,7 @@ fn c11_result_struct(members: &str, primary_symbol: &str, may_fail: bool) -> Str
 }
 
 /// C11's `<symbol>_take` of an algorithm that may fail and returns a number, a
-/// `bool`, a value of an enum, a text or an optional one of them, whose
+/// `bool`, a value of an enum, or an optional one of them or of a text, whose
 /// function writes it through the caller's pointer and answers whether it did
 /// (docs/adr/0175, D11): the expression's view of a call, which takes the
 /// caller's failure record and every parameter that takes a value, `params` as
@@ -63603,11 +63603,10 @@ pub(crate) fn c11_bytes_destination_type(primary_symbol: &str) -> String {
     format!("{primary_symbol}_bytes_t")
 }
 
-/// The C11 type of the destination an algorithm that builds its text in a text
-/// buffer writes it into, `{ char text[M + 1]; size_t len; }` (docs/adr/0184,
-/// D1 and D3): the byte string's shape, with the terminator after the `M` bytes
-/// so the caller reads the text as every C text is read. Held where its caller
-/// chooses.
+/// The C11 type of the destination an algorithm that returns a text writes it
+/// into, `{ char text[M + 1]; size_t len; }` (docs/adr/0184, D1 and D3): the
+/// byte string's shape, with the terminator after the `M` bytes so the caller
+/// reads the text as every C text is read. Held where its caller chooses.
 pub(crate) fn c11_text_destination_type(primary_symbol: &str) -> String {
     format!("{primary_symbol}_text_t")
 }
@@ -63665,11 +63664,12 @@ struct ReturnChannel<'a> {
     /// other backend and for every other return.
     cpp_text: Option<CppTextAnswer>,
     /// The bound of the text the algorithm returns, on a backend whose type of
-    /// a text states none: Go, Kotlin, Python and Swift. The text is held to it
-    /// in the body (docs/adr/0184, D1), one built in a text buffer at each
+    /// a text states none: Go, Kotlin, Python, C11 and Swift. The text is held
+    /// to it in the body (docs/adr/0184, D1), one built in a text buffer at each
     /// append and any other where it is returned, and the algorithm answers
     /// one past it as its capacity failure whether or not it declares
-    /// `may-fail` ([`Self::answers_failure`]), as Rust and C++ do. `None` on
+    /// `may-fail` ([`Self::answers_failure`], and on C11 the `false` that says
+    /// the caller's destination was not written), as Rust and C++ do. `None` on
     /// every other backend and for every other return.
     text_bound: Option<u32>,
     /// Whether the body has a failure to hand on through the channel its
@@ -64197,8 +64197,9 @@ impl ReturnChannel<'_> {
             }
             Language::Python => format!("sce_algorithm.bounded({value}, {bound})"),
             Language::Swift => format!("try Checked.bounded({value}, capacity: {bound})"),
-            // Rust's and C++'s type of the text states the bound, and C11 writes
-            // a text it holds to one into its caller's place.
+            // Rust's and C++'s type of the text states the bound, and C11 holds
+            // it to one where it writes it into the caller's destination
+            // ([`Self::value`]).
             Language::Rust | Language::Cpp | Language::C11 => value.to_string(),
         }
     }
@@ -64252,10 +64253,10 @@ impl ReturnChannel<'_> {
     }
 
     /// C11's statement that leaves a body whose append ran past its buffer's
-    /// capacity (§4.12): `false`, and in a `may-fail` algorithm the failure
-    /// recorded in the caller's record, so the caller reads one failure for
-    /// every one the contract admits. A body whose appends are all proven
-    /// stops instead, on a branch the proof leaves unreached.
+    /// capacity (§4.12): the capacity failure ([`Self::c11_capacity_failed`]),
+    /// so the caller reads one failure for every one the contract admits. A
+    /// body whose appends are all proven stops instead, on a branch the proof
+    /// leaves unreached.
     fn c11_capacity_exceeded(&self) -> String {
         // An append the build proved within its capacity never takes this
         // branch: reaching it is a broken proof, and the program stops there
@@ -64263,6 +64264,12 @@ impl ReturnChannel<'_> {
         if self.appends_proven {
             return "SCE_UNREACHED();".to_string();
         }
+        self.c11_capacity_failed()
+    }
+
+    /// C11's statement that leaves a body on its capacity failure: `false`, and
+    /// in a `may-fail` algorithm the failure recorded in the caller's record.
+    fn c11_capacity_failed(&self) -> String {
         if self.may_fail {
             format!(
                 "sce_forge_algorithm_fail({C11_CALLER_FAILURE}, SCE_FORGE_ALGORITHM_CAPACITY_EXCEEDED); return false;"
@@ -64311,6 +64318,34 @@ impl ReturnChannel<'_> {
             // and then wrapped.
             Language::C11 if buffer && self.appends_proven => format!("{pad}return;\n"),
             Language::C11 if buffer => format!("{}{pad}return true;\n", self.check(pad)),
+            // A text is written into the caller's destination whole, refused
+            // past its bound with the destination as it was (docs/adr/0184,
+            // D1), whatever the appends of the body's working lists prove. A
+            // failure of computing it is read before it is written.
+            Language::C11 if self.text_bound.is_some() => {
+                let bound = self.text_bound.expect("guarded by the arm");
+                let written = |pad: &str, text: &str| {
+                    format!(
+                        "{pad}if (!sce_forge_algorithm_text_assign({C11_OUT}->text, \
+                         &{C11_OUT}->len, {bound}u, {text})) {{ {} }}\n\
+                         {pad}return true;\n",
+                        self.c11_capacity_failed()
+                    )
+                };
+                if self.may_fail {
+                    let inner = format!("{pad}    ");
+                    format!(
+                        "{pad}{{\n\
+                         {inner}const char *sce_value_ = {value};\n\
+                         {}{}\
+                         {pad}}}\n",
+                        self.check(&inner),
+                        written(&inner, "sce_value_"),
+                    )
+                } else {
+                    written(pad, value)
+                }
+            }
             // The value is computed and its failure read before the caller's
             // place takes it, so a call that answers `false` leaves the place
             // as its caller handed it (docs/adr/0175, D11): a narrow value of
@@ -66943,9 +66978,8 @@ fn render_algorithm(
     // in, with its bound. The bounded backends hold it in the caller's
     // destination, a parameter of the buffer's own name, as they hold a byte
     // buffer: Rust in the caller's `SceString<M, SceStorage>`, C11 in the
-    // caller's `<symbol>_text_t`, with the caller's failure record last when the
-    // algorithm declares `may-fail`. The text is built where its caller holds
-    // it. Every other backend builds it in a growable local of the body.
+    // caller's `<symbol>_text_t`. The text is built where its caller holds it.
+    // Every other backend builds it in a local of the body.
     let text_buffer = declared_return
         .filter(|returned| {
             matches!(
@@ -66971,17 +67005,23 @@ fn render_algorithm(
             l.local_id(name),
             crate::forge::composed_lowering::RUST_STORAGE
         )),
-        (Language::C11, Some((name, _))) => {
-            let parameter = format!(
-                "{} *{}",
-                c11_text_destination_type(&primary_symbol),
-                l.local_id(name)
-            );
+        // docs/adr/0184, D1: C11 writes a text it returns whole into the
+        // caller's `<symbol>_text_t` too, a parameter the generator names
+        // ([`C11_OUT`]) where no buffer of the body does, with the caller's
+        // failure record last when the algorithm declares `may-fail`.
+        (Language::C11, built) if m.signature.returns_text() => {
+            let ty = c11_text_destination_type(&primary_symbol);
+            let parameter = match built {
+                Some((name, _)) => {
+                    destination_buffer = Some(name.clone());
+                    format!("{ty} *{}", l.local_id(name))
+                }
+                None => c_declaration(&format!("{ty} *{C_RESTRICT}"), C11_OUT),
+            };
             let parameter = match &c11_work_param {
                 Some(work) => format!("{parameter}, {work}"),
                 None => parameter,
             };
-            destination_buffer = Some(name.clone());
             Some(if m.signature.may_fail {
                 format!("{parameter}, sce_forge_algorithm_failure_t *{C11_CALLER_FAILURE}")
             } else {
@@ -67060,6 +67100,10 @@ fn render_algorithm(
         };
         type_ctx.lent_lists.insert(name.clone(), lent);
     }
+    // Whether the text a C11 algorithm returns is written into its caller's
+    // destination, whole by a return or built there in a text buffer: every
+    // text it returns is.
+    let c11_text_written = lang == Language::C11 && m.signature.returns_text();
     let rust_text_buffer = text_buffer.as_ref().filter(|_| lang == Language::Rust);
     // docs/adr/0184, D1: a Rust algorithm that returns a text writes it into
     // the caller's `SceString<M, SceStorage>`, a parameter after the declared
@@ -67207,9 +67251,9 @@ fn render_algorithm(
         (Some(SceType::String), Language::Rust) if rust_text_written => {
             format!("Result<(), {}>", rust_algorithm_failure(may_fail))
         }
-        // ... or built in the caller's `<symbol>_text_t` (docs/adr/0184, D3),
+        // ... or into the caller's `<symbol>_text_t` (docs/adr/0184, D1 and D3),
         // the call answering whether it was, as a byte string's does.
-        (Some(SceType::String), Language::C11) if text_buffer.is_some() => "bool".to_string(),
+        (Some(SceType::String), Language::C11) => "bool".to_string(),
         // ... or held in place in the result C++ answers (docs/adr/0086, section
         // 16.12), whichever way the body made it.
         (Some(SceType::String), Language::Cpp) => {
@@ -67286,8 +67330,8 @@ fn render_algorithm(
     // the caller's pointer, after every parameter that takes a value, where the
     // value is wide (a record, a union, an optional record) or the algorithm
     // declares `may-fail`, whose function then answers whether it wrote it
-    // and takes the caller's failure record last. A buffer, a text built in a
-    // text buffer and a map are written into the caller's destination already.
+    // and takes the caller's failure record last. A buffer, a text and a map are
+    // written into the caller's destination already.
     let c11_wide_return = declared_return.is_some_and(c11_lends);
     // docs/adr/0175, D11: the whole values a C11 body spells, kept so a place
     // takes each where it stands ([`AlgorithmLowerCtx::wholes`]).
@@ -67295,6 +67339,7 @@ fn render_algorithm(
     let c11_out = lang == Language::C11
         && declared_return.is_some()
         && destination_buffer.is_none()
+        && !c11_text_written
         && c11_map_output.is_none()
         && (may_fail || c11_wide_return);
     // docs/adr/0082, section 8: the work of a body that writes into no
@@ -67303,7 +67348,7 @@ fn render_algorithm(
     // after the arguments, as it hands every storage it holds for a call.
     let c11_value_work = c11_work_param
         .as_ref()
-        .filter(|_| destination_buffer.is_none() && c11_map_output.is_none());
+        .filter(|_| destination_buffer.is_none() && !c11_text_written && c11_map_output.is_none());
     if let Some(work) = c11_value_work {
         params_str = if params_str.is_empty() {
             work.clone()
@@ -67376,7 +67421,7 @@ fn render_algorithm(
     // docs/adr/0184, D1: the bound of a text the algorithm returns is held in
     // its body on the backends whose type of a text states none.
     let text_bound = match lang {
-        Language::Go | Language::Kotlin | Language::Python | Language::Swift
+        Language::Go | Language::Kotlin | Language::Python | Language::C11 | Language::Swift
             if m.signature.returns_text() =>
         {
             Some(returned_text_bound(m)?)
@@ -67568,13 +67613,13 @@ fn render_algorithm(
                 c11_bytes_destination_type(&primary_symbol)
             )
         }
-        // The destination the caller holds and the function builds its text in
-        // (docs/adr/0184, D3): its bytes, the terminator after them, and how many
-        // are written.
-        (Some(SceType::String), Language::C11, _) if text_buffer.is_some() => {
-            let (_, bound) = text_buffer.as_ref().expect("guarded by the arm");
+        // The destination the caller holds and the function writes its text into
+        // (docs/adr/0184, D1 and D3): its bytes, the terminator after them, and
+        // how many are written.
+        (Some(SceType::String), Language::C11, _) => {
             format!(
-                "typedef struct {{\n    char text[{bound} + 1];\n    size_t len;\n}} {};\n\n",
+                "typedef struct {{\n    char text[{} + 1];\n    size_t len;\n}} {};\n\n",
+                returned_text_bound(m)?,
                 c11_text_destination_type(&primary_symbol)
             )
         }
@@ -67884,7 +67929,10 @@ fn render_algorithm(
     ctx.insert("params_str".into(), params_str.into());
     // docs/adr/0175, D11: the header states the rule its `restrict` pointers
     // carry where the function writes through `sce_out_`.
-    ctx.insert("c11_out_declared".into(), c11_out.into());
+    ctx.insert(
+        "c11_out_declared".into(),
+        (c11_out || (c11_text_written && text_buffer.is_none())).into(),
+    );
     ctx.insert("return_type".into(), return_type.into());
     // RFC §synth-5-A (item C7 lowering, 2026-05-13):
     // expose imports so the per-language template's top-of-file
@@ -68247,25 +68295,13 @@ fn render_algorithm_test_vector_sidecar(
         SceType::Bytes => "bytes",
         _ => "scalar",
     };
-    // C11 writes a byte string, and a text the body builds in a text buffer,
-    // into a destination its caller holds (docs/adr/0082; docs/adr/0184, D3),
-    // and returns any other text as a pointer.
-    let c11_destination = match return_kind {
-        "bytes" => Some(c11_bytes_destination_type(&primary_symbol)),
-        "text"
-            if algorithm_buffers(m).values().any(|decl| {
-                decl.output
-                    && matches!(
-                        decl.ty,
-                        AlgorithmValueType::Text { .. } | AlgorithmValueType::Regexp { .. }
-                    )
-            }) =>
-        {
-            Some(c11_text_destination_type(&primary_symbol))
-        }
-        _ => None,
-    }
-    .filter(|_| lang == Language::C11);
+    // C11 writes a byte string and a text into a destination its caller holds
+    // (docs/adr/0082; docs/adr/0184, D1), which the row declares by this type.
+    let destination_type = match return_kind {
+        "bytes" => c11_bytes_destination_type(&primary_symbol),
+        "text" => c11_text_destination_type(&primary_symbol),
+        _ => String::new(),
+    };
     // C++ returns a byte string and a text in the type that states its bound
     // (docs/adr/0086, section 16.12), which the row names its values by.
     let held_in_cpp = m
@@ -68384,11 +68420,7 @@ fn render_algorithm_test_vector_sidecar(
             ))
         .into(),
     );
-    ctx.insert("destination".into(), c11_destination.is_some().into());
-    ctx.insert(
-        "destination_type".into(),
-        c11_destination.unwrap_or_default().into(),
-    );
+    ctx.insert("destination_type".into(), destination_type.into());
     // docs/adr/0082, sections 7 and 8: the struct of the working lists the body
     // builds and of the storage of the calls it makes, which the row hands
     // after the destination, or after the arguments where it writes into none,

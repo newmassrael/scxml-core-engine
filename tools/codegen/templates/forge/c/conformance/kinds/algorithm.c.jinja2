@@ -25,11 +25,11 @@
    field's C name, derived from the schema document when the harness
    renders.
 
-   A text the algorithm builds in a text buffer (docs/adr/0184, D3) is written
-   into the caller's `<fn>_text_t { text[M + 1], len }` and the call answers
-   whether it was; its expected text is baked as the string literal of its
-   UTF-8 bytes with their count, and compared by that answer, then length,
-   then byte, then the terminator after them.
+   A text the algorithm returns (docs/adr/0184, D1) is written into the
+   caller's `<fn>_text_t { text[M + 1], len }` and the call answers whether it
+   was; its expected text is baked as the string literal of its UTF-8 bytes
+   with their count, and compared by that answer, then length, then byte, then
+   the terminator after them.
 
    A `may-fail` algorithm (SCE_FORGE.md §3.4.1) answers `false` and records
    the failure in the record the harness hands it, after the place it writes
@@ -39,10 +39,11 @@
    their address, as every record and union argument is. A `bytes` or a list
    return with no `may-fail` has every append proven within its capacity
    (SCE_FORGE.md §4.12): its call returns `void` and its answer is judged by
-   length, then byte or element. A case that
-   names a failure (`"fails": "overflow"`) is baked with `fails` set and no
-   `expected`, and is judged by the failure's contract name before anything
-   reads `expected`. #}
+   length, then byte or element. A text answers `false` where it holds more
+   than its bound whatever the algorithm declares, which is the capacity
+   failure (`answers_failure`). A case that names a failure
+   (`"fails": "overflow"`) is baked with `fails` set and no `expected`, and is
+   judged by the failure's contract name before anything reads `expected`. #}
 {# The values of a record's field, of an enum and of a union (docs/adr/0092:
    the unit's struct of its tag and the union of its cases' records, baked as
    the case the wire's object names by its tag) are baked by
@@ -54,7 +55,9 @@
    oracle writes `null`. An optional answer is compared by whether it is present
    and then by its value, so an absent answer equals only an absent one. #}
 {% macro c_optional(raw, ty) %}{% if raw is none %}{ .present = false, .value = 0 }{% else %}{ .present = true, .value = {{ raw | c_literal(ty) }} }{% endif %}{% endmacro %}
-{% set destination = f.output.list_of is defined or f.output.type == "bytes" or f.builds_text %}
+{% set destination = f.output.list_of is defined or f.output.type == "bytes" or f.output.type == "string" %}
+{% set answers_failure = f.may_fail or f.output.type == "string" %}
+{% set failed_with %}sce_forge_algorithm_error_name({% if f.may_fail %}failure.error{% else %}SCE_FORGE_ALGORITHM_CAPACITY_EXCEEDED{% endif %}){% endset %}
 {% set written_always = (f.output.type == "bytes" or f.output.list_of is defined) and not f.may_fail %}
 {# docs/adr/0175, D11: a value the algorithm writes through the pointer the
    harness hands it after the arguments, the place `actual` is: a record, a
@@ -170,7 +173,7 @@ static void test_{{ f.name }}(void) {
 {% elif f.output.type == "bytes" %}
         uint8_t expected[{{ ns.width }}];
         size_t  expected_len;
-{% elif f.builds_text %}
+{% elif f.output.type == "string" %}
         const char *expected;
         size_t  expected_len;
 {% elif f.output.union is defined %}
@@ -178,7 +181,7 @@ static void test_{{ f.name }}(void) {
 {% else %}
         {{ f.output.type | c_type }} expected;
 {% endif %}
-{% if f.may_fail %}
+{% if answers_failure %}
         const char *fails;
 {% endif %}
     } cases[] = {
@@ -242,7 +245,7 @@ static void test_{{ f.name }}(void) {
 {% elif f.output.type == "bytes" %}
             .expected = {{ c.expected | c_literal("bytes") }},
             .expected_len = {{ c.expected | length }},
-{% elif f.builds_text %}
+{% elif f.output.type == "string" %}
             .expected = {{ c.expected | c_bytes_literal }},
             .expected_len = {{ c.expected | byte_len }},
 {% elif f.output.union is defined %}
@@ -337,7 +340,7 @@ static void test_{{ f.name }}(void) {
    the place it writes any other value through (docs/adr/0175, D11), and the
    record a `may-fail` one passes its failure on into. #}
 {% if destination %}
-        {{ f.function }}_{% if f.output.type == "bytes" %}bytes{% elif f.builds_text %}text{% else %}list{% endif %}_t actual;
+        {{ f.function }}_{% if f.output.type == "bytes" %}bytes{% elif f.output.type == "string" %}text{% else %}list{% endif %}_t actual;
 {% else %}
         {{ out_type }} actual;
 {% endif %}
@@ -349,12 +352,12 @@ static void test_{{ f.name }}(void) {
 {% else %}
         const bool ok = {{ f.function }}({{ call_args }}{% if f.args %}, {% endif %}{% if f.holds_work and not destination %}&work, {% endif %}&actual{% if f.holds_work and destination %}, &work{% endif %}{% if f.may_fail %}, &failure{% endif %});
 {% endif %}
-{% if f.may_fail %}
+{% if answers_failure %}
         if (cases[i].fails != NULL) {
-            if (ok || strcmp(cases[i].fails, sce_forge_algorithm_error_name(failure.error)) != 0) {
+            if (ok || strcmp(cases[i].fails, {{ failed_with }}) != 0) {
                 fprintf(stderr,
                     "FAIL: {{ label }} case %zu: expected failure %s, got %s\n",
-                    i, cases[i].fails, ok ? "a value" : sce_forge_algorithm_error_name(failure.error));
+                    i, cases[i].fails, ok ? "a value" : {{ failed_with }});
                 ++g_failures;
             }
             continue;
@@ -362,7 +365,7 @@ static void test_{{ f.name }}(void) {
         if (!ok) {
             fprintf(stderr,
                 "FAIL: {{ label }} case %zu: expected a value, failed with %s\n",
-                i, sce_forge_algorithm_error_name(failure.error));
+                i, {{ failed_with }});
             ++g_failures;
             continue;
         }
@@ -477,8 +480,8 @@ static void test_{{ f.name }}(void) {
                 ++g_failures;
             }
         }
-{% elif f.builds_text %}
-{# A text built in `<fn>_text_t { text[M + 1], len }`, compared by whether it
+{% elif f.output.type == "string" %}
+{# A text written into `<fn>_text_t { text[M + 1], len }`, compared by whether it
    was written, then length, then byte, and held to end where its length says. #}
         if (!ok || actual.len != cases[i].expected_len
             || memcmp(actual.text, cases[i].expected, cases[i].expected_len) != 0

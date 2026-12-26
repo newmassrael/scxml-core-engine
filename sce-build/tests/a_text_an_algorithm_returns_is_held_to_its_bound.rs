@@ -1,20 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
-//! The text an algorithm returns lies within the bound its return states on Go,
-//! Kotlin, Python and Swift too, whose types of a text state none
+//! The text an algorithm returns lies within the bound its return states on C11,
+//! Go, Kotlin, Python and Swift too, whose types of a text state none
 //! (docs/adr/0184, D1): the algorithm answers a longer one as the capacity
-//! failure Rust, C11 and C++ answer it by, through the channel its lane has for a
+//! failure Rust and C++ answer it by, through the channel its lane has for a
 //! failure, whether or not it declares `may-fail`. What it builds is held by
-//! each append, a text's and, in a `may-fail` algorithm, a byte string's, whole
-//! or not at all (SCE_FORGE.md §4.12).
+//! each append, a text's and, in a `may-fail` algorithm, a byte string's
+//! (SCE_FORGE.md §4.12).
 //!
 //! * The generated text: the signature that answers the failure and the check of
-//!   a text returned whole, on each of the four.
-//! * The answer: Go, Kotlin and Python are compiled and run over every algorithm at
-//!   its longest and at one byte more, a character of three bytes that ends on
-//!   the bound and one that lies across it among them. The numerical conformance
-//!   harness runs Swift beside every other lane.
+//!   a text returned whole, on each of the five.
+//! * The answer: C11, Go, Kotlin and Python are compiled and run over every
+//!   algorithm at its longest and at one byte more, a character of three bytes
+//!   that ends on the bound and one that lies across it among them. The numerical
+//!   conformance harness runs Swift beside every other lane.
 
 mod common;
 
@@ -47,10 +47,11 @@ fn algorithm(name: &str, param: &str, returns: &str, body: &str) -> String {
 const TEXT: &str = r#"<sce:param name="name" type="string[16]"/>"#;
 const BYTES: &str = r#"<sce:param name="data" type="bytes[16]"/>"#;
 
-/// The algorithms, each by its name: a text returned whole, a text built in a
-/// buffer of a body that declares no `may-fail`, and the two byte strings a
-/// `may-fail` body builds, of bytes and of a text's.
-fn documents() -> [(&'static str, String); 4] {
+/// The algorithms, each by its name: a text returned whole, one returned whole
+/// beside a working list whose every append is proven, a text built in a buffer
+/// of a body that declares no `may-fail`, and the two byte strings a `may-fail`
+/// body builds, of bytes and of a text's.
+fn documents() -> [(&'static str, String); 5] {
     [
         (
             "held_whole",
@@ -59,6 +60,17 @@ fn documents() -> [(&'static str, String); 4] {
                 TEXT,
                 r#"<sce:return type="string[8]"/>"#,
                 r#"<sce:return expr="name"/>"#,
+            ),
+        ),
+        (
+            "held_beside_a_list",
+            algorithm(
+                "held_beside_a_list",
+                TEXT,
+                r#"<sce:return type="string[8]"/>"#,
+                r#"<sce:var name="seen" type="list&lt;uint8&gt;[1]"/>
+    <sce:append target="seen" expr="1"/>
+    <sce:return expr="len(seen) === 1 ? name : ''"/>"#,
             ),
         ),
         (
@@ -122,6 +134,13 @@ const CASES: &[(&str, Handed, Option<&[u8]>)] = &[
     ),
     ("held_whole", Handed::Text("123456\u{20ac}"), None),
     ("held_whole", Handed::Text(""), Some(b"")),
+    // The proof of the list's append says nothing of the text's bound.
+    (
+        "held_beside_a_list",
+        Handed::Text("12345678"),
+        Some(b"12345678"),
+    ),
+    ("held_beside_a_list", Handed::Text("123456789"), None),
     (
         "held_built",
         Handed::Text("abc"),
@@ -189,13 +208,22 @@ fn compact(source: &str) -> String {
 /// Each lane answers the failure of a text past its bound through its channel,
 /// though the algorithm declares no `may-fail`, and holds the text returned
 /// whole to the bound where it is returned. Turns red where the check is not
-/// written (`ReturnChannel::held_text`, `sce-build/src/forge/generator.rs`), or
-/// where the signature of such an algorithm answers the text alone
-/// (`algorithm_answers_failure`).
+/// written (`ReturnChannel::held_text`, and C11's arm of `ReturnChannel::value`,
+/// `sce-build/src/forge/generator.rs`), or where the signature of such an
+/// algorithm answers the text alone (`algorithm_answers_failure`).
 #[test]
 fn a_text_returned_whole_is_held_on_each_lane() {
     let [(name, document), ..] = documents();
     for (language, suffix, spelled) in [
+        (
+            Language::C11,
+            ".h",
+            [
+                "typedefstruct{chartext[8+1];size_tlen;}held_whole_text_t;",
+                "held_whole_text_t*SCE_RESTRICTsce_out_){",
+                "if(!sce_forge_algorithm_text_assign(sce_out_->text,&sce_out_->len,8u,name)){returnfalse;}returntrue;",
+            ],
+        ),
         (
             Language::Go,
             ".go",
@@ -291,6 +319,93 @@ fn calls(spelled: impl Fn(&str, Handed) -> String) -> String {
 fn elements(bytes: &[u8]) -> String {
     let each: Vec<String> = bytes.iter().map(|byte| byte.to_string()).collect();
     each.join(", ")
+}
+
+/// C11 writes a text into the storage its caller holds and answers whether it
+/// did, whichever way the body made it, and a text that is refused leaves that
+/// storage as it was. Turns red where a text returned whole is a pointer its
+/// caller reads past the bound, where the proof of a working list's append
+/// takes the text's failure for a branch no path reaches, and where a text is
+/// written before its length is read.
+#[test]
+fn the_generated_c11_answers_a_text_past_its_bound_as_a_failure() {
+    let Some(cc) = require_any_or_skip(&["cc"], "run algorithms that return held texts") else {
+        return;
+    };
+    let dir = tempfile::tempdir().expect("a scratch directory");
+    let mut includes = String::new();
+    for (name, document) in documents() {
+        let (file, text) = unit(name, &document, Language::C11, ".h");
+        includes.push_str(&format!("#include \"{file}\"\n"));
+        std::fs::write(dir.path().join(&file), &text).expect("write the unit");
+    }
+    // The capacity failure is the only one of an algorithm that declares none,
+    // whose `false` therefore names it.
+    let past = "SCE_FORGE_ALGORITHM_CAPACITY_EXCEEDED";
+    let calls = calls(|name, handed| {
+        let argument = match handed {
+            Handed::Text(text) => format!("\"{text}\""),
+            Handed::Bytes(bytes) => format!(
+                "(sce_forge_bytes_view_t){{ (const uint8_t[]){{ {} }}, {}u }}",
+                elements(bytes),
+                bytes.len()
+            ),
+        };
+        match name {
+            "held_whole" => format!(
+                "    {{\n        held_whole_text_t out = {{ \"was\", 3u }};\n\
+                 \x20       const bool ok = held_whole({argument}, &out);\n\
+                 \x20       if (!ok && (out.len != 3u || strcmp(out.text, \"was\") != 0)) {{\n\
+                 \x20           printf(\"written \");\n        }}\n\
+                 \x20       said(ok, out.text, out.len, {past});\n    }}\n"
+            ),
+            "held_beside_a_list" => format!(
+                "    {{\n        static {name}_work_t work;\n        {name}_text_t out;\n\
+                 \x20       const bool ok = {name}({argument}, &out, &work);\n\
+                 \x20       said(ok, out.text, out.len, {past});\n    }}\n"
+            ),
+            "held_built" => format!(
+                "    {{\n        {name}_text_t out;\n\
+                 \x20       const bool ok = {name}({argument}, &out);\n\
+                 \x20       said(ok, out.text, out.len, {past});\n    }}\n"
+            ),
+            _ => format!(
+                "    {{\n        {name}_bytes_t out;\n\
+                 \x20       sce_forge_algorithm_failure_t why = {{ false, SCE_FORGE_ALGORITHM_OVERFLOW }};\n\
+                 \x20       const bool ok = {name}({argument}, &out, &why);\n\
+                 \x20       said(ok, out.bytes, out.len, why.error);\n    }}\n"
+            ),
+        }
+    });
+    std::fs::write(
+        dir.path().join("main.c"),
+        format!(
+            "#include <stdbool.h>\n#include <stdio.h>\n#include <string.h>\n{includes}\n\
+             static void said(bool ok, const void *bytes, size_t len, sce_forge_algorithm_error_t why) {{\n\
+             \x20   if (!ok) {{\n\
+             \x20       printf(\"%s\\n\", sce_forge_algorithm_error_name(why));\n\
+             \x20       return;\n\
+             \x20   }}\n\
+             \x20   for (size_t k = 0; k < len; ++k) {{\n\
+             \x20       printf(\"%02x\", ((const unsigned char *)bytes)[k]);\n\
+             \x20   }}\n\
+             \x20   printf(\"\\n\");\n\
+             }}\n\n\
+             int main(void) {{\n{calls}    return 0;\n}}\n"
+        ),
+    )
+    .expect("write the program");
+    let mut compile = Command::new(cc);
+    compile
+        .args(["-std=c11", "-Wall", "-Wextra", "-Werror", "-I"])
+        .arg(forge_runtime("c").join("include"))
+        .arg("-I")
+        .arg(forge_runtime("c").join("../runtime/include"))
+        .args(["main.c", "-o", "probe"])
+        .current_dir(dir.path());
+    printed(compile, "cc");
+    let probe = Command::new(dir.path().join("probe"));
+    assert_eq!(printed(probe, "the compiled C11"), expected());
 }
 
 /// Go hands a text or a byte string back beside an error, and each case answers
