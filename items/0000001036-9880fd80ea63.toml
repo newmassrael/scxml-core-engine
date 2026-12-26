@@ -6,3 +6,9 @@ commit = "bd1be187f7fdfd8db058633246f62b4adc7bcba8"
 base = "60a205970e16bfc540bfe5e1498a7d8b1d58df11"
 machine = "mf977c53d872e"
 at = 1798243198
+
+[return]
+reason = "derive-failed"
+detail = "item 1036 breaks the build on top of 60a205970e16: the derived commit was refused (its message or a commit hook): see the attempt's account"
+report = "mb2af4e1c456c:0000001036-9880fd80ea63/attempt-1.log"
+at = 1798244260
