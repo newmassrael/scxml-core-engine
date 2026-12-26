@@ -85,6 +85,27 @@ fn documents() -> Vec<(String, String)> {
         .collect()
 }
 
+/// A codec named `name` of a header whose identity defaults to `mid` and two
+/// bytes the header's `E` gates, which a value holds together in a type of the
+/// codec's own (docs/adr/0065 §6 R4b).
+fn paired_codec(name: &str, mid: u8) -> String {
+    format!(
+        r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="{name}">
+  <datamodel>
+    <sce:flags id="header" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="mid" bit="0" width="5" value="{mid:#04x}"/>
+      <sce:flag name="E" bit="7"/>
+    </sce:flags>
+    <sce:field id="low" sce:type="uint8" sce:byte="1" sce:bit-size="8"
+               sce:present-if="header.E"/>
+    <sce:field id="high" sce:type="uint8" sce:byte="2" sce:bit-size="8"
+               sce:present-if="header.E"/>
+  </datamodel>
+</scxml>"#
+    )
+}
+
 /// The type of the module of shared bodies each view of `set` that reads by
 /// one read calls (`ShapedView<DIGEST>`), each once, in the order of the set.
 fn shaped_views(code: &str) -> Vec<String> {
@@ -234,6 +255,40 @@ fn every_function_of_the_set_is_named_in_snake_case() {
                 "{module} declares the function `{name}`, whose name is not snake case"
             );
         }
+    }
+}
+
+/// Two codecs whose fields and imports are alike, each of whose values holds the
+/// fields one gate decides in a type of its codec's own, read each by its own
+/// body: a read that makes a value of one codec's type is no read of another's,
+/// and the module of shared bodies names no type of a codec that is not its
+/// entry or a body it embeds.
+///
+/// Turns red where `SetViewReads::count` groups a codec that `SetCodec::grouped`
+/// says holds such a type, or `rust_value_is_grouped` of `generator.rs` answers
+/// that none does: the one read then makes a type its module does not know, and
+/// the set does not compile.
+#[test]
+fn a_view_whose_value_holds_a_type_of_its_codec_reads_by_its_own_body() {
+    let dir = tempfile::tempdir().expect("a scratch folder");
+    let pair = ["codec_paired_a", "codec_paired_b"];
+    let documents: Vec<(String, String)> = pair
+        .iter()
+        .zip([0x02, 0x04])
+        .map(|(name, mid)| (name.to_string(), paired_codec(name, mid)))
+        .collect();
+    let set = generated(dir.path(), &documents, true);
+    if rustc_present() {
+        if let Err(refusal) = compile_alone(&dir.path().join("pair"), &set, &pair) {
+            panic!("the two codecs do not compile as one set:\n{refusal}");
+        }
+    }
+    for name in pair {
+        assert_eq!(
+            shaped_views(set.code(name)),
+            Vec::<String>::new(),
+            "{name} reads by its own body"
+        );
     }
 }
 

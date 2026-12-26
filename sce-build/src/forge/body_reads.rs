@@ -141,6 +141,11 @@ pub struct SetCodec<'a> {
     /// the set whose heads are one shape may write them by one body
     /// (docs/adr/0225, D5).
     pub head_apart: bool,
+    /// Whether a Rust value of the codec holds the fields its gates decide
+    /// together in a type of the codec's own (docs/adr/0065 §6 R4b), which a
+    /// read of its view makes and no read of another codec's view does, so no
+    /// other codec's view is read by one body with it (docs/adr/0225, D4).
+    pub grouped: bool,
 }
 
 /// The sites of a generated set that read each of its codecs' bodies, by the
@@ -774,6 +779,9 @@ impl BodyReadSites {
             /// Whether its Rust generation prints its head apart, a body its
             /// set may share (docs/adr/0225, D5).
             head_apart: bool,
+            /// Whether its Rust value holds a type of its own that a read of
+            /// its view makes (docs/adr/0225, D4).
+            grouped: bool,
             /// Each codec import's alias and the identity of the document it
             /// names.
             imports: Vec<(String, String)>,
@@ -818,6 +826,7 @@ impl BodyReadSites {
                 codec,
                 table_refused: facts.table_refused,
                 head_apart: facts.head_apart,
+                grouped: facts.grouped,
                 imports,
                 import_decls: parsed.imports,
             });
@@ -849,6 +858,7 @@ impl BodyReadSites {
                 views: views(&r.identity),
                 table_refused: r.table_refused.as_deref(),
                 head_apart: r.head_apart,
+                grouped: r.grouped,
             })
             .collect();
         Self::count(&set)
@@ -865,11 +875,15 @@ pub(crate) struct RustSetFacts {
     /// Whether the codec's head is printed apart as a body that names nothing
     /// of the codec ([`SetCodec::head_apart`], docs/adr/0225, D5).
     pub(crate) head_apart: bool,
+    /// Whether the codec's value holds a type of its own that a read of its
+    /// view makes ([`SetCodec::grouped`], docs/adr/0225, D4).
+    pub(crate) grouped: bool,
 }
 
 /// [`RustSetFacts`] of the codec of the document at `path`. A document whose
 /// codec is not read whole is one no table states, so the model counts no
-/// table of it, and whose head no other codec writes by.
+/// table of it, and whose head no other codec writes by; its view is grouped by
+/// what its model says alone.
 fn rust_facts(path: &Path, include_dirs: &[PathBuf]) -> RustSetFacts {
     let options = crate::ForgeCompileOptions {
         include_dirs: include_dirs.to_vec(),
@@ -878,6 +892,7 @@ fn rust_facts(path: &Path, include_dirs: &[PathBuf]) -> RustSetFacts {
     let unread = |why: String| RustSetFacts {
         table_refused: Some(why),
         head_apart: false,
+        grouped: false,
     };
     match crate::codec_set_facts_file(path, include_dirs, &options) {
         Ok(Some(facts)) => facts,
@@ -1660,6 +1675,7 @@ mod tests {
             views: true,
             table_refused: None,
             head_apart: false,
+            grouped: false,
         };
         let signed = BodyReadSites::count(&[member(&envelope, &imports), member(&entry, &none)]);
         assert_eq!(

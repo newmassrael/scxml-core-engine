@@ -227,7 +227,9 @@ impl SetViewReads {
     /// chain and an embedded body, in the module of shared bodies, which every
     /// build compiles (D6): a codec whose view reads by one that the set's
     /// documents compile in some builds alone ([`module_gates`]) reads by its
-    /// own body. A set a codec of which bears the name of that module
+    /// own body, and so does a codec whose value holds a type of its own, which
+    /// the read makes ([`SetCodec::grouped`]). A set a codec of which bears the
+    /// name of that module
     /// ([`crate::forge::shared_bodies::MODULE`]) has no room for it beside its
     /// codecs, and shares no read.
     pub(crate) fn count(
@@ -243,7 +245,7 @@ impl SetViewReads {
         // The chains of each codec that hand their read the identities they
         // know, and whether its view keeps an entry or a body of each.
         let mut handed_by: BTreeMap<&str, BTreeMap<&str, bool>> = BTreeMap::new();
-        for member in set.iter().filter(|member| member.views) {
+        for member in set.iter().filter(|member| member.views && !member.grouped) {
             let mut handed: BTreeMap<&str, bool> = BTreeMap::new();
             let chains_shared = member.codec.fields.iter().all(|field| {
                 if !matches!(field.bit_size, BitSize::TlvChain { .. }) {
@@ -589,6 +591,7 @@ mod tests {
                 views: true,
                 table_refused: None,
                 head_apart: false,
+                grouped: false,
             }
         }
         let none = BTreeMap::new();

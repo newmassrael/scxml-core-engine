@@ -291,6 +291,7 @@ mod tests {
             views: true,
             table_refused: None,
             head_apart: true,
+            grouped: false,
         }
     }
 

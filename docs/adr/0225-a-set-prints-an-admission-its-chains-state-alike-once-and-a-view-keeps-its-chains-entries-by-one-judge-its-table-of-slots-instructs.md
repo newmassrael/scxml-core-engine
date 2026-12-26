@@ -230,6 +230,12 @@ nothing of its own beyond its sites: no variant, grammar, CBOR map, content line
 enumerated field, and each chain scanned by a rule its set shares (D3) and judged by an admission its set shares
 (D1), or by none.
 
+*Amended 2026-12-27: a codec whose value holds a type of its own is keyed by nothing.* The fields a gate decides
+together are held in a type their codec declares (docs/adr/0065 §6 R4b), and the read of the codec's view makes a
+value of it. The one read of two codecs alike but for their names named that type in the module of shared bodies,
+which knows none of it, so the two did not compile as one set. The count reads of each codec whether its value holds
+such a type (`SetCodec::grouped`), and such a codec reads by its own body.
+
 At its generation each codec of a group reads, of the set, which codecs of its group its build prints alike: none
 hot (docs/adr/0140), a table (docs/adr/0180) or inlined at every site (docs/adr/0136), each printed in the crate of
 the set, their fields read in one form, and no merge of a feature's two texts. Of those, the first by name prints

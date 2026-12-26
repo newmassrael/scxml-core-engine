@@ -4344,8 +4344,9 @@ pub fn codec_table_refused_file(
 
 /// What the count of a generated set reads of the Rust value of the codec at
 /// `path`, the document read once: why no table states it, as
-/// [`codec_table_refused_file`] answers, and whether its head is printed apart
-/// as a body its set may share (docs/adr/0225, D5). Read as
+/// [`codec_table_refused_file`] answers, whether its head is printed apart
+/// as a body its set may share (docs/adr/0225, D5), and whether it holds a type
+/// of its codec's own that a read of its view makes (D4). Read as
 /// `compile_forge_file` reads it, its imports resolved. `None` for a document
 /// that is not a codec.
 pub(crate) fn codec_set_facts_file(
@@ -4358,6 +4359,7 @@ pub(crate) fn codec_set_facts_file(
         forge::body_reads::RustSetFacts {
             table_refused: forge::generator::rust_codec_table_refused(&model, imports),
             head_apart: forge::generator::rust_head_written_apart(&model, imports),
+            grouped: forge::generator::rust_value_is_grouped(&model, imports),
         }
     })
 }

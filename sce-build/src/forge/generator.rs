@@ -15136,6 +15136,17 @@ pub(crate) fn rust_head_written_apart(m: &CodecModel, imports: &[ImportContext])
     rust_source::head_written_apart(m, imports)
 }
 
+/// Whether a Rust value of the codec `m`, whose imports are `imports`, holds
+/// the fields a gate decides together in a type of the codec's own
+/// (docs/adr/0065 §6 R4b), which a read of its view makes: what the count of a
+/// set reads of each codec before it groups their views by shape
+/// (docs/adr/0225, D4).
+pub(crate) fn rust_value_is_grouped(m: &CodecModel, imports: &[ImportContext]) -> bool {
+    !crate::forge::codec_roles::classify(m, imports)
+        .groups
+        .is_empty()
+}
+
 /// The places of a table's rows as the layout macro of the Rust template names
 /// them: each field's name and the type of its place (docs/adr/0180, D3).
 fn table_places(layout: &rust_table::Layout) -> Vec<serde_json::Value> {
