@@ -16888,28 +16888,26 @@ fn render_codec(
                                 .into(),
                             );
                             // docs/adr/0227: the view's read into the place its
-                            // caller names reads the body where it stands there.
-                            // It is an entry point, so a form held in place has
-                            // none.
-                            if site != ReadSite::Hot {
-                                obj.insert(
-                                    "view_embed_in_place_stmt".into(),
-                                    embed_streaming_decode_stmt(EmbedDecode {
-                                        field: f,
-                                        body_type: &format!("{body_type}View"),
-                                        body_decoder: &body_decoder,
-                                        thread_arg: &embed_thread.decode_arg,
-                                        fields: &m.fields,
-                                        into: EmbedDecodeInto::ViewInPlace {
-                                            by_value: rust_read_by_value(imports, alias, options),
-                                        },
-                                        derived: &c11_derived_numbers,
-                                        site,
-                                        lang,
-                                    })
-                                    .into(),
-                                );
-                            }
+                            // caller names reads the body where it stands there,
+                            // in its entry point and in its form held in place
+                            // alike (D4 as amended 2026-12-26).
+                            obj.insert(
+                                "view_embed_in_place_stmt".into(),
+                                embed_streaming_decode_stmt(EmbedDecode {
+                                    field: f,
+                                    body_type: &format!("{body_type}View"),
+                                    body_decoder: &body_decoder,
+                                    thread_arg: &embed_thread.decode_arg,
+                                    fields: &m.fields,
+                                    into: EmbedDecodeInto::ViewInPlace {
+                                        by_value: rust_read_by_value(imports, alias, options),
+                                    },
+                                    derived: &c11_derived_numbers,
+                                    site,
+                                    lang,
+                                })
+                                .into(),
+                            );
                         }
                         if field_encode_blocks {
                             obj.insert(
@@ -23811,24 +23809,23 @@ fn embed_streaming_decode_stmt(ctx: EmbedDecode<'_>) -> String {
             // frame after frame does, and made present holding the body's
             // default where it holds none, so the body is read by one call of
             // its read into place and no value read of it is reached from here
-            // (docs/adr/0227, amendment of 2026-12-13); that read is an entry
-            // point, which reads by entry points. A gated body whose view is
+            // (docs/adr/0227, amendment of 2026-12-13). A gated body whose view is
             // read by its value read, which its read into place stores whole, is
             // made present holding that read, so no default of it is made first
             // (docs/adr/0227, amendment of 2026-12-18).
             let in_place = matches!(into, EmbedDecodeInto::ViewInPlace { .. });
             let by_value = matches!(into, EmbedDecodeInto::ViewInPlace { by_value: true });
-            let form = if in_place { "" } else { site.suffix() };
+            let form = site.suffix();
+            // A view hands its chain hook to every body it reads
+            // (docs/adr/0130).
             let read_in_place =
-                |from: &str, into: &str| format!("{body_type}::read_into_with({from}, {into}{thread_arg}, _hook)");
-            let read_by_value = |from: &str| format!("{body_type}::read_with({from}{thread_arg}, _hook)");
+                |from: &str, into: &str| format!("{body_type}::read_into_with{form}({from}, {into}{thread_arg}, _hook)");
+            let read_by_value = |from: &str| format!("{body_type}::read_with{form}({from}{thread_arg}, _hook)");
             let read = |from: &str, into: &str| {
                 if stores {
                     format!("{body_type}::read_into{form}({from}, {into}{thread_arg})")
                 } else {
-                    // A view hands its chain hook to every body it reads
-                    // (docs/adr/0130).
-                    format!("{body_type}::read_with{form}({from}{thread_arg}, _hook)")
+                    read_by_value(from)
                 }
             };
             let place = format!("{RUST_DECODE_OUT}.{id}");

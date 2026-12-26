@@ -25,15 +25,18 @@
     theirs (docs/adr/0140). `fields` and `wire_fields` are that read's too.
 
     `view_in_place` is set by the view's read into the place its caller names
-    (`read_into`, `read_into_with`, docs/adr/0227): its fields are stored
+    (`read_into`, `read_into_with`, docs/adr/0227), and by that read held in
+    place of a body on the build's hot path (`read_into_with_inline`, D4 as
+    amended 2026-12-26): its fields are stored
     into `_out` where the value form builds a struct literal of them, and each
     body the view holds, an arm of its variant and an embedded body, is read
     where it stands in `_out` by one call: of its read into place where its
     view is read where it stands, and of its value read, stored there once,
     where its view is read by its value read, so no default of such a body is
     made first (docs/adr/0227, amendment of 2026-12-18). It is the one body of
-    a view that holds a body (docs/adr/0227, amendment of 2026-12-13), and an
-    entry point, so `site_suffix` is empty wherever it is set. -#}
+    a view that holds a body (docs/adr/0227, amendment of 2026-12-13), in its
+    entry points and in its forms held in place alike, each reading what the
+    view holds by the form `site_suffix` names. -#}
 {#- One field of the positional prefix, bound to its own local. An
     enum-typed field travels on the wire as the enum's carrier, so
     `decode_expr` reads that carrier and the enum's own conversion
@@ -351,7 +354,7 @@
             {{ arm.rust_cfg }}
 {% endif %}
 {% if arm.view_body_by_value %}
-            {{ arm.value_literal }} => _out.body = {{ decode_variant_enum }}::{{ arm.variant_name }}({{ arm.view_body_type }}::read_with(cursor{{ arm.body_decode_args_after_cursor }}, _hook)),
+            {{ arm.value_literal }} => _out.body = {{ decode_variant_enum }}::{{ arm.variant_name }}({{ arm.view_body_type }}::read_with{{ site_suffix }}(cursor{{ arm.body_decode_args_after_cursor }}, _hook)),
 {% else %}
             {{ arm.value_literal }} => {
 {% if gated_ns.gated %}
@@ -364,7 +367,7 @@
                 #[allow(irrefutable_let_patterns)]
 {% endif %}
                 if let {{ decode_variant_enum }}::{{ arm.variant_name }}(_b) = &mut _out.body {
-                    {{ arm.view_body_type }}::read_into_with(cursor, _b{{ arm.body_decode_args_after_cursor }}, _hook);
+                    {{ arm.view_body_type }}::read_into_with{{ site_suffix }}(cursor, _b{{ arm.body_decode_args_after_cursor }}, _hook);
                 }
             }
 {% endif %}
@@ -394,7 +397,7 @@
 {% if variant.default_arm.view_body_by_value %}
             other => _out.body = {{ decode_variant_enum }}::{{ variant.default_arm.variant_name }}{{ variant.dopen }}
                 tag: {{ variant.unknown_tag.type_name }}(other),
-                body: {{ variant.default_arm.view_body_type }}::read_with(cursor{{ variant.default_arm.body_decode_args_after_cursor }}, _hook),
+                body: {{ variant.default_arm.view_body_type }}::read_with{{ site_suffix }}(cursor{{ variant.default_arm.body_decode_args_after_cursor }}, _hook),
             {{ variant.dclose }},
 {% else %}
             other => {
@@ -413,7 +416,7 @@
                 #[allow(irrefutable_let_patterns)]
 {% endif %}
                 if let {{ decode_variant_enum }}::{{ variant.default_arm.variant_name }}{{ variant.dopen }} body: _b, .. {{ variant.dclose }} = &mut _out.body {
-                    {{ variant.default_arm.view_body_type }}::read_into_with(cursor, _b{{ variant.default_arm.body_decode_args_after_cursor }}, _hook);
+                    {{ variant.default_arm.view_body_type }}::read_into_with{{ site_suffix }}(cursor, _b{{ variant.default_arm.body_decode_args_after_cursor }}, _hook);
                 }
             }
 {% endif %}

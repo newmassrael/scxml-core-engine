@@ -781,14 +781,16 @@ impl{{ struct_lifetime }} {{ struct_name }}{{ struct_lifetime }} {
         Self::read{{ form }}(cursor{{ decode_forward_args_with_comma }})
     }
 {% endfor %}
+{% for form in read_forms %}
 
-    /// [`Self::read_into`], under the name every view reads into its place
+    /// [`Self::read_into{{ form }}`], under the name every view reads into its place
     /// with a chain hook (docs/adr/0227): `{{ struct_name }}` is its own view
     /// and holds no chain, so `_hook` is shown nothing and may be any hook.
     #[inline(always)]
-    pub fn read_into_with{{ hook_generics }}(cursor: &mut SceReader<{{ cursor_lifetime }}>, _out: &mut Self{{ params_after_first_arg }}{{ dispatch_tag_param_decl }}, _hook: &mut H){{ decode_where }} {
-        Self::read_into(cursor, _out{{ decode_forward_args_with_comma }});
+    pub fn read_into_with{{ form }}{{ hook_generics }}(cursor: &mut SceReader<{{ cursor_lifetime }}>, _out: &mut Self{{ params_after_first_arg }}{{ dispatch_tag_param_decl }}, _hook: &mut H){{ decode_where }} {
+        Self::read_into{{ form }}(cursor, _out{{ decode_forward_args_with_comma }});
     }
+{% endfor %}
 {% endif %}
 
 {% if has_quantity %}
@@ -1342,6 +1344,17 @@ impl{{ view_lifetime }} {{ struct_name }}View{{ view_lifetime }} {
         Self::read_into_with(cursor, &mut _out{{ decode_forward_args_with_comma }}, _hook);
         _out
     }
+{% elif form and view_holds_ns.holds %}
+    /// [`Self::read_with`] held in place where it is called: the view's default
+    /// read into by [`Self::read_into_with{{ form }}`], the one body of the form
+    /// held in place of a view that holds a body (docs/adr/0227, D4 as amended
+    /// 2026-12-26), so no second copy of it is printed here.
+    #[inline(always)]
+    pub fn read_with{{ form }}{{ view_hook_generics }}(cursor: &mut SceReader<{{ view_hook_cursor_lifetime }}>{{ params_after_first_arg }}{{ dispatch_tag_param_decl }}, _hook: &mut H) -> Self {
+        let mut _out = Self::default();
+        Self::read_into_with{{ form }}(cursor, &mut _out{{ decode_forward_args_with_comma }}, _hook);
+        _out
+    }
 {% else %}
 {% if form %}
     /// [`Self::read_with`] held in place where it is called: the same body,
@@ -1546,6 +1559,40 @@ impl{{ view_lifetime }} {{ struct_name }}View{{ view_lifetime }} {
     pub fn read_into_with{{ view_hook_generics }}(cursor: &mut SceReader<{{ view_hook_cursor_lifetime }}>, _out: &mut Self{{ params_after_first_arg }}{{ dispatch_tag_param_decl }}, _hook: &mut H) {
         Self::read_into(cursor, _out{{ decode_forward_args_with_comma }});
     }
+{% endif %}
+{# docs/adr/0227, D4 as amended 2026-12-26: a body on the build's hot path is
+   read into the place its caller names by a form held in place too, the same
+   text read at a hot site (docs/adr/0140): one body for a view that holds one,
+   its value read stored whole for any other. The entry points above, the frame's
+   decodes among them, never call it. #}
+{% if hot_body %}
+
+{% if view_holds_ns.holds %}
+    /// [`Self::read_into_with`] held in place where it is called: the same
+    /// body, which each site on the build's hot path holds, reading each body
+    /// the view holds where it stands in `_out` by its form held in place, and
+    /// its ZInts held in place (docs/adr/0140; docs/adr/0227, D4 as amended
+    /// 2026-12-26). [`Self::decode_with`] calls the entry point; a consumer
+    /// whose own read is on its hot path reads the frame by this one:
+    /// `cursor.read_frame(|reader| Self::read_into_with{{ held_suffix }}(reader, ..))`.
+    #[inline(always)]
+    pub fn read_into_with{{ held_suffix }}{{ view_hook_generics }}(cursor: &mut SceReader<{{ view_hook_cursor_lifetime }}>, _out: &mut Self{{ params_after_first_arg }}{{ dispatch_tag_param_decl }}, _hook: &mut H) {
+{% with fields = held_fields, wire_fields = held_wire_fields, view_decode = true, view_in_place = true, site_suffix = held_suffix %}
+{% include '_macros/forge_rust_codec_decode_body.jinja2' %}
+{% endwith %}
+    }
+{% else %}
+    /// [`Self::read_into_with`] held in place where it is called: the view its
+    /// form held in place builds ([`Self::read_with{{ held_suffix }}`]), stored whole
+    /// (docs/adr/0140; docs/adr/0227, D4 as amended 2026-12-26).
+    /// [`Self::decode_with`] calls the entry point; a consumer whose own read is
+    /// on its hot path reads the frame by this one:
+    /// `cursor.read_frame(|reader| Self::read_into_with{{ held_suffix }}(reader, ..))`.
+    #[inline(always)]
+    pub fn read_into_with{{ held_suffix }}{{ view_hook_generics }}(cursor: &mut SceReader<{{ view_hook_cursor_lifetime }}>, _out: &mut Self{{ params_after_first_arg }}{{ dispatch_tag_param_decl }}, _hook: &mut H) {
+        *_out = Self::read_with{{ held_suffix }}(cursor{{ decode_forward_args_with_comma }}, _hook);
+    }
+{% endif %}
 {% endif %}
 
     /// [`Self::decode_into`] with each chain entry shown to `hook`

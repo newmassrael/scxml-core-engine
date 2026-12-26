@@ -910,7 +910,7 @@ fn walk_item(of: &EntryWalk<'_>) -> String {
             "\n    \
                  #[inline(always)]\n    \
                  fn read_into_in_place(_r: &mut SceReader<'f>, _out: &mut Self::Entry<'f>, _a: &[u8; {inputs}], _h: &mut H) {{\n        \
-                     *_out = {entry}::read_with{held_form}(_r{call_args}, _h);\n    \
+                     {entry}::read_into_with{held_form}(_r, _out{call_args}, _h);\n    \
                  }}\n",
             held_form = ReadSite::Hot.suffix(),
         )
@@ -960,12 +960,12 @@ struct HeldWalk<'a> {
     vis: &'a str,
 }
 
-/// The walk `of.walk` held in place (docs/adr/0140): the same entry, read by its form held in
-/// place, `read_with_inline`, and carried from one entry to the next by that walk's own
-/// `advance`, so the two walks of one list carry by one text. The walk a chain's scan held in
-/// place reads by ([`scan_walk`]), with the view's hook as [`walk_item`]'s is; no list names it.
-/// A form held in place builds a value, so the scan's place is written with that value whole, in
-/// the body that holds the loop, where the compiler sees the value and the place alike.
+/// The walk `of.walk` held in place (docs/adr/0140): the same entry, read by its forms held in
+/// place, `read_with_inline` and `read_into_with_inline`, and carried from one entry to the next
+/// by that walk's own `advance`, so the two walks of one list carry by one text. The walk a
+/// chain's scan held in place reads by ([`scan_walk`]), with the view's hook as [`walk_item`]'s
+/// is and, as there, into the one place the scan has for an entry (docs/adr/0227, D4 as amended
+/// 2026-12-26); no list names it.
 fn held_walk_item(of: &HeldWalk<'_>) -> String {
     let HeldWalk {
         held,
@@ -999,7 +999,7 @@ fn held_walk_item(of: &HeldWalk<'_>) -> String {
          impl<'f, H: {hook}<'f>> {RUNTIME_CODEC}::ListWalkWith<'f, H, {inputs}> for {held} {{\n    \
              #[inline(always)]\n    \
              fn read_into_with(_r: &mut SceReader<'f>, _out: &mut Self::Entry<'f>, _a: &[u8; {inputs}], _h: &mut H) {{\n        \
-                 *_out = {entry}::read_with{held_form}(_r{call_args}, _h);\n    \
+                 {entry}::read_into_with{held_form}(_r, _out{call_args}, _h);\n    \
              }}\n\
          }}\n"
     )

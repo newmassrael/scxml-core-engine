@@ -15,10 +15,11 @@
 //! printed in its entry points, which the cold sites call, which keep the rule
 //! of those sites alone and which read what the body holds by their entry
 //! points; a hot body is printed a second time from the same text, in forms
-//! held in place (`read_into_inline`, `read_inline`, `read_with_inline`), which
-//! every hot site calls and which read what it holds, its ZInts among them, held
-//! in place. No entry point calls a form held in place, and the walk of a list
-//! reads by the entry point whatever body holds the list.
+//! held in place (`read_into_inline`, `read_inline`, `read_with_inline`,
+//! `read_into_with_inline`), which every hot site calls and which read what it
+//! holds, its ZInts among them, held in place. No entry point calls a form held
+//! in place, a frame's decodes among them, and the walk of a list reads by the
+//! entry point whatever body holds the list.
 //!
 //! A decode is a thin call: a view's decode answers the view its read builds,
 //! with no default of it made first, and an eager codec built as a value does
@@ -199,6 +200,7 @@ fn reads_the_body(body: &str) -> bool {
         "Self::read_into_inline(cursor",
         "Self::read_inline(cursor",
         "Self::read_with_inline(cursor",
+        "Self::read_into_with_inline(cursor",
     ]
     .iter()
     .any(|forward| body.contains(forward))
@@ -252,10 +254,15 @@ fn view_body_read<'c>(name: &str, code: &'c str) -> (&'c str, &'c str) {
 
 /// Each form held in place the code declares (docs/adr/0140).
 fn held_reads(code: &str) -> Vec<(&str, &str)> {
-    ["read_inline", "read_into_inline", "read_with_inline"]
-        .into_iter()
-        .flat_map(|name| methods(code, name))
-        .collect()
+    [
+        "read_inline",
+        "read_into_inline",
+        "read_with_inline",
+        "read_into_with_inline",
+    ]
+    .into_iter()
+    .flat_map(|name| methods(code, name))
+    .collect()
 }
 
 /// The line before the eager body read held in place of the hot codec `name`
@@ -267,13 +274,22 @@ fn held_eager_body_read<'c>(name: &str, code: &'c str) -> (&'c str, &'c str) {
         .unwrap_or_else(|| panic!("{name} has an eager body read held in place:\n{code}"))
 }
 
-/// The line before the view's body read held in place of the hot codec `name`,
-/// and its body.
+/// The line before the view's one body read held in place of the hot codec
+/// `name`, and its body: as at its entry points ([`view_body_read`]), its read
+/// into the place its caller names where the view holds a body, and its value
+/// read where it holds none (docs/adr/0227, D4 as amended 2026-12-26). A second
+/// is refused: it would stand in every hot site beside the first.
 fn held_view_body_read<'c>(name: &str, code: &'c str) -> (&'c str, &'c str) {
-    held_reads(code)
+    let found: Vec<(&str, &str)> = held_reads(code)
         .into_iter()
-        .find(|(_, body)| reads_the_body(body) && is_view_read(body))
-        .unwrap_or_else(|| panic!("{name} has a view body read held in place:\n{code}"))
+        .filter(|(_, body)| reads_the_body(body) && is_view_read(body))
+        .collect();
+    assert_eq!(
+        found.len(),
+        1,
+        "{name}'s view is read held in place by other than one body:\n{code}"
+    );
+    found[0]
 }
 
 /// The lines of `body` that call a form held in place: a read whose name ends
@@ -286,18 +302,16 @@ fn held_calls(body: &str) -> Vec<&str> {
 }
 
 /// The lines of `code` that call a body read of another codec: a path, not
-/// `Self`, before `::read`, `::read_into` or `::read_with`, the entry point
-/// or the form held in place (`_inline`).
+/// `Self`, before `::read`, `::read_into`, `::read_with` or
+/// `::read_into_with`, the entry point or the form held in place (`_inline`).
 fn child_reads(code: &str) -> Vec<&str> {
     code.lines()
         .map(str::trim)
         .filter(|line| {
             line.match_indices("::read").any(|(at, head)| {
                 let rest = &line[at + head.len()..];
-                let rest = rest
-                    .strip_prefix("_into")
-                    .or_else(|| rest.strip_prefix("_with"))
-                    .unwrap_or(rest);
+                let rest = rest.strip_prefix("_into").unwrap_or(rest);
+                let rest = rest.strip_prefix("_with").unwrap_or(rest);
                 let rest = rest.strip_prefix("_inline").unwrap_or(rest);
                 rest.starts_with('(') && !line[..at].ends_with("Self")
             })
@@ -1023,10 +1037,11 @@ fn a_body_within_a_length_is_read_held_in_place_at_a_hot_site() {
     }
     assert!(
         held.iter().any(|line| line
-            == "inner = cursor.within(total_length, |_inner| \
-                CodecZenohDeclExtKeyexprInnerView::read_with_inline(_inner, _hook));"),
-        "the hot view of codec_zenoh_decl_ext_keyexpr reads its inner body without its \
-         hook: {held:#?}"
+            == "cursor.within(total_length, |_inner| \
+                CodecZenohDeclExtKeyexprInnerView::read_into_with_inline(_inner, \
+                &mut _out.inner, _hook));"),
+        "the hot view of codec_zenoh_decl_ext_keyexpr reads its inner body otherwise than \
+         where it stands, with the view's hook: {held:#?}"
     );
     let (_, entry_eager) = eager_body_read("codec_zenoh_decl_ext_keyexpr", &code);
     let (_, entry_view) = view_body_read("codec_zenoh_decl_ext_keyexpr", &code);
@@ -1046,10 +1061,156 @@ fn a_body_within_a_length_is_read_held_in_place_at_a_hot_site() {
         "codec_zenoh_decl_ext_keyexpr_inner is read by a hot body and has not one \
          `read_inline`, its eager read's:\n{inner}"
     );
-    assert!(
-        !methods(&inner, "read_with_inline").is_empty(),
-        "codec_zenoh_decl_ext_keyexpr_inner's view is read by a hot body and has no \
-         `read_with_inline`:\n{inner}"
+    for form in ["read_with_inline", "read_into_with_inline"] {
+        assert!(
+            !methods(&inner, form).is_empty(),
+            "codec_zenoh_decl_ext_keyexpr_inner's view is read by a hot body and has no \
+             `{form}`:\n{inner}"
+        );
+    }
+}
+
+/// The view of a codec on the build's hot path is read into the place its caller
+/// names by a form held in place too, `read_into_with_inline` (docs/adr/0227, D4
+/// as amended 2026-12-26): each body the view holds is read by its own form held
+/// in place where it stands, an embedded body and the arms of a variant alike,
+/// and each ZInt held in place, so a hot read into a place calls no entry point.
+/// The value form held in place reads by it into the view's default, so the body
+/// is printed once in each form; a view that holds no body stores the value its
+/// form held in place builds, and a codec that is its own view reads by its eager
+/// read held in place.
+///
+/// The entry points are what they are in a build that names no codec, the frame's
+/// decodes among them, and none calls a form held in place: a build that reads a
+/// codec from no hot site of its own links none of its forms held in place.
+///
+/// Turns red where the template or `embed_streaming_decode_stmt` reads a body of
+/// the form held in place by an entry point, where `read_with_inline` prints the
+/// body again, or where a frame's decode calls the form held in place.
+#[test]
+fn a_hot_view_is_read_into_its_place_by_a_form_held_there() {
+    const ROOT: &str = "codec_zenoh_request";
+    let sites = sites_of(&["codec_zenoh_request.scxml"], true);
+    let options = hot_options(&sites, &[ROOT], true);
+    let none = ForgeCompileOptions {
+        views: true,
+        body_reads: sites,
+        ..ForgeCompileOptions::default()
+    };
+    let one = |name: &str, code: &str, form: &str| -> String {
+        let found = methods(code, form);
+        assert_eq!(found.len(), 1, "{name} has not one `{form}`:\n{code}");
+        found[0].1.to_string()
+    };
+
+    // The request holds a key expression, embedded, and the arms of a variant;
+    // the put holds two gated bodies, a timestamp and an encoding.
+    for (name, view, bodies) in [
+        (
+            ROOT,
+            "CodecZenohRequestView",
+            &[
+                "CodecZenohWireexprView::",
+                "CodecZenohMsgPutView::",
+                "CodecZenohMsgDelView::",
+                "CodecZenohQueryView::",
+            ][..],
+        ),
+        (
+            "codec_zenoh_msg_put",
+            "CodecZenohMsgPutView",
+            &["CodecZenohTimestampView::", "CodecZenohEncodingView::"][..],
+        ),
+    ] {
+        let code = rust_with(name, &options);
+        let (before, held) = held_view_body_read(name, &code);
+        assert!(
+            before == "#[inline(always)]" && is_view_read_into(held),
+            "{name}'s one body held in place is no read into a place held there: {before}\n{held}"
+        );
+        let reads = child_reads(held);
+        for body in bodies {
+            assert!(
+                reads.iter().any(|line| line.contains(body)),
+                "{name}'s read into its place held there does not read {body}: {reads:#?}"
+            );
+        }
+        assert!(
+            reads.iter().all(|line| line.contains("_inline(")),
+            "{name}'s read into its place held there reads a body by an entry point: {reads:#?}"
+        );
+        assert!(
+            held.contains("cursor.read_vle_u64_inline()")
+                && !held.contains("cursor.read_vle_u64()")
+                && !held.contains("cursor.read_vle_u16()"),
+            "{name}'s read into its place held there calls the reader's one ZInt read:\n{held}"
+        );
+        assert_eq!(
+            statements(&one(name, &code, "read_with_inline")),
+            [
+                "let mut _out = Self::default();",
+                "Self::read_into_with_inline(cursor, &mut _out, _hook);",
+                "_out",
+            ],
+            "{view}'s value read held in place is not its read into its default"
+        );
+
+        // The entry points, and the reads of a frame, as they stand where no
+        // codec is named.
+        let plain = rust_with(name, &none);
+        assert!(
+            !plain.contains("_inline"),
+            "{name} with no codec named holds a form held in place:\n{plain}"
+        );
+        for entry in [
+            "read",
+            "read_with",
+            "read_into",
+            "read_into_with",
+            "decode",
+            "decode_into",
+            "decode_with",
+        ] {
+            let of = |code: &str| -> Vec<String> {
+                let view = &code[code
+                    .find(&format!("pub struct {view}"))
+                    .unwrap_or_else(|| panic!("{name} declares {view}:\n{code}"))..];
+                methods(view, entry)
+                    .into_iter()
+                    .map(|(_, body)| body.to_string())
+                    .collect()
+            };
+            let hot = of(&code);
+            assert!(
+                hot.len() == 1 && held_calls(&hot[0]).is_empty(),
+                "{view}'s `{entry}` is not one entry point that calls no form held in place:\n{hot:#?}"
+            );
+            assert_eq!(
+                hot,
+                of(&plain),
+                "{view}'s `{entry}` reads otherwise where the codec is hot"
+            );
+        }
+    }
+
+    // A view that holds no body is built by its form held in place and stored
+    // whole; a codec that is its own view is read by its eager read held in
+    // place.
+    let query = rust_with("codec_zenoh_query", &options);
+    assert_eq!(
+        statements(&one("codec_zenoh_query", &query, "read_into_with_inline")),
+        ["*_out = Self::read_with_inline(cursor, _hook);"],
+        "codec_zenoh_query's view is not stored whole in its place"
+    );
+    let number = rust_with("codec_zenoh_ext_zint", &options);
+    assert_eq!(
+        statements(&one(
+            "codec_zenoh_ext_zint",
+            &number,
+            "read_into_with_inline"
+        )),
+        ["Self::read_into_inline(cursor, _out);"],
+        "codec_zenoh_ext_zint, its own view, is not read by its eager read held in place"
     );
 }
 
@@ -1220,7 +1381,7 @@ fn a_list_names_its_entrys_one_walk_which_reads_by_the_entry_point_at_every_site
         !entry.contains("InlineWalk") && !entry.contains("ColdScanWalk"),
         "codec_zenoh_ext_entry writes a walk of a site:\n{entry}"
     );
-    let in_place = "*_out = CodecZenohExtEntryView::read_with_inline(_r, _h);";
+    let in_place = "CodecZenohExtEntryView::read_into_with_inline(_r, _out, _h);";
     let read = walk_impl(&entry, "CodecZenohExtEntryWalk");
     assert!(
         read.contains("CodecZenohExtEntryView::read_into_with(_r, _out, _h)")
@@ -1375,7 +1536,7 @@ fn a_chain_with_a_walk_of_its_own_is_scanned_by_it_at_every_site() {
     assert!(
         read.contains("CodecChainPrevEntryView::read_into_with(_r, _out, _a[0], _a[1], _h)")
             && read.contains(
-                "*_out = CodecChainPrevEntryView::read_with_inline(_r, _a[0], _a[1], _h);"
+                "CodecChainPrevEntryView::read_into_with_inline(_r, _out, _a[0], _a[1], _h);"
             )
             && read.matches("_inline(").count() == 1,
         "the walk of codec_chain_prev_carrier's chain does not read by the entry point, and by \

@@ -30,6 +30,9 @@
   (2026-12-26) the second is the one case left: the site of a named chain reads the chain's one last entry in place,
   by a second function of the list's one walk, which for a hot entry codec reads by the form held in place, and every
   other frame by that walk out of line.
+- Amended by: ADR 0227, amendment of 2026-12-26: the forms held in place of a hot body are four. Its view's read into
+  the place its caller names has one too, `read_into_with_inline`, which is the one body of a view that holds a body;
+  the `read_with_inline` of such a view is that read into its default. The entry points are as they were.
 - Amended 2026-12-28 (section "Amendment of 2026-12-28" below): the cursor gains one read held in place,
   `read_vle_u64_inline`, for a consumer's own code; section 3's "the cursor's reads keep their one form" is so of the
   reads it had.
@@ -83,7 +86,8 @@ A codec whose body is hot is printed in two forms from its one body:
 - the forms held in place, `#[inline(always)]`: `read_into_inline` of a codec that reads into its destination,
   `read_inline` of one built as a value, `read_with_inline` of a view of its own, and the wrappers of each
   (`read_inline` around `read_into_inline`, `read_into_inline` around `read_inline`, a view alias's
-  `read_with_inline`). The body is printed in exactly one of them;
+  `read_with_inline`). The body is printed in exactly one of them (a view that holds a body prints it in
+  `read_into_with_inline`, ADR 0227, amendment of 2026-12-26);
 - the entry points `read_into`, `read` and `read_with`, as before, each now one call of its form held in place.
 
 Every hot site calls the form held in place; every cold site calls the entry point. A codec read only from hot sites
@@ -210,7 +214,8 @@ of the build's workload; a type is the interface a consumer writes against, whic
 1. **No public type depends on hotness.** Every `pub` struct, enum, union, trait, type alias and field the set
    generates is the same text whatever codecs the build names hot. A hot body differs from a cold one only in the
    functions it calls and in the forms held in place it prints (`read_into_inline`, `read_inline`,
-   `read_with_inline`, `read_vle_u16_inline` and its widths), which are functions. `{Codec}InlineWalk` is withdrawn.
+   `read_with_inline`, `read_into_with_inline`, `read_vle_u16_inline` and its widths), which are functions.
+   `{Codec}InlineWalk` is withdrawn.
 2. **A list names its entry's one walk at every site.** A list that shares its entry's walk (ADR 0049, amendment of
    2026-11-25) names `{Codec}Walk` in a hot body and in a cold one alike; a list with a walk of its own names
    `{Codec}{Field}Walk`, as before.
@@ -289,10 +294,10 @@ and of the codec again in the entry point and in the walk.
 1. **A hot body is printed in two forms from its one text.** The template prints the body once per form, each time
    with the fields as that form reads them: the entry points (`read_into`, `read`, `read_with`), whose every read is
    a cold site and calls the entry point of what it holds and the frame reader's out-of-line ZInt read; and the forms
-   held in place (`read_into_inline`, `read_inline`, `read_with_inline`, `#[inline(always)]`), whose every read is a
-   hot site and calls the form held in place of what it holds and the ZInt read held in place. No entry point calls a
-   form held in place, so a cold read of a hot body, wherever it is, expands no hot body: the cold form of a hot codec
-   is the text a cold codec prints. The entry points keep ADR 0137's rule over the cold sites, as section 2 says.
+   held in place (`read_into_inline`, `read_inline`, `read_with_inline`, and since 2026-12-26 `read_into_with_inline`,
+   ADR 0227; `#[inline(always)]`), whose every read is a hot site and calls the form held in place of what it holds
+   and the ZInt read held in place. No entry point calls a form held in place, so a cold read of a hot body, wherever
+   it is, expands no hot body: the cold form of a hot codec is the text a cold codec prints. The entry points keep ADR 0137's rule over the cold sites, as section 2 says.
 2. **A walk reads by the entry point at every site.** `{Codec}Walk`'s `ListWalk::read_with`, which a consumer's walk of
    a list and every entry point's scan of a chain read by, calls the entry's entry point whatever the entry codec and
    whatever the body that holds the list: a walk is a read a consumer makes of a list after the frame is read, and no

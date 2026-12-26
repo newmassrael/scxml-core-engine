@@ -182,11 +182,13 @@ pub struct ForgeCompileOptions {
     ///   which read what the body holds by their entry points; a hot body is
     ///   printed a second time from the same text, in forms held in place where
     ///   they are called (`read_into_inline`, `read_inline`,
-    ///   `read_with_inline`), which each hot site calls and which read what it
-    ///   holds, its ZInts among them, held in place. No entry point calls a
-    ///   form held in place, so no cold read expands a hot body
-    ///   (docs/adr/0140). What a build's
-    ///   hot path reads is the build's to say and no document's. The names are
+    ///   `read_with_inline`, `read_into_with_inline`), which each hot site
+    ///   calls and which read what it holds, its ZInts among them, held in
+    ///   place. No entry point calls a form held in place, a frame's decodes
+    ///   among them, so no cold read expands a hot body, and a consumer whose
+    ///   own read of a frame is on its hot path hands the form held in place
+    ///   to the cursor's `read_frame` (docs/adr/0140; docs/adr/0227, D4). What
+    ///   a build's hot path reads is the build's to say and no document's. The names are
     ///   of codecs of the set, checked by
     ///   [`crate::forge::body_reads::BodyReadSites::hot_codecs`] on the same count
     ///   handed as [`Self::body_reads`], so like it this is a property of a

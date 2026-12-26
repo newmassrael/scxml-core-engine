@@ -1179,9 +1179,10 @@ pub struct BodyReadForms {
     /// Its code is printed twice from its one text: in its entry points
     /// (`read_into`, `read`, `read_with`), which read the codecs it holds and
     /// its ZInts by their entry points, and in the forms held in place where
-    /// they are called (`read_into_inline`, `read_inline`, `read_with_inline`),
-    /// which read them by their forms held in place. No entry point calls a
-    /// form held in place.
+    /// they are called (`read_into_inline`, `read_inline`, `read_with_inline`,
+    /// `read_into_with_inline`), which read them by their forms held in place.
+    /// No entry point calls a form held in place, and no form held in place an
+    /// entry point.
     pub hot: bool,
     /// Whether the build names its hot roots, the body is not read on its hot
     /// path and the build does not keep the codec printed

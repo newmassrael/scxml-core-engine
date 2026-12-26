@@ -2524,6 +2524,137 @@ fn a_set_with_hot_codecs_compiles_with_and_without_views() {
     }
 }
 
+/// A hot view read into a place by the form held there (docs/adr/0227, D4 as
+/// amended 2026-12-26) reads as a fresh read by the entry points does, whatever
+/// the place held: the request with its key expression embedded and the arms of
+/// its body, each frame read over what each other left, an arm of the frame's own
+/// and of another, the default arm, and a put's timestamp and encoding present
+/// before and not after. A frame refused is refused by the same name with the
+/// cursor where it was, and the next frame read into that place reads as a fresh
+/// read does. The read is handed to the cursor as a hot read of a consumer hands
+/// it, with no set named and by the document's.
+///
+/// Turns red where the form held in place leaves a field, an arm or a gated body
+/// of the place unwritten, or judges a frame otherwise than the entry point.
+#[test]
+fn a_hot_view_read_into_its_place_by_the_form_held_there_reads_as_a_fresh_read() {
+    const HARNESS: &str = r#"// Injected by
+// a_hot_view_read_into_its_place_by_the_form_held_there_reads_as_a_fresh_read.
+#[cfg(test)]
+mod tests {
+    use crate::codec_zenoh_request::{CodecZenohRequestView, CodecZenohRequestViewVariant};
+    use ::sce_forge_runtime::codec::{ByDocument, CodecError, SceCursor};
+
+    type ReadInto = for<'f> fn(&mut SceCursor<'f>, &mut CodecZenohRequestView<'f>) -> Result<(), CodecError>;
+
+    fn by_the_cursor<'f>(cursor: &mut SceCursor<'f>, out: &mut CodecZenohRequestView<'f>) -> Result<(), CodecError> {
+        cursor.read_frame(|reader| CodecZenohRequestView::read_into_with_inline(reader, out, &mut ()))
+    }
+
+    fn by_the_document<'f>(cursor: &mut SceCursor<'f>, out: &mut CodecZenohRequestView<'f>) -> Result<(), CodecError> {
+        cursor.read_frame_by(ByDocument, &mut (), |reader, hook| {
+            CodecZenohRequestView::read_into_with_inline(reader, out, hook)
+        })
+    }
+
+    const READS: [(&str, ReadInto); 2] = [("the cursor", by_the_cursor), ("the document", by_the_document)];
+
+    fn joined(parts: [&[u8]; 3]) -> Vec<u8> {
+        parts.concat()
+    }
+
+    fn frames() -> Vec<Vec<u8>> {
+        let mut long = vec![0x1C, 0x05, 0xAC, 0x02, 0x01, 0x81, 0x01];
+        long.extend([0x07; 129]);
+        let mut frames: Vec<Vec<u8>> = vec![
+            // A key in letters, of eight bytes and of three times eight and one.
+            joined([&[0x3C, 0x05, 0x00, 0x08], b"test/thr", &[0x01, 0x02, 0x78, 0x79]]),
+            joined([&[0x3C, 0x05, 0x00, 0x19], b"demo/example/of/long/keys", &[0x01, 0x02, 0x78, 0x79]]),
+            // A key with a letter outside ASCII.
+            joined([&[0x3C, 0x05, 0x00, 0x04], "a/\u{E9}".as_bytes(), &[0x01, 0x01, 0x7A]]),
+            // A key and a chain of two entries, and a key by its number and a chain of one.
+            joined([&[0xBC, 0x05, 0x00, 0x08], b"test/thr", &[0xA1, 0x1A, 0x03, 0x01, 0x02, 0x78, 0x79]]),
+            vec![0x9C, 0x05, 0x03, 0x21, 0x1A, 0x01, 0x03, 0x61, 0x62, 0x63],
+            // A put with a timestamp and an encoding.
+            vec![0x1C, 0x05, 0x03, 0x61, 0x05, 0x01, 0xAB, 0x03, 0x02, 0x61, 0x62, 0x01, 0x7A],
+            // A delete, a query, and a body no arm names.
+            vec![0x1C, 0x05, 0x03, 0x22, 0x05, 0x01, 0xAB],
+            vec![0x1C, 0x05, 0x03, 0x63, 0x07, 0x01, 0x61],
+            vec![0x1C, 0x05, 0x03, 0x27, 0x09],
+        ];
+        // A number of two bytes, and a length of two.
+        frames.push(long);
+        frames
+    }
+
+    fn fresh(bytes: &[u8]) -> CodecZenohRequestView<'_> {
+        CodecZenohRequestView::decode(&mut SceCursor::new(bytes))
+            .unwrap_or_else(|e| panic!("the frame {bytes:x?} decodes: {e:?}"))
+    }
+
+    fn read_over<'f>(place: &mut CodecZenohRequestView<'f>, bytes: &'f [u8], held: &[u8], by: &str, read: ReadInto) {
+        let mut cursor = SceCursor::new(bytes);
+        assert_eq!(read(&mut cursor, place), Ok(()), "{bytes:x?} over {held:x?}, by {by}");
+        assert_eq!(*place, fresh(bytes), "{bytes:x?} over {held:x?}, by {by}");
+        assert_eq!(cursor.remaining(), 0, "{bytes:x?} over {held:x?}, by {by}");
+    }
+
+    #[test]
+    fn a_frame_reads_as_into_a_fresh_place_over_whatever_the_place_held() {
+        let frames = frames();
+        let mut arms = [false; 4];
+        for read in &frames {
+            arms[match fresh(read).body {
+                CodecZenohRequestViewVariant::CodecZenohMsgPut(_) => 0,
+                CodecZenohRequestViewVariant::CodecZenohMsgDel(_) => 1,
+                CodecZenohRequestViewVariant::CodecZenohQuery(_) => 2,
+                CodecZenohRequestViewVariant::Default { .. } => 3,
+            }] = true;
+            for (by, form) in READS {
+                let mut place = CodecZenohRequestView::default();
+                read_over(&mut place, read, &[], by, form);
+                for held in &frames {
+                    let mut place = fresh(held);
+                    read_over(&mut place, read, held, by, form);
+                }
+            }
+        }
+        assert_eq!(arms, [true; 4], "an arm of the body no frame reads");
+    }
+
+    #[test]
+    fn a_frame_is_refused_as_the_entry_point_refuses_it() {
+        let frames = frames();
+        let refused = [
+            // The byte that is no letter stands after the first eight.
+            (
+                joined([&[0x3C, 0x05, 0x00, 0x09], b"aaaaaaaa\xFF", &[0x01, 0x01, 0x7A]]),
+                CodecError::InvalidUtf8,
+            ),
+            (joined([&[0x3C, 0x05, 0x00, 0x08], b"test", &[]]), CodecError::NeedMoreBytes),
+        ];
+        for (bytes, refusal) in &refused {
+            let entry = CodecZenohRequestView::decode(&mut SceCursor::new(bytes)).map(|_| ());
+            assert_eq!(entry.as_ref(), Err(refusal), "{bytes:x?} by the entry point");
+            for (by, form) in READS {
+                for held in &frames {
+                    let mut place = fresh(held);
+                    let mut cursor = SceCursor::new(bytes);
+                    assert_eq!(form(&mut cursor, &mut place).as_ref(), Err(refusal), "{bytes:x?} over {held:x?}, by {by}");
+                    assert_eq!(cursor.remaining(), bytes.len(), "{bytes:x?} over {held:x?}, by {by}");
+                    read_over(&mut place, &frames[0], bytes, by, form);
+                }
+            }
+        }
+    }
+}
+"#;
+    let mut files = generate_hot_set(&HOT_SETS[1], &["codec_zenoh_request"], &[]);
+    files.push(("hot_into_place.rs".to_string(), HARNESS.to_string()));
+    rustc_run_generated_set(files, "hot_into_place_rust", "test", RustcProfile::Alloc)
+        .expect("a hot view read into its place held there must read as a fresh read");
+}
+
 /// The entry points of the runtime's interpreter over a codec's table
 /// (docs/adr/0180, D3): its reads and its writes, which hold the scan of every
 /// chain a table states.

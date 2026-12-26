@@ -27,6 +27,10 @@
 - Amended 2026-12-26 (section "Amendment of 2026-12-26" below): the scan of a chain reads each entry into one place
   of its own and lends it from there; the header's "the entry of a walk" is now the entry a walk of a list yields, and
   no longer the one a scan reads. ADR 0171's `ListWalkWith` reads into a place where it answered a value.
+- Amended 2026-12-26 (section "Amendment of 2026-12-26: a view on a build's hot path is read into its place by a form
+  held there" below): D4's "no form held in place" is withdrawn. A codec on the build's hot path (ADR 0140) prints
+  `read_into_with_inline`, by which a hot site reads its view where the place stands and every body of the view by its
+  own form held in place; the entry points are unchanged.
 - Amended 2026-12-27 (section "Amendment of 2026-12-27" below): a body whose view its set reads by the one body of its
   shape, and that keeps no entry of a chain, is made where it stands of that read, with no default of it made first.
 - Related: ADR 0049 (a decoded codec is a view over its wire bytes), ADR 0081 (a codec is planned once and each
@@ -137,7 +141,8 @@ into place returns before it stores a group on a refused frame, where the value 
 It is placed as the view's value read is, by the count of the view's sites (ADR 0137), and it reads what it holds by
 entry points (ADR 0140): a body in place by `read_into_with`, a body read as a value by `read_with`. It has no form
 held in place, since no hot site reads into a place: a hot body's form held in place (`read_with_inline`) builds its
-arms as values within one inlined body, as before. A site of a body is still one site: the read into place calls the
+arms as values within one inlined body, as before (withdrawn 2026-12-26, the last amendment below: a hot site reads
+into a place, and has a form held there to read by). A site of a body is still one site: the read into place calls the
 body's read into place, and its value read only where the arm changes; a build links the reads it calls, so the count
 of sites still says how many callers a body's read has where it is linked. A view read by its table (ADR 0180, D4) is
 built by the table's walker as a value, and its `read_into_with` stores that value whole; a table is the form of a
@@ -438,7 +443,8 @@ two moves writes the entry.
   out, args, hook)` takes the place of `ListWalkWith::read_with(reader, args, hook) -> Entry`: there is one way to read
   an entry for a scan, and it answers no entry. A generated walk calls the entry view's own read into its place
   (`read_into_with`, D1), and the walk held in place at a hot site stores the value its form held in place builds
-  (docs/adr/0140), in the body that holds the loop, where the compiler sees both.
+  (docs/adr/0140), in the body that holds the loop, where the compiler sees both (since the amendment below it reads
+  into the place by `read_into_with_inline`).
 - **All that looks at the entry is lent it from there**: the carrier's place, the admission, the hook, `advance` and the
   keep's judge. The keep is asked in two steps: `counted`, which is lent the entry, judges it and notes its kind, and
   `held`, the last thing done with it, which takes it and moves it once, to its slot or to where the view holds the
@@ -477,8 +483,8 @@ Refused:
   by a set, and by the document's own rules.
 - `sce-build`'s `a_walk_reads_its_entries_with_the_total_read` and
   `a_list_names_its_entrys_one_walk_which_reads_by_the_entry_point_at_every_site`: a generated walk with a hook reads
-  into the place it is handed and answers no entry, by the entry view's read into its place or, held in place, by the
-  value its form builds.
+  into the place it is handed and answers no entry, by the entry view's read into its place or, held in place, by that
+  read's form held there.
 - That the compiler keeps no copy is no test's to say: the size budget of the codec frame probe
   (`scripts/codec_frame_probe.sh`) moves with one.
 
@@ -537,3 +543,86 @@ of the arm before them were 154 to 167 bytes of the dispatcher's read.
   entry is read where it stands in every build (`the_arms_of_one_shape_share_one_body_in_every_build`).
 - `sce-build/tests/arms_that_know_other_identities_are_read_by_one_body.rs`: of four arms of one shape the three that
   keep a body are read where they stand and the fourth is made of the read; every arm's frames are read as before.
+
+## Amendment of 2026-12-26: a view on a build's hot path is read into its place by a form held there
+
+### Context
+
+D4 gave the read into place no form held in place, "since no hot site reads into a place". That was so of the sites a
+generated body makes, and it is not so of the consumer's: the hottest read of the consumer that asked for ADR 0140 is
+its own, of one frame into the one view it keeps for each message, and the codecs its build names hot
+(`--inline-decode-for`) are the ones that read reaches. It reads the frame by the view's `read_into_with`, an entry
+point, whose every body is read by a call and whose every ZInt is read by a call of the reader's one read (ADR 0138):
+for a literal key and a put, the key's body, the put's body and three ZInts. The names bought the forms held in place
+of those codecs, and no site of the read they were named for called one.
+
+The form a build could call, `read_with_inline`, builds a value. A consumer that stored it would write each frame's
+view twice, which D1 is there to end, and would have to make an arm the place holds already.
+
+### Decision
+
+- **A codec on the build's hot path prints its view's read into its place in a form held there too**,
+  `read_into_with_inline`, `#[inline(always)]`. A view that holds a body is read by it as by `read_into_with`: each
+  field written once, each body read where it stands, an arm or a gated body the place does not hold made as the
+  amendments above make it. Each of those bodies is read by its own form held in place, `read_into_with_inline` where
+  it is read where it stands and `read_with_inline` where its view is read by its value read, and each ZInt by the
+  reader's read held in place. A view that holds no body stores what `read_with_inline` builds. A codec that is its own
+  view reads by its eager read held in place, `read_into_inline`.
+- **A view that holds a body is printed once in each form.** `read_with_inline` of such a view is
+  `read_into_with_inline` into its default, as its `read_with` is `read_into_with` into its default (amendment of
+  2026-12-13), and its body is no longer printed there a second time beside the read into place.
+- **Who calls which.** A hot body's form held in place calls the forms held in place of what it holds, and no entry
+  point of one (ADR 0140). The one entry a site reads in place (ADR 0225, D7, fifteenth amendment), where the entry's
+  codec is hot, is read into the walk's place for it by `read_into_with_inline`, as is each entry of a walk held in
+  place. The text of no entry point calls a form held in place, and a frame's decodes are entry points: `decode_with`
+  and `decode_into` call `read_into_with`, in a hot codec as in any other. A consumer whose own read is on its hot path
+  hands the form to the cursor itself, `cursor.read_frame(|reader| View::read_into_with_inline(reader, &mut out, &mut
+  hook))`, or with an admission by `read_frame_by`. The build that names a codec hot says which codecs may be read
+  held in place; which of its own reads does so is the consumer's to say, at that read.
+- **The entry points do not change**, in their text or in the count that places them (ADR 0137): a build for size
+  that names no codec, or whose reads call the entry points, prints and links what it did.
+- **The check of a text is still a call.** `text_of` is one call for each text of a frame (ADR 0138), whose work is
+  the check of the bytes, and held in place it would copy that check into each text field of each hot site. Nothing
+  measured asks for it.
+
+### What it costs
+
+ADR 0219 asks of each body what a second copy of it buys. The form held in place of a hot body is a decision of ADR
+0140, which that ADR leaves as it is. A read of one codec links one of the two forms: the entry point where a cold site
+or a frame's decode reads it, the form held in place in each hot site. An image that reads a codec by both links both,
+the body once for its entry point and once for each hot site, as ADR 0140 says of every hot body; a consumer that moves
+its one hot read of a frame to the form held in place links no entry point of the codecs only that read reached. No
+generated entry point links the second form for it, but where the build names a chain for its one last entry to be read
+in place, whose site reads that entry by the form in every read of the chain's codec (ADR 0225, D7).
+
+Refused:
+
+- **`decode_with` that calls the form held in place in a hot codec.** The frame's decode is the entry point a cold
+  caller has, and a codec is hot by the build and not by the read: every decode of a frame a build reads off its hot
+  path would hold the whole closure in place, which is what ADR 0140 undid.
+- **A second decode, `decode_with_inline`.** It would be `read_frame` around the form, in every hot codec, for a
+  consumer that already calls `read_frame` where it hands the frame a hook or an admission.
+- **`read_with_inline` alone, stored by the caller.** It builds the arm the place holds already as a value and moves
+  the view into its place, the two copies this ADR is about.
+
+### Consequences
+
+- What each read accepts, refuses and leaves in its place is unchanged; no bytes move.
+- The text of a codec no build names hot does not change, so no golden and no committed tree moves but those of a
+  build that names one (the hot sets of `sce-build`'s tests, the frame probe's).
+- `read_with_inline` of a hot view that holds a body writes the default of an arm it makes, as `read_with` does since
+  2026-12-13, where it built the arm as a value; the compiler sees the default and the read that fills it in one body.
+- What the consumer's receive path gains is not known until it moves its read to the form and measures it.
+
+### How the result is held
+
+- `sce-build`'s `a_hot_view_is_read_into_its_place_by_a_form_held_there`: in the form held in place of a request and of
+  a put, every body is read by a form held in place where it stands and every ZInt held in place; the value read held
+  in place is that read into a default; the entry points, the frame's decodes among them, are word for word those of a
+  build that names no codec, and call no form held in place.
+- `a_hot_view_read_into_its_place_by_the_form_held_there_reads_as_a_fresh_read`: a generated set, compiled and run,
+  reads each of ten frames over what each of them left, every arm of the body among them, by the cursor's own read and
+  by an admission, as a fresh read reads it, and refuses a frame as the entry point refuses it.
+- `a_list_names_its_entrys_one_walk_which_reads_by_the_entry_point_at_every_site` and
+  `a_chain_with_a_walk_of_its_own_is_scanned_by_it_at_every_site`: the walk of a hot entry reads the one entry a site
+  reads in place by the form held there, and every other by the entry point.
