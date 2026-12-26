@@ -349,9 +349,12 @@ it follows and every event a machine bound to it over the store sends it by its 
 the pool keeps one session, whose key
 is the empty key, and every input it takes is that session's, a request a client sends and an entry of each journal
 and observed stream it follows alike, so a read model of the whole deployment needs no field shared by the entries it
-follows (docs/adr/0114, D4, amended 2026-11-28). The block stands beside no `server:` block, no binding with `ordering:
-required`, no binding with `delivery: causal`, and no binding under `receipt: durable` but an `https` binding the
-pool accepts, whose outbox the store numbers whatever session wrote to it (`mesh/deploy-invalid-sessions`). Only the Rust host core serves it
+follows (docs/adr/0114, D4, amended 2026-11-28), and it starts with the server where the store holds none, before any
+input: a machine that pulls an outside source is such a session (amended 2026-12-27).
+
+The block stands beside no `server:` block, no binding with `ordering: required`, no binding with `delivery: causal`,
+and no binding under `receipt: durable` but an `https` binding the pool accepts, whose outbox the store numbers
+whatever session wrote to it (`mesh/deploy-invalid-sessions`). Only the Rust host core serves it
 as this document describes; a C11 host and a Rust one generated `--no-std` keep a pool keyed by `client` or `none` in storage they
 lend, with no store and no transport of the deployment (ADR 0113, D7, amended 2026-12-05; `SCE_MESH.md` section 14.4), and every
 other backend refuses it (`mesh/codegen-keyed-pool-unsupported`).
@@ -1012,10 +1015,11 @@ earliest due in one transaction (SCE_MESH.md sections 10.11 and 14.4). Nothing a
 leaves before the checkpoint that holds it is durable. So, when the process stops, whether it was told to or not:
 
 - **Nothing is loaded at start.** A session is loaded at its next request, or when its earliest wait comes due
-  (`Pool::due`, woken by `Pool::next_wake_ms`). A delayed `<send>` that came due while the process was down is
-  delivered once, after the load, and a restored machine arms a send already due as due now (SCE_MESH.md section
-  10.11, "Timers of sessions that are not loaded"). A session whose call of a seam that waits ran when the process
-  ended is due at once: the first look loads it, and the call is made again under the identity it had (ADR 0243, D1).
+  (`Pool::due`, woken by `Pool::next_wake_ms`). The one session of a machine with `key_from: none` is started there when
+  the store holds none. A delayed `<send>` that came due while the process was down is delivered once, after the load,
+  and a restored machine arms a send already due as due now (SCE_MESH.md section 10.11, "Timers of sessions that are
+  not loaded"). A session whose call of a seam that waits ran when the process ended is due at once: the first look
+  loads it, and the call is made again under the identity it had (ADR 0243, D1).
 - **`RESTORED` or not.** A session that was dropped as idle, or saved by an orderly stop (below), was saved as a
   clean checkpoint, and its restore raises nothing. A session that was in memory when the process stopped without
   one restores from a checkpoint that is not clean, and its machine receives SCE_MESH.md section 16.7 row 17

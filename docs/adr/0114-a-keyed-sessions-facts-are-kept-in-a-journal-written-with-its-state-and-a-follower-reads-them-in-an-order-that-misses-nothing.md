@@ -5,7 +5,8 @@
   facts) and D4 (a machine does not follow itself). Amended on landing step 4 (2026-11-27): D2 (a session's row is the
   machine and the key) and D4 (the reader's mark, the order of a key's entries, a follower that does not end). Amended
   2026-11-28 by the owner, at a consumer's request: D4 (a follower that keeps one session, `key_from: none`). Amended
-  2026-12-02: D6 (an origin id has a bound of its own, `journal_origin`, 256 bytes).
+  2026-12-02: D6 (an origin id has a bound of its own, `journal_origin`, 256 bytes). Amended 2026-12-27: D4 (the one
+  session of `key_from: none` starts with its process).
 - Landed (2026-11-28): every step of "Order of work". The store (step 2) is `sce-rust-session-store`'s
   `JournalStore` in `MemoryStore` and `SqliteStore`, sealed by `sce-rust-crypto`'s `Sealed`; the build (step 3) is
   `sce-build`'s; the pool's writes and its follower (step 4) are `sce-rust-mesh`'s `pool` and `pool::follow`; and each
@@ -194,6 +195,14 @@ to every fact only so that it could be routed would make the facts carry the sha
   are several masters of one key; `key_from` names one source, so no machine reads a key from an envelope beside it.
 - **It is the case the model checks.** The model's follower (D7) is one session that takes in every entry of the
   journal; the dispatch by a key field that the model leaves out is not used by it.
+- **It starts with its process** (amended 2026-12-27). A session of a pool keyed by a field starts at its first input,
+  since only the input says that its key exists. The one session exists by the declaration, so its machine is started as
+  a machine served alone is: at the pool's first look at what is due (`Pool::due`), where the store holds none and no
+  other process leases its key. Started at its first input only, a machine that acts first never began: one that pulls
+  an outside source (ADR 0243, D2) or sends after a delay has no input to wait for. A session the store holds is loaded
+  by what it waits for, as any is. One that reached its top-level final state starts again at its next input or with
+  the next process, and not at a later look, or a machine that ends at once would be started again without end.
+  `the_one_session_of_a_machine_starts_with_its_process` and the tests beside it hold it.
 
 ### D5. Two times, and reading as of
 

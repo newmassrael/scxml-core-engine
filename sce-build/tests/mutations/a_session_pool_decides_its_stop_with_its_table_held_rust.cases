@@ -64,9 +64,9 @@ edit("backends/rust/mesh/src/pool.rs",
         if self.stopping.load(Ordering::SeqCst) {
             return Vec::new();
         }
-        for (key, indexed) in named {''',
+        // So is this: an input may have started the one session since, and it''',
      r'''        let mut table = hold(&self.table);
-        for (key, indexed) in named {''')
+        // So is this: an input may have started the one session since, and it''')
 PY
 
 mutation_case "a tell reads the stop before it holds the table" <<'PY'

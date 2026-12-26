@@ -1,0 +1,40 @@
+# Mutation cases for the one session of a machine that keeps one (deploy.yaml
+# `sessions: { key_from: none }`; docs/adr/0114, D4): its pool starts it at its
+# first look where nobody did, and once for each process.
+#
+# Run with
+# `scripts/mutate sce-build/tests/mutations/the_one_session_of_a_machine_starts_with_its_process_rust.cases`.
+#
+# The oracles are the pool's tests of the one session: started with its
+# process, not started again once it ended, started when another process's lease
+# ran out, tried once where it cannot be built, and started once a store that
+# was away is back. The first case is the pool as it was: the session waits for
+# an input, which a machine that pulls a source, or sends after a delay, is
+# never given. The second starts it and does not tell the host when, so a host
+# that sleeps until the next moment looks at nothing. The third tries one that
+# cannot be built at every look.
+#
+# Anchors are literal slices of the source; an edit that moves one is
+# reported INCONCLUSIVE with the anchor quoted, never as a pass.
+
+mutation_tests -p sce-rust-mesh --lib the_one_session
+mutation_targets backends/rust/mesh/src/pool.rs
+mutation_oracles backends/rust/mesh/src/pool/tests/opening.rs backends/rust/mesh/src/pool/tests/away.rs
+
+mutation_case "the one session waits for an input" <<'PY'
+edit("backends/rust/mesh/src/pool.rs",
+     r'''            to_start: AtomicBool::new(sessions.key_from == KeyFrom::One),''',
+     r'''            to_start: AtomicBool::new(sessions.key_from == KeyFrom::One && sessions.max_live == 0),''')
+PY
+
+mutation_case "the host is not told when the one session is due" <<'PY'
+edit("backends/rust/mesh/src/pool.rs",
+     r'''            at(leased_until.unwrap_or(checkpoint::DUE_AT_ONCE));''',
+     r'''            let _ = leased_until;''')
+PY
+
+mutation_case "one that cannot be built is tried at every look" <<'PY'
+edit("backends/rust/mesh/src/pool.rs",
+     r'''        if !built.as_ref().is_err_and(Refusal::passes) {''',
+     r'''        if built.is_ok() {''')
+PY

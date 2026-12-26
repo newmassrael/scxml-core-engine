@@ -231,7 +231,7 @@ use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::cell::Cell;
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
 
@@ -262,7 +262,7 @@ use crate::health::Health;
 use crate::inbound::ConfigError;
 use crate::key;
 use crate::outbox::Outboxes;
-use crate::peers::{instance_of, Machine, PeerLink, Sessions};
+use crate::peers::{instance_of, KeyFrom, Machine, PeerLink, Sessions};
 use crate::queues::Queues;
 use crate::router::{payload_text, within, RouterError, Standing};
 use crate::values::{self, Planned, PublishedValues, Writing};
@@ -1497,6 +1497,9 @@ where
     values: Option<Arc<PublishedValues>>,
     /// The instances the sessions hold (docs/adr/0113, D6).
     known: Mutex<Known>,
+    /// Whether the one session of a machine that keeps one ([`KeyFrom::One`]) is still to be
+    /// started, as far as this process knows ([`Pool::unstarted`]); false for any other machine.
+    to_start: AtomicBool,
     /// Set by [`Pool::stop`] with the table held, and read with it held by
     /// every admit: nothing is admitted from then on. Read without it only by
     /// [`Pool::health`], which reports it.
@@ -1792,6 +1795,7 @@ where
             outboxes,
             members,
             known: Mutex::new(Known::default()),
+            to_start: AtomicBool::new(sessions.key_from == KeyFrom::One),
             stopping: sync::AtomicBool::new(false),
             stopped: sync::AtomicBool::new(false),
             slots_made: AtomicU64::new(0),
@@ -2492,7 +2496,9 @@ where
 
     /// The sessions whose earliest wait is due now: those in memory, and
     /// those the store holds out of memory, which are loaded when they are
-    /// run. A key another process holds is left to it.
+    /// run. A key another process holds is left to it. The one session of a
+    /// machine that keeps one is due too while nobody started it
+    /// ([`KeyFrom::One`], docs/adr/0114, D4).
     ///
     /// The store's index of earliest dues says which are due; each is read
     /// only once its key's lease is taken ([`Self::run`]). This is why the
@@ -2557,13 +2563,17 @@ where
                 }
             }
         }
+        let unstarted = self.unstarted(now);
         let mut table = hold(&self.table);
         // Read again with the table held, as `Self::stop` sets it: a stop
         // decided while the store was read admits no session named here.
         if self.stopping.load(Ordering::SeqCst) {
             return Vec::new();
         }
-        for (key, indexed) in named {
+        // So is this: an input may have started the one session since, and it
+        // may have ended.
+        let unstarted = unstarted.filter(|_| self.to_start.load(Ordering::SeqCst));
+        for (key, indexed) in named.into_iter().chain(unstarted) {
             if table.contains_key(&key) {
                 continue;
             }
@@ -2576,6 +2586,38 @@ where
             keys.push(key);
         }
         keys
+    }
+
+    /// The one session of a machine that keeps one, by its key and the entry the store indexes it
+    /// under, when nobody started it: the store holds none, this process has had none in memory,
+    /// and no other process leases its key past `now`. It starts with its process and not at its
+    /// first input, which a machine that acts first would wait for without end: one that pulls an
+    /// outside source, or sends after a delay (docs/adr/0114, D4). Once it was started, the store's
+    /// index of what comes due holds what it waits for. One that ended starts again at its next
+    /// input, or with the next process.
+    fn unstarted(&self, now: u64) -> Option<(String, String)> {
+        if !self.to_start.load(Ordering::SeqCst) {
+            return None;
+        }
+        let key = String::new();
+        let indexed = self.store.indexed(&key);
+        let held_elsewhere = lock(&self.deferred)
+            .get(&indexed)
+            .is_some_and(|until| *until > now);
+        if held_elsewhere || hold(&self.table).contains_key(&key) {
+            return None;
+        }
+        match self.store.get(&key) {
+            Ok(None) => Some((key, indexed)),
+            Ok(Some(_)) => {
+                self.to_start.store(false, Ordering::SeqCst);
+                None
+            }
+            Err(failure) => {
+                self.away(Some(&key), failure);
+                None
+            }
+        }
     }
 
     /// What the store lists as due at or before `ms`, earliest first: [`WAKE_BATCH`] sessions, and
@@ -2849,6 +2891,11 @@ where
             if let Some(due) = live.as_ref().and_then(|session| session.earliest_due) {
                 at(due);
             }
+        }
+        // The one session nobody started is due now, or once the lease on its key runs out.
+        if self.to_start.load(Ordering::SeqCst) && !hold(&self.table).contains_key("") {
+            let leased_until = lock(&self.deferred).get(&self.store.indexed("")).copied();
+            at(leased_until.unwrap_or(checkpoint::DUE_AT_ONCE));
         }
         // What comes due past the first moment found is not what the host waits for.
         match self.listed_due(next.get().unwrap_or(LATEST_MOMENT), self.wall_now()) {
@@ -3592,6 +3639,11 @@ where
             held.asked_at(lease.fence, monotonic);
         }
         let built = self.build(key, now);
+        // Started, restored, or refused for good: the one session is not to be started again by
+        // itself. One refused for what passes is.
+        if !built.as_ref().is_err_and(Refusal::passes) {
+            self.to_start.store(false, Ordering::SeqCst);
+        }
         match &built {
             Ok(_) => self.metrics().count(Counter::Loads, 1),
             // Giving the lease up would wait for the store as long again: it is left to run out,
@@ -5537,6 +5589,7 @@ mod tests {
     mod exchanges;
     mod following;
     mod journal;
+    mod opening;
     mod pulling;
     mod queuing;
     mod reading;
@@ -5681,6 +5734,8 @@ mod tests {
         /// What each run that reached the meeting point saw there.
         meetings: Mutex<Vec<u32>>,
         started: AtomicU64,
+        /// Whether a room is refused where it is started.
+        refuses_start: AtomicBool,
         restored: AtomicU64,
         /// The answers of the requests the rooms sent, by room.
         answers: Mutex<Vec<(String, String)>>,
@@ -6034,6 +6089,9 @@ mod tests {
             _wall_now_ms: u64,
         ) -> Result<Room, String> {
             self.probe.started.fetch_add(1, Ordering::SeqCst);
+            if self.probe.refuses_start.load(Ordering::SeqCst) {
+                return Err("its parts are not there".to_string());
+            }
             Ok(Room {
                 key: key.to_string(),
                 members: 0,
@@ -6114,6 +6172,17 @@ mod tests {
         open_peers: &[],
         instances: Instances::One,
         sessions: Some(ROOMS_SESSIONS),
+    };
+
+    /// [`ROOMS`] as a machine that is one session, whose key is the empty key (deploy.yaml
+    /// `sessions: { key_from: none }`, docs/adr/0114, D4).
+    const ONE_ROOM: Machine = Machine {
+        sessions: Some(Sessions {
+            key_from: KeyFrom::One,
+            max_key_bytes: 0,
+            ..ROOMS_SESSIONS
+        }),
+        ..ROOMS
     };
 
     /// How [`ROOMS`] is pooled: by its `room` field, idle after a second, with

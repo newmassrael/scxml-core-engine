@@ -566,3 +566,25 @@ fn the_naming_of_what_came_due_waits_once() {
     held.store.go(false);
     assert_eq!(held.pool.due(), ["r1", "r2", "r3"]);
 }
+
+/// docs/adr/0114, D4: the one session of a machine is started at a later look when the store was
+/// away at the first, as it was read whether it holds one. Red if a store that did not answer is
+/// read as one that holds the session, or as one that holds none.
+#[test]
+fn the_one_session_is_started_once_the_store_is_back() {
+    let clock = Clock::new();
+    let store = Fickle::over(MemoryStore::new(), &clock);
+    let probe = Arc::new(Probe::default());
+    let shared = Arc::clone(&store) as Arc<dyn SessionStore>;
+    let (pool, _) = pool_of(ONE_ROOM, "p1", shared, &clock, &probe);
+    store.leaves_at_read.store(true, Ordering::SeqCst);
+    assert!(pool.due().is_empty(), "the store did not say");
+    assert!(matches!(
+        pool.take_errors().as_slice(),
+        [PoolError::Store { key: Some(key), .. }] if key.is_empty()
+    ));
+    store.go(false);
+    assert_eq!(pool.due(), [String::new()]);
+    pool.run("");
+    assert!(pool.is_live(""));
+}
