@@ -7,11 +7,14 @@
 //! keeps it. A suite that took the jar lying there compiled this tree's generated code against an
 //! older runtime, and was red for a name that runtime did not have yet. A green one would have said
 //! as little. So the build records what it made and what it made it from, and the suites take the
-//! jars through one reader, which holds the record to the tree (`common::kotlin_product`).
+//! jars through one reader, which holds the record to the tree (`common::kotlin_product`); and the
+//! forge runtime, which `kotlinc` alone builds, each suite builds itself, under a name that is the
+//! digest of what it is made from (`common::kotlin::forge_runtime_jar`).
 //!
 //! What is asked here is the reader's answer for each way a checkout moves on after a build, that
-//! no suite finds a program by its place instead, and that the gate that runs the suites builds
-//! every module that records. That the two sides of a record agree is what that gate shows: it runs the suites over
+//! the name of the forge runtime's jar moves with everything that decides it, that no suite finds a
+//! jar by its place instead, and that the gate that runs the suites builds every module that
+//! records. That the two sides of a record agree is what that gate shows: it runs the suites over
 //! the records its own builds wrote, and counts a refused one as a failure.
 
 mod common;
@@ -20,6 +23,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use common::generator_sources::{files as generator_sources, rust_files_under};
+use common::kotlin::{forge_runtime_key, jvm_target_args};
 use common::kotlin_product::{jars, project_of, sha256, FORM, GRADLE, RECORD, TASK};
 
 /// The module of the checkouts made here, whose project has another name than its directory.
@@ -281,9 +285,47 @@ fn a_build_is_refused_when_another_generator_wrote_a_part_of_it() {
     }
 }
 
-/// Where Gradle puts a module's distribution, and the directories of its cache's own layout under its
-/// home, each spelled in two halves so that this file does not hold what it looks for.
-const PLACES: [&str; 3] = [
+/// The name the forge runtime's jar is kept under moves with all that decides the jar, so one built
+/// from anything else is never found by it.
+#[test]
+fn the_forge_runtimes_jar_is_named_by_all_it_is_made_from() {
+    let source = |path: &str, text: &str| (path.to_string(), text.as_bytes().to_vec());
+    let arguments = jvm_target_args();
+    let sources = [source("a.kt", "class A"), source("b.kt", "class B")];
+    let key = forge_runtime_key("kotlinc 2", &arguments, &sources);
+    assert_eq!(key, forge_runtime_key("kotlinc 2", &arguments, &sources));
+
+    let other_arguments = [arguments[0].clone(), format!("{}1", arguments[1])];
+    let others = [
+        forge_runtime_key("kotlinc 3", &arguments, &sources),
+        forge_runtime_key("kotlinc 2", &other_arguments, &sources),
+        forge_runtime_key(
+            "kotlinc 2",
+            &arguments,
+            &[source("a.kt", "class C"), source("b.kt", "class B")],
+        ),
+        forge_runtime_key(
+            "kotlinc 2",
+            &arguments,
+            &[source("c.kt", "class A"), source("b.kt", "class B")],
+        ),
+        forge_runtime_key("kotlinc 2", &arguments, &sources[..1]),
+        // The same characters, parted otherwise between a path and its text.
+        forge_runtime_key(
+            "kotlinc 2",
+            &arguments,
+            &[source("a.ktclass A", ""), source("b.kt", "class B")],
+        ),
+    ];
+    let distinct: BTreeSet<&String> = others.iter().chain([&key]).collect();
+    assert_eq!(distinct.len(), others.len() + 1, "{key} beside {others:?}");
+}
+
+/// Where Gradle puts a module's jars and its distribution, and the directories of its cache's own
+/// layout under its home, each spelled in two halves so that this file does not hold what it looks
+/// for.
+const PLACES: [&str; 4] = [
+    concat!("build", "/libs"),
     concat!("build", "/install"),
     concat!("modules", "-2"),
     concat!("files", "-2.1"),

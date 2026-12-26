@@ -25821,8 +25821,7 @@ int main() {
 /// flag, the argument is held by the compile gate and the goldens.
 ///
 /// Rust is run by `entries_are_handed_the_flag_their_import_binds_in_rust`;
-/// Kotlin is held to its golden and, where the runtime jar is built, the
-/// compile gate.
+/// Kotlin is held to its golden and the compile gate.
 #[test]
 fn entries_are_handed_the_flag_their_import_binds_on_every_runnable_backend() {
     let dir = resource_dir();
@@ -26844,8 +26843,7 @@ int main() {
 /// goldens, which is why the walk's rewrite is mutation-checked on C11.
 ///
 /// Rust is run by `a_chain_tells_its_entries_what_came_before_them_in_rust`;
-/// Kotlin is held to its golden and, where the runtime jar is built, the compile
-/// gate.
+/// Kotlin is held to its golden and the compile gate.
 #[test]
 fn a_chain_tells_its_entries_what_came_before_them_on_every_runnable_backend() {
     let dir = resource_dir();
@@ -27404,52 +27402,11 @@ mod tests {
     .expect("a query value in shared memory must be read");
 }
 
-/// What to tell a developer whose tree has no Kotlin forge-runtime jar.
-///
-/// The Gradle project path is `:sce-forge-runtime-kotlin` and the build runs
-/// from the WORKSPACE ROOT — `settings.gradle.kts` maps that name onto
-/// `backends/kotlin/forge-runtime`, which has no wrapper of its own. This
-/// string used to name `:sce-forge-runtime` from inside that directory, which
-/// is a command that cannot run anywhere in this tree.
-const KOTLIN_JAR_HINT: &str = "sce-forge-runtime-kotlin-jvm-*.jar \
-     (run `./gradlew :sce-forge-runtime-kotlin:jvmJar` from the workspace root)";
-
-/// Locate the in-tree Kotlin forge-runtime jar, if it has been built.
-///
-/// `Ok(None)` means the jar is absent — the caller degrades to
-/// skip-with-warn, so a tree without a Gradle distribution does not block
-/// `cargo test`. Shared by the Kotlin compile gate and the Kotlin COBS run
-/// gate, which need the same jar on the same classpath.
-fn kotlin_forge_runtime_jar() -> Result<Option<std::path::PathBuf>, String> {
-    let jar_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("backends/kotlin/forge-runtime")
-        .join("build")
-        .join("libs");
-    let found = std::fs::read_dir(&jar_dir).ok().and_then(|entries| {
-        entries.filter_map(|e| e.ok()).map(|e| e.path()).find(|p| {
-            p.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
-                n.starts_with("sce-forge-runtime-kotlin-jvm") && n.ends_with(".jar")
-            })
-        })
-    });
-    match found {
-        None => Ok(None),
-        Some(p) => p
-            .canonicalize()
-            .map(Some)
-            .map_err(|e| format!("canonicalize kotlin jar: {e}")),
-    }
-}
-
 /// RFC codegen-per-backend-compile-harness — Kotlin compile gate.
 ///
-/// Invokes `kotlinc -Werror` with the in-tree sce-forge-runtime Kotlin
-/// jar (`backends/kotlin/forge-runtime/build/libs/sce-forge-runtime-kotlin-jvm-*.jar`)
-/// on the classpath, against every emitted `.kt`. A tree where the jar has
-/// not been built degrades to skip-with-warn, naming the Gradle task in
-/// `KOTLIN_JAR_HINT`, so a missing Gradle distribution doesn't block
-/// `cargo test`.
+/// Invokes `kotlinc -Werror` with this tree's Kotlin forge runtime on the
+/// classpath (`common::kotlin::forge_runtime_jar`, which builds it), against
+/// every emitted `.kt`.
 fn compile_codec_set_kotlin(
     dir: &std::path::Path,
     scxml_filenames: &[&str],
@@ -27475,10 +27432,7 @@ fn compile_generated_set_kotlin(
     let proj_dir = std::env::temp_dir().join(format!("sce_kt_check_{test_id}_{pid}_{counter}"));
     std::fs::create_dir_all(&proj_dir).map_err(|e| format!("mkdir: {e}"))?;
 
-    let Some(jar_path) = kotlin_forge_runtime_jar()? else {
-        let _ = std::fs::remove_dir_all(&proj_dir);
-        return require_all_or_warn(test_id, KOTLIN_JAR_HINT);
-    };
+    let jar_path = common::kotlin::forge_runtime_jar("kotlinc");
 
     let mut seen: HashSet<String> = HashSet::new();
     let mut kt_files: Vec<std::path::PathBuf> = Vec::new();
@@ -27969,8 +27923,8 @@ fn run_cobs_vectors_python(dir: &std::path::Path, test_id: &str) -> Result<(), S
     Ok(())
 }
 
-/// Kotlin COBS run gate. Needs the in-tree forge-runtime jar on the classpath
-/// both to compile (the emit imports `SceByteBuf`) and to run.
+/// Kotlin COBS run gate. Needs the forge runtime on the classpath both to
+/// compile (the emit imports `SceByteBuf`) and to run.
 fn run_cobs_vectors_kotlin(dir: &std::path::Path, test_id: &str) -> Result<(), String> {
     if !toolchain_present("kotlinc") {
         return require_all_or_warn(test_id, "kotlinc");
@@ -27978,9 +27932,7 @@ fn run_cobs_vectors_kotlin(dir: &std::path::Path, test_id: &str) -> Result<(), S
     if !toolchain_present("java") {
         return require_all_or_warn(test_id, "java");
     }
-    let Some(jar_path) = kotlin_forge_runtime_jar()? else {
-        return require_all_or_warn(test_id, KOTLIN_JAR_HINT);
-    };
+    let jar_path = common::kotlin::forge_runtime_jar("kotlinc");
     let proj_dir = cobs_proj_dir("kt", test_id)?;
     let all_files = generate_files_for_codec_set(
         dir,

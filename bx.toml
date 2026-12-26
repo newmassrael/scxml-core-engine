@@ -1035,22 +1035,14 @@ needed_by = ["c11-mcu"]
 # absent, so the obvious order (configure, then build everything) does not
 # reach a single compile on a cold tree.
 #
-# The Kotlin forge-runtime jar is built last and for the same class of reason
-# as `kotlinc` in `needs`: every forge Kotlin gate puts it on `kotlinc -cp`
-# and skips-with-warn without it, so a provisioned host that lacks it reports
-# green over checks that never ran. It is gitignored, so `send` never carries
-# it — a remote tree has one only if something built it there. Measured
-# 2026-09-11: a build machine had a jar at all only because an earlier run
-# in that session happened to route a `jvmJar` to it, which is a property of
-# that history and not of the host.
-#
-# Gradle is called through `scripts/gradlew-on-ci-jdk.sh`, not directly: a bare
-# `./gradlew` runs on the machine's default JDK, and Gradle 8.11.1 with this
-# repository's Kotlin plugin dies on JDK 25 (`* What went wrong: 25.0.4`,
-# measured 2026-09-30 on a build machine whose default `java` was 25.0.4). The script
-# picks the JDK the Kotlin gates pick, at the floor the Gradle build's Java toolchain declares.
+# No jar is built here for the suites that run Kotlin. Each builds the forge
+# runtime it compiles generated code against, from the tree it stands in, and
+# takes what only Gradle builds, the statechart runtime and the JVM programs,
+# where its build recorded it from that tree (`./gradlew
+# :<module>:recordProduct`, gradle/sce-product-record.gradle.kts). A jar left
+# here would be this tree's today and another's after the next checkout.
 [commands.build]
-run = "cargo build --bin sce-codegen --features cli -p sce-build && cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo && cmake --build build && cargo test --workspace --features cli --no-run && scripts/gradlew-on-ci-jdk.sh :sce-forge-runtime-kotlin:jvmJar --console=plain"
+run = "cargo build --bin sce-codegen --features cli -p sce-build && cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo && cmake --build build && cargo test --workspace --features cli --no-run"
 
 # The echo server is started here rather than assumed: a bare workspace run
 # reports failures that look like backend defects and are not.
@@ -2287,6 +2279,9 @@ inputs = [
     # the test that lints a generated algorithm
     # (`a_rust_algorithm_is_clean_under_the_panic_free_lints`).
     "clippy.toml",
+    # The JVM target the Kotlin cases compile for, which both runtimes' builds
+    # declare (`jvm_target` in sce-build/tests/common/kotlin.rs).
+    "backends/kotlin/runtime/build.gradle.kts",
     "backends/swift/forge-runtime/Sources/SceForgeRuntime/Codec.swift",
     "docs/formal/executors.json",
     "docs/formal/grandfathered.json",

@@ -25,12 +25,6 @@
     "oracles_written_by": "regen-forge-goldens",
     "local": ["sce-build/tests/forge_conformance.rs"],
     "extra": [
-        # The Gradle build of the Kotlin forge runtime's jar, which the
-        # script makes first, since the test puts it on `kotlinc -cp` and a
-        # landing counts a case that skips without it as could not run: the
-        # build's settings and the files of every project it configures.
-        "settings.gradle.kts", "build.gradle.kts", "gradle.properties",
-        "gradlew", "gradle/**", "backends/kotlin/*/build.gradle.kts",
         # The trees `regen-trees` writes that the test compiles: the Rust
         # runtime's, which sce-build depends on, and the C runtime's and its
         # seams', which the C11 drivers include. The action leaves them out
@@ -67,7 +61,8 @@
                     "alone, which the landing queue judges",
     # 490.4 s, its unit in the landing of 2026-12-25, in a target directory of
     # its own: the Kotlin jar, the compile of the generator's library, its
-    # program and the test, and the test.
+    # program and the test, and the test. Gradle built the jar then, and the
+    # test builds it now; no unit has been measured since.
     "cost_s": 490,
     "judged_over_ceiling": "the owner has the landing judge the goldens "
                            "(docs/adr/0196, the amendment of 2026-12-23): a "
@@ -78,12 +73,11 @@
     "cache": True,
     # It reads only tracked files and the toolchains bx.toml's platform
     # declares (cargo, g++, gcc, go, python3, java, kotlinc), and a landing
-    # runs it with SCE_REQUIRE_TOOLS, where a case missing a tool or the jar
-    # ends the gate as could not run.
+    # runs it with SCE_REQUIRE_TOOLS, where a case missing a tool ends the
+    # gate as could not run.
     "kept_only_from_a_landing": "outside a landing a case of the test whose "
-                                "compiler or the Kotlin jar is missing warns "
-                                "and passes, so the pass rests on the "
-                                "machine's toolchains",
+                                "compiler is missing warns and passes, so the "
+                                "pass rests on the machine's toolchains",
     "inputs": INPUTS_ARE_TRIGGERS,
     "commits": [],
     # An estimate, as PEAK_GENERATOR_BUILD says of a gate that builds the
@@ -96,12 +90,11 @@
     # sees it ("The gates that run beside others on a machine" in
     # gate_registry.py).
     "beside_others": {
-        "gradlew": "Gradle writes below the Kotlin projects, in directories no "
-                   "other gate that runs beside others reads, and in its own "
-                   "home, whose caches it locks for builds that run at once",
         "cargo test": "the cases write into directories of their own under the "
-                      "temporary one, by the process, and what they compile goes "
-                      "to target/sce_rustc_check, which no other gate that runs "
-                      "beside others builds into",
+                      "temporary one, by the process, what they compile goes to "
+                      "target/sce_rustc_check, which no other gate that runs "
+                      "beside others builds into, and the Kotlin forge runtime's "
+                      "jar goes to target/tmp/kotlin-forge-runtime, whole and "
+                      "under the digest of what it is made from",
     },
 }

@@ -16,19 +16,17 @@
 # step names the same profile, and the registry's self-test holds the two
 # together.
 #
-# What the test needs beside the workspace is made first, as
-# scripts/gates/workspace-tests.sh makes it for the same test: the Kotlin
-# forge runtime's jar, which the Kotlin cases put on `kotlinc -cp`. In a
-# landing `sce_gate_run_suite` runs the test under SCE_REQUIRE_TOOLS, so a
-# case that finds a compiler or the jar missing ends the gate as could not
-# run instead of passing (lib.sh, "A landing counts no skip as a pass").
+# The test builds what its cases compile against itself, the Kotlin forge
+# runtime among it (`forge_runtime_jar` in sce-build/tests/common/kotlin.rs).
+# In a landing `sce_gate_run_suite` runs it under SCE_REQUIRE_TOOLS, so a case
+# that finds a compiler missing ends the gate as could not run instead of
+# passing (lib.sh, "A landing counts no skip as a pass").
 
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
+# `kotlinc` runs on the JVM `JAVA_HOME` names, as Gradle does, and writes for the
+# target the runtimes' build declares.
 sce_gate_require_jdk "$SCE_REPO_ROOT/backends/kotlin/forge-runtime/build.gradle.kts"
-sce_gate_step "building the Kotlin forge runtime's jar the Kotlin cases compile against"
-sce_gate_tested -- ./gradlew "${SCE_GATE_GRADLE_ONE_RUN[@]}" --console=plain :sce-forge-runtime-kotlin:jvmJar \
-    || sce_gate_fail "the Kotlin forge runtime's jar did not build"
 
 sce_gate_run_suite "the forge conformance goldens" \
     cargo test --profile dev -p sce-build --features cli --test forge_conformance
