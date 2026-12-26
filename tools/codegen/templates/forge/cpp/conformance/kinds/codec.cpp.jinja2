@@ -97,10 +97,18 @@
 {% endif %}
 {% endfor %}
         };
-        {# A value is handed its entries within their bounds, so its encode
-           refuses nothing of them. #}
         if (!decode_only) {
-            auto encoded = _codec_val.encode_to_vec();
+{% if f.encode_may_fail %}
+            {# The document declares that its encode can refuse a value it cannot
+               carry (docs/adr/0065), so `encode_to_vec` answers an optional;
+               every case is a value the codec carries. #}
+            const auto answered = _codec_val.encode_to_vec();
+            CHECK(answered.has_value(), "{{ f.name }} case %d encode refused", i);
+            const auto encoded = answered.value_or(std::vector<std::uint8_t>{});
+{% else %}
+            {# An encode that refuses no value answers its bytes. #}
+            const auto encoded = _codec_val.encode_to_vec();
+{% endif %}
             CHECK(encoded == expected_bytes,
                   "{{ f.name }} case %d encode: size actual=%zu expected=%zu",
                   i, encoded.size(), expected_bytes.size());
