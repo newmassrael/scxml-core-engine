@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  docs/adr/0184, D1 and its amendment of 2026-12-26: a text returned whole is
+  held to the bound of the return, here 8 bytes where the parameter takes 32,
+  by an algorithm that declares no may-fail. A longer text is answered as
+  capacity-exceeded on every lane, through the channel the lane has for a
+  failure, and never as a text its caller must measure. The bound counts UTF-8
+  bytes, so five characters of two bytes each are past it.
+
+  `fixed` returns a literal, which fits whatever `name` holds.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+       xsi:schemaLocation="http://sce.dev/ext sce-forge.xsd"
+       sce:kind="algorithm"
+       version="1.0">
+  <sce:signature>
+    <sce:param name="name" type="string[32]"/>
+    <sce:param name="fixed" type="bool"/>
+    <sce:return type="string[8]"/>
+  </sce:signature>
+  <sce:body>
+    <sce:if cond="fixed">
+      <sce:return expr="'none'"/>
+    </sce:if>
+    <sce:return expr="name"/>
+  </sce:body>
+</scxml>

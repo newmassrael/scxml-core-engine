@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  docs/adr/0184, D3 and the amendment of 2026-12-26 to D1: a text built in a
+  text buffer of 8 bytes by an algorithm that declares no may-fail. Each append
+  is whole or not at all, so the text is `K-`, then `name`, then the euro sign,
+  three bytes of UTF-8, or the failure capacity-exceeded on every lane: at the
+  append of `name` where six bytes are too few for it, and at the euro sign
+  where three are not left.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+       xsi:schemaLocation="http://sce.dev/ext sce-forge.xsd"
+       sce:kind="algorithm"
+       version="1.0">
+  <sce:signature>
+    <sce:param name="name" type="string[16]"/>
+    <sce:return type="string[8]"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="out" type="string[8]"/>
+    <sce:append target="out" expr="'K-'"/>
+    <sce:append target="out" expr="name"/>
+    <sce:append target="out" expr="8364"/>
+    <sce:return expr="out"/>
+  </sce:body>
+</scxml>

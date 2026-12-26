@@ -195,6 +195,9 @@ what a host took nobody held. A bound a caller trusts and a lane does not hold i
 - **Who cannot call one.** A transform, a condition or a validator has no failure to hand on, so its call of an
   algorithm that returns a text is refused by that return, naming the lane, on every lane, as on Rust and C++
   (`expression/unsupported-construct`).
+- **How it is held to.** `algorithm_text_whole` and `algorithm_text_joined` (`tests/forge/resources`), each at the
+  longest text, at one byte more and with a character that lies across the bound, neither of them `may-fail`: every
+  lane's conformance harness and the Interpreter answer the same text or the same failure.
 - **What stays open.** A host that hands an algorithm more than a parameter's bound (ADR 0192, D3) is reported by no
   lane. docs/SCE_ACCEPTED_SUBSET.md says so where it defines the bound, and holding it is a step of its own.
 - **What it moves.** Read on 2026-12-26: four of the 258 algorithm documents the tree tracks return a text (the three

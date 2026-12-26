@@ -46116,6 +46116,41 @@
         { "args": [[237, 240, 193, 0, 160, 0], 4294967295], "fails": "precondition", "note": "fuzz" }
       ]
     },
+    "algorithm_text_joined": {
+      "fixture": "algorithm_text_joined",
+      "signature": "(name: string) -> string",
+      "formula": "'K-', then name, then U+20AC, in at most 8 UTF-8 bytes; capacity-exceeded where the text would hold more, though the algorithm declares no may-fail (tests/forge/resources/algorithm_text_joined.scxml, docs/adr/0184, amendment of 2026-12-26)",
+      "cases": [
+        { "args": [""], "expected": "K-\u20ac", "note": "an empty name" },
+        { "args": ["abc"], "expected": "K-abc\u20ac", "note": "the most the text holds, its last character three bytes" },
+        { "args": ["abcd"], "fails": "capacity-exceeded", "note": "a byte more, so the last character lies across the bound" },
+        { "args": ["\u20ac"], "expected": "K-\u20ac\u20ac", "note": "a name of three bytes" },
+        { "args": ["ab\u20ac"], "fails": "capacity-exceeded", "note": "seven bytes held, and three more asked for" },
+        { "args": ["abcdef"], "fails": "capacity-exceeded", "note": "a name that fills the text and leaves no room for the last character" },
+        { "args": ["abcdefg"], "fails": "capacity-exceeded", "note": "a name past the bound by a byte" },
+        { "args": ["abcd\u20ac"], "fails": "capacity-exceeded", "note": "a name whose last character lies across the bound" },
+        { "args": ["aaaaaaaaaaaaaaaa"], "fails": "capacity-exceeded", "note": "the most the parameter takes" }
+      ]
+    },
+    "algorithm_text_whole": {
+      "fixture": "algorithm_text_whole",
+      "signature": "(name: string, fixed: bool) -> string",
+      "formula": "'none' where fixed, or name, in at most 8 UTF-8 bytes; capacity-exceeded where name holds more, though the algorithm declares no may-fail (tests/forge/resources/algorithm_text_whole.scxml, docs/adr/0184, amendment of 2026-12-26)",
+      "cases": [
+        { "args": ["", false], "expected": "", "note": "an empty text" },
+        { "args": ["12345678", false], "expected": "12345678", "note": "the most the return holds" },
+        { "args": ["123456789", false], "fails": "capacity-exceeded", "note": "a byte past it" },
+        { "args": ["12345\u20ac", false], "expected": "12345\u20ac", "note": "eight bytes, the last three one character" },
+        { "args": ["123456\u20ac", false], "fails": "capacity-exceeded", "note": "a character that lies across the bound" },
+        { "args": ["\u00e9\u00e9\u00e9\u00e9", false], "expected": "\u00e9\u00e9\u00e9\u00e9", "note": "four characters of two bytes each" },
+        { "args": ["\u00e9\u00e9\u00e9\u00e9\u00e9", false], "fails": "capacity-exceeded", "note": "five characters, ten bytes: the bound counts bytes" },
+        { "args": ["\ud800\udc00\ud800\udc00", false], "expected": "\ud800\udc00\ud800\udc00", "note": "two characters of four bytes each" },
+        { "args": ["\ud800\udc00\ud800\udc00a", false], "fails": "capacity-exceeded", "note": "a byte past them" },
+        { "args": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", false], "fails": "capacity-exceeded", "note": "the most the parameter takes" },
+        { "args": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", true], "expected": "none", "note": "a literal, whatever the name holds" },
+        { "args": ["", true], "expected": "none" }
+      ]
+    },
     "algorithm_text_buffer": {
       "fixture": "algorithm_text_buffer",
       "signature": "(cp: u32) -> string",

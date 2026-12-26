@@ -27,9 +27,11 @@
    named with `storage_arguments`, the type arguments the generator names it with.
 
    A `may-fail` algorithm (SCE_FORGE.md §3.4.1) returns `Result<T,
-   AlgorithmError>`. A case that names a failure (`"fails": "overflow"`)
-   carries no `expected`; it is judged by the error's contract name before
-   anything reads `expected`, and every other case unwraps the value.
+   AlgorithmError>`, and one that returns a text without declaring it
+   `Result<T, CapacityExceeded>` (docs/adr/0184, D1; `answers_failure`). A case
+   that names a failure (`"fails": "overflow"`) carries no `expected`; it is
+   judged by the error's contract name before anything reads `expected`, and
+   every other case unwraps the value.
 
    A value of an enum as an argument is built from the name its variant
    declares, as a record's enum field is. An argument or an answer that may be
@@ -44,6 +46,7 @@
    values by too. A list of unions (docs/adr/0099, "Still open" item 2) is a
    `Vec` of such values, handed as the slice the algorithm reads. #}
 {% import "values.rs.jinja2" as values %}
+{% set answers_failure = f.may_fail or f.output.type == "string" %}
 {# A value that may be absent, read from the oracle's JSON `raw`: `None` for `null`. #}
 {% macro optional_value(raw, ty) %}if {{ raw }}.is_null() { None } else { Some({{ raw | rust_unmarshal(ty) }}) }{% endmacro %}
 {# A list or bytes output is written into a destination the caller holds
@@ -164,11 +167,11 @@
         let arg{{ i }} = {{ ("case[\"args\"][" ~ i ~ "]") | rust_unmarshal(arg_ty) }};
 {% endif %}
 {% endfor %}
-{% if f.may_fail %}
+{% if answers_failure %}
         let result = {{ call }};
         if let Some(kind) = case.get("fails").and_then(|v| v.as_str()) {
             let err = result.expect_err("{{ f.name }}: the case expects a failure");
-            assert_eq!(err.contract_name(), kind, "{{ f.name }}");
+            assert_eq!({% if f.may_fail %}err{% else %}::sce_forge_runtime::algorithm::AlgorithmError::from(err){% endif %}.contract_name(), kind, "{{ f.name }}");
             continue;
         }
         let actual = result.expect("{{ f.name }}: the case expects a value");
@@ -221,10 +224,6 @@
 {% endif %}
 {% elif f.output.type == "string" %}
         let expected = {{ "case[\"expected\"]" | rust_unmarshal("string") }};
-{% if not f.may_fail %}
-        let actual = {{ call }}
-            .expect("{{ f.name }}: a case within the declared bound");
-{% endif %}
         assert_eq!(actual.as_str(), expected, "{{ f.name }}");
 {% elif f.output.type == "bytes" %}
         let expected = {{ "case[\"expected\"]" | rust_unmarshal("bytes") }};

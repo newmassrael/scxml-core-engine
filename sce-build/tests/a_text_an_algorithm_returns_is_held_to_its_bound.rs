@@ -14,7 +14,8 @@
 //! * The answer: C11, Go, Kotlin and Python are compiled and run over every
 //!   algorithm at its longest and at one byte more, a character of three bytes
 //!   that ends on the bound and one that lies across it among them. The numerical
-//!   conformance harness runs Swift beside every other lane.
+//!   conformance harness runs Swift beside every other lane, over
+//!   `algorithm_text_whole` and `algorithm_text_joined`.
 
 mod common;
 
