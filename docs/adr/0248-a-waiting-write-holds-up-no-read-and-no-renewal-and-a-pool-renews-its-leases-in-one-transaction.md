@@ -496,12 +496,13 @@ its own in `tests/server`, `measure_lease_renewals`, so that no run of the suite
 what holds on any machine. Its procedure is in `docs/SCE_SERVER_DEPLOY.md` beside that of the group commit (ADR 0109,
 D15), and its table goes there. It says first what a pass of a pool takes that holds 1, 100 and 1,000 sessions, in
 memory and on a disk, with a transaction for each lease and with one for all. Then it renews 100,000 leases again and
-again while sessions are saved through the same store, and while another process saves sessions into the same file. For
-1, 100, 300, 1,000, 3,000 and 10,000 leases a transaction it reports:
+again while sessions are saved through the same store, and while two other processes save sessions into the same file.
+For 1, 100, 300, 1,000, 3,000 and 10,000 leases a transaction it reports:
 
 - what a transaction takes with nothing beside it;
-- what a checkpoint takes, against the same with no renewal beside it, in the pool's process and in the other: the
+- what a checkpoint takes, against the same with no renewal beside it, in the pool's process and in the others: the
   median, the 99th of a hundred, and the longest;
+- the same with no renewal beside it while the pool's process saves without a pause;
 - the leases renewed in a second.
 
 How the number is chosen is said before it is measured. It is the largest whose transaction lasts no more than twice as

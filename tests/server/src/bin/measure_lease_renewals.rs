@@ -13,9 +13,10 @@
 //! * what a pass of `Pool::renew_leases` takes over the sessions a pool holds, all of them due: with
 //!   a transaction for each lease, as a pool renewed them, and with the leases together;
 //! * for the leases a transaction renews: how long it takes with nothing beside it, and then, while
-//!   sessions are saved in the same process and in another one on the same file, the leases renewed
-//!   in a second and what each save waits. Its first row renews none, and is what the others are
-//!   read against.
+//!   sessions are saved in the same process and in others on the same file, the leases renewed in a
+//!   second and what each save waits. Its first row renews none, and is what the others are read
+//!   against. Its second renews none either, and this process saves without a pause: what a process
+//!   under load leaves the others of its file.
 
 use std::fs;
 use std::io::{self, BufRead, BufReader, Read, Write as _};
@@ -37,17 +38,19 @@ use sce_server_suite::scratch::Scratch;
 use sce_server_suite::wire::{self, Ids, Recording};
 
 const USAGE: &str = "usage: measure_lease_renewals [--held COUNTS] [--together COUNTS] \
-                     [--leases COUNT] [--row-ms MILLISECONDS] [--places memory,disk]
+                     [--leases COUNT] [--others COUNT] [--row-ms MILLISECONDS] \
+                     [--places memory,disk]
   --held      the sessions a pool holds in the first table (1,100,1000)
   --together  the leases a transaction renews in the second (1,100,300,1000,3000,10000)
   --leases    the leases the store of the second table holds (100000)
+  --others    the other processes that save sessions into that store (2)
   --row-ms    how long a row is measured for, and each half of one in the second table (10000)
   --places    where the stores are kept (memory,disk)";
 
-/// The argument by which this program starts itself as the other process that saves sessions.
+/// The argument by which this program starts itself as another process that saves sessions.
 const SAVE_BESIDE: &str = "save-beside";
 
-/// The line that process says once it saves.
+/// The line such a process says once it saves.
 const SAVING: &str = "saving";
 
 /// How long a lease of the measure lasts: longer than any run, so that none is lost.
@@ -56,7 +59,7 @@ const TERM_MS: u64 = 24 * 60 * 60 * 1_000;
 /// The state a save beside the renewals keeps, in bytes.
 const STATE_BYTES: usize = 4_096;
 
-/// How long a saver rests between two saves.
+/// How long a saver rests between two saves, but for the one that saves without a pause.
 const BETWEEN_SAVES: Duration = Duration::from_millis(5);
 
 /// The passes a row of the first table is made of at the least, however long each takes, and at the
@@ -95,6 +98,7 @@ struct Asked {
     held: Vec<u64>,
     together: Vec<usize>,
     leases: usize,
+    others: u64,
     row: Duration,
     places: Vec<Place>,
 }
@@ -106,6 +110,7 @@ impl Asked {
             held: vec![1, 100, 1_000],
             together: vec![1, 100, 300, 1_000, 3_000, 10_000],
             leases: 100_000,
+            others: 2,
             row: Duration::from_secs(10),
             places: vec![Place::Memory, Place::Disk],
         };
@@ -124,6 +129,7 @@ impl Asked {
                 "--leases" => {
                     asked.leases = usize::try_from(count(value)?).map_err(|e| e.to_string())?;
                 }
+                "--others" => asked.others = count(value)?,
                 "--row-ms" => asked.row = Duration::from_millis(count(value)?),
                 "--places" => {
                     asked.places = value
@@ -163,9 +169,9 @@ fn counts(text: &str) -> Result<Vec<u64>, String> {
 
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
-    if let [role, file] = arguments.as_slice() {
+    if let [role, file, name] = arguments.as_slice() {
         if role == SAVE_BESIDE {
-            save_beside(Path::new(file));
+            save_beside(Path::new(file), name);
             return ExitCode::SUCCESS;
         }
     }
@@ -319,7 +325,18 @@ fn passes(place: Place, sessions: u64, together: bool, within: Duration) -> Vec<
     took
 }
 
-/// The second table: the leases a transaction renews, beside the saves of two processes.
+/// What this process does in a row of the second table, beside a session it saves with a rest after
+/// each save.
+#[derive(Clone, Copy)]
+enum Does {
+    Nothing,
+    /// It saves that session without a rest.
+    Saves,
+    /// It renews this many leases a transaction, one after another.
+    Renews(usize),
+}
+
+/// The second table: the leases a transaction renews, beside the saves of this process and others.
 fn leases_of_a_transaction(asked: &Asked) {
     // Each lease is granted in a transaction of its own, so the store is filled in memory, and a
     // place is given the file it left.
@@ -346,9 +363,17 @@ fn leases_of_a_transaction(asked: &Asked) {
         "longest; then the leases renewed in a second while sessions are saved, and a save here,"
     );
     println!(
-        "in the renewals' process, and there, in another one: its median, the 99th of a hundred"
+        "in the renewals' process, and there, in {}: its median, the 99th of a hundred",
+        if asked.others == 1 {
+            "another one".to_string()
+        } else {
+            format!("{} others", asked.others)
+        }
     );
     println!("and the longest; and the saves the store failed");
+    println!(
+        "(none: nothing is renewed; saves: nothing is, and this process saves without a pause)"
+    );
     println!(
         "{:<6}  {:>8}  {:>9}  {:>9}  {:>10}  {:>8}  {:>8}  {:>8}  {:>8}  {:>8}  {:>8}  {:>6}",
         "place",
@@ -372,21 +397,24 @@ fn leases_of_a_transaction(asked: &Asked) {
                 .expect("a copy of the filled store");
         }
         let store = SqliteStore::open(scratch.store()).expect("the reference store");
-        let nothing = beside(&store, &scratch.store(), &held, None, asked.row);
-        println!(
-            "{:<6}  {:>8}  {:>9}  {:>9}  {:>10}  {}",
-            place.name(),
-            "none",
-            "",
-            "",
-            "",
-            nothing.saves()
-        );
+        for (does, named) in [(Does::Nothing, "none"), (Does::Saves, "saves")] {
+            let row = beside(&store, &scratch.store(), &held, does, asked);
+            println!(
+                "{:<6}  {:>8}  {:>9}  {:>9}  {:>10}  {}",
+                place.name(),
+                named,
+                "",
+                "",
+                "",
+                row.saves()
+            );
+        }
         let mut measured = Vec::new();
         for &together in &asked.together {
             let (mut alone, _) = renewals(&store, &held, together, asked.row);
             let alone = Spread::of(&mut alone);
-            let row = beside(&store, &scratch.store(), &held, Some(together), asked.row);
+            let does = Does::Renews(together);
+            let row = beside(&store, &scratch.store(), &held, does, asked);
             let in_a_second = row.leases_in_a_second;
             println!(
                 "{:<6}  {:>8}  {:>9.3}  {:>9.3}  {:>10.0}  {}",
@@ -485,33 +513,44 @@ impl Row {
     }
 }
 
-/// Renew `held` for `within`, `together` in a transaction, or none, while this process and another
-/// save sessions into the store in `file`, which `store` is a handle of.
+/// Do what `does` says for a row's time, a renewal being of `held`, while this process and the others
+/// `asked` for save sessions into the store in `file`, which `store` is a handle of.
 fn beside(
     store: &SqliteStore,
     file: &Path,
     held: &[HeldLease<'_>],
-    together: Option<usize>,
-    within: Duration,
+    does: Does,
+    asked: &Asked,
 ) -> Row {
-    let other = Other::start(file);
+    let rest = match does {
+        Does::Nothing | Does::Renews(_) => BETWEEN_SAVES,
+        Does::Saves => Duration::ZERO,
+    };
+    let others: Vec<Other> = (1..=asked.others)
+        .map(|number| Other::start(file, number))
+        .collect();
+    let saver = Saver::of(store, "here");
     let ended = AtomicBool::new(false);
     thread::scope(|threads| {
         // Set however this scope is left, so that a measurement that fails is not waited for.
         let measuring = Measuring(&ended);
-        let here = threads.spawn(|| save_until(store, "here", &ended));
-        let leases_in_a_second = match together {
-            Some(together) => renewals(store, held, together, within).1,
-            None => {
-                thread::sleep(within);
+        let here = threads.spawn(|| saver.save_until(rest, &ended));
+        let leases_in_a_second = match does {
+            Does::Renews(together) => renewals(store, held, together, asked.row).1,
+            Does::Nothing | Does::Saves => {
+                thread::sleep(asked.row);
                 0.0
             }
         };
         drop(measuring);
+        let mut there = Saved::default();
+        for other in others {
+            there.add(other.end());
+        }
         Row {
             leases_in_a_second,
             here: here.join().expect("the saves of this process"),
-            there: other.end(),
+            there,
         }
     })
 }
@@ -526,47 +565,78 @@ impl Drop for Measuring<'_> {
 }
 
 /// What a saver did: how long each save took to be answered, and how many the store failed.
+#[derive(Default)]
 struct Saved {
     took: Vec<Duration>,
     failed: usize,
 }
 
-/// Save the session `name` again and again until `ended`, resting a little after each, as a pool
-/// that has other work does.
-fn save_until(store: &SqliteStore, name: &str, ended: &AtomicBool) -> Saved {
-    let key = format!("saved {name}");
-    let fence = store
-        .acquire(&key, name, TERM_MS, wall_ms())
-        .expect("a key this saver alone takes")
-        .fence;
-    let mut version = store
-        .get(&key)
-        .expect("a read of the session")
-        .map_or(0, |stored| stored.version);
-    let state = [b'x'; STATE_BYTES];
-    let mut saved = Saved {
-        took: Vec::new(),
-        failed: 0,
-    };
-    while !ended.load(Ordering::SeqCst) {
-        let asked = Instant::now();
-        let answer = store.put(&key, &state, None, version, fence);
-        saved.took.push(asked.elapsed());
-        match answer {
-            Ok(written) => version = written,
-            // The wait for the store ran out.
-            Err(WriteError::Failed(_)) => saved.failed += 1,
-            Err(WriteError::Conflict(conflict)) => panic!("{conflict:?} of a key of its own"),
-        }
-        thread::sleep(BETWEEN_SAVES);
+impl Saved {
+    /// Count what `another` saver did as well.
+    fn add(&mut self, another: Self) {
+        self.took.extend(another.took);
+        self.failed += another.failed;
     }
-    saved
 }
 
-/// The other process: save into the store in `file` until the standard input ends, then say each
-/// save in microseconds, a line each, and last how many failed.
-fn save_beside(file: &Path) {
+/// A saver of one session, with the lease of it.
+struct Saver<'a> {
+    store: &'a SqliteStore,
+    key: String,
+    fence: u64,
+    version: u64,
+}
+
+impl<'a> Saver<'a> {
+    /// The saver of the session `name`. What it asks of the store is no part of the measurement, and
+    /// is to be answered before anything is measured: a store that a process keeps to itself may
+    /// fail it.
+    fn of(store: &'a SqliteStore, name: &str) -> Self {
+        let key = format!("saved {name}");
+        let fence = store
+            .acquire(&key, name, TERM_MS, wall_ms())
+            .expect("a key this saver alone takes")
+            .fence;
+        let version = store
+            .get(&key)
+            .expect("a read of the session")
+            .map_or(0, |stored| stored.version);
+        Self {
+            store,
+            key,
+            fence,
+            version,
+        }
+    }
+
+    /// Save the session again and again until `ended`, with a `rest` after each: a pool that has
+    /// other work rests a little, and one under load not at all.
+    fn save_until(mut self, rest: Duration, ended: &AtomicBool) -> Saved {
+        let state = [b'x'; STATE_BYTES];
+        let mut saved = Saved::default();
+        while !ended.load(Ordering::SeqCst) {
+            let asked = Instant::now();
+            let answer = self
+                .store
+                .put(&self.key, &state, None, self.version, self.fence);
+            saved.took.push(asked.elapsed());
+            match answer {
+                Ok(written) => self.version = written,
+                // The wait for the store ran out.
+                Err(WriteError::Failed(_)) => saved.failed += 1,
+                Err(WriteError::Conflict(conflict)) => panic!("{conflict:?} of a key of its own"),
+            }
+            thread::sleep(rest);
+        }
+        saved
+    }
+}
+
+/// Another process: save the session `name` into the store in `file` until the standard input ends,
+/// then say each save in microseconds, a line each, and last how many failed.
+fn save_beside(file: &Path, name: &str) {
     let store = SqliteStore::open(file).expect("the reference store");
+    let saver = Saver::of(&store, name);
     let ended = AtomicBool::new(false);
     let saved = thread::scope(|threads| {
         threads.spawn(|| {
@@ -574,7 +644,7 @@ fn save_beside(file: &Path) {
             let _ = io::stdin().read_to_end(&mut Vec::new());
         });
         println!("{SAVING}");
-        save_until(&store, "there", &ended)
+        saver.save_until(BETWEEN_SAVES, &ended)
     });
     let mut said = String::new();
     for took in &saved.took {
@@ -586,18 +656,19 @@ fn save_beside(file: &Path) {
         .expect("the parent reads what is said");
 }
 
-/// This process's handle on the other one.
+/// This process's handle on another one.
 struct Other {
     child: Child,
     said: BufReader<ChildStdout>,
 }
 
 impl Other {
-    /// Start it on the store in `file`, and wait until it saves.
-    fn start(file: &Path) -> Self {
+    /// Start it on the store in `file`, as the other of `number`, and wait until it saves.
+    fn start(file: &Path, number: u64) -> Self {
         let mut child = Command::new(std::env::current_exe().expect("this program"))
             .arg(SAVE_BESIDE)
             .arg(file)
+            .arg(format!("there {number}"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()

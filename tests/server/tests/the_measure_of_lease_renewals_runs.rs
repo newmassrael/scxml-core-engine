@@ -3,8 +3,8 @@
 
 //! The program that measures the renewals of many leases (`src/bin/measure_lease_renewals.rs`,
 //! docs/adr/0248, D3), run small and in memory, for what holds on any machine: it renews every
-//! lease it says it does, beside the saves of two processes, and has a row for each count it was
-//! asked. None of its numbers is read.
+//! lease it says it does, beside the saves of its own process and of the others it was asked for, and
+//! has a row for each count it was asked. None of its numbers is read.
 
 use std::process::{Command, Output};
 
@@ -33,6 +33,8 @@ fn every_count_it_is_asked_has_its_row() {
         "1,50",
         "--leases",
         "200",
+        "--others",
+        "2",
         "--row-ms",
         "200",
         "--places",
@@ -60,9 +62,11 @@ fn every_count_it_is_asked_has_its_row() {
     let of_a_transaction: Vec<_> = rows.iter().skip(4).map(|row| row[1]).collect();
     assert_eq!(
         of_a_transaction,
-        ["none", "1", "50"],
-        "the saves with no renewal beside them, and with each count of leases a transaction:\n{said}"
+        ["none", "saves", "1", "50"],
+        "the saves with no renewal beside them, a rest after each and then none, and with each \
+         count of leases a transaction:\n{said}"
     );
+    assert!(said.contains("and there, in 2 others"), "{said}");
 }
 
 #[test]

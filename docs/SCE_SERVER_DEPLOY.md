@@ -787,14 +787,15 @@ The suite has a program that says both:
 cargo run --release -p sce-server-suite --bin measure_lease_renewals
 ```
 
-It runs for some seven minutes and prints two tables, each for a store in memory and for one on the disk, which is the
+It runs for some eight minutes and prints two tables, each for a store in memory and for one on the disk, which is the
 system's temporary directory (`TMPDIR`) as above. The first is a pass over the leases of a pool that holds 1, 100 and
 1,000 sessions, renewed each in a transaction of its own and all together. The second is of 100,000 leases, for 1 to
 10,000 of them a transaction: what a transaction takes with nothing beside it, the leases renewed in a second, and what
-a save waits, in the same process and in another one, against its first row, which renews none. Under the disk's rows it
-names the most leases whose transaction lasts no more than twice as long as one of a single lease, which is what ADR
-0248 chooses by. `--held`, `--together`, `--leases`, `--row-ms` and `--places` ask for other counts, and a wrong
-argument is answered with what each means.
+a save waits, in the same process and in two others on the same file, against its first row, which renews none. Its
+second row, `saves`, renews none either: the process saves without a pause, as one under load does, and the row says
+what that leaves the others. Under the disk's rows it names the most leases whose transaction lasts no more than twice
+as long as one of a single lease, which is what ADR 0248 chooses by. `--held`, `--together`, `--leases`, `--others`,
+`--row-ms` and `--places` ask for other counts, and a wrong argument is answered with what each means.
 
 ### 3.2 The key ring and its key-encryption key
 
