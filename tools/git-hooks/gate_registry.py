@@ -8487,8 +8487,10 @@ def check_action_failures(repo_root: Path, pairs=None, tables=None,
 # queue would write the oracles the gate then judges), the gate is one a
 # landing judges, keeps its pass and is keyed, its trigger holds every pattern
 # the action declares, and its script runs, without `UPDATE_GOLDEN`, a test
-# the action's run runs. `a-gate-judges-the-oracles-an-action-writes` in the
-# self-test holds it of the tree and of tables of its own.
+# the action's run runs, in the profile it runs it in: a person who writes the
+# oracles again runs the program the gate judged them by, and compiles it once.
+# `a-gate-judges-the-oracles-an-action-writes` in the self-test holds it of
+# the tree and of tables of its own.
 
 
 def oracle_gate_failures(repo_root: Path, gates=None, tables=None, derive=None,
@@ -8519,7 +8521,7 @@ def oracle_gate_failures(repo_root: Path, gates=None, tables=None, derive=None,
             return trigger_globs.triggers_of(repo_root, gates[slug])
 
     def named_tests(text):
-        return {(command.crates, command.tests)
+        return {(command.crates, command.tests, command.profile)
                 for command in cargo_commands_in(repo_root, text)
                 if command.kind == "test" and command.crates and command.tests}
 
@@ -8561,9 +8563,10 @@ def oracle_gate_failures(repo_root: Path, gates=None, tables=None, derive=None,
         gate_tests = named_tests(script)
         action_tests = named_tests(run_text_of(table["run"]))
         if not gate_tests or not gate_tests <= action_tests:
-            failures.append(f"the script of {slug} runs no test of those "
-                            f"`{table['run']}` runs ({sorted(gate_tests)} "
-                            f"against {sorted(action_tests)})")
+            failures.append(f"the tests the script of {slug} runs are not "
+                            f"those `{table['run']}` runs, by crate, target and "
+                            f"profile ({sorted(gate_tests, key=str)} against "
+                            f"{sorted(action_tests, key=str)})")
     return failures
 
 
@@ -16307,31 +16310,38 @@ def self_test(repo_root: Path) -> int:
                    "cargo build -p sce-feature-unification-mcu --manifest-path "
                    "backends/rust/probes/feature-unification/Cargo.toml\n"
                    "cargo test -p sce-rust-runtime --features std --all-targets\n"
+                   "cargo test --release -p sce-json-text\n"
+                   "cargo test --profile \"$PROFILE\" -p sce-json-text\n"
                    "cargo build -p \"$CRATE\"\n"
                    "echo \"  cargo build -p sce-build\" >&2\n"
                    "(cd \"$ROOT\" && RUSTFLAGS=-Dwarnings cargo check --workspace)\n"
                    "cargo check --workspace --all-targets --manifest-path "
                    "backends/rust/probes/feature-unification/Cargo.toml\n"
                    "sce_gate_run_suite \"the goldens\" \\\n"
-                   "    cargo test -p sce-build --features cli --test forge_conformance\n"
+                   "    cargo test --profile dev -p sce-build --features cli "
+                   "--test forge_conformance\n"
                    "cargo rustc --locked --bin sce-codegen --features cli -p sce-build "
                    "-- -C strip=debuginfo\n")
     read_commands = cargo_commands_in(repo_root, cargo_probe)
     want_commands = [
-        ("clippy", ("backends/rust/json-text",), True, False, (), ()),
-        ("build", ("backends/rust/probes/nostd-build",), False, False, (), ()),
+        ("clippy", ("backends/rust/json-text",), True, False, (), (), "dev"),
+        ("build", ("backends/rust/probes/nostd-build",), False, False, (), (),
+         "dev"),
         ("build", ("backends/rust/probes/feature-unification/mcu",), False, False,
-         (), ()),
-        ("test", ("backends/rust/runtime",), True, True, (), ("std",)),
-        ("build", None, True, False, (), ()),
+         (), (), "dev"),
+        ("test", ("backends/rust/runtime",), True, True, (), ("std",), "test"),
+        ("test", ("backends/rust/json-text",), True, False, (), (), "release"),
+        ("test", ("backends/rust/json-text",), True, False, (), (), None),
+        ("build", None, True, False, (), (), "dev"),
         ("check", tuple(posixpath.dirname(m) for m
                         in cargo_workspace_manifests(repo_root)
-                        if m != "Cargo.toml"), True, False, (), ()),
+                        if m != "Cargo.toml"), True, False, (), (), "dev"),
         ("check", ("backends/rust/probes/feature-unification/ap",
                    "backends/rust/probes/feature-unification/mcu"),
-         False, True, (), ()),
-        ("test", ("sce-build",), True, False, ("forge_conformance",), ("cli",)),
-        ("build", ("sce-build",), True, False, (), ("cli",))]
+         False, True, (), (), "dev"),
+        ("test", ("sce-build",), True, False, ("forge_conformance",), ("cli",),
+         "dev"),
+        ("build", ("sce-build",), True, False, (), ("cli",), "dev")]
     if read_commands != want_commands:
         failures.append(f"cargo-reads: the reader of a script's cargo commands "
                         f"answered {read_commands}, not {want_commands}")
@@ -19279,7 +19289,14 @@ def self_test(repo_root: Path) -> int:
              "names UPDATE_GOLDEN"),
             ("a script that runs another test",
              {"script_of": lambda slug: "cargo test -p sce-build --test "
-                                        "other_test\n"}, "runs no test"),
+                                        "other_test\n"}, "are not those"),
+            ("a script that runs the test in another profile",
+             {"script_of": lambda slug: "cargo test --profile dev -p sce-build "
+                                        "--test probe_test\n"},
+             "('probe_test',), 'dev')"),
+            ("a script that runs no test",
+             {"script_of": lambda slug: "cargo build -p sce-build\n"},
+             "are not those"),
             ("an action with no outputs", {"tables": {"probe-oracles": dict(
                 oracle_tables["probe-oracles"], outputs=[])}},
              "declares no inputs or no outputs"),

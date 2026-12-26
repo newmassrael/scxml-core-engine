@@ -297,7 +297,8 @@ step_python_integration() {
 # expectation instead of asserting against it. It reads no tree another step
 # writes: the runtimes it compiles against are written by hand, and of the Go
 # forge runtime it imports packages, never `round_trip/generated`, which no
-# step writes.
+# step writes. In the profile `dev`, as the gate `forge-goldens` runs it
+# (docs/adr/0196, the amendment on the profile of the goldens).
 #
 # The landing queue does not run this step (bx.toml `[land]`): the goldens are
 # the test's oracles, and an author writes them with the change that moves
@@ -311,7 +312,7 @@ step_python_integration() {
 step_forge_goldens() {
     require_go
     stage "Regenerating the forge conformance goldens"
-    UPDATE_GOLDEN=1 cargo test -p sce-build --features cli --test forge_conformance --quiet
+    UPDATE_GOLDEN=1 cargo test --profile dev -p sce-build --features cli --test forge_conformance --quiet
 }
 
 # ── embed-manifest: embed/MANIFEST.json and its stamp ──────────────────

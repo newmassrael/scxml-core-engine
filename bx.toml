@@ -2696,9 +2696,10 @@ fail_fast = true
 # moves one carries the new golden, read in review, and the test fails on every
 # golden the generator no longer writes. A golden the queue wrote would be one
 # no review read, and the action took 374 seconds of every landing that reached
-# the generator. An author refreshes them with `UPDATE_GOLDEN=1 cargo test -p
-# sce-build --features cli --test forge_conformance`, or through a build
-# machine with `bx --action regen-forge-goldens`, which runs the same test.
+# the generator. An author refreshes them with `UPDATE_GOLDEN=1 cargo test
+# --profile dev -p sce-build --features cli --test forge_conformance`, or
+# through a build machine with `bx --action regen-forge-goldens`, which runs the
+# same test.
 # The queue judges them all the same: the gate `forge-goldens` runs that test
 # without `UPDATE_GOLDEN` on every candidate the action's inputs or outputs
 # reach, keyed on them (docs/adr/0196, the amendment of 2026-12-23). Without

@@ -31,10 +31,32 @@ fn expected_dir() -> std::path::PathBuf {
 /// review, and the landing queue writes none of them (docs/adr/0097, section 8
 /// and the amendment of 2026-12-17).
 const REFRESH_THE_GOLDENS: &str = "if the change is meant, write the goldens again with \
-     `UPDATE_GOLDEN=1 cargo test -p sce-build --features cli --test forge_conformance` \
+     `UPDATE_GOLDEN=1 cargo test --profile dev -p sce-build --features cli \
+     --test forge_conformance` \
      (on a build machine: `bx --action regen-forge-goldens`), read the diff of \
      tests/forge/expected/ and commit it with the change: the landing queue does not \
      write the goldens";
+
+/// The command the message names is the one the action runs, profile and all:
+/// a command that named another would compile the generator again.
+#[test]
+fn a_moved_golden_names_the_command_that_writes_it() {
+    let named = REFRESH_THE_GOLDENS
+        .split('`')
+        .find(|text| text.starts_with("UPDATE_GOLDEN=1 "))
+        .expect("the message names the command");
+    let script = project_root().join("scripts/regen_all_committed_trees.sh");
+    let text = std::fs::read_to_string(&script).expect("the regeneration script is read");
+    assert!(
+        text.lines().any(|line| {
+            line.trim_start()
+                .strip_prefix(named)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+        }),
+        "`{named}` is no command of {}",
+        script.display()
+    );
+}
 
 /// Placeholder Go module prefix used for every product-golden Go test.
 /// Picked from the IANA-reserved `example.com` domain so generated

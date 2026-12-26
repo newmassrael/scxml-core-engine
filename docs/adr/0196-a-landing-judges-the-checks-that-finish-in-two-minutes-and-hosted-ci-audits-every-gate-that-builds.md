@@ -475,3 +475,58 @@ written. The 695 s above is what the next one is set beside.
 **What was not taken.** Building the generator without optimisation (ADR 0245) lowers the build to about 7 GB. That
 is no reason to let it stand beside its check again: both then spend their time in the same front end, so their peaks
 come closer together, about 11.9 GB for the two, and any third compile beside them has 1.4 GB left.
+
+## Amendment, 2026-12-26: the goldens are judged in the profile `dev`
+
+`forge-goldens` ran its test in the profile every test of the workspace has, `test`, for which the root manifest asks
+`opt-level = 1`. That level pays where many test targets run a generator compiled once. This gate runs one target, and
+most of what its cases do is start the compilers of the languages the generator writes.
+
+Each row is one run of the test on one tree, with the generator out of every compile cache. Seconds are of processor
+time; in brackets they are scaled by a fixed loop each run timed, as in ADR 0245, since the machines differed.
+
+| the generator's level | the level of the crates it links | crates compiled | cores | loop | the build | the test | both | memory needed, MB |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 1 | 1 | 2 | 1.58 | 1,136 | 409 | 1,545 (1,271) | 10,465 |
+| 0 | 1 | 8 | 3 | 1.29 | 249 | 454 | 703 (708) | 7,665 |
+| 0 | 0 | 213 | 3 | 1.35 | 298 | 415 | 713 (687) | 7,516 |
+
+The compilers the cases start took 385, 410 and 352 s of the test, and its own process 24, 44 and 64. So optimising the
+generator wins 40 s back and costs more than 600. The first and the second row found the crates the generator links
+compiled; the third had 213 to compile, itself among them, and is what `--profile dev` compiles: it was read with the
+test profile set to 0 in the root manifest, for the length of the run.
+
+**So the test is run as** `cargo test --profile dev -p sce-build --features cli --test forge_conformance`, in three
+places: the gate, the step of `scripts/regen_all_committed_trees.sh` that the action `regen-forge-goldens` runs, and
+the message of a golden that moved, the last two with `UPDATE_GOLDEN=1`. The command a red gate ends with for one case
+keeps the profile, as it keeps the features. Without `--profile dev` a person has the same verdict and compiles the
+generator once more, at level 1.
+
+Both levels are still held to the goldens: `workspace-tests`, which hosted CI runs after a landing, runs the same test
+in the profile `test`.
+
+**What the gate can take from other builds.** Counted with `cargo tree`, not timed.
+
+- **From `workspace-compiles`, no more than before.** It checks the crates of the target, which leaves no code to link,
+  and what it does build is for the host.
+- **From the build of the program, the small crates.** Before, none of the crates built for the target served both, for
+  their levels. Now 125 of 141 do, wherever the two share a compile cache or a target directory. The other 16 are
+  `object`, `memchr`, `regex-automata`, `crc32fast`, `smallvec` and `sce-rust-runtime`, which the
+  dev-dependencies ask for more features of, and what links one of them. The generator's own library is one, and it is
+  the compile that costs. So the gate still compiles its own, and its entry says so (`compiles_generator_apart`).
+
+**What would compile the generator once.** Not equal features: the build of the program would have to ask for what only
+tests use, the HTTP sender of `sce-rust-runtime` among them. Cargo turns on what the dev-dependencies ask for in every
+test of a package, and of those this test uses `tempfile` alone. In a package of its own, with `sce-build` and
+`tempfile` under it, it would link the library the build of the program compiles, and 53 crates only other tests ask for
+would not be compiled for it. That is most of the build that is left: where a run found the library and the program
+compiled, the build took 24 s, of the 249 of the second row. Not taken here: ADR 0245 is cutting the package at the time
+of writing, and the test is 33,000 lines that 19 casefiles of the mutation rounds name by its package.
+
+**What holds it.** The self-test's `a-gate-judges-the-oracles-an-action-writes` compares what the gate runs with what
+the action runs by crate, target and now profile, and `a_moved_golden_names_the_command_that_writes_it` in
+`forge_conformance` holds the message to the action's step.
+
+**What was not read.** The gate as a unit: it builds the Kotlin runtime's jar besides, and its cases start as many
+compilers at once as it has cores. Its cost and its memory in the entry are the ones from before, until a landing has
+read them.

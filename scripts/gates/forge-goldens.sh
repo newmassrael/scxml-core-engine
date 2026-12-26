@@ -10,6 +10,12 @@
 # without it, so that a golden the generator no longer writes fails the
 # gate. The registry entry says why the landing queue judges it.
 #
+# In the profile `dev`, where the workspace's tests are in `test`: the whole
+# test asks for less of the generator's time than optimising it takes
+# (docs/adr/0196, the amendment on the profile of the goldens). The action's
+# step names the same profile, and the registry's self-test holds the two
+# together.
+#
 # What the test needs beside the workspace is made first, as
 # scripts/gates/workspace-tests.sh makes it for the same test: the Kotlin
 # forge runtime's jar, which the Kotlin cases put on `kotlinc -cp`. In a
@@ -25,7 +31,7 @@ sce_gate_tested -- ./gradlew "${SCE_GATE_GRADLE_ONE_RUN[@]}" --console=plain :sc
     || sce_gate_fail "the Kotlin forge runtime's jar did not build"
 
 sce_gate_run_suite "the forge conformance goldens" \
-    cargo test -p sce-build --features cli --test forge_conformance
+    cargo test --profile dev -p sce-build --features cli --test forge_conformance
 
 # The program cargo built beside that test names no path of this machine either
 # ("The generator names no machine" in lib.sh).

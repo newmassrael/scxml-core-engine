@@ -2022,6 +2022,8 @@ _CARGO_MANIFEST_ARG = re.compile(r"(?:^|\s)--manifest-path(?:\s+|=)(\S+)")
 _CARGO_FEATURES_ARG = re.compile(
     r"(?:^|\s)(?:--features|-F)(?:\s+|=)(\"[^\"]*\"|'[^']*'|\S+)")
 _CARGO_ALL_FEATURES_ARG = re.compile(r"(?:^|\s)--all-features(?=\s|$)")
+_CARGO_PROFILE_ARG = re.compile(r"(?:^|\s)--profile(?:\s+|=)(\S+)")
+_CARGO_RELEASE_ARG = re.compile(r"(?:^|\s)(?:--release|-r)(?=\s|$)")
 # A variable that can hold arguments of cargo, `--features` among them: an
 # array spread into the command, or one that stands after the value of an
 # option and so is no option's value (`-p sce-build $FLAGS`).
@@ -2083,6 +2085,9 @@ class CargoCommand(NamedTuple):
     # The features it asks for, `ALL_FEATURES` among them for
     # `--all-features`, or `None` when the text does not say them.
     features: tuple[str, ...] | None
+    # The profile it compiles in (`_commanded_profile`), or `None` when the
+    # text does not say it.
+    profile: str | None
 
     @property
     def compiles_tests(self) -> bool:
@@ -2131,8 +2136,23 @@ def cargo_commands_in(repo_root: Path, text: str) -> list[CargoCommand]:
         commands.append(CargoCommand(
             "build" if kind == "rustc" else kind, crates,
             not manifests or (crates is not None and crates[0] in members),
-            all_targets, tests, _commanded_features(args)))
+            all_targets, tests, _commanded_features(args),
+            _commanded_profile(kind, args)))
     return commands
+
+
+def _commanded_profile(kind: str, args: str) -> str | None:
+    """The profile a cargo command of the kind `kind` with the arguments
+    `args` compiles in, as `CargoCommand.profile` says: the one `--profile`
+    names, `release` for `--release`, and with neither cargo's own, `test`
+    for `cargo test` and `dev` for the others."""
+    named = _CARGO_PROFILE_ARG.search(args)
+    if named:
+        word = named.group(1).strip("\"'")
+        return None if "$" in word else word
+    if _CARGO_RELEASE_ARG.search(args):
+        return "release"
+    return "test" if kind == "test" else "dev"
 
 
 def _commanded_features(args: str) -> tuple[str, ...] | None:
