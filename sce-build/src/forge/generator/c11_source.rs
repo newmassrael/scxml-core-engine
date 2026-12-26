@@ -597,6 +597,9 @@ fn positional_forms(plan: &EncodePlan<'_>, imports: &[ImportContext]) -> Vec<Str
         // content is absent, are presented as the optional value of what they
         // hold.
     }
+    // What the encode derives whole: a gate reads it off a local, and a write
+    // writes it.
+    let numbers = derived_whole(plan);
     // A group of fields a gate of a flag or an input decides is held as a
     // tagged struct of its arms ([`group`]): a number or an enum as its type,
     // a byte string or a text in the buffer of its bound, a body of a codec
@@ -628,12 +631,20 @@ fn positional_forms(plan: &EncodePlan<'_>, imports: &[ImportContext]) -> Vec<Str
                 ));
             }
         }
-        // The decode tests each flag on the carrier it read into the value.
+        // The decode tests each flag on the carrier it read, which every frame
+        // holds: the member of the value, or the local of one the encode derives
+        // whole, the tag of the arm the value holds ([`Derived::decoded`]).
         for gate in &group.gates {
             if let GateVar::Flag { carrier, .. } = gate {
-                if !element_of(plan, carrier).is_some_and(|e| e.presence == Presence::Always) {
+                let presented =
+                    element_of(plan, carrier).is_some_and(|e| e.presence == Presence::Always);
+                let derived = numbers.contains(carrier)
+                    && m.fields
+                        .iter()
+                        .any(|f| f.id == *carrier && f.present_if.is_none());
+                if !presented && !derived {
                     forms.push(format!(
-                        "group `{label}`: a gate of a carrier the value does not always present"
+                        "group `{label}`: a gate of a carrier not every frame holds"
                     ));
                 }
             }
@@ -818,7 +829,6 @@ fn positional_forms(plan: &EncodePlan<'_>, imports: &[ImportContext]) -> Vec<Str
             ));
         }
     }
-    let numbers = derived_whole(plan);
     for write in &plan.program {
         match write {
             Write::Whole(field) => forms.extend(unread_form(plan, &numbers, field)),

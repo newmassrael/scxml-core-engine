@@ -22,6 +22,7 @@
 
 mod common;
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -288,7 +289,9 @@ fn text_of(language: Language, name: &str) -> String {
 
 /// Every lane holds each gated field a value presents to the bit of the tag the
 /// encode writes: the one of `noted`, the two of `paired` that a group holds,
-/// and of `measured` the bytes alone, whose length no value has.
+/// and of `measured` the bytes alone, whose length no value has. A lane may
+/// print the encode more than once, as Rust does its write and its count, for
+/// any body and for each arm: the statements that hold a field are counted once.
 ///
 /// Turns red where `classify_with` of `codec_roles.rs` asks a tag that leaves
 /// flags out alone whether it covers the flag of a gate, or where `derivations`
@@ -300,6 +303,7 @@ fn text_of(language: Language, name: &str) -> String {
 /// template, whose check reads a head the value holds.
 #[test]
 fn each_lane_holds_the_field_to_the_tag_it_writes() {
+    let mut wrong = String::new();
     for &language in Language::ALL {
         let test = match language {
             Language::Rust => "((_d_head & 0x20) != 0) != ",
@@ -312,13 +316,20 @@ fn each_lane_holds_the_field_to_the_tag_it_writes() {
         };
         for (name, held) in [("noted", 1), ("paired", 2), ("measured", 1)] {
             let code = text_of(language, name);
-            assert_eq!(
-                code.matches(test).count(),
-                held,
-                "{language:?} holds this many fields of `{name}` by `{test}` in:\n{code}"
-            );
+            let statements: BTreeSet<&str> = code
+                .lines()
+                .filter(|line| line.contains(test))
+                .map(str::trim)
+                .collect();
+            if statements.len() != held {
+                wrong += &format!(
+                    "{language:?} holds {held} field(s) of `{name}` by `{test}`, and prints \
+                     {statements:#?} in:\n{code}\n"
+                );
+            }
         }
     }
+    assert!(wrong.is_empty(), "{wrong}");
 }
 
 /// Every lane that holds the input a body says to what its parent hands it reads
