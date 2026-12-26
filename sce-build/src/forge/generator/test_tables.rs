@@ -205,7 +205,8 @@ pub(super) struct SystemPortRow<'a> {
 
 /// Each system port of the test configuration `m` with the records a trace may
 /// carry on it, in document order; `port_type_of` answers the test port type
-/// the configuration imports under an alias.
+/// the configuration imports under an alias. A codec message type is on the
+/// lists as the record view of its codec.
 ///
 /// Refused by name where a system port's type names no test port type the
 /// configuration imports, and where its `in` or `out` list names a record
@@ -231,27 +232,6 @@ fn system_port_rows<'a>(
                     ),
                 )
             })?;
-            // docs/adr/0102, sections 1.1 and 2.2: a codec message type crosses
-            // the system adapter through the door its port type plans, which a
-            // backend that generates no codec message type does not plan, so no
-            // table of it names one.
-            if let Some(codec) = port_type
-                .codecs
-                .iter()
-                .find(|codec| port_type.door(codec).is_none())
-            {
-                return Err(refused(
-                    kind,
-                    &m.name,
-                    at,
-                    format!(
-                        "the type '{}' of the system port '{}' carries '{codec}', the record \
-                         view of a codec, and a codec message type is not generated here yet \
-                         (docs/adr/0102, section 1.1)",
-                        port.port_type, port.id
-                    ),
-                ));
-            }
             let record_of = |alias: &str, carries: &str| {
                 port_type.scope.records.get(alias).ok_or_else(|| {
                     refused(
@@ -305,11 +285,14 @@ pub struct TraceRecord<'a> {
 }
 
 /// One arm of the `input` of a configuration's unit: a system port, the name
-/// of a record its type's `in` list names, and the record.
+/// of a record its type's `in` list names, the record, and whether a trace may
+/// give a message of it as its octets (`octets`), which a message of a codec
+/// type alone may be given as (docs/adr/0102, section 2.1).
 pub struct TraceArm<'a> {
     pub port: &'a str,
     pub type_name: String,
     pub(crate) record: &'a ScopedRecord,
+    pub octets: bool,
 }
 
 /// One arm of the `input` of a configuration's unit for a system port whose
@@ -322,9 +305,10 @@ pub struct TraceOctetsArm<'a> {
 }
 
 /// A system port and the name of a record its type's `out` list names: an
-/// output a recorder may write of it (docs/adr/0102, section 2.6); or the name
+/// output a recorder may write of it (docs/adr/0102, section 2.6), as its octets
+/// where the record is the view of a codec (`octets`; section 2.1); or the name
 /// of the octets message type on that list, whose output is its octets
-/// (`octets`; amendment of 2026-12-23).
+/// (amendment of 2026-12-23).
 pub struct TraceOutputArm<'a> {
     pub port: &'a str,
     pub type_name: String,
@@ -358,7 +342,11 @@ pub struct TraceRecords<'a> {
 /// A system port that carries the octets message type is refused by name on a
 /// `language` that generates no codec door yet
 /// ([`crate::forge::codegen_matrix::CODEC_MESSAGE_BACKENDS`]; docs/adr/0102,
-/// amendment of 2026-12-23), whose unit would read it as no type of its port.
+/// amendment of 2026-12-23), whose unit would read it as no type of its port;
+/// and so is one that carries a codec message type no door is planned for, since
+/// a message of it crosses the system adapter through its door (sections 1.1
+/// and 2.2). The table itself refuses neither: the check of a trace generates
+/// nothing and reads both.
 pub(super) fn trace_records<'a>(
     m: &'a TestConfigurationModel,
     imports: &'a [ImportContext],
@@ -390,7 +378,34 @@ pub(super) fn trace_records<'a>(
             ));
         }
     }
+    let unplanned = m.system_ports.iter().find_map(|port| {
+        let port_type = port_type_of(&port.port_type)?;
+        let codec = port_type
+            .codecs
+            .iter()
+            .find(|codec| port_type.door(codec).is_none())?;
+        Some((port, codec))
+    });
+    if let Some((port, codec)) = unplanned {
+        return Err(refused(
+            ForgeKind::TestConfiguration,
+            &m.name,
+            m.source_location.as_ref(),
+            format!(
+                "the type '{}' of the system port '{}' carries '{codec}', the record view of a \
+                 codec, and a codec message type is not generated here yet (docs/adr/0102, \
+                 section 1.1)",
+                port.port_type, port.id
+            ),
+        ));
+    }
     trace_records_of(m, port_type_of)
+}
+
+/// Whether `record` is the record view of a codec message type, a message of
+/// which a trace may hold as its octets (docs/adr/0102, section 2.1).
+fn is_codec_message(record: &ScopedRecord) -> bool {
+    crate::forge::record_view::is_message_view(&record.identity)
 }
 
 /// The inputs a recorded trace may carry on the system ports of the test
@@ -442,6 +457,7 @@ pub fn trace_records_of<'a>(
                 port: port.id,
                 type_name,
                 record: input.record,
+                octets: is_codec_message(input.record),
             });
         }
     }
@@ -486,7 +502,7 @@ pub fn trace_records_of<'a>(
             let records = port.outputs.iter().map(|record| TraceOutputArm {
                 port: port.id,
                 type_name: log_type_name(record),
-                octets: false,
+                octets: is_codec_message(record),
             });
             let octets = port.octets_out.map(|max| TraceOutputArm {
                 port: port.id,

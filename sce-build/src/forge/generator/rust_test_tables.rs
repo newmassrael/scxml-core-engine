@@ -228,7 +228,7 @@ fn trace_inputs(
             "event": event_name(arm.record, options),
             "read": format!("read_{}", arm.type_name),
             "canonical": format!("canonical_{}", arm.type_name),
-            "octets": is_codec_message(arm.record),
+            "octets": arm.octets,
         })
     });
     let octets = traced.octets.iter().map(|arm| {
@@ -260,12 +260,6 @@ fn event_name(
             options
         )
     )
-}
-
-/// Whether `record` is the record view of a codec message type, a message of
-/// which a trace may hold as its octets (docs/adr/0102, section 2.1).
-fn is_codec_message(record: &crate::forge::value_type::ScopedRecord) -> bool {
-    crate::forge::record_view::record_unit(record) != record.name
 }
 
 /// Each codec message type the system ports of the configuration `m` carry,

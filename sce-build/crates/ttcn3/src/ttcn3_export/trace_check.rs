@@ -174,7 +174,8 @@ pub fn check_trace(
     };
     // Each test port type the configuration imports, as the import enrichment
     // reads it for a generator: its `in` list and the scope its own imports
-    // name its records in.
+    // name its records in, the record view of each codec among them. No door is
+    // planned: the check generates nothing, and it decodes no octets.
     let port_types: BTreeMap<&str, TestPortTypeImport> = document
         .parsed
         .imports
@@ -247,6 +248,8 @@ pub fn check_trace(
         };
         let value = match &input.payload {
             TracePayload::Value(value) => value,
+            // What the octets of a codec's message say is the run's to find.
+            TracePayload::Octets(_) if arm.octets => continue,
             TracePayload::Octets(octets) => {
                 refusals.push(placed(
                     TraceRule::Octets,

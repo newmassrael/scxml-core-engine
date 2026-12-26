@@ -16,7 +16,8 @@
 //!     place it is about;
 //!   * octets of a type that is no codec type are `test-profile/trace-octets`,
 //!     and a recorder's outputs are held to the system ports, their `out`
-//!     lists and the same octets rule (docs/adr/0102, section 2.6);
+//!     lists and the same octets rule (docs/adr/0102, section 2.6); a message
+//!     of a codec type fits as its octets, none decoded, and as its value;
 //!   * every refusal of one trace is reported, not only the first;
 //!   * an input that is not read leaves with the status its record has
 //!     (SCE_ERROR_CONTRACT.md §6): a trace file not read, a suite missing.
@@ -824,6 +825,90 @@ fn octets_of_no_codec_and_outputs_that_do_not_fit_are_refused() {
         "/outputs/2/octets: output 2, at 0: 'job_request' is no codec type, and only a message \
          of a codec type is given as its octets",
         None,
+    );
+}
+
+/// docs/adr/0102, sections 2.1 and 2.6: a message of a codec type is accepted as
+/// its octets, which the check does not decode, so octets the codec would refuse
+/// fit the suite as any others, and as its value, which is read as the codec's
+/// record view and refused where it does not belong to it; an output of a codec
+/// type is accepted as its octets. A type the port does not take is refused
+/// however it is given, a codec message it sends alone among them.
+#[test]
+fn a_message_of_a_codec_type_is_its_octets_or_its_value() {
+    let suite =
+        manifest_dir().join("tests/fixtures/test_profile/codec_message/codec_message_suite.scxml");
+    let dir = tempfile::tempdir().expect("a directory of the test's own");
+    let text = |inputs: &str| {
+        format!(
+            "{{\"inputs\":[{inputs}],\"outputs\":[{{\"at\":\"0\",\"octets\":\"0506\",\
+             \"port\":\"sut\",\"type\":\"codec_message_ping\"}}],\
+             \"schema\":\"sce-test-trace.v1\",\"suite\":\"codec_message_suite\",\
+             \"test_case\":\"codec_message_case\"}}"
+        )
+    };
+    let octets = |message_type: &str, octets: &str| {
+        format!(
+            "{{\"at\":\"0\",\"octets\":\"{octets}\",\"port\":\"sut\",\
+             \"type\":\"{message_type}\"}}"
+        )
+    };
+    let packed = |value: &str| {
+        format!(
+            "{{\"at\":\"0\",\"port\":\"sut\",\"type\":\"codec_message_packed\",\
+             \"value\":{value}}}"
+        )
+    };
+    let accepted = [
+        octets("codec_message_frame", "050101070102AABB"),
+        // A ping cut short, which its codec refuses.
+        octets("codec_message_frame", "050101"),
+        octets("codec_message_packed", ""),
+        packed(r#"{"packed_id_id":"5","schema":"hi"}"#),
+        packed(r#"{"packed_id_id":"5"}"#),
+    ];
+    let trace = written(dir.path(), "accepted", &text(&accepted.join(",")));
+    let checked = check_trace(&suite, &trace);
+    assert_eq!(checked.status, 0, "{}", checked.stderr);
+    assert!(checked.stderr.is_empty(), "{}", checked.stderr);
+
+    let refused = [
+        packed(r#"{"packed_id_id":"05"}"#),
+        packed(r#"{"packed_id_has_schema":true,"packed_id_id":"5"}"#),
+        octets("codec_message_ping", "0506"),
+    ];
+    let trace = written(dir.path(), "refused", &text(&refused.join(",")));
+    let checked = check_trace(&suite, &trace);
+    assert_eq!(checked.status, 1, "{}", checked.stderr);
+    assert_eq!(
+        checked.codes(),
+        [
+            "test-profile/trace-value",
+            "test-profile/trace-value",
+            "test-profile/trace-type",
+        ],
+        "{}",
+        checked.stderr
+    );
+    let places: Vec<String> = checked
+        .records()
+        .iter()
+        .map(|record| {
+            let message = record["message"].as_str().expect("a message");
+            let (place, _) = message.split_once(':').expect("a place and why");
+            place.to_string()
+        })
+        .collect();
+    assert_eq!(
+        places,
+        [
+            "/inputs/0/value/packed_id_id",
+            // A flag the encoding derives is no field of the view.
+            "/inputs/1/value",
+            "/inputs/2/type",
+        ],
+        "{}",
+        checked.stderr
     );
 }
 
