@@ -1,9 +1,9 @@
 {
   "clang_version": "Ubuntu clang version 19.1.1 (1ubuntu1~24.04.2)",
-  "embed_version": "d2d7d31",
+  "embed_version": "de8ef49",
   "non_self_contained_headers": [],
   "schema": "sce-embed-manifest.v1",
-  "symbol_count": 964,
+  "symbol_count": 971,
   "symbols": [
     {
       "header": "GuardUtils.h",
@@ -413,6 +413,12 @@
       "kind": "function",
       "name": "SCE::JsonText::quoted",
       "signature": "std::string SCE::JsonText::quoted(std::string_view)"
+    },
+    {
+      "header": "common/JsonText.h",
+      "kind": "function",
+      "name": "SCE::JsonText::valueNestsTooDeep",
+      "signature": "std::string SCE::JsonText::valueNestsTooDeep()"
     },
     {
       "header": "common/Latin1Bytes.h",
@@ -4387,6 +4393,12 @@
       "type": "struct sce_tick_ops"
     },
     {
+      "header": "sce/engine/payload_depth.h",
+      "kind": "function",
+      "name": "sce_engine_payload_past_depth",
+      "signature": "const char * sce_engine_payload_past_depth(const char *, uint32_t)"
+    },
+    {
       "header": "sce/engine/procedures.h",
       "kind": "typedef",
       "name": "sce_select_transitions_fn",
@@ -6648,6 +6660,36 @@
       "kind": "function",
       "name": "SCE::createPlatformExecutor",
       "signature": "std::unique_ptr<PlatformExecutionHelper> SCE::createPlatformExecutor()"
+    },
+    {
+      "header": "scripting/QuickJSLimits.h",
+      "kind": "function",
+      "name": "SCE::QuickJSLimits::boundJsonParse",
+      "signature": "bool SCE::QuickJSLimits::boundJsonParse(JSContext *)"
+    },
+    {
+      "header": "scripting/QuickJSLimits.h",
+      "kind": "function",
+      "name": "SCE::QuickJSLimits::detail::boundedJsonParse",
+      "signature": "::JSValue SCE::QuickJSLimits::detail::boundedJsonParse(JSContext *, ::JSValue, int, ::JSValue *, int, ::JSValue *)"
+    },
+    {
+      "header": "scripting/QuickJSLimits.h",
+      "kind": "function",
+      "name": "SCE::QuickJSLimits::detail::endOfThreadStack",
+      "signature": "std::uintptr_t SCE::QuickJSLimits::detail::endOfThreadStack()"
+    },
+    {
+      "header": "scripting/QuickJSLimits.h",
+      "kind": "function",
+      "name": "SCE::QuickJSLimits::detail::here",
+      "signature": "std::uintptr_t SCE::QuickJSLimits::detail::here()"
+    },
+    {
+      "header": "scripting/QuickJSLimits.h",
+      "kind": "function",
+      "name": "SCE::QuickJSLimits::holdToThreadStack",
+      "signature": "void SCE::QuickJSLimits::holdToThreadStack(JSRuntime *)"
     },
     {
       "header": "scripting/SceLowering.h",
