@@ -601,8 +601,24 @@ fn a_view_a_seam_and_a_test_hold_no_object_and_no_record_that_holds_one() {
             &[naming, OBJECT, PLACES],
         );
     }
-    // A suite's module parameter is a literal, and no text is a value of the type,
-    // so its own rule refuses it before the place is asked.
+    // The value of a suite's module parameter and of a port type's map parameter is a
+    // literal, and no text is a value of the type, so the rule of each refuses it before
+    // the place is asked.
+    let mapped = document(
+        "sce:kind=\"test-port-type\" name=\"probe\"",
+        &format!(
+            "{}  <sce:message type=\"Plain\" direction=\"in\"/>\n  \
+             <sce:map-parameter id=\"given\" type=\"{OBJECT}\"/>\n",
+            imports(&[("Plain", "plain.scxml")])
+        ),
+    );
+    refused(
+        "a map parameter of a port type",
+        &mapped,
+        &siblings[1..],
+        "validation/attribute-rule-violated",
+        &["<sce:map-parameter id=\"given\">", OBJECT],
+    );
     let suite = document(
         "sce:kind=\"test-suite\" name=\"probe\"",
         &format!(
