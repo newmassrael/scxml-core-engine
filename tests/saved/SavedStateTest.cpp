@@ -17,6 +17,8 @@
 #include "saved/SavedJson.h"
 #include "saved/SavedValues.h"
 
+#include <algorithm>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
@@ -27,6 +29,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -752,7 +755,7 @@ TEST(SavedState, EveryValueTypeIsWrittenAsItsSavedFormAndReadBackAsItWas) {
     EXPECT_EQ(writeJson(savedWriteFloat32(0.3F)), "0.30000001192092896");
     EXPECT_EQ(writeJson(savedWriteFloat64(5.0)), "5");
     EXPECT_EQ(writeJson(savedWriteFloat64(1e21)), "1e+21");
-    EXPECT_EQ(writeJson(savedWriteBytes({0, 0xE9, 0xFF})), "\"\\u0000\xC3\xA9\xC3\xBF\"");
+    EXPECT_EQ(writeJson(savedWriteBytes(std::vector<std::uint8_t>{0, 0xE9, 0xFF})), "\"\\u0000\xC3\xA9\xC3\xBF\"");
     EXPECT_EQ(savedReadUint8(parseJson("255"), "x"), 255);
     EXPECT_EQ(savedReadInt8(parseJson("-128"), "x"), -128);
     EXPECT_EQ(savedReadUint32(parseJson("4294967295"), "x"), 4294967295U);
@@ -791,111 +794,178 @@ TEST(SavedState, AValueOfAnotherKindOrAnotherWidthIsRefusedNotConverted) {
     EXPECT_EQ(refused("\"true\"", boolOf), "'x' is not a truth value");
 }
 
-TEST(SavedState, ATextAndAListAreHeldToTheBoundsTheMachineHas) {
-    const auto message = [](const auto &read) {
-        try {
-            read();
-        } catch (const StateRefusal &err) {
-            return std::string(err.what());
-        }
-        return std::string();
-    };
-    EXPECT_EQ(message([] { savedReadBoundedString(JsonValue("h\xC3\xA9llo"), "t", 5); }),
-              "'t' holds 6 UTF-8 bytes, past the 5 it is bounded by");
-    EXPECT_EQ(message([] { savedReadBytes(JsonValue("a\xC4\x80"), "b", 8); }),
-              "'b' holds U+0100, which is past U+00FF and so no byte");
-    EXPECT_EQ(message([] { savedReadBytes(JsonValue("abc"), "b", 2); }),
-              "'b' holds 3 bytes, past the 2 it is bounded by");
-    const JsonValue items = parseJson("[1,2,300]");
-    EXPECT_EQ(message([&] {
-                  savedReadList(items, "l", 8,
-                                [](const JsonValue &v, const std::string &w) { return savedReadUint8(v, w); });
-              }),
-              "'l[2]' (300) is not a whole number its type can hold");
-    EXPECT_EQ(message([&] {
-                  savedReadList(items, "l", 2,
-                                [](const JsonValue &v, const std::string &w) { return savedReadUint8(v, w); });
-              }),
-              "'l' holds 3 elements, past the 2 it is bounded by");
+namespace {
+
+// What `read` was refused with, as the refusal says it, and nothing where it was not.
+template <typename Read> std::string refusalOf(const Read &read) {
+    std::string said;
+    try {
+        read();
+    } catch (const StateRefusal &err) {
+        said = err.what();
+    }
+    return said;
 }
 
-// A machine holds a text, a byte string and a list in a type that holds its bound
-// (docs/adr/0086, section 7.4): each is read back into the type the caller names, refused past
-// that bound, and written as the value it holds, the same on the wire as before.
-TEST(SavedState, ATextAByteStringAndAListAreReadIntoTheTypeThatHoldsTheirBound) {
-    const auto message = [](const auto &read) {
-        try {
-            read();
-        } catch (const StateRefusal &err) {
-            return std::string(err.what());
-        }
-        return std::string();
-    };
-    const SCE::Forge::OwnedText<6, SCE::Forge::Heap> text =
-        savedReadOwnedText<6, SCE::Forge::Heap>(JsonValue("h\xC3\xA9llo"), "t");
-    EXPECT_EQ(text.inner(), "h\xC3\xA9llo") << "a text of six UTF-8 bytes is held in a place of six";
-    EXPECT_EQ(message([] { savedReadOwnedText<5, SCE::Forge::Heap>(JsonValue("h\xC3\xA9llo"), "t"); }),
+// `value`, read by `read` into a place of the type `T`.
+template <typename T, typename Read> T readAs(const JsonValue &value, const std::string &what, const Read &read) {
+    T place{};
+    savedReadInto(value, what, place, read);
+    return place;
+}
+
+// Whether `held` holds the elements `expected` does, and no other.
+template <typename Held, typename T> bool holdsExactly(const Held &held, const std::vector<T> &expected) {
+    return std::equal(held.begin(), held.end(), expected.begin(), expected.end());
+}
+
+// A record as a machine's saved unit reads one, each field where it stands in the record; and
+// one that says where it stood while its field was read.
+template <typename Storage> struct Reading {
+    SCE::Forge::OwnedText<4, Storage> name;
+    std::optional<std::uint8_t> level;
+    const Reading *readAt = nullptr;
+};
+
+template <typename Storage>
+void readingFromSaved(const JsonValue &value, const std::string &what, Reading<Storage> &out) {
+    savedReadField(value, what, "name", out.name, savedOwnedText());
+    savedReadField(value, what, "level", out.level, savedOptional(savedReadUint8));
+    out.readAt = &out;
+}
+
+template <typename Storage> void aTextAByteStringAndAListAreReadIntoTheirPlace() {
+    using SCE::Forge::OwnedBytes;
+    using SCE::Forge::OwnedList;
+    using SCE::Forge::OwnedText;
+    using Text6 = OwnedText<6, Storage>;
+    using Text5 = OwnedText<5, Storage>;
+    const auto text = readAs<Text6>(JsonValue("h\xC3\xA9llo"), "t", savedOwnedText());
+    EXPECT_EQ(std::string_view(text), "h\xC3\xA9llo") << "a text of six UTF-8 bytes is held in a place of six";
+    EXPECT_EQ(refusalOf([] { readAs<Text5>(JsonValue("h\xC3\xA9llo"), "t", savedOwnedText()); }),
               "'t' holds 6 UTF-8 bytes, past the 5 it is bounded by");
+    EXPECT_EQ(refusalOf([] { readAs<Text6>(JsonValue("a\xC3"), "t", savedOwnedText()); }),
+              "'t' is not well-formed UTF-8");
+    EXPECT_EQ(writeJson(savedWriteString(text)), "\"h\xC3\xA9llo\"");
 
-    const SCE::Forge::OwnedBytes<3, SCE::Forge::Heap> bytes =
-        savedReadOwnedBytes<3, SCE::Forge::Heap>(JsonValue("a\xC3\xBF"), "b");
-    EXPECT_EQ(bytes.inner(), (std::vector<std::uint8_t>{'a', 0xFF}));
-    EXPECT_EQ(message([] { savedReadOwnedBytes<2, SCE::Forge::Heap>(JsonValue("abc"), "b"); }),
+    using Bytes3 = OwnedBytes<3, Storage>;
+    using Bytes2 = OwnedBytes<2, Storage>;
+    const auto bytes = readAs<Bytes3>(JsonValue("a\xC3\xBF"), "b", savedOwnedBytes());
+    EXPECT_TRUE(holdsExactly(bytes, std::vector<std::uint8_t>{'a', 0xFF}));
+    EXPECT_EQ(refusalOf([] { readAs<Bytes2>(JsonValue("abc"), "b", savedOwnedBytes()); }),
               "'b' holds 3 bytes, past the 2 it is bounded by");
+    EXPECT_EQ(writeJson(savedWriteBytes(bytes)), "\"a\xC3\xBF\"");
 
-    const auto uint8Of = [](const JsonValue &v, const std::string &w) { return savedReadUint8(v, w); };
+    using List2 = OwnedList<std::uint8_t, 2, Storage>;
+    using List1 = OwnedList<std::uint8_t, 1, Storage>;
     const JsonValue items = parseJson("[1,2]");
-    const auto list = savedReadOwnedList<2, SCE::Forge::Heap>(items, "l", uint8Of);
-    EXPECT_EQ(list.inner(), (std::vector<std::uint8_t>{1, 2}));
-    EXPECT_EQ(message([&] { savedReadOwnedList<1, SCE::Forge::Heap>(items, "l", uint8Of); }),
+    const auto list = readAs<List2>(items, "l", savedOwnedList(savedReadUint8));
+    EXPECT_TRUE(holdsExactly(list, std::vector<std::uint8_t>{1, 2}));
+    EXPECT_EQ(refusalOf([&] { readAs<List1>(items, "l", savedOwnedList(savedReadUint8)); }),
               "'l' holds 2 elements, past the 1 it is bounded by");
-    EXPECT_EQ(writeJson(savedWriteList(list, [](std::uint8_t v) { return savedWriteUint8(v); })), "[1,2]");
+    EXPECT_EQ(refusalOf([] { readAs<List2>(parseJson("[1,300]"), "l", savedOwnedList(savedReadUint8)); }),
+              "'l[1]' (300) is not a whole number its type can hold");
+    EXPECT_EQ(refusalOf([] { readAs<List2>(parseJson("{}"), "l", savedOwnedList(savedReadUint8)); }),
+              "'l' is not an array");
+    EXPECT_EQ(writeJson(savedWriteList(list, savedWriteUint8)), "[1,2]");
 
-    const auto optionalText = savedReadOptional(JsonValue("ab"), "o", savedOwnedText<2, SCE::Forge::Heap>());
-    EXPECT_TRUE(optionalText.has_value() && optionalText->inner() == "ab");
-    EXPECT_FALSE(savedReadOptional(JsonValue(), "o", savedOwnedBytes<2, SCE::Forge::Heap>()).has_value());
+    using Text2 = std::optional<OwnedText<2, Storage>>;
+    const auto present = readAs<Text2>(JsonValue("ab"), "o", savedOptional(savedOwnedText()));
+    EXPECT_TRUE(present.has_value() && *present == "ab");
+    Text2 filled = present;
+    savedReadInto(JsonValue(), "o", filled, savedOptional(savedOwnedText()));
+    EXPECT_FALSE(filled.has_value()) << "null is read as the value that is absent, whatever the place held";
+}
+
+// Each element of a list and the present value of an optional is read where it stands, so no
+// second value as large as its bounds is made beside it, and what the place held before is gone.
+template <typename Storage> void aRecordIsReadWhereItStands() {
+    using Row = Reading<Storage>;
+    const auto rowOf = readingFromSaved<Storage>;
+    SCE::Forge::OwnedList<Row, 2, Storage> rows;
+    ASSERT_TRUE(rows.push(Row{}));
+    savedReadInto(parseJson(R"([{"name":"ab","level":7},{"name":"","level":null}])"), "rows", rows,
+                  savedOwnedList(rowOf));
+    ASSERT_EQ(rows.size(), 2U);
+    EXPECT_TRUE(rows[0].name == "ab" && rows[0].level == std::optional<std::uint8_t>(7));
+    EXPECT_TRUE(rows[1].name.empty() && !rows[1].level.has_value());
+    EXPECT_EQ(rows[1].readAt, &rows[1]);
+    EXPECT_EQ(refusalOf([&] {
+                  savedReadInto(parseJson(R"([{"name":"abcde","level":7}])"), "rows", rows, savedOwnedList(rowOf));
+              }),
+              "'rows[0].name' holds 5 UTF-8 bytes, past the 4 it is bounded by");
+
+    std::optional<Row> last;
+    savedReadInto(parseJson(R"({"name":"cd","level":1})"), "last", last, savedOptional(rowOf));
+    ASSERT_TRUE(last.has_value());
+    EXPECT_TRUE(last->name == "cd" && last->readAt == &*last);
+
+    const auto held = savedReadHeld<Row>(parseJson(R"({"name":"ef","level":2})"), "row", rowOf);
+    EXPECT_TRUE(held->name == "ef" && held->readAt == held.get());
+    EXPECT_EQ(refusalOf([&] { savedJudge<Row>(parseJson(R"({"name":"ef","level":2})"), "row", rowOf); }), "");
+    EXPECT_EQ(refusalOf([&] { savedJudge<Row>(parseJson(R"({"name":"ef","level":-2})"), "row", rowOf); }),
+              "'row.level' (-2) is not a whole number its type can hold");
+}
+
+template <typename Storage> void aListIsHeldToTheLowerCountItsTypeStates() {
+    using List3 = SCE::Forge::OwnedList<std::uint8_t, 3, Storage>;
+    const auto read = savedOwnedListWithin(2, savedReadUint8);
+    EXPECT_TRUE(holdsExactly(readAs<List3>(parseJson("[1,2]"), "l", read), std::vector<std::uint8_t>{1, 2}));
+    EXPECT_EQ(refusalOf([&] { readAs<List3>(parseJson("[1]"), "l", read); }),
+              "'l' holds 1 elements, fewer than the 2 its type declares");
+    EXPECT_EQ(refusalOf([&] { readAs<List3>(parseJson("[1,2,3,4]"), "l", read); }),
+              "'l' holds 4 elements, past the 3 it is bounded by");
+}
+
+template <typename Storage> void aRegexpIsReadIntoItsPlace() {
+    using Pattern8 = SCE::Forge::OwnedText<8, Storage>;
+    EXPECT_TRUE(readAs<Pattern8>(JsonValue("x*"), "r", savedOwnedRegexp(1024)) == "x*");
+    EXPECT_EQ(refusalOf([] { readAs<Pattern8>(JsonValue("abcdefghi"), "r", savedOwnedRegexp(1024)); }),
+              "'r' holds 9 UTF-8 bytes, past the 8 it is bounded by");
+    EXPECT_EQ(refusalOf([] { readAs<Pattern8>(JsonValue("abcd"), "r", savedOwnedRegexp(4)); }),
+              "'r' is a regular expression of 5 states, past the 4 its type holds");
+}
+
+}  // namespace
+
+TEST(SavedState, ATextAndAByteStringAreHeldToTheBoundTheMachineHas) {
+    EXPECT_EQ(refusalOf([] { savedReadBoundedString(JsonValue("h\xC3\xA9llo"), "t", 5); }),
+              "'t' holds 6 UTF-8 bytes, past the 5 it is bounded by");
+    EXPECT_EQ(refusalOf([] { savedReadBytes(JsonValue("a\xC4\x80"), "b", 8); }),
+              "'b' holds U+0100, which is past U+00FF and so no byte");
+    EXPECT_EQ(refusalOf([] { savedReadBytes(JsonValue("abc"), "b", 2); }),
+              "'b' holds 3 bytes, past the 2 it is bounded by");
+}
+
+// A machine holds a text, a byte string and a list in a type that holds its bound and names the
+// storage its elements lie in (docs/adr/0086, sections 7.4 and 16.12): each is read back into
+// the place that holds it, refused past that bound, and written as the value it holds, the same
+// on the wire in either storage.
+TEST(SavedState, ATextAByteStringAndAListAreReadIntoThePlaceThatHoldsTheirBound) {
+    aTextAByteStringAndAListAreReadIntoTheirPlace<SCE::Forge::Inline>();
+    aTextAByteStringAndAListAreReadIntoTheirPlace<SCE::Forge::Heap>();
+}
+
+TEST(SavedState, ARecordIsReadWhereItStandsInWhatHoldsIt) {
+    aRecordIsReadWhereItStands<SCE::Forge::Inline>();
+    aRecordIsReadWhereItStands<SCE::Forge::Heap>();
 }
 
 // A regular expression is read back only if it is one within its bounds (docs/adr/0149, D3):
 // its bytes first, then RFC 9485's grammar and the states of its automaton.
 TEST(SavedState, ARegexpIsReadBackOnlyIfItIsOneWithinItsBounds) {
-    const auto message = [](const auto &read) {
-        try {
-            read();
-        } catch (const StateRefusal &err) {
-            return std::string(err.what());
-        }
-        return std::string();
-    };
     EXPECT_EQ(savedReadRegexp(JsonValue("a+(b|c)"), "r", 8, 1024), "a+(b|c)");
-    EXPECT_EQ(message([] { savedReadRegexp(JsonValue("(a"), "r", 8, 1024); }),
+    EXPECT_EQ(refusalOf([] { savedReadRegexp(JsonValue("(a"), "r", 8, 1024); }),
               "'r' is no I-Regexp (RFC 9485): its grammar stops at byte 2");
-    EXPECT_EQ(message([] { savedReadRegexp(JsonValue("abcd"), "r", 8, 4); }),
-              "'r' is a regular expression of 5 states, past the 4 its type holds");
-    EXPECT_EQ(message([] { savedReadOwnedRegexp<8, SCE::Forge::Heap, 1024>(JsonValue("abcdefghi"), "r"); }),
-              "'r' holds 9 UTF-8 bytes, past the 8 it is bounded by");
-    const auto held = savedReadOptional(JsonValue("x*"), "o", savedOwnedRegexp<8, SCE::Forge::Heap, 1024>());
-    EXPECT_TRUE(held.has_value() && held->inner() == "x*");
+    aRegexpIsReadIntoItsPlace<SCE::Forge::Inline>();
+    aRegexpIsReadIntoItsPlace<SCE::Forge::Heap>();
 }
 
 // A list whose type states a lower count is read back only if it holds that many (docs/adr/0086,
 // section 15.6), the count held before any element is read, beside the bound its type holds.
 TEST(SavedState, AListIsHeldToTheLowerCountItsTypeStates) {
-    const auto message = [](const auto &read) {
-        try {
-            read();
-        } catch (const StateRefusal &err) {
-            return std::string(err.what());
-        }
-        return std::string();
-    };
-    const auto uint8Of = [](const JsonValue &v, const std::string &w) { return savedReadUint8(v, w); };
-    const auto within = savedReadOwnedListWithin<3, SCE::Forge::Heap>(parseJson("[1,2]"), "l", 2, uint8Of);
-    EXPECT_EQ(within.inner(), (std::vector<std::uint8_t>{1, 2}));
-    EXPECT_EQ(message([&] { savedReadOwnedListWithin<3, SCE::Forge::Heap>(parseJson("[1]"), "l", 2, uint8Of); }),
-              "'l' holds 1 elements, fewer than the 2 its type declares");
-    EXPECT_EQ(message([&] { savedReadOwnedListWithin<3, SCE::Forge::Heap>(parseJson("[1,2,3,4]"), "l", 2, uint8Of); }),
-              "'l' holds 4 elements, past the 3 it is bounded by");
+    aListIsHeldToTheLowerCountItsTypeStates<SCE::Forge::Inline>();
+    aListIsHeldToTheLowerCountItsTypeStates<SCE::Forge::Heap>();
 }
 
 // A union is saved as one object, its tag first beside the fields of its case, and read back by

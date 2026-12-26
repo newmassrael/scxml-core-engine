@@ -7631,7 +7631,7 @@ runtime's bounded reader too. In C++ the record
 is an aggregate with an `SCE::Forge::OwnedText<N, Heap>` member, its bound and the storage
 its bytes lie in in its type (docs/adr/0086, sections 7.4 and 16.12), copied by value,
 written through the type's checked construction, and a saved string is read back into that
-type (`savedOwnedText<N, Heap>`). In C11 the field is a buffer of the bound, `sce_static_string_<N>_t`, the type
+type (`savedOwnedText`). In C11 the field is a buffer of the bound, `sce_static_string_<N>_t`, the type
 a string variable of that bound is held in, so the record is a struct that is still
 copied by assignment: an expression reads the field as the buffer's text
 (`last.label.data`), a write copies the text and its terminator into it, a record

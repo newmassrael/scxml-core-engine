@@ -342,7 +342,8 @@ fn a_module_parameter_is_read_from_the_run_before_the_machine_starts() {
     for needle in [
         "v_job {};",
         "void acceptModuleParameters(const ::SCE::Test::ModuleParameters& given) {",
-        "this->policy_.v_job = ::SCE::Saved::savedReadUint32(given.of(\"job\"), \"job\");",
+        "::SCE::Saved::savedReadInto(given.of(\"job\"), \"job\", this->policy_.v_job, \
+         ::SCE::Saved::savedReadUint32);",
         "[this](const ::SCE::Test::ModuleParameters& given) { machine_.acceptModuleParameters(given); }",
     ] {
         assert!(header.contains(needle), "param_asker holds `{needle}`");

@@ -776,7 +776,8 @@ fn an_enum_module_parameter_is_read_through_the_enums_saved_form() {
         .join("\n");
     for needle in [
         "FromSaved(const ::SCE::Saved::JsonValue &value, const std::string &what) {",
-        "FromSaved(given.of(\"tint\"), \"tint\");",
+        "::SCE::Saved::savedReadInto(given.of(\"tint\"), \"tint\", this->policy_.v_tint, ",
+        "FromSaved);",
     ] {
         assert!(
             header.contains(needle),

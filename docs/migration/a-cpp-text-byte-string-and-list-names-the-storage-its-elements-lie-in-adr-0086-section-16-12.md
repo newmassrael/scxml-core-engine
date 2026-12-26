@@ -8,8 +8,8 @@
 ## Who it concerns
 
 It concerns a C++ host that names one of the three types with its bound: to build a payload's or a record's field, to
-hold a text, a byte string or a list a machine lends, or to instantiate a saved state's reader. A host that takes such a
-value by `auto`, as the `std::string` or the `std::vector` it lends, or by its elements writes nothing new.
+hold a text, a byte string or a list a machine lends, or to read a saved value. A host that takes such a value by
+`auto`, as the `std::string` or the `std::vector` it lends, or by its elements writes nothing new.
 
 ## What to do
 
@@ -17,10 +17,9 @@ value by `auto`, as the `std::string` or the `std::vector` it lends, or by its e
   `OwnedBytes<N, SCE::Forge::Heap>` and `OwnedList<T, N>` becomes `OwnedList<T, N, SCE::Forge::Heap>`. A lower count
   follows it: `OwnedList<T, Max, Min>` becomes `OwnedList<T, Max, SCE::Forge::Heap, Min>`.
 - **The runtime's functions that name such a type take the storage where the type does**:
-  `Checked::heldList<N, SCE::Forge::Heap>(failure, list)`, `widenedMap<T, SCE::Forge::Heap>(list, map)`, and of
-  `saved/SavedValues.h` `savedReadOwnedText<N, SCE::Forge::Heap>`, `savedReadOwnedBytes`, `savedReadOwnedList`,
-  `savedReadOwnedListWithin`, `savedOwnedText` and `savedOwnedBytes` alike, and
-  `savedReadOwnedRegexp<N, SCE::Forge::Heap, States>` and `savedOwnedRegexp<N, SCE::Forge::Heap, States>`.
+  `Checked::heldList<N, SCE::Forge::Heap>(failure, list)` and `widenedMap<T, SCE::Forge::Heap>(list, map)`. The readers
+  of a saved state write the place they are handed, whose type names both, and are an entry of their own ("A C++ saved
+  value is read into the place that holds it").
 - **A function template that took `OwnedText<N>` as a parameter** takes `Bounded<L, Max, Min>`: a storage is not deduced
   from the list it chose.
 - Regenerate with the runtime of the same commit: code generated before it does not compile against this header.

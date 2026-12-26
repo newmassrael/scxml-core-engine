@@ -19,9 +19,11 @@
 
 #include "common/IRegexp.h"
 #include "common/JsonText.h"
+#include "common/Latin1Bytes.h"
 #include "saved/SavedJson.h"
 #include "saved/SavedState.h"
 #include "sce/forge/bounded.h"
+#include "sce/forge/span.h"
 
 #include <charconv>
 #include <cmath>
@@ -29,8 +31,11 @@
 #include <cstdlib>
 #include <limits>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -203,43 +208,27 @@ inline JsonValue savedWriteBool(bool value) {
     return JsonValue(value);
 }
 
-inline JsonValue savedWriteString(const std::string &value) {
-    return JsonValue(value);
+inline JsonValue savedWriteString(std::string_view value) {
+    return JsonValue(std::string(value));
 }
 
 /// A byte string's byte-exact Latin-1 text, each byte the character of that code point
 /// (docs/adr/0005, decision 2): the spelling it takes on the wire, so one value is one text
 /// on every backend, and a JSON reader that has no byte string reads it as a string. The
 /// text is UTF-8, as every string is, so a byte past 0x7F is its two-byte form.
-inline JsonValue savedWriteBytes(const std::vector<std::uint8_t> &value) {
-    std::string text;
-    text.reserve(value.size());
-    for (const std::uint8_t byte : value) {
-        if (byte < 0x80) {
-            text += static_cast<char>(byte);
-        } else {
-            text += static_cast<char>(0xC0 | (byte >> 6));
-            text += static_cast<char>(0x80 | (byte & 0x3F));
-        }
-    }
-    return JsonValue(std::move(text));
+inline JsonValue savedWriteBytes(::SCE::Forge::Span<const std::uint8_t> value) {
+    return JsonValue(Latin1Bytes::textOf(value));
 }
 
-/// A list, each element by `write`.
-template <typename T, typename Write> JsonValue savedWriteList(const std::vector<T> &value, Write write) {
+/// A list, each element by `write`: a `std::vector`, or the list a machine holds to its bound
+/// in its type (`OwnedList`, docs/adr/0086, section 7.4), the array its elements are either way.
+template <typename List, typename Write> JsonValue savedWriteList(const List &value, Write write) {
     JsonArray items;
     items.reserve(value.size());
-    for (const T &item : value) {
+    for (const auto &item : value) {
         items.push_back(write(item));
     }
     return JsonValue(std::move(items));
-}
-
-/// A list a machine holds to its bound in its type (`OwnedList`, docs/adr/0086, section
-/// 7.4), each element by `write`: the array its elements are, as any list is written.
-template <typename T, std::size_t Max, std::size_t Min, typename Write>
-JsonValue savedWriteList(const ::SCE::Forge::Bounded<std::vector<T>, Max, Min> &value, Write write) {
-    return savedWriteList(value.inner(), write);
 }
 
 /// A value that may be absent (docs/adr/0055, section 4): null where it is absent, and what
@@ -352,117 +341,11 @@ inline std::vector<std::uint8_t> savedReadBytes(const JsonValue &value, const st
     return bytes;
 }
 
-/// A list read back element by element, only if it holds no more than the `capacity` the
-/// machine bounds it by: a machine never holds more, and a restored one must not be the
-/// first to.
-template <typename Element>
-auto savedReadList(const JsonValue &value, const std::string &what, std::size_t capacity, Element element) {
-    using T = decltype(element(value, what));
-    if (!value.isArray()) {
-        detail::notA(value, what, "an array");
-    }
-    const JsonArray &items = value.asArray();
-    if (items.size() > capacity) {
-        detail::refuse("'" + what + "' holds " + std::to_string(items.size()) + " elements, past the " +
-                       std::to_string(capacity) + " it is bounded by");
-    }
-    std::vector<T> read;
-    read.reserve(items.size());
-    for (std::size_t at = 0; at < items.size(); ++at) {
-        read.push_back(element(items[at], what + "[" + std::to_string(at) + "]"));
-    }
-    return read;
-}
-
-/// A value that may be absent read back (docs/adr/0055, section 4): nullopt where the saved
-/// state holds null, and otherwise the value `present` reads, held to its type as any value
-/// is. Only a place the machine declares optional reads through this, so a null saved where
-/// the machine holds a value of `T` is refused by the reader of `T`, naming what holds it.
-template <typename Present>
-auto savedReadOptional(const JsonValue &value, const std::string &what, Present present)
-    -> std::optional<decltype(present(value, what))> {
-    if (value.isNull()) {
-        return std::nullopt;
-    }
-    return present(value, what);
-}
-
-/// The reader of a text held to `capacity` UTF-8 bytes, for a place that reads through a
-/// function value (savedReadOptional).
-inline auto savedBoundedString(std::size_t capacity) {
-    return [capacity](const JsonValue &value, const std::string &what) {
-        return savedReadBoundedString(value, what, capacity);
-    };
-}
-
-/// The reader of a byte string held to `capacity` bytes, for a place that reads through a
-/// function value (savedReadOptional).
+/// The reader of a byte string held to `capacity` bytes, for a place whose type holds no
+/// bound: a function value that answers the bytes.
 inline auto savedBoundedBytes(std::size_t capacity) {
     return
         [capacity](const JsonValue &value, const std::string &what) { return savedReadBytes(value, what, capacity); };
-}
-
-// A machine holds a text, a byte string and a list in a type that holds its bound and the
-// storage its elements lie in (`OwnedText<N, Storage>`, `OwnedBytes<N, Storage>`,
-// `OwnedList<T, N, Storage>`; docs/adr/0086, sections 7.4 and 16.12), so each is read back
-// into the type the caller names, refused past the bound that type holds, as the readers
-// above refuse past a bound they are handed. A saved state is the same on the wire either
-// way.
-
-/// A text read back into the `OwnedText<Max, Storage>` a machine holds it in: refused past
-/// `Max` UTF-8 bytes (`savedReadBoundedString`), and refused where it is not well-formed
-/// UTF-8, which no text the type holds is.
-template <std::size_t Max, typename Storage>
-::SCE::Forge::OwnedText<Max, Storage> savedReadOwnedText(const JsonValue &value, const std::string &what) {
-    auto held = ::SCE::Forge::OwnedText<Max, Storage>::make(savedReadBoundedString(value, what, Max));
-    if (!held.has_value()) {
-        detail::refuse("'" + what + "' is not well-formed UTF-8");
-    }
-    return std::move(*held);
-}
-
-/// A byte string read back into the `OwnedBytes<Max, Storage>` a machine holds it in, refused
-/// past `Max` bytes (`savedReadBytes`).
-template <std::size_t Max, typename Storage>
-::SCE::Forge::OwnedBytes<Max, Storage> savedReadOwnedBytes(const JsonValue &value, const std::string &what) {
-    auto held = ::SCE::Forge::OwnedBytes<Max, Storage>::make(savedReadBytes(value, what, Max));
-    if (!held.has_value()) {
-        detail::refuse("'" + what + "' holds more than the " + std::to_string(Max) + " bytes it is bounded by");
-    }
-    return std::move(*held);
-}
-
-/// A list read back into the `OwnedList<T, Max, Storage>` a machine holds it in, element by
-/// element (`savedReadList`): its count is judged against `Max` before any element is read.
-template <std::size_t Max, typename Storage, typename Element>
-auto savedReadOwnedList(const JsonValue &value, const std::string &what, Element element) {
-    using T = decltype(element(value, what));
-    auto held = ::SCE::Forge::OwnedList<T, Max, Storage>::make(savedReadList(value, what, Max, element));
-    if (!held.has_value()) {
-        detail::refuse("'" + what + "' holds more than the " + std::to_string(Max) + " elements it is bounded by");
-    }
-    return std::move(*held);
-}
-
-/// A list of a type that states a lower count (docs/adr/0086, section 15) read back into the
-/// `OwnedList<T, Max, Storage>` a machine holds it in, only if it holds at least `least`
-/// elements, a count no type holds: a machine never holds fewer, and a restored one must not
-/// be the first to. Both counts are held before any element is read, as `savedReadOwnedList`
-/// holds its bound.
-template <std::size_t Max, typename Storage, typename Element>
-auto savedReadOwnedListWithin(const JsonValue &value, const std::string &what, std::size_t least, Element element) {
-    if (value.isArray() && value.asArray().size() < least) {
-        detail::refuse("'" + what + "' holds " + std::to_string(value.asArray().size()) + " elements, fewer than the " +
-                       std::to_string(least) + " its type declares");
-    }
-    return savedReadOwnedList<Max, Storage>(value, what, element);
-}
-
-/// The reader of a text held in `OwnedText<Max, Storage>`, for a place that reads through a
-/// function value (savedReadOptional, a record's field).
-template <std::size_t Max, typename Storage> auto savedOwnedText() {
-    return
-        [](const JsonValue &value, const std::string &what) { return savedReadOwnedText<Max, Storage>(value, what); };
 }
 
 /// A regular expression read back (docs/adr/0149, D3): a text held to `capacity` UTF-8 bytes,
@@ -478,31 +361,117 @@ inline std::string savedReadRegexp(const JsonValue &value, const std::string &wh
     return text;
 }
 
-/// A regular expression read back into the `OwnedText<Max, Storage>` a machine holds it in:
-/// refused unless it is one of at most `States` states (savedReadRegexp), and refused where it
-/// is not well-formed UTF-8, as savedReadOwnedText refuses a text.
-template <std::size_t Max, typename Storage, std::uint64_t States>
-::SCE::Forge::OwnedText<Max, Storage> savedReadOwnedRegexp(const JsonValue &value, const std::string &what) {
-    auto held = ::SCE::Forge::OwnedText<Max, Storage>::make(savedReadRegexp(value, what, Max, States));
-    if (!held.has_value()) {
-        detail::refuse("'" + what + "' is not well-formed UTF-8");
+// ── Read into a place: a value back into where it stands ─────────────────────
+//
+// A machine holds a text, a byte string and a list in a type that holds its bound and the
+// storage its elements lie in (docs/adr/0086, sections 7.4 and 16.12), and a value made of
+// them is as large as its bounds. So each is read back into the place that holds it, whose
+// type says what it is held to, and nothing as large stands anywhere else while it is read. A
+// place holds the value saved only where no refusal is thrown.
+//
+// A reader is a function value of the saved value and of what holds it, as a refusal names it.
+// One of a scalar or an enum answers what it read (`savedReadUint8`, an enum's `FromSaved`);
+// one of every other type is handed the place as well, and writes it (a record's and a union's
+// `FromSaved`, and those the functions below answer). `savedReadInto` runs either.
+
+/// `value`, saved for `what`, read by `read` into `out`.
+template <typename T, typename Read>
+void savedReadInto(const JsonValue &value, const std::string &what, T &out, const Read &read) {
+    if constexpr (std::is_invocable_v<const Read &, const JsonValue &, const std::string &, T &>) {
+        read(value, what, out);
+    } else {
+        out = read(value, what);
     }
-    return std::move(*held);
 }
 
-/// The reader of a regular expression held in `OwnedText<Max, Storage>`, for a place that
-/// reads through a function value (savedReadOptional, a record's field).
-template <std::size_t Max, typename Storage, std::uint64_t States> auto savedOwnedRegexp() {
-    return [](const JsonValue &value, const std::string &what) {
-        return savedReadOwnedRegexp<Max, Storage, States>(value, what);
+namespace detail {
+
+/// `list`, read within the bound of `out`'s type, held in `out`. What the place can still
+/// refuse is a text that is not well-formed UTF-8, which no text its type holds is.
+template <typename Read, typename L, std::size_t Max, std::size_t Min>
+void savedHold(const std::string &what, Read list, ::SCE::Forge::Bounded<L, Max, Min> &out) {
+    if (!out.assign(std::move(list))) {
+        refuse("'" + what + "' is not well-formed UTF-8");
+    }
+}
+
+}  // namespace detail
+
+/// The reader of a text into the place that holds it to its bound: refused past that bound in
+/// UTF-8 bytes (`savedReadBoundedString`), and where it is not well-formed UTF-8.
+inline auto savedOwnedText() {
+    return [](const JsonValue &value, const std::string &what, auto &out) -> void {
+        detail::savedHold(what, savedReadBoundedString(value, what, std::decay_t<decltype(out)>::most), out);
     };
 }
 
-/// The reader of a byte string held in `OwnedBytes<Max, Storage>`, for a place that reads
-/// through a function value (savedReadOptional, a record's field).
-template <std::size_t Max, typename Storage> auto savedOwnedBytes() {
-    return
-        [](const JsonValue &value, const std::string &what) { return savedReadOwnedBytes<Max, Storage>(value, what); };
+/// The reader of a regular expression into the place that holds it to its bound: refused unless
+/// it is one of at most `states` states (`savedReadRegexp`).
+inline auto savedOwnedRegexp(std::uint64_t states) {
+    return [states](const JsonValue &value, const std::string &what, auto &out) -> void {
+        detail::savedHold(what, savedReadRegexp(value, what, std::decay_t<decltype(out)>::most, states), out);
+    };
+}
+
+/// The reader of a byte string into the place that holds it to its bound, refused past it
+/// (`savedReadBytes`).
+inline auto savedOwnedBytes() {
+    return [](const JsonValue &value, const std::string &what, auto &out) -> void {
+        detail::savedHold(what, savedReadBytes(value, what, std::decay_t<decltype(out)>::most), out);
+    };
+}
+
+/// The reader of a list whose type states a lower count (docs/adr/0086, section 15) into the
+/// place that holds it to its bound, each element by `element` where it stands in the list. The
+/// list is refused unless it holds at least `least` elements, a count no type holds, and at most
+/// the bound of its place: a machine never holds more or fewer, and a restored one must not be
+/// the first to. Both counts are held before any element is read.
+template <typename Element> auto savedOwnedListWithin(std::size_t least, Element element) {
+    return [least, element](const JsonValue &value, const std::string &what, auto &out) -> void {
+        constexpr std::size_t most = std::decay_t<decltype(out)>::most;
+        if (!value.isArray()) {
+            detail::notA(value, what, "an array");
+        }
+        const JsonArray &items = value.asArray();
+        const auto refuseCount = [&] {
+            detail::refuse("'" + what + "' holds " + std::to_string(items.size()) + " elements, past the " +
+                           std::to_string(most) + " it is bounded by");
+        };
+        if (items.size() < least) {
+            detail::refuse("'" + what + "' holds " + std::to_string(items.size()) + " elements, fewer than the " +
+                           std::to_string(least) + " its type declares");
+        }
+        if (items.size() > most) {
+            refuseCount();
+        }
+        out.clear();
+        for (std::size_t at = 0; at < items.size(); ++at) {
+            const std::string place = what + "[" + std::to_string(at) + "]";
+            if (!out.pushWritten([&](auto &into) { savedReadInto(items[at], place, into, element); })) {
+                refuseCount();
+            }
+        }
+    };
+}
+
+/// The reader of a list into the place that holds it to its bound, of a type that states no
+/// lower count.
+template <typename Element> auto savedOwnedList(Element element) {
+    return savedOwnedListWithin(0, element);
+}
+
+/// The reader of a value that may be absent (docs/adr/0055, section 4) into its place: absent
+/// where the saved state holds null, and otherwise the value `present` reads, where it stands.
+/// Only a place the machine declares optional reads through this, so a null saved where the
+/// machine holds a value of `T` is refused by the reader of `T`, naming what holds it.
+template <typename Present> auto savedOptional(Present present) {
+    return [present](const JsonValue &value, const std::string &what, auto &out) -> void {
+        if (value.isNull()) {
+            out.reset();
+        } else {
+            savedReadInto(value, what, out.emplace(), present);
+        }
+    };
 }
 
 /// An enum value read back from the name its document declares for the variant: refused
@@ -545,6 +514,31 @@ inline const JsonValue &savedField(const JsonValue &value, const std::string &re
         detail::refuse("'" + record + "' has no field '" + name + "'");
     }
     return *field;
+}
+
+/// `value`, saved for `what`, read as a value of `T` that is held apart from the stack: what
+/// a restore reads each variable into before it judges the whole of the state, so a value as
+/// large as its bounds never stands on the stack of the call that restores it.
+template <typename T, typename Read>
+std::unique_ptr<const T> savedReadHeld(const JsonValue &value, const std::string &what, const Read &read) {
+    auto held = std::make_unique<T>();
+    savedReadInto(value, what, *held, read);
+    return held;
+}
+
+/// Refuse `value`, saved for `what`, unless it is a value of `T`, and keep nothing of it.
+template <typename T, typename Read>
+void savedJudge(const JsonValue &value, const std::string &what, const Read &read) {
+    const auto judged = std::make_unique<T>();
+    savedReadInto(value, what, *judged, read);
+}
+
+/// The field `name` of the record `value` saved for `what`, read by `read` into `out`, where
+/// it stands in the record read: how a generated record reads each field.
+template <typename T, typename Read>
+void savedReadField(const JsonValue &value, const std::string &what, const std::string &name, T &out,
+                    const Read &read) {
+    savedReadInto(savedField(value, what, name), what + "." + name, out, read);
 }
 
 /// The declared name of the case a saved union value is in: the text under its tag's key

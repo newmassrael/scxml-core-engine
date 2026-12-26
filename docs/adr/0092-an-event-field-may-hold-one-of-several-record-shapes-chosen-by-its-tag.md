@@ -1013,7 +1013,7 @@ a document, a wire or a diagnostic code.
 4. **The saved form is two functions beside the type**, `<Type>ToSaved` and `<Type>FromSaved`, the names a C++
    record of entries and enum already have: the tag beside the case's fields by the runtime's `savedWriteUnion`,
    read first by `savedReadUnionTag`; a case's record that holds a composition carries its saved form too, a
-   list's lower count held by `savedReadOwnedListWithin` (docs/adr/0086, section 15.6). An index read of a list
+   list's lower count held by `savedOwnedListWithin` (docs/adr/0086, section 15.6). An index read of a list
    of unions is read, as on Kotlin and Go: the checked read records an index outside the list as the failure
    the statement ends at, and the value it answers beside the failure is never read.
 5. **The unit's union has the machine's shape** in the unit's namespace (`SCE::Generated::<Pascal>::<Pascal>`),

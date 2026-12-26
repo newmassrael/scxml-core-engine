@@ -30,39 +30,38 @@
 {%- endif -%}
 {%- endmacro %}
 
-{#- The value of the variable `field` read back from `raw`, the JSON value a saved state holds
-    it as, or the refusal naming it: read into the type the machine holds it in, whose bound a
-    restored value must not be the first to exceed (docs/adr/0086, section 7.4), and a regular
-    expression checked as one a decode reads is (docs/adr/0149, D3). -#}
-{% macro read(field, raw) -%}
-{%- if field.saved_kind == "optional" and field.saved_elem in ["enum", "record", "union"] -%}
-::SCE::Saved::savedReadOptional({{ raw }}, "{{ field.id | escape_cpp }}", {{ field.saved_type }}FromSaved)
-{%- elif field.saved_kind == "optional" and field.saved_type == "bytes" and field.bound is not none -%}
-::SCE::Saved::savedReadOptional({{ raw }}, "{{ field.id | escape_cpp }}", ::SCE::Saved::savedOwnedBytes<{{ field.bound }}, ::SCE::Forge::Heap>())
-{%- elif field.saved_kind == "optional" and field.saved_type == "bytes" -%}
-::SCE::Saved::savedReadOptional({{ raw }}, "{{ field.id | escape_cpp }}", ::SCE::Saved::savedBoundedBytes(2147483647u))
-{%- elif field.saved_kind == "optional" and field.regexp_states is not none -%}
-::SCE::Saved::savedReadOptional({{ raw }}, "{{ field.id | escape_cpp }}", ::SCE::Saved::savedOwnedRegexp<{{ field.bound }}, ::SCE::Forge::Heap, {{ field.regexp_states }}>())
-{%- elif field.saved_kind == "optional" and field.saved_type == "string" and field.bound is not none -%}
-::SCE::Saved::savedReadOptional({{ raw }}, "{{ field.id | escape_cpp }}", ::SCE::Saved::savedOwnedText<{{ field.bound }}, ::SCE::Forge::Heap>())
-{%- elif field.saved_kind == "optional" -%}
-::SCE::Saved::savedReadOptional({{ raw }}, "{{ field.id | escape_cpp }}", ::SCE::Saved::savedRead{{ field.saved_type | capitalize }})
-{%- elif field.saved_kind in ["record", "enum", "union"] -%}
-{{ field.saved_type }}FromSaved({{ raw }}, "{{ field.id | escape_cpp }}")
-{%- elif field.saved_kind == "list" -%}
-::SCE::Saved::savedReadOwnedList<{{ field.bound }}, ::SCE::Forge::Heap>({{ raw }}, "{{ field.id | escape_cpp }}", ::SCE::Saved::savedRead{{ field.saved_type | capitalize }})
-{%- elif field.saved_kind == "record_list" -%}
-::SCE::Saved::savedReadOwnedList<{{ field.bound }}, ::SCE::Forge::Heap>({{ raw }}, "{{ field.id | escape_cpp }}", {{ field.saved_type }}FromSaved)
-{%- elif field.saved_type == "bytes" and field.bound is not none -%}
-::SCE::Saved::savedReadOwnedBytes<{{ field.bound }}, ::SCE::Forge::Heap>({{ raw }}, "{{ field.id | escape_cpp }}")
-{%- elif field.saved_type == "bytes" -%}
-::SCE::Saved::savedReadBytes({{ raw }}, "{{ field.id | escape_cpp }}", 2147483647u)
+{#- The function value that reads a value of the kind `kind` (one of "scalar", "enum", "record"
+    and "union") that is the variable `field`'s own or, where it may be absent, its present
+    one: read into the type the machine holds it in, whose bound a restored value must not be
+    the first to exceed (docs/adr/0086, section 7.4), and a regular expression checked as one a
+    decode reads is (docs/adr/0149, D3). -#}
+{% macro present_reader(kind, field) -%}
+{%- if kind in ["enum", "record", "union"] -%}
+{{ field.saved_type }}FromSaved
 {%- elif field.regexp_states is not none -%}
-::SCE::Saved::savedReadOwnedRegexp<{{ field.bound }}, ::SCE::Forge::Heap, {{ field.regexp_states }}>({{ raw }}, "{{ field.id | escape_cpp }}")
+::SCE::Saved::savedOwnedRegexp({{ field.regexp_states }}u)
+{%- elif field.saved_type == "bytes" and field.bound is not none -%}
+::SCE::Saved::savedOwnedBytes()
+{%- elif field.saved_type == "bytes" -%}
+::SCE::Saved::savedBoundedBytes(2147483647u)
 {%- elif field.saved_type == "string" and field.bound is not none -%}
-::SCE::Saved::savedReadOwnedText<{{ field.bound }}, ::SCE::Forge::Heap>({{ raw }}, "{{ field.id | escape_cpp }}")
+::SCE::Saved::savedOwnedText()
 {%- else -%}
-::SCE::Saved::savedRead{{ field.saved_type | capitalize }}({{ raw }}, "{{ field.id | escape_cpp }}")
+::SCE::Saved::savedRead{{ field.saved_type | capitalize }}
+{%- endif -%}
+{%- endmacro %}
+
+{#- The function value that reads the variable `field` back, as the runtime's `savedReadInto`,
+    `savedReadHeld` and `savedJudge` take it: into the place they hand it. -#}
+{% macro reader(field) -%}
+{%- if field.saved_kind == "optional" -%}
+::SCE::Saved::savedOptional({{ present_reader(field.saved_elem, field) }})
+{%- elif field.saved_kind == "list" -%}
+::SCE::Saved::savedOwnedList(::SCE::Saved::savedRead{{ field.saved_type | capitalize }})
+{%- elif field.saved_kind == "record_list" -%}
+::SCE::Saved::savedOwnedList({{ field.saved_type }}FromSaved)
+{%- else -%}
+{{ present_reader(field.saved_kind, field) }}
 {%- endif -%}
 {%- endmacro %}
 

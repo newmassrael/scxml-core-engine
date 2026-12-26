@@ -1197,7 +1197,7 @@ because the sections above do not settle it:
    and the generator spells that read for each field whose type states a count (`saved_field_read`); Swift's
    `SavedValues.list` takes the count as `least:`, judged by the delivery's `countShort`. Go, Python, C++ and C11
    read such a list through the saved form beside the record's type, which takes the lower count with the bound
-   (`SavedReadListWithin`, `saved_read_list_within`, `savedReadOwnedListWithin`, `sce_saved_list_within`, 2026-11-16);
+   (`SavedReadListWithin`, `saved_read_list_within`, `savedOwnedListWithin`, `sce_saved_list_within`, 2026-11-16);
    the Interpreter saves no state.
 10. **A `record:R` variable of a record that holds a composition is built where it is declared by definite
     assignment, and refused by name where a field has no value a declaration can write** (2026-11-16, the rule

@@ -1718,7 +1718,7 @@ public:
     void acceptModuleParameters(const ::SCE::Test::ModuleParameters& given) {
 {% for field in static_fields %}
 {% if field.module_parameter %}
-        this->policy_.{{ field.name }} = {{ saved_value.read(field, 'given.of("' ~ (field.id | escape_cpp) ~ '")') }};
+        ::SCE::Saved::savedReadInto(given.of("{{ field.id | escape_cpp }}"), "{{ field.id | escape_cpp }}", this->policy_.{{ field.name }}, {{ saved_value.reader(field) }});
 {% endif %}
 {% endfor %}
     }

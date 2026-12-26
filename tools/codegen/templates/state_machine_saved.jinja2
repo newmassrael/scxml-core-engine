@@ -255,12 +255,12 @@ inline ::SCE::Saved::SavedShape savedShape() {
 
 {{ machine_head }}inline void {{ machine }}::judge(const ::SCE::Saved::SavedState& saved) {
     // Judging asks the document's own tables and nothing a session holds: each part is read
-    // as a restore reads it, which refuses a part that is no value of its own, and the value
-    // read is not kept (docs/adr/0236, D1: a value is not cast to `void`).
+    // as a restore reads it, which refuses a part that is no value of its own, and nothing
+    // read is kept.
     const ::SCE::Saved::SavedState grown = ::SCE::Saved::upgradeSavedState(saved, savedShape());
     [[maybe_unused]] const auto judgedHistory = ::SCE::Saved::restoreHistory<PolicyType>(grown);
 {% for field in static_fields %}
-    [[maybe_unused]] const auto judged{{ loop.index0 }} = {{ saved_value.read(field, 'grown.variable("' ~ (field.id | escape_cpp) ~ '")') }};
+    ::SCE::Saved::savedJudge<decltype(PolicyType::{{ field.name }})>(grown.variable("{{ field.id | escape_cpp }}"), "{{ field.id | escape_cpp }}", {{ saved_value.reader(field) }});
 {% endfor %}
     ::SCE::Saved::EngineAccess::judgeSession<::SCE::Static::StaticExecutionEngine<PolicyType>>(grown);
 }
@@ -271,7 +271,7 @@ inline ::SCE::Saved::SavedShape savedShape() {
     const ::SCE::Saved::SavedState grown = ::SCE::Saved::upgradeSavedState(saved, savedShape());
     auto history = ::SCE::Saved::restoreHistory<PolicyType>(grown);
 {% for field in static_fields %}
-    auto read{{ loop.index0 }} = {{ saved_value.read(field, 'grown.variable("' ~ (field.id | escape_cpp) ~ '")') }};
+    const auto read{{ loop.index0 }} = ::SCE::Saved::savedReadHeld<decltype(PolicyType::{{ field.name }})>(grown.variable("{{ field.id | escape_cpp }}"), "{{ field.id | escape_cpp }}", {{ saved_value.reader(field) }});
 {% endfor %}
     ::SCE::Saved::EngineAccess::judgeSession<::SCE::Static::StaticExecutionEngine<PolicyType>>(grown);
     if (const auto bound = grown.boundSessionId()) {
@@ -281,9 +281,11 @@ inline ::SCE::Saved::SavedShape savedShape() {
         this->policy_.bindIncarnation(grown.incarnation);
     }
 {# docs/adr/0236, D1, "use-after-move": each value read is copied into its variable, so
-   no object is left moved from; a restore is not on a path a step takes. #}
+   no object is left moved from; a restore is not on a path a step takes, so each is held
+   apart from the stack until the whole state is judged, which no variable is (docs/adr/0086,
+   section 16.12). #}
 {% for field in static_fields %}
-    this->policy_.{{ field.name }} = read{{ loop.index0 }};
+    this->policy_.{{ field.name }} = *read{{ loop.index0 }};
 {% endfor %}
     for (const auto& [recorded, states] : history) {
         this->policy_.setHistoryValue(recorded, states);

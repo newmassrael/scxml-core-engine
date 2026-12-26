@@ -995,31 +995,21 @@ impl ComposedSpelling for CppComposed<'_> {
             let within = Some(held.alias);
             let write = cpp_saved_writer(&field.sce_type, within, (records, enums), self, 0)
                 .map_err(refused)?;
-            let read = cpp_saved_reader(&field.sce_type, within, (records, enums), self, 0)
+            let read = cpp_saved_reader(&field.sce_type, within, (records, enums), self)
                 .map_err(refused)?;
             writes.push_str(&format!(
                 "    members.set({key}, ({write})(value.{}));\n",
                 field.id
             ));
-            reads.push_str(&format!(
-                "        {},\n",
-                crate::forge::generator::cpp_positional_member(
-                    &field.id,
-                    &format!(
-                        "({read})(::SCE::Saved::savedField(value, what, {key}), what + \".{}\")",
-                        crate::filters::escape_cpp(field.id.clone())
-                    )
-                )
-            ));
+            reads.push_str(&cpp_saved_field_read(&key, &field.id, &read));
         }
         Ok(Some(format!(
             "/// `value` as a saved state writes it.\ninline ::SCE::Saved::JsonValue {ty}ToSaved(const \
              {ty} &value) {{\n    ::SCE::Saved::JsonValue saved{{::SCE::Saved::JsonObject{{}}}};\n    \
              ::SCE::Saved::JsonObject &members = saved.asObject();\n{writes}    return \
              saved;\n}}\n\n/// The value a saved state \
-             holds, refused unless it is one.\ninline {ty} {ty}FromSaved(const \
-             ::SCE::Saved::JsonValue &value, const std::string &what) {{\n    return \
-             {ty}{{\n{reads}    }};\n}}"
+             holds, read into `out`, refused unless it is one.\ninline void {ty}FromSaved(const \
+             ::SCE::Saved::JsonValue &value, const std::string &what, {ty} &out) {{\n{reads}}}"
         )))
     }
     // The union's saved form is one object, its tag beside the fields of its
@@ -1049,8 +1039,9 @@ impl ComposedSpelling for CppComposed<'_> {
                          {record}ToSaved(held->{CPP_CASE_VALUE}));\n    }}\n"
                     ));
                     reads.push_str(&format!(
-                        "    if (tag == {variant}) {{\n        return \
-                         {ty}{{{alternative}{{{record}FromSaved(value, what)}}}};\n    }}\n"
+                        "    if (tag == {variant}) {{\n        {record}FromSaved(value, what, \
+                         out.{CPP_UNION_CASES}.emplace<{alternative}>().{CPP_CASE_VALUE});\n        \
+                         return;\n    }}\n"
                     ));
                 }
                 None => {
@@ -1060,8 +1051,8 @@ impl ComposedSpelling for CppComposed<'_> {
                          ::std::nullopt);\n    }}\n"
                     ));
                     reads.push_str(&format!(
-                        "    if (tag == {variant}) {{\n        return {ty}{{{alternative}{{}}}};\n    \
-                         }}\n"
+                        "    if (tag == {variant}) {{\n        \
+                         out.{CPP_UNION_CASES}.emplace<{alternative}>();\n        return;\n    }}\n"
                     ));
                 }
             }
@@ -1070,10 +1061,11 @@ impl ComposedSpelling for CppComposed<'_> {
         Ok(Some(format!(
             "/// `value` as a saved state writes it: its tag beside the fields of its case.\ninline \
              ::SCE::Saved::JsonValue {ty}ToSaved(const {ty} &value) {{\n{writes}    \
-             {CPP_UNREACHED}\n}}\n\n/// The value a saved state holds, read by its tag first, \
-             refused unless it is one of the\n/// cases of {name}.\ninline {ty} {ty}FromSaved(const \
-             ::SCE::Saved::JsonValue &value, const std::string &what) {{\n    const std::string tag \
-             = ::SCE::Saved::savedReadUnionTag(value, what, {tag});\n{reads}    \
+             {CPP_UNREACHED}\n}}\n\n/// The value a saved state holds, read into `out` by its tag \
+             first, refused unless it is\n/// one of the cases of {name}.\ninline void \
+             {ty}FromSaved(const ::SCE::Saved::JsonValue &value, const std::string &what, {ty} &out) \
+             {{\n    const std::string tag = ::SCE::Saved::savedReadUnionTag(value, what, \
+             {tag});\n{reads}    \
              ::SCE::Saved::detail::refuse(\"'\" + what + \"' (\" + tag + \") is not a case of \
              {name}\");\n}}"
         )))
@@ -1431,23 +1423,29 @@ fn cpp_saved_writer(
     })
 }
 
+/// The statement of a record's `<Type>FromSaved` that reads its field, saved
+/// under `key` (a C++ literal) and held in the member `member` of the record
+/// being read, by the reader `read` ([`cpp_saved_reader`]).
+pub(crate) fn cpp_saved_field_read(key: &str, member: &str, read: &str) -> String {
+    format!("    ::SCE::Saved::savedReadField(value, what, {key}, out.{member}, {read});\n")
+}
+
 /// The C++ function value that reads a saved value back as a value of `ty`, as
-/// [`cpp_saved_writer`] writes it (a callable of the value and the name a
-/// refusal gives it): a text and a byte string into the type that holds the
-/// bound the type states, a list to its bound and to the lower count its type
-/// states, an enum, a record and a union by their own `<Type>FromSaved`, a
-/// value that may be absent read absent from null. Each refusal is the
-/// runtime's `StateRefusal`. `within` and `depth` as [`cpp_saved_writer`]'s.
+/// [`cpp_saved_writer`] writes it, one the runtime's `savedReadInto` runs over
+/// the place the value is read into, where it stands: a number and an enum by
+/// the reader that answers it, and every other type by the runtime's reader of
+/// it, which writes the place, a text, a byte string and a list held to the
+/// bound the place's own type states, a list to the lower count its type states
+/// as well, a record and a union by their own `<Type>FromSaved`, and a value
+/// that may be absent read absent from null. Each refusal is the runtime's
+/// `StateRefusal`. `within` as [`cpp_saved_writer`]'s.
 fn cpp_saved_reader(
     ty: &ValueType,
     within: Option<&str>,
     names: (&dyn RecordEnv, &BTreeMap<String, MachineEnum>),
     spelling: &CppComposed<'_>,
-    depth: usize,
 ) -> Result<String, String> {
     let (records, enums) = names;
-    let (saved, what) = (format!("sceSaved{depth}"), format!("sceWhat{depth}"));
-    let head = format!("[](const ::SCE::Saved::JsonValue &{saved}, const std::string &{what})");
     Ok(match ty {
         ValueType::Scalar(SceType::Enum(_))
         | ValueType::Record { .. }
@@ -1461,33 +1459,25 @@ fn cpp_saved_reader(
             "::SCE::Saved::savedRead{}",
             crate::filters::to_pascal_case(scalar.as_attr())
         ),
-        ValueType::Text { max } => {
-            format!("::SCE::Saved::savedOwnedText<{}, {CPP_STORAGE}>()", max.max)
-        }
+        ValueType::Text { .. } => "::SCE::Saved::savedOwnedText()".to_string(),
         // docs/adr/0149, D3: a regular expression read back is checked as one
         // a decode reads is.
-        ValueType::Regexp { max } => format!(
-            "::SCE::Saved::savedOwnedRegexp<{}, {CPP_STORAGE}, {}>()",
-            max.max,
+        ValueType::Regexp { .. } => format!(
+            "::SCE::Saved::savedOwnedRegexp({}u)",
             crate::forge::regexp_literal::nfa_state_bound()
         ),
-        ValueType::Bytes { max } => {
-            format!(
-                "::SCE::Saved::savedOwnedBytes<{}, {CPP_STORAGE}>()",
-                max.max
-            )
-        }
+        ValueType::Bytes { .. } => "::SCE::Saved::savedOwnedBytes()".to_string(),
         ValueType::Optional { elem } => format!(
-            "{head} {{ return ::SCE::Saved::savedReadOptional({saved}, {what}, {}); }}",
-            cpp_saved_reader(elem, within, names, spelling, depth + 1)?
+            "::SCE::Saved::savedOptional({})",
+            cpp_saved_reader(elem, within, names, spelling)?
         ),
-        ValueType::List { elem, max } => format!(
-            "{head} {{ return ::SCE::Saved::savedReadOwnedListWithin<{}, {CPP_STORAGE}>({saved}, \
-             {what}, {}u, {}); }}",
-            max.max,
-            max.min,
-            cpp_saved_reader(elem, within, names, spelling, depth + 1)?
-        ),
+        ValueType::List { elem, max } => {
+            let element = cpp_saved_reader(elem, within, names, spelling)?;
+            match max.min {
+                0 => format!("::SCE::Saved::savedOwnedList({element})"),
+                least => format!("::SCE::Saved::savedOwnedListWithin({least}u, {element})"),
+            }
+        }
         ValueType::Decimal(_) => {
             return Err(crate::forge::value_type::decimal_unserved_on(
                 &ty.to_string(),
@@ -2264,12 +2254,14 @@ mod tests {
              (const auto *held = ::std::get_if<MShapeUnion::Circle>(&value.cases)) {\n        \
              return ::SCE::Saved::savedWriteUnion(\"kind\", \"circle\", \
              MRadiusRecordToSaved(held->value));\n    }\n",
-            "inline MShapeUnion MShapeUnionFromSaved(const ::SCE::Saved::JsonValue &value, const \
-             std::string &what) {\n    const std::string tag = \
+            "inline void MShapeUnionFromSaved(const ::SCE::Saved::JsonValue &value, const \
+             std::string &what, MShapeUnion &out) {\n    const std::string tag = \
              ::SCE::Saved::savedReadUnionTag(value, what, \"kind\");\n",
-            "    if (tag == \"dot\") {\n        return MShapeUnion{MShapeUnion::Dot{}};\n    }\n",
-            "    if (tag == \"circle\") {\n        return \
-             MShapeUnion{MShapeUnion::Circle{MRadiusRecordFromSaved(value, what)}};\n    }\n",
+            // Each case is read where it stands in the union.
+            "    if (tag == \"dot\") {\n        out.cases.emplace<MShapeUnion::Dot>();\n        \
+             return;\n    }\n",
+            "    if (tag == \"circle\") {\n        MRadiusRecordFromSaved(value, what, \
+             out.cases.emplace<MShapeUnion::Circle>().value);\n        return;\n    }\n",
             "::SCE::Saved::detail::refuse(\"'\" + what + \"' (\" + tag + \") is not a case of \
              shape\");",
         ] {
@@ -2278,9 +2270,9 @@ mod tests {
     }
 
     /// A composed record's saved form: each field written by the runtime's
-    /// writer of its type and read back into the type that holds every bound
-    /// its type states, a list's lower count included (docs/adr/0086, section
-    /// 15.6), by position in the schema's order.
+    /// writer of its type and read back into its member of the record handed
+    /// over, whose type holds every bound its type states, a list's lower count
+    /// told to its reader (docs/adr/0086, section 15.6), in the schema's order.
     #[test]
     fn a_cpp_composed_record_is_saved_field_by_field_by_its_types() {
         let held = held();
@@ -2301,17 +2293,18 @@ mod tests {
             "    members.set(\"due\", ([](const auto &sceSaved0) { return \
              ::SCE::Saved::savedWriteOptional(sceSaved0, ::SCE::Saved::savedWriteInt64); \
              })(value.due));\n",
-            "inline MItemRecord MItemRecordFromSaved(const ::SCE::Saved::JsonValue &value, const \
-             std::string &what) {\n    return MItemRecord{\n",
-            "        /*blob=*/(::SCE::Saved::savedOwnedBytes<4, \
-             ::SCE::Forge::Heap>())(::SCE::Saved::savedField(value, \
-             what, \"blob\"), what + \".blob\"),\n",
-            "        /*tags=*/([](const ::SCE::Saved::JsonValue &sceSaved0, const std::string \
-             &sceWhat0) { return ::SCE::Saved::savedReadOwnedListWithin<4, \
-             ::SCE::Forge::Heap>(sceSaved0, sceWhat0, \
-             0u, ::SCE::Saved::savedOwnedText<8, ::SCE::Forge::Heap>()); \
-             })(::SCE::Saved::savedField(value, what, \
-             \"tags\"), what + \".tags\"),\n",
+            "inline void MItemRecordFromSaved(const ::SCE::Saved::JsonValue &value, const \
+             std::string &what, MItemRecord &out) {\n    \
+             ::SCE::Saved::savedReadField(value, what, \"id\", out.id, \
+             ::SCE::Saved::savedReadUint32);\n",
+            "    ::SCE::Saved::savedReadField(value, what, \"level\", out.level, \
+             MLevelEnumFromSaved);\n",
+            "    ::SCE::Saved::savedReadField(value, what, \"blob\", out.blob, \
+             ::SCE::Saved::savedOwnedBytes());\n",
+            "    ::SCE::Saved::savedReadField(value, what, \"due\", out.due, \
+             ::SCE::Saved::savedOptional(::SCE::Saved::savedReadInt64));\n",
+            "    ::SCE::Saved::savedReadField(value, what, \"tags\", out.tags, \
+             ::SCE::Saved::savedOwnedList(::SCE::Saved::savedOwnedText()));\n",
         ] {
             assert!(text.contains(fragment), "expected `{fragment}` in:\n{text}");
         }
@@ -2319,21 +2312,19 @@ mod tests {
 
     /// docs/adr/0149, D3: a regular expression is read back from a saved state
     /// checked as a decode checks it, by the runtime's `savedOwnedRegexp`; a
-    /// text by `savedOwnedText`, which holds no grammar.
+    /// text by `savedOwnedText`, which holds no grammar; and a list by the lower
+    /// count its type states, where it states one.
     #[test]
     fn a_cpp_saved_regexp_is_read_back_checked() {
         let held = held();
         let enums = enums();
-        let read = |text: &str| {
-            cpp_saved_reader(&ty(text), None, (&held, &enums), &CPP, 0).expect("a read")
-        };
+        let read =
+            |text: &str| cpp_saved_reader(&ty(text), None, (&held, &enums), &CPP).expect("a read");
+        assert_eq!(read("regexp[8]"), "::SCE::Saved::savedOwnedRegexp(1024u)");
+        assert_eq!(read("string[8]"), "::SCE::Saved::savedOwnedText()");
         assert_eq!(
-            read("regexp[8]"),
-            "::SCE::Saved::savedOwnedRegexp<8, ::SCE::Forge::Heap, 1024>()"
-        );
-        assert_eq!(
-            read("string[8]"),
-            "::SCE::Saved::savedOwnedText<8, ::SCE::Forge::Heap>()"
+            read("list<uint8>[2..3]"),
+            "::SCE::Saved::savedOwnedListWithin(2u, ::SCE::Saved::savedReadUint8)"
         );
     }
 

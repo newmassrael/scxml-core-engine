@@ -149,8 +149,8 @@ fn a_saved_union_is_its_tag_beside_its_case_and_is_read_back_by_its_tag() {
              StaticUnionRadiusRecordToSaved(held->value));\n",
             "        return ::SCE::Saved::savedWriteUnion(\"kind\", \"dot\", ::std::nullopt);\n",
             &format!(
-                "inline {UNION} {UNION}FromSaved(const ::SCE::Saved::JsonValue &value, const \
-                 std::string &what) {{\n"
+                "inline void {UNION}FromSaved(const ::SCE::Saved::JsonValue &value, const \
+                 std::string &what, {UNION} &out) {{\n"
             ),
             "::SCE::Saved::savedReadUnionTag(value, what, \"kind\")",
             // A case record that holds a list writes and reads it by its type,
@@ -160,13 +160,12 @@ fn a_saved_union_is_its_tag_beside_its_case_and_is_read_back_by_its_tag() {
             "    members.set(\"points\", ([](const auto &sceSaved0) { return \
              ::SCE::Saved::savedWriteList(sceSaved0, ::SCE::Saved::savedWriteUint8); \
              })(value.points));\n",
-            "::SCE::Saved::savedReadOwnedListWithin<3, ::SCE::Forge::Heap>(sceSaved0, sceWhat0, \
-             0u, \
-             ::SCE::Saved::savedReadUint8)",
+            "    ::SCE::Saved::savedReadField(value, what, \"points\", out.points, \
+             ::SCE::Saved::savedOwnedList(::SCE::Saved::savedReadUint8));\n",
             // Each variable writes and reads its union by the union's own form.
             &format!(".v_kept, {UNION}ToSaved)"),
-            &format!("\"kept\", {UNION}FromSaved)"),
-            &format!("{UNION}FromSaved("),
+            &format!("\"kept\", ::SCE::Saved::savedOptional({UNION}FromSaved));\n"),
+            &format!("\", {UNION}FromSaved);\n"),
         ],
     );
 }

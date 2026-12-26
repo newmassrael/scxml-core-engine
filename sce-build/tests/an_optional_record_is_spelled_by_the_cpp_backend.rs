@@ -140,8 +140,9 @@ fn the_scenario_machine_holds_an_optional_record_in_a_std_optional() {
             // written by the policy's `savedVariables()` (docs/adr/0236, D3).
             "savedWriteOptional((*this).v_pick, ",
             "ItemRecordToSaved)",
-            "savedReadOptional(grown.variable(\"pick\"), \"pick\", ",
-            "ItemRecordFromSaved)",
+            "savedReadHeld<decltype(PolicyType::v_pick)>(grown.variable(\"pick\"), \"pick\", \
+             ::SCE::Saved::savedOptional(",
+            "ItemRecordFromSaved))",
             // The answer of an algorithm, made the machine's record where there is one.
             "SCE::Forge::mapPresent(r, [&](const auto &scePresent)",
         ],

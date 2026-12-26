@@ -20639,8 +20639,8 @@ impl StaticTarget for CppTarget<'_> {
     // The record's saved form (`SCE::Saved`) is two functions apart from the type, so
     // the record stays the plain data a value is built from by position: an object of
     // the schema's fields keyed by their ids, written by `{ty}ToSaved` and read by
-    // `{ty}FromSaved`, the names the enum's own saved form has
-    // ([`Self::enum_saved_def`]). An optional field is written as null or as its
+    // `{ty}FromSaved` into the record handed to it, each field where it stands, the
+    // names the enum's own saved form has ([`Self::enum_saved_def`]). An optional field is written as null or as its
     // present value, and read back absent from null and otherwise as its present value
     // is (docs/adr/0055, section 4).
     fn record_saved_def(
@@ -20650,7 +20650,6 @@ impl StaticTarget for CppTarget<'_> {
         schema: &EntrySchema,
         enum_types: &std::collections::BTreeMap<String, String>,
     ) -> Option<String> {
-        use crate::forge::composed_lowering::CPP_STORAGE;
         let writes: String = schema
             .fields
             .iter()
@@ -20679,7 +20678,6 @@ impl StaticTarget for CppTarget<'_> {
             .fields
             .iter()
             .map(|field| {
-                let id = filters::escape_cpp(field.id.clone());
                 let reader = match (field.sce_type.present_type(), field.max_size) {
                     (SceType::Enum(reference), _) => {
                         format!("{}FromSaved", enum_types[&reference.alias])
@@ -20687,12 +20685,8 @@ impl StaticTarget for CppTarget<'_> {
                     // A string is read back into the type that holds the bound the
                     // schema declares, as a string variable's is, and so is a byte
                     // string, in bytes (docs/adr/0086, section 7.4).
-                    (SceType::String, Some(bound)) => {
-                        format!("::SCE::Saved::savedOwnedText<{bound}, {CPP_STORAGE}>()")
-                    }
-                    (SceType::Bytes, Some(bound)) => {
-                        format!("::SCE::Saved::savedOwnedBytes<{bound}, {CPP_STORAGE}>()")
-                    }
+                    (SceType::String, Some(_)) => "::SCE::Saved::savedOwnedText()".to_string(),
+                    (SceType::Bytes, Some(_)) => "::SCE::Saved::savedOwnedBytes()".to_string(),
                     (SceType::Bytes, None) => {
                         format!("::SCE::Saved::savedBoundedBytes({}u)", i32::MAX)
                     }
@@ -20703,21 +20697,14 @@ impl StaticTarget for CppTarget<'_> {
                         )
                     }
                 };
-                let what = format!("what + \".{id}\"");
-                let held = format!("::SCE::Saved::savedField(value, what, \"{id}\")");
                 let read = match &field.sce_type {
-                    EntryType::Optional { .. } => {
-                        format!("::SCE::Saved::savedReadOptional({held}, {what}, {reader})")
-                    }
-                    EntryType::Scalar(_) => format!("({reader})({held}, {what})"),
+                    EntryType::Optional { .. } => format!("::SCE::Saved::savedOptional({reader})"),
+                    EntryType::Scalar(_) => reader,
                 };
-                // In the order `fields` declares the struct, one member each.
-                format!(
-                    "        {},\n",
-                    crate::forge::generator::cpp_positional_member(
-                        &self.record_field(&field.id),
-                        &read
-                    )
+                crate::forge::composed_lowering::cpp_saved_field_read(
+                    &format!("\"{}\"", filters::escape_cpp(field.id.clone())),
+                    &self.record_field(&field.id),
+                    &read,
                 )
             })
             .collect();
@@ -20727,9 +20714,9 @@ impl StaticTarget for CppTarget<'_> {
              ::SCE::Saved::JsonValue saved{{::SCE::Saved::JsonObject{{}}}};\n    \
              ::SCE::Saved::JsonObject &members = saved.asObject();\n{writes}    \
              return saved;\n}}\n\n\
-             /// The value a saved state holds, refused unless it is one.\n\
-             inline {ty} {ty}FromSaved(const ::SCE::Saved::JsonValue &value, const std::string &what) {{\n    \
-             return {ty}{{\n{reads}    }};\n}}"
+             /// The value a saved state holds, read into `out`, refused unless it is one.\n\
+             inline void {ty}FromSaved(const ::SCE::Saved::JsonValue &value, const std::string &what, {ty} &out) {{\n\
+             {reads}}}"
         ))
     }
     // The schema's id spelled as this file's payload structs spell their
@@ -44832,22 +44819,24 @@ mod tests {
         let saved = CPP_TARGET
             .record_saved_def("MDueRecord", "Due", &schema, &Default::default())
             .expect("C++ writes a record's saved form apart");
-        // The saved form is read back by position, in the order the struct
-        // declares its fields, each value beside its field's name: C++17 has
-        // no designated initializer (docs/adr/0059, section 5).
+        // The saved form is read back into the record it is handed, each field
+        // where it stands (docs/adr/0086, section 16.12), in the order the
+        // struct declares them: the first a refusal names is the first of them.
         let id = saved
-            .find("        /*id=*/")
-            .expect("the id is read by position");
+            .find(
+                "    ::SCE::Saved::savedReadField(value, what, \"id\", out.id, \
+                 ::SCE::Saved::savedReadUint32);\n",
+            )
+            .expect("the id is read into its field");
         let due = saved
-            .find("        /*due=*/::SCE::Saved::savedReadOptional(")
-            .expect("the due is read by position");
+            .find(
+                "    ::SCE::Saved::savedReadField(value, what, \"due\", out.due, \
+                 ::SCE::Saved::savedOptional(::SCE::Saved::savedReadInt64));\n",
+            )
+            .expect("the due is read into its field");
         assert!(
             id < due,
             "the fields are read in declaration order:\n{saved}"
-        );
-        assert!(
-            !saved.contains(".id = "),
-            "no designated initializer:\n{saved}"
         );
         assert_eq!(
             CPP_TARGET.record_value(
