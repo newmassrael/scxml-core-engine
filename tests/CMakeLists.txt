@@ -2858,6 +2858,7 @@ add_executable(integration_tests
     integration/EventTypeNamesItsQueueAotTest.cpp
     integration/CancellingAnInvokeRaisesNothingTest.cpp
     integration/CancellingAnInvokeRaisesNothingAotTest.cpp
+    integration/EveryInvocationOfASessionIsCancelledTest.cpp
     integration/AnInvokeLeftBeforeItStartsRaisesNothingTest.cpp
     integration/AnInvokeLeftBeforeItStartsRaisesNothingAotTest.cpp
     integration/ABadDonedataPairIsIgnoredTest.cpp
