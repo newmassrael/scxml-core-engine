@@ -229,6 +229,17 @@ void a_copy_reads_the_elements_held_and_no_other() {
     CHECK(copies == 2 && assigned.size() == 2 && assigned[0].value == 1, "and so does an assignment");
 }
 
+void lists_compare_as_the_elements_they_hold() {
+    InlineList<std::uint8_t, 4> roomy;
+    InlineList<std::uint8_t, 2> tight;
+    CHECK(roomy == tight, "two empty lists are equal, whatever room each has");
+    CHECK(roomy.push(std::uint8_t{7}) && roomy.push(std::uint8_t{8}) && roomy != tight, "one that holds more differs");
+    roomy.clear();
+    CHECK(roomy.push(std::uint8_t{7}) && tight.push(std::uint8_t{7}), "each holds a seven");
+    CHECK(roomy == tight && !(roomy != tight), "what a list held before is no part of it");
+    CHECK(tight.push(std::uint8_t{9}) && roomy.push(std::uint8_t{8}) && roomy != tight, "an element that differs does");
+}
+
 void an_element_no_longer_held_lets_go_of_what_it_kept() {
     const auto kept = std::make_shared<int>(1);
     InlineList<std::shared_ptr<int>, 3> list;
@@ -273,6 +284,7 @@ int main() {
     a_value_within_its_bound_is_held<GrownText>();
     a_list_in_place_starts_at_the_fewest_its_bounds_admit();
     a_copy_reads_the_elements_held_and_no_other();
+    lists_compare_as_the_elements_they_hold();
     an_element_no_longer_held_lets_go_of_what_it_kept();
     if (failures != 0) {
         std::fprintf(stderr, "%d check(s) failed\n", failures);

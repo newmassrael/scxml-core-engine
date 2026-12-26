@@ -14331,6 +14331,50 @@ mod tests {
         }
     }
 
+    /// docs/adr/0086, section 16.12: the lists of states a C++ machine's policy
+    /// does answer allocate nothing: the configuration and what a `<history>`
+    /// recorded are held in place, with room for every state of the document,
+    /// and a `<parallel>`'s regions are a view of a constant table, which a
+    /// `<parallel>` with none has not. Red if any of them goes back to a
+    /// `std::vector`, or a region is left out of the table.
+    #[test]
+    fn cpp_machine_answers_its_states_in_place_and_its_regions_from_a_table() {
+        let header = cpp_machine_of(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" initial="p" datamodel="null">
+  <parallel id="p">
+    <state id="a">
+      <history id="h"><transition target="a1"/></history>
+      <state id="a1"/>
+    </state>
+    <state id="b"/>
+    <parallel id="c"/>
+  </parallel>
+</scxml>"#,
+        );
+        for written in [
+            "#include <sce/forge/span.h>",
+            "EngineRun::States<State> getActiveStates() const {",
+            "::std::optional<EngineRun::States<State>> historyValue(History history) const {",
+            "static constexpr std::array<State, 3> REGIONS_OF_P{ { State::A, State::B, State::C } };",
+            "static ::SCE::Forge::Span<const State> getParallelRegions(State state) noexcept {",
+            "return ::SCE::Forge::Span<const State>(REGIONS_OF_P);",
+        ] {
+            assert!(header.contains(written), "`{written}` in:\n{header}");
+        }
+        for absent in ["vector<State>", "REGIONS_OF_C"] {
+            assert!(!header.contains(absent), "no `{absent}` in:\n{header}");
+        }
+
+        let plain = cpp_machine_of(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" initial="a" datamodel="null">
+  <state id="a"/>
+</scxml>"#,
+        );
+        for absent in ["vector<State>", "getParallelRegions", "sce/forge/span.h"] {
+            assert!(!plain.contains(absent), "no `{absent}` in:\n{plain}");
+        }
+    }
+
     /// docs/adr/0224: a C11 machine declares its states in document order, so
     /// a state's enumerator is the id the engine reads it by; it includes the
     /// engine, writes its tables for it and answers its guards in

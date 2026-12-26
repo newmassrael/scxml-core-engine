@@ -33,7 +33,6 @@
 #include <algorithm>
 #include <gtest/gtest.h>
 #include <string>
-#include <vector>
 
 namespace SCE::Tests {
 
@@ -41,7 +40,7 @@ namespace {
 
 using Machine = SCE::Generated::parallel_current_state::parallel_current_state;
 
-std::vector<Machine::State> active(Machine &sm) {
+auto active(Machine &sm) {
     return sm.getPolicy().getActiveStates();
 }
 

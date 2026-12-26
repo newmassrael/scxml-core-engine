@@ -164,6 +164,12 @@
    (docs/adr/0242, the amendment of 2026-12-21). #}
 #include "sce/engine/procedures.h"
 #include "static/EngineRunStore.h"
+{% if model.has_parallel_states or static_saved_shape %}
+{# docs/adr/0086, section 16.12: a `<parallel>`'s regions are answered as a view
+   of a constant table, and what a restore records of a `<history>` is read
+   through one. #}
+#include <sce/forge/span.h>
+{% endif %}
 {% if cpp_links %}
 {# docs/adr/0233, D1 and D5: the table of a link's instances is the C
    runtime's, header-only and written to compile as C++, and each link the
@@ -1270,8 +1276,9 @@ struct {{ model.name }}Policy {
         return engineRun_;
     }
 
-    // W3C SCXML 3.11: the configuration, in document order.
-    std::vector<State> getActiveStates() const {
+    // W3C SCXML 3.11: the configuration, in document order, in a list that holds
+    // its states in itself (docs/adr/0086, section 16.12).
+    EngineRun::States<State> getActiveStates() const {
         return engineRun_.template states<State>();
     }
 

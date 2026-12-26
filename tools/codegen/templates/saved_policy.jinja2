@@ -142,7 +142,7 @@ inline void {{ policy }}::resumeChild_{{ slot_suffix }}(Engine& engine, const ::
 }
 
 // What `history` recorded, as a restore sets it.
-{{ policy_head }}inline void {{ policy }}::setHistoryValue(History history, const std::vector<State> &states) {
+{{ policy_head }}inline void {{ policy }}::setHistoryValue(History history, ::SCE::Forge::Span<const State> states) {
     engineRun_.template setRecord<State>(static_cast<sce_history_id_t>(history), states);
 }
 {% if model.invokes | scxml_family %}

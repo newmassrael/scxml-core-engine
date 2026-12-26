@@ -199,23 +199,6 @@ public:
 /// `noexcept` and `decltype` alone, to ask whether that conversion throws.
 template <typename To> void converts_to(To) noexcept;
 
-/// Whether the contiguous lists `a` and `b` hold equal elements in the same
-/// order.
-template <typename A, typename B> constexpr bool equal_elements(const A &a, const B &b) {
-    const std::size_t count = static_cast<std::size_t>(a.size());
-    if (count != static_cast<std::size_t>(b.size())) {
-        return false;
-    }
-    const auto *left = a.data();
-    const auto *right = b.data();
-    for (std::size_t index = 0; index < count; ++index) {
-        if (!(left[index] == right[index])) {
-            return false;
-        }
-    }
-    return true;
-}
-
 /// Whether `T` holds its elements contiguously and says so with `data()` and
 /// `size()`, and is no `Bounded`: the other side of a comparison with one.
 template <typename T, typename = void> struct IsContiguous : std::false_type {};

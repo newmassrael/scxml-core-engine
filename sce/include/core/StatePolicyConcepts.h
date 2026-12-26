@@ -18,6 +18,7 @@
 #define SCE_CPP_CORE_STATE_POLICY_CONCEPTS_H
 
 #include "common/ForwardedEvent.h"
+#include "sce/forge/span.h"
 
 #include <cstdint>
 #include <optional>
@@ -470,15 +471,18 @@ struct StateNamingPolicyTrait<P, std::void_t<detail::GetStateNameResult<P>>>
 /// Required when HAS_PARALLEL_STATES is true.
 ///
 /// Requires `HierarchyPolicyTrait`, and for a `State s`: `P::isFinalState(s)`
-/// convertible to `bool`; `P::getParallelRegions(s)` convertible to
-/// `std::vector<State>`.
+/// convertible to `bool`; `P::getParallelRegions(s)` convertible to a view of
+/// states, `SCE::Forge::Span<const State>`, as a policy that views its table and
+/// one that makes a list both are, or to `std::vector<State>`.
 template <typename P, typename = void> struct ParallelStatePolicyTrait : std::false_type {};
 
 template <typename P>
 struct ParallelStatePolicyTrait<P, std::void_t<detail::GetParallelRegionsResult<P>, detail::IsFinalStateResult<P>>>
-    : std::bool_constant<HierarchyPolicyTrait<P>::value &&
-                         std::is_convertible_v<detail::GetParallelRegionsResult<P>, std::vector<typename P::State>> &&
-                         std::is_convertible_v<detail::IsFinalStateResult<P>, bool>> {};
+    : std::bool_constant<
+          HierarchyPolicyTrait<P>::value &&
+          (std::is_convertible_v<detail::GetParallelRegionsResult<P>, ::SCE::Forge::Span<const typename P::State>> ||
+           std::is_convertible_v<detail::GetParallelRegionsResult<P>, std::vector<typename P::State>>) &&
+          std::is_convertible_v<detail::IsFinalStateResult<P>, bool>> {};
 
 }  // namespace SCE::Core
 

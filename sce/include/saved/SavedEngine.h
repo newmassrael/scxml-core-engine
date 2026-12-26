@@ -118,13 +118,11 @@ template <typename Policy> std::vector<SavedHistory> saveHistory(const Policy &p
         if (!history.has_value()) {
             continue;
         }
-        auto recorded = policy.historyValue(*history);
+        // In document order, as the run store answers it.
+        const auto recorded = policy.historyValue(*history);
         if (!recorded.has_value()) {
             continue;
         }
-        std::sort(recorded->begin(), recorded->end(), [](const auto &a, const auto &b) {
-            return Policy::getDocumentOrder(a) < Policy::getDocumentOrder(b);
-        });
         SavedHistory entry;
         entry.id = id;
         for (const auto &state : *recorded) {
@@ -285,11 +283,9 @@ struct EngineAccess {
         // Read before anything is built, so a delayed send this state cannot carry refuses the
         // save instead of leaving it out.
         state.pending = savePending(engine, sessionId, wallNowMs);
-        // Document order, so the same machine saves the same text on every backend.
-        std::vector<typename Engine::State> active = engine.getActiveStates();
-        std::sort(active.begin(), active.end(), [](const auto &a, const auto &b) {
-            return Policy::getDocumentOrder(a) < Policy::getDocumentOrder(b);
-        });
+        // Document order, which the engine answers its configuration in, so the same
+        // machine saves the same text on every backend.
+        const auto active = engine.getActiveStates();
         for (const auto &member : active) {
             state.configuration.emplace_back(Policy::getStateName(member));
         }

@@ -49,19 +49,30 @@
     }
 
     // §scxml-3.10: what a <history> recorded when its parent was last exited,
-    // in document order, as the engine's procedures wrote it in the run store;
-    // nullopt before that ever happened
-    ::std::optional<::std::vector<State>> historyValue(History history) const {
+    // in document order, as the engine's procedures wrote it in the run store,
+    // in a list that holds its states in itself; nullopt before that ever
+    // happened
+    ::std::optional<EngineRun::States<State>> historyValue(History history) const {
         return engineRun_.template record<State>(static_cast<sce_history_id_t>(history));
     }
 
 {% if model.has_parallel_states %}
-    // W3C SCXML 3.4: Get child regions of a parallel state
-    static ::std::vector<State> getParallelRegions(State state) {
+    // W3C SCXML 3.4: the regions of each <parallel> that has any
+    {% for parallel_id, regions in model.parallel_regions | dictsort %}
+    {% if regions %}
+    static constexpr std::array<State, {{ regions | length }}> REGIONS_OF_{{ parallel_id | capitalize }}{ { {% for region in regions %}State::{{ region | capitalize }}{{ ", " if not loop.last }}{% endfor %} } };
+    {% endif %}
+    {% endfor %}
+
+    // W3C SCXML 3.4: the regions of `state`, a view of its table; none for a
+    // state that is no <parallel>
+    [[nodiscard]] static ::SCE::Forge::Span<const State> getParallelRegions(State state) noexcept {
         switch (state) {
         {% for parallel_id, regions in model.parallel_regions | dictsort %}
+        {% if regions %}
         case State::{{ parallel_id | capitalize }}:
-            return { {% for region in regions %}State::{{ region | capitalize }}{{ ", " if not loop.last }}{% endfor %} };
+            return ::SCE::Forge::Span<const State>(REGIONS_OF_{{ parallel_id | capitalize }});
+        {% endif %}
         {% endfor %}
         default:
             return {};
@@ -102,7 +113,7 @@ public:
     static inline std::vector<std::string> historyIds();
     static inline std::optional<History> historyFromId(const std::string& id);
     static inline bool historyIsDeep(History history);
-    inline void setHistoryValue(History history, const std::vector<State> &states);
+    inline void setHistoryValue(History history, ::SCE::Forge::Span<const State> states);
     inline std::vector<::SCE::Saved::SavedChild> savedChildren(std::int64_t wallNowMs) const;
     static inline void judgeChild(const ::SCE::Saved::SavedChild& child);
     template <typename Engine>

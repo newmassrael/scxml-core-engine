@@ -14,7 +14,7 @@
 // whose type says that they fit.
 //
 // Its elements have a default value, which the room no element takes holds. A
-// copy reads the elements held and no other.
+// copy reads the elements held and no other, and so does a comparison.
 
 #ifndef SCE_CPP_SCE_FORGE_INLINE_LIST_H
 #define SCE_CPP_SCE_FORGE_INLINE_LIST_H
@@ -28,6 +28,27 @@
 namespace SCE::Forge {
 
 template <typename L, std::size_t Max, std::size_t Min> class Bounded;
+
+namespace Detail {
+
+/// Whether the contiguous lists `a` and `b` hold equal elements in the same
+/// order.
+template <typename A, typename B> constexpr bool equal_elements(const A &a, const B &b) {
+    const std::size_t count = static_cast<std::size_t>(a.size());
+    if (count != static_cast<std::size_t>(b.size())) {
+        return false;
+    }
+    const auto *left = a.data();
+    const auto *right = b.data();
+    for (std::size_t index = 0; index < count; ++index) {
+        if (!(left[index] == right[index])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+}  // namespace Detail
 
 /// At most `N` elements of `T`, held in the list itself, in a row.
 template <typename T, std::size_t N> class InlineList {
@@ -182,6 +203,19 @@ private:
     std::array<T, N> items_{};
     std::size_t count_{0U};
 };
+
+/// Whether `a` and `b` hold equal elements in the same order, whatever room each
+/// has for more.
+template <typename T, std::size_t N, std::size_t M>
+constexpr bool operator==(const InlineList<T, N> &a, const InlineList<T, M> &b) {
+    return Detail::equal_elements(a, b);
+}
+
+/// Whether `a` and `b` differ.
+template <typename T, std::size_t N, std::size_t M>
+constexpr bool operator!=(const InlineList<T, N> &a, const InlineList<T, M> &b) {
+    return !(a == b);
+}
 
 /// A text of at most `N` bytes, held in place.
 template <std::size_t N> using InlineText = InlineList<char, N>;

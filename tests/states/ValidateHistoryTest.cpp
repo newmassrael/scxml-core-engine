@@ -11,8 +11,10 @@
 
 #include "core/ConfigurationHelper.h"
 #include "core/StatePolicyConcepts.h"
+#include "sce/forge/span.h"
 #include "gtest/gtest.h"
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <vector>
@@ -83,8 +85,22 @@ struct Policy {
     }
 };
 
+/// The same document, its regions a view of a table, as a generated machine answers
+/// them.
+struct TablePolicy : Policy {
+    static constexpr std::array<S, 2> REGIONS_OF_BOARD{{S::Left, S::Right}};
+
+    static Forge::Span<const S> getParallelRegions(S s) noexcept {
+        if (s == S::Board) {
+            return Forge::Span<const S>(REGIONS_OF_BOARD);
+        }
+        return {};
+    }
+};
+
 static_assert(Core::ParallelStatePolicyTrait<Policy>::value,
               "a policy that answers its regions as a vector, and no list besides, is a parallel state policy");
+static_assert(Core::ParallelStatePolicyTrait<TablePolicy>::value, "and so is one that answers a view of its table");
 
 using Core::ConfigurationRejection;
 using Core::HistoryRejectionKind;
@@ -127,6 +143,27 @@ TEST(ValidateHistory, WhatItRecordedIsPartOfAConfiguration) {
     const Core::HistoryRejection<S> two = deep({S::Near, S::Far});
     EXPECT_EQ(two.kind, HistoryRejectionKind::Arity);
     EXPECT_EQ(two.arity, ConfigurationRejection::CompoundChildCount);
+}
+
+TEST(ValidateHistory, APolicyMayAnswerItsRegionsAsAViewOfItsTable) {
+    const auto recorded = [](const std::vector<S> &states) {
+        return Core::validateHistory<TablePolicy>(S::Run, true, states);
+    };
+    EXPECT_EQ(recorded({S::LeftOff, S::RightOn}).kind, HistoryRejectionKind::Accepted);
+    EXPECT_EQ(recorded({S::Bare}).kind, HistoryRejectionKind::Accepted);
+    EXPECT_EQ(recorded({S::Board}).kind, HistoryRejectionKind::NotAtomic);
+    EXPECT_EQ(recorded({S::LeftOn}).arity, ConfigurationRejection::ParallelRegionMissing);
+}
+
+TEST(ValidateHistory, AConfigurationIsReadThroughAViewOfWhateverHoldsIt) {
+    const std::array<S, 6> whole{{S::Run, S::Board, S::Left, S::LeftOn, S::Right, S::RightOn}};
+    EXPECT_EQ(Core::validateConfiguration<Policy>(whole, S::LeftOn), ConfigurationRejection::None);
+    EXPECT_EQ(Core::validateConfiguration<TablePolicy>(whole, S::LeftOn), ConfigurationRejection::None);
+
+    const std::vector<S> oneRegion{S::Run, S::Board, S::Left, S::LeftOn};
+    EXPECT_EQ(Core::validateConfiguration<Policy>(oneRegion, S::LeftOn), ConfigurationRejection::ParallelRegionMissing);
+    EXPECT_EQ(Core::validateConfiguration<TablePolicy>(oneRegion, S::LeftOn),
+              ConfigurationRejection::ParallelRegionMissing);
 }
 
 TEST(ValidateHistory, AShallowHistoryRecordsAChildOfItsParent) {

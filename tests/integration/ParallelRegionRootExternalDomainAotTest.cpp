@@ -34,7 +34,6 @@
 #include <algorithm>
 #include <gtest/gtest.h>
 #include <string>
-#include <vector>
 
 namespace SCE::Tests {
 
@@ -42,7 +41,7 @@ namespace {
 
 using Machine = SCE::Generated::parallel_region_root_external_domain::parallel_region_root_external_domain;
 
-std::vector<Machine::State> active(Machine &sm) {
+auto active(Machine &sm) {
     return sm.getPolicy().getActiveStates();
 }
 

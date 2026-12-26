@@ -46,11 +46,12 @@ using LinearState = SCE::Generated::statechart_native_action::State;
 using LinearActions = SCE::Generated::statechart_native_action::StatechartNativeActionActions;
 using SCE::Core::ConfigurationRejection;
 
-/// A configuration as a set: the specification gives a configuration no
-/// order, so two are compared by their members alone.
-std::vector<LoopState> asSet(std::vector<LoopState> states) {
-    std::sort(states.begin(), states.end());
-    return states;
+/// A configuration as a set, whatever list holds it: the specification gives a
+/// configuration no order, so two are compared by their members alone.
+template <typename States> std::vector<LoopState> asSet(const States &states) {
+    std::vector<LoopState> sorted(states.begin(), states.end());
+    std::sort(sorted.begin(), sorted.end());
+    return sorted;
 }
 
 /// A mid-run configuration of `ai_loop`: the turn cycle at work, the liveness
@@ -123,8 +124,25 @@ TEST_F(ConfigurationEntryAotTest, ALinearConfigurationRoundTripsWithoutAPolicyAc
 
     EXPECT_EQ(sm.enterAt({LinearState::Assembling}, LinearState::Assembling), ConfigurationRejection::None);
     EXPECT_EQ(sm.getCurrentState(), LinearState::Assembling);
-    EXPECT_EQ(sm.getActiveStates(), std::vector<LinearState>{LinearState::Assembling});
+    const auto active = sm.getActiveStates();
+    ASSERT_EQ(active.size(), 1u);
+    EXPECT_EQ(active[0], LinearState::Assembling);
     EXPECT_TRUE(sm.isRunning());
+}
+
+// What one machine answers is handed to another as it is: `enterAt` reads a
+// configuration through a view, so a host makes no list of its own between the
+// two readers it is written for (docs/adr/0086, section 16.12).
+TEST_F(ConfigurationEntryAotTest, AConfigurationIsHandedOnAsItWasAnswered) {
+    SilentActions host;
+    Linear ran(host);
+    EXPECT_EQ(ran.initialize(), std::nullopt);
+    ASSERT_FALSE(ran.getActiveStates().empty()) << "a run that started stands in something";
+
+    Linear resumed(host);
+    EXPECT_EQ(resumed.enterAt(ran.getActiveStates(), ran.getCurrentState()), ConfigurationRejection::None);
+    EXPECT_EQ(resumed.getActiveStates(), ran.getActiveStates());
+    EXPECT_EQ(resumed.getCurrentState(), ran.getCurrentState());
 }
 
 TEST_F(ConfigurationEntryAotTest, AnEmptyConfigurationIsRefused) {

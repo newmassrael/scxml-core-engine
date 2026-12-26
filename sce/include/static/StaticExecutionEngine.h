@@ -69,6 +69,8 @@
 // docs/adr/0242, the amendment of 2026-12-21: the one engine's procedures, which
 // every C11 machine of a program runs too, and what a machine holds for them.
 #include "sce/engine/procedures.h"
+// docs/adr/0086, section 16.12: what `enterAt` reads a configuration through.
+#include "sce/forge/span.h"
 #include "static/EngineRunStore.h"
 #include <algorithm>
 #include <any>
@@ -77,6 +79,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <initializer_list>
 #include <iterator>
 #include <map>
 #include <memory>
@@ -1138,7 +1141,7 @@ private:
                 return;
             }
             // In document order, as the configuration is held.
-            const std::vector<State> active = getActiveStates();
+            const auto active = getActiveStates();
             std::vector<const char *> configuration;
             configuration.reserve(active.size());
             for (const State &s : active) {
@@ -3819,6 +3822,10 @@ public:
      * before anything of the engine is touched, so that refusal too leaves the
      * engine as it was.
      *
+     * The configuration is read through a view and nothing keeps it past the
+     * call: a `std::vector`, an array, or what `getActiveStates()` answered is
+     * handed as it is.
+     *
      * ## What it does not do
      *
      * - No `<onentry>`, and no `<onexit>`: no state is entered or left.
@@ -3839,7 +3846,7 @@ public:
      *         rule that was broken otherwise, or `ScriptSessionUnavailable`
      *         with the failure, with the engine untouched.
      */
-    [[nodiscard]] SCE::Core::ConfigurationVerdict enterAt(const std::vector<State> &configuration, State current) {
+    [[nodiscard]] SCE::Core::ConfigurationVerdict enterAt(SCE::Forge::Span<const State> configuration, State current) {
         // Before anything is touched: a rejection must not half-enter.
         const auto verdict = SCE::Core::validateConfiguration<StatePolicy>(configuration, current);
         if (verdict != SCE::Core::ConfigurationRejection::None) {
@@ -3892,6 +3899,16 @@ public:
 
         isRunning_ = true;
         return SCE::Core::ConfigurationVerdict{};
+    }
+
+    /**
+     * @brief As `enterAt` above, for a configuration written out in the call
+     *
+     * A braced list converts to no view, so it is viewed here, where its states
+     * last until the call returns.
+     */
+    [[nodiscard]] SCE::Core::ConfigurationVerdict enterAt(std::initializer_list<State> configuration, State current) {
+        return enterAt(SCE::Forge::Span<const State>(configuration.begin(), configuration.size()), current);
     }
 
     /**
@@ -4045,9 +4062,14 @@ public:
      * procedures write holds it. Empty before a run starts, and once
      * §scxml-D-exitInterpreter has exited every state of a run.
      *
-     * @return The active states, in document order
+     * The answer holds its states in itself, with room for every state of the
+     * document, and allocates nothing (docs/adr/0086, section 16.12); it is a
+     * copy, which a later step does not change.
+     *
+     * @return The active states, in document order, as the run store's
+     *         `States<State>`: read by `size()`, by index and by iteration
      */
-    std::vector<State> getActiveStates() const {
+    auto getActiveStates() const {
         return policy_.engineRun().template states<State>();
     }
 

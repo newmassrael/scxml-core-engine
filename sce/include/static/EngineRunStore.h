@@ -12,12 +12,13 @@
 #define SCE_CPP_STATIC_ENGINE_RUN_STORE_H
 
 #include "sce/engine/procedures.h"
+#include "sce/forge/inline_list.h"
+#include "sce/forge/span.h"
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
-#include <vector>
 
 namespace SCE::Static {
 
@@ -30,7 +31,10 @@ namespace SCE::Static {
  * by its id, and a flag that says whether its parent was ever exited. The
  * engine's procedures add a state as they enter it and remove it as they exit
  * it, and record a history as its parent exits, so this holds no rule of its
- * own: it is the store, and the readings a host or a save asks of it.
+ * own: it is the store, and the readings a host or a save asks of it. A reading
+ * answers a list held in place, with room for every state of the document
+ * (docs/adr/0086, section 16.12), and a list to stand on is read through a
+ * view, so no call of this allocates.
  *
  * @tparam StateCount   the document's states
  * @tparam HistoryCount the document's `<history>` elements
@@ -39,6 +43,9 @@ template <std::size_t StateCount, std::size_t HistoryCount> class EngineRunStore
 public:
     /// The words one set of states takes.
     static constexpr std::uint16_t WORDS = static_cast<std::uint16_t>(SCE_ENGINE_STATE_WORDS(StateCount));
+
+    /// States of the document, each at most once: `State` is its enumeration.
+    template <typename State> using States = ::SCE::Forge::InlineList<State, StateCount>;
 
     /// The store as the engine's procedures are handed it.
     sce_run_store_t view() noexcept {
@@ -68,13 +75,13 @@ public:
     }
 
     /// The configuration, in document order.
-    template <typename State> std::vector<State> states() const {
+    template <typename State> States<State> states() const noexcept {
         return members<State>(configuration_.data());
     }
 
     /// Stand on exactly `configuration`, which the caller has judged a
     /// configuration of the document: a run resumed where an earlier one was.
-    template <typename State> void enter(const std::vector<State> &configuration) noexcept {
+    template <typename State> void enter(::SCE::Forge::Span<const State> configuration) noexcept {
         ::SCE::Engine::sce_set_clear(configuration_.data(), WORDS);
         for (const State state : configuration) {
             ::SCE::Engine::sce_set_insert(configuration_.data(), static_cast<sce_state_id_t>(state));
@@ -83,7 +90,7 @@ public:
 
     /// What the `<history>` of id `history` recorded, in document order; none
     /// before its parent was ever exited.
-    template <typename State> std::optional<std::vector<State>> record(sce_history_id_t history) const {
+    template <typename State> std::optional<States<State>> record(sce_history_id_t history) const noexcept {
         if constexpr (HistoryCount > 0U) {
             if (!recorded_[history]) {
                 return std::nullopt;
@@ -96,7 +103,8 @@ public:
     }
 
     /// Set what the `<history>` of id `history` recorded, as a restore does.
-    template <typename State> void setRecord(sce_history_id_t history, const std::vector<State> &listed) noexcept {
+    template <typename State>
+    void setRecord(sce_history_id_t history, ::SCE::Forge::Span<const State> listed) noexcept {
         if constexpr (HistoryCount > 0U) {
             sce_state_word_t *const words = records_.data() + recordAt(history);
             ::SCE::Engine::sce_set_clear(words, WORDS);
@@ -124,11 +132,12 @@ private:
     }
 
     /// The states of `set`, ascending, which is document order.
-    template <typename State> static std::vector<State> members(const sce_state_word_t *set) {
-        std::vector<State> found;
+    template <typename State> static States<State> members(const sce_state_word_t *set) noexcept {
+        States<State> found;
         for (std::size_t id = 0U; id < StateCount; ++id) {
             if (::SCE::Engine::sce_set_contains(set, static_cast<sce_state_id_t>(id))) {
-                found.push_back(static_cast<State>(id));
+                // Each state is met once, and there is room for every one.
+                static_cast<void>(found.push(static_cast<State>(id)));
             }
         }
         return found;

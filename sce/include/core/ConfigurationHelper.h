@@ -20,6 +20,7 @@
 #define SCE_CPP_CORE_CONFIGURATION_HELPER_H
 
 #include "common/ScriptSessionFailure.h"
+#include "sce/forge/span.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -163,7 +164,7 @@ template <typename Policy> [[nodiscard]] bool hasChildStates(typename Policy::St
     if constexpr (Policy::HAS_PARALLEL_STATES) {
         if (Policy::isParallelState(state)) {
             const auto regions = Policy::getParallelRegions(state);
-            return !regions.empty();
+            return regions.begin() != regions.end();
         }
     }
     return Policy::isCompoundState(state);
@@ -174,7 +175,7 @@ template <typename Policy> [[nodiscard]] bool hasChildStates(typename Policy::St
 /// `<parallel>`, none for an atomic one (`validateConfiguration` states the rule). What both a whole configuration and
 /// the subtree a `<history>` recorded (`validateHistory`) are held to.
 template <typename Policy>
-[[nodiscard]] ConfigurationRejection childArity(const std::vector<typename Policy::State> &among,
+[[nodiscard]] ConfigurationRejection childArity(::SCE::Forge::Span<const typename Policy::State> among,
                                                 typename Policy::State state) {
     using State = typename Policy::State;
 
@@ -190,7 +191,7 @@ template <typename Policy>
         if (Policy::isParallelState(state)) {
             // Whether `among` holds `s`: read only where a <parallel> may be, so a document
             // without one instantiates no unused variable.
-            const auto holds = [&among](State s) {
+            const auto holds = [among](State s) {
                 for (const State &member : among) {
                     if (member == s) {
                         return true;
@@ -198,7 +199,9 @@ template <typename Policy>
                 }
                 return false;
             };
-            const std::vector<State> regions = Policy::getParallelRegions(state);
+            // The policy's own answer, a view of its table or a list it made, held here
+            // for as long as it is read.
+            const auto regions = Policy::getParallelRegions(state);
             for (const State &region : regions) {
                 if (!holds(region)) {
                     return ConfigurationRejection::ParallelRegionMissing;
@@ -231,8 +234,8 @@ template <typename Policy>
 /// once per restore — the shape is chosen for being obviously right rather
 /// than for being fast, exactly as its Rust twin is.
 template <typename Policy>
-[[nodiscard]] ConfigurationRejection validateConfiguration(const std::vector<typename Policy::State> &configuration,
-                                                           typename Policy::State current) {
+[[nodiscard]] ConfigurationRejection
+validateConfiguration(::SCE::Forge::Span<const typename Policy::State> configuration, typename Policy::State current) {
     using State = typename Policy::State;
 
     if (configuration.empty()) {
@@ -247,7 +250,7 @@ template <typename Policy>
         }
     }
 
-    const auto holds = [&configuration](State s) {
+    const auto holds = [configuration](State s) {
         for (const State &member : configuration) {
             if (member == s) {
                 return true;
@@ -333,7 +336,7 @@ template <typename State> struct HistoryRejection {
 /// The C++ twin of `sce.ValidateHistory` (Go) and `validate_history` (Python).
 template <typename Policy>
 [[nodiscard]] HistoryRejection<typename Policy::State>
-validateHistory(typename Policy::State parent, bool deep, const std::vector<typename Policy::State> &recorded) {
+validateHistory(typename Policy::State parent, bool deep, ::SCE::Forge::Span<const typename Policy::State> recorded) {
     using State = typename Policy::State;
     using Verdict = HistoryRejection<State>;
 

@@ -61,7 +61,8 @@ protected:
     /// Every state currently active, across all three regions. A parallel
     /// machine's claims are about the active SET, not about one current state.
     static std::vector<Machine::State> active(Machine &sm) {
-        return sm.getPolicy().getActiveStates();
+        const auto states = sm.getPolicy().getActiveStates();
+        return std::vector<Machine::State>(states.begin(), states.end());
     }
 
     /// A configuration as a set: the specification gives a configuration no
