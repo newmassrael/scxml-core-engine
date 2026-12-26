@@ -21464,10 +21464,17 @@ fn cmd_list_fixtures(args: &ListFixturesArgs) {
                     // joins this gate only together with its own
                     // sidecar template + golden.
                     let supports = match lang_for_enrich {
-                        Some(crate::generator::Language::Rust)
-                        | Some(crate::generator::Language::C11)
+                        Some(
+                            crate::generator::Language::Rust | crate::generator::Language::C11,
+                        )
                         | None => true,
-                        Some(_) => false,
+                        Some(
+                            crate::generator::Language::Cpp
+                            | crate::generator::Language::Kotlin
+                            | crate::generator::Language::Go
+                            | crate::generator::Language::Python
+                            | crate::generator::Language::Swift,
+                        ) => false,
                     };
                     (Some(has_test_vectors), supports)
                 }

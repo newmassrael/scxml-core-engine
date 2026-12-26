@@ -110,10 +110,22 @@ fn language_of_path(path: &syn::Path, inside_impl_language: bool) -> Option<Lang
         .find(|language| format!("{language:?}") == *variant)
 }
 
+/// What `Some(..)` holds, when the pattern is one. A backend held as an option
+/// is decided per backend as a bare one is: its `None` is one more value the
+/// compiler asks an arm for, and a `_` or a `Some(_)` beside a named backend
+/// takes the next backend without a word.
+fn held_by_some(pat: &syn::PatTupleStruct) -> Option<&Pat> {
+    let is_some = pat.path.segments.last().is_some_and(|s| s.ident == "Some");
+    (is_some && pat.elems.len() == 1).then(|| &pat.elems[0])
+}
+
 /// Whether a pattern names a backend anywhere inside it.
 fn names_language(pat: &Pat, inside_impl_language: bool) -> bool {
     match pat {
         Pat::Path(p) => language_of_path(&p.path, inside_impl_language).is_some(),
+        Pat::TupleStruct(t) => {
+            held_by_some(t).is_some_and(|held| names_language(held, inside_impl_language))
+        }
         Pat::Or(or) => or
             .cases
             .iter()
@@ -128,10 +140,12 @@ fn names_language(pat: &Pat, inside_impl_language: bool) -> bool {
     }
 }
 
-/// Whether a pattern takes every value: `_`, `..`, or a plain binding.
+/// Whether a pattern takes every value: `_`, `..`, or a plain binding, or every
+/// value an option holds.
 fn catches_all(pat: &Pat) -> bool {
     match pat {
         Pat::Wild(_) | Pat::Rest(_) => true,
+        Pat::TupleStruct(t) => held_by_some(t).is_some_and(catches_all),
         Pat::Ident(i) => {
             i.subpat.is_none() && i.by_ref.is_none() && {
                 // A lower-case identifier with no sub-pattern binds; an upper-case
@@ -387,6 +401,9 @@ fn the_scanners_tell_a_decision_from_a_fall_through() {
         fn later_column(v: u8, l: Language) -> u8 { match (v, l) { (0, Language::Go) => 1, _ => 2 } }
         fn kind_wildcard_only(l: Language, k: u8) -> u8 { match (l, k) { (Language::Go, _) => 1, (Language::Rust | Language::Cpp | Language::Kotlin | Language::Python | Language::C11, _) => 2 } }
         fn exhaustive(l: Language) -> u8 { match l { Language::Rust | Language::Cpp => 0, Language::Kotlin | Language::Go | Language::Python | Language::C11 => 1 } }
+        fn optional(l: Option<Language>) -> u8 { match l { Some(Language::Go) => 1, _ => 0 } }
+        fn optional_rest(l: Option<Language>) -> u8 { match l { Some(Language::Go) => 1, Some(_) => 2, None => 0 } }
+        fn optional_exhaustive(l: Option<Language>) -> u8 { match l { Some(Language::Go) | None => 1, Some(Language::Rust | Language::Cpp | Language::Kotlin | Language::Python | Language::C11 | Language::Swift) => 0 } }
         fn unrelated(x: Option<u8>) -> u8 { match x { Some(v) => v, _ => 0 } }
         impl Language { fn inner(self) -> u8 { match self { Self::Go => 1, _ => 0 } } }
         fn lists() {
@@ -410,11 +427,14 @@ fn the_scanners_tell_a_decision_from_a_fall_through() {
             "sample.rs :: binding",
             "sample.rs :: tuple",
             "sample.rs :: later_column",
+            "sample.rs :: optional",
+            "sample.rs :: optional_rest",
             "sample.rs :: inner",
         ],
         "the fall-through scanner must flag the catch-all in the backend column, by `_`, by a \
-         binding, in a tuple, by a bare `_` when the backend is a later column, and through \
-         `Self::` inside `impl Language`, and nothing else"
+         binding, in a tuple, by a bare `_` when the backend is a later column, by `_` and by \
+         `Some(_)` when the backend is an option, and through `Self::` inside `impl Language`, \
+         and nothing else"
     );
     assert_eq!(
         hand_lists,

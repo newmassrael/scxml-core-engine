@@ -12479,14 +12479,22 @@ fn static_input(
             let unsampled = match target.expr_target().language() {
                 Some(Language::C11 | Language::Go | Language::Swift) => first,
                 Some(Language::Python | Language::Kotlin) => format!("{ty}.{first}"),
-                _ => format!("{ty}::{first}"),
+                Some(Language::Rust | Language::Cpp) | None => format!("{ty}::{first}"),
             };
             (ty, unsampled)
         }
         SceType::Bool => {
             let unsampled = match target.expr_target().language() {
                 Some(Language::Python) => "False",
-                _ => "false",
+                Some(
+                    Language::Rust
+                    | Language::Cpp
+                    | Language::Kotlin
+                    | Language::Go
+                    | Language::C11
+                    | Language::Swift,
+                )
+                | None => "false",
             };
             (target.scalar_type(held), unsampled.to_string())
         }
@@ -12495,7 +12503,15 @@ fn static_input(
         _ => {
             let zero = match target.expr_target().language() {
                 Some(Language::Kotlin) => crate::forge::generator::kotlin_default(held).to_string(),
-                _ => "0".to_string(),
+                Some(
+                    Language::Rust
+                    | Language::Cpp
+                    | Language::Go
+                    | Language::Python
+                    | Language::C11
+                    | Language::Swift,
+                )
+                | None => "0".to_string(),
             };
             (target.scalar_type(held), zero)
         }
