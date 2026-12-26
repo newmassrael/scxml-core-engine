@@ -422,7 +422,9 @@ fn carrier_write(
     if checks.is_empty() {
         value
     } else {
-        format!("{{ {} {value} }}", checks.join(" "))
+        // A line for each: two `if`s that follow on one line read as an
+        // `else if` whose `else` is missing (clippy::possible_missing_else).
+        format!("{{\n{}\n{value}\n}}", checks.join("\n"))
     }
 }
 
