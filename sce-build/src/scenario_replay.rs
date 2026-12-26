@@ -1303,12 +1303,14 @@ impl Holds {
     }
 
     /// What the value of an expression of type `ty` holds: `null` where it is
-    /// optional, and a JSON object of no schema as one. A place that holds a value
-    /// of a declared type is read by that type ([`Self::of_type`]), which says
-    /// more.
+    /// optional, and a byte string and a JSON object of no schema as one. A place
+    /// that holds a value of a declared type is read by that type
+    /// ([`Self::of_type`]), which says more.
     fn of_expression(ty: crate::forge::types::InferredType) -> Self {
         use crate::forge::types::{InferredType, OptionalElem};
         match ty {
+            InferredType::Bytes => Self::Bytes,
+            InferredType::Optional(OptionalElem::Bytes) => Self::Optional(Box::new(Self::Bytes)),
             InferredType::JsonObject => Self::JsonObject,
             InferredType::Optional(OptionalElem::JsonObject) => {
                 Self::Optional(Box::new(Self::JsonObject))
@@ -2197,8 +2199,9 @@ fn unheld_nulls(value: &Value, holds: &[&Holds], below: String, out: &mut Vec<St
 /// holds (`variables`); any other expression is typed as the statechart's judge
 /// types it, and carries `null` when it is of an optional type
 /// (`due`, `item.due`, `flag ? due : null`) and not when it is of another
-/// (`due ?? 0`), and a JSON object of no schema is held as one (`item.extra`). A
-/// content written as text carries that text, which no type declares optional.
+/// (`due ?? 0`), and a byte string and a JSON object of no schema are each held as
+/// one (`item.frame`, `item.extra`). A content written as text carries that text,
+/// which no type declares optional.
 fn done_data(model: &crate::model::SCXMLModel, variables: &BTreeMap<String, Holds>) -> Vec<Holds> {
     use crate::forge::type_ctx::{StaticEnum, StaticEnumSpelling, StaticScope};
     let scope = StaticScope::of(model);
@@ -3373,6 +3376,84 @@ mod tests {
                 && nested.detail.contains("{\"hex\""),
             "{}",
             nested.detail
+        );
+    }
+
+    /// A pair of a `<donedata>` written as an expression holds what the expression's
+    /// type does, as one that names a variable holds what the variable does: a byte
+    /// string, present or optional, is written `{"hex": ...}` there, and a text
+    /// written for one is refused. Red if a computed byte string is read as a value of
+    /// another type.
+    #[test]
+    fn a_donedata_pair_holds_what_the_type_of_its_expression_does() {
+        let model = crate::parser::SCXMLParser::new()
+            .parse_string(
+                r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="idle" datamodel="sce-static" name="m">
+  <datamodel>
+    <data id="held" sce:type="bytes[8]" expr="'ab'"/>
+    <data id="echo" sce:type="bytes[8]" expr="''"/>
+    <data id="flag" sce:type="bool" expr="false"/>
+    <data id="count" sce:type="uint32" expr="0"/>
+  </datamodel>
+  <state id="idle">
+    <transition event="finish" target="done"/>
+  </state>
+  <final id="done">
+    <donedata>
+      <param name="named" expr="held"/>
+      <param name="either" expr="flag ? held : echo"/>
+      <param name="maybe" expr="flag ? held : null"/>
+      <param name="many" expr="count + 1"/>
+    </donedata>
+  </final>
+</scxml>"#,
+                "m",
+            )
+            .unwrap_or_else(|e| panic!("the machine parses: {e}"));
+        let machine = MachineFacts::of(&model, "m")
+            .unwrap_or_else(|e| panic!("every type of the machine is read: {e}"));
+        assert_eq!(
+            machine.donedata,
+            vec![Holds::Record(
+                [
+                    ("named".to_string(), Holds::Bytes),
+                    ("either".to_string(), Holds::Bytes),
+                    ("maybe".to_string(), Holds::Optional(Box::new(Holds::Bytes))),
+                    ("many".to_string(), Holds::Present),
+                ]
+                .into(),
+            )]
+        );
+        let found = |donedata: Value| -> Vec<(&'static str, String)> {
+            let scenario = json!({"machine": "m", "steps": [
+                {"event": "finish", "expect": {"ended": true, "donedata": donedata}}
+            ]});
+            let mut found: Vec<(&'static str, String)> = machine_problems(&scenario, &machine)
+                .into_iter()
+                .map(|p| (p.code, p.path))
+                .collect();
+            found.sort_by(|a, b| a.1.cmp(&b.1));
+            found
+        };
+        let hex = |digits: &str| json!({"hex": digits});
+        assert_eq!(
+            found(json!({"named": hex("6162"), "either": hex(""), "maybe": null, "many": 1})),
+            Vec::new()
+        );
+        assert_eq!(
+            found(json!({"named": hex("6162"), "either": "ab", "maybe": "ab", "many": hex("01")})),
+            vec![
+                (
+                    "bytes-not-hex",
+                    "/steps/0/expect/donedata/either".to_string()
+                ),
+                ("hex-not-bytes", "/steps/0/expect/donedata/many".to_string()),
+                (
+                    "bytes-not-hex",
+                    "/steps/0/expect/donedata/maybe".to_string()
+                ),
+            ]
         );
     }
 
