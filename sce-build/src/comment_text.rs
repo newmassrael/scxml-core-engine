@@ -99,7 +99,7 @@
 use std::borrow::Cow;
 
 use crate::template_lexing::{
-    applies_last_to_the_whole_value, interpolations, Class, Interpolation, Syntax,
+    applies_last_to_the_whole_value, interpolations, with_routes, Class, Interpolation, Syntax,
 };
 
 /// The name the filter is registered under, and the one the rewrite writes.
@@ -107,36 +107,29 @@ pub const FILTER: &str = "comment_text";
 
 /// `template` with every value it writes into a comment of `syntax` routed
 /// through [`filter`], and every value it writes into a toolchain directive
-/// through [`directive_guard`]. Borrowed and unchanged when there is none.
-///
-/// No newline is added and each tag keeps its whitespace control, so the
-/// rendered layout is the template's and a template error still names the
-/// line its author wrote.
+/// through [`directive_guard`]. Borrowed and unchanged when there is none
+/// ([`with_routes`]).
 pub fn encode_template_comments(template: &str, syntax: Syntax) -> Cow<'_, str> {
-    let sites: Vec<(Interpolation, &'static str)> = interpolations(template, syntax)
-        .into_iter()
+    with_routes(template, &routes(&interpolations(template, syntax)))
+}
+
+/// The `sites` of a template this pass routes, each with the filter it is
+/// routed through: every value written into a comment that is not encoded for
+/// it already, and every one written into a toolchain directive.
+pub fn routes(sites: &[Interpolation]) -> Vec<(Interpolation, &'static str)> {
+    sites
+        .iter()
         .filter_map(|site| {
             let filter = match site.context {
                 Class::Comment => FILTER,
                 Class::Directive => DIRECTIVE_GUARD,
-                _ => return None,
+                Class::Code | Class::Literal | Class::RawLiteral | Class::DocLiteral => {
+                    return None
+                }
             };
-            (!applies_last_to_the_whole_value(&site.tag, filter)).then_some((site, filter))
+            (!applies_last_to_the_whole_value(&site.tag, filter)).then(|| (site.clone(), filter))
         })
-        .collect();
-    if sites.is_empty() {
-        return Cow::Borrowed(template);
-    }
-    let chars: Vec<char> = template.chars().collect();
-    let mut out = String::with_capacity(template.len() + sites.len() * (FILTER.len() + 6));
-    let mut at = 0usize;
-    for (site, filter) in &sites {
-        out.extend(&chars[at..site.start]);
-        out.push_str(&crate::template_lexing::routed_through(&site.tag, filter));
-        at = site.end;
-    }
-    out.extend(&chars[at..]);
-    Cow::Owned(out)
+        .collect()
 }
 
 /// Encode `text` for a comment body. See the module docs for the grammar.

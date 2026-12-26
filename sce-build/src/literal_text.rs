@@ -83,8 +83,8 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use crate::template_lexing::{
-    applies_last_to_the_whole_value, interpolations, routed_through, set_bindings,
-    tag_renders_bare_name, without_template_prose, Class, Syntax,
+    applies_last_to_the_whole_value, interpolations, set_bindings, tag_renders_bare_name,
+    with_routes, without_template_prose, Class, Interpolation, Syntax,
 };
 
 /// Filters whose output is already fit to sit inside a string literal.
@@ -314,19 +314,27 @@ pub fn encode_template_literals(
     if !plan.refuse.is_empty() {
         return Err(plan.refuse);
     }
-    if plan.route.is_empty() {
-        return Ok(Cow::Borrowed(template));
+    Ok(with_routes(template, &plan.route))
+}
+
+/// `template` with every value it writes encoded for the place it lands in:
+/// what [`crate::comment_text::encode_template_comments`] does for a comment
+/// and a directive and [`encode_template_literals`] for a string literal, from
+/// one reading of the template. A tag stands in one place, so no site is both
+/// passes', and neither moves a line the other names.
+pub fn encode_template(
+    template: &str,
+    syntax: Syntax,
+) -> Result<Cow<'_, str>, Vec<RawLiteralSite>> {
+    let sites = interpolations(template, syntax);
+    let plan = plan_of(template, &sites, syntax);
+    if !plan.refuse.is_empty() {
+        return Err(plan.refuse);
     }
-    let chars: Vec<char> = template.chars().collect();
-    let mut out = String::with_capacity(template.len() + plan.route.len() * 16);
-    let mut at = 0usize;
-    for (site, filter) in &plan.route {
-        out.extend(&chars[at..site.start]);
-        out.push_str(&routed_through(&site.tag, filter));
-        at = site.end;
-    }
-    out.extend(&chars[at..]);
-    Ok(Cow::Owned(out))
+    let mut routes = crate::comment_text::routes(&sites);
+    routes.extend(plan.route);
+    routes.sort_by_key(|(site, _)| site.start);
+    Ok(with_routes(template, &routes))
 }
 
 /// What the door decided about one template, before it rewrote anything.
@@ -338,10 +346,10 @@ pub fn encode_template_literals(
 #[derive(Debug, Default)]
 pub struct Plan {
     /// Sites to route, each with the filter to route it through.
-    pub route: Vec<(crate::template_lexing::Interpolation, &'static str)>,
+    pub route: Vec<(Interpolation, &'static str)>,
     /// Sites in an escapable literal that already carry an escaper of their
     /// own — at the interpolation, or at the `{% set %}` that bound the value.
-    pub already_escaped: Vec<crate::template_lexing::Interpolation>,
+    pub already_escaped: Vec<Interpolation>,
     /// Sites in a raw literal this door cannot make safe.
     pub refuse: Vec<RawLiteralSite>,
 }
@@ -351,6 +359,11 @@ pub struct Plan {
 /// One walk, one verdict per site, and the only place those verdicts are
 /// made. [`encode_template_literals`] acts on it; the gate counts it.
 pub fn plan(template: &str, syntax: Syntax) -> Plan {
+    plan_of(template, &interpolations(template, syntax), syntax)
+}
+
+/// [`plan`] of `template`, whose interpolations are `sites`.
+fn plan_of(template: &str, sites: &[Interpolation], syntax: Syntax) -> Plan {
     let escaper = escaper_for(syntax);
     let guarded = guarded_terminator(syntax).is_some();
     let fit_names = names_bound_to_a_fit_value(template);
@@ -358,13 +371,13 @@ pub fn plan(template: &str, syntax: Syntax) -> Plan {
         already_fit(tag) || tag_renders_bare_name(tag).is_some_and(|n| fit_names.contains(&n))
     };
     let mut plan = Plan::default();
-    for site in interpolations(template, syntax) {
+    for site in sites {
         match site.context {
             Class::Literal | Class::DocLiteral => {
                 if fit_here(&site.tag) {
-                    plan.already_escaped.push(site);
+                    plan.already_escaped.push(site.clone());
                 } else {
-                    plan.route.push((site, escaper));
+                    plan.route.push((site.clone(), escaper));
                 }
             }
             // A raw literal takes the guard whatever filters the tag already
@@ -373,7 +386,7 @@ pub fn plan(template: &str, syntax: Syntax) -> Plan {
             // character that closes this literal.
             Class::RawLiteral if guarded => {
                 if !applies_last_to_the_whole_value(&site.tag, GUARD) {
-                    plan.route.push((site, GUARD));
+                    plan.route.push((site.clone(), GUARD));
                 }
             }
             Class::RawLiteral => plan.refuse.push(RawLiteralSite {
@@ -385,4 +398,40 @@ pub fn plan(template: &str, syntax: Syntax) -> Plan {
         }
     }
     plan
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::generator::Language;
+
+    /// One reading of a template writes what the comment pass and then the
+    /// literal pass write, on every template in the scope of every backend, and
+    /// refuses what they refuse. Turns red if a site is left to neither pass, or
+    /// if the two are put back in another order than the template's.
+    #[test]
+    fn one_reading_encodes_what_the_two_passes_encode() {
+        let told = |sites: Vec<RawLiteralSite>| -> Vec<String> {
+            sites.iter().map(|site| site.to_string()).collect()
+        };
+        let mut encoded_by_each = [0usize; 2];
+        for &language in Language::ALL {
+            for (name, template) in crate::template_registry::embedded_templates_for(language) {
+                let syntax = Syntax::of_template(name, language);
+                let comments = crate::comment_text::encode_template_comments(template, syntax);
+                let both = encode_template_literals(&comments, syntax);
+                encoded_by_each[0] += usize::from(comments != template);
+                encoded_by_each[1] += usize::from(both.as_ref().is_ok_and(|b| *b != comments));
+                assert_eq!(
+                    encode_template(template, syntax).map_err(told),
+                    both.map_err(told),
+                    "{name} in the scope of {language:?}"
+                );
+            }
+        }
+        assert!(
+            encoded_by_each.iter().all(|&count| count > 0),
+            "a pass encodes nothing, so this holds nothing: {encoded_by_each:?}"
+        );
+    }
 }

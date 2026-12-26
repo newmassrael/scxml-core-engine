@@ -249,6 +249,9 @@ pub mod inbox_history;
 // document can raise for itself, or why no depth is proven (docs/adr/0076).
 pub mod internal_queue_bound;
 pub mod kotlin;
+// The languages the generator emits and which templates are whose, in a file
+// the build script compiles as well.
+pub mod language;
 // Translation validation of a lifted Rust machine against each variant's own
 // (ADR 0057 §9).
 pub mod lift_validation;
@@ -489,6 +492,9 @@ pub mod template;
 // Where a comment ends and code begins in the language a template emits —
 // the lexical context the generator encodes each template value for.
 pub mod template_lexing;
+// The names the templates and the runtimes write into a generated type, which
+// the build script reads off their text by this module's scans.
+pub mod template_names;
 // Compile-time registry of the Jinja2 template tree, derived from
 // `tools/codegen/templates/` by `build.rs`. Serves callers with no
 // filesystem (WASM) from the same tree the filesystem loader walks.

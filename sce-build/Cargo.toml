@@ -206,6 +206,10 @@ rustix = { version = "1", features = ["process", "fs"] }
 # the digest `sce-codegen verify-generator` recomputes come from one
 # implementation of one algorithm.
 sha2 = { workspace = true }
+# It reads the names the templates and the runtimes write into a generated type
+# by the patterns `src/template_names.rs` holds, which the library reads a
+# rendered file by.
+regex = "1"
 
 [features]
 # `xsd` is on by default so every native build validates at the parser entry

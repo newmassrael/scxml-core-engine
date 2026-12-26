@@ -11,6 +11,7 @@ use crate::forge::symbol_mangling;
 use crate::model::SCXMLModel;
 use crate::run_time_files::TemplateFile;
 use crate::template_lexing::Syntax;
+use crate::template_names::transition_function_template;
 use minijinja::Environment;
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -164,22 +165,7 @@ impl ScriptEngineTarget {
     }
 }
 
-/// Target language for code generation.
-///
-/// `C11` is the embedded MCU backend per SCE Protocol-Synthesis RFC §synth-5-J-1.
-/// Enum membership lets every dispatch site handle the C11 case
-/// explicitly rather than silently routing C11 through a more
-/// permissive arm.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Language {
-    Rust,
-    Cpp,
-    Kotlin,
-    Go,
-    Python,
-    C11,
-    Swift,
-}
+pub use crate::language::Language;
 
 impl Language {
     /// Whether a deployment's capacities size this backend's generated tree
@@ -210,49 +196,6 @@ impl Language {
             Language::Rust | Language::C11 | Language::Cpp => true,
             Language::Swift => cfg!(feature = "swift-reader"),
             Language::Kotlin | Language::Go | Language::Python => false,
-        }
-    }
-
-    /// Every backend, in the canonical order used wherever a run spans
-    /// all of them (the `check` sweep, the codegen-matrix coverage
-    /// tests, the manifest schema's language enum).
-    ///
-    /// A seventh backend lands here once and every all-backends site
-    /// widens with it. The alternative — each site restating the six —
-    /// is how a new backend ends up covered by some of them and
-    /// silently skipped by the rest.
-    pub const ALL: &'static [Language] = &[
-        Language::Rust,
-        Language::Cpp,
-        Language::Kotlin,
-        Language::Go,
-        Language::Python,
-        Language::C11,
-        Language::Swift,
-    ];
-
-    /// Subdirectory of `tools/codegen/templates/` holding this
-    /// language's templates, or `""` when they live at the tree root.
-    ///
-    /// Single source of truth for template scoping: the filesystem
-    /// loader joins it onto the tree root, and
-    /// [`crate::template_registry::embedded_templates_for`] strips it from the
-    /// embedded registry's names. Both derive the same scope from this
-    /// one match, so a new backend cannot be reachable from one source
-    /// and not the other.
-    ///
-    /// C++ and C11 return the root: every backend shares
-    /// `license_header.jinja2` there, while the C11 statechart templates
-    /// live under `c/`, so both layers have to be visible in one pass.
-    pub fn template_subdir(self) -> &'static str {
-        match self {
-            Language::Rust => "rust",
-            Language::Cpp => "",
-            Language::Kotlin => "kotlin",
-            Language::Go => "go",
-            Language::Python => "python",
-            Language::C11 => "",
-            Language::Swift => "swift",
         }
     }
 
@@ -362,24 +305,6 @@ impl Language {
             .filter_map(|other| other.template_owned_subdir())
             .filter(|subdir| Some(*subdir) != self.template_owned_subdir())
             .collect()
-    }
-
-    /// The identifier [`FromStr`](std::str::FromStr) accepts for this
-    /// language, and the one a caller should present.
-    ///
-    /// `FromStr` also accepts aliases (`c++`, `kt`, `golang`); this is
-    /// the spelling to round-trip through, so a caller enumerating
-    /// languages emits something the parser is guaranteed to take back.
-    pub fn canonical_name(self) -> &'static str {
-        match self {
-            Language::Rust => "rust",
-            Language::Cpp => "cpp",
-            Language::Kotlin => "kotlin",
-            Language::Go => "go",
-            Language::Python => "python",
-            Language::C11 => "c11",
-            Language::Swift => "swift",
-        }
     }
 
     /// Which language the script engine this backend's output needs must
@@ -5500,25 +5425,6 @@ pub struct TransitionFunctionNaming<'a> {
 /// [`crate::reader_names::reserved`] holds it off them.
 pub(crate) const TRANSITION_FUNCTION_C_INFIX: &str = "_transition_function";
 
-/// The template that renders `language`'s transition function, named as that
-/// language's templates address it ([`crate::template_registry::embedded_templates_for`]).
-///
-/// Every one of them writes a file of its own whose names live in a scope of
-/// their own, never in the machine's type ([`TransitionFunctionTarget`]), so
-/// [`crate::reader_names::reserved`] does not read them as the machine's
-/// members.
-pub(crate) fn transition_function_template(language: Language) -> &'static str {
-    match language {
-        Language::Rust => "transition_function.rs.jinja2",
-        Language::Cpp => "transition_function.jinja2",
-        Language::C11 => "c/transition_function.h.jinja2",
-        Language::Go => "transition_function.go.jinja2",
-        Language::Kotlin => "transition_function.kt.jinja2",
-        Language::Python => "transition_function.py.jinja2",
-        Language::Swift => "transition_function.swift.jinja2",
-    }
-}
-
 /// One backend's transition function: the template that renders it, the file
 /// it is written to (relative to the output directory), and the names the
 /// template is handed, each computed here once.
@@ -9773,7 +9679,7 @@ type RewrittenTemplates = HashMap<Syntax, HashMap<String, Arc<str>>>;
 /// Computed once per process for each text and syntax. The rewrite is a
 /// function of those two alone — the property [`register_template`]'s own
 /// paragraph rests on — and it is the costly part of loading a template, which
-/// classifies every character several times over. `generate-w3c` builds a
+/// reads every character of it. `generate-w3c` builds a
 /// fresh environment for each of its 202 documents, and `forge_conformance`
 /// one for each of its compiles, so recomputing it paid that cost once per
 /// document for text that had not changed. Measured 2026-09-24 with a debug
@@ -9797,21 +9703,19 @@ fn rewritten_template(
         return Ok(text);
     }
 
-    let encoded = crate::comment_text::encode_template_comments(content, syntax).into_owned();
-    let encoded =
-        crate::literal_text::encode_template_literals(&encoded, syntax).map_err(|sites| {
-            minijinja::Error::new(
-                minijinja::ErrorKind::InvalidOperation,
-                format!(
-                    "{name} writes a value into a raw string literal:\n  {}",
-                    sites
-                        .iter()
-                        .map(|s| s.to_string())
-                        .collect::<Vec<_>>()
-                        .join("\n  ")
-                ),
-            )
-        })?;
+    let encoded = crate::literal_text::encode_template(content, syntax).map_err(|sites| {
+        minijinja::Error::new(
+            minijinja::ErrorKind::InvalidOperation,
+            format!(
+                "{name} writes a value into a raw string literal:\n  {}",
+                sites
+                    .iter()
+                    .map(|s| s.to_string())
+                    .collect::<Vec<_>>()
+                    .join("\n  ")
+            ),
+        )
+    })?;
     let text: Arc<str> = Arc::from(encoded.as_ref());
     memo.lock()
         .unwrap_or_else(PoisonError::into_inner)

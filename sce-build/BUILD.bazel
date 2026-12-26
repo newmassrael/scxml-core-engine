@@ -40,16 +40,23 @@ filegroup(
     ]),
 )
 
-# The build script names the generator by the digest of its witness and compiles
-# in the templates, the schemas and the standard library, each from the copy it
-# is given here: the witness of every package that holds a member of it, and the
+# The build script names the generator by the digest of its witness, compiles in
+# the templates, the schemas and the standard library, and reads off the
+# templates and the runtimes the names they write, each from the copy it is
+# given here: the witness of every package that holds a member of it, and the
 # run-time files. `CARGO_MANIFEST_DIR` is this package in the directory those
 # files are laid out in, so the script finds them where it finds them in a
 # checkout.
 cargo_build_script(
     name = "build_script",
     srcs = ["build.rs"],
-    compile_data = ["src/generator_witness.rs"],
+    # The modules of the library the script compiles by path.
+    compile_data = [
+        "src/generator_witness.rs",
+        "src/language.rs",
+        "src/template_lexing.rs",
+        "src/template_names.rs",
+    ],
     crate_features = _FEATURES,
     data = [
         ":witness",
@@ -71,7 +78,10 @@ cargo_build_script(
     edition = "2021",
     pkg_name = "sce-build",
     version = "0.1.0",
-    deps = crate_deps(["sha2"]),
+    deps = crate_deps([
+        "regex",
+        "sha2",
+    ]),
 )
 
 rust_library(

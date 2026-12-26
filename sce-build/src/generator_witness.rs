@@ -25,7 +25,8 @@ use std::path::{Path, PathBuf};
 /// The rest are files outside this package that the generator compiles in,
 /// so an edit to one changes what it emits: the harnesses and base classes
 /// `w3c_suite.rs` writes beside the W3C machines, the runtimes' policy
-/// sources and the script helpers a backend embeds, the SCXML content model
+/// sources whose names the build script reads (`template_names.rs`), the
+/// script helpers a backend embeds, the SCXML content model
 /// the Interpreter's parser reads as well (`crate::scxml_content_model`), the
 /// modules and configurations of the connectors whose promises a binding or a
 /// keyed pool of a deployment names (`crate::formal::requires`), the mapping a

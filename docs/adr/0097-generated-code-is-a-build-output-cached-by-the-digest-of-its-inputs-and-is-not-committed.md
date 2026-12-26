@@ -1581,6 +1581,34 @@ Not measured when this was written: what recording takes without the wait.
 
 *Rollback*: revert.
 
+## Amendment (2026-12-26): the generator reads its own text while it is built
+
+A generation is a process of its own, so whatever the generator works out before it reads a document is worked out once
+for each file of a tree. Measured 2026-12-26 with the generator's dependencies compiled at level 1: a generation of
+`rust-integration` took 319 ms of processor time and one of `rust-static-datamodel` 333 ms, and 84 % and 66 % of it
+went into reading the generator's own templates. They were read for the names they write into a generated type, which a
+variable of the document may not take in any of the seven languages, and each template a generation loads was read again
+to encode the values it writes.
+
+- **The names are read when the generator is built.** They are a function of the templates and of four runtime sources,
+  which are all compiled in, so `sce-build/build.rs` reads them and compiles the names in. It reads them by the code
+  the library reads a rendered file by: `language.rs`, `template_lexing.rs` and `template_names.rs` name nothing else
+  of the crate, and the build script compiles them by their paths. A runtime source is read from the copy of a member of
+  the generator's witness, so an edit of one builds the generator again as an edit of a template does.
+- **A template is read once when it is loaded.** The pass that encodes a value written into a comment and the pass that
+  encodes one written into a literal choose their places from one reading. The reading asks its rules only at a
+  character one of them can open with.
+- **The encoded templates are not compiled in.** A second copy of each template for each language that loads it would
+  add 6.6 MB to every binary that links the generator, the browser's among them.
+- **What holds it.** `the_names_the_build_wrote_are_those_the_templates_hold` in `sce-build/src/reader_names.rs` reads
+  the names again and compares; `one_reading_encodes_what_the_two_passes_encode` in `sce-build/src/literal_text.rs` and
+  `a_character_nothing_opens_with_is_passed_over_and_no_other` in `sce-build/src/template_lexing.rs` compare the one
+  reading with the two passes and the skip with a reading of every character, over every template.
+
+Not measured when this was written: what a generation takes with it, and what the reading adds to building the generator.
+
+*Rollback*: revert.
+
 ## References
 
 - `scripts/regen_all_committed_trees.sh`, `scripts/lib/sce_generated_tree.sh`, `bx.toml` `[actions.regen-*]` and

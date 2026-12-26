@@ -32,7 +32,8 @@
 //!
 //! The names a generated type already carries are read off the templates
 //! that emit it and the runtime type it extends, not listed by hand: a
-//! member added to a template is reserved by the same edit.
+//! member added to a template is reserved by the same edit. The build script
+//! reads them (`crate::template_names`), so a generation finds them read.
 //! `sce-build/tests/reader_names.rs` renders real documents in every
 //! backend and checks that each member the output defines is reserved.
 
@@ -44,6 +45,12 @@ use serde::Serialize;
 
 use crate::filters;
 use crate::generator::Language;
+use crate::template_lexing::{classify, Syntax};
+pub use crate::template_names::{code_only, Reserved};
+use crate::template_names::{
+    regex, scan_code, set_of, unqualified_type_names, without_c_tags, ReservedTable,
+    TemplateNamesTable,
+};
 
 /// Each backend's spelling of one variable's reader.
 ///
@@ -869,66 +876,17 @@ fn is_c_preprocessor_name(spelled: &str) -> bool {
         || C_LIBRARY_MACRO_FAMILIES.is_match(spelled)
 }
 
-/// The character a template tag is blanked to before a template is read for
-/// the type names it writes ([`c_type_names`]): no identifier holds it, and a
-/// name beside it is built from the document, through the tag.
-const TEMPLATE_TAG: char = '\u{1}';
+// The names the build script read off the templates and the runtimes compiled
+// into this generator ([`crate::template_names`]).
+include!(concat!(env!("OUT_DIR"), "/template_names.rs"));
 
-/// Every name of the shape a C type name has (a letter first, `_t` last:
-/// `size_t`, `irq_state_t`) that `code` writes where a scope's ordinary
-/// identifiers are looked up, which is where a variable, a parameter or a
-/// member of the same name would be found in its place. A name after `.`,
-/// `->` or `::` is a member or is qualified, and a name before `::` is looked
-/// up among namespaces and types alone, so none of them is one. A name beside
-/// [`TEMPLATE_TAG`] is built from the document, and a name beginning `sce_` is
-/// the runtime's, in the space docs/adr/0213 D13 refuses a document's name.
-fn unqualified_type_names(code: &str, into: &mut BTreeSet<String>) {
-    static WORD: LazyLock<Regex> = LazyLock::new(|| regex(r"[A-Za-z_][A-Za-z0-9_]*"));
-    for found in WORD.find_iter(code) {
-        let name = found.as_str();
-        let shaped = name.len() > 2
-            && name.ends_with("_t")
-            && name.starts_with(|c: char| c.is_ascii_alphabetic());
-        if !shaped || name.to_ascii_lowercase().starts_with("sce_") {
-            continue;
-        }
-        let before = &code[..found.start()];
-        let after = &code[found.end()..];
-        let qualified_or_built = before.ends_with('.')
-            || before.ends_with("->")
-            || before.ends_with("::")
-            || before.ends_with(TEMPLATE_TAG)
-            || after.starts_with("::")
-            || after.starts_with(TEMPLATE_TAG);
-        if !qualified_or_built {
-            into.insert(name.to_string());
-        }
-    }
-}
-
-/// Whether the template `name` (its path under the template tree) writes
-/// `language`'s code: C11's machine and forge templates, its mesh router's and
-/// its shared macros, and C++'s, whose machine templates are the tree's root
-/// files and its action templates.
-fn writes_c_family(language: Language, name: &str) -> bool {
-    match language {
-        Language::C11 => {
-            name.starts_with("c/")
-                || name.starts_with("forge/c/")
-                || name.starts_with("mesh_router/c/")
-                || name.starts_with("_macros/c_")
-        }
-        Language::Cpp => {
-            !name.contains('/')
-                || name.starts_with("forge/cpp/")
-                || name.starts_with("mesh/cpp/")
-                || name.starts_with("_macros/cpp_")
-                || name.starts_with("actions/")
-        }
-        Language::Rust | Language::Kotlin | Language::Go | Language::Python | Language::Swift => {
-            false
-        }
-    }
+/// The row of `language` in a table the build script wrote one row a language
+/// of.
+fn row_of<T>(rows: &'static [(&'static str, T)], language: Language) -> &'static T {
+    rows.iter()
+        .find(|(name, _)| *name == language.canonical_name())
+        .map(|(_, row)| row)
+        .expect("the build script writes a row for every language a table is asked for")
 }
 
 /// The type names a generated C11 or C++ translation unit writes unqualified
@@ -942,7 +900,7 @@ fn writes_c_family(language: Language, name: &str) -> bool {
 ///
 /// Read from what the generator writes, never listed: every C-family template
 /// of the backend, its comments, its literals and its template tags blanked
-/// ([`unqualified_type_names`]), and the type [`crate::forge::generator`]
+/// ([`crate::template_names`]), and the type [`crate::forge::generator`]
 /// spells each scalar `sce:type` as. A type a template or the spelling comes
 /// to write is held here with no edit, and
 /// `every_type_name_a_c_output_writes_unqualified_is_held`
@@ -951,9 +909,6 @@ pub fn c_type_names(language: Language) -> &'static BTreeSet<String> {
     /// How a C-family backend spells a scalar `sce:type`.
     type ScalarSpelling = fn(&crate::forge::model::SceType) -> &'static str;
     static NAMES: LazyLock<BTreeMap<&'static str, BTreeSet<String>>> = LazyLock::new(|| {
-        static TAG: LazyLock<Regex> =
-            LazyLock::new(|| regex(r"(?s)\{\{.*?\}\}|\{%.*?%\}|\{#.*?#\}"));
-        let blank = TEMPLATE_TAG.to_string();
         // Each C-family backend with the spelling of a scalar type it writes.
         let spellings: [(Language, ScalarSpelling); 2] = [
             (Language::C11, crate::forge::generator::c_type),
@@ -962,19 +917,7 @@ pub fn c_type_names(language: Language) -> &'static BTreeSet<String> {
         spellings
             .into_iter()
             .map(|(language, spell)| {
-                let mut names = BTreeSet::new();
-                let syntax = crate::template_lexing::Syntax::of_language(language);
-                for (name, template) in crate::template_registry::scope_of("") {
-                    if !writes_c_family(language, name) {
-                        continue;
-                    }
-                    let code = code_only(
-                        template,
-                        &crate::template_lexing::classify_template(template, syntax),
-                    );
-                    let code = TAG.replace_all(&code, blank.as_str());
-                    unqualified_type_names(&without_c_tags(&code), &mut names);
-                }
+                let mut names = set_of(row_of(TEMPLATE_NAMES.c_type_names, language));
                 for ty in crate::forge::model::SceType::SCALAR_ATTR_NAMES
                     .iter()
                     .copied()
@@ -993,8 +936,8 @@ pub fn c_type_names(language: Language) -> &'static BTreeSet<String> {
 /// The type names `source`, a generated C11 or C++ file, writes unqualified,
 /// read as [`c_type_names`] reads a template: what a test holds to that set.
 pub fn c_type_names_written(language: Language, source: &str) -> BTreeSet<String> {
-    let syntax = crate::template_lexing::Syntax::of_language(language);
-    let code = code_only(source, &crate::template_lexing::classify(source, syntax));
+    let syntax = Syntax::of_language(language);
+    let code = code_only(source, &classify(source, syntax));
     let mut names = BTreeSet::new();
     unqualified_type_names(&without_c_tags(&code), &mut names);
     names
@@ -1184,251 +1127,6 @@ pub fn reserved_in(name: &str, spellings: &Spellings) -> Option<(&'static str, S
         })
 }
 
-/// What a type already defines: exact names, and the prefixes of names it
-/// builds from document ids (`history_<state>`, `on_entry_<state>`), which a
-/// reader spelled with that prefix could meet.
-#[derive(Debug, Default)]
-pub struct Reserved {
-    pub names: BTreeSet<String>,
-    pub prefixes: BTreeSet<String>,
-    /// Names built from the machine's own name — a C++ constructor is
-    /// `<machine>()` and `<machine>Policy()` — kept as the suffix after it.
-    pub machine_suffixes: BTreeSet<String>,
-}
-
-impl Reserved {
-    /// Whether `name` is taken on a type generated for `machine`.
-    pub fn covers(&self, name: &str, machine: &str) -> bool {
-        self.names.contains(name)
-            || self
-                .prefixes
-                .iter()
-                .any(|p| name.len() > p.len() && name.starts_with(p.as_str()))
-            || name
-                .strip_prefix(machine)
-                .is_some_and(|suffix| self.machine_suffixes.contains(suffix))
-    }
-
-    /// Collect every match of `pattern`'s group 1 in `text`. A match
-    /// followed directly by a template expression is the fixed half of a
-    /// name built from the document, and is kept as a prefix.
-    fn scrape(&mut self, text: &str, pattern: &Regex) {
-        for caps in pattern.captures_iter(text) {
-            let m = caps
-                .get(1)
-                .expect("reserved-member patterns capture group 1");
-            let name = m.as_str().trim_start_matches("r#");
-            if text[m.end()..].starts_with("{{") {
-                self.prefixes.insert(name.to_string());
-            } else {
-                self.names.insert(name.to_string());
-            }
-        }
-    }
-}
-
-/// The runtime type each backend's generated machine extends or
-/// implements, whose members a reader would hide or duplicate.
-const RUST_RUNTIME_POLICY: &str = checkout_file!("backends/rust/runtime/src/policy.rs");
-const KOTLIN_RUNTIME_ENGINE: &str = checkout_file!(
-    "backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt"
-);
-const PYTHON_RUNTIME_POLICY: &str = checkout_file!("backends/python/runtime/sce_runtime/policy.py");
-const CPP_RUNTIME_ENGINE: &str = checkout_file!("sce/include/static/StaticExecutionEngine.h");
-
-/// The templates a backend's generated type is emitted from — the backend's
-/// own directory, read through the registry the generator loads from.
-///
-/// The transition function's template is not one of them: it writes a file of
-/// its own whose names live in a module, package or namespace of their own, so
-/// its `size` or `transition` is no member a reader could hide. Read as the
-/// machine's, it refused C++ the published `size` a document declared. C11's
-/// one namespace is held apart by the prefix [`reserved`] adds instead.
-fn backend_templates(language: Language) -> Vec<&'static str> {
-    let transition_function = crate::generator::transition_function_template(language);
-    crate::template_registry::embedded_templates_for(language)
-        .into_iter()
-        .filter(|(name, _)| *name != transition_function)
-        .filter(|(name, _)| match language {
-            // Both load the whole tree; C++ owns the root files and C11 `c/`.
-            Language::Cpp => !name.contains('/'),
-            Language::C11 => name.starts_with("c/"),
-            Language::Rust
-            | Language::Kotlin
-            | Language::Go
-            | Language::Python
-            | Language::Swift => !name.starts_with("_macros/"),
-        })
-        .map(|(_, content)| content)
-        .collect()
-}
-
-/// `source` with every comment and literal blanked, so a scan for member
-/// names reads definitions and not the prose explaining them. Template tags
-/// are code, and stay: C11's names are spelled through them.
-pub fn code_only(source: &str, classes: &[crate::template_lexing::Class]) -> String {
-    source
-        .chars()
-        .zip(classes)
-        .map(|(c, class)| match class {
-            crate::template_lexing::Class::Code => c,
-            _ if c == '\n' => '\n',
-            _ => ' ',
-        })
-        .collect()
-}
-
-fn regex(pattern: &str) -> Regex {
-    Regex::new(pattern).expect("reserved-member patterns are fixed and must compile")
-}
-
-/// What a member definition looks like in each backend's source — a
-/// function, and a field where the language keeps fields in one namespace
-/// with methods. Deliberately loose: a name reserved that the type does not
-/// carry costs one reader for an unusual variable name, while a member
-/// missed is generated code that does not compile.
-///
-/// C11 is absent: its names are free functions and typedefs spelled with the
-/// machine's symbol prefix, which [`scan_template`] and [`rendered_members`]
-/// each build from what they are reading.
-fn member_patterns(language: Language) -> Vec<Regex> {
-    match language {
-        Language::Rust => vec![regex(r"\bfn\s+((?:r#)?[A-Za-z_][A-Za-z0-9_]*)")],
-        // A definition, a declaration or a call: every unqualified name
-        // followed by `(` that is not reached through `.`, `->` or `::`,
-        // and every name ending in `_`, which is how the policy spells its
-        // data members.
-        Language::Cpp => vec![
-            regex(r"(?:^|[^.:>A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*)\s*\("),
-            regex(r"\b([A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)*_)(?:[^A-Za-z0-9_]|\{\{)"),
-        ],
-        Language::Kotlin => vec![regex(r"\bfun\s+(?:<[^>]*>\s*)?([A-Za-z_][A-Za-z0-9_]*)")],
-        // Methods, and the properties of the policy class. Swift keeps a type's
-        // properties and methods in one namespace, and the class body is written
-        // at one indent, so a `var` or `let` at that indent is a member, where one
-        // deeper is a local.
-        Language::Swift => vec![
-            regex(r"\bfunc\s+(?:<[^>]*>\s*)?`?([A-Za-z_][A-Za-z0-9_]*)"),
-            regex(
-                r"(?m)^    (?:(?:public|private|fileprivate|internal|final|static|lazy)\s+)*(?:var|let)\s+`?([A-Za-z_][A-Za-z0-9_]*)",
-            ),
-        ],
-        // Methods; the policy struct's fields are read from its body alone
-        // (`GO_POLICY_FIELD`), because a package-level constant shares no
-        // namespace with a method and the same line shape declares one.
-        Language::Go => vec![regex(r"func\s*\([^)]*\)\s*([A-Z][A-Za-z0-9_]*)")],
-        // Methods, and instance attributes, which shadow a method of the
-        // same name. An attribute a template builds from the document
-        // (`self._invoke_starts_{{ invoke_info.field_suffix }}: int = 0`, one
-        // per invoke) is matched through its template tags, so its fixed half
-        // is kept as a prefix as a method's is.
-        Language::Python => vec![
-            regex(r"\bdef\s+([A-Za-z_][A-Za-z0-9_]*)"),
-            regex(
-                r"\bself\.([A-Za-z_][A-Za-z0-9_]*)(?:\{\{[^}]*\}\}[A-Za-z0-9_]*)*\s*(?::[^=\n]*)?=",
-            ),
-        ],
-        Language::C11 => Vec::new(),
-    }
-}
-
-/// The body of each Go policy struct in `code` — rendered, or in a template
-/// whose type name is `{{ machine_name }}Policy` — and a field line inside
-/// one.
-static GO_POLICY_STRUCT: LazyLock<Regex> = LazyLock::new(|| {
-    regex(r"(?s)type\s+(?:\{\{[^}]*\}\}|[A-Za-z0-9_])*Policy\s+struct\s*\{(.*?)\n\}")
-});
-static GO_POLICY_FIELD: LazyLock<Regex> =
-    LazyLock::new(|| regex(r"(?m)^\s+([A-Z][A-Za-z0-9_]*)\s+[\[\]*A-Za-z]"));
-
-/// Scan `code` for the members `language`'s patterns name, and — for Go —
-/// the fields of every policy struct in it.
-fn scan_code(language: Language, code: &str, into: &mut Reserved) {
-    for pattern in &member_patterns(language) {
-        into.scrape(code, pattern);
-    }
-    if language == Language::Go {
-        for body in GO_POLICY_STRUCT.captures_iter(code) {
-            into.scrape(&body[1], &GO_POLICY_FIELD);
-        }
-    }
-}
-
-/// A C tag, the name after `struct`, `union` or `enum`, is in a name space of
-/// its own (C11 6.2.3), apart from the ordinary identifiers a reader function
-/// is one of: `struct m_links` and a reader `m_links` are two names, while the
-/// typedef `m_links_t` is one a reader meets. A tag is spelled through template
-/// tags in a template and as a plain name once rendered, and both are blanked.
-static C_TAG: LazyLock<Regex> =
-    LazyLock::new(|| regex(r"\b(struct|union|enum)\s+(?:\{\{[^}]*\}\}|[A-Za-z0-9_])+"));
-
-/// `code` with the name each C tag declares or refers to removed, keeping the
-/// keyword, so a C11 scan reads the ordinary identifiers alone.
-fn without_c_tags(code: &str) -> std::borrow::Cow<'_, str> {
-    C_TAG.replace_all(code, "$1")
-}
-
-/// Scan one template of `language`'s for the names its generated type
-/// carries.
-fn scan_template(language: Language, template: &str, into: &mut Reserved) {
-    let syntax = crate::template_lexing::Syntax::of_language(language);
-    let code = code_only(
-        template,
-        &crate::template_lexing::classify_template(template, syntax),
-    );
-    match language {
-        Language::C11 => {
-            // `<prefix><machine>_<name>`, spelled either as the two tags or
-            // through a `{% set %}` binding of them (`_t` in microstep).
-            let mut spellings = vec![r"csym_prefix\s*\}\}\{\{\s*model\.name".to_string()];
-            let lines: Vec<&str> = template.lines().collect();
-            for binding in crate::template_lexing::set_bindings(&lines) {
-                if binding.value.contains("csym_prefix") && binding.value.contains("model.name") {
-                    spellings.push(regex::escape(&binding.name));
-                }
-            }
-            let pattern = regex(&format!(
-                r"\{{\{{\s*(?:{})\s*\}}\}}_([A-Za-z0-9_]+)",
-                spellings.join("|")
-            ));
-            into.scrape(&without_c_tags(&code), &pattern);
-        }
-        Language::Cpp => {
-            scan_code(language, &code, into);
-            // `<machine>()` and `<machine>Policy()` — constructors, named by
-            // the document.
-            static MACHINE_MEMBER: LazyLock<Regex> =
-                LazyLock::new(|| regex(r"\{\{\s*model\.name\s*\}\}([A-Za-z0-9_]*)\s*\("));
-            for caps in MACHINE_MEMBER.captures_iter(&code) {
-                into.machine_suffixes.insert(caps[1].to_string());
-            }
-        }
-        Language::Kotlin => {
-            scan_code(language, &code, into);
-            // A dispatch or a table the Kotlin templates write through
-            // `kotlin/dispatch.kt.jinja2` is split into parts named
-            // `<name>Part<n>`, so a call names members its own text does not
-            // spell: a literal name reserves `<name>Part`, and a name the call
-            // builds from the document (`"<name>" ~ …`) its fixed half, as a
-            // function spelled through a template tag does.
-            static BOUNDED_CALL: LazyLock<Regex> = LazyLock::new(|| {
-                regex(r#"\bbounded_(?:when|map)\(\s*"([A-Za-z_][A-Za-z0-9_]*)"(\s*~)?"#)
-            });
-            for caps in BOUNDED_CALL.captures_iter(&code) {
-                let name = &caps[1];
-                if caps.get(2).is_some() {
-                    into.prefixes.insert(name.to_string());
-                } else {
-                    into.prefixes.insert(format!("{name}Part"));
-                }
-            }
-        }
-        Language::Rust | Language::Go | Language::Python | Language::Swift => {
-            scan_code(language, &code, into)
-        }
-    }
-}
-
 /// The member names a generated source file defines, read the way
 /// [`reserved`] reads the templates: `source` is rendered output, scanned as
 /// code alone. C11 spells its names through template tags that rendering
@@ -1439,8 +1137,8 @@ fn scan_template(language: Language, template: &str, into: &mut Reserved) {
 /// a member built from a document id, invisible in the template text, is
 /// found reserved by prefix or not at all.
 pub fn rendered_members(language: Language, source: &str, c11_symbols: &str) -> BTreeSet<String> {
-    let syntax = crate::template_lexing::Syntax::of_language(language);
-    let code = code_only(source, &crate::template_lexing::classify(source, syntax));
+    let syntax = Syntax::of_language(language);
+    let code = code_only(source, &classify(source, syntax));
     let mut found = Reserved::default();
     if language == Language::C11 {
         let pattern = regex(&format!(r"\b{}([A-Za-z0-9_]+)", regex::escape(c11_symbols)));
@@ -1451,35 +1149,13 @@ pub fn rendered_members(language: Language, source: &str, c11_symbols: &str) -> 
     found.names
 }
 
-/// The members a generated type of `language` inherits from its runtime, the
-/// half of [`reserved`] no template spells.
-fn scan_runtime(language: Language, reserved: &mut Reserved) {
-    let runtime = match language {
-        Language::Rust => RUST_RUNTIME_POLICY,
-        Language::Kotlin => KOTLIN_RUNTIME_ENGINE,
-        Language::Python => PYTHON_RUNTIME_POLICY,
-        Language::Cpp => CPP_RUNTIME_ENGINE,
-        // Go's policy fields are read from its templates (`GO_POLICY_STRUCT`),
-        // C11 spells its names through the template tags, and Swift has no
-        // runtime type for a machine to extend yet.
-        Language::Go | Language::C11 | Language::Swift => return,
-    };
-    let syntax = crate::template_lexing::Syntax::of_language(language);
-    let code = code_only(runtime, &crate::template_lexing::classify(runtime, syntax));
-    scan_code(language, &code, reserved);
-}
-
 /// The members each backend's generated type carries.
 pub fn reserved(language: Language) -> &'static Reserved {
     static RESERVED: LazyLock<BTreeMap<&'static str, Reserved>> = LazyLock::new(|| {
         Language::ALL
             .iter()
             .map(|&language| {
-                let mut reserved = Reserved::default();
-                for template in backend_templates(language) {
-                    scan_template(language, template, &mut reserved);
-                }
-                scan_runtime(language, &mut reserved);
+                let mut reserved = row_of(TEMPLATE_NAMES.members, language).read();
                 if language == Language::Cpp {
                     // The rows a policy holds are written with the macros of the
                     // C runtime's headers (`SCE_STATE_ROW`, `SCE_ENTRY_STEP`,
@@ -1542,99 +1218,9 @@ pub(crate) fn kotlin_machine_holds_property(name: &str) -> bool {
 /// The properties [`kotlin_machine_holds_property`] answers from, whole: a test
 /// of every name the generator gives a machine asks for each of them.
 pub(crate) fn kotlin_machine_properties() -> &'static BTreeSet<String> {
-    static HELD: LazyLock<BTreeSet<String>> = LazyLock::new(|| {
-        // A member of the class body: indented one level, `val` or `var`, after
-        // modifiers. The engine's `private` ones are not a subclass's to meet and
-        // are left out by not being among the modifiers; the template's are
-        // members of the generated class itself, so they count.
-        let inherited = regex(
-            r"(?m)^    (?:(?:open|protected|internal|public|override|lateinit|abstract|final)\s+)*(?:val|var)\s+([A-Za-z_][A-Za-z0-9_]*)\b",
-        );
-        let own = regex(
-            r"(?m)^    (?:(?:private|open|protected|internal|public|override|lateinit|final)\s+)*(?:val|var)\s+([A-Za-z_][A-Za-z0-9_]*)\b",
-        );
-        let syntax = crate::template_lexing::Syntax::of_language(Language::Kotlin);
-        let mut held = BTreeSet::new();
-        // The engine's file opens with other declarations, whose constructor
-        // parameters are written the way a member is; the class is the last of it.
-        let engine = KOTLIN_RUNTIME_ENGINE
-            .find("abstract class StateMachineEngine")
-            .map(|at| &KOTLIN_RUNTIME_ENGINE[at..])
-            .expect("the Kotlin runtime declares StateMachineEngine");
-        let code = code_only(engine, &crate::template_lexing::classify(engine, syntax));
-        for caps in inherited.captures_iter(&code) {
-            held.insert(caps[1].to_string());
-        }
-        for template in backend_templates(Language::Kotlin) {
-            let code = code_only(
-                template,
-                &crate::template_lexing::classify_template(template, syntax),
-            );
-            for caps in own.captures_iter(&code) {
-                held.insert(caps[1].to_string());
-            }
-        }
-        held
-    });
+    static HELD: LazyLock<BTreeSet<String>> =
+        LazyLock::new(|| set_of(TEMPLATE_NAMES.kotlin_properties));
     &HELD
-}
-
-/// A block of a Rust template that declares a type's functions: an `impl` or
-/// a `trait`, from its header to the brace that closes it at the left margin,
-/// which a template may write after the tag that ends a loop. Group 1 is the
-/// keyword, group 2 the rest of the header and group 3 the body.
-static RUST_TYPE_BLOCK: LazyLock<Regex> = LazyLock::new(|| {
-    regex(
-        r"(?ms)^(?:pub(?:\([a-z]+\))? )?(?:unsafe )?(impl|trait)\b(.*?)\{\n(.*?)^(?:\{%[^%\n]*%\})?\}",
-    )
-});
-
-/// The header of a [`RUST_TYPE_BLOCK`] whose type is the policy,
-/// `{{ machine_name }}Policy` with the generics it is used with or none. An
-/// `impl` for the engine of a policy names the policy inside the engine's own
-/// brackets, and is not one.
-static RUST_POLICY_HEADER: LazyLock<Regex> = LazyLock::new(|| {
-    regex(
-        r"(?:\{\{\s*machine_name\s*\}\}|\b[A-Za-z0-9_]*)Policy(?:\{\{\s*policy_generics_use\s*\}\}|<[^<>\n]*>)?\s*$",
-    )
-});
-
-/// A function written at an indent, which in a template with no block of its
-/// own is a function of the block the template is included into.
-static RUST_INDENTED_FN: LazyLock<Regex> =
-    LazyLock::new(|| regex(r"(?m)^[ \t]+[^\n]*?\bfn\s+((?:r#)?[A-Za-z_][A-Za-z0-9_]*)"));
-
-/// The body of the Rust policy struct in a template, and a field line inside
-/// one.
-static RUST_POLICY_STRUCT: LazyLock<Regex> = LazyLock::new(|| {
-    regex(
-        r"(?ms)^pub struct (?:\{\{[^}]*\}\}|[A-Za-z0-9_])*Policy(?:\{\{[^}]*\}\}|<[^<>\n]*>)?\s*\{\n(.*?)^\}",
-    )
-});
-static RUST_POLICY_FIELD: LazyLock<Regex> = LazyLock::new(|| {
-    regex(r"(?m)^[ \t]+(?:pub(?:\([a-z]+\))?\s+)?([a-z_][a-z0-9_]*)(?:\{\{[^}]*\}\})?\s*:")
-});
-
-/// `code`, a Rust template with its comments and literals blanked, split into
-/// the bodies of the blocks that declare the policy's functions and the text
-/// outside every block.
-fn rust_policy_blocks(code: &str) -> (Vec<&str>, String) {
-    let mut bodies = Vec::new();
-    let mut outside = String::new();
-    let mut last = 0;
-    for block in RUST_TYPE_BLOCK.captures_iter(code) {
-        let (Some(whole), Some(header), Some(body)) = (block.get(0), block.get(2), block.get(3))
-        else {
-            continue;
-        };
-        outside.push_str(&code[last..whole.start()]);
-        last = whole.end();
-        if &block[1] == "impl" && RUST_POLICY_HEADER.is_match(header.as_str()) {
-            bodies.push(body.as_str());
-        }
-    }
-    outside.push_str(&code[last..]);
-    (bodies, outside)
 }
 
 /// The functions a generated Rust policy has: the ones its templates write in
@@ -1649,26 +1235,8 @@ fn rust_policy_blocks(code: &str) -> (Vec<&str>, String) {
 /// that name through `taken()`. Read from the two sources [`reserved`] reads,
 /// so a function the policy gains is held here by itself.
 pub fn rust_policy_methods() -> &'static Reserved {
-    static METHODS: LazyLock<Reserved> = LazyLock::new(|| {
-        let syntax = crate::template_lexing::Syntax::of_language(Language::Rust);
-        let patterns = member_patterns(Language::Rust);
-        let mut methods = Reserved::default();
-        for template in backend_templates(Language::Rust) {
-            let code = code_only(
-                template,
-                &crate::template_lexing::classify_template(template, syntax),
-            );
-            let (bodies, outside) = rust_policy_blocks(&code);
-            for body in bodies {
-                for pattern in &patterns {
-                    methods.scrape(body, pattern);
-                }
-            }
-            methods.scrape(&outside, &RUST_INDENTED_FN);
-        }
-        scan_runtime(Language::Rust, &mut methods);
-        methods
-    });
+    static METHODS: LazyLock<Reserved> =
+        LazyLock::new(|| TEMPLATE_NAMES.rust_policy_methods.read());
     &METHODS
 }
 
@@ -1686,20 +1254,7 @@ pub(crate) fn rust_policy_holds_method(name: &str) -> bool {
 /// here by the same edit. A field built from a document id
 /// (`child_<invoke>`) is kept as its fixed half, a prefix.
 pub fn rust_policy_fields() -> &'static Reserved {
-    static FIELDS: LazyLock<Reserved> = LazyLock::new(|| {
-        let syntax = crate::template_lexing::Syntax::of_language(Language::Rust);
-        let mut fields = Reserved::default();
-        for template in backend_templates(Language::Rust) {
-            let code = code_only(
-                template,
-                &crate::template_lexing::classify_template(template, syntax),
-            );
-            for body in RUST_POLICY_STRUCT.captures_iter(&code) {
-                fields.scrape(&body[1], &RUST_POLICY_FIELD);
-            }
-        }
-        fields
-    });
+    static FIELDS: LazyLock<Reserved> = LazyLock::new(|| TEMPLATE_NAMES.rust_policy_fields.read());
     &FIELDS
 }
 
@@ -2445,6 +2000,43 @@ mod tests {
         assert!(!reserved(Language::Python).covers("_invoke_starts_", m));
     }
 
+    /// The names the build script wrote into this generator are the ones its
+    /// scans read off the templates the generator carries and the runtimes
+    /// beside it. Turns red if a table loses or misspells a name on its way in,
+    /// and if the build script read another text than the one compiled in.
+    #[test]
+    fn the_names_the_build_wrote_are_those_the_templates_hold() {
+        use crate::template_names::{self, Sources, TemplateNames};
+
+        let workspace = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let source = |path: &str| {
+            std::fs::read_to_string(workspace.join(path)).unwrap_or_else(|e| panic!("{path}: {e}"))
+        };
+        let read = TemplateNames::read(&Sources {
+            templates: &crate::template_registry::scope_of(""),
+            rust_policy: &source(template_names::RUST_RUNTIME_POLICY),
+            kotlin_engine: &source(template_names::KOTLIN_RUNTIME_ENGINE),
+            python_policy: &source(template_names::PYTHON_RUNTIME_POLICY),
+            cpp_engine: &source(template_names::CPP_RUNTIME_ENGINE),
+        });
+        let written = TemplateNames {
+            members: TEMPLATE_NAMES
+                .members
+                .iter()
+                .map(|(language, row)| (*language, row.read()))
+                .collect(),
+            c_type_names: TEMPLATE_NAMES
+                .c_type_names
+                .iter()
+                .map(|(language, row)| (*language, set_of(row)))
+                .collect(),
+            kotlin_properties: set_of(TEMPLATE_NAMES.kotlin_properties),
+            rust_policy_methods: TEMPLATE_NAMES.rust_policy_methods.read(),
+            rust_policy_fields: TEMPLATE_NAMES.rust_policy_fields.read(),
+        };
+        assert_eq!(written, read);
+    }
+
     /// An attribute built from the document is read as a prefix and a whole
     /// attribute as a name; a rendered one, whose tags are gone, as a name.
     #[test]
@@ -2481,13 +2073,20 @@ mod tests {
             if *language == Language::C11 {
                 continue;
             }
-            let template = crate::generator::transition_function_template(*language);
+            let template = crate::template_names::transition_function_template(*language);
             let (_, source) = crate::template_registry::embedded_templates_for(*language)
                 .into_iter()
                 .find(|(name, _)| *name == template)
                 .unwrap_or_else(|| panic!("{language:?} has no template named {template}"));
+            let classes =
+                crate::template_lexing::classify_template(source, Syntax::of_language(*language));
             let mut declared = Reserved::default();
-            scan_template(*language, source, &mut declared);
+            crate::template_names::scan_template(
+                *language,
+                source,
+                &code_only(source, &classes),
+                &mut declared,
+            );
             assert!(
                 !declared.names.is_empty(),
                 "{language:?}: the scan read no name from {template}, so this measures nothing"
@@ -2495,11 +2094,7 @@ mod tests {
             // The machine's own names come from its templates and from the
             // runtime it inherits: Rust's `is_final` is a `StatePolicy`
             // method, so the function's `is_final` is the machine's too.
-            let mut machine = Reserved::default();
-            for other in backend_templates(*language) {
-                scan_template(*language, other, &mut machine);
-            }
-            scan_runtime(*language, &mut machine);
+            let machine = row_of(TEMPLATE_NAMES.members, *language).read();
             let own: Vec<&String> = declared
                 .names
                 .iter()

@@ -47,8 +47,14 @@
 //! delimiter from a variable — `{{ open }}sce:req: …` — writes a comment only
 //! once rendered, so no reading of its text can call it one. Such a macro
 //! encodes its values itself.
+//!
+//! The build script compiles this file too, by its path
+//! ([`crate::template_names`]), so its code names nothing else of the crate but
+//! `language.rs`, which the build script compiles beside it.
 
-use crate::generator::Language;
+use std::borrow::Cow;
+
+use super::language::Language;
 
 /// The lexical rules of a language SCE emits. C++ and C11 share one.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Hash)]
@@ -164,6 +170,12 @@ pub fn classify(source: &str, syntax: Syntax) -> Vec<Class> {
 /// prose is a comment, and the rest is read as the emitted language with the
 /// template's tags skipped whole.
 pub fn classify_template(template: &str, syntax: Syntax) -> Vec<Class> {
+    read_template(template, syntax).1
+}
+
+/// A template's text with its own prose blanked, and the class of every
+/// character of it as [`classify_template`] answers.
+fn read_template(template: &str, syntax: Syntax) -> (Vec<char>, Vec<Class>) {
     let chars: Vec<char> = template.chars().collect();
     let prose = classify_chars(&chars, &Rules::template_prose());
     let without_prose = blank(&chars, &prose);
@@ -173,7 +185,7 @@ pub fn classify_template(template: &str, syntax: Syntax) -> Vec<Class> {
             *class = Class::Comment;
         }
     }
-    classes
+    (without_prose, classes)
 }
 
 /// A template with its own prose (`{# … #}`) blanked to spaces, and nothing
@@ -204,8 +216,7 @@ pub struct Interpolation {
 /// Tags that render nothing are not found: those inside the template's prose,
 /// and anything inside a `{% raw %}` block, whose content is text.
 pub fn interpolations(template: &str, syntax: Syntax) -> Vec<Interpolation> {
-    let text: Vec<char> = without_template_prose(template).chars().collect();
-    let classes = classify_template(template, syntax);
+    let (text, classes) = read_template(template, syntax);
     let mut found = Vec::new();
     let mut line = 1usize;
     let mut i = 0usize;
@@ -426,6 +437,29 @@ pub fn routed_through(tag: &str, filter: &str) -> String {
         "{{{{{open_control} ({}) | {filter} {close_control}}}}}",
         inner.trim()
     )
+}
+
+/// `template` with the tag at each of `sites` routed through the filter beside
+/// it ([`routed_through`]), the sites in the order of their places. Borrowed
+/// and unchanged when there is none.
+///
+/// No newline is added and each tag keeps its whitespace control, so the
+/// rendered layout is the template's and a template error still names the line
+/// its author wrote.
+pub fn with_routes<'a>(template: &'a str, sites: &[(Interpolation, &'static str)]) -> Cow<'a, str> {
+    if sites.is_empty() {
+        return Cow::Borrowed(template);
+    }
+    let chars: Vec<char> = template.chars().collect();
+    let mut out = String::with_capacity(template.len() + sites.len() * 24);
+    let mut at = 0usize;
+    for (site, filter) in sites {
+        out.extend(&chars[at..site.start]);
+        out.push_str(&routed_through(&site.tag, filter));
+        at = site.end;
+    }
+    out.extend(&chars[at..]);
+    Cow::Owned(out)
 }
 
 fn has_top_level_operator(segment: &str) -> bool {
@@ -861,10 +895,82 @@ impl Rules {
     }
 }
 
+/// The first characters of whatever a set of rules reads as something other
+/// than plain code. Most of a source is none of them, and one look here passes
+/// over such a character, where asking each rule in turn was most of what
+/// reading a template cost.
+struct Openers {
+    ascii: [bool; 128],
+    /// Whether any opener begins with a character outside ASCII.
+    others: bool,
+}
+
+impl Openers {
+    fn of(rules: &Rules) -> Openers {
+        // Destructured whole, so that a rule added to [`Rules`] is judged here:
+        // an opener left out would never be looked for.
+        let Rules {
+            line,
+            line_directives: _, // line comments, told apart once one has opened
+            block,
+            nests: _,
+            strings,
+            char_literals,
+            prose_when_line_initial: _, // strings, told apart once one has opened
+            cpp_raw,
+            rust_raw,
+            swift_raw,
+            line_splices: _,
+            opaque,
+        } = rules;
+        let mut openers = Openers {
+            ascii: [false; 128],
+            others: false,
+        };
+        let spelled = line
+            .iter()
+            .copied()
+            .chain(block.iter().map(|(open, _)| *open))
+            .chain(strings.iter().map(|string| string.delim))
+            .chain(opaque.iter().map(|(open, _)| *open))
+            .filter_map(|opener| opener.chars().next());
+        let by_shape = [
+            (*char_literals, '\''),
+            (*cpp_raw, 'R'),
+            (*rust_raw, 'r'),
+            (*swift_raw, '#'),
+        ];
+        let by_shape = by_shape
+            .into_iter()
+            .filter_map(|(reads, first)| reads.then_some(first));
+        for first in spelled.chain(by_shape) {
+            match openers.ascii.get_mut(first as usize) {
+                Some(slot) => *slot = true,
+                None => openers.others = true,
+            }
+        }
+        openers
+    }
+
+    /// Whether something the rules read may open with `c`.
+    fn hold(&self, c: char) -> bool {
+        self.ascii.get(c as usize).copied().unwrap_or(self.others)
+    }
+}
+
 fn classify_chars(s: &[char], rules: &Rules) -> Vec<Class> {
+    classify_from(s, rules, &Openers::of(rules))
+}
+
+/// [`classify_chars`], asking the rules at the characters `openers` holds.
+fn classify_from(s: &[char], rules: &Rules, openers: &Openers) -> Vec<Class> {
     let mut class = vec![Class::Code; s.len()];
     let mut i = 0usize;
     while i < s.len() {
+        if !openers.hold(s[i]) {
+            i += 1;
+            continue;
+        }
         if let Some(end) = end_of_opaque(s, i, rules) {
             i = end;
             continue;
@@ -974,9 +1080,8 @@ fn classify_chars(s: &[char], rules: &Rules) -> Vec<Class> {
 }
 
 fn mark(class: &mut [Class], start: usize, end: usize, kind: Class) {
-    for slot in class.iter_mut().take(end).skip(start) {
-        *slot = kind;
-    }
+    let end = end.min(class.len());
+    class[start..end].fill(kind);
 }
 
 /// Where an opaque span opening at `at` ends, one past its closing delimiter:
@@ -1174,6 +1279,44 @@ fn end_of_cpp_raw_string(s: &[char], at: usize) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Passing over the characters nothing opens with changes the class of no
+    /// character: every template reads the same where the rules are asked at
+    /// each of its characters. Turns red if [`Openers`] leaves out what a rule
+    /// opens with.
+    #[test]
+    fn a_character_nothing_opens_with_is_passed_over_and_no_other() {
+        let every = Openers {
+            ascii: [true; 128],
+            others: true,
+        };
+        let templates = crate::template_registry::scope_of("");
+        assert!(!templates.is_empty(), "no template is compiled in");
+        for (name, template) in templates {
+            let chars: Vec<char> = template.chars().collect();
+            for syntax in [
+                Syntax::CFamily,
+                Syntax::Go,
+                Syntax::Kotlin,
+                Syntax::Python,
+                Syntax::Rust,
+                Syntax::Swift,
+                Syntax::Ttcn3,
+            ] {
+                for rules in [syntax.rules(), syntax.rules().with_template_tags()] {
+                    assert!(
+                        classify_chars(&chars, &rules) == classify_from(&chars, &rules, &every),
+                        "{name} read as {syntax:?}"
+                    );
+                }
+            }
+            let prose = Rules::template_prose();
+            assert!(
+                classify_chars(&chars, &prose) == classify_from(&chars, &prose, &every),
+                "the prose of {name}"
+            );
+        }
+    }
 
     fn contexts(template: &str, syntax: Syntax) -> Vec<(String, Class)> {
         interpolations(template, syntax)
