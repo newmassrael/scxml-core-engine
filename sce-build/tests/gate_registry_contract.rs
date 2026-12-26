@@ -704,14 +704,15 @@ fn kotlin_gate_pairs(code: &str) -> Vec<String> {
         )
 }
 
-/// The body of the loop that runs one engine/language row.
+/// The function that runs one engine/language row: its name, and its text.
 ///
 /// Structural rather than textual, because "the gate mentions the verdict
 /// somewhere" and "the gate asks for it once per row" are different claims and
 /// only the second one is worth anything: each suite's `$REPORTS` directory is
-/// rewritten by every row, so a check hoisted out of this loop reads whichever
-/// run finished last and reports it as all four.
-fn kotlin_gate_row_loop(code: &str) -> String {
+/// rewritten by every row, so a check hoisted out of this function reads
+/// whichever run finished last and reports it as all four. That the function
+/// runs once per row is held where it is asked for.
+fn kotlin_gate_row(code: &str) -> (&str, String) {
     let lines: Vec<&str> = code.lines().collect();
     let gradle = lines
         .iter()
@@ -721,17 +722,18 @@ fn kotlin_gate_row_loop(code: &str) -> String {
              \"${row_tasks[@]}\"` (every suite's `test`, from `KOTLIN_SUITES`), which \
              is the invocation every row is built around",
         );
-    let start = lines[..gradle]
+    let (start, name) = lines[..gradle]
         .iter()
-        .rposition(|line| line.starts_with("for pair in"))
-        .expect("the gradle invocation sits inside a loop over the engine/language rows");
-    let end = start
-        + 1
-        + lines[start + 1..]
+        .enumerate()
+        .rev()
+        .find_map(|(at, line)| Some((at, line.strip_suffix("() {")?)))
+        .expect("the gradle invocation sits inside the function each row is given to");
+    let end = gradle
+        + lines[gradle..]
             .iter()
-            .position(|line| *line == "done")
-            .expect("the row loop is closed");
-    lines[start..=end].join("\n")
+            .position(|line| *line == "}")
+            .expect("the row's function is closed");
+    (name, lines[start..=end].join("\n"))
 }
 
 /// The language half of each row, refusing a row that is not a pair.
@@ -827,7 +829,8 @@ fn the_kotlin_gate_runs_every_engine_it_claims() {
     // and requires the refusal — the first time this gate's run-time logic has
     // been reachable by anything but a hand-bought red
     // (`no_shell_runner_reaches_a_gates_own_logic`). What is left for this file
-    // is the DELEGATION: that the row loop still asks, once per row.
+    // is the DELEGATION: that the function of a row still asks, and that every
+    // declared pair is given to it.
     let coverage = repo_root().join("scripts/gates/kotlin_coverage.py");
     assert!(
         coverage.is_file(),
@@ -851,14 +854,27 @@ fn the_kotlin_gate_runs_every_engine_it_claims() {
          Every row's verdict is a comparison against that set, and without it \
          there is nothing for a row to be complete with respect to."
     );
-    let rows = kotlin_gate_row_loop(&code);
+    let (row, body) = kotlin_gate_row(&code);
     assert!(
-        rows.contains("\"$KOTLIN_COVERAGE\" verdict"),
-        "⚠ the per-row coverage verdict is not asked inside the loop over \
-         KOTLIN_ENGINE_PAIRS. The reports directory holds whichever run \
+        body.contains("\"$KOTLIN_COVERAGE\" verdict"),
+        "⚠ the per-row coverage verdict is not asked inside `{row}`, which \
+         runs one row. The reports directory holds whichever run \
          finished last, so a verdict asked once at the end describes one pair \
          and vouches for all of them — and a row that ran nothing would be \
          covered by whichever row ran everything."
+    );
+    // As a part of the gate, so that a pair which is red leaves none unsaid.
+    let given = format!("sce_gate_part \"$pair\" {row} \"$pair\"");
+    assert!(
+        code.split("for pair in \"${KOTLIN_ENGINE_PAIRS[@]}\"; do")
+            .skip(1)
+            .any(|rest| rest
+                .lines()
+                .map(str::trim)
+                .take_while(|line| *line != "done")
+                .any(|line| line == given)),
+        "⚠ no loop over KOTLIN_ENGINE_PAIRS runs `{given}`, so a pair the \
+         gate declares is one nothing runs."
     );
     assert!(
         code.contains(r#"sce_gate_fail "Kotlin conformance on $engine over $language machines"#),

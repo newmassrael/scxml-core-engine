@@ -75,11 +75,13 @@ suite_tasks() {
 # (`--no-daemon`), so no daemon outside the rows' measured ones stays up. One
 # tree after another, each with every processor this gate was given for its
 # generations: the trees are few and hold hundreds of them.
-sce_gate_step "writing the Kotlin suites' trees into their modules (materializeSceTrees)"
-./gradlew --console=plain --no-daemon --max-workers=1 "-Psce.trees.jobs=$(sce_build_jobs)" \
-    materializeSceTrees >"$LOG/materialize.log" 2>&1 || {
-    tail -n 40 "$LOG/materialize.log" >&2
-    sce_gate_fail "the Kotlin suites' trees could not be written into their modules (gradle/sce-generated-trees.gradle.kts) — the reason is above"
+write_the_suite_trees() {
+    sce_gate_step "writing the Kotlin suites' trees into their modules (materializeSceTrees)"
+    ./gradlew --console=plain --no-daemon --max-workers=1 "-Psce.trees.jobs=$(sce_build_jobs)" \
+        materializeSceTrees >"$LOG/materialize.log" 2>&1 || {
+        tail -n 40 "$LOG/materialize.log" >&2
+        sce_gate_fail "the Kotlin suites' trees could not be written into their modules (gradle/sce-generated-trees.gradle.kts) — the reason is above"
+    }
 }
 
 # What this gate can honestly claim about the timestamp pin is that THIS RUN
@@ -96,7 +98,7 @@ kotlin_tree_hashes() {
     find "${roots[@]}" -type f -print0 2>/dev/null \
         | sort -z | xargs -0 -r sha256sum
 }
-TREE_BEFORE="$(kotlin_tree_hashes)"
+
 
 # Every script engine SCE offers for the ECMAScript datamodel on the JVM, not
 # just the default.
@@ -286,21 +288,23 @@ done < <(suite_dirs)
 # the selection reach the templates" check below compares a generated tree
 # against.
 COMMITTED_MACHINES="backends/kotlin/w3c/src/main/kotlin/com/sce/generated"
-[ -d "$COMMITTED_MACHINES" ] \
-    || sce_gate_fail "$COMMITTED_MACHINES is missing — the W3C suite's tree was not written into its module above, so there are no Kotlin machines for the rows below to run or to compare a generated tree against."
+ask_the_committed_language() {
+    [ -d "$COMMITTED_MACHINES" ] \
+        || sce_gate_fail "$COMMITTED_MACHINES is missing — the W3C suite's tree was not written into its module above, so there are no Kotlin machines for the rows below to run or to compare a generated tree against."
 
-PROBE_DOC="resources/150/test150.scxml"
-[ -f "$PROBE_DOC" ] \
-    || sce_gate_fail "$PROBE_DOC is missing. It is the document this gate generates to ask the manifest which script-engine language this backend emits for by default; without an answer, no row below can tell whether it needs its own tree."
-_probe_dir="$LOG/language-probe"
-mkdir -p "$_probe_dir"
-COMMITTED_LANGUAGE="$(
-    "$(sce_gate_codegen)" generate "$PROBE_DOC" -o "$_probe_dir" -l kotlin 2>/dev/null \
-        | python3 -c 'import json,sys; print(json.load(sys.stdin).get("script_engine_language",""))'
-)"
-[ -n "$COMMITTED_LANGUAGE" ] \
-    || sce_gate_fail "the manifest for $PROBE_DOC carries no \`script_engine_language\`, so the language the committed machines are emitted for is unknown. That field is present only when the document needs a script engine — if this document stopped needing one, point PROBE_DOC at one that does rather than defaulting, because every row below reads this to decide whether it must generate its own tree."
-sce_gate_step "the generator emits $COMMITTED_LANGUAGE by default, so that is what the committed machines hold"
+    PROBE_DOC="resources/150/test150.scxml"
+    [ -f "$PROBE_DOC" ] \
+        || sce_gate_fail "$PROBE_DOC is missing. It is the document this gate generates to ask the manifest which script-engine language this backend emits for by default; without an answer, no row below can tell whether it needs its own tree."
+    _probe_dir="$LOG/language-probe"
+    mkdir -p "$_probe_dir"
+    COMMITTED_LANGUAGE="$(
+        "$(sce_gate_codegen)" generate "$PROBE_DOC" -o "$_probe_dir" -l kotlin 2>/dev/null \
+            | python3 -c 'import json,sys; print(json.load(sys.stdin).get("script_engine_language",""))'
+    )"
+    [ -n "$COMMITTED_LANGUAGE" ] \
+        || sce_gate_fail "the manifest for $PROBE_DOC carries no \`script_engine_language\`, so the language the committed machines are emitted for is unknown. That field is present only when the document needs a script engine — if this document stopped needing one, point PROBE_DOC at one that does rather than defaulting, because every row below reads this to decide whether it must generate its own tree."
+    sce_gate_step "the generator emits $COMMITTED_LANGUAGE by default, so that is what the committed machines hold"
+}
 
 # At least one row must run against the committed tree, and not for tidiness:
 # the in-place regeneration those rows perform is what the tree-hash check at
@@ -308,18 +312,20 @@ sce_gate_step "the generator emits $COMMITTED_LANGUAGE by default, so that is wh
 # `COMMITTED_LANGUAGE` to the files in git. Every row overlaying its own tree
 # would leave the committed one compiled by nothing and regenerated by
 # nothing, with the gate still green.
-_committed_rows=0
-for pair in "${KOTLIN_ENGINE_PAIRS[@]}"; do
-    # `if`, not `[ … ] && …`. Under `set -e` the second form makes the loop's
-    # status that of its LAST iteration, so a final row whose language is not
-    # the committed one would end this script — silently, with no gate message
-    # — exactly when the array is arranged as it is today.
-    if [ "${pair##*:}" = "$COMMITTED_LANGUAGE" ]; then
-        _committed_rows=$((_committed_rows + 1))
-    fi
-done
-(( _committed_rows > 0 )) \
-    || sce_gate_fail "no row in KOTLIN_ENGINE_PAIRS names the committed language ($COMMITTED_LANGUAGE), so nothing regenerates the committed tree in place and the tree-hash check below would compare it against itself untouched. Add the pair for whichever engine reads $COMMITTED_LANGUAGE."
+a_row_runs_the_committed_tree() {
+    _committed_rows=0
+    for pair in "${KOTLIN_ENGINE_PAIRS[@]}"; do
+        # `if`, not `[ … ] && …`. Under `set -e` the second form makes the loop's
+        # status that of its LAST iteration, so a final row whose language is not
+        # the committed one would end this script — silently, with no gate message
+        # — exactly when the array is arranged as it is today.
+        if [ "${pair##*:}" = "$COMMITTED_LANGUAGE" ]; then
+            _committed_rows=$((_committed_rows + 1))
+        fi
+    done
+    (( _committed_rows > 0 )) \
+        || sce_gate_fail "no row in KOTLIN_ENGINE_PAIRS names the committed language ($COMMITTED_LANGUAGE), so nothing regenerates the committed tree in place and the tree-hash check below would compare it against itself untouched. Add the pair for whichever engine reads $COMMITTED_LANGUAGE."
+}
 
 # ── The shipped host defaults must accept the default artifact ─────
 #
@@ -352,43 +358,45 @@ kotlin_default_engine_of() {
     printf '%s\n' "${found%%$'\n'*}"
 }
 
-# `W3CTestBase.DEFAULT_ENGINE` — what a `./gradlew test` with no
-# `-Psce.script.engine` hands the committed machines.
-_suite_default="$(
-    kotlin_default_engine_of "conformance suite" \
-        "$KOTLIN_HARNESS/src/main/kotlin/com/sce/w3c/W3CTestBase.kt" \
-        'const val DEFAULT_ENGINE: String = "[a-z0-9]+"' \
-    | sed -E 's/.*"([a-z0-9]+)"/\1/'
-)"
+default_engines_accept_the_default_artifact() {
+    # `W3CTestBase.DEFAULT_ENGINE` — what a `./gradlew test` with no
+    # `-Psce.script.engine` hands the committed machines.
+    _suite_default="$(
+        kotlin_default_engine_of "conformance suite" \
+            "$KOTLIN_HARNESS/src/main/kotlin/com/sce/w3c/W3CTestBase.kt" \
+            'const val DEFAULT_ENGINE: String = "[a-z0-9]+"' \
+        | sed -E 's/.*"([a-z0-9]+)"/\1/'
+    )"
 
-# The Spring starter's `@ConditionalOnMissingBean` engine — what an application
-# that adds the starter and declares no bean of its own gets.
-_starter_default="$(
-    kotlin_default_engine_of "Spring starter" \
-        "backends/kotlin/spring-boot-starter/src/main/kotlin/com/sce/spring/SceAutoConfiguration.kt" \
-        'open fun scxmlScriptEngine\(\): ScxmlScriptEngine = [A-Za-z]+ScriptEngine\(\)' \
-    | sed -E 's/.*= ([A-Za-z]+)ScriptEngine\(\)/\1/' \
-    | tr '[:upper:]' '[:lower:]'
-)"
-# `QuickJSScriptEngine` lowercases to `quickjs`, which is the wire spelling
-# already; `Rhino` and `Lua` do too. A class whose name does not reduce to a
-# known engine is caught by the membership test below rather than mapped here.
+    # The Spring starter's `@ConditionalOnMissingBean` engine — what an application
+    # that adds the starter and declares no bean of its own gets.
+    _starter_default="$(
+        kotlin_default_engine_of "Spring starter" \
+            "backends/kotlin/spring-boot-starter/src/main/kotlin/com/sce/spring/SceAutoConfiguration.kt" \
+            'open fun scxmlScriptEngine\(\): ScxmlScriptEngine = [A-Za-z]+ScriptEngine\(\)' \
+        | sed -E 's/.*= ([A-Za-z]+)ScriptEngine\(\)/\1/' \
+        | tr '[:upper:]' '[:lower:]'
+    )"
+    # `QuickJSScriptEngine` lowercases to `quickjs`, which is the wire spelling
+    # already; `Rhino` and `Lua` do too. A class whose name does not reduce to a
+    # known engine is caught by the membership test below rather than mapped here.
 
-for _default in "conformance suite:$_suite_default" "Spring starter:$_starter_default"; do
-    _site="${_default%%:*}"
-    _engine="${_default##*:}"
-    [ -n "$_engine" ] \
-        || sce_gate_fail "the $_site default engine parsed to an empty name, so the pairing below would be asserted about nothing."
-    _accepted=0
-    for pair in "${KOTLIN_ENGINE_PAIRS[@]}"; do
-        if [ "$pair" = "$_engine:$COMMITTED_LANGUAGE" ]; then
-            _accepted=1
-        fi
+    for _default in "conformance suite:$_suite_default" "Spring starter:$_starter_default"; do
+        _site="${_default%%:*}"
+        _engine="${_default##*:}"
+        [ -n "$_engine" ] \
+            || sce_gate_fail "the $_site default engine parsed to an empty name, so the pairing below would be asserted about nothing."
+        _accepted=0
+        for pair in "${KOTLIN_ENGINE_PAIRS[@]}"; do
+            if [ "$pair" = "$_engine:$COMMITTED_LANGUAGE" ]; then
+                _accepted=1
+            fi
+        done
+        (( _accepted == 1 )) \
+            || sce_gate_fail "the $_site ships \`$_engine\` as its default engine and the generator's default artifact is emitted for \`$COMMITTED_LANGUAGE\`, but \`$_engine:$COMMITTED_LANGUAGE\` is not a row of KOTLIN_ENGINE_PAIRS — which is the relation \`acceptsLanguage\` answers, held by GateEnginePairsTest. A host that configures nothing would be handed a machine its engine refuses, at run time, in its own process. Move the default engine to one that takes $COMMITTED_LANGUAGE, or move \`Language::Kotlin.default_script_engine_target()\` back."
+        sce_gate_step "the $_site default engine ($_engine) accepts the language the default artifact carries ($COMMITTED_LANGUAGE)"
     done
-    (( _accepted == 1 )) \
-        || sce_gate_fail "the $_site ships \`$_engine\` as its default engine and the generator's default artifact is emitted for \`$COMMITTED_LANGUAGE\`, but \`$_engine:$COMMITTED_LANGUAGE\` is not a row of KOTLIN_ENGINE_PAIRS — which is the relation \`acceptsLanguage\` answers, held by GateEnginePairsTest. A host that configures nothing would be handed a machine its engine refuses, at run time, in its own process. Move the default engine to one that takes $COMMITTED_LANGUAGE, or move \`Language::Kotlin.default_script_engine_target()\` back."
-    sce_gate_step "the $_site default engine ($_engine) accepts the language the default artifact carries ($COMMITTED_LANGUAGE)"
-done
+}
 
 # The generated tree for a language the committed one is not, produced once
 # and reused by every row that names it. The path lands in
@@ -514,120 +522,118 @@ overlay_covers_suite() {
 
 kotlin_tree_for_language() {
     local language="$1" tree="$LOG/tree-$1"
-    if [ ! -d "$tree" ]; then
-        # The W3C tree as its manifest declares it (tools/codegen/trees/
-        # kotlin-w3c.toml), for this language: the generations the committed
-        # tree is written by, each given `--script-engine`, cached apart from
-        # the committed tree's own (ADR 0097).
-        "$(sce_gate_codegen)" materialize kotlin-w3c --script-engine "$language" \
+    # The W3C tree as its manifest declares it (tools/codegen/trees/
+    # kotlin-w3c.toml), for this language: the generations the committed
+    # tree is written by, each given `--script-engine`, cached apart from
+    # the committed tree's own (ADR 0097).
+    "$(sce_gate_codegen)" materialize kotlin-w3c --script-engine "$language" \
+        --into "$tree" --jobs "$(sce_build_jobs)" >/dev/null \
+        || sce_gate_fail "generating the Kotlin W3C machines for --script-engine $language"
+
+    # The overlay replaces the MACHINES and keeps the committed JUnit
+    # classes, which is only sound while those classes do not vary with
+    # the language. They do not today — the engine language reaches a test
+    # class through the machine it constructs and nowhere else — but that
+    # is a property of the templates rather than a law, so it is compared
+    # rather than assumed. A test class that starts varying makes this
+    # fail here instead of running the wrong pairing quietly.
+    local emitted committed name
+    for emitted in "$tree/backends/kotlin/w3c/src/test/kotlin/com/sce/w3c/"Test*.kt; do
+        [ -e "$emitted" ] || sce_gate_fail "the $language generation emitted no JUnit classes under $tree"
+        name="$(basename "$emitted")"
+        committed="backends/kotlin/w3c/src/test/kotlin/com/sce/w3c/$name"
+        cmp -s "$emitted" "$committed" \
+            || sce_gate_fail "the generated JUnit class $name differs between the $COMMITTED_LANGUAGE and $language artifacts, so overlaying only the machines would run the committed test class against machines it was not generated with. Widen the overlay to the test sources, or keep the classes language-independent."
+    done
+
+    # ⚠ The row is only worth its minutes while the selection REACHED the
+    # templates. A `generate-w3c` that accepted `--script-engine` and
+    # generated its default anyway would produce machines byte-identical to
+    # the committed ones — and this gate would then hand the Lua engine
+    # ECMAScript under the name `lua:lua`, which the engine accepts through
+    # its adapter and passes. A green row measuring the route it was
+    # written to stop measuring is worse than no row.
+    #
+    # Whole-tree rather than per-file: which machines differ depends on
+    # which documents carry expressions, and that is the registry's
+    # business, not this check's. What must be true is that SOMETHING did.
+    local machines="$tree/$COMMITTED_MACHINES"
+    [ -d "$machines" ] \
+        || sce_gate_fail "the $language generation wrote no machines under $machines"
+    if diff -rq "$COMMITTED_MACHINES" "$machines" >/dev/null 2>&1; then
+        sce_gate_fail "\`materialize kotlin-w3c --script-engine $language\` produced machines identical to the committed $COMMITTED_LANGUAGE ones, so the selection did not reach the templates. Running this pair would hand the $language engine $COMMITTED_LANGUAGE and report it as $language coverage."
+    fi
+
+    # ── The integration machines, which the W3C tree does not hold ────
+    #
+    # The W3C tree is `:sce-kotlin-w3c`'s part of the overlay and stops
+    # there. The directories of `:sce-kotlin-tests`'s `com/sce/integration`
+    # follow the DEFAULT script-engine language too — so on a row whose
+    # language is not the committed one they are the mis-supply the check
+    # below refuses.
+    #
+    # The integration and static datamodel trees are declared
+    # (tools/codegen/trees/kotlin-integration.toml,
+    # kotlin-static-datamodel.toml) and written here for this language the
+    # way the W3C tree is, so every directory of `com/sce/integration` and
+    # every unit package of `:sce-kotlin-tests`'s `com/sce/generated`
+    # comes from a manifest. A
+    # generation whose manifest names its engine keeps it in every variant:
+    # its document is written for that engine, and its test hands the
+    # machine one that reads it.
+    local kotlin_tree
+    for kotlin_tree in kotlin-integration kotlin-static-datamodel; do
+        "$(sce_gate_codegen)" materialize "$kotlin_tree" --script-engine "$language" \
             --into "$tree" --jobs "$(sce_build_jobs)" >/dev/null \
-            || sce_gate_fail "generating the Kotlin W3C machines for --script-engine $language"
+            || sce_gate_fail "generating the $kotlin_tree tree for --script-engine $language"
+    done
 
-        # The overlay replaces the MACHINES and keeps the committed JUnit
-        # classes, which is only sound while those classes do not vary with
-        # the language. They do not today — the engine language reaches a test
-        # class through the machine it constructs and nowhere else — but that
-        # is a property of the templates rather than a law, so it is compared
-        # rather than assumed. A test class that starts varying makes this
-        # fail here instead of running the wrong pairing quietly.
-        local emitted committed name
-        for emitted in "$tree/backends/kotlin/w3c/src/test/kotlin/com/sce/w3c/"Test*.kt; do
-            [ -e "$emitted" ] || sce_gate_fail "the $language generation emitted no JUnit classes under $tree"
-            name="$(basename "$emitted")"
-            committed="backends/kotlin/w3c/src/test/kotlin/com/sce/w3c/$name"
-            cmp -s "$emitted" "$committed" \
-                || sce_gate_fail "the generated JUnit class $name differs between the $COMMITTED_LANGUAGE and $language artifacts, so overlaying only the machines would run the committed test class against machines it was not generated with. Widen the overlay to the test sources, or keep the classes language-independent."
-        done
+    # ── Every source that CARRIES a language must be IN the overlay ────
+    #
+    # ⚠ Measured 2026-08-30, from a run that did not fail — it HUNG.
+    # `sce.generated.overlay` replaces `com/sce/generated` and nothing
+    # else, so the 42 committed integration stems stayed in
+    # `$COMMITTED_LANGUAGE` and were compiled beside the overlay and handed
+    # to an engine that does not read that language. Rhino answered every
+    # `setCurrentEvent` with an `EcmaError` out of `JSON.parse`, the
+    # eventless drain never settled, and ONE ForkJoin worker burned 1047
+    # CPU-seconds of 1056 elapsed inside it. The case that exists to stop a
+    # macrostep that cannot end — `EventlessMacrostepIsBounded` — fails
+    # under the same mismatch, so nothing stopped it, and the CI job has no
+    # `timeout-minutes` to end it either: it ran for over an hour before a
+    # person looked.
+    #
+    # ⚠⚠ A mis-supply is therefore NOT reliably a red. That is the whole
+    # reason this is a precondition rather than something the suite's own
+    # result is trusted to show: a suite that never returns reports
+    # nothing at all, and a lane waiting on it looks exactly like a lane
+    # doing work.
+    #
+    # The population is DERIVED rather than listed. A file that constructs
+    # a `ScriptSource` hands its engine text in a NAMED language and can be
+    # mis-supplied; a file that constructs none cannot. The forge helpers
+    # under the integration suite's `com/sce/generated` construct none, so
+    # they leave this set on their own — no exemption names them, and
+    # nothing has to be remembered when another directory arrives.
+    #
+    # Asked of every suite module, because the build replaces each one's
+    # own part of the overlay (gradle/sce-kotlin-suite.gradle.kts).
+    local suite_dir total_carriers=0
+    while IFS= read -r suite_dir; do
+        overlay_covers_suite "$language" "$tree" "$suite_dir"
+        total_carriers=$((total_carriers + SUITE_CARRIERS))
+    done < <(suite_dirs)
 
-        # ⚠ The row is only worth its minutes while the selection REACHED the
-        # templates. A `generate-w3c` that accepted `--script-engine` and
-        # generated its default anyway would produce machines byte-identical to
-        # the committed ones — and this gate would then hand the Lua engine
-        # ECMAScript under the name `lua:lua`, which the engine accepts through
-        # its adapter and passes. A green row measuring the route it was
-        # written to stop measuring is worse than no row.
-        #
-        # Whole-tree rather than per-file: which machines differ depends on
-        # which documents carry expressions, and that is the registry's
-        # business, not this check's. What must be true is that SOMETHING did.
-        local machines="$tree/$COMMITTED_MACHINES"
-        [ -d "$machines" ] \
-            || sce_gate_fail "the $language generation wrote no machines under $machines"
-        if diff -rq "$COMMITTED_MACHINES" "$machines" >/dev/null 2>&1; then
-            sce_gate_fail "\`materialize kotlin-w3c --script-engine $language\` produced machines identical to the committed $COMMITTED_LANGUAGE ones, so the selection did not reach the templates. Running this pair would hand the $language engine $COMMITTED_LANGUAGE and report it as $language coverage."
-        fi
-
-        # ── The integration machines, which the W3C tree does not hold ────
-        #
-        # The W3C tree is `:sce-kotlin-w3c`'s part of the overlay and stops
-        # there. The directories of `:sce-kotlin-tests`'s `com/sce/integration`
-        # follow the DEFAULT script-engine language too — so on a row whose
-        # language is not the committed one they are the mis-supply the check
-        # below refuses.
-        #
-        # The integration and static datamodel trees are declared
-        # (tools/codegen/trees/kotlin-integration.toml,
-        # kotlin-static-datamodel.toml) and written here for this language the
-        # way the W3C tree is, so every directory of `com/sce/integration` and
-        # every unit package of `:sce-kotlin-tests`'s `com/sce/generated`
-        # comes from a manifest. A
-        # generation whose manifest names its engine keeps it in every variant:
-        # its document is written for that engine, and its test hands the
-        # machine one that reads it.
-        local kotlin_tree
-        for kotlin_tree in kotlin-integration kotlin-static-datamodel; do
-            "$(sce_gate_codegen)" materialize "$kotlin_tree" --script-engine "$language" \
-                --into "$tree" --jobs "$(sce_build_jobs)" >/dev/null \
-                || sce_gate_fail "generating the $kotlin_tree tree for --script-engine $language"
-        done
-
-        # ── Every source that CARRIES a language must be IN the overlay ────
-        #
-        # ⚠ Measured 2026-08-30, from a run that did not fail — it HUNG.
-        # `sce.generated.overlay` replaces `com/sce/generated` and nothing
-        # else, so the 42 committed integration stems stayed in
-        # `$COMMITTED_LANGUAGE` and were compiled beside the overlay and handed
-        # to an engine that does not read that language. Rhino answered every
-        # `setCurrentEvent` with an `EcmaError` out of `JSON.parse`, the
-        # eventless drain never settled, and ONE ForkJoin worker burned 1047
-        # CPU-seconds of 1056 elapsed inside it. The case that exists to stop a
-        # macrostep that cannot end — `EventlessMacrostepIsBounded` — fails
-        # under the same mismatch, so nothing stopped it, and the CI job has no
-        # `timeout-minutes` to end it either: it ran for over an hour before a
-        # person looked.
-        #
-        # ⚠⚠ A mis-supply is therefore NOT reliably a red. That is the whole
-        # reason this is a precondition rather than something the suite's own
-        # result is trusted to show: a suite that never returns reports
-        # nothing at all, and a lane waiting on it looks exactly like a lane
-        # doing work.
-        #
-        # The population is DERIVED rather than listed. A file that constructs
-        # a `ScriptSource` hands its engine text in a NAMED language and can be
-        # mis-supplied; a file that constructs none cannot. The forge helpers
-        # under the integration suite's `com/sce/generated` construct none, so
-        # they leave this set on their own — no exemption names them, and
-        # nothing has to be remembered when another directory arrives.
-        #
-        # Asked of every suite module, because the build replaces each one's
-        # own part of the overlay (gradle/sce-kotlin-suite.gradle.kts).
-        local suite_dir total_carriers=0
-        while IFS= read -r suite_dir; do
-            overlay_covers_suite "$language" "$tree" "$suite_dir"
-            total_carriers=$((total_carriers + SUITE_CARRIERS))
-        done < <(suite_dirs)
-
-        # ⚠⚠ The floor, and it is the half a reader deletes as redundant. If
-        # the carrier pattern ever stops matching, check (2) of every suite
-        # compares an EMPTY set and passes — reporting full coverage for a tree
-        # it could not read. Measured 2026-11-07: 249 committed sources
-        # construct a `ScriptSource` (159 W3C machines, 90 integration files),
-        # so a number near zero means the reading failed rather than that
-        # nothing carries a language.
-        local CARRIER_FLOOR=100
-        if (( total_carriers < CARRIER_FLOOR )); then
-            sce_gate_fail "only $total_carriers committed Kotlin source(s) were read as carrying a script-engine language across $(suite_dirs | tr '\n' ' '), under the floor of $CARRIER_FLOOR. This tree emits a \`ScriptSource\` in every machine that has a script, so a number this low means the reading failed — and a reading that failed reports every overlay as complete"
-        fi
+    # ⚠⚠ The floor, and it is the half a reader deletes as redundant. If
+    # the carrier pattern ever stops matching, check (2) of every suite
+    # compares an EMPTY set and passes — reporting full coverage for a tree
+    # it could not read. Measured 2026-11-07: 249 committed sources
+    # construct a `ScriptSource` (159 W3C machines, 90 integration files),
+    # so a number near zero means the reading failed rather than that
+    # nothing carries a language.
+    local CARRIER_FLOOR=100
+    if (( total_carriers < CARRIER_FLOOR )); then
+        sce_gate_fail "only $total_carriers committed Kotlin source(s) were read as carrying a script-engine language across $(suite_dirs | tr '\n' ' '), under the floor of $CARRIER_FLOOR. This tree emits a \`ScriptSource\` in every machine that has a script, so a number this low means the reading failed — and a reading that failed reports every overlay as complete"
     fi
     KOTLIN_TREE_FOR_LANGUAGE="$tree"
 }
@@ -682,12 +688,14 @@ KOTLIN_RUNNABLE="$LOG/runnable-classes.txt"
 # W3C class inherits its `@Test` from `W3CTestBase`, which the harness module
 # holds, so the fixpoint needs it, and nothing in the harness is a class a row
 # runs (its own tests run once, at the end of this gate).
-python3 "$KOTLIN_COVERAGE" derive "${KOTLIN_TEST_SOURCES[@]}" \
-    --supertypes-from "$KOTLIN_HARNESS/src/main/kotlin" >"$KOTLIN_RUNNABLE" \
-    || sce_gate_fail "the set of test classes that must run could not be derived from ${KOTLIN_TEST_SOURCES[*]} — the refusal is above. Every row below compares its report against that set, so without it there is nothing to compare against"
+derive_the_runnable_classes() {
+    python3 "$KOTLIN_COVERAGE" derive "${KOTLIN_TEST_SOURCES[@]}" \
+        --supertypes-from "$KOTLIN_HARNESS/src/main/kotlin" >"$KOTLIN_RUNNABLE" \
+        || sce_gate_fail "the set of test classes that must run could not be derived from ${KOTLIN_TEST_SOURCES[*]} — the refusal is above. Every row below compares its report against that set, so without it there is nothing to compare against"
 
-runnable_count="$(grep -c . "$KOTLIN_RUNNABLE" || true)"
-sce_gate_step "$runnable_count runnable test class(es) derived from ${KOTLIN_TEST_SOURCES[*]}; every row below must report exactly them"
+    runnable_count="$(grep -c . "$KOTLIN_RUNNABLE" || true)"
+    sce_gate_step "$runnable_count runnable test class(es) derived from ${KOTLIN_TEST_SOURCES[*]}; every row below must report exactly them"
+}
 
 # ── The heap each row's two JVMs used, read from their own GC logs ──
 #
@@ -727,22 +735,24 @@ sce_gate_step "$runnable_count runnable test class(es) derived from ${KOTLIN_TES
 # live readings are lower bounds sampled at whatever moments the collector ran,
 # so they are compared here only between like runs, never against the budget.
 JVM_HEAP_REPORT="$SCE_REPO_ROOT/scripts/gates/jvm_heap_report.py"
-GRADLE_JVMARGS="$(sed -n 's/^org\.gradle\.jvmargs=//p' gradle.properties)"
-[ -n "$GRADLE_JVMARGS" ] \
-    || sce_gate_fail "gradle.properties sets no org.gradle.jvmargs, so there is no declared heap for the Gradle daemon to be started with and measured against"
-KOTLIN_JVMARGS="$(sed -n 's/^kotlin\.daemon\.jvmargs=//p' gradle.properties)"
-[ -n "$KOTLIN_JVMARGS" ] \
-    || sce_gate_fail "gradle.properties sets no kotlin.daemon.jvmargs, so the compile daemon would inherit the Gradle daemon's heap, which is not the budget its compiles were measured against (gradle.properties records that measurement)"
 GRADLE_GC_LOG="$LOG/gradle-daemon-gc.log"
 KOTLIN_GC_LOG="$LOG/kotlin-daemon-gc.log"
 # The second argument, when given, replaces the decorations (the headroom probe
 # adds `pid`, by which its daemon is stopped).
 gc_log_flag() { printf -- '-Xlog:gc:file=%s:%s:filecount=0' "$1" "${2:-uptime,level,tags}"; }
-GRADLE_OBSERVED="-Dorg.gradle.jvmargs=$GRADLE_JVMARGS $(gc_log_flag "$GRADLE_GC_LOG")"
-HEAP_OBSERVED=(
-    "$GRADLE_OBSERVED"
-    "-Pkotlin.daemon.jvmargs=$KOTLIN_JVMARGS $(gc_log_flag "$KOTLIN_GC_LOG")"
-)
+read_the_declared_heaps() {
+    GRADLE_JVMARGS="$(sed -n 's/^org\.gradle\.jvmargs=//p' gradle.properties)"
+    [ -n "$GRADLE_JVMARGS" ] \
+        || sce_gate_fail "gradle.properties sets no org.gradle.jvmargs, so there is no declared heap for the Gradle daemon to be started with and measured against"
+    KOTLIN_JVMARGS="$(sed -n 's/^kotlin\.daemon\.jvmargs=//p' gradle.properties)"
+    [ -n "$KOTLIN_JVMARGS" ] \
+        || sce_gate_fail "gradle.properties sets no kotlin.daemon.jvmargs, so the compile daemon would inherit the Gradle daemon's heap, which is not the budget its compiles were measured against (gradle.properties records that measurement)"
+    GRADLE_OBSERVED="-Dorg.gradle.jvmargs=$GRADLE_JVMARGS $(gc_log_flag "$GRADLE_GC_LOG")"
+    HEAP_OBSERVED=(
+        "$GRADLE_OBSERVED"
+        "-Pkotlin.daemon.jvmargs=$KOTLIN_JVMARGS $(gc_log_flag "$KOTLIN_GC_LOG")"
+    )
+}
 log_size() { if [ -f "$1" ]; then stat -c %s "$1"; else echo 0; fi; }
 # The Gradle daemon runs every row, so its log MUST exist after one: a missing
 # log means the flag never reached the JVM and the row was not observed. The
@@ -765,15 +775,16 @@ report_row_heap() {
 # makes the test task run whenever the variable is set.
 INBOX_HISTORIES="$SCE_REPO_ROOT/target/inbox-histories/kotlin"
 
-for pair in "${KOTLIN_ENGINE_PAIRS[@]}"; do
+# One row, an `engine:language` pair, over the machines of its language: the ones
+# the modules hold, or the tree `rows_over` generated.
+run_row() {
+    local pair="$1" engine language overlay=()
     engine="${pair%%:*}"
     language="${pair##*:}"
-    overlay=()
     if [ "$language" = "$COMMITTED_LANGUAGE" ]; then
         sce_gate_step "running the Kotlin W3C suite on $engine over the committed $language machines"
     else
-        sce_gate_step "generating $language machines and running the Kotlin W3C suite on $engine over them"
-        kotlin_tree_for_language "$language"
+        sce_gate_step "running the Kotlin W3C suite on $engine over the generated $language machines"
         # The whole repository-shaped tree: each suite module reads its own
         # part of it (gradle/sce-kotlin-suite.gradle.kts).
         overlay=(-Psce.generated.overlay="$KOTLIN_TREE_FOR_LANGUAGE")
@@ -836,66 +847,82 @@ for pair in "${KOTLIN_ENGINE_PAIRS[@]}"; do
     sce_gate_step "$cases Kotlin case(s) passed on $engine over $language machines, across exactly the $runnable_count class(es) its sources declare"
 
     sce_gate_judge_inbox_histories "$INBOX_HISTORIES" 4 "Kotlin ($engine over $language machines)"
-done
+}
+
+# The rows of the language `$1`. Its machines are generated once, before them, and
+# no row runs over a tree that was refused: a row over machines its engine cannot
+# read may never end (`kotlin_tree_for_language` says what was measured).
+rows_over() {
+    local language="$1" pair
+    if [ "$language" != "$COMMITTED_LANGUAGE" ]; then
+        sce_gate_step "generating the $language machines"
+        kotlin_tree_for_language "$language"
+    fi
+    for pair in "${KOTLIN_ENGINE_PAIRS[@]}"; do
+        [ "${pair##*:}" = "$language" ] || continue
+        sce_gate_part "$pair" run_row "$pair"
+    done
+}
 
 # ── The lowering census, read from the file the suite wrote ────────
 #
 # Held in BOTH directions, for the reason the block above states: a missing
 # census and a run with nothing to report are the same small number, so the
 # frontend's successes are asserted as well as the refusals.
-[ -f "$CENSUS" ] \
-    || sce_gate_fail "no lowering census at $CENSUS — the suite ran without recording which half answered each expression, so this run cannot say what the Kotlin backend refused. The property is forwarded by gradle/sce-kotlin-suite.gradle.kts; a Test task that stopped forwarding it would look exactly like a backend that refused nothing"
+refusals_are_declared() {
+    [ -f "$CENSUS" ] \
+        || sce_gate_fail "no lowering census at $CENSUS — the suite ran without recording which half answered each expression, so this run cannot say what the Kotlin backend refused. The property is forwarded by gradle/sce-kotlin-suite.gradle.kts; a Test task that stopped forwarding it would look exactly like a backend that refused nothing"
 
-frontend_hits="$(grep -c '^frontend' "$CENSUS" || true)"; frontend_hits="${frontend_hits:-0}"
-refused_hits="$(grep -c '^refused' "$CENSUS" || true)"; refused_hits="${refused_hits:-0}"
+    frontend_hits="$(grep -c '^frontend' "$CENSUS" || true)"; frontend_hits="${frontend_hits:-0}"
+    refused_hits="$(grep -c '^refused' "$CENSUS" || true)"; refused_hits="${refused_hits:-0}"
 
-if (( frontend_hits < FRONTEND_FLOOR )); then
-    sce_gate_fail "the census records only $frontend_hits frontend lowering(s), under the floor of $FRONTEND_FLOOR. This suite lowers tens of thousands of expressions, so a number this low means the census did not happen rather than that the frontend was not used — and a census that did not happen reports zero refusals too"
-fi
+    if (( frontend_hits < FRONTEND_FLOOR )); then
+        sce_gate_fail "the census records only $frontend_hits frontend lowering(s), under the floor of $FRONTEND_FLOOR. This suite lowers tens of thousands of expressions, so a number this low means the census did not happen rather than that the frontend was not used — and a census that did not happen reports zero refusals too"
+    fi
 
-# Every refusal is CLASSIFIED, in both directions.
-#
-# ⚠ A ceiling cannot outlive the retirement it was measuring. This block held
-# `rewriter_hits` under `REWRITER_CEILING` while the fallback stood; the
-# fallback is deleted, so that count is structurally zero — no change to this
-# tree can move it — and a predicate nothing can move is not a measurement.
-#
-# ⚠⚠ What the fallback's four call sites became is a REFUSAL, and refusals
-# cannot be held under a ceiling either: §scxml-5.9.1 makes some of them the
-# specification working as designed (a suite asking for `foo` with nothing
-# named `foo` is asking for exactly that), and "how many" cannot tell those
-# from a gap in the frontend. WHICH ONES can. So each refused text is matched
-# against a declared entry, and an undeclared refusal is RED rather than
-# counted — which is the rule an exemption list has to obey to be one.
-[ -f "$REFUSALS_JSON" ] \
-    || sce_gate_fail "the declared refusals are missing at $REFUSALS_JSON. Every refusal the census records is matched against that file in both directions, so without it this gate measures nothing"
+    # Every refusal is CLASSIFIED, in both directions.
+    #
+    # ⚠ A ceiling cannot outlive the retirement it was measuring. This block held
+    # `rewriter_hits` under `REWRITER_CEILING` while the fallback stood; the
+    # fallback is deleted, so that count is structurally zero — no change to this
+    # tree can move it — and a predicate nothing can move is not a measurement.
+    #
+    # ⚠⚠ What the fallback's four call sites became is a REFUSAL, and refusals
+    # cannot be held under a ceiling either: §scxml-5.9.1 makes some of them the
+    # specification working as designed (a suite asking for `foo` with nothing
+    # named `foo` is asking for exactly that), and "how many" cannot tell those
+    # from a gap in the frontend. WHICH ONES can. So each refused text is matched
+    # against a declared entry, and an undeclared refusal is RED rather than
+    # counted — which is the rule an exemption list has to obey to be one.
+    [ -f "$REFUSALS_JSON" ] \
+        || sce_gate_fail "the declared refusals are missing at $REFUSALS_JSON. Every refusal the census records is matched against that file in both directions, so without it this gate measures nothing"
 
-# ⚠ Every declaration carries its JUSTIFICATION, not just its text.
-#
-# Measured 2026-08-30: the first form of this block read `entry['text']` and
-# nothing else, so `{"text": "…"}` with no kind, no clause and no reason was a
-# valid declaration — an exemption list that silences the very check it exists
-# to arm. Proved by running that reader against exactly such an entry: it
-# printed the text and exited 0.
-#
-# The reader below has NO default arm. A kind it does not know is not "other",
-# it is unclassified, and unclassified is the state this file exists to make
-# red.
-#
-# It also reduces each kind to a DISPOSITION, which is what lets the ratchet
-# below be honest. `specification` and `control` refusals have no path to zero
-# — the clause requires them — so a ceiling over the whole list would be a
-# predicate whose zero is unreachable by construction, which is the shape the
-# retired `REWRITER_CEILING` had on the day its subject was deleted.
-#
-# ⚠⚠ And every declaration RESOLVES its producers, which is the half that
-# stops a `why` from being a story. Each entry ends by promising it stays "while
-# test307 is registered"; nothing re-read that promise until the reader below
-# did, and this repository has already paid twice for a quotable sentence that
-# nobody re-measured. Digits resolve against the conformance registry and
-# anything else against the Kotlin test sources — a name that is neither is
-# unclassified, and unclassified is red rather than skipped.
-declared_rows="$(python3 - "$REFUSALS_JSON" "$FIXTURES_JSON" "${KOTLIN_TEST_SOURCES[@]}" <<'PY'
+    # ⚠ Every declaration carries its JUSTIFICATION, not just its text.
+    #
+    # Measured 2026-08-30: the first form of this block read `entry['text']` and
+    # nothing else, so `{"text": "…"}` with no kind, no clause and no reason was a
+    # valid declaration — an exemption list that silences the very check it exists
+    # to arm. Proved by running that reader against exactly such an entry: it
+    # printed the text and exited 0.
+    #
+    # The reader below has NO default arm. A kind it does not know is not "other",
+    # it is unclassified, and unclassified is the state this file exists to make
+    # red.
+    #
+    # It also reduces each kind to a DISPOSITION, which is what lets the ratchet
+    # below be honest. `specification` and `control` refusals have no path to zero
+    # — the clause requires them — so a ceiling over the whole list would be a
+    # predicate whose zero is unreachable by construction, which is the shape the
+    # retired `REWRITER_CEILING` had on the day its subject was deleted.
+    #
+    # ⚠⚠ And every declaration RESOLVES its producers, which is the half that
+    # stops a `why` from being a story. Each entry ends by promising it stays "while
+    # test307 is registered"; nothing re-read that promise until the reader below
+    # did, and this repository has already paid twice for a quotable sentence that
+    # nobody re-measured. Digits resolve against the conformance registry and
+    # anything else against the Kotlin test sources — a name that is neither is
+    # unclassified, and unclassified is red rather than skipped.
+    declared_rows="$(python3 - "$REFUSALS_JSON" "$FIXTURES_JSON" "${KOTLIN_TEST_SOURCES[@]}" <<'PY'
 import json
 import pathlib
 import sys
@@ -969,38 +996,38 @@ if faults:
 for entry in entries:
     print(f"{DISPOSITION[entry['kind']]}\t{entry['text']}")
 PY
-)" || sce_gate_fail "$REFUSALS_JSON does not declare its refusals in full. Every entry carries a kind from the closed set, the clause it rests on, why it is a refusal rather than a gap, and the producers that reach it — each of which must resolve to a fixture $FIXTURES_JSON registers or a test class under ${KOTLIN_TEST_SOURCES[*]}. An entry missing any of them is a text somebody added to quiet this lane rather than a refusal anybody classified"
+    )" || sce_gate_fail "$REFUSALS_JSON does not declare its refusals in full. Every entry carries a kind from the closed set, the clause it rests on, why it is a refusal rather than a gap, and the producers that reach it — each of which must resolve to a fixture $FIXTURES_JSON registers or a test class under ${KOTLIN_TEST_SOURCES[*]}. An entry missing any of them is a text somebody added to quiet this lane rather than a refusal anybody classified"
 
-declared_refusals="$(printf '%s\n' "$declared_rows" | cut -f2-)"
-observed_refusals="$(grep '^refused' "$CENSUS" | cut -f4- | sort -u || true)"
+    declared_refusals="$(printf '%s\n' "$declared_rows" | cut -f2-)"
+    observed_refusals="$(grep '^refused' "$CENSUS" | cut -f4- | sort -u || true)"
 
-undeclared="$(comm -23 \
-    <(printf '%s\n' "$observed_refusals" | grep -v '^$' | sort -u) \
-    <(printf '%s\n' "$declared_refusals" | grep -v '^$' | sort -u))"
-if [ -n "$undeclared" ]; then
-    printf '%s\n' "the texts this run refused without a declaration:" >&2
-    printf '%s\n' "$undeclared" >&2
-    sce_gate_fail "the Kotlin Lua engine refused $(printf '%s\n' "$undeclared" | wc -l) text(s) that $REFUSALS_JSON does not declare. Each is either an ECMAScript shape the frontend should learn, Lua a caller tagged as ECMAScript and should re-tag, or a refusal §scxml-5.9.1 wants — and only the last belongs in that file, carrying the clause that makes it one. Unclassified is RED: a refusal nobody classified is a gap nobody looked at"
-fi
+    undeclared="$(comm -23 \
+        <(printf '%s\n' "$observed_refusals" | grep -v '^$' | sort -u) \
+        <(printf '%s\n' "$declared_refusals" | grep -v '^$' | sort -u))"
+    if [ -n "$undeclared" ]; then
+        printf '%s\n' "the texts this run refused without a declaration:" >&2
+        printf '%s\n' "$undeclared" >&2
+        sce_gate_fail "the Kotlin Lua engine refused $(printf '%s\n' "$undeclared" | wc -l) text(s) that $REFUSALS_JSON does not declare. Each is either an ECMAScript shape the frontend should learn, Lua a caller tagged as ECMAScript and should re-tag, or a refusal §scxml-5.9.1 wants — and only the last belongs in that file, carrying the clause that makes it one. Unclassified is RED: a refusal nobody classified is a gap nobody looked at"
+    fi
 
-unseen="$(comm -13 \
-    <(printf '%s\n' "$observed_refusals" | grep -v '^$' | sort -u) \
-    <(printf '%s\n' "$declared_refusals" | grep -v '^$' | sort -u))"
-if [ -n "$unseen" ]; then
-    printf '%s\n' "declared refusals this run never produced:" >&2
-    printf '%s\n' "$unseen" >&2
-    # ⚠ What the census says about each one, by session, before the verdict.
-    #
-    # Run 43153245334 (e7358568a1, 2026-11-12) reported `Var1` unseen with
-    # test307 registered and passing on every row, and nothing between it and
-    # the green run before it touched the producer. A census of texts alone
-    # could not say whether test307 lowered `Var1` (its scope already held the
-    # name), refused it without the line arriving, or never asked. Each line
-    # now names its session, and this prints, for each unseen text, every
-    # session that lowered or refused it, and every line its fixture
-    # producers' sessions left. It is a reading, not a verdict: it never
-    # changes the outcome below, which is why its own failure is ignored.
-    python3 - "$CENSUS" "$REFUSALS_JSON" "$unseen" <<'PY' || true
+    unseen="$(comm -13 \
+        <(printf '%s\n' "$observed_refusals" | grep -v '^$' | sort -u) \
+        <(printf '%s\n' "$declared_refusals" | grep -v '^$' | sort -u))"
+    if [ -n "$unseen" ]; then
+        printf '%s\n' "declared refusals this run never produced:" >&2
+        printf '%s\n' "$unseen" >&2
+        # ⚠ What the census says about each one, by session, before the verdict.
+        #
+        # Run 43153245334 (e7358568a1, 2026-11-12) reported `Var1` unseen with
+        # test307 registered and passing on every row, and nothing between it and
+        # the green run before it touched the producer. A census of texts alone
+        # could not say whether test307 lowered `Var1` (its scope already held the
+        # name), refused it without the line arriving, or never asked. Each line
+        # now names its session, and this prints, for each unseen text, every
+        # session that lowered or refused it, and every line its fixture
+        # producers' sessions left. It is a reading, not a verdict: it never
+        # changes the outcome below, which is why its own failure is ignored.
+        python3 - "$CENSUS" "$REFUSALS_JSON" "$unseen" <<'PY' || true
 import collections
 import json
 import pathlib
@@ -1062,45 +1089,48 @@ for text in unseen:
         for (outcome, kind, line_text), count in own.most_common(15):
             print(f"    {outcome} {kind} {line_text!r} x{count}", file=sys.stderr)
 PY
-    sce_gate_fail "$REFUSALS_JSON declares $(printf '%s\n' "$unseen" | wc -l) refusal(s) this run did not produce. Read the census lines above before removing any: a producer that is still registered and LOWERED the text was handed a scope that held a name it should not have, which is a defect to find rather than an entry to drop. Otherwise remove them — a list that keeps an entry nothing reaches cannot be trusted in the other direction either, and each one it keeps is a case a reader believes is still exercised"
-fi
+        sce_gate_fail "$REFUSALS_JSON declares $(printf '%s\n' "$unseen" | wc -l) refusal(s) this run did not produce. Read the census lines above before removing any: a producer that is still registered and LOWERED the text was handed a scope that held a name it should not have, which is a defect to find rather than an entry to drop. Otherwise remove them — a list that keeps an entry nothing reaches cannot be trusted in the other direction either, and each one it keeps is a case a reader believes is still exercised"
+    fi
 
-# ⚠⚠ THE RATCHET, and it is over the half that can actually reach zero.
-#
-# A `leaves` entry is a shape the frontend should learn or a caller that should
-# re-tag: both have a repair, and the file itself says adding one is a claim to
-# argue in `docs/SCE_LUA_TRANSLATION_SEAM.md` rather than a way to make this
-# lane green. So the ceiling is ZERO and it ratchets, exactly as the count it
-# replaced did.
-#
-# ⚠⚠⚠ Why not the whole list. `specification` and `control` refusals cannot
-# leave — §scxml-5.9.1 requires the first and a deliberate mis-tag measures the
-# second — so a ceiling over every entry would mix in roles whose zero is
-# unreachable by construction, and a predicate that cannot reach its own target
-# measures nobody's progress. Splitting by disposition is what makes the zero
-# both true today and losable tomorrow.
-REFUSAL_GAP_CEILING=0
-leaving="$(printf '%s\n' "$declared_rows" | grep '^leaves' | cut -f2- || true)"
-leaving_count="$(printf '%s\n' "$leaving" | grep -c . || true)"; leaving_count="${leaving_count:-0}"
-if (( leaving_count > REFUSAL_GAP_CEILING )); then
-    printf '%s\n' "declared refusals that are gaps rather than the specification working:" >&2
-    printf '%s\n' "$leaving" >&2
-    sce_gate_fail "$REFUSALS_JSON declares $leaving_count refusal(s) of a kind that HAS a repair — a shape the frontend should learn, or a caller handing Lua through the ECMAScript door — over the ceiling of $REFUSAL_GAP_CEILING. Recording one honestly is not a way to make this lane green: fix the frontend or re-tag the caller, and argue the entry in docs/SCE_LUA_TRANSLATION_SEAM.md if it must stay"
-fi
+    # ⚠⚠ THE RATCHET, and it is over the half that can actually reach zero.
+    #
+    # A `leaves` entry is a shape the frontend should learn or a caller that should
+    # re-tag: both have a repair, and the file itself says adding one is a claim to
+    # argue in `docs/SCE_LUA_TRANSLATION_SEAM.md` rather than a way to make this
+    # lane green. So the ceiling is ZERO and it ratchets, exactly as the count it
+    # replaced did.
+    #
+    # ⚠⚠⚠ Why not the whole list. `specification` and `control` refusals cannot
+    # leave — §scxml-5.9.1 requires the first and a deliberate mis-tag measures the
+    # second — so a ceiling over every entry would mix in roles whose zero is
+    # unreachable by construction, and a predicate that cannot reach its own target
+    # measures nobody's progress. Splitting by disposition is what makes the zero
+    # both true today and losable tomorrow.
+    REFUSAL_GAP_CEILING=0
+    leaving="$(printf '%s\n' "$declared_rows" | grep '^leaves' | cut -f2- || true)"
+    leaving_count="$(printf '%s\n' "$leaving" | grep -c . || true)"; leaving_count="${leaving_count:-0}"
+    if (( leaving_count > REFUSAL_GAP_CEILING )); then
+        printf '%s\n' "declared refusals that are gaps rather than the specification working:" >&2
+        printf '%s\n' "$leaving" >&2
+        sce_gate_fail "$REFUSALS_JSON declares $leaving_count refusal(s) of a kind that HAS a repair — a shape the frontend should learn, or a caller handing Lua through the ECMAScript door — over the ceiling of $REFUSAL_GAP_CEILING. Recording one honestly is not a way to make this lane green: fix the frontend or re-tag the caller, and argue the entry in docs/SCE_LUA_TRANSLATION_SEAM.md if it must stay"
+    fi
 
-sce_gate_step "KotlinLowering census: frontend=$frontend_hits refused=$refused_hits, every refusal declared in $REFUSALS_JSON, $leaving_count of them a gap (ceiling $REFUSAL_GAP_CEILING)"
+    sce_gate_step "KotlinLowering census: frontend=$frontend_hits refused=$refused_hits, every refusal declared in $REFUSALS_JSON, $leaving_count of them a gap (ceiling $REFUSAL_GAP_CEILING)"
+}
 
 # A run that leaves the tree as it found it is the reason this gate can exist
 # locally at all, so it is checked rather than assumed: a run that rewrites the
 # tree it was handed means two writes of the same trees by the same generator
 # differ — generated nondeterministically, or a row's own language written in
 # place — and the next gate would be the one to discover it.
-if [[ "$(kotlin_tree_hashes)" != "$TREE_BEFORE" ]]; then
-    diff <(printf '%s\n' "$TREE_BEFORE") <(kotlin_tree_hashes) | sed -n '1,10p' >&2 || true
-    sce_gate_fail "the suite rewrote the Kotlin tree it was handed — the suites' builds wrote other files than the same trees written before the rows (gradle/sce-generated-trees.gradle.kts)"
-fi
+trees_are_unchanged() {
+    if [[ "$(kotlin_tree_hashes)" != "$TREE_BEFORE" ]]; then
+        diff <(printf '%s\n' "$TREE_BEFORE") <(kotlin_tree_hashes) | sed -n '1,10p' >&2 || true
+        sce_gate_fail "the suite rewrote the Kotlin tree it was handed — the suites' builds wrote other files than the same trees written before the rows (gradle/sce-generated-trees.gradle.kts)"
+    fi
 
-sce_gate_step "the trees the rows compiled are unchanged after ${#KOTLIN_ENGINE_PAIRS[@]} engine/language pair(s)"
+    sce_gate_step "the trees the rows compiled are unchanged after ${#KOTLIN_ENGINE_PAIRS[@]} engine/language pair(s)"
+}
 
 # ── The compile daemon's headroom, measured by compiling with less ──
 #
@@ -1147,107 +1177,109 @@ sce_gate_step "the trees the rows compiled are unchanged after ${#KOTLIN_ENGINE_
 #     refused the run above, which is why it is not the only line.
 #
 # ⚠ The probe's daemon is stopped as soon as the compile returns, and on any
-# exit of this gate. A daemon left idle holds its heap until its idle timeout,
+# exit of this part. A daemon left idle holds its heap until its idle timeout,
 # which is set short as the second line of defence. It is stopped by the
 # process id its own GC log names (the `pid` decoration), and only while that
 # process still carries this run's exact `-Xlog` argument, so an id the system
 # has since given to another process is left alone. Matching command lines
 # instead is not an identity test: any shell that carries the same text
 # matches too.
-KOTLIN_BUDGET_MB="$(python3 "$JVM_HEAP_REPORT" budget "--jvmargs=$KOTLIN_JVMARGS")" \
-    || sce_gate_fail "the budget of kotlin.daemon.jvmargs ($KOTLIN_JVMARGS) could not be read — the reason is above"
-PROBE_MB=$(( KOTLIN_BUDGET_MB * 2 / 3 ))
-# The budget's own `-Xmx` is taken out rather than overridden by a later one:
-# which of two the Kotlin plugin keeps when it parses them is its choice, and
-# a probe that silently ran at the full budget would pass every time.
-PROBE_JVMARGS="$(sed -E 's/(^|[[:space:]])-Xmx[^[:space:]]+//g' <<<"$KOTLIN_JVMARGS") -Xmx${PROBE_MB}m"
-# ⚠ No leading space. Taking `-Xmx3g` out of the front of the declared
-# arguments leaves one, and the Kotlin plugin reads an empty argument as a bare
-# `-`, which the compile daemon's JVM refuses ("Unrecognized option: -"), so the
-# daemon never starts. Until the probe's daemon directory was its own it never
-# started a daemon at all, only found the rows', and the fault stayed hidden
-# (hosted run 42561820597, 2026-11-09).
-PROBE_JVMARGS="${PROBE_JVMARGS#"${PROBE_JVMARGS%%[![:space:]]*}"}"
-PROBE_GC_LOG="$LOG/kotlin-headroom-gc.log"
-PROBE_RUN_FILES="$LOG/kotlin-headroom-daemon"
-PROBE_GC_FLAG="$(gc_log_flag "$PROBE_GC_LOG" uptime,pid,level,tags)"
-# True while process $1 runs with this run's probe flag as one of its own
-# arguments, compared whole.
-probe_daemon_is() {
-    local argument arguments=()
-    [ -r "/proc/$1/cmdline" ] || return 1
-    mapfile -d '' arguments <"/proc/$1/cmdline" 2>/dev/null || return 1
-    for argument in "${arguments[@]}"; do
-        [ "$argument" = "$PROBE_GC_FLAG" ] && return 0
-    done
-    return 1
-}
-stop_probe_daemon() {
-    local pid _
-    [ -f "$PROBE_GC_LOG" ] || return 0
-    pid="$(python3 "$JVM_HEAP_REPORT" pid --log "$PROBE_GC_LOG")" || return 0
-    probe_daemon_is "$pid" || return 0
-    kill "$pid" 2>/dev/null || true
-    for _ in $(seq 1 30); do
+compile_fits_two_thirds() {
+    KOTLIN_BUDGET_MB="$(python3 "$JVM_HEAP_REPORT" budget "--jvmargs=$KOTLIN_JVMARGS")" \
+        || sce_gate_fail "the budget of kotlin.daemon.jvmargs ($KOTLIN_JVMARGS) could not be read — the reason is above"
+    PROBE_MB=$(( KOTLIN_BUDGET_MB * 2 / 3 ))
+    # The budget's own `-Xmx` is taken out rather than overridden by a later one:
+    # which of two the Kotlin plugin keeps when it parses them is its choice, and
+    # a probe that silently ran at the full budget would pass every time.
+    PROBE_JVMARGS="$(sed -E 's/(^|[[:space:]])-Xmx[^[:space:]]+//g' <<<"$KOTLIN_JVMARGS") -Xmx${PROBE_MB}m"
+    # ⚠ No leading space. Taking `-Xmx3g` out of the front of the declared
+    # arguments leaves one, and the Kotlin plugin reads an empty argument as a bare
+    # `-`, which the compile daemon's JVM refuses ("Unrecognized option: -"), so the
+    # daemon never starts. Until the probe's daemon directory was its own it never
+    # started a daemon at all, only found the rows', and the fault stayed hidden
+    # (hosted run 42561820597, 2026-11-09).
+    PROBE_JVMARGS="${PROBE_JVMARGS#"${PROBE_JVMARGS%%[![:space:]]*}"}"
+    PROBE_GC_LOG="$LOG/kotlin-headroom-gc.log"
+    PROBE_RUN_FILES="$LOG/kotlin-headroom-daemon"
+    PROBE_GC_FLAG="$(gc_log_flag "$PROBE_GC_LOG" uptime,pid,level,tags)"
+    # True while process $1 runs with this run's probe flag as one of its own
+    # arguments, compared whole.
+    probe_daemon_is() {
+        local argument arguments=()
+        [ -r "/proc/$1/cmdline" ] || return 1
+        mapfile -d '' arguments <"/proc/$1/cmdline" 2>/dev/null || return 1
+        for argument in "${arguments[@]}"; do
+            [ "$argument" = "$PROBE_GC_FLAG" ] && return 0
+        done
+        return 1
+    }
+    stop_probe_daemon() {
+        local pid _
+        [ -f "$PROBE_GC_LOG" ] || return 0
+        pid="$(python3 "$JVM_HEAP_REPORT" pid --log "$PROBE_GC_LOG")" || return 0
         probe_daemon_is "$pid" || return 0
-        sleep 1
-    done
-    kill -9 "$pid" 2>/dev/null || true
-}
-sce_gate_on_exit "stop_probe_daemon"
-rm -f "$PROBE_GC_LOG"
-mkdir -p "$PROBE_RUN_FILES"
+        kill "$pid" 2>/dev/null || true
+        for _ in $(seq 1 30); do
+            probe_daemon_is "$pid" || return 0
+            sleep 1
+        done
+        kill -9 "$pid" 2>/dev/null || true
+    }
+    sce_gate_on_exit "stop_probe_daemon"
+    rm -f "$PROBE_GC_LOG"
+    mkdir -p "$PROBE_RUN_FILES"
 
-# Every suite's compile, in one invocation and so in one daemon, each from
-# scratch (`--rerun`). Together rather than one at a time on purpose: the
-# suites' compiles are ordered so that they never overlap
-# (backends/kotlin/tests/build.gradle.kts), and the probe is the one run that
-# asks whether the two, in the daemon they share, still fit two thirds of the
-# budget, which is the question a row that schedules them together would meet.
-mapfile -t probe_tasks < <(suite_tasks compileKotlin --rerun)
-sce_gate_step "compiling the committed $COMMITTED_LANGUAGE machines of every suite again in a fresh compile daemon of $PROBE_MB MB, two thirds of the $KOTLIN_BUDGET_MB MB budget"
-probe_status=0
-# No `$GRADLE_OBSERVED` here: that names the rows' Gradle GC log, and a second
-# JVM started with the same log path empties it.
-./gradlew --console=plain --no-daemon "${probe_tasks[@]}" --no-build-cache \
-    "-Pkotlin.daemon.jvmargs=$PROBE_JVMARGS $PROBE_GC_FLAG" \
-    "-Dkotlin.daemon.options=runFilesPath=$PROBE_RUN_FILES,autoshutdownIdleSeconds=60" \
-    -Pkotlin.daemon.useFallbackStrategy=false \
-    >"$LOG/kotlin-headroom.log" 2>&1 || probe_status=$?
-stop_probe_daemon
-# What a refusal of the probe has to show: the cause of a compile that failed
-# sits at the TOP of Gradle's output, above the stack trace, so the last lines
-# of the log name only Gradle's own frames and a red read from them says "the
-# daemon failed" and nothing more (the hosted run of 2026-11-09). The head of
-# the log, the daemon's own log, which the Kotlin daemon writes beside the
-# system's temporary files, and the run-files directory the probe gave it are
-# what say why a JVM that was asked for did not come up.
-show_probe_evidence() {
-    echo "--- the probe's Gradle output, first 80 lines ---" >&2
-    head -n 80 "$LOG/kotlin-headroom.log" >&2
-    echo "--- the probe's Gradle output, last 30 lines ---" >&2
-    tail -n 30 "$LOG/kotlin-headroom.log" >&2
-    local daemon_log
-    for daemon_log in "${TMPDIR:-/tmp}"/kotlin-daemon.*.log; do
-        [ -f "$daemon_log" ] || continue
-        echo "--- $daemon_log, last 40 lines ---" >&2
-        tail -n 40 "$daemon_log" >&2
-    done
-    echo "--- the probe's run-files directory ---" >&2
-    ls -la "$PROBE_RUN_FILES" >&2 || true
-}
-python3 "$JVM_HEAP_REPORT" report --log "$PROBE_GC_LOG" --from-byte 0 \
-    "--jvmargs=$PROBE_JVMARGS" --label "Kotlin compile daemon, headroom probe" --must-exist \
-    || { show_probe_evidence
-         sce_gate_fail "the headroom probe did not compile in a fresh daemon of its own, so it measured nothing — the reason is above"; }
-if (( probe_status != 0 )); then
-    show_probe_evidence
-    if grep -qE 'OutOfMemoryError|Not enough memory to run compilation' "$LOG/kotlin-headroom.log"; then
-        sce_gate_fail "the committed Kotlin tree no longer compiles in $PROBE_MB MB, two thirds of the $KOTLIN_BUDGET_MB MB compile budget, so that budget no longer holds 1.5 times what the compile needs. Either measure the compile's smallest heap again (the bisection gradle.properties records) and size kotlin.daemon.jvmargs from it, or make the compilation unit smaller"
+    # Every suite's compile, in one invocation and so in one daemon, each from
+    # scratch (`--rerun`). Together rather than one at a time on purpose: the
+    # suites' compiles are ordered so that they never overlap
+    # (backends/kotlin/tests/build.gradle.kts), and the probe is the one run that
+    # asks whether the two, in the daemon they share, still fit two thirds of the
+    # budget, which is the question a row that schedules them together would meet.
+    mapfile -t probe_tasks < <(suite_tasks compileKotlin --rerun)
+    sce_gate_step "compiling the committed $COMMITTED_LANGUAGE machines of every suite again in a fresh compile daemon of $PROBE_MB MB, two thirds of the $KOTLIN_BUDGET_MB MB budget"
+    probe_status=0
+    # No `$GRADLE_OBSERVED` here: that names the rows' Gradle GC log, and a second
+    # JVM started with the same log path empties it.
+    ./gradlew --console=plain --no-daemon "${probe_tasks[@]}" --no-build-cache \
+        "-Pkotlin.daemon.jvmargs=$PROBE_JVMARGS $PROBE_GC_FLAG" \
+        "-Dkotlin.daemon.options=runFilesPath=$PROBE_RUN_FILES,autoshutdownIdleSeconds=60" \
+        -Pkotlin.daemon.useFallbackStrategy=false \
+        >"$LOG/kotlin-headroom.log" 2>&1 || probe_status=$?
+    stop_probe_daemon
+    # What a refusal of the probe has to show: the cause of a compile that failed
+    # sits at the TOP of Gradle's output, above the stack trace, so the last lines
+    # of the log name only Gradle's own frames and a red read from them says "the
+    # daemon failed" and nothing more (the hosted run of 2026-11-09). The head of
+    # the log, the daemon's own log, which the Kotlin daemon writes beside the
+    # system's temporary files, and the run-files directory the probe gave it are
+    # what say why a JVM that was asked for did not come up.
+    show_probe_evidence() {
+        echo "--- the probe's Gradle output, first 80 lines ---" >&2
+        head -n 80 "$LOG/kotlin-headroom.log" >&2
+        echo "--- the probe's Gradle output, last 30 lines ---" >&2
+        tail -n 30 "$LOG/kotlin-headroom.log" >&2
+        local daemon_log
+        for daemon_log in "${TMPDIR:-/tmp}"/kotlin-daemon.*.log; do
+            [ -f "$daemon_log" ] || continue
+            echo "--- $daemon_log, last 40 lines ---" >&2
+            tail -n 40 "$daemon_log" >&2
+        done
+        echo "--- the probe's run-files directory ---" >&2
+        ls -la "$PROBE_RUN_FILES" >&2 || true
+    }
+    python3 "$JVM_HEAP_REPORT" report --log "$PROBE_GC_LOG" --from-byte 0 \
+        "--jvmargs=$PROBE_JVMARGS" --label "Kotlin compile daemon, headroom probe" --must-exist \
+        || { show_probe_evidence
+             sce_gate_fail "the headroom probe did not compile in a fresh daemon of its own, so it measured nothing — the reason is above"; }
+    if (( probe_status != 0 )); then
+        show_probe_evidence
+        if grep -qE 'OutOfMemoryError|Not enough memory to run compilation' "$LOG/kotlin-headroom.log"; then
+            sce_gate_fail "the committed Kotlin tree no longer compiles in $PROBE_MB MB, two thirds of the $KOTLIN_BUDGET_MB MB compile budget, so that budget no longer holds 1.5 times what the compile needs. Either measure the compile's smallest heap again (the bisection gradle.properties records) and size kotlin.daemon.jvmargs from it, or make the compilation unit smaller"
+        fi
+        sce_gate_fail "the headroom probe's compile failed for a reason other than memory — the log is above"
     fi
-    sce_gate_fail "the headroom probe's compile failed for a reason other than memory, on a tree the rows above compiled — the log is above"
-fi
-sce_gate_step "the committed tree compiled in $PROBE_MB MB: the $KOTLIN_BUDGET_MB MB compile budget holds at least 1.5 times what it needs"
+    sce_gate_step "the committed tree compiled in $PROBE_MB MB: the $KOTLIN_BUDGET_MB MB compile budget holds at least 1.5 times what it needs"
+}
 
 # The same generator, asked for a project of the caller's own.
 #
@@ -1260,32 +1292,33 @@ sce_gate_step "the committed tree compiled in $PROBE_MB MB: the $KOTLIN_BUDGET_M
 #
 # One fixture, not 202: the claim is about packaging, and the composite build,
 # the package rewrite and the three shipped classes are all exercised by one.
-sce_gate_step "building an emitted Kotlin suite under a package root of its own"
-SUITE="$(mktemp -d)"
-sce_gate_on_exit "rm -rf '$SUITE'"
+part_emitted_suite() {
+    sce_gate_step "building an emitted Kotlin suite under a package root of its own"
+    SUITE="$(mktemp -d)"
+    sce_gate_on_exit "rm -rf '$SUITE'"
 
-"$(sce_gate_codegen)" generate-w3c -l kotlin \
-    --output-dir "$SUITE" \
-    --suite-package com.scegate.conformance \
-    -t 144 >/dev/null \
-    || sce_gate_fail "emitting a standalone Kotlin suite"
+    "$(sce_gate_codegen)" generate-w3c -l kotlin \
+        --output-dir "$SUITE" \
+        --suite-package com.scegate.conformance \
+        -t 144 >/dev/null \
+        || sce_gate_fail "emitting a standalone Kotlin suite"
 
-suite_status=0
-./gradlew -p "$SUITE/backends/kotlin/w3c" test --console=plain \
-    >"$LOG/gradle-suite.log" 2>&1 || suite_status=$?
-if (( suite_status != 0 )); then
-    tail -n 40 "$LOG/gradle-suite.log" >&2
-    sce_gate_fail "an emitted Kotlin suite must build and pass from its own tree — that is what --output-dir claims"
-fi
+    suite_status=0
+    ./gradlew -p "$SUITE/backends/kotlin/w3c" test --console=plain \
+        >"$LOG/gradle-suite.log" 2>&1 || suite_status=$?
+    if (( suite_status != 0 )); then
+        tail -n 40 "$LOG/gradle-suite.log" >&2
+        sce_gate_fail "an emitted Kotlin suite must build and pass from its own tree — that is what --output-dir claims"
+    fi
 
-# Same reason as the floor above: BUILD SUCCESSFUL covers a test task that
-# compiled and ran nothing, and here that is one missing line rather than 202.
-SUITE_REPORTS="$SUITE/backends/kotlin/w3c/build/test-results/test"
-[ -d "$SUITE_REPORTS" ] \
-    || sce_gate_fail "the emitted Kotlin suite reported success without producing a result file"
+    # Same reason as the floor above: BUILD SUCCESSFUL covers a test task that
+    # compiled and ran nothing, and here that is one missing line rather than 202.
+    SUITE_REPORTS="$SUITE/backends/kotlin/w3c/build/test-results/test"
+    [ -d "$SUITE_REPORTS" ] \
+        || sce_gate_fail "the emitted Kotlin suite reported success without producing a result file"
 
-read -r suite_cases suite_failures suite_errors < <(
-    python3 - "$SUITE_REPORTS" <<'PY'
+    read -r suite_cases suite_failures suite_errors < <(
+        python3 - "$SUITE_REPORTS" <<'PY'
 import glob, sys, xml.etree.ElementTree as ET
 t = f = e = 0
 for p in glob.glob(sys.argv[1] + "/*.xml"):
@@ -1293,12 +1326,13 @@ for p in glob.glob(sys.argv[1] + "/*.xml"):
     t += int(r.get("tests", 0)); f += int(r.get("failures", 0)); e += int(r.get("errors", 0))
 print(t, f, e)
 PY
-)
-if (( suite_cases < 1 || suite_failures != 0 || suite_errors != 0 )); then
-    sce_gate_fail "the emitted Kotlin suite ran $suite_cases case(s) with $suite_failures failure(s) and $suite_errors error(s)"
-fi
+    )
+    if (( suite_cases < 1 || suite_failures != 0 || suite_errors != 0 )); then
+        sce_gate_fail "the emitted Kotlin suite ran $suite_cases case(s) with $suite_failures failure(s) and $suite_errors error(s)"
+    fi
 
-sce_gate_step "the emitted Kotlin suite built and passed $suite_cases case(s)"
+    sce_gate_step "the emitted Kotlin suite built and passed $suite_cases case(s)"
+}
 
 # ── The Kotlin modules' own tests ───────────────────────────────────
 #
@@ -1359,7 +1393,43 @@ PY
     sce_gate_step "$what passed all $cases case(s) its sources declare"
 }
 
-kotlin_module_tests :sce-kotlin-mesh:jvmTest backends/kotlin/mesh "the Kotlin Mesh core"
-kotlin_module_tests :sce-kotlin-scenarios:jvmTest backends/kotlin/scenarios "the Kotlin scenario replay"
-kotlin_module_tests :sce-kotlin-method-size:test backends/kotlin/method-size "the Kotlin machine past one JVM method"
-kotlin_module_tests :sce-kotlin-test-harness:test "$KOTLIN_HARNESS" "the Kotlin suite harness"
+part_modules() {
+    sce_gate_part mesh kotlin_module_tests \
+        :sce-kotlin-mesh:jvmTest backends/kotlin/mesh "the Kotlin Mesh core"
+    sce_gate_part scenarios kotlin_module_tests \
+        :sce-kotlin-scenarios:jvmTest backends/kotlin/scenarios "the Kotlin scenario replay"
+    sce_gate_part method_size kotlin_module_tests \
+        :sce-kotlin-method-size:test backends/kotlin/method-size "the Kotlin machine past one JVM method"
+    sce_gate_part test_harness kotlin_module_tests \
+        :sce-kotlin-test-harness:test "$KOTLIN_HARNESS" "the Kotlin suite harness"
+}
+
+# ── What stands on what ─────────────────────────────────────────────
+#
+# The suites' parts stand on the trees written into their modules and on the
+# language those hold. What the rows lowered is read once every row has passed: a
+# row that is red may have left its lines out of the census, and a declared
+# refusal would be missing for that and for nothing else.
+rows_and_their_refusals() {
+    local language languages=()
+    mapfile -t languages < <(printf '%s\n' "${KOTLIN_ENGINE_PAIRS[@]##*:}" | awk '!seen[$0]++')
+    for language in "${languages[@]}"; do
+        sce_gate_part "$language machines" rows_over "$language"
+    done
+    sce_gate_parts_passed || return 0
+    refusals_are_declared
+}
+part_suites() {
+    write_the_suite_trees
+    TREE_BEFORE="$(kotlin_tree_hashes)"
+    ask_the_committed_language
+    a_row_runs_the_committed_tree
+    derive_the_runnable_classes
+    read_the_declared_heaps
+    sce_gate_part default_engines default_engines_accept_the_default_artifact
+    sce_gate_part rows rows_and_their_refusals
+    sce_gate_part trees_unchanged trees_are_unchanged
+    sce_gate_part compile_headroom compile_fits_two_thirds
+}
+
+sce_gate_parts suites emitted_suite modules
