@@ -34,9 +34,9 @@
 //! Nothing here has a default. A key that is needed only beside another part of the deployment is
 //! refused where that part is absent, so what is written is what the program does. What the
 //! deployment alone decides is judged where it is read ([`validate`]); what a machine's document
-//! asks of its server is judged where the root is generated ([`generate`]): a key the declaration
-//! must write for it by `mesh/deploy-invalid-server`, and what no generated server does by
-//! `mesh/codegen-server-unsupported`.
+//! asks of its server is judged where the root is generated ([`Declared::generate`]): a key the
+//! declaration must write for it by `mesh/deploy-invalid-server`, and what no generated server does
+//! by `mesh/codegen-server-unsupported`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;

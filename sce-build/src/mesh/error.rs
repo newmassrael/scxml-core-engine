@@ -258,7 +258,8 @@ pub struct LinkDriverClassMismatchPayload {
 }
 
 /// Payload for [`DeployError::InvalidServer`], boxed for the same
-/// `clippy::result_large_err` threshold reason as [`KeyExprMismatchPayload`].
+/// `clippy::result_large_err` threshold reason as
+/// [`ScxmlInvokeCrossDeviceTransportPayload`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InvalidServerPayload {
     pub device: String,

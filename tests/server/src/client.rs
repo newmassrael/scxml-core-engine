@@ -10,7 +10,7 @@
 //! library's: the numbers of the mailbox, the acknowledgement that covers what the client was
 //! handed, the exchange carried again after a failure.
 //!
-//! The [`Road`] is the client's transport port. It reaches the address the server took in its
+//! The road (`Road`) is the client's transport port. It reaches the address the server took in its
 //! present life in place of the declared one, and nothing while the server has none, so one client
 //! goes on across the lives of a server that is killed. With [`Faults`] it loses responses and has
 //! the client go away, as a machine that sleeps or changes networks does.
