@@ -1631,7 +1631,9 @@ actions of `rust-integration` took 57 s one after another and 9.9 s eight at a t
   gives them to the tree as it gives them to the compilers beside it.
 - **Where no jobserver is named**, `sce-codegen materialize --jobs <N>` runs N at a time, and one where it is not given.
   The program does not count the machine's processors: whose they are is what its caller knows
-  (`scripts/lib/sce_build_jobs.sh`).
+  (`scripts/lib/sce_build_jobs.sh`). The scripts and gates that write a tree pass that count, the regeneration of the
+  committed trees no more than the memory of its action holds. A build that starts the generator from a tool of its own
+  passes on what it was told: Gradle `-Psce.trees.jobs=<N>`, the Swift plugin `SCE_BUILD_JOBS`.
 - **Memory is not a bound of its own.** A generation holds less than 100 MB, and a token admits a compiler, which holds
   more.
 - **Nothing depends on which action ended first.** Every action is obtained before any file is placed, so each reads the
@@ -1647,8 +1649,8 @@ actions of `rust-integration` took 57 s one after another and 9.9 s eight at a t
   `a_tree_is_the_same_however_many_of_its_actions_run_at_once`,
   `the_first_refused_generation_of_the_manifest_is_named` and `a_generation_that_reads_its_own_tree_is_refused`.
 
-Still one after another: the trees of one build script, the format passes, which run over what was placed, and a tree
-that is one action (`rust-w3c`).
+Still one after another: the trees of one build script or script, the format passes, which run over what was placed, a
+tree that is one action (`rust-w3c`), and what a build of Gradle or SwiftPM writes that was told no count.
 
 Not measured when this was written: the build scripts whole, before and after.
 

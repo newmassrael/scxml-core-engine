@@ -57,7 +57,8 @@ sce_gate_step "generating the Python W3C and integration suites"
 # same 27 scenarios as the C++, Rust, Go and Kotlin ones, so a missing module
 # there is not a quiet gap: it is the one channel that could not answer.
 for python_tree in python-integration python-static-datamodel; do
-    "$CODEGEN" materialize "$python_tree" --into "$SCE_REPO_ROOT" --replace >/dev/null \
+    "$CODEGEN" materialize "$python_tree" --into "$SCE_REPO_ROOT" --replace \
+        --jobs "$(sce_build_jobs)" >/dev/null \
         || sce_gate_fail "materializing the $python_tree tree"
 done
 

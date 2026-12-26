@@ -22,6 +22,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../../../.." && pwd)"
+source "$REPO_ROOT/scripts/lib/sce_build_jobs.sh"
 source "$REPO_ROOT/scripts/lib/sce_codegen.sh"
 
 SCE_CODEGEN="$(sce_codegen_require "$REPO_ROOT")"
@@ -29,7 +30,8 @@ SCE_CODEGEN="$(sce_codegen_require "$REPO_ROOT")"
 # `--replace` removes a package the tree no longer writes and leaves every
 # file written by hand under round_trip/ where it is.
 "$SCE_CODEGEN" --workspace-root "$REPO_ROOT" \
-    materialize go-round-trip --into "$REPO_ROOT" --replace >/dev/null
+    materialize go-round-trip --into "$REPO_ROOT" --replace \
+    --jobs "$(sce_build_jobs_value)" >/dev/null
 
 echo "Wrote the tree go-round-trip under $SCRIPT_DIR/generated"
 (cd "$REPO_ROOT/backends/go/forge-runtime" && go build ./round_trip/...)

@@ -63,10 +63,11 @@ mkdir -p "$WORK/src"
 
 # The text algorithms, as the tree's actions write them: no checkout holds the
 # tree, which the test crate's build script writes into its OUT_DIR.
+source "$REPO_ROOT/scripts/lib/sce_build_jobs.sh"
 source "$REPO_ROOT/scripts/lib/sce_codegen.sh"
 CODEGEN="$(sce_codegen_require "$REPO_ROOT")"
 TREES="$WORK/trees"
-"$CODEGEN" materialize rust-static-datamodel --into "$TREES"
+"$CODEGEN" materialize rust-static-datamodel --into "$TREES" --jobs "$(sce_build_jobs_value)"
 ALGORITHM_EXPECTED="$TREES/backends/rust/tests/src/integration/static_datamodel"
 
 # List-free borrowed scalar codecs. Each is its own module file loaded

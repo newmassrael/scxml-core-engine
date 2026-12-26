@@ -19,6 +19,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../../../.." && pwd)"
+source "$REPO_ROOT/scripts/lib/sce_build_jobs.sh"
 source "$REPO_ROOT/scripts/lib/sce_codegen.sh"
 
 if [[ -z "${SCE_CODEGEN:-}" ]]; then
@@ -29,7 +30,8 @@ fi
 # written by hand beside the machines where it is.
 for tree in go-integration go-static-datamodel; do
     "$SCE_CODEGEN" --workspace-root "$REPO_ROOT" \
-        materialize "$tree" --into "$REPO_ROOT" --replace >/dev/null
+        materialize "$tree" --into "$REPO_ROOT" --replace \
+        --jobs "$(sce_build_jobs_value)" >/dev/null
 done
 
 echo "Wrote the trees go-integration and go-static-datamodel under $SCRIPT_DIR"

@@ -60,7 +60,7 @@ struct MaterializeTree: BuildToolPlugin {
                     "materialize", tree,
                     "--into", into.path,
                     "--replace",
-                ],
+                ] + Self.jobs(),
                 environment: Self.environment(workDirectory: context.pluginWorkDirectoryURL),
                 outputFilesDirectory: into.appendingPathComponent(root)
             )
@@ -103,6 +103,16 @@ struct MaterializeTree: BuildToolPlugin {
             throw MaterializeTreeError.noGenerator(looked: built.path)
         }
         return built
+    }
+
+    /// How many generations of a tree the command runs at once: `SCE_BUILD_JOBS`, which the lanes
+    /// set to what the machine has room for (`scripts/lib/sce_build_jobs.sh`), else the generator's
+    /// own count, one after another.
+    static func jobs() -> [String] {
+        guard let named = ProcessInfo.processInfo.environment["SCE_BUILD_JOBS"], !named.isEmpty else {
+            return []
+        }
+        return ["--jobs", named]
     }
 
     /// The environment of the command: what the generator reads of the build's own, the action

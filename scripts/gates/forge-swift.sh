@@ -90,6 +90,7 @@ ran="${runs[1]}"
 SUITE_TREE="$(mktemp -d)"
 sce_gate_on_exit "rm -rf '$SUITE_TREE'"
 "$(sce_codegen_require "$SCE_REPO_ROOT")" materialize swift-static-datamodel --into "$SUITE_TREE" \
+    --jobs "$(sce_build_jobs)" \
     || sce_gate_fail "the tree swift-static-datamodel could not be written to read its conformance suite"
 suite="$SUITE_TREE/backends/swift/tests/Generated/Tests/StaticDatamodelTests/NumericalConformanceTests.swift"
 [ -f "$suite" ] \

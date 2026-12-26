@@ -241,6 +241,6 @@ fn an_action_runs_no_more_jobs_at_once_than_its_memory_holds() {
     assert!(
         step.contains("sce_build_jobs_in_memory "),
         "no step of the regeneration sizes its jobs by the memory of its action, \
-         and regen-embed-manifest declares one in bx.toml"
+         and regen-trees and regen-embed-manifest declare one in bx.toml"
     );
 }

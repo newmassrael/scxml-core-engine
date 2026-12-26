@@ -72,9 +72,12 @@ suite_tasks() {
 # language's overlay is compared with, the sources it must cover, the hash of
 # the tree) is what every row of the default language compiles, and the hash
 # at the end asks whether the rows' own writes reproduced it. A JVM of its own
-# (`--no-daemon`), so no daemon outside the rows' measured ones stays up.
+# (`--no-daemon`), so no daemon outside the rows' measured ones stays up. One
+# tree after another, each with every processor this gate was given for its
+# generations: the trees are few and hold hundreds of them.
 sce_gate_step "writing the Kotlin suites' trees into their modules (materializeSceTrees)"
-./gradlew --console=plain --no-daemon materializeSceTrees >"$LOG/materialize.log" 2>&1 || {
+./gradlew --console=plain --no-daemon --max-workers=1 "-Psce.trees.jobs=$(sce_build_jobs)" \
+    materializeSceTrees >"$LOG/materialize.log" 2>&1 || {
     tail -n 40 "$LOG/materialize.log" >&2
     sce_gate_fail "the Kotlin suites' trees could not be written into their modules (gradle/sce-generated-trees.gradle.kts) — the reason is above"
 }
@@ -517,7 +520,7 @@ kotlin_tree_for_language() {
         # tree is written by, each given `--script-engine`, cached apart from
         # the committed tree's own (ADR 0097).
         "$(sce_gate_codegen)" materialize kotlin-w3c --script-engine "$language" \
-            --into "$tree" >/dev/null \
+            --into "$tree" --jobs "$(sce_build_jobs)" >/dev/null \
             || sce_gate_fail "generating the Kotlin W3C machines for --script-engine $language"
 
         # The overlay replaces the MACHINES and keeps the committed JUnit
@@ -574,7 +577,7 @@ kotlin_tree_for_language() {
         local kotlin_tree
         for kotlin_tree in kotlin-integration kotlin-static-datamodel; do
             "$(sce_gate_codegen)" materialize "$kotlin_tree" --script-engine "$language" \
-                --into "$tree" >/dev/null \
+                --into "$tree" --jobs "$(sce_build_jobs)" >/dev/null \
                 || sce_gate_fail "generating the $kotlin_tree tree for --script-engine $language"
         done
 

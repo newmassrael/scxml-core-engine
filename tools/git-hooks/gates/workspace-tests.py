@@ -295,12 +295,13 @@
         # `this_repositorys_event_runs_are_instances_of_their_schemas` holds
         # to the schemas the judge reads them by.
         "docs/formal/runs/**",
-        # The generated diff's renderer and the locator it resolves the
-        # generator through, which
-        # `a_change_shows_what_it_does_to_the_generated_code` copies into
-        # a repository of its own and runs.
+        # The generated diff's renderer, the locator it resolves the
+        # generator through and the owner of how many generations it runs at
+        # once, which `a_change_shows_what_it_does_to_the_generated_code`
+        # copies into a repository of its own and runs.
         "scripts/generated_diff.sh",
         "scripts/lib/sce_codegen.sh",
+        "scripts/lib/sce_build_jobs.sh",
         # The build of the generator that is given to other runs, and the
         # library that keeps a machine's paths out of it, which
         # `codegen_binary_resolution` copies into a repository of its own and

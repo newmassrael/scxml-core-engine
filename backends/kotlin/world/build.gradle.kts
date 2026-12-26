@@ -72,7 +72,11 @@ val hostedTree = layout.buildDirectory.dir("sce-tree")
 
 // Every build writes the tree, as the suites' builds write theirs
 // (gradle/sce-generated-trees.gradle.kts says why); an action whose inputs did not move is
-// answered by the action cache without running the generator.
+// answered by the action cache without running the generator. How many run at once is what the
+// caller says of the machine, as it is there.
+val hostedTreeJobs: List<String> = providers.gradleProperty("sce.trees.jobs").orNull
+    ?.let { jobs -> listOf("--jobs", jobs) }
+    ?: emptyList()
 val materializeHostedTree by tasks.registering(Exec::class) {
     group = "code generation"
     description = "Write the kotlin-static-datamodel tree into this module's build directory"
@@ -81,8 +85,10 @@ val materializeHostedTree by tasks.registering(Exec::class) {
     val into = hostedTree.get().asFile.absolutePath
     workingDir = File(checkout)
     commandLine(
-        program, "--workspace-root", checkout,
-        "materialize", "kotlin-static-datamodel", "--into", into, "--replace",
+        listOf(
+            program, "--workspace-root", checkout,
+            "materialize", "kotlin-static-datamodel", "--into", into, "--replace",
+        ) + hostedTreeJobs,
     )
     doFirst {
         if (!File(program).canExecute()) {

@@ -339,11 +339,12 @@ on:
       # `sce-build/src/formal/schedules.rs` compiles in and the judge of
       # schedules reads every schedule through.
       - 'docs/formal/sim_schedule_inbox_service.json'
-      # The generated diff's renderer and the locator it resolves the
-      # generator through, which
+      # The generated diff's renderer, the locator it resolves the generator
+      # through and the owner of how many generations it runs at once, which
       # `a_change_shows_what_it_does_to_the_generated_code` runs.
       - 'scripts/generated_diff.sh'
       - 'scripts/lib/sce_codegen.sh'
+      - 'scripts/lib/sce_build_jobs.sh'
       # The build of the generator that is given to other runs, and the library
       # that keeps a machine's paths out of it, which
       # `codegen_binary_resolution` runs.
@@ -676,11 +677,12 @@ on:
       # `sce-build/src/formal/schedules.rs` compiles in and the judge of
       # schedules reads every schedule through.
       - 'docs/formal/sim_schedule_inbox_service.json'
-      # The generated diff's renderer and the locator it resolves the
-      # generator through, which
+      # The generated diff's renderer, the locator it resolves the generator
+      # through and the owner of how many generations it runs at once, which
       # `a_change_shows_what_it_does_to_the_generated_code` runs.
       - 'scripts/generated_diff.sh'
       - 'scripts/lib/sce_codegen.sh'
+      - 'scripts/lib/sce_build_jobs.sh'
       # The build of the generator that is given to other runs, and the library
       # that keeps a machine's paths out of it, which
       # `codegen_binary_resolution` runs.

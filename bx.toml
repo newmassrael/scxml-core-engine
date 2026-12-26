@@ -1218,9 +1218,11 @@ run = '. scripts/lib/go_toolchain.sh || exit 2; sce_go_select verify || true; ct
 # action, the most its runs of seven days needed, and a run of it by itself (`bx --action`) builds the
 # generator first, in the same run: 7.5 to 11.3 GB in the runs recorded up to 2026-12-25. A landing makes the
 # generator apart, and reserved 17,229 MB for a run of this action that used 592. The figure is the
-# least it is given and what its unit is held to in a set. Its steps run one generator after another
-# and compile nothing, the last of them the one that writes what the generator is compiled from, so 2 GB
-# holds three times what was read. A run of it by itself takes the largest figure of the actions it
+# least it is given and what its unit is held to in a set. Its steps run one after another and compile
+# nothing, the last of them the one that writes what the generator is compiled from. A step runs the
+# generations of a tree side by side, as many as this memory holds at 128 MB each beside 256 MB
+# (`write_tree` in the script, scripts/lib/sce_build_jobs.sh), and a generation was measured to take
+# under 100, so what the figure promises does not rest on how many cores the run is given. A run of it by itself takes the largest figure of the actions it
 # runs, the build of the generator among them.
 [actions.regen-trees]
 run = 'scripts/regen_all_committed_trees.sh runtime-kotlin runtime-go runtime-python runtime-swift runtime-c link-runtime seam-conformance formal-models runtime-rust'

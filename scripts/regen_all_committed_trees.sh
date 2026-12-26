@@ -79,6 +79,15 @@ require_codegen() {
     fi
 }
 
+# Write the declared tree `$1` over its committed copy, as many of its generations
+# at once as this machine has room for and the action's memory holds: 128 MB
+# each, of which a generation was measured to take under 100, and 256 beside
+# them for the program that starts them (scripts/lib/sce_build_jobs.sh).
+write_tree() {
+    "$CODEGEN" materialize "$1" --into "$REPO_ROOT" --replace \
+        --jobs "$(sce_build_jobs_in_memory 128 256)"
+}
+
 # The Go the step that starts go runs on (`forge-goldens` runs the
 # conformance test that builds and vets the Go it writes): the release the Go modules declare, first on PATH with
 # GOTOOLCHAIN=local where it is installed, else the go on PATH, said either way
@@ -111,7 +120,7 @@ step_runtime_rust() {
     require_codegen
 
     stage "Rust runtime's standard engine tree"
-    "$CODEGEN" materialize runtime-rust --into "$REPO_ROOT" --replace
+    write_tree runtime-rust
     CODEGEN=""
 }
 
@@ -127,25 +136,25 @@ step_runtime_rust() {
 step_runtime_kotlin() {
     require_codegen
     stage "Kotlin runtime's standard engine tree"
-    "$CODEGEN" materialize runtime-kotlin --into "$REPO_ROOT" --replace
+    write_tree runtime-kotlin
 }
 
 step_runtime_go() {
     require_codegen
     stage "Go runtime's standard engine tree"
-    "$CODEGEN" materialize runtime-go --into "$REPO_ROOT" --replace
+    write_tree runtime-go
 }
 
 step_runtime_python() {
     require_codegen
     stage "Python runtime's standard engine tree"
-    "$CODEGEN" materialize runtime-python --into "$REPO_ROOT" --replace
+    write_tree runtime-python
 }
 
 step_runtime_swift() {
     require_codegen
     stage "Swift runtime's standard engine tree"
-    "$CODEGEN" materialize runtime-swift --into "$REPO_ROOT" --replace
+    write_tree runtime-swift
 }
 
 # ── runtime-c: the C11 runtime's engine tree ────────────────────────────
@@ -159,7 +168,7 @@ step_runtime_swift() {
 step_runtime_c() {
     require_codegen
     stage "C11 runtime's standard engine tree"
-    "$CODEGEN" materialize runtime-c --into "$REPO_ROOT" --replace
+    write_tree runtime-c
 }
 
 # ── link-runtime: the transmit side of the Link runtime ─────────────────
@@ -172,7 +181,7 @@ step_runtime_c() {
 step_link_runtime() {
     require_codegen
     stage "Link runtime's transmit seam tree"
-    "$CODEGEN" materialize link-runtime --into "$REPO_ROOT" --replace
+    write_tree link-runtime
 }
 
 # ── seam-conformance: the seam a statechart calls ───────────────────────
@@ -195,7 +204,7 @@ step_link_runtime() {
 step_seam_conformance() {
     require_codegen
     stage "Seam conformance tree"
-    "$CODEGEN" materialize seam-conformance --into "$REPO_ROOT" --replace
+    write_tree seam-conformance
 }
 
 # The Rust test trees (tools/codegen/trees/rust-w3c.toml, rust-integration.toml,
@@ -245,8 +254,8 @@ step_python_integration() {
     # the one place that says "regenerate everything", and a local tree whose
     # Python module is missing fails at import rather than at an assertion.
     stage "Integration and static datamodel Python trees"
-    "$CODEGEN" materialize python-integration --into "$REPO_ROOT" --replace
-    "$CODEGEN" materialize python-static-datamodel --into "$REPO_ROOT" --replace
+    write_tree python-integration
+    write_tree python-static-datamodel
 }
 
 # The Swift test trees (tools/codegen/trees/swift-statecharts.toml,
@@ -344,7 +353,7 @@ step_embed_manifest() {
     local scratch work jobs
     require_codegen
     stage "C++ engines' standard engine tree"
-    "$CODEGEN" materialize runtime-cpp --into "$REPO_ROOT" --replace
+    write_tree runtime-cpp
 
     stage "Asking which public headers a scan would read otherwise than the recorded scans"
     scratch="$(mktemp -d --suffix=.embed)"

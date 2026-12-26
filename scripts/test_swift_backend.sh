@@ -14,10 +14,11 @@
 # (backends/swift/tests/Plugins/MaterializeTree) writes each declared tree a target compiles at the
 # start of every build, so what is tested is what the templates write today (docs/adr/0097, the
 # amendment of 2026-12-16). The plugin runs the generator SCE_CODEGEN names, which this script
-# resolves below as every other consumer does. The Mesh packages' generated parts are not committed
-# either: before each `swift test`, this script writes with `scripts/materialize.sh` the trees the
-# package and the packages it depends on compile and no build writes, as a consumer of a commit
-# does (`sce_swift_package_trees`, docs/adr/0097, the amendment on the Mesh libraries).
+# resolves below as every other consumer does, SCE_BUILD_JOBS generations at a time. The Mesh
+# packages' generated parts are not committed either: before each `swift test`, this script writes
+# with `scripts/materialize.sh` the trees the package and the packages it depends on compile and no
+# build writes, as a consumer of a commit does (`sce_swift_package_trees`, docs/adr/0097, the
+# amendment on the Mesh libraries).
 #
 # Usage (from repo root):
 #   scripts/test_swift_backend.sh [package ...]    # runtime, forge-runtime, host-features, tests,
@@ -64,6 +65,11 @@ cd "$REPO_ROOT"
 source "$REPO_ROOT/scripts/lib/sce_codegen.sh"
 SCE_CODEGEN="$(sce_codegen_require "$REPO_ROOT")"
 export SCE_CODEGEN
+# How many generations the plugin has it run at once: what this machine has room for, asked once
+# for every build below.
+source "$REPO_ROOT/scripts/lib/sce_build_jobs.sh"
+SCE_BUILD_JOBS="$(sce_build_jobs_value)"
+export SCE_BUILD_JOBS
 source "$REPO_ROOT/scripts/lib/swift_package_trees.sh"
 
 # `swift` is a link into a toolchain whose own tools (`swiftc`, `swift-build`) sit

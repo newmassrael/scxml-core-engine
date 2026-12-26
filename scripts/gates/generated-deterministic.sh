@@ -43,5 +43,5 @@ done
 [[ ${#trees[@]} -gt 0 ]] || sce_gate_cannot_run "no tree manifest under tools/codegen/trees"
 
 target/fleet-compare/debug/sce-codegen fleet-compare "${trees[@]}" \
-    --generator "$codegen" \
+    --generator "$codegen" --jobs "$(sce_build_jobs)" \
     || sce_gate_fail "an action's result differs from the fleet's entry of the same key"

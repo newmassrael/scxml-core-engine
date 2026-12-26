@@ -903,7 +903,8 @@ for line in sys.stdin:
                 mutation_source_lib sce_codegen.sh
                 codegen="$(sce_codegen_require_where_built "$SCE_REPO_ROOT" \
                     scripts/mutate --check "$CASEFILE")" || return 1
-                if ! "$codegen" materialize "$tree" --into "$WORK/trees" >"$WORK/materialize.log" 2>&1; then
+                if ! "$codegen" materialize "$tree" --into "$WORK/trees" \
+                        --jobs "$(sce_build_jobs_value)" >"$WORK/materialize.log" 2>&1; then
                     red "sce-codegen materialize $tree failed, so $declared cannot be checked:"
                     tail -20 "$WORK/materialize.log" >&2
                     return 1
@@ -922,7 +923,7 @@ for line in sys.stdin:
                 mutation_source_lib sce_codegen.sh
                 codegen="$(sce_codegen_require "$SCE_REPO_ROOT")" || return 1
                 if ! "$codegen" materialize "$tree" --into "$SCE_REPO_ROOT" --replace \
-                        >"$WORK/materialize.log" 2>&1; then
+                        --jobs "$(sce_build_jobs_value)" >"$WORK/materialize.log" 2>&1; then
                     red "sce-codegen materialize $tree failed, so $declared cannot be resolved:"
                     tail -20 "$WORK/materialize.log" >&2
                     return 1
@@ -2885,7 +2886,7 @@ mutation_swift_generated() {
     export SCE_CODEGEN
     for tree in "${trees[@]}"; do
         "$SCE_CODEGEN" materialize "$tree" --into "$SCE_REPO_ROOT" --replace \
-            >>"$MUTATION_BUILD_LOG" 2>&1 || return 1
+            --jobs "$(sce_build_jobs_value)" >>"$MUTATION_BUILD_LOG" 2>&1 || return 1
     done
 }
 

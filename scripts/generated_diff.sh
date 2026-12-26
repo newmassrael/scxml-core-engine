@@ -47,6 +47,7 @@ usage() {
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
 
+source "$REPO_ROOT/scripts/lib/sce_build_jobs.sh"
 source "$REPO_ROOT/scripts/lib/sce_codegen.sh"
 
 OUT=""
@@ -129,9 +130,14 @@ fi
 UNPRODUCED=()
 materialize_side() {
     local root="$1" side="$2" codegen tree
+    local -a jobs=()
     if ! codegen="$(sce_codegen_require "$root")"; then
         echo "error: no generator agrees with the $side checkout at $root" >&2
         exit 1
+    fi
+    # The side's own generator, which knows `--jobs` only where its commit does.
+    if [[ "$("$codegen" materialize --help)" == *--jobs* ]]; then
+        jobs=(--jobs "$(sce_build_jobs_value)")
     fi
     for tree in "${TREES[@]}"; do
         mkdir -p "$WORK/out/$side/$tree"
@@ -141,7 +147,8 @@ materialize_side() {
         # checkout it was built in over the one it runs in, and a linked
         # worktree's `.git` is a file (scripts/gates/regen-reproduces.sh).
         if ! (cd "$root" && SCE_WORKSPACE_ROOT="$root" \
-                "$codegen" materialize "$tree" --into "$WORK/out/$side/$tree") \
+                "$codegen" materialize "$tree" --into "$WORK/out/$side/$tree" \
+                ${jobs[@]+"${jobs[@]}"}) \
                 >"$OUT/$side-$tree.log" 2>&1; then
             UNPRODUCED+=("$side:$tree")
             continue

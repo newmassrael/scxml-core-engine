@@ -4938,7 +4938,7 @@ def submission_selection(repo_root: Path, changed: list[str], table=None) -> lis
 # `a-gate-beside-others-shares-no-write` in the self-test holds it.
 BESIDE_LIBRARY_FILES = frozenset({"scripts/gates/lib.sh", "scripts/lib/sce_codegen.sh"})
 BESIDE_LIBRARY = SUBMISSION_LIBRARY | {
-    "sce_codegen_given", "sce_gate_generator_names_no_machine",
+    "sce_build_jobs", "sce_codegen_given", "sce_gate_generator_names_no_machine",
     "sce_gate_require_jdk", "sce_gate_requires_subject", "sce_gate_requires_tool",
     "sce_gate_uses"}
 # The cargo commands that link no program into the target directory, and those
@@ -10288,7 +10288,7 @@ def embed_manifest_failures(repo_root: Path) -> list[str]:
     # manifest takes no plan: it scans every header, or has the step do so.
     step = script_code(repo_root / "scripts/regen_all_committed_trees.sh")
     order = [step.find(part) for part in (
-        "materialize runtime-cpp", "package_embed.sh", f"python3 {program} plan",
+        "write_tree runtime-cpp", "package_embed.sh", f"python3 {program} plan",
         "emit_embed_manifest.sh", "--planned", f"{program} settle")]
     if -1 in order or order != sorted(order):
         say(f"the step does not write the tree, package it, ask, and then scan what the "

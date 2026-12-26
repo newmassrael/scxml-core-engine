@@ -13,7 +13,9 @@
 // committed_tree` holds. The fixture generator writes, for a tree, the text
 // of its manifest as `gen/<tree>/out.txt`, and refuses a manifest that reads
 // `refuse`. It is committed with the trees, as a checkout's own build output
-// would be found in each worktree of it.
+// would be found in each worktree of it, so a commit has the generator it was
+// made with: one that takes `--jobs` writes the count it was given beside the
+// text, and one from before there was that option refuses it.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -24,12 +26,22 @@ use tempfile::{tempdir, TempDir};
 
 mod common;
 
-/// The fixture's generator, answering the two commands the script asks.
+/// The fixture's generator, answering the two commands the script asks;
+/// `@OPTION@` is `--jobs` where it takes a count of jobs, and empty where not.
 const GENERATOR: &str = r#"#!/usr/bin/env bash
 set -eu
 case "$1" in
     verify-generator) exit 0 ;;
     materialize)
+        if [ "$2" = --help ]; then
+            echo "usage: materialize <TREE> --into <DIR> @OPTION@"
+            exit 0
+        fi
+        jobs=
+        if [ "$#" -ne 4 ]; then
+            [ "$5" = "@OPTION@" ] || exit 64
+            jobs="$6"
+        fi
         root="${SCE_WORKSPACE_ROOT:-$PWD}"
         manifest="$root/tools/codegen/trees/$2.toml"
         if [ "$(cat "$manifest")" = refuse ]; then
@@ -38,6 +50,7 @@ case "$1" in
         fi
         mkdir -p "$4/gen/$2"
         cp "$manifest" "$4/gen/$2/out.txt"
+        [ -z "$jobs" ] || echo "$jobs" >"$4/gen/$2/jobs.txt"
         ;;
     *) exit 64 ;;
 esac
@@ -136,6 +149,16 @@ fn sourced_closure(entry: &str) -> Vec<String> {
     files
 }
 
+/// Write the fixture generator into the checkout `root`, where the script finds
+/// a checkout's own; `option` is what [`GENERATOR`] says of it.
+fn install_generator(root: &Path, option: &str) {
+    let generator = root.join("target/debug/sce-codegen");
+    fs::create_dir_all(generator.parent().expect("the generator has a directory"))
+        .expect("create the generator's directory");
+    fs::write(&generator, GENERATOR.replace("@OPTION@", option)).expect("write the generator");
+    make_executable(&generator);
+}
+
 /// A repository holding the script, what it sources and the fixture generator.
 fn fixture() -> TempDir {
     let dir = tempdir().expect("tempdir");
@@ -146,11 +169,7 @@ fn fixture() -> TempDir {
             .expect("create the script's directory");
         fs::copy(repo_root().join(&script), &to).expect("copy the script");
     }
-    let generator = root.join("target/debug/sce-codegen");
-    fs::create_dir_all(generator.parent().expect("the generator has a directory"))
-        .expect("create the generator's directory");
-    fs::write(&generator, GENERATOR).expect("write the generator");
-    make_executable(&generator);
+    install_generator(root, "");
     git(root, &["init", "-q"]);
     dir
 }
@@ -171,7 +190,8 @@ fn commit_trees(root: &Path, trees: &[(&str, &str)]) -> String {
     git(root, &["rev-parse", "HEAD"])
 }
 
-/// The script, from `root`, comparing `base` with `head` into `out`.
+/// The script, from `root`, comparing `base` with `head` into `out`, on a
+/// machine that has room for three jobs.
 fn render(root: &Path, out: &Path, base: &str, head: &str) -> Output {
     let mut command = hermetic(Command::new("bash"));
     command
@@ -179,6 +199,7 @@ fn render(root: &Path, out: &Path, base: &str, head: &str) -> Output {
         .arg("--out")
         .arg(out)
         .args([base, head])
+        .env("SCE_BUILD_JOBS", "3")
         .current_dir(root);
     command.output().expect("run scripts/generated_diff.sh")
 }
@@ -263,6 +284,36 @@ fn each_tree_that_differs_gets_a_patch_with_the_repositorys_paths() {
     }
     assert_eq!(read(&applied.path().join("gen/alpha/out.txt")), "two\n");
     assert_eq!(read(&applied.path().join("gen/gamma/out.txt")), "new\n");
+}
+
+/// Each side is written by the generator of its own commit, which is told how
+/// many jobs the machine has room for only where it takes that: a base from
+/// before the option is written by its generator all the same.
+#[test]
+fn a_side_is_told_of_jobs_only_where_its_generator_takes_them() {
+    let repo = fixture();
+    let root = repo.path();
+    let trees = [("alpha", "same\n")];
+    let base = commit_trees(root, &trees);
+    install_generator(root, "--jobs");
+    let head = commit_trees(root, &trees);
+    let out_dir = tempdir().expect("tempdir");
+    let out = out_dir.path();
+
+    let run = render(root, out, &base, &head);
+    assert!(
+        run.status.success(),
+        "the render fails: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let summary = read(&out.join("summary.md"));
+    assert!(!summary.contains("Not materialized"), "{summary}");
+    let alpha = read(&out.join("alpha.patch"));
+    assert!(
+        alpha.contains("+++ b/gen/alpha/jobs.txt") && alpha.contains("+3"),
+        "the head's generator was not told of three jobs: {alpha}"
+    );
+    assert!(!alpha.contains("out.txt"), "{alpha}");
 }
 
 /// A tree the head cannot materialize fails the render, which writes the

@@ -68,6 +68,15 @@ val sceTreesHeld: Boolean =
         providers.gradleProperty("sce.trees.materialize").orNull == "false" ||
         File(projectDir, "generated-provenance.json").isFile
 
+// How many generations of a tree run at once where the build has no jobserver to
+// give the generator (docs/adr/0097): what the caller says of the machine the
+// build runs on, `-Psce.trees.jobs=<N>`, and the generator's own count, one,
+// where it says nothing. The tasks below run beside one another and beside the
+// compiles, so no count of this build's own would be the machine's.
+val sceTreeJobs: List<String> = providers.gradleProperty("sce.trees.jobs").orNull
+    ?.let { jobs -> listOf("--jobs", jobs) }
+    ?: emptyList()
+
 val materializeSceTrees = tasks.register("materializeSceTrees") {
     group = "code generation"
     description = "Write the declared trees this module compiles into its sources (ADR 0097)"
@@ -83,8 +92,10 @@ for (tree in sceTreeNames) {
         if (!sceTreesHeld) dependsOn(":verifySceCodegen")
         workingDir = File(sceTreeCheckout)
         commandLine(
-            sceTreeCodegen, "--workspace-root", sceTreeCheckout,
-            "materialize", tree, "--into", sceTreeCheckout, "--replace",
+            listOf(
+                sceTreeCodegen, "--workspace-root", sceTreeCheckout,
+                "materialize", tree, "--into", sceTreeCheckout, "--replace",
+            ) + sceTreeJobs,
         )
         val program = sceTreeCodegen
         doFirst {

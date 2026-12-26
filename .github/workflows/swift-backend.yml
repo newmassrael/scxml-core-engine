@@ -82,6 +82,7 @@ on:
       - 'scripts/regen_swift_w3c.sh'
       - 'tests/w3c/conformance/fixtures.json'
       - 'scripts/lib/sce_codegen.sh'
+      - 'scripts/lib/sce_build_jobs.sh'
       - 'scripts/lib/swift_pin.sh'
       - 'scripts/lib/swift_package_trees.sh'
       - 'scripts/gates/swift-backend.sh'
