@@ -103,8 +103,8 @@ use crate::forge::generator::{
     TEXT_WRITE_SOURCES,
 };
 use crate::forge::model::{
-    AlgorithmBinding, AlgorithmConstType, AlgorithmModel, AlgorithmStmt, AlgorithmValueType,
-    ForgeImport, RecordFieldInit, SceType,
+    is_buffer_local, AlgorithmBinding, AlgorithmConstType, AlgorithmModel, AlgorithmStmt,
+    AlgorithmValueType, ForgeImport, RecordFieldInit, SceType,
 };
 use crate::forge::narrowing::{
     after_algorithm_statement, loop_entry, present_record_of, proves_written, Chain, Facts,
@@ -397,8 +397,9 @@ enum BufferElement<'a> {
     Text,
 }
 
-/// A `bytes`, `list<T>` or `string[N]` local: it starts empty, is appended to
-/// forward-only, and is returned by name (SCE_FORGE.md §4.12; docs/adr/0184, D3).
+/// A `bytes` or `list<T>` local, or a `string[N]` one that states no `init`: it
+/// starts empty, is appended to forward-only, and is returned by name
+/// (SCE_FORGE.md §4.12; docs/adr/0184, D3).
 #[derive(Clone, Copy)]
 struct Buffer<'a> {
     capacity: u32,
@@ -408,11 +409,18 @@ struct Buffer<'a> {
     declared: &'a AlgorithmValueType,
 }
 
-/// Every buffer local of `stmts`, nested bodies included, by name.
+/// Every buffer local of `stmts`, nested bodies included, by name: the locals
+/// [`is_buffer_local`] names, as every lane reads them. A text local that
+/// states its `init` is a value and starts at it.
 fn collect_buffers<'a>(stmts: &'a [AlgorithmStmt], out: &mut HashMap<&'a str, Buffer<'a>>) {
     for stmt in stmts {
         match stmt {
-            AlgorithmStmt::Var { name, sce_type, .. } => {
+            AlgorithmStmt::Var {
+                name,
+                sce_type,
+                init,
+                ..
+            } if is_buffer_local(sce_type, init.as_deref()) => {
                 // A buffer states its bound in its type (docs/adr/0086).
                 let Some(capacity) = sce_type.stated_outer_bound().map(|bound| bound.max) else {
                     continue;
@@ -434,10 +442,9 @@ fn collect_buffers<'a>(stmts: &'a [AlgorithmStmt], out: &mut HashMap<&'a str, Bu
                         | AlgorithmValueType::Param { .. }
                         | AlgorithmValueType::Inductive { .. } => None,
                     },
-                    AlgorithmValueType::Text { .. } | AlgorithmValueType::Regexp { .. } => {
-                        Some(BufferElement::Text)
-                    }
+                    AlgorithmValueType::Text { .. } => Some(BufferElement::Text),
                     AlgorithmValueType::Scalar(_)
+                    | AlgorithmValueType::Regexp { .. }
                     | AlgorithmValueType::Optional { .. }
                     | AlgorithmValueType::Record { .. }
                     | AlgorithmValueType::Union { .. }
@@ -2039,6 +2046,37 @@ mod tests {
         assert!(
             !function.contains("appendScalar"),
             "a body that is not may-fail checks no code point: {function}"
+        );
+    }
+
+    /// A text local that states an `init` is a value and no buffer, on this lane
+    /// as on every other: it starts at its `init`, is written by an assignment
+    /// and is returned as any text is. Read as a buffer, it started empty
+    /// whatever the `init` said. A local of `regexp[N]`, which is never a buffer,
+    /// is the same.
+    #[test]
+    fn a_text_local_starts_at_its_initial_value() {
+        let function = text_buffer_lowered(
+            false,
+            r#"<sce:param name="tag" type="string[8]"/><sce:param name="flag" type="bool"/>"#,
+            r#"<sce:var name="held" type="string[8]" init="'none'"/>
+    <sce:if cond="flag"><sce:assign target="held" expr="tag"/></sce:if>
+    <sce:return expr="held"/>"#,
+        );
+        assert_eq!(
+            function,
+            "function (tag, flag) { var held = 'none'; if (flag) { held = tag; } return held; }"
+        );
+        let function = lowered(
+            false,
+            r#"<sce:param name="rule" type="regexp[16]"/>"#,
+            r#"<sce:var name="held" type="regexp[16]" init="rule"/>
+    <sce:return expr="len(held)"/>"#,
+        )
+        .expect("lowers");
+        assert_eq!(
+            function,
+            "function (rule) { var held = rule; return $SceStatic.utf8Length(held); }"
         );
     }
 
