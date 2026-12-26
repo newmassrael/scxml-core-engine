@@ -3684,10 +3684,11 @@ fn refusal(plan: &EncodePlan<'_>, kind: RefusalKind, at: &str) -> String {
     plan.totality.require(kind, at).replace("::", ".")
 }
 
-/// Why a number that measures a body's frame measures nothing else: the roles
-/// refuse declarations of two kinds that name one element as ambiguous.
+/// Why a number that measures a body's frame measures nothing else: a document
+/// whose declarations of two kinds name one element is refused before a plan is
+/// made of it, for every language.
 const ENCODED_ALONE: &str = "a number of encoded lengths measures nothing else \
-     (codec_roles::classify)";
+     (validate_codec_elements_derived_once)";
 
 /// Why an encoded length is held in a field: `length-from` names a field
 /// declared before the embed, never a flag (`validate_codec_embed_length_from`).

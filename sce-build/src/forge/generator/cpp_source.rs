@@ -4239,8 +4239,9 @@ pub(super) fn render(
             }
             // Counted below, once the carriers its bodies may be handed are as
             // the encode writes them. A number the roles derive from encoded
-            // lengths measures nothing else: declarations of two kinds that
-            // name one element are refused as ambiguous.
+            // lengths measures nothing else: a document whose declarations of
+            // two kinds name one element is refused before a plan is made of
+            // it (`validate_codec_elements_derived_once`).
             (element_id, Derive::Number(number))
                 if number
                     .measures

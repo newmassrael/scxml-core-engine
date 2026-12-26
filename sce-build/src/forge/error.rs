@@ -4023,9 +4023,12 @@ pub enum ValidationError {
     /// chain would both set it, and an entry's identity would depend on where
     /// it stands, or that the entry codec fixes; a fixed value (`fixed`,
     /// `sce:fixed`) on a length or count field, a variant's tag or a flag it
-    /// covers, or a dispatched flag; and a `sce:present-if` that reads a fixed
-    /// flag. The repair is the author's: remove one of the two declarations
-    /// (for a flag a tag covers, leave it out of the tag with `tag-except`).
+    /// covers, or a dispatched flag; a `sce:present-if` that reads a fixed
+    /// flag; and an element that declarations of two kinds derive (docs/adr/0058
+    /// §1), a variant's tag and a dispatch, a length and a count, or a dispatch
+    /// and a gate of one flag. The repair is the author's: remove one of the
+    /// two declarations (for a flag a tag covers, leave it out of the tag with
+    /// `tag-except`), or give one of them an element of its own.
     #[error(
         "codec '{codec}': {declaration} states {element}, and {derived_by} derives it; an \
          element one declaration derives is stated by no other, so remove one of the two"

@@ -1238,8 +1238,12 @@ from the value, as the encoding rules of ASN.1 compute a length. A value present
 a number measures is gated and a gate leaves it out, the wire still carries the number and a decode reads it,
 so the value states it there: the number is the side of the gate's group where the content is not
 (docs/adr/0065 §6 R4b), or, where no group holds it, an optional value the encode refuses beside content that
-says another (`InconsistentSource`). The Rust and C++ encodes are printed from the encode plan and derive
-every such number (docs/adr/0081 §3). The Go, Kotlin, Python, C11 and Swift encodes write the field as the
+says another (`InconsistentSource`). An element is derived by declarations of one kind: several lists of one
+count are held to agree, and a document in which declarations of two kinds name one element is refused for every
+language (`codec/constraint-on-derived-element`, naming both). Such are a number that is a length and a count, a flag
+that a `<sce:variant-dispatch>` names and a `sce:present-if` reads by itself, and a dispatched flag that is the
+variant's own tag or, at an embed, one that a tag with `tag-except` covers. The Rust and C++ encodes are printed from the encode
+plan and derive every such number (docs/adr/0081 §3). The Go, Kotlin, Python, C11 and Swift encodes write the field as the
 value holds it until each prints the plan, so a value given to them holds the number its content says.
 
 **A declared bound is part of the field's type** (docs/adr/0077). A field's lengths are the declared

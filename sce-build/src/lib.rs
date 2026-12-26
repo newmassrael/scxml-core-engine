@@ -7038,6 +7038,10 @@ pub fn compile_forge_from_parsed(
         // other declaration, of this document or of a chain that holds it.
         forge::generator::validate_codec_fixed_values_underived(m, &import_ctx)
             .map_err(|e| Located::in_file(e, label.diagnostic_label))?;
+        // docs/adr/0058 §1: nor is any element derived by declarations of two
+        // kinds.
+        forge::generator::validate_codec_elements_derived_once(m, &import_ctx)
+            .map_err(|e| Located::in_file(e, label.diagnostic_label))?;
         // docs/adr/0100 §6: a field whose values the document narrows is one
         // the value presents, and no chain sets a bit of it.
         forge::generator::validate_codec_value_constraints_underived(m, &import_ctx)

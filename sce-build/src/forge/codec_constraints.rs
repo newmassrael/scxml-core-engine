@@ -37,6 +37,7 @@
 
 use std::collections::BTreeSet;
 
+use crate::forge::codec_roles::ElementId;
 use crate::forge::model::{
     range_of_bits, BitSize, CodecField, CodecModel, CodecVariant, Endian, FlagDef, SceType,
     ValueRange, VariantArm, VariantRefusal,
@@ -813,13 +814,20 @@ pub struct FixedValue {
 }
 
 impl FixedValue {
-    /// The element as a refusal names it: `the field 'start'`, or
-    /// `the flag 'header.mid'`.
-    pub fn label(&self) -> String {
+    /// The fixed element, as the roles name it.
+    pub fn element(&self) -> ElementId {
         match &self.flag {
-            Some(flag) => format!("the flag '{}.{flag}'", self.field),
-            None => format!("the field '{}'", self.field),
+            Some(flag) => ElementId::Flag {
+                field: self.field.clone(),
+                flag: flag.clone(),
+            },
+            None => ElementId::Field(self.field.clone()),
         }
+    }
+
+    /// The element as a refusal names it ([`ElementId::label`]).
+    pub fn label(&self) -> String {
+        self.element().label()
     }
 
     /// The attribute that fixes the element, as its author wrote it:

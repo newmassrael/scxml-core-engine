@@ -80,6 +80,16 @@ impl ElementId {
             None => ElementId::Field(reference.trim().to_string()),
         }
     }
+
+    /// The element as a refusal names it: `the field 'start'`, or
+    /// `the flag 'header.mid'`.
+    pub fn label(&self) -> String {
+        match self {
+            ElementId::Field(_) => format!("the field '{self}'"),
+            ElementId::Flag { .. } => format!("the flag '{self}'"),
+            ElementId::Variant => "the variant".to_string(),
+        }
+    }
 }
 
 impl fmt::Display for ElementId {
@@ -1123,12 +1133,17 @@ impl CodecRoles {
         })
     }
 
-    /// The elements that declarations of different kinds derive: one no encoder
-    /// can serve, since it cannot take its value from both.
-    pub fn ambiguous(&self) -> Vec<&ElementId> {
+    /// The elements that declarations of different kinds derive, each with the
+    /// first two of them: one no encoder can serve, since it cannot take its
+    /// value from both. A codec that has one is refused for every language, in
+    /// one place (`generator::validate_codec_elements_derived_once`), so no
+    /// plan is made of it.
+    pub fn ambiguous(&self) -> Vec<(&ElementId, [&Derivation; 2])> {
         self.derived()
-            .filter(|(_, by)| by.len() > 1)
-            .map(|(id, _)| id)
+            .filter_map(|(id, by)| match by {
+                [first, second, ..] => Some((id, [first, second])),
+                [] | [_] => None,
+            })
             .collect()
     }
 
@@ -1295,7 +1310,8 @@ pub fn classify_with(model: &CodecModel, inputs: &mut dyn InputImports) -> Codec
     let mut checks: Vec<Check> = Vec::new();
     let mut derivations: BTreeMap<ElementId, Vec<Derivation>> = BTreeMap::new();
     // Declarations of one kind that name one element are one derivation with
-    // several sources; those of different kinds stay apart, and are ambiguous.
+    // several sources; those of different kinds stay apart, and the codec is
+    // refused for them ([`CodecRoles::ambiguous`]).
     let mut derive = |id: ElementId, by: Derivation| {
         let all = derivations.entry(id).or_default();
         match all.iter_mut().find(|known| known.same_kind(&by)) {
@@ -1494,14 +1510,7 @@ pub fn classify_with(model: &CodecModel, inputs: &mut dyn InputImports) -> Codec
     // which the validators refuse before any encode is planned
     // ([`CodecRoles::fixed_and_derived`]).
     for fixed in fixed_values(model) {
-        let id = match fixed.flag {
-            Some(flag) => ElementId::Flag {
-                field: fixed.field,
-                flag,
-            },
-            None => ElementId::Field(fixed.field),
-        };
-        derive(id, Derivation::Fixed { value: fixed.value });
+        derive(fixed.element(), Derivation::Fixed { value: fixed.value });
     }
 
     for parent in parent_tags(model, inputs, &mut unresolved) {

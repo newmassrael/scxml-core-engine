@@ -2531,9 +2531,10 @@ pub enum DiagnosticCode {
     #[serde(rename = "codec/variant-dispatch-arm-tag-unmatched")]
     CodecVariantDispatchArmTagUnmatched,
 
-    // ── docs/adr/0100 §1.1: a declaration states an element another
-    //    declaration derives (a chain that ends on a flag its entry's tag
-    //    covers), naming the other declaration. Stage = Validation. ──
+    // ── docs/adr/0100 §1.1, docs/adr/0058 §1: a declaration states an element
+    //    another declaration derives (a chain that ends on a flag its entry's
+    //    tag covers, a dispatch on the variant's own tag), naming the other
+    //    declaration. Stage = Validation. ──
     #[serde(rename = "codec/constraint-on-derived-element")]
     CodecConstraintOnDerivedElement,
 

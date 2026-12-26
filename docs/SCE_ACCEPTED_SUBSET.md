@@ -2524,6 +2524,11 @@ Cross-doc constraints (parent-local validator):
   supplies. A body that reads a tag of its own (`tag=` on its
   `<sce:variant>`) is refused there (docs/adr/0100 §1.2) →
   `validation/attribute-rule-violated`.
+- No declaration of another kind derives the named flag: it is not the
+  parent's own `tag="X.Y"`, no `sce:present-if="X.Y"` gates a field on
+  it alone, no `sce:length-field="X.Y"` reads a length from it, and at an
+  embed no tag with `tag-except` covers it (docs/adr/0058 §1) →
+  `codec/constraint-on-derived-element`.
 
 Multi-bit dispatch: B5-ν inversion preserves B5-β's bit-range width
 semantics. A `flag="X.Y"` form on a 3-bit flag dispatches over 8

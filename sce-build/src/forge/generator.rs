@@ -18751,6 +18751,9 @@ fn render_codec(
     // derivation, and a chain neither ends on a flag its entry fixes nor tells
     // its entries apart by what the entry fixes.
     validate_codec_fixed_values_underived(m, imports)?;
+    // docs/adr/0058 §1: nor is any element derived by declarations of two
+    // kinds.
+    validate_codec_elements_derived_once(m, imports)?;
     validate_cross_codec_chain_end_unfixed(m, imports)?;
     validate_cross_codec_chain_entry_id_unfixed(m, imports)?;
     let chain_masks = chain_identifier_masks(m, imports);
@@ -24486,13 +24489,12 @@ pub(crate) fn validate_codec_fixed_values_underived(
         return Ok(());
     };
     let field_of = |name: &str| m.fields.iter().find(|f| f.id == name);
-    // The element, the attribute that fixes it as its author wrote it, and
-    // the row it is written on.
-    let (element, declaration, line) = match id {
+    // The attribute that fixes the element as its author wrote it, and the row
+    // it is written on.
+    let (declaration, line) = match id {
         ElementId::Field(name) => {
             let field = field_of(name);
             (
-                format!("the field '{name}'"),
                 format!(
                     "sce:fixed=\"{}\" on field '{name}'",
                     field.map(|f| f.fixed_text.as_str()).unwrap_or_default()
@@ -24503,7 +24505,6 @@ pub(crate) fn validate_codec_fixed_values_underived(
         ElementId::Flag { field, flag } => {
             let def = field_of(field).and_then(|f| f.flags.iter().find(|d| &d.name == flag));
             (
-                format!("the flag '{field}.{flag}'"),
                 format!(
                     "fixed=\"{}\" on <sce:flag name='{flag}'>",
                     def.map(|d| d.fixed_text.as_str()).unwrap_or_default()
@@ -24517,9 +24518,51 @@ pub(crate) fn validate_codec_fixed_values_underived(
     Err(
         ForgeError::Validation(Box::new(ValidationError::CodecConstraintOnDerivedElement {
             codec: m.name.clone(),
-            element,
+            element: id.label(),
             declaration,
             derived_by: other.declared_by(),
+        }))
+        .at_line(line),
+    )
+}
+
+/// docs/adr/0058 §1: an element is derived by declarations of one kind.
+/// Several of one kind that name it are one derivation with several sources,
+/// held to agree. Those of two kinds, a variant's tag and a dispatch, a length
+/// and a count, a dispatch and a gate of one flag, each say what the encode
+/// writes there, and it could write one of the two only. Judged from the
+/// codec's roles ([`crate::forge::codec_roles::CodecRoles::ambiguous`]) with the
+/// imports resolved, since a dispatched flag is declared on an import, and
+/// before any language is asked, so the plan every backend prints from derives
+/// an element once. An element the document fixes is refused first, by the
+/// attribute that fixes it ([`validate_codec_fixed_values_underived`]).
+pub(crate) fn validate_codec_elements_derived_once(
+    m: &CodecModel,
+    imports: &[ImportContext],
+) -> Result<(), ForgeError> {
+    use crate::forge::codec_roles::ElementId;
+    use crate::forge::error::ValidationError;
+
+    let roles = crate::forge::codec_roles::classify(m, imports);
+    let Some((id, [first, second])) = roles.ambiguous().into_iter().next() else {
+        return Ok(());
+    };
+    // The row that declares the element, which neither declaration may be on.
+    let field_of = |name: &str| m.fields.iter().find(|f| f.id == name);
+    let line = match id {
+        ElementId::Field(name) => field_of(name).and_then(|f| f.line),
+        ElementId::Flag { field, flag } => field_of(field)
+            .and_then(|f| f.flags.iter().find(|d| &d.name == flag))
+            .and_then(|d| d.line),
+        // The value presents the variant: no declaration derives it.
+        ElementId::Variant => None,
+    };
+    Err(
+        ForgeError::Validation(Box::new(ValidationError::CodecConstraintOnDerivedElement {
+            codec: m.name.clone(),
+            element: id.label(),
+            declaration: second.declared_by(),
+            derived_by: first.declared_by(),
         }))
         .at_line(line),
     )
