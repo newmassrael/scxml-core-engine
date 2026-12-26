@@ -13,8 +13,8 @@
 //! (`DefaultStorage`), which holds every byte string, text and list it reads,
 //! and the view's in the configuration's (`SceStorage`). A conversion that
 //! meets a list, a text or a byte string longer than the other side's bound
-//! answers `None`, which the door refuses as a codec failure (docs/adr/0102,
-//! section 2.3).
+//! answers `None`, which the door refuses as the codec's own decode or encode
+//! refuses (docs/adr/0102, section 2.3 and the amendment of 2026-12-26).
 //!
 //! A codec is named by the module of its unit as the import identity resolves it
 //! (docs/adr/0174, as amended 2026-12-22): its sibling, or the path the build names

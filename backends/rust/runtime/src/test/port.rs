@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
 //! A port of a test component (docs/SCE_TEST_PROFILE.md §2.2): a FIFO queue of
-//! received messages and the snapshot of its head (ES 201 873-4 §8.3.3).
+//! received messages, each a value or the octets no codec read, and the
+//! snapshot of its head (ES 201 873-4 §8.3.3).
 
 use std::any::Any;
 use std::collections::VecDeque;
@@ -155,24 +156,65 @@ impl fmt::Debug for Message {
     }
 }
 
+/// The octets of an input that the codec door of the run could not read
+/// (docs/adr/0102, amendment of 2026-12-26): what the system under test sent
+/// and no message says.
+///
+/// It holds no part of a value a decode had read before it stopped, since a
+/// value that stands for half a message is one a template could match.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnreadableOctets {
+    /// The name of the type the system adapter said the octets are of, as the
+    /// test log names it.
+    pub type_name: String,
+    /// The octets, every one of them as it came: none is cut, whatever the
+    /// bound of the type.
+    pub octets: Vec<u8>,
+    /// Why they could not be read, in the words of the codec door.
+    pub why: String,
+}
+
+/// An entry of a port's queue: a message, or octets that no codec read and
+/// that stand in the queue in their turn as a message does
+/// (docs/adr/0102, amendment of 2026-12-26).
+#[derive(Clone, Debug)]
+pub enum Queued {
+    /// A message, which a template of its type may match.
+    Message(Message),
+    /// Octets of the system under test that are no message of their type: no
+    /// template matches them, and a receive any takes them.
+    Unreadable(UnreadableOctets),
+}
+
+impl Queued {
+    /// The name of the type the entry is of, as the test log names it.
+    pub fn type_name(&self) -> &str {
+        match self {
+            Queued::Message(message) => message.type_name(),
+            Queued::Unreadable(unreadable) => &unreadable.type_name,
+        }
+    }
+}
+
 /// One component port: its queue and its snapshot (-4 §8.3.3).
 ///
 /// Only the component that owns the port removes from it, so between the
-/// snapshot and the removal of a branch the head is the message the snapshot
+/// snapshot and the removal of a branch the head is the entry the snapshot
 /// saw; what others append goes to the back. The snapshot records only whether
-/// the queue held a message: a message that arrives in an empty queue after the
+/// the queue held an entry: one that arrives in an empty queue after the
 /// snapshot is not in it.
 #[derive(Debug, Default)]
 pub struct Port {
-    queue: VecDeque<Message>,
+    queue: VecDeque<Queued>,
     snapshot_holds: bool,
 }
 
 impl Port {
-    /// A message a connected port sent, or one from the SUT on a mapped port,
-    /// appended in arrival order (-4 §8.3.3.1).
-    pub fn enqueue(&mut self, message: Message) {
-        self.queue.push_back(message);
+    /// A message a connected port sent, or what came from the SUT on a mapped
+    /// port, a message or octets no codec read, appended in arrival order
+    /// (-4 §8.3.3.1).
+    pub fn enqueue(&mut self, entry: Queued) {
+        self.queue.push_back(entry);
     }
 
     /// `SNAP-VALUE`: the head of the queue, taken in a round's snapshot step
@@ -181,8 +223,8 @@ impl Port {
         self.snapshot_holds = !self.queue.is_empty();
     }
 
-    /// The message the last snapshot saw at the head, or none.
-    pub fn snapshot(&self) -> Option<&Message> {
+    /// The entry the last snapshot saw at the head, or none.
+    pub fn snapshot(&self) -> Option<&Queued> {
         if self.snapshot_holds {
             self.queue.front()
         } else {
@@ -195,10 +237,10 @@ impl Port {
     ///
     /// # Panics
     ///
-    /// When the queue is empty. The caller holds that the snapshot saw a
-    /// message, which a branch's guard established, so an empty queue here is a
+    /// When the queue is empty. The caller holds that the snapshot saw an
+    /// entry, which a branch's guard established, so an empty queue here is a
     /// machine that took a receive branch its guard did not allow.
-    pub fn remove_head(&mut self) -> Message {
+    pub fn remove_head(&mut self) -> Queued {
         let head = self
             .queue
             .pop_front()
@@ -207,12 +249,12 @@ impl Port {
         head
     }
 
-    /// How many messages the queue holds.
+    /// How many entries the queue holds.
     pub fn len(&self) -> usize {
         self.queue.len()
     }
 
-    /// Whether the queue holds no message.
+    /// Whether the queue holds no entry.
     pub fn is_empty(&self) -> bool {
         self.queue.is_empty()
     }

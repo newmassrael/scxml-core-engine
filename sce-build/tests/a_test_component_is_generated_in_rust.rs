@@ -328,9 +328,10 @@ fn taking_a_branch_runs_before_the_exits_and_its_content_after() {
         "self.test_context().done_taken(\"answerer\");",
     );
     assert!(done < at(&coordinator, CONTENT_FN));
-    // A receive any branch with no content still takes its message, and a
-    // timeout branch with none still takes its timer.
-    assert!(text("idler").contains("self.test_context().receive(\"peer\");"));
+    // A receive any branch with no content still takes the head of its port,
+    // by the take that octets no codec read are taken by too, and a timeout
+    // branch with none still takes its timer.
+    assert!(text("idler").contains("self.test_context().receive_any(\"peer\");"));
     assert!(text("ptc_keeper").contains("self.test_context().timeout(\"patience\");"));
 }
 

@@ -3,7 +3,7 @@
   "$id": "https://github.com/newmassrael/scxml-core-engine/blob/main/schemas/sce-test-log.v1.schema.json",
   "x-sce-schema-status": "pre-release",
   "title": "SCE test log (wire schema v1)",
-  "description": "The test log of one run of one test case of the test profile (docs/adr/0091 C3 and answer 8; docs/SCE_TEST_PROFILE.md section 12.5): the test verdict and the records of TCI's test logging interface (ETSI ES 201 873-6), each written where the profile's semantics places its event, in the order the round scheduler produces them. Both runtimes of a suite write it, the native one and the TTCN-3 one, and a run of the same suite against the same input trace must give the same log on both sides; a disagreement is the test case's error. The text is the JSON Canonicalization Scheme (RFC 8785) of the log, and the log holds no number: an instant, a duration and every integer of a value are the text of their decimal digits, since a 64-bit integer is past what a reader that holds numbers as doubles reads exactly. Two logs therefore agree exactly when their bytes do. A message carries the name of its record type as the export's types module names it, and its value in the canonical form of the profile's types: an integer the text of its digits, a bool a truth value, a value of an enum the name its document declares, a text a text, a byte string its octets in upper-case hex, a record an object of its fields by their declared ids with an absent field omitted, a list an array with an absent element of a list of optional<T> null in its place, since the array names an element by its position and leaving one out would move every element after it, and a value of a union an object of one member, its case's variant, whose value is the case's record or the empty object. Authoritative producer is backends/rust/runtime/src/test/test_log.rs over the runs of backends/rust/runtime/src/test/run.rs. The stability status of this surface lives in this header alone; see SCE_WIRE_CONTRACTS.md for the shared policy.",
+  "description": "The test log of one run of one test case of the test profile (docs/adr/0091 C3 and answer 8; docs/SCE_TEST_PROFILE.md section 12.5): the test verdict and the records of TCI's test logging interface (ETSI ES 201 873-6), each written where the profile's semantics places its event, in the order the round scheduler produces them. Both runtimes of a suite write it, the native one and the TTCN-3 one, and a run of the same suite against the same input trace must give the same log on both sides; a disagreement is the test case's error. The text is the JSON Canonicalization Scheme (RFC 8785) of the log, and the log holds no number: an instant, a duration and every integer of a value are the text of their decimal digits, since a 64-bit integer is past what a reader that holds numbers as doubles reads exactly. Two logs therefore agree exactly when their bytes do. A message carries the name of its record type as the export's types module names it, and its value in the canonical form of the profile's types: an integer the text of its digits, a bool a truth value, a value of an enum the name its document declares, a text a text, a byte string its octets in upper-case hex, a record an object of its fields by their declared ids with an absent field omitted, a list an array with an absent element of a list of optional<T> null in its place, since the array names an element by its position and leaving one out would move every element after it, and a value of a union an object of one member, its case's variant, whose value is the case's record or the empty object. A message that came from the system under test as octets that no codec read, or past the bound of the octets message type, has no value: its records hold its octets, every one of them, and not why they could not be read, which each runtime words in its own way (docs/adr/0102, amendment of 2026-12-26). Authoritative producer is backends/rust/runtime/src/test/test_log.rs over the runs of backends/rust/runtime/src/test/run.rs. The stability status of this surface lives in this header alone; see SCE_WIRE_CONTRACTS.md for the shared policy.",
   "type": "object",
   "required": ["schema", "suite", "test_case", "verdict", "records"],
   "additionalProperties": false,
@@ -62,6 +62,11 @@
           "additionalProperties": { "$ref": "#/definitions/value" }
         }
       ]
+    },
+    "octets": {
+      "description": "The octets of a message of the system under test that no codec read, in upper-case hex, two digits an octet, as a trace holds them: every octet as it came, so half the digits is the length of the message. None is ever cut, whatever the bound of the message's type (docs/adr/0102, amendment of 2026-12-26).",
+      "type": "string",
+      "pattern": "^([0-9A-F]{2})*$"
     },
     "element": {
       "description": "An element of a list in the canonical form: its value, or null for an absent element of a list of optional<T>, which keeps its place since the array names it by its position. The TTCN-3 export refuses a list of optional<T> (docs/SCE_TEST_PROFILE.md section 6.3, rule E1), so only a native log holds null.",
@@ -164,9 +169,9 @@
       }
     },
     "message-detected": {
-      "description": "A message of the system adapter was appended to the queue of the port its system port is mapped to, in the update of a round, after it was decoded and before any snapshot of the round (docs/SCE_TEST_PROFILE.md section 12.4 step 1; docs/adr/0102, section 2.4): the component and its port, and the decoded value. TCI's event of a message detected at a port (tliMDetected_m). Written for every input, an event schema's included.",
+      "description": "A message of the system adapter was appended to the queue of the port its system port is mapped to, in the update of a round, after it was decoded and before any snapshot of the round (docs/SCE_TEST_PROFILE.md section 12.4 step 1; docs/adr/0102, section 2.4): the component and its port, and what it holds, the decoded value or the octets no codec read. TCI's event of a message detected at a port (tliMDetected_m). Written for every input the run queues, an event schema's included.",
       "type": "object",
-      "required": ["at", "kind", "component", "port", "type", "value"],
+      "required": ["at", "kind", "component", "port", "type"],
       "additionalProperties": false,
       "properties": {
         "at": { "$ref": "#/definitions/count" },
@@ -174,13 +179,15 @@
         "component": { "$ref": "#/definitions/name" },
         "port": { "$ref": "#/definitions/name" },
         "type": { "$ref": "#/definitions/message-type" },
-        "value": { "$ref": "#/definitions/value" }
-      }
+        "value": { "$ref": "#/definitions/value" },
+        "octets": { "$ref": "#/definitions/octets" }
+      },
+      "oneOf": [{ "required": ["value"] }, { "required": ["octets"] }]
     },
     "message-received": {
-      "description": "A receive branch took the head of a port's queue: the message was received and matched (P4).",
+      "description": "A receive branch took the head of a port's queue: the message was received and matched (P4). One that holds `octets` was matched by no template: a receive with none took it.",
       "type": "object",
-      "required": ["at", "kind", "component", "port", "type", "value"],
+      "required": ["at", "kind", "component", "port", "type"],
       "additionalProperties": false,
       "properties": {
         "at": { "$ref": "#/definitions/count" },
@@ -188,8 +195,10 @@
         "component": { "$ref": "#/definitions/name" },
         "port": { "$ref": "#/definitions/name" },
         "type": { "$ref": "#/definitions/message-type" },
-        "value": { "$ref": "#/definitions/value" }
-      }
+        "value": { "$ref": "#/definitions/value" },
+        "octets": { "$ref": "#/definitions/octets" }
+      },
+      "oneOf": [{ "required": ["value"] }, { "required": ["octets"] }]
     },
     "timer-started": {
       "description": "A component started a timer for a duration in microseconds (P7).",

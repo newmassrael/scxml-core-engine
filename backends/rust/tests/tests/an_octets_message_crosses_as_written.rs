@@ -10,17 +10,17 @@
 // type `octets_16` with the octets in upper-case hex. The listener of the
 // suite's second case takes the type in: a frame crosses to it as its octets,
 // which no codec reads, the probe's octets are sent back and pass, any others
-// fail, and a frame past the bound of the type ends the case with `error`. The
-// suite and its configurations are what sce-codegen writes into
-// `src/integration/static_datamodel/` (the crate's build script, tree
-// `rust-static-datamodel`); only the system adapter, which plays the system
-// under test, is written here.
+// fail, one past the bound of the type among them, whose record holds every one
+// of its octets (amendment of 2026-12-26). The suite and its configurations are
+// what sce-codegen writes into `src/integration/static_datamodel/` (the crate's
+// build script, tree `rust-static-datamodel`); only the system adapter, which
+// plays the system under test, is written here.
 
 use std::sync::{Arc, Mutex, PoisonError};
 
 use sce_rust_runtime::portable::{Inline, SceBytes};
 use sce_rust_runtime::test::{
-    run_suite, run_suite_with_traces, CaseResult, Crossing, Features, Instant, Message,
+    run_suite, run_suite_with_traces, CaseResult, Crossing, Features, Instant, LogKind, Message,
     ModuleParameters, Recorded, RecordingAdapter, SystemAdapter, TraceMessage, TracePayload,
     Verdict,
 };
@@ -221,20 +221,37 @@ fn a_frame_of_other_octets_is_not_the_probe() {
     }
 }
 
-/// docs/adr/0102, section 2.3 and the amendment of 2026-12-23: a frame past
-/// the bound of the type is refused by the door, which ends the test case with
-/// `error`, its log line naming the two lengths.
+/// docs/adr/0102, amendment of 2026-12-26: a frame past the bound of the type is
+/// no message of it, and is none cut to its bound either. The branch that names
+/// no template takes it, and the case fails as on any other octets; both of its
+/// records hold all seventeen octets, whose count is the length the frame came
+/// in, and the run's own line names that length and the bound it is past.
 #[test]
-fn a_frame_past_the_bound_ends_the_case_with_error() {
-    let (case, sent) = run(ECHOES, Some(frame(&[0x5A; 17])));
-    assert_eq!(case.result.verdict, Verdict::Error, "{:?}", case.result.log);
+fn a_frame_past_the_bound_is_received_whole_and_by_no_template() {
+    let long = [&PROBE[..], &[0x5A; 13][..]].concat();
+    assert_eq!(long.len(), 17);
+    let (case, sent) = run(ECHOES, Some(frame(&long)));
+    assert_eq!(case.result.verdict, Verdict::Fail, "{:?}", case.result.log);
     assert!(sent.is_empty(), "{sent:?}");
+    let log = case.canonical_log(&octets_message_suite::suite().name);
+    for kind in ["message-detected", "message-received"] {
+        let record = format!(
+            "\"kind\":\"{kind}\",\"octets\":\"00FF10A0{}\",\"port\":\"sut\",\"type\":\"{OCTETS}\"}}",
+            "5A".repeat(13)
+        );
+        assert!(log.contains(&record), "{record} in {log}");
+    }
+    let lines: Vec<&str> = case
+        .result
+        .log
+        .iter()
+        .filter(|line| line.kind == LogKind::Unreadable)
+        .map(|line| line.detail.as_str())
+        .collect();
+    assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(
-        case.result.log.iter().any(|record| record
-            .detail
-            .contains("a frame of 17 octets is past the 16 'octets_16' holds")),
-        "{:?}",
-        case.result.log
+        lines[0].contains("a frame of 17 octets is past the 16 'octets_16' holds"),
+        "{lines:?}"
     );
 }
 

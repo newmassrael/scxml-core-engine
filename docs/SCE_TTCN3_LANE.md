@@ -352,10 +352,11 @@ A message of a codec type or of the octets message type may be given as its `oct
 that holds both or neither and octets that are not upper-case hex of two digits each, and refuses beside the above:
 an input or an output that holds octets for a type of neither kind (`test-profile/trace-octets`, at
 `/inputs/<n>/octets` or `/outputs/<n>/octets`); an output on a port that is no system port, or of a type the `out`
-list of that port's type does not name (`trace-port`, `trace-type`, at `/outputs/<n>`). It decodes no octets: a codec
-failure, a frame past the bound of the octets message type among them, is an outcome of the run that both sides reach
-alike (docs/adr/0102, section 2.3), not a malformed trace. An input that gives the octets message type as its value
-gives the text of a byte string, which is held to the bound as every value is.
+list of that port's type does not name (`trace-port`, `trace-type`, at `/outputs/<n>`). It decodes no octets: that no
+codec reads them, or that they are past the bound of the octets message type, is what the run is to find, a message no
+template matches that both sides queue alike (docs/adr/0102, amendment of 2026-12-26), and no malformed trace. An input
+that gives the octets message type as its value gives the text of a byte string, which is held to the bound as every
+value is.
 
 ### 10.5 Native trace replay
 
@@ -390,8 +391,9 @@ What is in place, on Rust:
   and otherwise reads the value into the message that crosses the system adapter (`Crossing`). Beside it the unit
   declares `CODECS`, the codec door of the configuration (`Codecs`): the decode and the encode of each codec type its
   system ports carry, and of the octets message type, whose octets are handed on as they are, through which the run decodes the octets of an input at its instant, encodes and decodes a value
-  of a codec type, and encodes a send of one to a system port, a codec failure ending the test case with `error`
-  (docs/adr/0102, sections 2.2 and 2.3). The test case's unit hands `input` and `CODECS` to the runner
+  of a codec type, and encodes a send of one to a system port, a codec failure of a value ending the test case with
+  `error` and octets the door does not read a message of the port (docs/adr/0102, sections 2.2 and 2.3, and its
+  amendment of 2026-12-26). The test case's unit hands `input` and `CODECS` to the runner
   (`TestCase::inputs`, `TestCase::codecs`). The readers of each
   form are `sce_rust_runtime::test::from_canonical`, the inverse of `sce_rust_runtime::test::canonical`, each of
   which accepts the one spelling its writer gives.
@@ -562,6 +564,19 @@ to it, so a change of native behaviour shows in SCE before it reaches the lane. 
     at 0.
   - `meets_a_negative_duration`: a timer started for `per - lease`, seven seconds less than none, a negative timer
     value, which ends the test case with `error` at 0.
+- **`unreadable_octets_suite`** (`sce-build/tests/fixtures/test_profile/unreadable_octets/`, ADR 0102's amendment of
+  2026-12-26) is exported and validated, and replayed by the backends that read the messages of a codec for a test case
+  (`codegen_matrix::CODEC_MESSAGE_BACKENDS`: Rust), its runner `unreadable_octets_suite_runner`, each test case from
+  one trace of `octets` inputs under `runs/unreadable_octets_suite/traces/`. A backend that comes to read them is held
+  to the same logs. The first three wait for a sign of life and step over whatever else comes by a receive any:
+  - `steps_over_a_cut_greeting`: a greeting whose header announces an extension that is not there, which no codec reads;
+    the tester takes it, hears nothing more, and ends `inconc` at 1 s.
+  - `steps_over_a_carry_of_no_entry`: a carry of its head and its sequence number alone, which reads, a list of no
+    entries; the same arm takes it, and the test case ends as the one before.
+  - `hears_the_sign_behind_a_cut_carry`: a carry whose entry is cut short at 100 microseconds and a sign of life at 200,
+    on which the tester passes.
+  - `leaves_a_cut_carry_at_the_head`: the same two before a tester that takes any message that reads and no other: the
+    first stays at the head of the port and the second behind it, and the timer ends the wait with `fail` at 1 s.
 - **`link_suite`** (`sce-build/tests/fixtures/ttcn3_export/`) and **`bench_suite`**
   (`sce-build/tests/fixtures/test_profile/bench/`), whose maps hand the system adapter values (docs/adr/0247, D12), are
   exported and validated and run nowhere yet: no backend generates such a configuration
@@ -729,8 +744,9 @@ in the component that invokes it, which is accepted on its own.
   carries one. The codec documents of every message type a format holds today are in place (§12.1); `job_status` and
   `order_placed` wait on the CBOR forms of ADR 0101;
 - for each codec kind, traces whose inputs are given as `octets` (ADR 0102 §2.1), a frame the codec refuses among
-  them, whose test case both sides end with `error` at the frame's instant (ADR 0102 §2.3); and a trace that gives a
-  codec type's input as a `value`, which both sides encode and decode;
+  them, which both sides queue at the frame's instant as a message no template matches (ADR 0102, amendment of
+  2026-12-26): done for a positional codec, by `unreadable_octets_suite` (§12.1); and a trace that gives a codec type's
+  input as a `value`, which both sides encode and decode;
 - the record each runner writes of each trace (ADR 0102 §3), held on every backend to one expected record, which
   holds the seven generated codecs of each kind to one encoding of every send;
 - runnable suites that cover the "missing" column of §12.2, including the two `error` cases: done,
@@ -828,9 +844,10 @@ Closed since the design was written:
   that only the TTCN-3 side encoded. ADR 0102 §2 closes it: a message of a codec type crosses the system adapter as
   octets on both sides, as TRI places it. A trace input gives the wire bytes (`octets`) or a value; the native run
   decodes with SCE's codec generated from the document and the TTCN-3 run with its binding, and both log the decoded
-  value at the input's instant (`message-detected`), which C3 compares. Both runs encode every send; where both
-  encoders write one canonical encoding, the encode check compares their bytes, a check of the codecs the lane runs
-  beside C3 and reports apart from it (ADR 0102 §2.5). A codec failure on either side is `error` (P13).
+  value at the input's instant (`message-detected`), which C3 compares, or the octets it could not read. Both runs
+  encode every send; where both encoders write one canonical encoding, the encode check compares their bytes, a check of
+  the codecs the lane runs beside C3 and reports apart from it (ADR 0102 §2.5). A codec failure of a value on either
+  side is `error` (P13).
 - **Positional binary codecs.** A suite binds a positional message type to a consumer's TTCN-3 module, which encodes
   it with Titan's RAW engine and external functions of its own (ADR 0102 §1.2, §1.3); the reference positional
   binding is written in the downstream from `SCE_FORGE.md` §4.6 once ADR 0100 lands, and positional codecs become

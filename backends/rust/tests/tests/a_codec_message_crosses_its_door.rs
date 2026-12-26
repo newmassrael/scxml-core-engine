@@ -252,21 +252,41 @@ fn a_frame_crosses_as_its_octets_and_its_template_matches_its_record_view() {
     assert_eq!(outcome.verdict, Verdict::Pass, "{:?}", outcome.log);
 }
 
-/// docs/adr/0102, section 2.3: octets the codec's own decode refuses are a
-/// codec failure, which ends the case with `error`.
+/// docs/adr/0102, amendment of 2026-12-26: octets the codec's own decode
+/// refuses stand at the head of the port, which no template matches. The tester
+/// has no receive any and no timer, so once no input is left its case can never
+/// end, which is the `error` (P13), and not the octets: they were detected, and
+/// their record holds each of them.
 #[test]
-fn octets_the_codec_refuses_end_the_case_with_error() {
+fn octets_the_codec_refuses_stand_at_the_head_of_the_port() {
     let results = run(&PING[..3]);
     let outcome = &results[0].result;
     assert_eq!(outcome.verdict, Verdict::Error, "{:?}", outcome.log);
+    let errors: Vec<&str> = outcome
+        .log
+        .iter()
+        .filter(|record| record.kind == LogKind::Error)
+        .map(|record| record.detail.as_str())
+        .collect();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].contains("can never end"), "{errors:?}");
     assert!(
         outcome
             .log
             .iter()
-            .any(|record| record.kind == LogKind::Error),
+            .any(|record| record.kind == LogKind::Unreadable
+                && record
+                    .detail
+                    .starts_with("sut octets of 'codec_message_frame' that could not be read: ")),
         "{:?}",
         outcome.log
     );
+    let log = results[0].canonical_log(&codec_message_suite::suite().name);
+    let detected = format!(
+        "\"kind\":\"message-detected\",\"octets\":\"050101\",\"port\":\"sut\",\"type\":\"{FRAME}\"}}"
+    );
+    assert!(log.contains(&detected), "{detected} in {log}");
+    assert!(!log.contains("message-received"), "{log}");
 }
 
 /// docs/adr/0102, section 2.2: the door reads the ping frame into the record
@@ -313,9 +333,9 @@ fn the_catch_all_arm_holds_its_tag_and_its_body_and_writes_them_back() {
 }
 
 /// docs/adr/0102, section 2.2: a frame is every octet the door is handed, so
-/// an octet past a frame of a fixed length, the catch-all arm's, is refused,
-/// as a codec failure. (The chain of a ping reads to the end of the octets, so
-/// an octet past it is read as the start of one more option.)
+/// an octet past a frame of a fixed length, the catch-all arm's, is refused.
+/// (The chain of a ping reads to the end of the octets, so an octet past it is
+/// read as the start of one more option.)
 #[test]
 fn an_octet_past_the_frame_is_refused() {
     let mut octets = OTHER.to_vec();

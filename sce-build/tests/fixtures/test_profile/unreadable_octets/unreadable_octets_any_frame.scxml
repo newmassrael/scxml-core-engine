@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0102, amendment of 2026-12-26: a template that matches every
+     value of the stream's message, and no octets that are none. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-template" name="unreadable_octets_any_frame"
+       sce:type="record:Frame">
+  <sce:import kind="codec" src="unreadable_octets_frame.scxml" as="Frame"/>
+  <sce:any-value/>
+</scxml>

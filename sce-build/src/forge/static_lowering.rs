@@ -10494,9 +10494,23 @@ impl StaticTarget for RustTarget<'_> {
             // reaches here.
             (_, Some(ReceivedMessage::Composed(_))) => return None,
             _ if !stores.is_empty() => return None,
-            (SnapshotBranch::Receive { port, .. }, _) => {
-                format!("{RUST_TEST_CONTEXT}.receive({});", rust_text(port))
-            }
+            // A receive any takes octets no codec read too, which are no
+            // message a value is read from (docs/adr/0102, amendment of
+            // 2026-12-26).
+            (
+                SnapshotBranch::Receive {
+                    port,
+                    template: None,
+                },
+                _,
+            ) => format!("{RUST_TEST_CONTEXT}.receive_any({});", rust_text(port)),
+            (
+                SnapshotBranch::Receive {
+                    port,
+                    template: Some(_),
+                },
+                _,
+            ) => format!("{RUST_TEST_CONTEXT}.receive({});", rust_text(port)),
             (SnapshotBranch::Timeout { timer }, _) => {
                 format!("{RUST_TEST_CONTEXT}.timeout({});", rust_text(timer))
             }

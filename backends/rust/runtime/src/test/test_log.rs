@@ -14,7 +14,7 @@
 //! logs are the same bytes, whichever runtime wrote each.
 
 use super::canonical;
-use super::port::{Duration, Instant};
+use super::port::{Duration, Instant, Queued};
 use super::run::TestCaseResult;
 use super::verdict::Verdict;
 use crate::json::{self, Value};
@@ -34,6 +34,49 @@ pub struct TestLogRecord {
     pub at: Instant,
     /// What happened.
     pub event: TestLogEvent,
+}
+
+/// What a message that came to a port holds, as its records write it
+/// (docs/SCE_TEST_PROFILE.md §12.5; docs/adr/0102, amendment of 2026-12-26).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MessageContent {
+    /// The message's value in canonical form, the record's `value`.
+    Value(Value),
+    /// The octets of an input no codec read, the record's `octets`.
+    Unreadable {
+        /// The octets as they came, every one of them.
+        octets: Vec<u8>,
+        /// Why they could not be read, in the words of the run's codec door.
+        /// The record does not write it: two runtimes that agree that the
+        /// octets cannot be read word it each in its own way, and C3 compares
+        /// their records byte for byte.
+        why: String,
+    },
+}
+
+impl From<&Queued> for MessageContent {
+    fn from(entry: &Queued) -> Self {
+        match entry {
+            Queued::Message(message) => MessageContent::Value(message.canonical_value()),
+            Queued::Unreadable(unreadable) => MessageContent::Unreadable {
+                octets: unreadable.octets.clone(),
+                why: unreadable.why.clone(),
+            },
+        }
+    }
+}
+
+impl MessageContent {
+    /// The one member of a record that says the content: `value`, or `octets`
+    /// in upper-case hex as the trace of the run spells them.
+    fn member(&self) -> (String, Value) {
+        match self {
+            MessageContent::Value(value) => member("value", value.clone()),
+            MessageContent::Unreadable { octets, why: _ } => {
+                member("octets", canonical::bytes(octets))
+            }
+        }
+    }
 }
 
 /// An event of TCI's test logging interface (ES 201 873-6), as the profile's
@@ -94,22 +137,24 @@ pub enum TestLogEvent {
         component: String,
         /// Its port.
         port: String,
-        /// The name of the message's record type ([`super::TestValue::type_name`]).
+        /// The name of the message's record type ([`super::TestValue::type_name`]),
+        /// or of the type its octets came as.
         message_type: String,
-        /// The message's value in canonical form.
-        value: Value,
+        /// The message's value, or its octets where no codec read them.
+        content: MessageContent,
     },
     /// A receive branch took the head of a port's queue (P4 step 1): the
-    /// message was received and matched.
+    /// message was received and matched, or taken by a receive any.
     MessageReceived {
         /// The receiver.
         component: String,
         /// The port it took the message from.
         port: String,
-        /// The name of the message's record type ([`super::TestValue::type_name`]).
+        /// The name of the message's record type ([`super::TestValue::type_name`]),
+        /// or of the type its octets came as.
         message_type: String,
-        /// The message's value in canonical form.
-        value: Value,
+        /// The message's value, or its octets where no codec read them.
+        content: MessageContent,
     },
     /// A component started a timer, for a duration in microseconds (P7).
     TimerStarted {
@@ -217,23 +262,28 @@ impl TestLogRecord {
                 port,
                 message_type,
                 value,
-            }
-            | TestLogEvent::MessageDetected {
-                component,
-                port,
-                message_type,
-                value,
-            }
-            | TestLogEvent::MessageReceived {
-                component,
-                port,
-                message_type,
-                value,
             } => {
                 members.push(text_member("component", component));
                 members.push(text_member("port", port));
                 members.push(text_member("type", message_type));
                 members.push(member("value", value.clone()));
+            }
+            TestLogEvent::MessageDetected {
+                component,
+                port,
+                message_type,
+                content,
+            }
+            | TestLogEvent::MessageReceived {
+                component,
+                port,
+                message_type,
+                content,
+            } => {
+                members.push(text_member("component", component));
+                members.push(text_member("port", port));
+                members.push(text_member("type", message_type));
+                members.push(content.member());
             }
             TestLogEvent::TimerStarted {
                 component,
@@ -357,14 +407,14 @@ mod tests {
                 component: String::new(),
                 port: String::new(),
                 message_type: String::new(),
-                value: Value::Null,
+                content: MessageContent::Value(Value::Null),
             }
             .kind(),
             TestLogEvent::MessageReceived {
                 component: String::new(),
                 port: String::new(),
                 message_type: String::new(),
-                value: Value::Null,
+                content: MessageContent::Value(Value::Null),
             }
             .kind(),
             TestLogEvent::TimerStarted {
@@ -451,7 +501,10 @@ mod tests {
                 component: "mtc".to_string(),
                 port: "sut".to_string(),
                 message_type: "job_reply".to_string(),
-                value: canonical::record([("job", Some(canonical::integer(7_u32)))]),
+                content: MessageContent::Value(canonical::record([(
+                    "job",
+                    Some(canonical::integer(7_u32)),
+                )])),
             }),
             "{\"at\":\"250\",\"component\":\"mtc\",\"kind\":\"message-received\",\
              \"port\":\"sut\",\"type\":\"job_reply\",\"value\":{\"job\":\"7\"}}"
@@ -461,10 +514,48 @@ mod tests {
                 component: "mtc".to_string(),
                 port: "sut".to_string(),
                 message_type: "job_reply".to_string(),
-                value: canonical::record([("job", Some(canonical::integer(7_u32)))]),
+                content: MessageContent::Value(canonical::record([(
+                    "job",
+                    Some(canonical::integer(7_u32)),
+                )])),
             }),
             "{\"at\":\"250\",\"component\":\"mtc\",\"kind\":\"message-detected\",\
              \"port\":\"sut\",\"type\":\"job_reply\",\"value\":{\"job\":\"7\"}}"
+        );
+    }
+
+    /// docs/adr/0102, amendment of 2026-12-26: the record of octets no codec
+    /// read holds them in `octets`, in upper-case hex, where a message's holds
+    /// its value, and says nothing of why.
+    #[test]
+    fn octets_no_codec_read_stand_in_the_place_of_the_value() {
+        let content = MessageContent::Unreadable {
+            octets: vec![0x00, 0xAB, 0xFF],
+            why: "a frame of 3 octets".to_string(),
+        };
+        let written = |event: TestLogEvent| {
+            json::write_canonical(&TestLogRecord { at: 250, event }.to_value())
+                .expect("a record is canonical")
+        };
+        assert_eq!(
+            written(TestLogEvent::MessageDetected {
+                component: "mtc".to_string(),
+                port: "sut".to_string(),
+                message_type: "frame".to_string(),
+                content: content.clone(),
+            }),
+            "{\"at\":\"250\",\"component\":\"mtc\",\"kind\":\"message-detected\",\
+             \"octets\":\"00ABFF\",\"port\":\"sut\",\"type\":\"frame\"}"
+        );
+        assert_eq!(
+            written(TestLogEvent::MessageReceived {
+                component: "mtc".to_string(),
+                port: "sut".to_string(),
+                message_type: "frame".to_string(),
+                content,
+            }),
+            "{\"at\":\"250\",\"component\":\"mtc\",\"kind\":\"message-received\",\
+             \"octets\":\"00ABFF\",\"port\":\"sut\",\"type\":\"frame\"}"
         );
     }
 

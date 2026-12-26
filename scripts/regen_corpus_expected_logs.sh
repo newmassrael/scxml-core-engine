@@ -46,6 +46,7 @@ SUITES=(
     "nested_suite_runner|$PROFILE/runs/nested_suite|"
     "cookie_suite_runner|$PROFILE/runs/cookie_suite|"
     "keepalive_suite_runner|$PROFILE/runs/keepalive_suite|"
+    "unreadable_octets_suite_runner|$PROFILE/runs/unreadable_octets_suite|"
 )
 
 cargo build -q -p sce-rust-tests --bins

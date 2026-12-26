@@ -192,8 +192,11 @@ pub fn main(
         record,
     } in &ran
     {
+        // What the test log leaves out because two runtimes word it each in
+        // its own way: the cause of an `error`, and why octets of the system
+        // under test could not be read (docs/SCE_TEST_PROFILE.md §12.5).
         for line in &result.result.log {
-            if line.kind == LogKind::Error {
+            if matches!(line.kind, LogKind::Error | LogKind::Unreadable) {
                 eprintln!("{}: {}: {}", result.test_case, line.component, line.detail);
             }
         }

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A message of a stream (docs/adr/0102, amendment of 2026-12-26): its length
+  in octets, a little-endian number of sixteen bits the encoding derives, then
+  the message, whose decode reads those octets and no other. So a message
+  whose header announces what the octets do not hold is one no decode reads:
+
+    body: record:unreadable_octets_body
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="little" name="unreadable_octets_frame">
+  <sce:import src="unreadable_octets_body.scxml" kind="codec" as="stream_body"/>
+  <datamodel>
+    <sce:field id="body_len" sce:type="uint16" sce:byte="0" sce:bit-size="16"/>
+    <sce:embed id="body" type="stream_body" sce:byte="2" sce:length-from="body_len"/>
+  </datamodel>
+</scxml>

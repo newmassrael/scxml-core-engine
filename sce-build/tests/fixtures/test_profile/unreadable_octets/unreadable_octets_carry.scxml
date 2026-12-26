@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A carry: a header of the identifier 0x05 and a three-bit kind, a sequence
+  number, and entries read to the end of the message, none among them.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="little" name="unreadable_octets_carry">
+  <sce:import src="unreadable_octets_entry.scxml" kind="codec" as="entry"/>
+  <datamodel>
+    <sce:flags id="header" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="mid" bit="0" width="5" fixed="0x05"/>
+      <sce:flag name="kind" bit="5" width="3"/>
+    </sce:flags>
+    <sce:field id="sn" sce:type="uint32" sce:byte="1" sce:bit-size="vle"/>
+    <sce:repeat id="entries" type="entry" sce:byte="2" until-eof="true" max-count="4"/>
+  </datamodel>
+</scxml>

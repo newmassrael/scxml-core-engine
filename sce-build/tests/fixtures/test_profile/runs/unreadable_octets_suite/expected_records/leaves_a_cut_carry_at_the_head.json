@@ -1,0 +1,1 @@
+{"inputs":[{"at":"100","octets":"0300250104","port":"sut","type":"unreadable_octets_frame"},{"at":"200","octets":"010004","port":"sut","type":"unreadable_octets_frame"}],"outputs":[],"schema":"sce-test-trace.v1","suite":"unreadable_octets_suite","test_case":"leaves_a_cut_carry_at_the_head"}

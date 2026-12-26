@@ -4564,9 +4564,9 @@ enum Commands {
     /// is no codec type (`test-profile/trace-octets`); for each output, where
     /// its port is no system port, its type is not on the `out` list of that
     /// port's type, or it holds octets of no codec type. It does not decode:
-    /// a codec failure is an outcome of the run. Every refusal is reported, in
-    /// the words of the runtime's reader, placed in the trace file with the
-    /// JSON pointer of what it is about.
+    /// that no codec reads the octets is what the run is to find. Every
+    /// refusal is reported, in the words of the runtime's reader, placed in
+    /// the trace file with the JSON pointer of what it is about.
     ///
     /// Exit 0 when the trace fits the suite, writing nothing; 1 when it does
     /// not, each refusal a `test-profile/trace-*` record; any other status is

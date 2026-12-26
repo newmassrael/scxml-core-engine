@@ -198,7 +198,8 @@ fn every_committed_trace_fits_the_runtime_suite() {
 
 /// A suite of the corpus whose runs stand under `test_profile/runs/<suite>`
 /// (docs/SCE_TTCN3_LANE.md §12): its unit name, its document, and the test
-/// cases it executes, in its order, each of which has a trace.
+/// cases it executes, in its order, each of which has a trace. The last one's
+/// traces hold octets, some of which no codec reads: the check decodes none.
 struct CorpusRuns {
     suite: &'static str,
     document: &'static str,
@@ -245,6 +246,16 @@ const CORPUS_RUNS: &[CorpusRuns] = &[
             "keeps_alive",
             "divides_by_zero",
             "meets_a_negative_duration",
+        ],
+    },
+    CorpusRuns {
+        suite: "unreadable_octets_suite",
+        document: "tests/fixtures/test_profile/unreadable_octets/unreadable_octets_suite.scxml",
+        cases: &[
+            "steps_over_a_cut_greeting",
+            "steps_over_a_carry_of_no_entry",
+            "hears_the_sign_behind_a_cut_carry",
+            "leaves_a_cut_carry_at_the_head",
         ],
     },
 ];

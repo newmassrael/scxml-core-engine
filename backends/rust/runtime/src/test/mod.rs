@@ -28,8 +28,9 @@
 //! ([`TestCase::inputs`]). A message of a codec type crosses the system
 //! adapter as its octets ([`Crossing`]), which the run decodes and encodes
 //! through the configuration's codec door ([`Codecs`], [`TestCase::codecs`];
-//! docs/adr/0102, section 2.2). [`run_suite_with_traces`] runs a suite so, and
-//! [`runner`] is the program of a generated suite that does.
+//! docs/adr/0102, section 2.2); octets of an input that no codec reads stand in
+//! the queue of their port as they came ([`Queued`]). [`run_suite_with_traces`]
+//! runs a suite so, and [`runner`] is the program of a generated suite that does.
 //!
 //! A caller may follow a run and stop it (§12.4, §12.5): a [`RecordSink`] is
 //! handed each record of the test log as the run writes it, and a [`Stop`],
@@ -63,7 +64,10 @@ mod verdict;
 
 pub use crossing::{CodecRefusal, Codecs, Crossing, Decode, Encode};
 pub use module_parameters::{ModuleParameterValue, ModuleParameters};
-pub use port::{message_value, Duration, Instant, Message, MessageValue, Port, TestValue};
+pub use port::{
+    message_value, Duration, Instant, Message, MessageValue, Port, Queued, TestValue,
+    UnreadableOctets,
+};
 pub use recorder::{Record, Recorded, RecordingAdapter};
 pub use run::{
     receives, ComponentContext, ComponentMachine, Configuration, Endpoint, LogKind, LogRecord,
@@ -75,7 +79,9 @@ pub use suite::{
     enabled, record_suite_with_traces, run_suite, run_suite_with_traces, CaseResult, Execute,
     Features, OverrideRefusal, RecordedCase, Selection, Suite, TestCase,
 };
-pub use test_log::{TestLogEvent, TestLogRecord, TEST_LOG_SCHEMA, TEST_LOG_SCHEMA_STATUS};
+pub use test_log::{
+    MessageContent, TestLogEvent, TestLogRecord, TEST_LOG_SCHEMA, TEST_LOG_SCHEMA_STATUS,
+};
 pub use timer::{Timer, TimerStatus};
 pub use trace::{
     no_inputs, InputReader, SystemOutput, SystemOutputs, Trace, TraceAdapter, TraceMessage,
