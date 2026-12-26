@@ -616,7 +616,18 @@ three checks:
      `place-twice` for a module that holds one place twice), and every location names a place
      (`location-dangling`);
    - every construct has exactly one entry of each rule that translates it (`construct-missing`,
-     `entry-duplicate`), and every entry names a construct of the documents (`construct-dangling`).
+     `entry-duplicate`), and every entry names a construct of the documents (`construct-dangling`);
+   - every entry names each place its rule writes for its construct by a name the documents fix
+     (`location-missing`, `owed.rs`): the eight integer types, a type, the line records of a codec's view, the two
+     codec functions of a type a system port carries, the octets message type and the record `unreadable_octets`
+     where the port type declares them (E1); a template, a port type, a component type, its ports, timers and
+     variables (E2, E3, E4); a function for each configuration that holds a component that invokes, one for any other
+     (E5); in each of them the label of every atomic state (E6) and the reference to every PTC (E11); a test case, a
+     system component type and its ports (E14); the control part, the module parameters and the `execute`s in the
+     suite's order (E15); an import of every module a binding names (E16). The first two hold the modules and the
+     witness to each other, so what neither says is found by this one alone. A place inside a definition the module
+     does not hold is not found again. The statements of a function and of a label have no name, and are owed by the
+     third check.
 2. **Rule and form** (`form.rs`): each entry's rule translates a construct of its construct's kind (`rule-kind`),
    and every place the entry names has the TTCN-3 form that rule writes for the construct, read from the documents
    (`form`): E1 a type of the document's kind, name, fields, variants or alternatives (a union's in its tag enum's
@@ -631,7 +642,8 @@ three checks:
    function that runs on its component, in the system of its configuration exactly where a map of a PTC of that
    configuration hands the system adapter something; E6 a label for the atomic state and an `if` for a guarded eventless
    transition; E7 an `alt`; E8 an alternative that receives on the transition's port with its template, or waits
-   for its timer or its PTC, with a guard exactly where the transition has a `cond`, or a `goto`; E9 a send on the
+   for its timer or its PTC, with a guard exactly where the transition has a `cond`, a message it stores whole in a
+   local its function declares, or a `goto`; E9 a send on the
    port with the template; E10 a start or a stop of the timer, a duration the same number of microseconds as the
    document's; E11 the reference, the creation and the kill of the PTC, its ports mapped
    as the configuration maps them; E12 a `return`; E13 a `setverdict` of the
@@ -639,8 +651,8 @@ three checks:
    the configuration's system, mapping the MTC's ports and calling its function, and the system component type and
    its ports, a `map` of E11 or E14 giving each parameter its system port's type declares, a module parameter by its
    name or the literal the configuration writes; E15 the control part, the module parameters and an `execute` of the test case with its guard, under a
-   selection exactly where the suite writes one; E16 an import of a module a `<sce:codec-binding>` names, and an
-   import of every such module. The structure is compared, not the text, and an expression is not
+   selection exactly where the suite writes one; E16 an import of a module a `<sce:codec-binding>` names. The
+   structure is compared, not the text, and an expression is not
    compared: the export writes it from a typed tree the validator does not build. A statement, a label and a local
    stand in a function of their component, and a member in its component's type.
 3. **Order and sets** (`order.rs`, `scxml313.rs`): for each function, the statements before its first label are

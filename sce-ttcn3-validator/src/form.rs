@@ -22,13 +22,13 @@
 //! the list of each that does (E1, E3, amendment of 2026-12-26); a codec
 //! function is declared for a type a system port carries alone; an import of the
 //! behaviour module names a consumer's module the suite binds a codec message
-//! type to, and every such module is imported (E16); a function runs on its
+//! type to (E16); a function runs on its
 //! component, in the `system` of its configuration where a map of a PTC of
 //! that configuration hands the system adapter parameters (E5); an atomic
 //! state is a label and a guarded eventless transition an `if` (E6); an
 //! atomic state that waits an `alt` (E7); a branch an alternative that waits
 //! for its port and template, its timer or its PTC, with a guard where it has
-//! a `cond` (E8); a send is sent on its port with its template (E9); a timer
+//! a `cond`, and stores its message in a local its function declares (E8); a send is sent on its port with its template (E9); a timer
 //! is started with the duration the document writes, as the same number of
 //! seconds, or stopped (E10); a PTC is created, its ports mapped as the
 //! configuration maps them, started and killed by its reference (E11); a
@@ -46,9 +46,9 @@
 //! and a member of a component type in its component's type.
 
 use crate::documents::{
-    CodecView, Detail, Document, DocumentKind, Documents, Form, Given, Map, Trigger,
+    CodecEntry, CodecView, Detail, Document, DocumentKind, Documents, Form, Given, Map, Trigger,
 };
-use crate::place::Segment;
+use crate::place::{extended, Segment};
 use crate::rules::{self, Action, Kind, Rule};
 use crate::ttcn3::ast::{
     Alternative, Call, Connection, Definition, Event, Field, Local, Member, Message, Module,
@@ -91,9 +91,6 @@ pub fn check(documents: &Documents, modules: &[&Module], witness: &Witness) -> V
             kind,
             rule: entry.rule,
         };
-        if (kind, entry.rule) == (Kind::Suite, Rule::E16) {
-            violations.extend(unimported(documents, modules, entry));
-        }
         for location in &entry.produced {
             let Some(module) = modules.iter().find(|module| module.name == location.module) else {
                 continue;
@@ -103,7 +100,7 @@ pub fn check(documents: &Documents, modules: &[&Module], witness: &Witness) -> V
             let Some(found) = ttcn3::find(module, &location.path) else {
                 continue;
             };
-            if let Err(reason) = forms.holds(&location.path, found) {
+            if let Err(reason) = forms.holds(module, &location.path, found) {
                 violations.push(Violation::Form {
                     module: location.module.clone(),
                     path: location.path.clone(),
@@ -115,37 +112,6 @@ pub fn check(documents: &Documents, modules: &[&Module], witness: &Witness) -> V
         }
     }
     violations
-}
-
-/// Each consumer's module the suite binds a codec message type to that the
-/// behaviour module, among `modules`, does not import, as a finding of the
-/// suite's E16 entry `entry` (docs/adr/0102, section 1.4): the behaviour
-/// module imports every module a binding names. Nothing where the behaviour
-/// module did not parse: its parse violation stands for it.
-fn unimported(
-    documents: &Documents,
-    modules: &[&Module],
-    entry: &crate::witness::Entry,
-) -> Vec<Violation> {
-    let behaviour = unit_name(stem(&documents.suite));
-    let Some(module) = modules.iter().find(|module| module.name == behaviour) else {
-        return Vec::new();
-    };
-    documents
-        .bound_modules()
-        .into_iter()
-        .filter(|bound| !module.imports.contains(bound))
-        .map(|bound| Violation::Form {
-            module: behaviour.clone(),
-            path: vec![Segment::Import(bound.clone())],
-            construct: entry.construct.clone(),
-            rule: entry.rule,
-            reason: format!(
-                "the suite binds a codec message type to the module '{bound}', which the \
-                 behaviour module does not import"
-            ),
-        })
-        .collect()
 }
 
 /// The unit name of `document`: its file's stem in lower snake case, the
@@ -166,6 +132,28 @@ pub fn function_names(documents: &Documents, component: &Document) -> Vec<String
         .into_iter()
         .map(|configuration| format!("f_{name}_in_{}", unit(configuration)))
         .collect()
+}
+
+/// The name of the reference a function holds the PTC `id` in (E11).
+pub fn reference(id: &str) -> String {
+    format!("v_{id}")
+}
+
+/// The name of the module parameter the feature `feature` is (E15).
+pub fn feature_parameter(feature: &str) -> String {
+    format!("PICS_{}", feature.to_ascii_uppercase().replace('-', "_"))
+}
+
+/// The names of the two codec functions of the message type `name` (E1), the
+/// one that encodes a value of it and the one that decodes one.
+pub fn codec_functions(name: &str) -> [String; 2] {
+    [format!("enc_{name}"), format!("dec_{name}")]
+}
+
+/// The name of the record of one line of the property `entry` is, in the view
+/// of the codec `document` is (E1, docs/adr/0102, section 4.1).
+pub fn line_record(document: &Document, entry: &CodecEntry) -> String {
+    unit_name(&format!("{}_{}_line", stem(&document.name), entry.id))
 }
 
 /// The whole number of microseconds `number` units of `scale` microseconds
@@ -451,9 +439,9 @@ impl<'d> Forms<'d> {
         }
     }
 
-    /// Whether `found`, at `path`, has the form the entry's rule writes for
-    /// its construct.
-    fn holds(&self, path: &[Segment], found: Found<'_>) -> Held {
+    /// Whether `found`, at `path` in `module`, has the form the entry's rule
+    /// writes for its construct.
+    fn holds(&self, module: &Module, path: &[Segment], found: Found<'_>) -> Held {
         match (self.kind, self.rule) {
             (Kind::Suite, Rule::E1) => integer_type(found),
             (Kind::Types, Rule::E1) => self.types(found),
@@ -523,7 +511,10 @@ impl<'d> Forms<'d> {
             (Kind::Transition, Rule::E8) => {
                 self.in_function(path)?;
                 match found {
-                    Found::Alternative(alternative) => self.alternative(alternative),
+                    Found::Alternative(alternative) => {
+                        self.alternative(alternative)?;
+                        stored_in_a_local(module, path, alternative)
+                    }
                     Found::Statement(Statement::Goto(_)) => Ok(()),
                     _ => wrong(found, "an alternative or a goto"),
                 }
@@ -722,19 +713,11 @@ impl<'d> Forms<'d> {
             return Ok(vec![(unit(document), fields)]);
         }
         let mut lines = Vec::new();
-        let same_property =
-            |a: &crate::documents::CodecEntry, b: &crate::documents::CodecEntry| match (
-                &a.property,
-                &b.property,
-            ) {
-                (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
-                _ => false,
-            };
         for entry in &view.entries {
             let written = self.written(document, &entry.ty)?;
             if entry.param.is_some() {
                 let repeated = view.entries.iter().any(|held| {
-                    held.param.is_none() && same_property(held, entry) && held.repeated
+                    held.param.is_none() && held.of_the_property(entry) && held.repeated
                 });
                 if !repeated {
                     fields.push(field(&entry.id, written));
@@ -768,16 +751,11 @@ impl<'d> Forms<'d> {
                         )
                     })
                     .and_then(count)?;
-                let params: Vec<&crate::documents::CodecEntry> = view
-                    .entries
-                    .iter()
-                    .filter(|held| held.param.is_some() && same_property(held, entry))
-                    .collect();
-                let element = if params.is_empty() && values.is_none() {
+                let element = if !view.has_line_record(entry) {
                     written.ty
                 } else {
                     let mut line = Vec::new();
-                    for param in params {
+                    for param in view.params_of(entry) {
                         line.push(field(&param.id, self.written(document, &param.ty)?));
                     }
                     line.push(Field {
@@ -788,7 +766,7 @@ impl<'d> Forms<'d> {
                         name: entry.id.clone(),
                         optional: false,
                     });
-                    let name = unit_name(&format!("{}_{}_line", stem(&document.name), entry.id));
+                    let name = line_record(document, entry);
                     lines.push((name.clone(), line));
                     TypeExpr::Named(name)
                 };
@@ -1280,13 +1258,7 @@ impl<'d> Forms<'d> {
         let Found::Label(label) = found else {
             return wrong(found, "a label");
         };
-        let state = self.document.statechart.as_ref().and_then(|chart| {
-            chart
-                .states
-                .iter()
-                .find(|state| Some(state.node) == self.node)
-        });
-        match state {
+        match self.node.and_then(|node| self.document.state(node)) {
             Some(state) => named("the label", label, &state.id),
             None => Err("the construct is no state of the statechart".to_string()),
         }
@@ -1298,7 +1270,7 @@ impl<'d> Forms<'d> {
         let Detail::Invoke { id, src } = self.detail() else {
             return Ok(());
         };
-        let reference = format!("v_{id}");
+        let reference = reference(id);
         let component = unit_name(stem(src));
         match found {
             Found::Local(Local {
@@ -1426,7 +1398,7 @@ impl<'d> Forms<'d> {
                 named("the timer it waits for", written, timer)
             }
             (Some(Trigger::Done { invoke }), Event::Done { reference }) => {
-                named("the PTC it waits for", reference, &format!("v_{invoke}"))
+                named("the PTC it waits for", reference, &self::reference(invoke))
             }
             (Some(Trigger::Receive { port, .. }), _) => Err(format!(
                 "it waits for no receive, and the branch receives on {port}"
@@ -1640,7 +1612,7 @@ impl<'d> Forms<'d> {
                 Ok(())
             }
             Detail::Feature { name: feature } => {
-                let owed = format!("PICS_{}", feature.to_ascii_uppercase().replace('-', "_"));
+                let owed = feature_parameter(feature);
                 named("the module parameter", name, &owed)?;
                 if *ty != TypeExpr::Boolean || value.is_some() {
                     return Err(format!("it is not `modulepar boolean {owed};`"));
@@ -1692,6 +1664,30 @@ impl<'d> Forms<'d> {
     }
 }
 
+/// The message the alternative at `path` in `module` stores whole is stored in
+/// a local its function declares (E8). The documents fix the local's name, but
+/// not whether the branch reads its message: which local a function owes is what
+/// its alternatives store in.
+fn stored_in_a_local(module: &Module, path: &[Segment], alternative: &Alternative) -> Held {
+    let Event::Receive {
+        redirect: Some(redirect),
+        ..
+    } = &alternative.event
+    else {
+        return Ok(());
+    };
+    let Some(variable) = &redirect.message else {
+        return Ok(());
+    };
+    let local = extended(&path[..1], Segment::Local(variable.clone()));
+    match ttcn3::find(module, &local) {
+        Some(Found::Local(_)) => Ok(()),
+        _ => Err(format!(
+            "it stores its message in '{variable}', and its function declares no such local"
+        )),
+    }
+}
+
 /// One of the integer types of the types module (E1 of the suite).
 fn integer_type(found: Found<'_>) -> Held {
     match found {
@@ -1739,9 +1735,10 @@ fn codec(name: &str, parameters: &[Parameter], returns: &TypeExpr, record: &str)
         name: name.to_string(),
     };
     let message = TypeExpr::Named(record.to_string());
-    let (owed, result) = if name == format!("enc_{record}") {
+    let [encode, decode] = codec_functions(record);
+    let (owed, result) = if name == encode {
         (vec![parameter("in", message, "msg")], TypeExpr::Octetstring)
-    } else if name == format!("dec_{record}") {
+    } else if name == decode {
         (
             vec![
                 parameter("inout", TypeExpr::Octetstring, "octets"),
@@ -1751,7 +1748,7 @@ fn codec(name: &str, parameters: &[Parameter], returns: &TypeExpr, record: &str)
         )
     } else {
         return Err(format!(
-            "the codec functions of {record} are enc_{record} and dec_{record}, and it is {name}"
+            "the codec functions of {record} are {encode} and {decode}, and it is {name}"
         ));
     };
     if parameters == owed.as_slice() && *returns == result {
@@ -1921,6 +1918,49 @@ mod tests {
             let found = checked(TYPES, &changed, &witness_value());
             assert_eq!(codes(&found), ["form"], "{found:?}");
         }
+    }
+
+    /// -1 §22.2.2: a branch that stores its message whole stores it in a local
+    /// of its function; one that stores nothing, or parts of the message alone,
+    /// needs none.
+    #[test]
+    fn a_message_is_stored_in_a_local_of_its_function() {
+        let text = "module s {
+function f_c() runs on c {
+  var job v_job;
+  label a;
+  alt {
+    [] sut.receive(job_is) -> value v_job {
+      return;
+    }
+    [] sut.receive(job_is) -> value v_other {
+      return;
+    }
+    [] sut.receive(job_is) -> value (n := n) {
+      return;
+    }
+    [] sut.receive {
+      return;
+    }
+  }
+}
+}";
+        let module = module(text);
+        let held: Vec<bool> = (0..4)
+            .map(|position| {
+                let path = [
+                    Segment::Function("f_c".to_string()),
+                    Segment::Label("a".to_string()),
+                    Segment::Statement(0),
+                    Segment::Alternative(position),
+                ];
+                let Some(Found::Alternative(alternative)) = ttcn3::find(&module, &path) else {
+                    panic!("no alternative {position}");
+                };
+                stored_in_a_local(&module, &path, alternative).is_ok()
+            })
+            .collect();
+        assert_eq!(held, [true, false, true, true]);
     }
 
     /// An entry of a rule that translates no construct of its construct's

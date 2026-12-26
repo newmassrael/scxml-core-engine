@@ -29,9 +29,10 @@
 //! of each kind and when one must. The three checks of §9.4:
 //!
 //! - [`coverage`]: every place of the two modules is named by exactly one
-//!   location of the witness and every location names a place, and every
+//!   location of the witness and every location names a place, every
 //!   construct has exactly one entry for each rule that translates it and
-//!   every entry names a construct of the documents.
+//!   every entry names a construct of the documents, and each entry names every
+//!   place the documents owe its construct by name ([`owed`]).
 //! - [`form`]: each entry's rule translates its construct's kind, and every
 //!   place it names has the TTCN-3 form that rule writes for the construct,
 //!   read from the documents ([`types`] reads a type of the documents).
@@ -49,6 +50,7 @@ pub mod duration;
 mod fixture;
 pub mod form;
 pub mod order;
+pub mod owed;
 pub mod place;
 pub mod rules;
 pub mod scxml313;
@@ -142,6 +144,11 @@ pub(crate) fn stem(name: &str) -> &str {
     file.rsplit_once('.').map_or(file, |(stem, _)| stem)
 }
 
+/// The name of the types module of the suite whose unit name is `suite`.
+pub(crate) fn types_module(suite: &str) -> String {
+    format!("{suite}_Types")
+}
+
 /// The directory of the suite's document and the document's file name.
 fn located(suite: &Path) -> Result<(PathBuf, String), InputError> {
     let file = suite
@@ -175,7 +182,7 @@ pub fn validate_directory(suite: &Path, export_dir: &Path) -> Result<Vec<Violati
             reason: error.to_string(),
         })
     };
-    let types_module = read(format!("{unit}_Types.ttcn"))?;
+    let types_module = read(format!("{}.ttcn", types_module(&unit)))?;
     let behaviour_module = read(format!("{unit}.ttcn"))?;
     let witness = read(format!("{unit}.witness.json"))?;
     let documents = Documents::read(&Directory::new(directory), &file)?;
@@ -201,7 +208,7 @@ pub fn check(documents: &Documents, export: &Export<'_>) -> Result<Vec<Violation
             witness.suite
         )));
     }
-    let types_module = format!("{suite}_Types");
+    let types_module = types_module(&suite);
     let modules_named = witness
         .modules
         .iter()
@@ -250,6 +257,7 @@ pub fn check(documents: &Documents, export: &Export<'_>) -> Result<Vec<Violation
         .collect();
     violations.extend(coverage::places(&places, &witness));
     violations.extend(coverage::entries(documents, &witness));
+    violations.extend(coverage::owed(documents, &places, &witness));
     let modules: Vec<&ttcn3::ast::Module> = parsed.iter().collect();
     violations.extend(form::check(documents, &modules, &witness));
     // A behaviour module that did not parse holds no order: its parse
@@ -288,12 +296,29 @@ mod tests {
     const WITNESS: &str = r#"{"schema": "sce-ttcn3-witness.v1", "suite": "s", "modules": ["s_Types", "s"],
       "entries": [
         {"construct": {"document": "s.scxml", "node": "scxml", "line": 1}, "rule": "E1",
-         "produced": [{"module": "s_Types", "path": [{"type": "uint8"}]}]},
+         "produced": [{"module": "s_Types", "path": [{"type": "uint8"}]},
+                      {"module": "s_Types", "path": [{"type": "uint16"}]},
+                      {"module": "s_Types", "path": [{"type": "uint32"}]},
+                      {"module": "s_Types", "path": [{"type": "uint64"}]},
+                      {"module": "s_Types", "path": [{"type": "int8"}]},
+                      {"module": "s_Types", "path": [{"type": "int16"}]},
+                      {"module": "s_Types", "path": [{"type": "int32"}]},
+                      {"module": "s_Types", "path": [{"type": "int64"}]}]},
         {"construct": {"document": "s.scxml", "node": "scxml", "line": 1}, "rule": "E15",
          "produced": [{"module": "s", "path": [{"control": "s"}]}]}
       ]}"#;
 
-    const TYPES: &str = "// source-hash: 0123\nmodule s_Types {\ntype integer uint8 (0 .. 255);\n}";
+    const TYPES: &str = "// source-hash: 0123
+module s_Types {
+type integer uint8 (0 .. 255);
+type integer uint16 (0 .. 65535);
+type integer uint32 (0 .. 4294967295);
+type integer uint64 (0 .. 18446744073709551615);
+type integer int8 (-128 .. 127);
+type integer int16 (-32768 .. 32767);
+type integer int32 (-2147483648 .. 2147483647);
+type integer int64 (-9223372036854775808 .. 9223372036854775807);
+}";
 
     const BEHAVIOUR: &str = "module s {\nimport from s_Types all;\ncontrol {\n}\n}";
 
@@ -314,6 +339,63 @@ mod tests {
     #[test]
     fn an_export_its_witness_names_whole_has_no_violation() {
         assert_eq!(check(&suite(), &export()), Ok(Vec::new()));
+    }
+
+    /// A definition the module leaves out and its witness with it, the entry of
+    /// its construct and rule still there, is found by what the documents owe:
+    /// an integer type of the types module, and the control part.
+    #[test]
+    fn a_definition_neither_a_module_nor_the_witness_holds_is_found() {
+        let change = |text: &str, from: &str, to: &str| {
+            let changed = text.replacen(from, to, 1);
+            assert_ne!(changed, text, "{from:?} stands in the text");
+            changed
+        };
+        let types = change(TYPES, "type integer int16 (-32768 .. 32767);\n", "");
+        let witness = change(
+            WITNESS,
+            r#"{"module": "s_Types", "path": [{"type": "int16"}]},"#,
+            "",
+        );
+        let found = check(
+            &suite(),
+            &Export {
+                types_module: &types,
+                witness: &witness,
+                ..export()
+            },
+        )
+        .expect("checked");
+        let lines: Vec<String> = found.iter().map(ToString::to_string).collect();
+        assert_eq!(
+            lines,
+            [
+                r#"location-missing: s_Types [{"type":"int16"}]: E1 writes it for s.scxml scxml (row 1), and the entry of the two does not name it"#
+            ]
+        );
+
+        let behaviour = change(BEHAVIOUR, "control {\n}\n", "");
+        let witness = change(
+            WITNESS,
+            r#"[{"module": "s", "path": [{"control": "s"}]}]"#,
+            "[]",
+        );
+        let found = check(
+            &suite(),
+            &Export {
+                behaviour_module: &behaviour,
+                witness: &witness,
+                ..export()
+            },
+        )
+        .expect("checked");
+        let lines: Vec<String> = found.iter().map(ToString::to_string).collect();
+        assert_eq!(
+            lines,
+            [
+                r#"location-missing: s [{"control":"s"}]: E15 writes it for s.scxml scxml (row 1), and the entry of the two does not name it"#
+            ]
+        );
     }
 
     /// The witness of another suite, or of the modules in another order, is
