@@ -616,7 +616,8 @@ three checks:
      `place-twice` for a module that holds one place twice), and every location names a place
      (`location-dangling`);
    - every construct has exactly one entry of each rule that translates it (`construct-missing`,
-     `entry-duplicate`), and every entry names a construct of the documents (`construct-dangling`);
+     `entry-duplicate`), and every entry names a construct of the documents (`construct-dangling`). A component that
+     invokes and that no configuration holds has its component type and no function, so no rule translates its body;
    - every entry names each place its rule writes for its construct by a name the documents fix
      (`location-missing`, `owed.rs`): the eight integer types, a type, the line records of a codec's view, the two
      codec functions of a type a system port carries, the octets message type and the record `unreadable_octets`

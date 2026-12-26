@@ -188,8 +188,12 @@ pub enum When {
     /// A test case the suite executes, the configuration it runs in, and a
     /// system port of that configuration.
     Executed,
-    /// A component held by a configuration as its MTC or a PTC, or one that
-    /// invokes no PTC: the one whose behaviour has a function.
+    /// A component whose behaviour has a function: one that a configuration
+    /// holds as its MTC or a PTC, or one that invokes no PTC. A component that
+    /// invokes names its PTCs by the configuration, so without one it is its
+    /// type alone, and nothing of its body is translated: [`When::Waits`],
+    /// [`When::Checked`], [`When::Branch`] and [`When::Written`] are of a
+    /// component with a function too.
     Held,
     /// A variable that is no module parameter.
     Variable,
@@ -241,10 +245,10 @@ impl When {
             When::Executed => facts.executed,
             When::Held => facts.held,
             When::Variable => !facts.module_parameter,
-            When::Waits => facts.waits,
-            When::Checked => facts.checked,
-            When::Branch => facts.branch,
-            When::Written => facts.written,
+            When::Waits => facts.held && facts.waits,
+            When::Checked => facts.held && facts.checked,
+            When::Branch => facts.held && facts.branch,
+            When::Written => facts.held && facts.written,
             When::Taken => false,
             When::Binds => facts.binds,
             When::DeclaresOctets => facts.declares_octets,
@@ -280,9 +284,9 @@ pub fn translations(kind: Kind) -> &'static [(Rule, When)] {
         Kind::ModuleParameter | Kind::Execute | Kind::Feature => &[(Rule::E15, When::Always)],
         Kind::Port | Kind::Timer => &[(Rule::E4, When::Always)],
         Kind::Variable => &[(Rule::E4, When::Variable)],
-        Kind::AtomicState => &[(Rule::E6, When::Always), (Rule::E7, When::Waits)],
+        Kind::AtomicState => &[(Rule::E6, When::Held), (Rule::E7, When::Waits)],
         Kind::TopLevelFinal => &[(Rule::E12, When::Taken)],
-        Kind::Invoke => &[(Rule::E11, When::Always)],
+        Kind::Invoke => &[(Rule::E11, When::Held)],
         Kind::Transition => &[(Rule::E6, When::Checked), (Rule::E8, When::Branch)],
         Kind::Action(Action::Send) => &[(Rule::E9, When::Written)],
         Kind::Action(Action::Assign) | Kind::Action(Action::If) | Kind::Elseif => {
@@ -370,21 +374,26 @@ mod tests {
     /// is a branch, and by neither where only its entry set decides.
     #[test]
     fn a_state_and_a_transition_are_required_by_what_the_documents_fix() {
-        assert_eq!(required(Kind::AtomicState, &Facts::default()), [Rule::E6]);
-        let waits = Facts {
-            waits: true,
+        let held = Facts {
+            held: true,
             ..Facts::default()
         };
+        assert_eq!(required(Kind::AtomicState, &held), [Rule::E6]);
+        assert_eq!(required(Kind::Invoke, &held), [Rule::E11]);
+        let waits = Facts {
+            waits: true,
+            ..held
+        };
         assert_eq!(required(Kind::AtomicState, &waits), [Rule::E6, Rule::E7]);
-        assert!(required(Kind::Transition, &Facts::default()).is_empty());
+        assert!(required(Kind::Transition, &held).is_empty());
         let branch = Facts {
             branch: true,
-            ..Facts::default()
+            ..held
         };
         assert_eq!(required(Kind::Transition, &branch), [Rule::E8]);
         let checked = Facts {
             checked: true,
-            ..Facts::default()
+            ..held
         };
         assert_eq!(required(Kind::Transition, &checked), [Rule::E6]);
         assert!(required(Kind::TopLevelFinal, &waits).is_empty());
@@ -398,6 +407,7 @@ mod tests {
     #[test]
     fn content_is_required_by_the_rule_of_its_element() {
         let written = Facts {
+            held: true,
             written: true,
             ..Facts::default()
         };
@@ -410,5 +420,36 @@ mod tests {
         assert_eq!(required(Kind::Elseif, &written), [Rule::E8]);
         assert!(required(Kind::Action(Action::Other), &written).is_empty());
         assert!(required(Kind::Action(Action::Send), &Facts::default()).is_empty());
+    }
+
+    /// A component that invokes and that no configuration holds has its type,
+    /// with its ports, timers and variables, and no function: nothing of its
+    /// body has an entry, whatever the documents fix of it.
+    #[test]
+    fn a_component_with_no_function_is_required_by_its_type_alone() {
+        let unheld = Facts {
+            waits: true,
+            checked: true,
+            branch: true,
+            written: true,
+            ..Facts::default()
+        };
+        assert_eq!(required(Kind::Component, &unheld), [Rule::E4]);
+        assert_eq!(required(Kind::Port, &unheld), [Rule::E4]);
+        assert_eq!(required(Kind::Timer, &unheld), [Rule::E4]);
+        assert_eq!(required(Kind::Variable, &unheld), [Rule::E4]);
+        for kind in [
+            Kind::Invoke,
+            Kind::AtomicState,
+            Kind::TopLevelFinal,
+            Kind::Transition,
+            Kind::Received,
+            Kind::Elseif,
+            Kind::Action(Action::Send),
+            Kind::Action(Action::Timer),
+            Kind::Action(Action::Setverdict),
+        ] {
+            assert!(required(kind, &unheld).is_empty(), "{kind:?}");
+        }
     }
 }

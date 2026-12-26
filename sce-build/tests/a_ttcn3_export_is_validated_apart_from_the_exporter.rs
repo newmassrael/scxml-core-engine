@@ -207,6 +207,71 @@ fn every_export_of_the_fixtures_has_no_violation() {
     }
 }
 
+/// A configuration may import a component it gives no part, as its MTC or as a
+/// PTC. Where that component invokes a PTC, which one it creates is a
+/// configuration's to say, so the export writes its component type and no
+/// function (§9.2, E5), and nothing its function would hold is owed.
+#[test]
+fn a_component_that_invokes_and_has_no_part_is_owed_its_type_alone() {
+    let runtime = manifest_dir().join("tests/fixtures/test_profile/runtime");
+    let scratch = tempfile::tempdir().expect("a scratch directory");
+    for entry in std::fs::read_dir(&runtime).expect("the runtime suite's directory") {
+        let path = entry.expect("an entry of the directory").path();
+        if path
+            .extension()
+            .is_some_and(|extension| extension == "scxml")
+        {
+            let name = path.file_name().expect("a file has a name");
+            std::fs::copy(&path, scratch.path().join(name))
+                .unwrap_or_else(|e| panic!("copy {}: {e}", path.display()));
+        }
+    }
+    let configuration = scratch.path().join("asking_configuration.scxml");
+    let text = std::fs::read_to_string(&configuration).expect("the configuration");
+    let mtc = "<sce:mtc ";
+    assert!(text.contains(mtc), "{text}");
+    let import = r#"<sce:import kind="test-component" src="coordinator.scxml" as="Coordinator"/>"#;
+    std::fs::write(
+        &configuration,
+        text.replacen(mtc, &format!("{import}\n  {mtc}"), 1),
+    )
+    .expect("the configuration is written");
+    let suite = scratch.path().join("asking_suite.scxml");
+    std::fs::write(
+        &suite,
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-suite" name="asking_suite">
+  <sce:import kind="test-case" src="answers_the_job.scxml" as="AnswersTheJob"/>
+  <sce:module-parameter id="job" type="uint32" value="7"/>
+  <sce:execute test-case="AnswersTheJob"/>
+</scxml>
+"#,
+    )
+    .expect("the suite is written");
+    let export = exported(&suite);
+    assert!(
+        export
+            .behaviour_module
+            .contains("type component coordinator {"),
+        "{}",
+        export.behaviour_module
+    );
+    assert!(
+        !export.behaviour_module.contains("f_coordinator"),
+        "{}",
+        export.behaviour_module
+    );
+    let found = violations(
+        &suite,
+        &export.types_module,
+        &export.behaviour_module,
+        &export.witness,
+    );
+    assert!(found.is_empty(), "{}", lines(&found));
+}
+
 /// The files the export writes are read from their directory, named by the
 /// suite's unit name, a comment before each module the header a written
 /// module carries.
