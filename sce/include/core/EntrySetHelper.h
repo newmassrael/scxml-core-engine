@@ -30,6 +30,7 @@
 #ifndef SCE_CPP_CORE_ENTRY_SET_HELPER_H
 #define SCE_CPP_CORE_ENTRY_SET_HELPER_H
 
+#include "core/EntryTarget.h"
 #include "core/HierarchicalStateHelper.h"
 #include "core/ParallelTransitionHelper.h"
 
@@ -39,49 +40,6 @@
 #include <vector>
 
 namespace SCE::Core {
-
-/**
- * @brief One token of a target list, as the document wrote it
- *
- * A transition's `target`, a state's initial transition, and a `<history>`
- * element's default transition all name either states or `<history>`
- * pseudo-states. A history is not a state — it is never in a configuration —
- * so the two kinds are kept apart rather than folded into one id: the entry
- * procedures dereference a history (to what it recorded, or to its default)
- * and add a state.
- */
-template <typename State, typename History> class EntryTarget {
-public:
-    [[nodiscard]] static EntryTarget onState(State state) {
-        return EntryTarget(std::move(state), History{}, false);
-    }
-
-    [[nodiscard]] static EntryTarget onHistory(History history) {
-        return EntryTarget(State{}, std::move(history), true);
-    }
-
-    [[nodiscard]] bool isHistory() const noexcept {
-        return isHistory_;
-    }
-
-    /// The state this token names. Meaningful only when `!isHistory()`.
-    [[nodiscard]] const State &state() const noexcept {
-        return state_;
-    }
-
-    /// The `<history>` this token names. Meaningful only when `isHistory()`.
-    [[nodiscard]] const History &history() const noexcept {
-        return history_;
-    }
-
-private:
-    EntryTarget(State state, History history, bool isHistory)
-        : state_(std::move(state)), history_(std::move(history)), isHistory_(isHistory) {}
-
-    State state_;
-    History history_;
-    bool isHistory_;
-};
 
 /**
  * @brief The part of a transition the entry procedures read

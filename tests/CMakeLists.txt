@@ -2435,6 +2435,7 @@ add_executable(states_tests
     states/TransitionDomainSelfTransitionTest.cpp
     states/EntrySetAlgorithmsTest.cpp
     states/CompletionAlgorithmsTest.cpp
+    states/ValidateHistoryTest.cpp
 )
 
 target_include_directories(states_tests

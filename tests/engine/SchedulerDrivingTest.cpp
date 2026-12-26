@@ -49,7 +49,6 @@ struct TinyPolicyBase {
     using State = TinyState;
     using Event = TinyEvent;
     using History = TinyHistory;
-    using EntryTargetT = SCE::Core::EntryTarget<State, History>;
 
     static constexpr bool HAS_PARALLEL_STATES = false;
 
@@ -74,29 +73,13 @@ struct TinyPolicyBase {
         return false;
     }
 
-    static std::vector<State> getChildStates(State) {
-        return {};
-    }
-
     static constexpr int getDocumentOrder(State s) noexcept {
         return static_cast<int>(s);
     }
 
-    static std::vector<EntryTargetT> getInitialTargets(State) {
-        return {};
-    }
-
-    static std::vector<EntryTargetT> getDocumentInitialTargets() {
-        return {EntryTargetT::onState(TinyState::Waiting)};
-    }
-
-    // ── no <history> here, so nothing below is ever asked ──
+    // ── no <history> here, so this is never asked ──
     static State getHistoryParent(History) {
         return TinyState::Waiting;
-    }
-
-    static std::vector<EntryTargetT> getHistoryDefaultTargets(History) {
-        return {};
     }
 
     static std::string getStateName(State s) {
@@ -194,13 +177,39 @@ struct PlainPolicy : TinyPolicyBase {
     static constexpr bool NEEDS_EVENT_SCHEDULER = false;
 };
 
-/// A policy written before the constant existed. It must still compile, and it
-/// must be read as "no requirement" rather than as a missing member.
-struct LegacyPolicy : TinyPolicyBase {};
+/// A policy written before the constant existed, and while the engine still asked
+/// a policy for the document's lists. It must still compile: the constant it does
+/// not declare is read as "no requirement" rather than as a missing member, and
+/// the lists nothing reads any more are a policy answering more than it is asked.
+/// It names their type as it did then, with the engine's header alone.
+struct LegacyPolicy : TinyPolicyBase {
+    using EntryTargetT = SCE::Core::EntryTarget<State, History>;
+
+    static std::vector<State> getChildStates(State) {
+        return {};
+    }
+
+    static std::vector<EntryTargetT> getInitialTargets(State) {
+        return {};
+    }
+
+    static std::vector<EntryTargetT> getDocumentInitialTargets() {
+        return {EntryTargetT::onState(TinyState::Waiting)};
+    }
+
+    static std::vector<EntryTargetT> getHistoryDefaultTargets(History) {
+        return {};
+    }
+};
 
 using SchedulerDrivenEngine = SCE::Static::StaticExecutionEngine<SchedulerDrivenPolicy>;
 using PlainEngine = SCE::Static::StaticExecutionEngine<PlainPolicy>;
 using LegacyEngine = SCE::Static::StaticExecutionEngine<LegacyPolicy>;
+
+// docs/adr/0086, section 16.12: a policy that answers no list of the document's is
+// one the engine drives, and one that still answers them is not refused for it.
+static_assert(SCE::Core::BaseStatePolicyTrait<PlainPolicy>::value, "a policy that answers no list is accepted");
+static_assert(SCE::Core::BaseStatePolicyTrait<LegacyPolicy>::value, "a policy that answers more is accepted");
 
 /// The detection reads the declared value, and reads its absence as `false`.
 ///

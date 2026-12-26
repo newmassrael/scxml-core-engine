@@ -315,13 +315,17 @@ struct HasMeshEndpointDeliveryTrait<P, E,
 // line of its body.
 //
 // Layered design — each level adds requirements incrementally:
-//   HierarchyPolicyTrait     → the document tree Appendix D walks (parents,
-//                              children in document order, compound / parallel)
-//   BaseStatePolicyTrait     → engine essentials (initial and history targets,
-//                              isFinalState, enums)
+//   HierarchyPolicyTrait     → the document tree a configuration is judged by
+//                              (parents, document order, compound / parallel)
+//   BaseStatePolicyTrait     → engine essentials (initial state, a history's
+//                              parent, isFinalState, enums)
 //   EventNamingPolicyTrait   → event name ↔ enum conversion
 //   StateNamingPolicyTrait   → state enum → SCXML id string
 //   ParallelStatePolicyTrait → parallel state extensions (isParallelState, regions)
+//
+// A level asks for what something reads and for nothing else: a policy may
+// answer more, as one written against an earlier level does, and is not refused
+// for it.
 //
 // Each trait detects its expressions in `std::void_t` and then checks their
 // types: `std::is_same` where the result must be exactly that type, and
@@ -344,25 +348,16 @@ template <typename P> using PolicyHistoryLvalue = typename P::History &;
 template <typename P> using GetParentResult = decltype(P::getParent(std::declval<PolicyStateLvalue<P>>()));
 template <typename P> using IsCompoundStateResult = decltype(P::isCompoundState(std::declval<PolicyStateLvalue<P>>()));
 template <typename P> using IsParallelStateResult = decltype(P::isParallelState(std::declval<PolicyStateLvalue<P>>()));
-template <typename P> using GetChildStatesResult = decltype(P::getChildStates(std::declval<PolicyStateLvalue<P>>()));
 template <typename P>
 using GetDocumentOrderResult = decltype(P::getDocumentOrder(std::declval<PolicyStateLvalue<P>>()));
 template <typename P> using IsFinalStateResult = decltype(P::isFinalState(std::declval<PolicyStateLvalue<P>>()));
 template <typename P>
 using GetParallelRegionsResult = decltype(P::getParallelRegions(std::declval<PolicyStateLvalue<P>>()));
-template <typename P>
-using IsDescendantOfResult =
-    decltype(P::isDescendantOf(std::declval<PolicyStateLvalue<P>>(), std::declval<PolicyStateLvalue<P>>()));
 
 template <typename P> using HasParallelStatesResult = decltype((P::HAS_PARALLEL_STATES));
-template <typename P> using GetDocumentInitialTargetsResult = decltype(P::getDocumentInitialTargets());
 template <typename P> using InitialStateResult = decltype(P::initialState());
 template <typename P>
-using GetInitialTargetsResult = decltype(P::getInitialTargets(std::declval<PolicyStateLvalue<P>>()));
-template <typename P>
 using GetHistoryParentResult = decltype(P::getHistoryParent(std::declval<PolicyHistoryLvalue<P>>()));
-template <typename P>
-using GetHistoryDefaultTargetsResult = decltype(P::getHistoryDefaultTargets(std::declval<PolicyHistoryLvalue<P>>()));
 
 template <typename P>
 using GetEventNameResult = decltype(std::declval<P &>().getEventName(std::declval<typename P::Event &>()));
@@ -379,27 +374,26 @@ template <typename P> using GetStateNameResult = decltype(P::getStateName(std::d
 //          ConflictResolutionHelper, StaticExecutionEngine
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// The state tree the Appendix D procedures walk: parents, children in
-/// document order, and which states are compound or parallel.
+/// The state tree a configuration is judged by: parents, document order, and
+/// which states are compound or parallel. What Appendix D's procedures walk is
+/// the document's rows (`ENGINE_TABLES`), so no list of states is asked for.
 /// `isCompoundState` answers true for a `<state>` with child states; what it
 /// answers for a `<parallel>` is not part of the contract — policies differ —
 /// so a caller that must tell the two apart asks `isParallelState` as well.
 ///
 /// Requires `P::State`, and for a `State s`: `P::getParent(s)` returning
 /// exactly `std::optional<State>`; `P::isCompoundState(s)` and
-/// `P::isParallelState(s)` convertible to `bool`; `P::getChildStates(s)`
-/// convertible to `std::vector<State>`; `P::getDocumentOrder(s)` convertible
-/// to `int`.
+/// `P::isParallelState(s)` convertible to `bool`; `P::getDocumentOrder(s)`
+/// convertible to `int`.
 template <typename P, typename = void> struct HierarchyPolicyTrait : std::false_type {};
 
 template <typename P>
-struct HierarchyPolicyTrait<P, std::void_t<typename P::State, detail::GetParentResult<P>,
-                                           detail::IsCompoundStateResult<P>, detail::IsParallelStateResult<P>,
-                                           detail::GetChildStatesResult<P>, detail::GetDocumentOrderResult<P>>>
+struct HierarchyPolicyTrait<P,
+                            std::void_t<typename P::State, detail::GetParentResult<P>, detail::IsCompoundStateResult<P>,
+                                        detail::IsParallelStateResult<P>, detail::GetDocumentOrderResult<P>>>
     : std::bool_constant<std::is_same_v<detail::GetParentResult<P>, std::optional<typename P::State>> &&
                          std::is_convertible_v<detail::IsCompoundStateResult<P>, bool> &&
                          std::is_convertible_v<detail::IsParallelStateResult<P>, bool> &&
-                         std::is_convertible_v<detail::GetChildStatesResult<P>, std::vector<typename P::State>> &&
                          std::is_convertible_v<detail::GetDocumentOrderResult<P>, int>> {};
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -407,26 +401,20 @@ struct HierarchyPolicyTrait<P, std::void_t<typename P::State, detail::GetParentR
 // Used by: StaticExecutionEngine, through EventNamingPolicyTrait
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// Core state identification and lifecycle capability, and the target lists
-/// the entry procedures dereference: every compound state's initial
-/// transition, the document's, and every `<history>`'s default.
+/// Core state identification and lifecycle capability.
 /// Every StatePolicy used with StaticExecutionEngine must satisfy this.
 ///
 /// Requires `HierarchyPolicyTrait`; `P::Event` and `P::History`;
-/// `P::HAS_PARALLEL_STATES` convertible to `bool`; a valid
-/// `P::getDocumentInitialTargets()`; and for a `State s` and a `History h`:
-/// `P::initialState()` returning exactly `State`; `P::isFinalState(s)`
-/// convertible to `bool`; a valid `P::getInitialTargets(s)`;
-/// `P::getHistoryParent(h)` returning exactly `State`; a valid
-/// `P::getHistoryDefaultTargets(h)`.
+/// `P::HAS_PARALLEL_STATES` convertible to `bool`; and for a `State s` and a
+/// `History h`: `P::initialState()` returning exactly `State`;
+/// `P::isFinalState(s)` convertible to `bool`; `P::getHistoryParent(h)`
+/// returning exactly `State`.
 template <typename P, typename = void> struct BaseStatePolicyTrait : std::false_type {};
 
 template <typename P>
-struct BaseStatePolicyTrait<P,
-                            std::void_t<typename P::Event, typename P::History, detail::HasParallelStatesResult<P>,
-                                        detail::GetDocumentInitialTargetsResult<P>, detail::InitialStateResult<P>,
-                                        detail::IsFinalStateResult<P>, detail::GetInitialTargetsResult<P>,
-                                        detail::GetHistoryParentResult<P>, detail::GetHistoryDefaultTargetsResult<P>>>
+struct BaseStatePolicyTrait<
+    P, std::void_t<typename P::Event, typename P::History, detail::HasParallelStatesResult<P>,
+                   detail::InitialStateResult<P>, detail::IsFinalStateResult<P>, detail::GetHistoryParentResult<P>>>
     : std::bool_constant<HierarchyPolicyTrait<P>::value &&
                          std::is_convertible_v<detail::HasParallelStatesResult<P>, bool> &&
                          std::is_same_v<detail::InitialStateResult<P>, typename P::State> &&
@@ -478,25 +466,18 @@ struct StateNamingPolicyTrait<P, std::void_t<detail::GetStateNameResult<P>>>
 // Used by: a generated machine's own check (state_machine.jinja2)
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// Parallel state navigation and ordering capability.
+/// The regions of a `<parallel>`, which a configuration with one is judged by.
 /// Required when HAS_PARALLEL_STATES is true.
 ///
-/// Requires `HierarchyPolicyTrait`, and for `State s1, s2`:
-/// `P::isParallelState(s1)`, `P::isDescendantOf(s1, s2)` and
-/// `P::isFinalState(s1)` convertible to `bool`; `P::getParallelRegions(s1)`
-/// convertible to `std::vector<State>`; `P::getDocumentOrder(s1)` convertible
-/// to `int`.
+/// Requires `HierarchyPolicyTrait`, and for a `State s`: `P::isFinalState(s)`
+/// convertible to `bool`; `P::getParallelRegions(s)` convertible to
+/// `std::vector<State>`.
 template <typename P, typename = void> struct ParallelStatePolicyTrait : std::false_type {};
 
 template <typename P>
-struct ParallelStatePolicyTrait<
-    P, std::void_t<detail::IsParallelStateResult<P>, detail::GetParallelRegionsResult<P>,
-                   detail::IsDescendantOfResult<P>, detail::GetDocumentOrderResult<P>, detail::IsFinalStateResult<P>>>
+struct ParallelStatePolicyTrait<P, std::void_t<detail::GetParallelRegionsResult<P>, detail::IsFinalStateResult<P>>>
     : std::bool_constant<HierarchyPolicyTrait<P>::value &&
-                         std::is_convertible_v<detail::IsParallelStateResult<P>, bool> &&
                          std::is_convertible_v<detail::GetParallelRegionsResult<P>, std::vector<typename P::State>> &&
-                         std::is_convertible_v<detail::IsDescendantOfResult<P>, bool> &&
-                         std::is_convertible_v<detail::GetDocumentOrderResult<P>, int> &&
                          std::is_convertible_v<detail::IsFinalStateResult<P>, bool>> {};
 
 }  // namespace SCE::Core

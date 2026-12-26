@@ -211,7 +211,7 @@ struct ConflictResolutionAlgorithms {
  */
 template <typename StatePolicy> class ConflictResolutionHelper {
     static_assert(HierarchyPolicyTrait<StatePolicy>::value,
-                  "StatePolicy must be a hierarchy policy: State, parents, child states in document order, "
+                  "StatePolicy must be a hierarchy policy: State, parents, document order, "
                   "compound and parallel states (HierarchyPolicyTrait)");
 
 public:

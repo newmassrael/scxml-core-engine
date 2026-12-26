@@ -30,21 +30,20 @@
 #include "common/SendSchedulingHelper.h"
 #include "core/AOTEventQueue.h"
 #include "core/ConfigurationHelper.h"
-#include "core/ConflictResolutionHelper.h"
 // docs/adr/0084: what another thread has for this engine, applied by its owner.
 #include "core/EngineInbox.h"
-#include "core/EntrySetHelper.h"
+// A policy written by hand while the engine asked for its target lists names
+// their type with this header alone, so the type stays though nothing here reads
+// it (docs/adr/0086, section 16.12).
+#include "core/EntryTarget.h"
 #include "core/EventMatchingHelper.h"
 #include "core/EventMetadata.h"
 #include "core/EventNameResolver.h"
 #include "core/EventProcessingAlgorithms.h"
 #include "core/EventQueueManager.h"
 #include "core/ExternalEventBudget.h"
-#include "core/HierarchicalStateHelper.h"
-#include "core/HistoryHelper.h"
 #include "core/HostInvokeLedger.h"
 #include "core/MacrostepCeilings.h"
-#include "core/ParallelTransitionHelper.h"
 // §scxml-6.2.5: the request/reply shape a host-declared Event I/O Processor is
 // dispatched with. A `core/` header for the same reason `PayloadReading.h` is
 // one — it is a fact about a `<send>`, not about any engine's interface, and

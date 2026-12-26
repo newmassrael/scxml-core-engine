@@ -240,7 +240,7 @@ public:
     static std::unordered_set<StateType> computeExitSet(const Transition<StateType> &transition,
                                                         const std::vector<StateType> &configuration) {
         static_assert(HierarchyPolicyTrait<PolicyType>::value,
-                      "PolicyType must be a hierarchy policy: State, parents, child states in document order, "
+                      "PolicyType must be a hierarchy policy: State, parents, document order, "
                       "compound and parallel states (HierarchyPolicyTrait)");
         using Hierarchy = SCE::Core::HierarchicalStateHelper<PolicyType>;
 
@@ -280,7 +280,7 @@ public:
     static std::vector<StateType> computeStatesToExit(const std::vector<Transition<StateType>> &transitions,
                                                       const std::vector<StateType> &activeStates) {
         static_assert(HierarchyPolicyTrait<PolicyType>::value,
-                      "PolicyType must be a hierarchy policy: State, parents, child states in document order, "
+                      "PolicyType must be a hierarchy policy: State, parents, document order, "
                       "compound and parallel states (HierarchyPolicyTrait)");
         using Hierarchy = SCE::Core::HierarchicalStateHelper<PolicyType>;
 

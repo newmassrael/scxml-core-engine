@@ -14175,7 +14175,6 @@ mod tests {
             "const sce_state_id_t parent = sce_tables_parent(&ENGINE_TABLES, static_cast<sce_state_id_t>(state));",
             "return sce_tables_is_parallel(&ENGINE_TABLES, static_cast<sce_state_id_t>(state));",
             "return static_cast<std::int32_t>(state);",
-            "if (sce_tables_parent(&ENGINE_TABLES, child) == own) {",
         ] {
             assert!(header.contains(written), "`{written}` in:\n{header}");
         }
@@ -14286,6 +14285,50 @@ mod tests {
             1,
             "the active states are declared and nothing in the machine asks for them:\n{header}"
         );
+    }
+
+    /// docs/adr/0086, section 16.12: a C++ machine's policy answers no list of
+    /// its document that nothing reads, and its header includes no helper over
+    /// such lists: Appendix D is the engine's, over the rows. Red if one of the
+    /// answers comes back, whose list would be built at each call, or one of
+    /// the headers, which a machine would compile and never call.
+    #[test]
+    fn cpp_machine_answers_no_list_of_its_document_that_nothing_reads() {
+        let header = cpp_machine_of(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" initial="p" datamodel="null">
+  <parallel id="p">
+    <state id="a">
+      <initial><transition target="a1"/></initial>
+      <history id="h" type="deep"><transition target="a2"/></history>
+      <state id="a1"><onentry><raise event="x"/></onentry><transition event="go" target="a2"/></state>
+      <state id="a2"/>
+    </state>
+    <state id="b"/>
+  </parallel>
+</scxml>"#,
+        );
+        for absent in [
+            "getChildStates",
+            "getInitialTargets",
+            "getDocumentInitialTargets",
+            "getHistoryDefaultTargets",
+            "isDescendantOf",
+            "EntryTarget",
+            "core/TransitionHelper.h",
+            "core/HistoryHelper.h",
+            "core/ParallelTransitionHelper.h",
+            "core/HierarchicalStateHelper.h",
+            "core/ConflictResolutionHelper.h",
+        ] {
+            assert!(!header.contains(absent), "no `{absent}` in:\n{header}");
+        }
+        for written in [
+            "#include \"core/EntryExitHelper.h\"",
+            "static State getHistoryParent(",
+            "getParallelRegions(State state)",
+        ] {
+            assert!(header.contains(written), "`{written}` in:\n{header}");
+        }
     }
 
     /// docs/adr/0224: a C11 machine declares its states in document order, so

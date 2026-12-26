@@ -157,6 +157,18 @@ inline bool operator!=(ConfigurationRejection rejection, const ConfigurationVerd
 
 namespace detail {
 
+/// Whether the document gives `state` child states: every compound state, and a
+/// `<parallel>` with a region.
+template <typename Policy> [[nodiscard]] bool hasChildStates(typename Policy::State state) {
+    if constexpr (Policy::HAS_PARALLEL_STATES) {
+        if (Policy::isParallelState(state)) {
+            const auto regions = Policy::getParallelRegions(state);
+            return !regions.empty();
+        }
+    }
+    return Policy::isCompoundState(state);
+}
+
 /// Whether `state`, in the set `among`, holds the number of children a configuration
 /// gives it: one for a compound state, every region and nothing else for a
 /// `<parallel>`, none for an atomic one (`validateConfiguration` states the rule). What both a whole configuration and
@@ -369,7 +381,7 @@ validateHistory(typename Policy::State parent, bool deep, const std::vector<type
 
     if (deep) {
         for (const State &state : recorded) {
-            if (!Policy::getChildStates(state).empty()) {
+            if (detail::hasChildStates<Policy>(state)) {
                 return Verdict{HistoryRejectionKind::NotAtomic, state, std::nullopt, ConfigurationRejection::None};
             }
         }

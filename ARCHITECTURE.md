@@ -1752,7 +1752,12 @@ C++ alike; the configuration and the histories are the policy's run store
 (`static/EngineRunStore.h`), which the procedures write themselves. A
 machine's content reads the same store: `In()` is one bit of it, and the
 `done.state` of a `<parallel>` asks the engine's own `isInFinalState` over it
-(`EngineRunStore::isInFinalState`), as the Interpreter does.
+(`EngineRunStore::isInFinalState`), as the Interpreter does. A generated
+machine includes none of `TransitionHelper`, `ConflictResolutionHelper`,
+`ParallelTransitionHelper`, `HierarchicalStateHelper`, `EntrySetHelper` and
+`HistoryHelper`, and its policy answers no list of the document for one: they
+are the Interpreter's, which matches event descriptors, describes a transition
+it took and resolves a history over its string ids.
 
 The Interpreter runs the same procedures over the same rows, built at load
 time from its parsed model (docs/adr/0064, decision 8): `InterpreterDocument`

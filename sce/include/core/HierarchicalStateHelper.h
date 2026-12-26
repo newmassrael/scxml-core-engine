@@ -22,27 +22,9 @@
 #include <algorithm>
 #include <optional>
 #include <stdexcept>
-#include <type_traits>
 #include <vector>
 
 namespace SCE::Core {
-
-// ═══════════════════════════════════════════════════════════════════════════════
-// Trait for parallel state policy detection (presence only; the typed
-// contract is ParallelStatePolicyTrait in core/StatePolicyConcepts.h)
-// Used in if constexpr to check if a policy supports parallel state operations.
-// ═══════════════════════════════════════════════════════════════════════════════
-template <typename P, typename = void> struct IsParallelStatePolicyTrait : std::false_type {};
-
-template <typename P>
-struct IsParallelStatePolicyTrait<
-    P, std::void_t<decltype(P::isParallelState(std::declval<typename P::State>())),
-                   decltype(P::getParallelRegions(std::declval<typename P::State>())),
-                   decltype(P::isDescendantOf(std::declval<typename P::State>(), std::declval<typename P::State>())),
-                   decltype(P::getDocumentOrder(std::declval<typename P::State>())),
-                   decltype(P::isFinalState(std::declval<typename P::State>()))>> : std::true_type {};
-
-template <typename P> inline constexpr bool IsParallelStatePolicy = IsParallelStatePolicyTrait<P>::value;
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // Unified Hierarchical Algorithms (Single Source of Truth)
@@ -160,7 +142,7 @@ struct HierarchicalAlgorithms {
  */
 template <typename StatePolicy> class HierarchicalStateHelper {
     static_assert(HierarchyPolicyTrait<StatePolicy>::value,
-                  "StatePolicy must be a hierarchy policy: State, parents, child states in document order, "
+                  "StatePolicy must be a hierarchy policy: State, parents, document order, "
                   "compound and parallel states (HierarchyPolicyTrait)");
 
 public:

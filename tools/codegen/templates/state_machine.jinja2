@@ -287,16 +287,11 @@
 // hybrid `<invoke srcexpr>` computes, which names the candidate to start.
 #include "common/DocumentStem.h"
 {% endif %}
-#include "core/TransitionHelper.h"
-#include "core/HistoryHelper.h"
 #include "core/EntryExitHelper.h"
 {% if model.needs_event_matching_helper %}
 #include "core/EventMatchingHelper.h"
 {% endif %}
 {% if model.has_parallel_states %}
-#include "core/ParallelTransitionHelper.h"
-#include "core/HierarchicalStateHelper.h"
-#include "core/ConflictResolutionHelper.h"
 {% if model.partition_parallel_roles %}
 // SCE_MESH.md §14 rule 12 / §16.5 — distributed `<parallel>` runtime.
 #include "mesh/MeshEnvelope.h"
@@ -700,8 +695,6 @@ struct {{ model.name }}Policy {
     using State = ::SCE::Generated::{{ cpp_ns_prefix }}{{ model.name }}{% if model.partition_self_name %}::P_{{ model.partition_self_name }}{% endif %}::State;
     using Event = ::SCE::Generated::{{ cpp_ns_prefix }}{{ model.name }}{% if model.partition_self_name %}::P_{{ model.partition_self_name }}{% endif %}::Event;
     using History = ::SCE::Generated::{{ cpp_ns_prefix }}{{ model.name }}{% if model.partition_self_name %}::P_{{ model.partition_self_name }}{% endif %}::History;
-    // W3C SCXML Appendix D: one token of a target list.
-    using EntryTargetT = ::SCE::Core::EntryTarget<State, History>;
 {% for ctx in model.context_objects %}
     using {{ ctx.id | capitalize }}Type = {{ ctx.cpp_type if ctx.cpp_type else (ctx.id | capitalize + 'T') }};
 {% endfor %}
@@ -1449,8 +1442,8 @@ struct {{ model.name }}Policy {
         return sce_tables_is_final(&ENGINE_TABLES, static_cast<sce_state_id_t>(state));
     }
 
-    // W3C SCXML 3.3: Parent state mapping (for HierarchicalStateHelper), as
-    // each state's row names it; none for a child of the <scxml> element.
+    // W3C SCXML 3.3: Parent state mapping, as each state's row names it; none
+    // for a child of the <scxml> element.
     [[nodiscard]] static std::optional<State> getParent(State state) noexcept {
         const sce_state_id_t parent = sce_tables_parent(&ENGINE_TABLES, static_cast<sce_state_id_t>(state));
         if (parent == SCE_ENGINE_ABSENT) {
