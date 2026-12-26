@@ -134,8 +134,7 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
     (
         "src/action/store.rs",
         Why::Output,
-        // `tag_as_cache` looks for the cache's own `CACHEDIR.TAG` before it writes one.
-        &[("read", 1), ("find_missing", 1), ("tag_as_cache", 1)],
+        &[("read", 1), ("find_missing", 1)],
     ),
     (
         "src/action/tree.rs",

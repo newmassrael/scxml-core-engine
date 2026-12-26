@@ -49,27 +49,21 @@ pub trait ContentStore: Sync {
 /// `target/`.
 pub const CACHEDIR_TAG_SIGNATURE: &str = "Signature: 8a477f597d28d172789f06886806bc55";
 
-/// Whether a file's bytes are on the disk before its name is, so that a crash
-/// of the machine cannot leave the name over other bytes.
-#[derive(Clone, Copy)]
-enum Flush {
-    /// They are: for a file whose reader has nothing to judge its bytes by.
-    BeforeItsName,
-    /// In whatever order the machine writes them: for a file whose reader
-    /// judges its bytes, and takes a file that is not whole for an absent one.
-    Unordered,
-}
-
 /// The local action cache: `<root>/cas/<hash>` for blobs and
-/// `<root>/ac/<hash>` for encoded results, each fanned out under the hash's
-/// first two characters.
+/// `<root>/results/<hash>` for encoded results, each fanned out under the
+/// hash's first two characters.
 ///
-/// A blob is written without waiting for the disk: its name is the digest of
-/// its bytes, and [`ContentStore::read_blob`] judges them by it. A result is
-/// named by its action, so its bytes answer to nothing (none at all decode as
-/// the result of an action that wrote no file), and it waits for the disk.
-/// One action stores two results, and a blob for each file it wrote, each
-/// directory of its input root, its command and its read set.
+/// Nothing is forced to the disk, so a crash of the machine may leave a name
+/// over bytes that are not the ones written, and every reader judges them. A
+/// blob's name is the digest of its bytes. A result is named by its action, and
+/// none of its bytes would say so (no byte at all decodes as the result of an
+/// action that wrote no file), so it is stored behind the digest of them
+/// ([`sealed`]). What is not whole is taken for absent, and its action runs
+/// again.
+///
+/// Results stood in `<root>/ac` without a digest. The table has another name
+/// because the checkouts of a machine share the store and not all of them hold
+/// one generator: neither reads what the other wrote.
 ///
 /// The root carries a `CACHEDIR.TAG`, written with the first entry: every
 /// file under it can be produced again, and a reader that walks the user's
@@ -121,15 +115,15 @@ impl LocalStore {
     }
 
     /// Write an entry of a table, tagging the root as a cache first.
-    fn write_entry(&self, path: &Path, bytes: &[u8], flush: Flush) -> io::Result<()> {
+    fn write_entry(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
         self.tag_as_cache()?;
-        Self::write_atomically(path, bytes, flush)
+        Self::write_atomically(path, bytes)
     }
 
-    /// Put the `CACHEDIR.TAG` at the root unless it is there.
+    /// Put the `CACHEDIR.TAG` at the root unless one is there that says so.
     fn tag_as_cache(&self) -> io::Result<()> {
         let tag = self.root.join("CACHEDIR.TAG");
-        if tag.is_file() {
+        if Self::read(&tag)?.is_some_and(|t| t.starts_with(CACHEDIR_TAG_SIGNATURE.as_bytes())) {
             return Ok(());
         }
         Self::write_atomically(
@@ -140,16 +134,15 @@ impl LocalStore {
                  # Regenerable: every entry is produced again by the action it records.\n"
             )
             .as_bytes(),
-            Flush::BeforeItsName,
         )
     }
 
     /// Write `bytes` to `path` so that a reader sees either no file or the
     /// whole one: into a file beside it that no other writer names (this
-    /// process's id and a counter of its writes), then renamed over it. After
-    /// a crash of the machine that holds for a file written with
-    /// [`Flush::BeforeItsName`] alone.
-    fn write_atomically(path: &Path, bytes: &[u8], flush: Flush) -> io::Result<()> {
+    /// process's id and a counter of its writes), then renamed over it. It does
+    /// not wait for the disk, so after a crash of the machine the file may hold
+    /// other bytes.
+    fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
         static WRITES: AtomicU64 = AtomicU64::new(0);
         let dir = path.parent().expect("a store path has a parent");
         fs::create_dir_all(dir)?;
@@ -164,16 +157,21 @@ impl LocalStore {
         let written = (|| {
             let mut file = fs::File::create(&staged)?;
             file.write_all(bytes)?;
-            match flush {
-                Flush::BeforeItsName => file.sync_all()?,
-                Flush::Unordered => {}
-            }
             fs::rename(&staged, path)
         })();
         if written.is_err() {
             let _ = fs::remove_file(&staged);
         }
         written
+    }
+
+    /// Remove a file that is not what its name says. Another that met it too
+    /// may have been first.
+    fn forget(path: &Path) -> io::Result<()> {
+        match fs::remove_file(path) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+            Ok(()) | Err(_) => Ok(()),
+        }
     }
 
     fn read(path: &Path) -> io::Result<Option<Vec<u8>>> {
@@ -212,7 +210,7 @@ impl ContentStore for LocalStore {
         // removed and reported as absent, so the caller produces it again
         // instead of building from wrong bytes.
         if Digest::of(&bytes) != *digest {
-            fs::remove_file(&path)?;
+            Self::forget(&path)?;
             return Ok(None);
         }
         Ok(Some(bytes))
@@ -225,20 +223,20 @@ impl ContentStore for LocalStore {
         // `read_blob`) is written over: left there, it would be named by the
         // result of the action that stores the blob now.
         if Self::read(&path)?.as_deref() != Some(bytes) {
-            self.write_entry(&path, bytes, Flush::Unordered)?;
+            self.write_entry(&path, bytes)?;
         }
         Ok(digest)
     }
 
     fn action_result(&self, action: &Digest) -> io::Result<Option<ActionResult>> {
-        let path = self.path("ac", action)?;
-        let Some(bytes) = Self::read(&path)? else {
+        let path = self.path("results", action)?;
+        let Some(entry) = Self::read(&path)? else {
             return Ok(None);
         };
-        match ActionResult::decode(bytes.as_slice()) {
-            Ok(result) => Ok(Some(result)),
-            Err(_) => {
-                fs::remove_file(&path)?;
+        match unsealed(&entry).map(ActionResult::decode) {
+            Some(Ok(result)) => Ok(Some(result)),
+            Some(Err(_)) | None => {
+                Self::forget(&path)?;
                 Ok(None)
             }
         }
@@ -265,11 +263,31 @@ impl ContentStore for LocalStore {
             ));
         }
         self.write_entry(
-            &self.path("ac", action)?,
-            &result.encode_to_vec(),
-            Flush::BeforeItsName,
+            &self.path("results", action)?,
+            &sealed(&result.encode_to_vec()),
         )
     }
+}
+
+/// `result`, the bytes of an encoded result, behind the digest of them: a
+/// line of its own, which tells a reader whether it has them all.
+fn sealed(result: &[u8]) -> Vec<u8> {
+    let mut entry = seal_of(result).into_bytes();
+    entry.extend_from_slice(result);
+    entry
+}
+
+/// The result's bytes in `entry`, or `None` where they are not the ones the
+/// line before them names.
+fn unsealed(entry: &[u8]) -> Option<&[u8]> {
+    let end = entry.iter().position(|byte| *byte == b'\n')?;
+    let (seal, result) = entry.split_at(end + 1);
+    (seal == seal_of(result).as_bytes()).then_some(result)
+}
+
+/// The line [`sealed`] writes before `result`.
+fn seal_of(result: &[u8]) -> String {
+    format!("{}\n", Digest::of(result).hash)
 }
 
 #[cfg(test)]
@@ -374,6 +392,50 @@ mod tests {
         assert_eq!(store.action_result(&action).unwrap(), Some(result));
     }
 
+    /// A torn result is a miss, and one recorded again is found: cut short
+    /// anywhere, or as long as it was with other bytes. The result here wrote
+    /// no file and says so only by its status, so all of its bytes gone, or its
+    /// seal alone, would each decode as the result of an action that did well.
+    #[test]
+    fn a_torn_result_is_a_miss_and_is_found_once_recorded_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = LocalStore::at(dir.path());
+        let action = Digest::of(b"action");
+        let result = ActionResult {
+            exit_code: 7,
+            ..ActionResult::default()
+        };
+        store.record_action_result(&action, &result).unwrap();
+        let path = store.path("results", &action).unwrap();
+        let whole = fs::read(&path).unwrap();
+        let cut = (0..whole.len()).map(|kept| whole[..kept].to_vec());
+        for torn in cut.chain([vec![0; whole.len()]]) {
+            fs::write(&path, &torn).unwrap();
+            assert_eq!(store.action_result(&action).unwrap(), None, "{torn:?}");
+            assert!(!path.exists(), "a torn result was left in the store");
+            store.record_action_result(&action, &result).unwrap();
+            assert_eq!(
+                store.action_result(&action).unwrap().as_ref(),
+                Some(&result),
+                "{torn:?}"
+            );
+        }
+    }
+
+    /// Two that read a torn entry at once both remove it, and to the second it
+    /// is gone, which is what it wanted.
+    #[test]
+    fn a_torn_entry_another_removed_first_is_no_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let torn = dir.path().join("torn");
+        fs::write(&torn, b"gene").unwrap();
+        LocalStore::forget(&torn).unwrap();
+        assert!(!torn.exists());
+        LocalStore::forget(&torn).unwrap();
+        // What is no file is not passed over.
+        assert!(LocalStore::forget(dir.path()).is_err());
+    }
+
     /// The root is a cache by the tagging specification once it holds an
     /// entry, so a reader of the home skips it without knowing this store.
     #[test]
@@ -386,6 +448,10 @@ mod tests {
         let first = fs::read_to_string(&tag).unwrap();
         assert!(first.starts_with(CACHEDIR_TAG_SIGNATURE), "{first}");
         store.write_blob(b"generated again").unwrap();
+        assert_eq!(fs::read_to_string(&tag).unwrap(), first);
+        // A tag a crash of the machine left empty tags nothing.
+        fs::write(&tag, b"").unwrap();
+        store.write_blob(b"generated a third time").unwrap();
         assert_eq!(fs::read_to_string(&tag).unwrap(), first);
     }
 

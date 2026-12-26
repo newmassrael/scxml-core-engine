@@ -1656,6 +1656,28 @@ Not measured when this was written: the build scripts whole, before and after.
 
 *Rollback*: revert.
 
+## Amendment (2026-12-26): a result is stored behind the digest of its bytes
+
+A result was still forced to the disk before it was named (the amendment of this day on blobs), two of them for each
+action. Measured 2026-12-26 on a machine other builds shared, over the 294 actions of `rust-static-datamodel`: the
+forced writes took 23 of the 136 s the tree took one action after another, and 29 s over the threads that made it in
+34 s side by side.
+
+- **An entry says whether it is whole.** A result is written behind a line that holds the digest of its bytes. A reader
+  takes an entry whose line and bytes disagree for absent and removes it, and the action runs again. So nothing the
+  store writes waits for the disk, and a crash of the machine costs a run for each entry it tore and no more.
+- **The table has another name**, `results` where it was `ac`. The checkouts of a machine share the store, and the
+  key of a format pass names the formatter and not the generator, so an older generator would look up what a newer one
+  wrote. Neither reads the other's, and what stood in `ac` is made again once.
+- **An entry two readers meet torn is removed once.** Actions run side by side now, and so do build scripts: that the
+  other removed it first is no error.
+- **The tag that names the store a cache** is judged by its first line, no longer by its being there.
+- **What holds it.** `a_torn_result_is_a_miss_and_is_found_once_recorded_again`,
+  `a_torn_entry_another_removed_first_is_no_error` and `the_root_is_tagged_as_a_cache_with_its_first_entry` in
+  `sce-build/src/action/store.rs`.
+
+*Rollback*: revert. The older generator reads `ac` again and makes again what is not there.
+
 ## References
 
 - `scripts/regen_all_committed_trees.sh`, `scripts/lib/sce_generated_tree.sh`, `bx.toml` `[actions.regen-*]` and
