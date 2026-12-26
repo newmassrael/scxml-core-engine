@@ -3882,8 +3882,9 @@ impl WrittenType {
     /// whose value is held another way: a number, which its type bounds; a
     /// `bytes[N]`, a list, a map or a set, written an element or an entry at a
     /// time; a `regexp[N]`, held where it is made
-    /// ([`crate::forge::regexp_value`]), as a `json_object[…]` is, whose one
-    /// reader judges its three bounds; and a record or a union, whose every
+    /// ([`crate::forge::regexp_value`]); a `json_object[…]`, which the checker
+    /// lets a store take only where all three bounds hold, its one reader
+    /// judging what comes from outside; and a record or a union, whose every
     /// field is judged as it is written.
     pub fn whole_value_bound(&self) -> Option<&Bound> {
         match self {
