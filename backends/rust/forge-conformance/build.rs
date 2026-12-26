@@ -45,6 +45,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 fn main() {
+    // The library goes as deep as a document asks of it, and the thread of a
+    // script's `main` has what its platform gives a program.
+    sce_build::stack::run(script);
+}
+
+fn script() {
     let out_dir = std::env::var("OUT_DIR").expect("OUT_DIR not set by cargo");
     let manifest_dir =
         std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR not set by cargo");

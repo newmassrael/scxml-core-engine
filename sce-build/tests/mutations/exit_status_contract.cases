@@ -48,10 +48,12 @@ mutation_runtime_targets sce-build/src/cli_error.rs \
 
 mutation_case "the argument parser's failure leaves through its own exit" <<'PY'
 edit("sce-build/crates/facade/cli/mod.rs",
-     """            let _ = ERROR_FORMAT.set(peek_error_format(std::env::args()));""",
+     """            let _ = ERROR_FORMAT.set(peek_error_format(
+                arguments""",
      """            err.exit();
             #[allow(unreachable_code)]
-            let _ = ERROR_FORMAT.set(peek_error_format(std::env::args()));""")
+            let _ = ERROR_FORMAT.set(peek_error_format(
+                arguments""")
 PY
 
 mutation_case "a query miss collapses into the CLI-boundary status" <<'PY'

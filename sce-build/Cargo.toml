@@ -2924,5 +2924,12 @@ name = "a_pulled_change_holds_a_json_object"
 path = "tests/a_pulled_change_holds_a_json_object.rs"
 required-features = ["cli"]
 
+# Runs the command line in its own process and starts `sce-codegen` on a small first
+# thread (docs/adr/0245, the amendment of 2026-12-27), so it carries the `cli` gate.
+[[test]]
+name = "the_generator_works_within_half_of_its_stack"
+path = "tests/the_generator_works_within_half_of_its_stack.rs"
+required-features = ["cli"]
+
 [lints]
 workspace = true

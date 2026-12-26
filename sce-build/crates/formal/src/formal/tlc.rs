@@ -1736,7 +1736,7 @@ fn graph_read_as_written<R, T: Send>(
         .open(path)?;
     let written = std::fs::File::open(path)?;
     let (ran, reading) = std::thread::scope(|scope| {
-        let reading = scope.spawn(move || {
+        let reading = crate::stack::spawn_scoped(scope, move || {
             let mut graph = BufReader::with_capacity(GRAPH_BUFFER, written);
             let read = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| read(&mut graph)));
             let _ = std::io::copy(&mut graph, &mut std::io::sink());

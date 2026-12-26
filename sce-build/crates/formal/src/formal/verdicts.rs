@@ -1708,7 +1708,7 @@ fn made_at_once<I: Sync, T: Send, E: Send>(
     let steps = super::progress::steps_here();
     std::thread::scope(|scope| {
         for _ in 0..at_once {
-            scope.spawn(|| {
+            crate::stack::spawn_scoped(scope, || {
                 let _steps: Vec<super::progress::Step> =
                     steps.iter().cloned().map(super::progress::step).collect();
                 super::ending::Halt::within(&halt, || {

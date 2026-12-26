@@ -264,8 +264,8 @@ impl Limits {
 }
 
 /// What this thread's generator has been given and has read.
-#[derive(Default)]
-struct Active {
+#[derive(Clone, Default)]
+pub(crate) struct Active {
     limits: Limits,
     /// Names an element asked about, whether or not the deployment gave a number.
     declared: BTreeSet<String>,
@@ -301,6 +301,17 @@ pub fn scope(limits: &Limits) -> Scope {
     Scope {
         before: Some(before),
     }
+}
+
+/// What this thread has been given and has read, for a thread that goes on with
+/// its work, and for this one again once that has ended ([`crate::stack::run`]).
+pub(crate) fn handed_over() -> Active {
+    ACTIVE.with(|active| active.borrow().clone())
+}
+
+/// Go on from what another thread handed over ([`handed_over`]).
+pub(crate) fn take_over(from: Active) {
+    ACTIVE.with(|active| *active.borrow_mut() = from);
 }
 
 /// The number a deployment gave `name`, or `written` when it gave none.

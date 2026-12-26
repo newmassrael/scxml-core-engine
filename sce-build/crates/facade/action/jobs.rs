@@ -99,7 +99,7 @@ impl Jobs {
             loop {
                 while !ending && started < items.len() && running < own + tokens.len() {
                     let (index, item, sender) = (started, &items[started], sender.clone());
-                    scope.spawn(move || {
+                    crate::stack::spawn_scoped(scope, move || {
                         let answer = catch_unwind(AssertUnwindSafe(|| work(item)));
                         // Refused only when the thread that started this one is
                         // unwinding, and nobody reads the answer.

@@ -443,6 +443,9 @@ pub mod source_literal;
 // starts and never from where the generator was compiled. See
 // [`source_tree::find`].
 pub mod source_tree;
+// The stack the generator works on, whose size it states: how deep it goes is
+// decided by no platform's default. See [`stack::run`].
+pub mod stack;
 // Which standard-library units (Go packages, C++ headers) a piece of
 // generated source reaches for, read off the program text with literals and
 // comments skipped, so that the import block of a generated file is decided in
@@ -1796,7 +1799,35 @@ pub fn compile_scxml_with_derives(
 /// Each facade is a named default over the same options, so a knob added
 /// to one is available to the others without a fourth copy of the
 /// write-and-shim loop below.
+///
+/// They are called by the `main` of a build script, whose thread has the stack
+/// its platform gives a program, so the work is done on the generator's own
+/// ([`stack::run`]), under the arguments and the limits the script's thread
+/// was given.
 fn compile_scxml_configured(
+    scxml_files: &[&str],
+    state_extra_derives: &[String],
+    event_extra_derives: &[String],
+    host_processor_types: &[String],
+    host_invoker_types: &[String],
+    platform_class: Option<mesh::deploy::PlatformClass>,
+) {
+    let arguments = forge::type_param::root_arguments();
+    stack::run(|| {
+        let _arguments = forge::type_param::scope(&arguments);
+        write_scxml_configured(
+            scxml_files,
+            state_extra_derives,
+            event_extra_derives,
+            host_processor_types,
+            host_invoker_types,
+            platform_class,
+        );
+    })
+}
+
+/// What [`compile_scxml_configured`] does, on the thread it is called on.
+fn write_scxml_configured(
     scxml_files: &[&str],
     state_extra_derives: &[String],
     event_extra_derives: &[String],

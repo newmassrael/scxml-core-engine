@@ -349,7 +349,8 @@ impl CppFormatter {
         // holds no pipe, so such a call does nothing and clippy refuses it.
         let mut stdin = child.stdin.take().expect("stdin was piped");
         let (output, written) = std::thread::scope(|scope| {
-            let writer = scope.spawn(move || stdin.write_all(code.as_bytes()));
+            let writer =
+                crate::stack::spawn_scoped(scope, move || stdin.write_all(code.as_bytes()));
             let output = child.wait_with_output();
             let written = writer.join().expect("the stdin writer does not panic");
             (output, written)

@@ -26,7 +26,8 @@ mutation_oracles sce-build/src/formatter.rs
 mutation_case "the input is written in full before the output is read" <<'PY'
 edit("sce-build/src/formatter.rs",
      r'''        let (output, written) = std::thread::scope(|scope| {
-            let writer = scope.spawn(move || stdin.write_all(code.as_bytes()));
+            let writer =
+                crate::stack::spawn_scoped(scope, move || stdin.write_all(code.as_bytes()));
             let output = child.wait_with_output();
             let written = writer.join().expect("the stdin writer does not panic");
             (output, written)

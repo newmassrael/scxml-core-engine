@@ -207,6 +207,12 @@ const FORGE: &[&str] = &[
 ];
 
 fn main() {
+    // The library goes as deep as a document asks of it, and the thread of a
+    // script's `main` has what its platform gives a program.
+    sce_build::stack::run(script);
+}
+
+fn script() {
     println!("cargo:rerun-if-changed=build.rs");
     for document in STATECHARTS
         .iter()

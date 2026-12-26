@@ -2430,7 +2430,7 @@ pub(crate) fn read_at_once<I: Sync, T: Send>(
     let answered: Mutex<BTreeMap<usize, T>> = Mutex::new(BTreeMap::new());
     std::thread::scope(|scope| {
         for _ in 0..at_once {
-            scope.spawn(|| loop {
+            crate::stack::spawn_scoped(scope, || loop {
                 let at = next.fetch_add(1, Ordering::Relaxed);
                 let Some(item) = items.get(at) else {
                     break;
