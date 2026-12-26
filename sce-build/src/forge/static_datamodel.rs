@@ -1075,11 +1075,14 @@ pub(crate) fn is_null_literal(written: &str) -> bool {
         .is_ok_and(|ast| matches!(ast.kind, crate::forge::expr::ExprKind::NullLit))
 }
 
-/// Whether `name` is one of the identifiers `text` is made of — `last` is in
-/// `last.n + 1` and `len(last)`, and is not in `lasting`.
+/// Whether the expression `text` reads the variable `name`, whole or a part of
+/// it: `last` in `last.n + 1` and `len(last)`, and neither in `lasting` nor in
+/// `other.last`, a field of another value
+/// ([`crate::forge::field_walk::free_names`]).
 fn names_identifier(text: &str, name: &str) -> bool {
-    text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-        .any(|word| word == name)
+    crate::forge::field_walk::free_names(text)
+        .iter()
+        .any(|free| free == name)
 }
 
 /// A variable's declared type; `Unknown` for an enum, whose width the

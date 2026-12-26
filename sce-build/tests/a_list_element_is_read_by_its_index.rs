@@ -444,6 +444,53 @@ fn an_element_is_copied_only_where_the_copy_means_what_it_says() {
     }
 }
 
+/// An index or a key reads the variable a statement writes only by that variable's name: a
+/// field of another record that is called the same is another place, for an element copied
+/// whole and for a write through a map held at a key. Red if the words of the index are
+/// taken for the variables it reads, which refuses both.
+#[test]
+fn a_field_called_as_the_variable_written_is_no_read_of_it() {
+    let machine = || {
+        list_machine(
+            &["schema_day.scxml"],
+            r#"<sce:import kind="event-schema" src="schema_day.scxml" as="Day"/>"#,
+            r#"<data id="days" sce:type="list&lt;record:Day&gt;" sce:capacity="3"/>
+    <data id="draft" sce:type="record:Day">
+      <sce:set name="year" expr="2026"/>
+      <sce:set name="month" expr="1"/>
+      <sce:set name="dayOfMonth" expr="1"/>
+    </data>
+    <data id="month" sce:type="record:Day">
+      <sce:set name="year" expr="2026"/>
+      <sce:set name="month" expr="1"/>
+      <sce:set name="dayOfMonth" expr="1"/>
+    </data>"#,
+            r#"<assign location="month" expr="days[draft.month]"/>"#,
+        )
+    };
+    for args in EVERY_TARGET {
+        let (ok, out) = check_machine(args, &machine());
+        assert!(ok, "{args:?}: an index of another record:\n{out}");
+    }
+
+    let (ok, out) = check_machine(
+        &["check"],
+        &list_machine(
+            &["schema_day.scxml"],
+            r#"<sce:import kind="event-schema" src="schema_day.scxml" as="Day"/>"#,
+            r#"<data id="year" sce:type="map&lt;uint32, map&lt;uint32, uint8&gt;[2]&gt;[2]"/>
+    <data id="draft" sce:type="record:Day">
+      <sce:set name="year" expr="1"/>
+      <sce:set name="month" expr="1"/>
+      <sce:set name="dayOfMonth" expr="1"/>
+    </data>"#,
+            r#"<sce:put target="year" key="1"/>
+      <sce:put target="year[draft.year]" key="2" expr="3"/>"#,
+        ),
+    );
+    assert!(ok, "a key of another record:\n{out}");
+}
+
 #[test]
 fn an_element_of_another_schema_is_no_source_for_a_record() {
     let machine = list_machine(
