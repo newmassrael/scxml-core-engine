@@ -213,7 +213,20 @@ each of its files compiled three times.
 - **One table says which gate holds a class.** `tools/cpp-rule-set` names every class of D1 once, with its one gate and
   the flag, the check or the query that finds it. `cpp-rule-set-text` holds `baseline.tsv` to the text classes both
   ways, a finding it does not list and a line nothing finds, and `cpp-rule-set` holds it so to the rest. A line of a
-  class the table does not name fails both gates, so no line stands that nobody reads.
+  class the table does not name fails both gates, so no line stands that nobody reads. A line is a file, a class and
+  how many, so a second finding beside one still owed fails as the first of its class does.
+- **Which headers the text gate reads.** D2's closure is the compiler's over the generated files, and no generated
+  statechart is tracked, so a gate that compiles nothing has neither. It reads what prints them: each header of D2's two
+  directories that a template or a printer of the generator names, and what those include, whatever conditional the
+  include stands under. That is no less than a compiler reaches in any one generated file, and it is no list kept by
+  hand. On the tree of this amendment it is 172 of 318 headers, among them every one the consumer named. The C++ goldens
+  of the forge kinds are read with them.
+- **The text of a generated file is `cpp-rule-set`'s to read,** by the same reader, since the file exists only where the
+  corpus is generated. No line of the baseline stands for one, so a finding there fails.
+- **A chain of one logical operator is one operation.** `a && b && c` has one reading, so the missing-parentheses class
+  asks parentheses of the terms between its operators and not of `a && b`, which the grammar makes an operand of the
+  second. None of the consumer's 206 findings of the class is such an operand, on 30 lines that hold a chain. A chain of
+  a bitwise operator is asked for them as D1 says.
 - **What the corpus does not reach is counted, not assumed.** The consumer analysed two machines of its own, and the
   corpus is the machines of `sce-build/tests/fixtures/static_datamodel/`. When the first baseline is made, its classes
   are compared with the consumer's findings, by class and by SCE header, and the counts are written here. A class the

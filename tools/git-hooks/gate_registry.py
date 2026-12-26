@@ -424,7 +424,10 @@ def judgment_seconds(costs) -> float:
 # 0.301 -> 0.329 on 2026-12-26, a rise for the reason of 2026-12-07: nothing became
 # paced, the reader of `crate-layers` takes 4s where it took 11, and the denominator
 # is 76s against `codegen-build`'s same 25.
-PACED_BUDGET_SHARE_CEILING = 0.329
+# 0.329 -> 0.298 on 2026-12-26, a fall for the reason of the falls before it:
+# `cpp-rule-set-text` joined the push with an estimated 8s, so the denominator is
+# 84s against `codegen-build`'s same 25.
+PACED_BUDGET_SHARE_CEILING = 0.298
 
 # ── When each cost_s was measured ─────────────────────────────────
 #
@@ -748,7 +751,10 @@ COST_MEASURED: dict[str, str] = {
 # the first queries of the C++ rule set and the image they run in (docs/adr/0236),
 # with the queries timed on a workstation for its cost and no timing of its
 # script. Its first run reads it.
-UNMEASURED_COST_CEILING = 53
+# 53 -> 54 on 2026-12-26, the same direction: `cpp-rule-set-text` arrived with
+# the text classes of the same rule set, priced as the gates of its kind and with
+# no timing of its script. Its first run reads it.
+UNMEASURED_COST_CEILING = 54
 
 # ── Costs that are deliberately NOT the raw stopwatch reading ─────
 #

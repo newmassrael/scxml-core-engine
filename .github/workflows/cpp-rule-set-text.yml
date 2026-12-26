@@ -1,0 +1,54 @@
+name: C++ Rule Set Text
+
+# No tracked header the C++ rule set holds gains a `#pragma`, loses its include
+# guard or includes a file after code (docs/adr/0236, D1). A landing judges the
+# same gate; this lane says it of a pull request, and of main after a push.
+# scripts/gates/cpp-rule-set-text.sh says what is read and what is still owed.
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'backends/cpp/forge-runtime/include/**'
+      - 'sce-build/src/forge/**'
+      - 'sce/include/**'
+      - 'tests/forge/expected/*.h'
+      - 'tools/codegen/templates/**'
+      - 'tools/cpp-rule-set/**'
+      - '.github/workflows/cpp-rule-set-text.yml'
+      # The gate the lane runs.
+      - 'scripts/gate'
+      - 'scripts/gates/lib.sh'
+      - 'scripts/gates/cpp-rule-set-text.sh'
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'backends/cpp/forge-runtime/include/**'
+      - 'sce-build/src/forge/**'
+      - 'sce/include/**'
+      - 'tests/forge/expected/*.h'
+      - 'tools/codegen/templates/**'
+      - 'tools/cpp-rule-set/**'
+      - '.github/workflows/cpp-rule-set-text.yml'
+      # The gate the lane runs.
+      - 'scripts/gate'
+      - 'scripts/gates/lib.sh'
+      - 'scripts/gates/cpp-rule-set-text.sh'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  cpp-rule-set-text:
+    name: the text classes of the C++ rule set
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    steps:
+    - name: Checkout Repository
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+    - name: Hold the headers to the text classes
+      run: scripts/gate cpp-rule-set-text
