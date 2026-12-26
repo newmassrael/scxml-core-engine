@@ -273,10 +273,10 @@ def _read_enrolled(repo_root: Path, configs: str):
 #     compiled by `cargo test` or `--all-targets`, which a gate runs as its
 #     own command and names its own trigger for. Taken whole, one integration
 #     test of `sce-build` selected 39 gates of a landing (2026-11-24);
-#   * every file a compiled module names by path, found by walking the module
-#     tree as rustc does (`rust_module_closure`): a `#[path]` module and the
-#     directory it owns, and each `include_str!` / `include_bytes!` /
-#     `include!` target. A module behind `#[cfg(test)]` is not walked, nor
+#   * every file the compile reads wherever it lies, found by walking the module
+#     tree as rustc does (`rust_module_walk`): a `#[path]` module and those it
+#     declares, and each `include_str!` / `include_bytes!` / `include!`
+#     target. A module behind `#[cfg(test)]` is not walked, nor
 #     one behind `#[cfg(verus_only)]`, which only Verus sets (the workspace
 #     lints declare it), so a specification a proof includes by path is read
 #     by the proofs gate and by no build;
@@ -644,15 +644,8 @@ def _rust_names_built(repo_root: Path, source: str):
     return _rust_names(repo_root, source, without_test_modules(text))
 
 
-def rust_module_closure(repo_root: Path, roots) -> tuple[list[str], list[str]]:
-    """What a build that is not a test compiles from `roots`, by path: the
-    first two answers of `rust_module_walk`."""
-    named, trees, _ = rust_module_walk(repo_root, roots)
-    return named, trees
-
-
 def rust_module_walk(repo_root: Path, roots,
-                     test: bool = False) -> tuple[list[str], list[str], list[str]]:
+                     test: bool = False) -> tuple[list[str], list[str]]:
     """What a build that is not a test compiles from `roots`, by path.
 
     Walks the module tree the way rustc resolves it (the Rust Reference,
@@ -667,16 +660,20 @@ def rust_module_walk(repo_root: Path, roots,
     indented sits in an inline module, whose files this does not place, so
     the walk takes every source below the directory instead.
 
+    A file a `#[path]` names finds its own modules beside itself, as a
+    `mod.rs` does, and nothing else beside it is compiled: a build script that
+    compiles three files of its crate's `src/` by path was read here as
+    compiling all of it, and so as reading the whole tree (2026-12-26).
+
     Returns the files named by path (`#[path]` and include targets, which
     may lie outside `src/`; a directory as `<dir>/**` where a macro names a
-    file of it), the directories a `#[path]` module owns, and
-    every source the walk read, sorted. With `test` the roots are a test's,
-    which compiles its `#[cfg(test)]` modules, so only `verus_only` leaves
-    one out.
+    file of it), and every source the walk read, sorted, of which one may lie
+    outside `src/` too, declared by a file a `#[path]` names. With `test` the
+    roots are a test's, which compiles its `#[cfg(test)]` modules, so only
+    `verus_only` leaves one out.
     """
     root = repo_root.resolve()
     named: list[str] = []
-    trees: list[str] = []
     pending = [(r, [posixpath.dirname(r)]) for r in roots]
     seen: set[str] = set()
 
@@ -714,11 +711,8 @@ def rust_module_walk(repo_root: Path, roots,
             if module.path is not None:
                 if (path := resolved(here, module.path)) is None:
                     continue
-                folder = posixpath.dirname(path)
                 named.append(path)
-                trees.append(f"{folder}/**")
-                pending.append((path, [folder, path[:-3]]))
-                pending.extend((p, [p[:-3]]) for p in sources_below(folder))
+                pending.append((path, [posixpath.dirname(path)]))
                 continue
             for folder in owns:
                 below = f"{folder}/{module.name}"
@@ -726,7 +720,7 @@ def rust_module_walk(repo_root: Path, roots,
                     pending.append((f"{below}.rs", [below]))
                 elif (repo_root / f"{below}/mod.rs").is_file():
                     pending.append((f"{below}/mod.rs", [below]))
-    return named, trees, sorted(seen)
+    return named, sorted(seen)
 
 
 # ── What a build script reads ─────────────────────────────────────
@@ -1024,7 +1018,7 @@ def library_joined_paths(repo_root: Path, crates, names) -> list[str]:
         roots = list(cargo_build_targets(repo_root, crate)[1])
         if (repo_root / crate / "src/lib.rs").is_file():
             roots.append(f"{crate}/src/lib.rs")
-        for source in rust_module_walk(repo_root, roots)[2]:
+        for source in rust_module_walk(repo_root, roots)[1]:
             try:
                 text = (repo_root / source).read_text(encoding="utf-8")
             except (OSError, UnicodeDecodeError):
@@ -1096,7 +1090,7 @@ def _build_script_reads(repo_root: Path, crate: str) -> tuple[list[str], list[st
     listed: list[str] = []
     trees: list[str] = []
     writes_trees = False
-    for source in rust_module_walk(repo_root, [script])[2]:
+    for source in rust_module_walk(repo_root, [script])[1]:
         try:
             code = _built_code((repo_root / source).read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError):
@@ -1202,9 +1196,8 @@ def cargo_build_globs(repo_root: Path, crates, in_workspace=True) -> list[str]:
                                  + tracked_paths(repo_root, f"{crate}/src/bin"))
                      if p.endswith(".rs") and p not in declared
                      and (repo_root / p).is_file())
-    reached, owned = rust_module_closure(repo_root, roots)
-    named.extend(reached)
-    trees.extend(owned)
+    reached, compiled = rust_module_walk(repo_root, roots)
+    named.extend(reached + compiled)
     for tree in dict.fromkeys(trees):
         # A tree beneath another one adds nothing to it.
         if not any(other != tree and glob_to_regex(other).match(tree[:-3])
@@ -2161,7 +2154,7 @@ def crate_target_sources(repo_root: Path, crate: str, tests, known) -> list[str]
     globs = [f"{crate}/{p[len(crate) + 1:].split('/', 1)[0]}/**/*.rs"
              if "/" in p[len(crate) + 1:] else p
              for p in sources if not p.startswith(f"{crate}/src/")]
-    named, _, walked = rust_module_walk(repo_root, sources, test=True)
+    named, walked = rust_module_walk(repo_root, sources, test=True)
     return list(dict.fromkeys(globs + [
         p for p in named + walked if not p.startswith(f"{crate}/")]))
 
@@ -2197,8 +2190,8 @@ def crate_test_sources(repo_root: Path, crate: str, tests, known):
                 break
         else:
             return None
-    _, _, built = rust_module_walk(repo_root, sorted(dict.fromkeys(roots)))
-    _, _, walked = rust_module_walk(repo_root, targets, test=True)
+    _, built = rust_module_walk(repo_root, sorted(dict.fromkeys(roots)))
+    _, walked = rust_module_walk(repo_root, targets, test=True)
     return ([(p, False) for p in built if p in known]
             + [(p, True) for p in walked if p in known])
 

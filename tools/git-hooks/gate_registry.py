@@ -14763,9 +14763,11 @@ def self_test(repo_root: Path) -> int:
     # no part of it either. Measured 2026-11-24: with each crate taken whole,
     # an edit to one integration test of `sce-build` selected 39 gates of a
     # landing, 9536 s by their declared costs, `cpp-suite-wasm` (3353 s) among
-    # them. A module named by `#[path]` and a file named by an `include_str!`
-    # broken over lines are what the walk has to keep finding.
+    # them. A module named by `#[path]`, one that module declares beside itself
+    # and a file named by an `include_str!` broken over lines are what the walk
+    # has to keep finding.
     for want in ("backends/rust/runtime/generated/mod.rs",
+                 "backends/rust/runtime/generated/error_reason.rs",
                  "backends/swift/forge-runtime/Sources/SceForgeRuntime/Codec.swift"):
         if not any(glob_to_regex(g).match(want) for g in main_tree):
             failures.append(
@@ -15952,13 +15954,17 @@ def self_test(repo_root: Path) -> int:
     # build script reads" in trigger_globs.py), never listed. On a workspace
     # made here, where every file the derivation has a rule for stands beside
     # one it leaves out, so the answer is held as a whole: the workspace and
-    # its members' sources, a `#[cfg(test)]` module by `#[path]` and what it
-    # compiles in, a document compiled in, a path `concat!` builds from a
-    # macro's argument, a file the build script names, the files the library the
+    # its members' sources, a `#[cfg(test)]` module by `#[path]`, the module it
+    # declares and what it compiles in, a document compiled in, a path
+    # `concat!` builds from a macro's argument, a file the build script names,
+    # one a source of the crate names that the script compiles by `#[path]` and
+    # one the module of that source does, the files the library the
     # script links joins to what it is handed (by a chain of names from the
     # directory above, by a constant, and beside it), and of the tree it has
     # written the manifest, the document a member's placeholder stands for and
-    # the document that one names; and not prose, a file only a comment names,
+    # the document that one names; and not prose, a source beside the one a
+    # `#[path]` names, a file a source of the crate names that the script does
+    # not compile, a file only a comment names,
     # a file no call of the macro completes, a file only a test module of that
     # library joins, one of the same name where nothing read is below it, or a
     # crate that is no member. Then one change at a time that makes a part
@@ -15971,7 +15977,8 @@ def self_test(repo_root: Path) -> int:
         "one/Cargo.toml": '[package]\nname = "one"\n\n'
                           '[dev-dependencies]\ntwo = { path = "../two" }\n\n'
                           '[build-dependencies]\nmaker = { path = "../maker" }\n',
-        "one/build.rs": 'fn main() {\n'
+        "one/build.rs": '#[path = "src/kinds.rs"]\nmod kinds;\n'
+                        'fn main() {\n'
                         '    let limits = "../settings/limits.toml";\n'
                         '    maker::render(limits);\n'
                         '    materialize_trees(limits, "machines");\n}\n',
@@ -15993,7 +16000,12 @@ def self_test(repo_root: Path) -> int:
         "one/src/lib.rs": '#[cfg(test)]\n#[path = "../../shared/cases.rs"]\n'
                           'mod cases;\n'
                           'pub const SPEC: &str =\n'
-                          '    include_str!("../../docs/EMBEDDED.md");\n',
+                          '    include_str!("../../docs/EMBEDDED.md");\n'
+                          'pub const UNREAD: &str = "kinds/unread.txt";\n',
+        "one/src/kinds.rs": 'mod more;\nconst LIST: &str = "kinds/list.txt";\n',
+        "one/src/more.rs": 'const MORE: &str = "kinds/more.txt";\n',
+        "one/kinds/list.txt": "",
+        "one/kinds/more.txt": "",
         "one/tests/whole.rs":
             'macro_rules! scene {\n    ($name:literal) => {\n'
             '        include_str!(concat!(env!("CARGO_MANIFEST_DIR"),\n'
@@ -16001,7 +16013,9 @@ def self_test(repo_root: Path) -> int:
             'const DAWN: &str = scene!("dawn");\n',
         "two/Cargo.toml": '[package]\nname = "two"\n',
         "two/src/lib.rs": "",
-        "shared/cases.rs": 'const TABLE: &str = include_str!("table.json");\n',
+        "shared/cases.rs": 'mod rows;\n'
+                           'const TABLE: &str = include_str!("table.json");\n',
+        "shared/rows.rs": "",
         "shared/table.json": "{}\n",
         "docs/EMBEDDED.md": "",
         "scenes/dawn.txt": "",
@@ -16018,6 +16032,7 @@ def self_test(repo_root: Path) -> int:
     compile_script = "scripts/gates/probe.sh"
     beside_fixture = {
         "docs/PROSE.md": "", "parts/unnamed.scxml": "<scxml/>\n",
+        "shared/undeclared.rs": "", "one/kinds/unread.txt": "",
         "cases/unread.json": "{}\n", "elsewhere/cases/answers.json": "{}\n",
         "scenes/dusk.txt": "", "three/Cargo.toml": '[package]\nname = "three"\n',
         "three/src/lib.rs": "",
