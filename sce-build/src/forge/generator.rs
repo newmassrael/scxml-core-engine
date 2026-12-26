@@ -61510,15 +61510,42 @@ const COLLECTION_READ_METHODS: &[(&str, usize)] = &[
 /// body, which is pure.
 const COLLECTION_MUTATING_METHODS: &[&str] = &["insert", "remove"];
 
-/// What `target` names, or its refusal placed at the part that names
-/// nothing: the whole of a bare target, the alias or the method of
-/// `alias.method`. `receives_failures` is whether the calling body may call
-/// a `may-fail` algorithm ([`crate::forge::types::TypeCtx::receives_failures`]).
+/// What `target` names, for a body that may make the call
+/// ([`named_call_target`], [`algorithm_call_target`]). `receives_failures` is
+/// whether the calling body may call a `may-fail` algorithm
+/// ([`crate::forge::types::TypeCtx::receives_failures`]).
 fn resolve_call_target<'a>(
     target: &'a str,
     site: &ExpressionSite<'_>,
     imports: &'a [ImportContext],
     receives_failures: bool,
+) -> Result<CallTarget<'a>, ForgeError> {
+    match named_call_target(target, site, imports)? {
+        CallTarget::Algorithm(imp) => {
+            algorithm_call_target(imp, target.trim(), site, receives_failures)
+        }
+        method @ CallTarget::CollectionMethod { .. } => Ok(method),
+    }
+}
+
+/// Whether `target` names something the document can call
+/// ([`named_call_target`]), asked before anything of the call is
+/// ([`crate::forge::algorithm_names`]).
+pub(crate) fn judge_call_target(
+    target: &str,
+    site: &ExpressionSite<'_>,
+    imports: &[ImportContext],
+) -> Result<(), ForgeError> {
+    named_call_target(target, site, imports).map(|_| ())
+}
+
+/// What `target` names, or its refusal placed at the part that names
+/// nothing: the whole of a bare target, the alias or the method of
+/// `alias.method`.
+fn named_call_target<'a>(
+    target: &'a str,
+    site: &ExpressionSite<'_>,
+    imports: &'a [ImportContext],
 ) -> Result<CallTarget<'a>, ForgeError> {
     use crate::forge::error::{CallReach, ValidationError};
     // Ranges index the target trimmed — the frame `ExpressionSite` places in.
@@ -61528,7 +61555,7 @@ fn resolve_call_target<'a>(
             .iter()
             .find(|i| i.alias == trimmed && i.is_callable_algorithm())
         {
-            return algorithm_call_target(imp, trimmed, site, receives_failures);
+            return Ok(CallTarget::Algorithm(imp));
         }
         let mut candidates: Vec<String> = imports
             .iter()
@@ -61595,7 +61622,7 @@ fn resolve_call_target<'a>(
         }
         // An imported algorithm defines one callable, its own declared name.
         "algorithm" if imp.is_callable_algorithm() && method == imp.document_name => {
-            algorithm_call_target(imp, trimmed, site, receives_failures)
+            Ok(CallTarget::Algorithm(imp))
         }
         "algorithm" => Err(method_unknown(vec![imp.document_name.clone()])),
         // No other kind defines a callable an algorithm body may reach.
@@ -65443,7 +65470,7 @@ impl<'a> AlgorithmTypes<'a> {
         // prints those through the forge runtime's `algorithm::proven`.
         type_ctx.integers_proven = !m.signature.may_fail;
         crate::forge::type_ctx::insert_enum_imports(&mut type_ctx, imports);
-        type_ctx.reject_unknown_identifiers = true;
+        crate::forge::type_ctx::close_the_scope(&mut type_ctx);
         // RFC §synth-5-F `<sce:const name="X" type="array<elem, N>">` registers
         // X as an indexable container with element type elem so `X[idx]` is
         // typed as `elem` instead of falling through to `Unknown`. Required

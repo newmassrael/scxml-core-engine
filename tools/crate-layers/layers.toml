@@ -177,6 +177,7 @@ modules = [
     "document_tables",
     "forge::algorithm_end",
     "forge::algorithm_graph",
+    "forge::algorithm_names",
     "forge::algorithm_reads",
     "forge::algorithm_union",
     "forge::audit_entry",

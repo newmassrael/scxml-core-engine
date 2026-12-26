@@ -7456,6 +7456,14 @@ pub(crate) fn judge_algorithm_body(
     // place it stands in, its arity and the failure it hands the body
     // (docs/adr/0210, D2 to D5).
     forge::buffer_call::check_algorithm(m, imports)?;
+    // Every name the body calls or reads is one the document declares or the
+    // expression layer provides (docs/SCE_ACCEPTED_SUBSET.md section 3.4.1),
+    // before a rule of any type reads the body and before a backend says what of
+    // it that backend does not lower.
+    let types = forge::generator::AlgorithmTypes::collect(m, imports)?;
+    forge::algorithm_names::check(&m.body, &types.type_ctx(m, imports), &|target, site| {
+        forge::generator::judge_call_target(target, site, imports)
+    })?;
     // A value that may be absent is read only where a test proves it present
     // (docs/adr/0055): the narrowing a statechart's judge keeps, over the body,
     // before its operations are judged by the values they read.

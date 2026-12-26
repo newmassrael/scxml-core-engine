@@ -1837,12 +1837,32 @@ fn lower_byte_views(expr: &mut TypedExpr, ctx: &TypeCtx<'_>) {
     }
 }
 
+/// The names of the tree alone: typed against `ctx`, and refused for a call or a
+/// read of a name `ctx` does not carry. What every rule of a type reads the tree
+/// after, since a name nothing declares has no type and a rule asked of it first
+/// would report the type.
+fn resolve_declared_names(ast: &mut TypedExpr, ctx: &TypeCtx<'_>) -> Result<(), Refusal> {
+    lower_build_limits(ast, ctx)?;
+    lower_previous(ast, ctx);
+    infer_types(ast, ctx);
+    reject_unknown_callees(ast, ctx)?;
+    reject_unknown_names(ast, ctx)
+}
+
+/// Whether every name `expr` calls or reads is one `ctx` carries: the refusal
+/// every lowering makes of one that is not ([`resolve_names`]), and no rule of a
+/// type. For a body whose names are judged before any rule of a type and any
+/// backend reads it ([`crate::forge::algorithm_names`]).
+pub(crate) fn judge_names(expr: &str, ctx: &TypeCtx<'_>) -> Result<(), Refusal> {
+    resolve_declared_names(&mut parse_to_ast(expr.trim())?, ctx)
+}
+
 /// Steps 0–2 of [`resolve_then_rename`]: the tree typed against `ctx`, the
-/// names it reads that `ctx` does not carry refused, and every call of a
-/// function `ctx` registers held to its signature. Everything a lowering
-/// needs to know about the expression and nothing it does to it. `source`
-/// is the text the tree was parsed from, which a refusal of an argument
-/// reports.
+/// names it reads that `ctx` does not carry refused
+/// ([`resolve_declared_names`]), and every call of a function `ctx` registers
+/// held to its signature. Everything a lowering needs to know about the
+/// expression and nothing it does to it. `source` is the text the tree was
+/// parsed from, which a refusal of an argument reports.
 ///
 /// The `eq` builtin leaves it as the comparison it means ([`lower_bytes_eq`]),
 /// once its arguments are judged: no emitter has an `eq` to call.
@@ -1858,11 +1878,7 @@ fn resolve_names(
     source: &str,
     position: Position,
 ) -> Result<(), Refusal> {
-    lower_build_limits(ast, ctx)?;
-    lower_previous(ast, ctx);
-    infer_types(ast, ctx);
-    reject_unknown_callees(ast, ctx)?;
-    reject_unknown_names(ast, ctx)?;
+    resolve_declared_names(ast, ctx)?;
     reject_unnamed_record_elements(ast, ctx, source, position == Position::ElementCopied)?;
     reject_union_elements_as_parts(ast, ctx, source, true)?;
     reject_misdirected_indexing(ast, ctx, source)?;

@@ -676,7 +676,12 @@ pub(crate) fn insert_enum_imports<'a>(ctx: &mut TypeCtx<'a>, imports: &'a [Impor
 /// declarations and its imports — there is no host behind it. So every
 /// forge builder refuses the two mistakes a name can be: a call to
 /// something unprovided, and a read of something undeclared.
-fn close_the_scope(ctx: &mut TypeCtx<'_>) {
+///
+/// `pub(crate)` for the algorithm renderer, as [`insert_enum_imports`] is. It
+/// closed only the second half until 2026-12-27, so `expr="thirded(n)"` in an
+/// algorithm's body printed a call of a function nothing defines in every
+/// language.
+pub(crate) fn close_the_scope(ctx: &mut TypeCtx<'_>) {
     ctx.reject_unknown_callees = true;
     ctx.reject_unknown_identifiers = true;
 }

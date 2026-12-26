@@ -1,0 +1,46 @@
+# Mutation cases for "an algorithm calls only what it can reach"
+# (docs/SCE_ACCEPTED_SUBSET.md section 3.4.1).
+#
+# Run with
+# `scripts/mutate sce-build/tests/mutations/an_algorithm_calls_only_what_it_can_reach.cases`.
+#
+# An algorithm's body calls and reads the names its document declares, imports or
+# is given by the expression layer, and a name of any other kind is refused at the
+# name, before a rule of a type reads the body and before a backend says what it
+# does not lower. The judge is `an_algorithm_calls_only_what_it_can_reach`. The
+# mutants take one decision away each:
+#
+#   the scope of a body is closed over its names and left open over its calls;
+#   the names of a body are judged where each lane lowers them;
+#   the target of a call statement is judged where each lane lowers it.
+#
+# Anchors are literal slices of the source; an edit that moves one is reported
+# INCONCLUSIVE with the anchor quoted, never as a pass.
+
+mutation_tests -p sce-build --features cli --test an_algorithm_calls_only_what_it_can_reach
+mutation_targets sce-build/src/forge/generator.rs sce-build/src/forge/algorithm_names.rs
+mutation_oracles sce-build/tests/an_algorithm_calls_only_what_it_can_reach.rs
+
+# A call of a function nothing defines is generated on every route: what an
+# algorithm did until 2026-12-27.
+mutation_case "the scope of a body is left open over its calls" <<'PY'
+edit("sce-build/src/forge/generator.rs",
+     "        crate::forge::type_ctx::close_the_scope(&mut type_ctx);\n",
+     "        type_ctx.reject_unknown_identifiers = true;\n")
+PY
+
+# An undeclared call appended to a text is refused for its type, and one of an
+# import Swift does not lower for the import.
+mutation_case "the names of a body are judged where each lane lowers them" <<'PY'
+edit("sce-build/src/forge/algorithm_names.rs",
+     "    body.iter()\n",
+     "    body.iter()\n        .take(0)\n")
+PY
+
+# The statement form calls an import Swift does not lower, and is refused for the
+# import.
+mutation_case "the target of a call statement is judged where each lane lowers it" <<'PY'
+edit("sce-build/src/forge/algorithm_names.rs",
+     "            callee(\n                target,\n                &ExpressionSite::new(target, target_spelling.as_ref()),\n            )?;\n",
+     "            let _ = (target, target_spelling);\n")
+PY

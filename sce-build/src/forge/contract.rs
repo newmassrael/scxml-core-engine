@@ -335,9 +335,7 @@ pub(crate) fn check_algorithm(
         source_location: None,
     };
     let types = AlgorithmTypes::collect(&scope, imports)?;
-    let mut ctx = types.type_ctx(&scope, imports);
-    ctx.reject_unknown_callees = true;
-    ctx.reject_unknown_identifiers = true;
+    let ctx = types.type_ctx(&scope, imports);
     let var_alias = |path: &str| types.enum_at(path).map(str::to_string);
     let calls = |name: &str| static_enum::callee_enums(imports, name);
     let reading = EnumReading {

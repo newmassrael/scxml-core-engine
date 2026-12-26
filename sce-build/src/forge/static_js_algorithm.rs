@@ -1616,8 +1616,9 @@ fn holds_optional(elem: &AlgorithmValueType) -> bool {
 /// The judges of the body, run before [`lower`] reads it, as every backend's
 /// route runs them before the backend renders the body
 /// ([`crate::judge_algorithm_body`]; docs/adr/0092, "Decided while landing step
-/// 5" item 1): a value that may be absent read where no test proves it present,
-/// a field of a union read where no test proves its case, a write of a union, a
+/// 5" item 1): a name nothing declares called or read
+/// ([`crate::forge::algorithm_names`]), a value that may be absent read where no
+/// test proves it present, a field of a union read where no test proves its case, a write of a union, a
 /// local built as no case, an end a path reaches without a return, an integer
 /// operation the range analysis cannot prove safe in a body that does not
 /// declare `may-fail`, a number where an enum value is declared, and an

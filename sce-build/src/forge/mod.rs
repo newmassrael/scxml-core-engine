@@ -8,6 +8,7 @@
 
 pub mod algorithm_end;
 pub(crate) mod algorithm_graph;
+pub(crate) mod algorithm_names;
 pub(crate) mod algorithm_reads;
 pub mod algorithm_union;
 pub mod ast_export;

@@ -3222,6 +3222,22 @@ method. A name in neither place is refused as
 expression layer* rather than the ECMAScript datamodel: they are different
 vocabularies, and `Math.round` is in the second but not the first.
 
+⚠ **An algorithm's body calls the algorithms and the codecs it imports, and no
+other import.** The alias of a transform, a condition, a lookup or an
+interpolation is refused there as a name nothing provides is, since no backend
+names the function of one in an algorithm; `<sce:call target>` refuses it too
+(`algorithm/call-target-unknown`). Measured 2026-12-27: `thirded(n)`
+beside no such import was generated with exit 0 by six backends and called a
+function nothing defines.
+
+**The names of an algorithm's body are judged before anything else of it.** A
+call or a read of a name nothing declares is the document's fault on every
+backend, so it is refused before a rule of any type, which could say of such a
+name only that its type is unknown, and before a backend says what of the body
+or of its imports it does not lower. Every backend and the Interpreter refuse
+the same name with the same code at the same place
+(`sce-build/tests/an_algorithm_calls_only_what_it_can_reach.rs`).
+
 **`round` rounds half away from zero, and SCE enforces that rather than
 inheriting it.** The backends disagree:
 
