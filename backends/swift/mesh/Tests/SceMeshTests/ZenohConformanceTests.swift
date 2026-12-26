@@ -52,6 +52,10 @@ private enum Flaw: Sendable {
     /// Closing the client and undeclaring what it holds leaves the presence token where it was, so a machine
     /// that went away is never reported (section 20.3).
     case leavesItsTokenBehind
+
+    /// The client's library dials its router again by itself as soon as it answers and declares there the token
+    /// the client held, so a machine whose binding is over is announced again (section 20.3).
+    case dialsAgainByItself
 }
 
 /// A hold that stands for something the client never undeclares.
@@ -120,6 +124,12 @@ private struct FlawedHarness: ZenohDisruptable {
     }
 
     func restore() {
+        if flaw == .dialsAgainByItself {
+            // Alice is the machine whose binding does not reconnect. Her library is back before the bindings of
+            // the other two, which wait out a backoff; theirs is left out, since the scenario counts how often
+            // each of the two is announced.
+            _ = try? base.router.connect().declarePresence(key: ZenohInboxKeys.presence(machine: "alice"))
+        }
         base.restore()
     }
 }
@@ -159,6 +169,14 @@ private func failureOf(
     }
     #expect(found?.scenario == "a_machine_that_goes_away_is_told_as_lost")
     #expect(found?.message.contains("the hub to be told the guest is lost") == true, "\(String(describing: found))")
+}
+
+@Test func aClientThatDialsAgainByItselfFailsTheScenarioOfALostSession() {
+    let found = failureOf(.dialsAgainByItself) { (harness: FlawedHarness, patience: Duration) throws(ZenohConformanceFailure) -> Void in
+        try ZenohConformance.aMachineThatLosesItsSessionComesBackAndResyncs(harness, patience: patience)
+    }
+    #expect(found?.scenario == "a_machine_that_loses_its_session_comes_back_and_resyncs")
+    #expect(found?.message.contains("was believed to be up after the resync") == true, "\(String(describing: found))")
 }
 
 @Test func aClientThatNeverSaysItsSessionEndedFailsTheScenarioOfALostSession() {
