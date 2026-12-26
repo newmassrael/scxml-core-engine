@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0102, amendment of 2026-12-27: a tester that sends a batch, takes a
+     note back and answers with one of its own. The parts it stores stand in
+     records the codec's entries name and this document imports none of: the tone
+     of a trail, whose enum it imports under a name of its own, and the spot of an
+     element of a list, each of which the template it takes the note by proves. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-component" name="cbor_message_tester"
+       datamodel="sce-static" initial="asking">
+  <sce:import kind="test-port-type" src="cbor_message_port.scxml" as="NotePort"/>
+  <sce:import kind="codec" src="cbor_message_note.scxml" as="Note"/>
+  <sce:import kind="enum" src="cbor_message_level.scxml" as="Loudness"/>
+  <sce:import kind="test-template" src="cbor_message_ask.scxml" as="Ask"/>
+  <sce:import kind="test-template" src="cbor_message_seen.scxml" as="Seen"/>
+  <sce:import kind="test-template" src="cbor_message_reply.scxml" as="Reply"/>
+  <sce:test-port id="sut" type="NotePort"/>
+  <datamodel>
+    <data id="column" sce:type="int16" expr="0"/>
+    <data id="row" sce:type="int16" expr="0"/>
+    <data id="tone" sce:type="enum:Loudness" expr="Loudness.low"/>
+  </datamodel>
+  <state id="asking">
+    <onentry>
+      <send type="http://sce.dev/ext/test-port" target="sut" sce:test-template="Ask"/>
+    </onentry>
+    <transition sce:receive="sut" sce:test-template="Seen"
+                sce:value-redirect="column := marks[1].spot.x, tone := mark.trail.tone, row := marks[1].spot.y"
+                target="done">
+      <if cond="column === 7 &amp;&amp; row === 8 &amp;&amp; tone === Loudness.high">
+        <send type="http://sce.dev/ext/test-port" target="sut" sce:test-template="Reply"/>
+        <sce:setverdict value="pass"/>
+        <else/>
+        <sce:setverdict value="fail"/>
+      </if>
+    </transition>
+    <transition sce:receive="sut" target="done">
+      <sce:setverdict value="fail"/>
+    </transition>
+  </state>
+  <final id="done"/>
+</scxml>

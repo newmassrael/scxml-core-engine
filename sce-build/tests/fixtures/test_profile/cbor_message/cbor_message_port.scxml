@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0102, amendment of 2026-12-27: a port type whose message types are
+     CBOR codecs, each taken in and sent. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-port-type" name="cbor_message_port">
+  <sce:import kind="codec" src="cbor_message_note.scxml" as="Note"/>
+  <sce:import kind="codec" src="cbor_message_batch.scxml" as="Batch"/>
+  <sce:message type="Note" direction="inout"/>
+  <sce:message type="Batch" direction="inout"/>
+</scxml>

@@ -105,8 +105,47 @@ const RANK: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 </scxml>
 "#;
 
+/// The tag of a verdict: held back, or graded.
+const VERDICT_KIND: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" version="1.0" sce:kind="enum" name="probe_verdict_kind" sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="held_back" value="0"/>
+      <sce:variant name="graded" value="1"/>
+    </data>
+  </datamodel>
+</scxml>
+"#;
+
+/// A union one of whose cases is a record that holds an enum, each named by
+/// the union's own imports.
+const VERDICT: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" version="1.0" sce:kind="union" name="probe_verdict">
+  <sce:import src="probe_verdict_kind.scxml" kind="enum" as="VerdictKind"/>
+  <sce:import src="probe_graded.scxml" kind="event-schema" as="Graded"/>
+  <datamodel>
+    <data id="kind" sce:type="enum:VerdictKind">
+      <sce:case variant="held_back"/>
+      <sce:case variant="graded" record="Graded"/>
+    </data>
+  </datamodel>
+</scxml>
+"#;
+
+/// A request that holds a union, and through it alone the record of a case and
+/// the enum that record holds.
+const JUDGE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" version="1.0" sce:kind="event-schema" name="probe_judge" sce:event-name="policy.judge">
+  <sce:import src="probe_verdict.scxml" kind="union" as="Verdict"/>
+  <datamodel>
+    <data id="policy_id" sce:type="uint32" sce:direction="in"/>
+    <data id="verdict" sce:type="union:Verdict" sce:direction="in"/>
+  </datamodel>
+</scxml>
+"#;
+
 /// Every document a probe may import, by the file it is written to.
-const DOCUMENTS: [(&str, &str); 7] = [
+const DOCUMENTS: [(&str, &str); 10] = [
     ("probe_level.scxml", LEVEL),
     ("probe_terms.scxml", TERMS),
     ("probe_key.scxml", KEY),
@@ -114,6 +153,9 @@ const DOCUMENTS: [(&str, &str); 7] = [
     ("probe_graded.scxml", GRADED),
     ("probe_grade.scxml", GRADE),
     ("probe_rank.scxml", RANK),
+    ("probe_verdict_kind.scxml", VERDICT_KIND),
+    ("probe_verdict.scxml", VERDICT),
+    ("probe_judge.scxml", JUDGE),
 ];
 
 /// A `sce-static` statechart that imports `imports` (each a file of
@@ -315,6 +357,58 @@ fn an_enum_a_record_a_schema_imports_holds_needs_no_import() {
     let (ok, out) = check(&document);
     assert!(ok, "the enum is known through the record's imports:\n{out}");
     holds("Rust", &generated(&document, Language::Rust), &["seats"]);
+}
+
+/// The same through a union: the record of a case that holds an enum is reached
+/// by the request's schema through the union alone, and neither the union, the
+/// record nor the enum is imported by the statechart, on every backend. The enum of
+/// the union's tag is: a tag is read by its enum's name (docs/adr/0092).
+#[test]
+fn an_enum_a_case_of_a_union_a_schema_imports_holds_needs_no_import() {
+    let document = statechart(
+        &[
+            ("probe_judge.scxml", "event-schema", "Judge"),
+            ("probe_verdict_kind.scxml", "enum", "VerdictKind"),
+        ],
+        "",
+        &relay("policy.judge", "policy.judge", "_event.data"),
+    );
+    let (ok, out) = check(&document);
+    assert!(ok, "the enum is known through the union's imports:\n{out}");
+    for language in Language::ALL.iter().copied() {
+        holds(
+            language.canonical_name(),
+            &generated(&document, language),
+            &["seats"],
+        );
+    }
+}
+
+/// A test component that reads a message of a CBOR codec (docs/adr/0102, the
+/// amendment of 2026-12-27) holds each record an entry of the codec names, and
+/// each record and enum one of those reaches, itself or through a case of a
+/// union, without an import of its own: the parts it stores stand in such
+/// records, one of them of an enum it imports under another name than the
+/// record's document does.
+#[test]
+fn a_test_component_holds_the_records_the_entries_of_a_cbor_message_name() {
+    let tester = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/test_profile/cbor_message/cbor_message_tester.scxml");
+    let output = compile_scxml_lang_typed(
+        tester.to_str().expect("a utf-8 path"),
+        &find_template_dir_for(Language::Rust),
+        Language::Rust,
+    )
+    .unwrap_or_else(|e| panic!("the tester is generated in Rust: {e:?}"));
+    let code: String = output.files.into_iter().map(|(_, code)| code).collect();
+    holds(
+        "Rust",
+        &code,
+        &[
+            "v_column = sce_forge_runtime::union_case::proven(sce_value.marks[1].as_spot()).x;",
+            "v_tone = match sce_forge_runtime::union_case::proven(sce_value.mark.as_trail()).tone { cbor_message_level::CborMessageLevel::Low => CborMessageTesterLoudnessEnum::Low, cbor_message_level::CborMessageLevel::High => CborMessageTesterLoudnessEnum::High };",
+        ],
+    );
 }
 
 /// The record imported and the enum it holds not: the enum is known through the

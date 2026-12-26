@@ -1224,6 +1224,11 @@ pub struct ReachedRecord {
 /// itself is refused without its import as before. A record whose document
 /// could not be read is left out: the import pass reports the document.
 ///
+/// A record held already, by a call for the schemas of another set of imports,
+/// keeps its name: the records the message types of a test component hold are
+/// named once their views are bound
+/// ([`crate::forge::record_view::bind_messages`]), after the schemas' own.
+///
 /// Requires [`SCXMLModel::imported_type_scope`] to have been read.
 pub fn name_schema_records(model: &mut SCXMLModel, schemas: &BTreeMap<String, EventSchemaModel>) {
     use crate::forge::value_type::{ScopedRecord, TypeScope};
@@ -1248,6 +1253,7 @@ pub fn name_schema_records(model: &mut SCXMLModel, schemas: &BTreeMap<String, Ev
         .imported_type_scope
         .records
         .values()
+        .chain(model.schema_records.values().map(|held| &held.scoped))
         .map(|record| record.identity.as_str())
         .collect();
     let mut reached = Vec::new();
@@ -1263,6 +1269,7 @@ pub fn name_schema_records(model: &mut SCXMLModel, schemas: &BTreeMap<String, Ev
         .imported_records
         .keys()
         .chain(model.imported_type_scope.records.keys())
+        .chain(model.schema_records.keys())
         .map(|alias| spelled(alias.as_str()))
         .collect();
     let mut held = BTreeMap::new();
@@ -1287,7 +1294,7 @@ pub fn name_schema_records(model: &mut SCXMLModel, schemas: &BTreeMap<String, Ev
             },
         );
     }
-    model.schema_records = held;
+    model.schema_records.extend(held);
 }
 
 /// Name each enum field of the schemas `model` imports by `model`'s own name for

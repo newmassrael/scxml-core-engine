@@ -16,7 +16,7 @@
     <sce:value-range field="offset" ifpresent="true">
       <sce:upper value="0"/>
     </sce:value-range>
-    <sce:any-value-or-none field="memo"/>
+    <sce:any-value-or-none field="shortMemo"/>
     <sce:any-value-or-none field="seal"/>
     <sce:record-match field="place">
       <sce:any-value field="page"/>
@@ -32,6 +32,7 @@
       <sce:record-match>
         <sce:specific field="label" value="walk"/>
         <sce:any-value field="spots"/>
+        <sce:any-value field="tone"/>
       </sce:record-match>
     </sce:union-match>
     <sce:list-match field="marks">

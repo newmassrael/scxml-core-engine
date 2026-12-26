@@ -1,12 +1,15 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- A named run of places: the record the trail case of a mark holds. -->
+<!-- A named run of places: the record the trail case of a mark holds. The enum of
+     its tone is reached by a message through the union alone. -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
        version="1.0" sce:kind="event-schema" name="cbor_message_trail"
        sce:event-name="cbor.message.trail">
   <sce:import kind="event-schema" src="cbor_message_spot.scxml" as="Spot"/>
+  <sce:import kind="enum" src="cbor_message_level.scxml" as="Level"/>
   <datamodel>
     <data id="label" sce:type="string[8]" sce:direction="in"/>
     <data id="spots" sce:type="list&lt;record:Spot&gt;[2]" sce:direction="in"/>
+    <data id="tone" sce:type="enum:Level" sce:direction="in"/>
   </datamodel>
 </scxml>

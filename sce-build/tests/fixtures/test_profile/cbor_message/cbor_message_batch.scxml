@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A CBOR codec whose value lends nothing from its octets, and whose encode can
+     refuse a value: its list states a lower count (docs/adr/0065). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="codec" sce:encoding="cbor" sce:codec-format="2"
+       sce:encode-may-fail="true" name="cbor_message_batch">
+  <sce:import kind="event-schema" src="cbor_message_place.scxml" as="Place"/>
+  <datamodel>
+    <data id="raw" sce:type="bytes" sce:direction="in"/>
+    <data id="counts" sce:type="list&lt;uint8&gt;[1..4]" sce:key="0" sce:direction="out"/>
+    <data id="place" sce:type="record:Place" sce:key="1" sce:direction="out"/>
+  </datamodel>
+</scxml>

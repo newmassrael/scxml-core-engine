@@ -1321,10 +1321,11 @@ fn relative_key(base: &Path, target: &Path) -> String {
 
 /// The enum documents `model`, a statechart parsed from `base_dir`, holds values
 /// of ([`EnumDocuments`]): its own enum imports, and the enum fields of every
-/// schema it imports and of every schema one of those imports, at any depth,
-/// since a record a schema holds reaches the machine whole whether or not the
-/// statechart imports it (docs/adr/0086, section 1.8, amended 2026-12-03). An
-/// import that cannot be read is left out: the import pass reports it.
+/// schema it imports and of every schema one of those imports, itself or through
+/// a union whose case holds it, at any depth, since a record a schema holds
+/// reaches the machine whole whether or not the statechart imports it
+/// (docs/adr/0086, section 1.8, amended 2026-12-03). An import that cannot be
+/// read is left out: the import pass reports it.
 pub fn enum_documents(model: &crate::model::SCXMLModel, base_dir: &Path) -> EnumDocuments {
     use crate::forge::model::ForgeKind;
 
@@ -1337,11 +1338,11 @@ pub fn enum_documents(model: &crate::model::SCXMLModel, base_dir: &Path) -> Enum
                     documents.by_alias.insert(import.alias.clone(), document);
                 }
             }
-            ForgeKind::EventSchema => {
+            ForgeKind::EventSchema | ForgeKind::Union => {
                 schema_enum_documents(import, base_dir, base_dir, &mut walked, &mut documents);
             }
             ForgeKind::Codec if model.test_component.is_some() => {
-                message_enum_documents(import, base_dir, &mut documents);
+                message_enum_documents(import, base_dir, &mut walked, &mut documents);
             }
             _ => {}
         }
@@ -1355,11 +1356,14 @@ pub fn enum_documents(model: &crate::model::SCXMLModel, base_dir: &Path) -> Enum
 /// those records as records it imports
 /// ([`crate::forge::record_view::bind_messages`]), so their enum fields are
 /// named as an imported schema's are. The enum is the document the view's
-/// scope reads it from, by its identity. A view that cannot be read is left
-/// out: the binding of the views refuses it.
+/// scope reads it from, by its identity. A record an entry of a CBOR codec
+/// names is a schema's, reached through the codec's imports, and noted as one
+/// ([`schema_enum_documents`]). A view that cannot be read is left out: the
+/// binding of the views refuses it.
 fn message_enum_documents(
     import: &crate::forge::model::ForgeImport,
     base_dir: &Path,
+    walked: &mut std::collections::BTreeSet<std::path::PathBuf>,
     documents: &mut EnumDocuments,
 ) {
     let Ok(view) = crate::forge::record_view::message_view(base_dir, import) else {
@@ -1383,6 +1387,23 @@ fn message_enum_documents(
             .entry(schema.event_name.clone())
             .or_insert(fields);
     }
+    let codec = crate::forge::record_view::read_codec(
+        base_dir,
+        std::slice::from_ref(import),
+        &import.alias,
+    );
+    if let Some(codec) = codec {
+        for named in codec.imports.iter().filter(|named| holds_schemas(named)) {
+            schema_enum_documents(named, &codec.dir, base_dir, walked, documents);
+        }
+    }
+}
+
+/// Whether the document `import` names holds records of event schemas: a schema,
+/// itself one, or a union, whose cases hold them.
+fn holds_schemas(import: &crate::forge::model::ForgeImport) -> bool {
+    use crate::forge::model::ForgeKind;
+    matches!(import.kind, ForgeKind::EventSchema | ForgeKind::Union)
 }
 
 /// The enum document of the identity `identity` (the canonical path of a file,
@@ -1422,9 +1443,11 @@ fn read_enum_document(
 
 /// Note in `documents` the enum document each enum field of the event schema
 /// `import` names (written relative to `dir`), by the schema's event and the
-/// field's id, and then the same of each event schema it imports, at any depth;
-/// `walked` holds each schema already read, so a document is read once and a
-/// cycle of imports ends. The first schema of an event read keeps it.
+/// field's id, and then the same of each event schema it imports, itself or
+/// through a union ([`holds_schemas`]), at any depth; a union `import` names
+/// declares no field of its own. `walked` holds each document already read, so
+/// one is read once and a cycle of imports ends. The first schema of an event
+/// read keeps it.
 fn schema_enum_documents(
     import: &crate::forge::model::ForgeImport,
     dir: &Path,
@@ -1432,8 +1455,6 @@ fn schema_enum_documents(
     walked: &mut std::collections::BTreeSet<std::path::PathBuf>,
     documents: &mut EnumDocuments,
 ) {
-    use crate::forge::model::ForgeKind;
-
     let Ok(crate::forge::import_source::Imported {
         source,
         parsed: Some(parsed),
@@ -1444,11 +1465,27 @@ fn schema_enum_documents(
     if !walked.insert(source.path.clone()) {
         return;
     }
-    let ForgeDocument::EventSchema(schema) = &parsed.document else {
-        return;
-    };
-    // The schema's own imports are written relative to the schema.
+    // The document's own imports are written relative to the document.
     let schema_dir = source.path.parent().unwrap_or(dir);
+    if let ForgeDocument::EventSchema(schema) = &parsed.document {
+        note_enum_fields(schema, &parsed.imports, schema_dir, base_dir, documents);
+    }
+    for nested in parsed.imports.iter().filter(|nested| holds_schemas(nested)) {
+        schema_enum_documents(nested, schema_dir, base_dir, walked, documents);
+    }
+}
+
+/// Note in `documents` the enum document each enum field of `schema` names
+/// through its document's imports `imports`, written relative to `dir`.
+fn note_enum_fields(
+    schema: &EventSchemaModel,
+    imports: &[crate::forge::model::ForgeImport],
+    dir: &Path,
+    base_dir: &Path,
+    documents: &mut EnumDocuments,
+) {
+    use crate::forge::model::ForgeKind;
+
     let mut fields = BTreeMap::new();
     for field in &schema.fields {
         // An optional enum field holds a value of its document when present
@@ -1457,14 +1494,13 @@ fn schema_enum_documents(
         let Some(reference) = field.sce_type.enum_leaf() else {
             continue;
         };
-        let Some(enum_import) = parsed
-            .imports
+        let Some(enum_import) = imports
             .iter()
             .find(|i| i.alias == reference.alias && i.kind == ForgeKind::Enum)
         else {
             continue;
         };
-        if let Some(document) = read_enum_document(enum_import, schema_dir, base_dir) {
+        if let Some(document) = read_enum_document(enum_import, dir, base_dir) {
             fields.insert(field.id.clone(), document);
         }
     }
@@ -1472,13 +1508,6 @@ fn schema_enum_documents(
         .by_field
         .entry(schema.event_name.clone())
         .or_insert(fields);
-    for nested in parsed
-        .imports
-        .iter()
-        .filter(|nested| nested.kind == ForgeKind::EventSchema)
-    {
-        schema_enum_documents(nested, schema_dir, base_dir, walked, documents);
-    }
 }
 
 /// Whether `first` and `second` are revisions of one enum, and where they part

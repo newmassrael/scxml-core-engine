@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/SCE_TEST_PROFILE.md §6.2: the batch the tester sends, each entry of it
+     specific. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-template" name="cbor_message_ask"
+       sce:type="record:Batch">
+  <sce:import kind="codec" src="cbor_message_batch.scxml" as="Batch"/>
+  <sce:record-match>
+    <sce:list-match field="counts">
+      <sce:specific value="1"/>
+      <sce:specific value="255"/>
+    </sce:list-match>
+    <sce:record-match field="place">
+      <sce:specific field="page" value="a"/>
+      <sce:union-match field="mark" variant="spot">
+        <sce:record-match>
+          <sce:specific field="x" value="1"/>
+          <sce:specific field="y" value="2"/>
+        </sce:record-match>
+      </sce:union-match>
+      <sce:specific field="height" value="5"/>
+    </sce:record-match>
+  </sce:record-match>
+</scxml>

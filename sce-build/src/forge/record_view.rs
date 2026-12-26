@@ -353,6 +353,11 @@ pub fn message_scope(
 /// for any other statechart. Run once the component's own records are read,
 /// before anything reads the event map.
 ///
+/// A record an entry of a CBOR codec names is one a document declares, known
+/// through the codec's imports: it is held, with every record it reaches, as
+/// one a schema of the component's imports is
+/// ([`crate::forge::event_schema_check::name_schema_records`]).
+///
 /// Refused at the import: a view [`message_view`] refuses, in its words; and
 /// an alias or an event an imported schema holds already
 /// (`validation/duplicate-id`).
@@ -431,18 +436,31 @@ pub fn bind_messages(
             model.imported_type_scope.records.insert(alias, scoped);
         }
     }
+    let mut declared = std::collections::BTreeMap::new();
+    for import in &codecs {
+        if let Some(codec) = read_codec(base_dir, std::slice::from_ref(import), &import.alias) {
+            declared.extend(
+                crate::forge::import_source::imported_types(&codec.imports, &codec.dir)
+                    .documents
+                    .schemas,
+            );
+        }
+    }
+    crate::forge::event_schema_check::name_schema_records(model, &declared);
     Ok(())
 }
 
 /// Hold the enum of the tag of each union the record view of a codec the test
-/// component `model` imports holds at any depth (docs/adr/0102, section 1.1),
+/// component `model` imports derives, at any depth (docs/adr/0102, section 1.1),
 /// once the enums it imports are read: under the name the view gives it
 /// (`<codec>_arm_tag`), or that name with a suffix `_2`, `_3`... where the
 /// document holds another enum under its spelling, with the enums the
 /// document imports, as a link holds the enum of its refusal paths
 /// ([`crate::forge::link_rows::hold_refusal_enums`]). The enum is derived and
 /// declared by no document, so the machine holds a type for it only here, and
-/// reads a value of the union by its tag. Nothing for any other statechart,
+/// reads a value of the union by its tag; the tag of a union a document declares
+/// is of an enum a document declares, which the component imports where its text
+/// names it, as it does for an event schema's. Nothing for any other statechart,
 /// and for a view [`bind_messages`] refused.
 pub fn hold_message_enums(model: &mut crate::model::SCXMLModel, base_dir: &Path) {
     if model.test_component.is_none() {
@@ -458,7 +476,7 @@ pub fn hold_message_enums(model: &mut crate::model::SCXMLModel, base_dir: &Path)
     for view in views {
         let mut tags: Vec<ScopedEnum> = Vec::new();
         for (_, _, scoped) in &view.made {
-            for union in scoped.scope.unions.values() {
+            for union in scoped.scope.unions.values().filter(|u| is_derived_union(u)) {
                 if let Some(tag) = union.scope.enums.get(&union.tag_enum) {
                     if !tags.iter().any(|held| held.is(tag)) {
                         tags.push(tag.clone());
