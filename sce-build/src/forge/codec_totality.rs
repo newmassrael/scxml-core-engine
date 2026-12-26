@@ -17,9 +17,12 @@
 //!
 //! A conversion that cannot fail is not a refusal: a length or a count widens
 //! into a 64-bit field on every target (docs/adr/0065 §5), a count bounded by
-//! its list's `max-count` fits a field that holds the bound, and a tag fits the
-//! bits it is written into: an arm's is declared there, and a default arm holds
-//! an [`UnknownTag`] (docs/adr/0065 §6 R3). A list is no refusal either: its
+//! its list's `max-count` fits a field that holds the bound, and a codec's own
+//! tag fits the bits it is written into: an arm's is declared there, and a
+//! default arm holds an [`UnknownTag`] (docs/adr/0065 §6 R3). The tag a body
+//! holds for a flag of the codec that holds it may not: the body's default arm
+//! holds any tag of the byte its caller hands it, which a narrower flag refuses
+//! ([`codec_roles::TagPastFlag`]). A list is no refusal either: its
 //! source presents it as a `BoundedIter`, which holds no more entries than the
 //! list's bound ([`list_bound`], docs/adr/0065 §6 R2). Nor is a bounded `bytes`
 //! or `string` field: its source presents a `Bytes` or `Text` within the field's
@@ -52,9 +55,10 @@ use crate::forge::value_type::TypeScope;
 /// it holds refusing first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum RefusalKind {
-    /// A length or a count past the field or bits that carry it, or a
-    /// length the wire holds less an offset (`sce:length-arith`) that would be
-    /// negative.
+    /// A length or a count past the field or bits that carry it, a length the
+    /// wire holds less an offset (`sce:length-arith`) that would be negative,
+    /// or the tag a body's `<sce:default>` arm holds past the bits of the flag
+    /// it is written into.
     LengthOutOfRange,
     /// A gated field whose presence disagrees with a gate the encoder cannot
     /// derive.
@@ -815,9 +819,8 @@ pub fn child_alias(field: &CodecField) -> Option<&str> {
 }
 
 fn positional(m: &CodecModel, imports: &mut dyn Imports, out: &mut Vec<Refusal>) {
-    // A parent-tag derivation fills its bits with the arm's value masked to
-    // them, so it never refuses. An input or a gate that reads the flag too is
-    // held to it, and that may.
+    // An input or a gate that reads a flag a body's arm fills is held to it,
+    // and that may refuse beside the derivation of the flag itself.
     let roles = codec_roles::classify_with(m, &mut *imports);
     let push = |out: &mut Vec<Refusal>, kind, element: &str, reason: String| {
         out.push(Refusal {
@@ -1154,6 +1157,35 @@ fn derived(
             }
             sources
         }
+        // A flag filled from the arm a body holds carries a named arm's tag,
+        // which the validator holds to its bits, and of a `<sce:default>` arm's
+        // the tags its bits hold: one past them has no frame, since the bits it
+        // would leave are another arm's (docs/adr/0100 §1.2).
+        Derivation::ParentTag { .. } => {
+            let held: Vec<String> = roles
+                .tags_past_flag
+                .iter()
+                .filter(|tag| tag.flag == *id)
+                .map(|tag| format!("`{}` at `{}`", tag.alias, tag.site.label()))
+                .collect();
+            if !held.is_empty() {
+                let width = flag_width(m, id).max(1);
+                push(
+                    out,
+                    RefusalKind::LengthOutOfRange,
+                    &element,
+                    format!(
+                        "the <sce:default> arm of {} may hold a tag past {}, the largest the \
+                         {width} {} of the flag hold{}",
+                        held.join(" and of "),
+                        mask_of(width),
+                        if width == 1 { "bit" } else { "bits" },
+                        if width == 1 { "s" } else { "" },
+                    ),
+                );
+            }
+            return;
+        }
         // A known arm's tag is declared inside the tag's bits, and a default
         // arm's is an [`UnknownTag`], which holds no other (docs/adr/0065 §6 R3).
         // A flag of a disjunction is the value its arm gives it, one bit
@@ -1163,7 +1195,6 @@ fn derived(
         // value says anything it could disagree with.
         Derivation::ArmOf { .. }
         | Derivation::VariantTag { .. }
-        | Derivation::ParentTag { .. }
         | Derivation::ChainContinuation { .. }
         | Derivation::Fixed { .. } => return,
     };

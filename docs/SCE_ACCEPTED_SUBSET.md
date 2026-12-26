@@ -2533,6 +2533,12 @@ Cross-doc constraints (parent-local validator):
 - The flag carrier field must precede the embed field in the parent's
   `<datamodel>` declaration order →
   `codec/variant-dispatch-carrier-after-embed`.
+- Where the imported variant has no `tag=` and a `<sce:default>` arm,
+  that arm holds any tag of a byte, and a flag of fewer than eight bits
+  outside the parent's own tag has no bits for some. The parent's encode
+  refuses such a value, and the parent states
+  `sce:encode-may-fail="true"` (docs/adr/0100 §1.2) →
+  `codec/undeclared-encode-refusal`.
 - A flag inside the parent's own variant tag, where an `<sce:arm>` or the
   `<sce:default>` uses the import, dispatches a body whose tag its caller
   supplies. A body that reads a tag of its own (`tag=` on its

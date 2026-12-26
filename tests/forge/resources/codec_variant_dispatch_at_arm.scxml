@@ -6,10 +6,13 @@
      0x2 and the default arm both use that import, so where the value holds
      either, enc is derived from the arm its body holds, as an embed's would
      be, and the decode hands the body what it read there. Where the value
-     holds the arm 0x1, whose body takes no tag, enc is the value's own. -->
+     holds the arm 0x1, whose body takes no tag, enc is the value's own. The
+     body's default arm holds any tag of a byte its arms do not name, and one
+     past the two bits of enc is in no frame: the encode refuses it, which
+     sce:encode-may-fail states. -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
-       sce:kind="codec" sce:default-endian="little" name="codec_variant_dispatch_at_arm">
+       sce:kind="codec" sce:encode-may-fail="true" sce:default-endian="little" name="codec_variant_dispatch_at_arm">
   <sce:import src="codec_variant_tag_except_qos.scxml" kind="codec" as="codec_variant_tag_except_qos"/>
   <sce:import src="codec_variant_tag_except_by_enc.scxml" kind="codec" as="codec_variant_tag_except_by_enc">
     <sce:variant-dispatch flag="header.enc"/>

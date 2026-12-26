@@ -17,10 +17,13 @@
                any other kind -> codec_variant_tag_except_qos
 
      The default arm's tag is a kind no arm names and no refusal in force
-     covers, so no value holds a refused kind and the encode writes none. -->
+     covers, so no value holds a refused kind and the encode writes none. The
+     body of kind 3 holds in its own default arm a tag of a byte, of which enc
+     has two bits: one past them is in no frame, and the encode refuses it,
+     which sce:encode-may-fail states. -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
-       sce:kind="codec" sce:default-endian="little" name="codec_variant_refuse">
+       sce:kind="codec" sce:encode-may-fail="true" sce:default-endian="little" name="codec_variant_refuse">
   <sce:import src="codec_variant_tag_except_qos.scxml" kind="codec" as="codec_variant_tag_except_qos"/>
   <sce:import src="codec_variant_refuse_peeked.scxml" kind="codec" as="codec_variant_refuse_peeked"/>
   <sce:import src="codec_variant_refuse_by_enc.scxml" kind="codec" as="codec_variant_refuse_by_enc">

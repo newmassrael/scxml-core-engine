@@ -2169,8 +2169,9 @@ fn encode_source(
                 }
             }
             // The tag of the arm each embedded body's variant holds, masked to
-            // the flag's bits, the catch-all's the tag it holds; nothing where
-            // a gate leaves the body out. Where every body is one a gate may
+            // the flag's bits, the catch-all's the tag it holds, refused past
+            // them (docs/adr/0100 §1.2); nothing where a gate leaves the body
+            // out. Where every body is one a gate may
             // leave out and none is there, nothing says the flag, and the
             // carrier keeps the bits the value presents (docs/adr/0065 §6 R4a),
             // as a decode that read the frame left them. A dispatch at an arm or
@@ -2192,7 +2193,7 @@ fn encode_source(
                         &content,
                         &term.arms,
                         term.catch_all,
-                        Some(term.mask),
+                        term.held_mask(),
                     );
                     let switch = format!("{local} = {local} or {bits}\n");
                     if read_optional(plan, &term.body.id) {
@@ -2229,7 +2230,7 @@ fn encode_source(
                             "_b.body",
                             &site.arms,
                             site.catch_all,
-                            Some(flag_bits(0, site.flag.width)),
+                            site.held_mask(),
                         )
                         .replace('\n', "\n    ");
                         let class = arm_class(struct_name, arm.tag.map(|_| arm.codec));
@@ -2250,7 +2251,17 @@ fn encode_source(
                         said.extend(held_by.iter().map(|class| format!("{held} is {class}")));
                     }
                 }
-                let fold = fold_bits(plan, l, field, flag, &local);
+                let named = derived.element.to_string();
+                let past = if plan.totality.refuses(RefusalKind::LengthOutOfRange, &named) {
+                    format!(
+                        "if ({local} > 0x{:X}uL) {{\n    return {}\n}}\n",
+                        flag_bits(0, flag_def(plan, field, flag).width),
+                        refusal(plan, RefusalKind::LengthOutOfRange, &named)
+                    )
+                } else {
+                    String::new()
+                };
+                let fold = format!("{past}{}", fold_bits(plan, l, field, flag, &local));
                 folds.entry(field.clone()).or_default().push(match said {
                     None => fold,
                     Some(there) => {

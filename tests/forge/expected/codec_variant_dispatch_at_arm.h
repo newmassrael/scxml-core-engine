@@ -1,4 +1,4 @@
-// SCE-MAP: codec_variant_dispatch_at_arm:10 :: _forge_body
+// SCE-MAP: codec_variant_dispatch_at_arm:13 :: _forge_body
 
 // SCE Forge: Auto-generated from Extended SCXML (sce:kind="codec")
 // Runtime: none
@@ -124,9 +124,9 @@ struct Overrides {
 };
 
 /// The encode of `CodecVariantDispatchAtArm` over any source of it: each element read
-/// through `source`, written as the plan lays it out (docs/adr/0081). It
-/// refuses nothing; what it returns is the sink's own failure, and it
-/// throws only what a read of `src` throws.
+/// through `source`, written as the plan lays it out (docs/adr/0081). A value
+/// the encoding cannot carry is refused before the first byte is written,
+/// and it throws only what a read of `src` throws.
 struct Wire {
     template <class S>
     [[nodiscard]] static std::optional<::SCE::Forge::CodecError> encode_source(const S& src, ::SCE::Forge::SceSink& w, const Overrides& overrides = Overrides{}) noexcept(is_nothrow_source<S>::value) {
@@ -148,7 +148,7 @@ struct Wire {
                     case 0: _p_header_enc |= 0x0ull; break;
                     case 1: _p_header_enc |= 0x1ull; break;
                     case 2: _p_header_enc |= 0x2ull; break;
-                    case 3: _p_header_enc |= static_cast<std::uint64_t>(std::get_if<3>(&_v)->tag) & 0x3ull; break;
+                    case 3: _p_header_enc |= static_cast<std::uint64_t>(std::get_if<3>(&_v)->tag); break;
                     default: break;
                 }
                 _p_header_enc_said = true;
@@ -160,7 +160,7 @@ struct Wire {
                     case 0: _p_header_enc |= 0x0ull; break;
                     case 1: _p_header_enc |= 0x1ull; break;
                     case 2: _p_header_enc |= 0x2ull; break;
-                    case 3: _p_header_enc |= static_cast<std::uint64_t>(std::get_if<3>(&_v)->tag) & 0x3ull; break;
+                    case 3: _p_header_enc |= static_cast<std::uint64_t>(std::get_if<3>(&_v)->tag); break;
                     default: break;
                 }
                 _p_header_enc_said = true;
@@ -171,6 +171,7 @@ struct Wire {
         std::uint64_t _f_header = static_cast<std::uint64_t>(source::header(src));
         _f_header = (_f_header & ~0x7ull) | (_t_body & 0x7ull);
         if (_p_header_enc_said) {
+            if (_p_header_enc > 0x3ull) return ::SCE::Forge::CodecError::LengthOutOfRange;
             _f_header = (_f_header & ~0x30ull) | (_p_header_enc << 4);
         }
         if (overrides.header_more.has_value()) {
@@ -324,13 +325,21 @@ struct CodecVariantDispatchAtArm {
     /// Heap-backed convenience facade. Pre-reserves `MAX_ENCODED_BYTES`
     /// so the worst-case write path performs at most one allocation,
     /// then delegates to `encode` over a `VectorSink`. Returns the
-    /// freshly-encoded byte vector. Callers targeting zero-alloc hot
-    /// paths should call `encode` directly against a caller-owned sink.
-    [[nodiscard]] std::vector<std::uint8_t> encode_to_vec() const {
+    /// freshly-encoded byte vector, or `std::nullopt` when `encode`
+    /// refuses the value before its first byte: a gated field and the
+    /// `sce:present-if` that gates it contradict each other
+    /// (`CodecError::PresentIfMismatch`), or a byte string, text or list
+    /// lies outside its bound (`CodecError::LengthOutOfRange`,
+    /// `CodecError::TooManyElements`). Callers that need the reason, and
+    /// zero-alloc hot paths, call `encode` directly against a caller-owned
+    /// sink.
+    [[nodiscard]] std::optional<std::vector<std::uint8_t>> encode_to_vec() const {
         std::vector<std::uint8_t> _sce_v;
         _sce_v.reserve(MAX_ENCODED_BYTES);
         ::SCE::Forge::VectorSink _sce_sink(_sce_v);
-        (void)encode(_sce_sink);
+        if (encode(_sce_sink)) {
+            return std::nullopt;
+        }
         return _sce_v;
     }
 

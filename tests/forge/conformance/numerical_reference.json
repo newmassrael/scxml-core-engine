@@ -53776,6 +53776,11 @@
         {"source": {"header": 19, "body": {"tag": 3, "body": {"body": {"arm": "codec_variant_tag_except_qos", "body": {"value": 1}}}}}, "encoded": [19, 1], "note": "the default arm with kind 3: enc 1 from its body's z64 arm"},
         {"source": {"header": 167, "body": {"tag": 7, "body": {"body": {"arm": "codec_variant_tag_except_timestamp", "body": {"value": []}}}}}, "encoded": [167, 0], "note": "the default arm with kind 7, more set: enc 2 from its body's zbuf arm"},
         {"source": {"header": 52, "body": {"tag": 4, "body": {"body": {"tag": 3, "body": {}}}}}, "encoded": [52], "note": "the default arm with kind 4: enc 3 from its body's default arm"}
+      ],
+      "refused": [
+        {"source": {"header": 2, "body": {"arm": "codec_variant_tag_except_by_enc", "body": {"body": {"tag": 4, "body": {}}}}}, "error": "length-out-of-range", "note": "the arm 0x2: its body's default arm holds 4, one past enc, whose low bits are the unit arm's"},
+        {"source": {"header": 18, "body": {"arm": "codec_variant_tag_except_by_enc", "body": {"body": {"tag": 5, "body": {}}}}}, "error": "length-out-of-range", "note": "the arm 0x2: its body's default arm holds 5, whose low bits are the z64 arm's"},
+        {"source": {"header": 52, "body": {"tag": 4, "body": {"body": {"tag": 255, "body": {}}}}}, "error": "length-out-of-range", "note": "the default arm with kind 4: its body's holds the most a byte does, whose low bits are the default arm's own 3"}
       ]
     },
     "codec_chain_admit_entry": {
@@ -54081,6 +54086,10 @@
         {"why": "kind 8, which the second refusal covers where strict-refusal is on", "encoded": [8, 0], "error": "tag-refused", "rule": 1},
         {"why": "kind 2, whose body peeks op 2: the body's own refusal", "encoded": [2, 2, 5], "error": "tag-refused", "rule": 0},
         {"why": "kind 3 with enc 3, which its body's refusal covers", "encoded": [51], "error": "tag-refused", "rule": 0}
+      ],
+      "refused": [
+        {"source": {"header": 3, "body": {"arm": "codec_variant_refuse_by_enc", "body": {"body": {"tag": 4, "body": {}}}}}, "error": "length-out-of-range", "note": "kind 3: its body's default arm holds 4, one past enc, whose low bits are the unit arm's"},
+        {"source": {"header": 35, "body": {"arm": "codec_variant_refuse_by_enc", "body": {"body": {"tag": 254, "body": {}}}}}, "error": "length-out-of-range", "note": "kind 3: its body's default arm holds the most its refusal leaves it, whose low bits are the default arm's own 2"}
       ]
     },
     "codec_repeat_until_unmatched_push": {

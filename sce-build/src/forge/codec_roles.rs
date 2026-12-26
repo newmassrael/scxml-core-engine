@@ -51,7 +51,7 @@ use std::fmt;
 use crate::forge::codec_constraints::{
     body_uses, fixed_values, flag_bits, DispatchBits, TagPartition, UseSite,
 };
-use crate::forge::codec_totality::child_alias;
+use crate::forge::codec_totality::{child_alias, variant_tag_type};
 use crate::forge::generator::ImportContext;
 use crate::forge::model::{
     BitSize, CodecEncoding, CodecField, CodecModel, CodecVariant, CountRef, EmbedDispatch,
@@ -1045,6 +1045,10 @@ pub struct CodecRoles {
     /// The elements one gate decides, which a value presents together
     /// (docs/adr/0065 §6 R4b).
     pub groups: Vec<GateGroup>,
+    /// Each body whose arm fills a flag of this codec and whose
+    /// `<sce:default>` arm may hold a tag past the flag's bits, which the
+    /// encode refuses at the flag (docs/adr/0100 §1.2).
+    pub tags_past_flag: Vec<TagPastFlag>,
     /// What the classification could not place: a derivation that names an
     /// element the codec does not have, and an import the codec holds a body or
     /// entries by that the reader does not know, or whose document it could not
@@ -1545,12 +1549,21 @@ pub fn classify_with(model: &CodecModel, inputs: &mut dyn InputImports) -> Codec
         derive(fixed.element(), Derivation::Fixed { value: fixed.value });
     }
 
+    let mut tags_past_flag: Vec<TagPastFlag> = Vec::new();
     for parent in parent_tags(model, inputs, &mut unresolved) {
+        let flag = ElementId::Flag {
+            field: parent.carrier,
+            flag: parent.flag.name,
+        };
+        if parent.past_flag {
+            tags_past_flag.push(TagPastFlag {
+                flag: flag.clone(),
+                site: parent.site.clone(),
+                alias: parent.alias,
+            });
+        }
         derive(
-            ElementId::Flag {
-                field: parent.carrier,
-                flag: parent.flag.name,
-            },
+            flag,
             Derivation::ParentTag {
                 embeds: vec![parent.site.label()],
             },
@@ -1687,6 +1700,7 @@ pub fn classify_with(model: &CodecModel, inputs: &mut dyn InputImports) -> Codec
         input_checks: Vec::new(),
         list_laws: Vec::new(),
         groups: Vec::new(),
+        tags_past_flag,
         unresolved,
     };
     roles.groups = gate_groups(model, &roles, &derived_whole, &members);
@@ -2378,6 +2392,41 @@ pub struct ParentTagUse {
     pub carrier: String,
     /// The flag the arm's tag fills.
     pub flag: FlagDef,
+    /// Whether the body may hold a tag past the flag's bits
+    /// ([`holds_tag_past`]).
+    pub past_flag: bool,
+}
+
+/// A body whose arm fills a flag of the codec that holds it, and whose
+/// `<sce:default>` arm may hold a tag the flag has no bits for
+/// ([`holds_tag_past`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TagPastFlag {
+    /// The flag the arm's tag fills.
+    pub flag: ElementId,
+    /// Where the body is held.
+    pub site: UseSite,
+    /// The import alias of the body's codec.
+    pub alias: String,
+}
+
+/// Whether a body of the variant `body` may hold a tag the flag `flag`, which
+/// the codec that holds it writes the tag into, has no bits for. A
+/// `<sce:default>` arm holds any tag no arm names of the byte its caller hands
+/// the body, and a flag of fewer bits carries none of those past it: masked to
+/// the flag, such a tag would be written as another arm's (docs/adr/0100 §1.2).
+/// A named arm's tag lies inside the flag, which the validator holds it to. A
+/// body that reads a tag of its own says its arm in its own bytes, and no decode
+/// chooses the arm by the flag beside it.
+///
+/// The one statement of it: the totality analysis names the refusal by it
+/// (docs/adr/0065 §2), and the encode plan writes the tag whole by it.
+fn holds_tag_past(body: &CodecVariant, flag: &FlagDef) -> bool {
+    body.tag_field.is_none()
+        && body.default_arm.is_some()
+        && variant_tag_type(body, &[])
+            .int_bit_width()
+            .is_some_and(|bits| flag.width.max(1) < bits)
 }
 
 /// Every flag of `model` the arm of a body it holds fills, one for each use of
@@ -2433,12 +2482,13 @@ pub(crate) fn parent_tags(
             ));
             continue;
         };
-        if shape.variant.is_none_or(|variant| variant.arms.is_empty()) {
+        let Some(variant) = shape.variant.filter(|variant| !variant.arms.is_empty()) else {
             continue;
-        }
+        };
         found.push(ParentTagUse {
             site: body.site,
             alias: body.alias,
+            past_flag: holds_tag_past(&variant, flag),
             flag: flag.clone(),
             carrier,
         });
@@ -2716,6 +2766,7 @@ fn flat<'a>(model: &CodecModel, ids: impl Iterator<Item = &'a str>) -> CodecRole
         input_checks: Vec::new(),
         list_laws: Vec::new(),
         groups: Vec::new(),
+        tags_past_flag: Vec::new(),
         unresolved: Vec::new(),
     }
 }

@@ -396,20 +396,23 @@ fn python_prints_a_dispatch_at_an_arm_and_at_the_default_arm() {
         "{text}"
     );
     // The encode fills enc from the arm the body holds where the value holds
-    // the arm 0x2 or the default arm, and leaves the value's bits where it
-    // holds the arm 0x1.
+    // the arm 0x2 or the default arm, refuses a tag the flag has no bits for
+    // before it folds it in, and leaves the value's bits where it holds the arm
+    // 0x1.
     assert!(
-        text.contains("|= sce_codec_variant_tag_except_by_enc.tag(_v_body) & 0x3"),
+        text.contains("_p_header_enc |= sce_codec_variant_tag_except_by_enc.tag(_v_body)\n"),
         "{text}"
     );
     assert!(
-        text.contains("|= sce_codec_variant_tag_except_by_enc.tag(_v_body.body) & 0x3"),
+        text.contains("_p_header_enc |= sce_codec_variant_tag_except_by_enc.tag(_v_body.body)\n"),
         "{text}"
     );
     assert!(
         text.contains(
             "if isinstance(_v_body, sce_codec_variant_tag_except_by_enc.CodecVariantTagExceptByEnc) \
-             or isinstance(_v_body, CodecVariantDispatchAtArmDefault):"
+             or isinstance(_v_body, CodecVariantDispatchAtArmDefault):\n        \
+             if _p_header_enc > 0x3:\n            \
+             raise LengthOutOfRange(\"header.enc\")\n"
         ),
         "{text}"
     );
@@ -950,10 +953,12 @@ fn kotlin_prints_a_dispatch_outside_the_tag_at_an_arm_and_the_default() {
             "is CodecVariantDispatchAtArmVariant.Default -> _p_header_enc = _p_header_enc or \
              when (val _v = _b.body.body) {\n",
             "is CodecVariantTagExceptByEncVariant.CodecVariantTagExceptQos -> 0x1uL\n",
-            "is CodecVariantTagExceptByEncVariant.Default -> _v.tag.wide and 0x3uL\n",
+            "is CodecVariantTagExceptByEncVariant.Default -> _v.tag.wide\n",
             "else -> {}\n",
             "if (_r_body is CodecVariantDispatchAtArmVariant.CodecVariantTagExceptByEnc || \
-             _r_body is CodecVariantDispatchAtArmVariant.Default) {\n",
+             _r_body is CodecVariantDispatchAtArmVariant.Default) {\n                \
+             if (_p_header_enc > 0x3uL) {\n                    \
+             return CodecError.LengthOutOfRange\n                }\n",
         ],
     );
     assert_eq!(

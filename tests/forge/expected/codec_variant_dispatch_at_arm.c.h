@@ -1,4 +1,4 @@
-// SCE-MAP: codec_variant_dispatch_at_arm:10 :: _forge_body
+// SCE-MAP: codec_variant_dispatch_at_arm:13 :: _forge_body
 
 /* SCE Forge: Auto-generated from Extended SCXML (sce:kind="codec") */
 /* Runtime: none */
@@ -193,7 +193,9 @@ static inline codec_variant_dispatch_at_arm_overrides_t codec_variant_dispatch_a
 
 /* Write the source `src` presents over `ctx` into `w`, each element read
  * once and written where the codec's encode plan lays it out
- * (docs/adr/0081). It refuses no value: it returns SCE_FORGE_CODEC_OK, or
+ * (docs/adr/0081). A value the encoding cannot carry is refused by the
+ * status that names why before the first byte is written (docs/adr/0065
+ * §2); any other returns SCE_FORGE_CODEC_OK, or
  * SCE_FORGE_CODEC_BUFFER_OVERFLOW where `w` has no room left. */
 static inline sce_forge_codec_status_t codec_variant_dispatch_at_arm_encode_source_overriding(const codec_variant_dispatch_at_arm_source_t *src, const void *ctx, sce_forge_writer_t *w, codec_variant_dispatch_at_arm_overrides_t overrides) {
     const uint8_t _e_header = src->header(ctx);
@@ -229,7 +231,7 @@ static inline sce_forge_codec_status_t codec_variant_dispatch_at_arm_encode_sour
                         _p_header_enc |= 0x2ull;
                         break;
                     case CODEC_VARIANT_TAG_EXCEPT_BY_ENC_BODY_KIND_DEFAULT:
-                        _p_header_enc |= (uint64_t)_v.default_tag & 0x3ull;
+                        _p_header_enc |= (uint64_t)_v.default_tag;
                         break;
                     default:
                         break;
@@ -251,7 +253,7 @@ static inline sce_forge_codec_status_t codec_variant_dispatch_at_arm_encode_sour
                         _p_header_enc |= 0x2ull;
                         break;
                     case CODEC_VARIANT_TAG_EXCEPT_BY_ENC_BODY_KIND_DEFAULT:
-                        _p_header_enc |= (uint64_t)_v.default_tag & 0x3ull;
+                        _p_header_enc |= (uint64_t)_v.default_tag;
                         break;
                     default:
                         break;
@@ -265,6 +267,9 @@ static inline sce_forge_codec_status_t codec_variant_dispatch_at_arm_encode_sour
     uint64_t _f_header = (uint64_t)_e_header;
     _f_header = (_f_header & ~0x7ull) | (_t_body & 0x7ull);
     if (_a_header_enc) {
+        if (_p_header_enc > 0x3ull) {
+            return SCE_FORGE_CODEC_LENGTH_OUT_OF_RANGE;
+        }
         _f_header = (_f_header & ~0x30ull) | (_p_header_enc << 4);
     }
     if (overrides.header_more.present) {

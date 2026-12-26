@@ -1,4 +1,4 @@
-// SCE-MAP: codec_variant_dispatch_at_arm:10 :: _forge_body
+// SCE-MAP: codec_variant_dispatch_at_arm:13 :: _forge_body
 
 // SCE Forge: Auto-generated from Extended SCXML (sce:kind="codec")
 // Runtime: none
@@ -163,7 +163,8 @@ type CodecVariantDispatchAtArmOverrides struct {
 
 // EncodeSource writes any source of CodecVariantDispatchAtArm into w, each element read
 // off src and written where the codec's encode plan lays it out
-// (docs/adr/0081). It refuses no value: it returns only the
+// (docs/adr/0081). It returns codec.ErrLengthOutOfRange for
+// a value no frame carries, before it writes a byte to w, and otherwise only the
 // error of w, codec.ErrBufferOverflow from a bounded sink
 // that has no room left.
 func EncodeSource(src CodecVariantDispatchAtArmSource, w codec.SceSink) error {
@@ -196,7 +197,7 @@ func EncodeSourceOverriding(src CodecVariantDispatchAtArmSource, w codec.SceSink
 		case codec_variant_tag_except_by_enc.CodecVariantTagExceptByEncVariantCodecVariantTagExceptTimestamp:
 			_pHeaderEnc |= 0x2
 		case codec_variant_tag_except_by_enc.CodecVariantTagExceptByEncVariantDefault:
-			_pHeaderEnc |= uint64(_b.Tag().Value()) & 0x3
+			_pHeaderEnc |= uint64(_b.Tag().Value())
 		}
 	case CodecVariantDispatchAtArmVariantDefault:
 		_pHeaderEncSaid = true
@@ -208,12 +209,15 @@ func EncodeSourceOverriding(src CodecVariantDispatchAtArmSource, w codec.SceSink
 		case codec_variant_tag_except_by_enc.CodecVariantTagExceptByEncVariantCodecVariantTagExceptTimestamp:
 			_pHeaderEnc |= 0x2
 		case codec_variant_tag_except_by_enc.CodecVariantTagExceptByEncVariantDefault:
-			_pHeaderEnc |= uint64(_b.Tag().Value()) & 0x3
+			_pHeaderEnc |= uint64(_b.Tag().Value())
 		}
 	}
 	_cHeader := src.Header()
 	_cHeader = (_cHeader &^ 0x7) | (uint8(_tBody & 0x7) << 0)
 	if _pHeaderEncSaid {
+		if _pHeaderEnc > 0x3 {
+			return codec.ErrLengthOutOfRange
+		}
 		_cHeader = (_cHeader &^ 0x30) | (uint8(_pHeaderEnc & 0x3) << 4)
 	}
 	if _o, ok := overrides.HeaderMore.Get(); ok {
@@ -349,11 +353,17 @@ func (s *CodecVariantDispatchAtArm) Encode(w codec.SceSink) error {
 }
 
 // EncodeToBytes is the heap-backed convenience facade. Runs Encode
-// over a BytesSink and returns the freshly-encoded byte slice.
-// Callers targeting zero-alloc hot paths should call Encode directly
-// against a caller-owned sink (e.g. BoundedSink over a stack buffer).
-func (s *CodecVariantDispatchAtArm) EncodeToBytes() []byte {
+// over a BytesSink and returns the freshly-encoded byte slice, or the
+// error Encode refuses the value with before its first byte: a field's
+// presence disagrees with the `sce:present-if` that gates it
+// (codec.ErrPresentIfMismatch), or a byte string, text, list or chain lies
+// outside its bound (codec.ErrLengthOutOfRange, codec.ErrTooManyElements).
+// Callers targeting zero-alloc hot paths should call Encode directly against a caller-owned sink (e.g.
+// BoundedSink over a stack buffer).
+func (s *CodecVariantDispatchAtArm) EncodeToBytes() ([]byte, error) {
 	_dst := make([]byte, 0, 26)
-	_ = s.Encode(codec.NewBytesSink(&_dst))
-	return _dst
+	if err := s.Encode(codec.NewBytesSink(&_dst)); err != nil {
+		return nil, err
+	}
+	return _dst, nil
 }

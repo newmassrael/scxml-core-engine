@@ -405,6 +405,31 @@ fn two_bits_of(tag: &str, held: u32, bits: u32) -> String {
     }
 }
 
+/// `read`, the tag of a body whose tag is `tag` ([`tags`]), a number of `held`
+/// bits, as a carrier of `bits` bits takes it into a flag of two of its bits. Of
+/// a tag the body reads itself it takes the low two. A byte its caller hands the
+/// body it takes whole, and the encode refuses one past the flag
+/// (docs/adr/0100 §1.2).
+fn taken_of(tag: Option<u32>, read: &str, held: u32, bits: u32) -> String {
+    match tag {
+        Some(_) => two_bits_of(read, held, bits),
+        None => widened(read, held, bits),
+    }
+}
+
+/// `parent`, whose body's tag is `tag` and goes into a flag of two bits outside
+/// its own tag, stating that its encode refuses a value where it does: a tag past
+/// the flag, of a byte the body's caller hands it.
+fn stating_its_refusal(tag: Option<u32>, parent: String) -> String {
+    match tag {
+        Some(_) => parent,
+        None => parent.replace(
+            r#"sce:kind="codec""#,
+            r#"sce:kind="codec" sce:encode-may-fail="true""#,
+        ),
+    }
+}
+
 /// The tag a catch-all body holds, of its own type, fills a flag of its
 /// parent's carrier in the carrier's type, narrower, equal or wider: the bits
 /// the flag takes are kept in the tag's type, and a carrier the tag is wider
@@ -412,17 +437,19 @@ fn two_bits_of(tag: &str, held: u32, bits: u32) -> String {
 ///
 /// Turns red where `rust_tag_bits` of `generator.rs`, which `derive_parent_tag`
 /// of `rust_source.rs` prints the tag through, converts it without asking which
-/// type is the wider, or masks it in the carrier's.
+/// type is the wider, or masks it in the carrier's, or where that one masks a
+/// tag the encode refuses past the flag.
 #[test]
 fn a_parents_carrier_takes_the_bits_of_its_bodys_tag_in_its_type() {
     for (tag, held) in tags() {
         for bits in WIDTHS {
-            let code = rust_of_a_parent(tag, embedding("w_parent", bits, 5, 2));
+            let parent = stating_its_refusal(tag, embedding("w_parent", bits, 5, 2));
+            let code = rust_of_a_parent(tag, parent);
             assert_prints(
                 &code,
                 &format!(
                     "WChildVariantForm::Default {{ tag, .. }} => {} }}",
-                    two_bits_of("tag.get()", held, bits)
+                    taken_of(tag, "tag.get()", held, bits)
                 ),
                 &format!("a carrier of {bits} bits above a tag of {held}"),
             );
@@ -465,12 +492,13 @@ fn a_flag_that_is_its_carrier_takes_the_tag_of_its_body_whole() {
 fn a_carrier_takes_the_bits_of_the_tag_of_an_arms_body_in_its_type() {
     for (tag, held) in tags() {
         for bits in WIDTHS {
-            let code = rust_of_a_parent(tag, at_an_arm("w_parent", bits));
+            let parent = stating_its_refusal(tag, at_an_arm("w_parent", bits));
+            let code = rust_of_a_parent(tag, parent);
             assert_prints(
                 &code,
                 &format!(
                     "WParentVariantForm::WChild(_b) => Some({})",
-                    two_bits_of("super::w_child::WChildWire::tag_of(_b)", held, bits)
+                    taken_of(tag, "super::w_child::WChildWire::tag_of(_b)", held, bits)
                 ),
                 &format!("a carrier of {bits} bits beside an arm's tag of {held}"),
             );

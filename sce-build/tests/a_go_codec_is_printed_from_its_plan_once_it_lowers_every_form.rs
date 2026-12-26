@@ -1703,11 +1703,12 @@ fn a_codec_held_only_through_one_of_its_arms_is_not_imported() {
 /// A dispatch outside the variant's tag at an arm and at the default arm
 /// (docs/adr/0100 §1.2) derives the flag from the arm the body holds, where
 /// the value holds such an arm, as an embed's is; the flag is the value's own
-/// where it holds another, and the decode hands each body the flag's bits.
+/// where it holds another, and the decode hands each body the flag's bits. A tag
+/// a body's catch-all holds past the flag's bits is refused before the fold.
 ///
 /// Turns red where `parent_tag_bits` leaves the plan's `arm_dispatches` out,
-/// folds the flag where the value holds an arm whose body takes no tag, or
-/// masks the tag a body's catch-all holds to anything but the flag's width.
+/// folds the flag where the value holds an arm whose body takes no tag, or masks
+/// the tag a body's catch-all holds, or where `past_flag` prints no test.
 #[test]
 fn a_dispatch_outside_the_tag_is_derived_from_the_arm_the_body_holds() {
     let name = "codec_variant_dispatch_at_arm";
@@ -1725,9 +1726,10 @@ fn a_dispatch_outside_the_tag_is_derived_from_the_arm_the_body_holds() {
              \t\tswitch _b := _a.Body().Body().(type) {\n\
              \t\tcase codec_variant_tag_except_by_enc.CodecVariantTagExceptByEncVariantCodecVariantTagExceptUnit:\n\
              \t\t\t_pHeaderEnc |= 0x0\n",
-            "\t\t\t_pHeaderEnc |= uint64(_b.Tag().Value()) & 0x3\n",
+            "\t\t\t_pHeaderEnc |= uint64(_b.Tag().Value())\n",
             "\tcase CodecVariantDispatchAtArmVariantDefault:\n\t\t_pHeaderEncSaid = true\n",
             "\tif _pHeaderEncSaid {\n\
+             \t\tif _pHeaderEnc > 0x3 {\n\t\t\treturn codec.ErrLengthOutOfRange\n\t\t}\n\
              \t\t_cHeader = (_cHeader &^ 0x30) | (uint8(_pHeaderEnc & 0x3) << 4)\n\
              \t}\n",
             "codec_variant_tag_except_by_enc.DecodeCodecVariantTagExceptByEnc(cursor, \
@@ -1750,7 +1752,8 @@ fn two_aliases_of_one_document_are_one_import() {
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
-       sce:kind="codec" sce:default-endian="little" name="go_one_body_two_dispatches">
+       sce:kind="codec" sce:encode-may-fail="true" sce:default-endian="little"
+       name="go_one_body_two_dispatches">
   <sce:import src="codec_variant_tag_except_qos.scxml" kind="codec" as="qos"/>
   <sce:import src="codec_variant_tag_except_by_enc.scxml" kind="codec" as="by_enc">
     <sce:variant-dispatch flag="header.enc"/>

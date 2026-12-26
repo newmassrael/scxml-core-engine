@@ -1,4 +1,4 @@
-# SCE-MAP: codec_variant_dispatch_at_arm:10 :: _forge_body
+# SCE-MAP: codec_variant_dispatch_at_arm:13 :: _forge_body
 
 # SCE Forge: Auto-generated from Extended SCXML (sce:kind="codec")
 # Runtime: none
@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from sce_forge_runtime.codec import BytearraySink, CodecError, NeedMoreBytes, SceCursor, SceSink
+from sce_forge_runtime.codec import BytearraySink, CodecError, LengthOutOfRange, NeedMoreBytes, SceCursor, SceSink
 from sce_forge_runtime.bounded import BoundedInt, UnknownTag
 from .codec_variant_tag_except_qos import CodecVariantTagExceptQos
 from .codec_variant_tag_except_by_enc import CodecVariantTagExceptByEnc
@@ -74,7 +74,9 @@ def encode_source(src: CodecVariantDispatchAtArmSource, w: SceSink, *, override_
     """Write any source of :class:`CodecVariantDispatchAtArm` into ``w``, each element read
     off ``src`` and written where the codec's encode plan lays it out
     (docs/adr/0081). A chain that holds it
-    sets the flag its entries end on by its keyword, in place of the value's. It refuses no value; a bounded sink raises
+    sets the flag its entries end on by its keyword, in place of the value's. It raises
+    :class:`LengthOutOfRange` for a value no frame carries, before
+    it writes a byte to ``w``; a bounded sink raises
     :class:`BufferOverflow` where it has no room left."""
     _v_body = src.body
     if not isinstance(_v_body, (sce_codec_variant_tag_except_qos.CodecVariantTagExceptQos, sce_codec_variant_tag_except_by_enc.CodecVariantTagExceptByEnc, CodecVariantDispatchAtArmDefault,)):
@@ -82,12 +84,14 @@ def encode_source(src: CodecVariantDispatchAtArmSource, w: SceSink, *, override_
     _t_body = (1 if isinstance(_v_body, sce_codec_variant_tag_except_qos.CodecVariantTagExceptQos) else 2 if isinstance(_v_body, sce_codec_variant_tag_except_by_enc.CodecVariantTagExceptByEnc) else _v_body.tag)
     _p_header_enc = 0
     if isinstance(_v_body, sce_codec_variant_tag_except_by_enc.CodecVariantTagExceptByEnc):
-        _p_header_enc |= sce_codec_variant_tag_except_by_enc.tag(_v_body) & 0x3
+        _p_header_enc |= sce_codec_variant_tag_except_by_enc.tag(_v_body)
     if isinstance(_v_body, CodecVariantDispatchAtArmDefault):
-        _p_header_enc |= sce_codec_variant_tag_except_by_enc.tag(_v_body.body) & 0x3
+        _p_header_enc |= sce_codec_variant_tag_except_by_enc.tag(_v_body.body)
     _c_header = src.header
     _c_header = (_c_header & ~0x7) | ((_t_body & 0x7) << 0)
     if isinstance(_v_body, sce_codec_variant_tag_except_by_enc.CodecVariantTagExceptByEnc) or isinstance(_v_body, CodecVariantDispatchAtArmDefault):
+        if _p_header_enc > 0x3:
+            raise LengthOutOfRange("header.enc")
         _c_header = (_c_header & ~0x30) | ((_p_header_enc & 0x3) << 4)
     if override_header_more is not None:
         _c_header = (_c_header & ~0x80) | ((override_header_more & 0x1) << 7)
@@ -183,7 +187,10 @@ class CodecVariantDispatchAtArm:
         caller-owned ``w`` sink. Returns ``None`` on success; raises
         :class:`BufferOverflow` from a bounded sink when the destination
         has insufficient remaining capacity; growable sinks (e.g.
-        :class:`BytearraySink`) are effectively infallible."""
+        :class:`BytearraySink`) are effectively infallible. Raises,
+        before the first byte, the error a decode of the frame would give
+        for a value it cannot carry: a byte string, text or list outside its
+        bound, or a gated field its gate disagrees with."""
         encode_source(self, w)
 
     def encode_to_bytes(self) -> bytes:

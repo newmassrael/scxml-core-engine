@@ -37399,7 +37399,7 @@ fn read_to_end_unprinted(
 /// or refuse the codec whole. What a refusal by name of a construct only the
 /// printed encode writes asks ([`fixed_value_unprinted`],
 /// [`identity_dispatch_unprinted`], [`read_to_end_unprinted`],
-/// [`narrow_number_unprinted`]).
+/// [`narrow_number_unprinted`], [`tag_past_flag_unprinted`]).
 fn template_encode_form(
     lang: crate::generator::Language,
     m: &CodecModel,
@@ -37444,6 +37444,39 @@ fn narrow_number_unprinted(
          (value-out-of-range) only in the encode it prints from a codec's plan, and the plan \
          holds {form}, which that encode does not lower",
         m.name, check.field.id
+    ))
+}
+
+/// [`codec_construct_refusal`] of the first body of `m` whose `<sce:default>`
+/// arm may hold a tag past the bits of the flag its arm fills
+/// (docs/adr/0100 §1.2, `LengthOutOfRange`). Every printer refuses such a tag
+/// at the flag in the encode it prints from a codec's plan; C11, Go, Kotlin and
+/// Swift keep the template's encode, which writes the tag's low bits, another
+/// arm's tag, for a codec whose plan holds a form its printer does not lower,
+/// and such a codec is refused by name rather than written so
+/// ([`template_encode_form`]). `None` on Rust, C++ and Python, for a codec that
+/// holds no such body, and where the printer lowers the plan whole.
+fn tag_past_flag_unprinted(
+    lang: crate::generator::Language,
+    m: &CodecModel,
+    imports: &[ImportContext],
+) -> Option<String> {
+    let crate::forge::encode_plan::CodecPlan::Positional(plan) =
+        crate::forge::encode_plan::CodecPlan::of(m, imports)
+    else {
+        return None;
+    };
+    let tag = plan.roles.tags_past_flag.first()?;
+    let form = template_encode_form(lang, m, imports)?;
+    Some(format!(
+        "codec '{}': the <sce:default> arm of '{}' at '{}' may hold a tag past the bits of the \
+         flag '{}' (docs/adr/0100 §1.2), which {lang:?} refuses (length-out-of-range) only in \
+         the encode it prints from a codec's plan, and the plan holds {form}, which that encode \
+         does not lower",
+        m.name,
+        tag.alias,
+        tag.site.label(),
+        tag.flag
     ))
 }
 
@@ -37759,7 +37792,8 @@ fn own_feature_group_arm_refusal(
 /// frame with before another read (docs/adr/0102, amendment of 2026-12-22) in
 /// a codec whose plan its printer does not lower ([`read_to_end_unprinted`]);
 /// on the same four, a number of a field of fewer bits than its type in such a
-/// codec ([`narrow_number_unprinted`]);
+/// codec ([`narrow_number_unprinted`]), and a body whose `<sce:default>` arm may
+/// hold a tag past the flag its arm fills ([`tag_past_flag_unprinted`]);
 /// a variant's refusal (docs/adr/0100 §2, [`prints_variant_refusal`]); a list
 /// that ends before a byte its element names no arm for, or a variant on a
 /// peeked byte whose decode answers a tag no arm names with `TagUnmatched`
@@ -37857,6 +37891,7 @@ pub(crate) fn codec_construct_refusal(
         .or_else(|| crossed_arm_unprinted(lang, m, imports))
         .or_else(|| read_to_end_unprinted(lang, m, imports))
         .or_else(|| narrow_number_unprinted(lang, m, imports))
+        .or_else(|| tag_past_flag_unprinted(lang, m, imports))
         .or_else(|| own_build_limit_refusal(lang, m))
         .or_else(|| imported_construct_refusal(lang, "codec", &m.name, imports))
 }
@@ -38200,7 +38235,10 @@ pub(crate) struct ParentTagDerivation {
     pub(crate) arms: Vec<InvertedArm>,
     /// Whether the embedded variant has a catch-all `<sce:default>` arm. A
     /// body it holds presents the tag no arm names, and that tag, masked to
-    /// the flag's width, is what the carrier holds (ADR 0058).
+    /// the flag's width, is what the carrier holds (ADR 0058). Of a body that
+    /// reads a tag of its own only, or a tag as wide as the flag: a codec that
+    /// holds a body whose tag may be past the flag is refused by name before a
+    /// template renders it ([`tag_past_flag_unprinted`]).
     catch_all: bool,
 }
 

@@ -8642,11 +8642,13 @@ impl<'a> Plan<'a> {
                 .find(|i| i.alias == term.codec)
                 .expect("the plan names an embedded codec the codec imports");
             let embed = term.body;
-            // The bits of the tag a body holds that the flag takes.
+            // The bits of the tag a body holds that the flag takes, or the
+            // tag whole where the encode refuses one past them
+            // ([`Derived::close`]).
             let held = |tag: &str| {
                 rust_tag_bits(
                     tag,
-                    term.mask.count_ones(),
+                    term.held_mask().map_or(u64::BITS, u64::count_ones),
                     &body_tag(import),
                     &planned.carrier.sce_type,
                 )
@@ -8805,9 +8807,10 @@ impl<'a> Plan<'a> {
     /// the default arm fills from the arm its body holds, where the flag lies
     /// outside the variant's tag (`DispatchBits::Derived`, docs/adr/0100 §1.2):
     /// an expression of `Option<ty>`, the tag of the body's arm masked to the
-    /// flag's width where the value holds such an arm and `None` where it holds
-    /// another; `None` where no arm dispatches the flag. Read from the plan's
-    /// `arm_dispatches` alone.
+    /// flag's width, or whole where the encode refuses one past it
+    /// ([`ArmDispatch::held_mask`]), where the value holds such an arm and
+    /// `None` where it holds another; `None` where no arm dispatches the flag.
+    /// Read from the plan's `arm_dispatches` alone.
     fn arm_dispatch_term(&self, field: &str, flag: &str) -> Option<String> {
         let sites: Vec<&ArmDispatch<'_>> = self
             .encode
@@ -8816,42 +8819,39 @@ impl<'a> Plan<'a> {
             .filter(|d| d.carrier.id == field && d.flag.name == flag)
             .filter(|d| d.bits == DispatchBits::Derived)
             .collect();
-        let (carrier, width) = sites.first().map(|d| (d.carrier, d.flag.width))?;
-        let held = |arm: &Arm| {
-            sites.iter().any(|d| match d.site {
+        if sites.is_empty() {
+            return None;
+        }
+        // The bits of the tag of the body's arm that the flag takes, where
+        // `arm` dispatches the flag.
+        let bits = |arm: &Arm, body: &str| -> Option<String> {
+            let site = sites.iter().find(|d| match d.site {
                 UseSite::Arm { tag } => arm.value == Some(tag),
                 UseSite::Default => arm.value.is_none(),
                 UseSite::Embed { .. } => false,
-            })
-        };
-        // The bits of the tag of the body's arm that the flag takes.
-        let bits = |arm: &Arm, body: &str| {
+            })?;
             let tag = format!("{}::tag_of({body})", arm.child.type_name);
-            format!(
+            let width = site.held_mask().map_or(u64::BITS, u64::count_ones);
+            Some(format!(
                 "Some({})",
-                rust_tag_bits(&tag, width, &arm.child.tag, &carrier.sce_type)
-            )
+                rust_tag_bits(&tag, width, &arm.child.tag, &site.carrier.sce_type)
+            ))
         };
         // In the entry of an arm (docs/adr/0171) the arm is the entry's, and
         // its body the entry's own.
         if let Some((_, arm)) = self.fixed() {
-            return Some(if held(&arm) {
-                bits(&arm, "body")
-            } else {
-                "None".to_string()
-            });
+            return Some(bits(&arm, "body").unwrap_or_else(|| "None".to_string()));
         }
         let arms = self.arms();
         let mut cases: Vec<String> = arms
             .iter()
-            .filter(|arm| held(arm))
-            .map(|arm| {
-                format!(
-                    "{}{} => {}",
+            .filter_map(|arm| {
+                let bits = bits(arm, "_b")?;
+                Some(format!(
+                    "{}{} => {bits}",
                     arm.cfg_prefix(),
                     self.arm_pattern(arm),
-                    bits(arm, "_b")
-                )
+                ))
             })
             .collect();
         // An arm a build crosses holds no body to dispatch.
@@ -10166,9 +10166,9 @@ impl Derived {
                     FlagValue::Number => {
                         // A number the flag's bit-range cannot hold is not a
                         // frame. Where the grammar bounds it within the bits (a
-                        // known arm's tag, a parent's tag masked to them, a
-                        // count held to its list's bound), there is nothing to
-                        // check.
+                        // known arm's tag, a parent's tag of a body that holds
+                        // none past them, a count held to its list's bound),
+                        // there is nothing to check.
                         if plan
                             .encode
                             .totality
