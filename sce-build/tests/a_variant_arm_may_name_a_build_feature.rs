@@ -28,8 +28,10 @@ use sce_build::forge::model::{ForgeDocument, VariantArm};
 use sce_build::forge::parser::parse_forge_with_imports;
 use sce_build::DocumentLabel;
 
-/// A peek-byte variant over a one-bit tag, with `arms` as its children.
-fn peek_variant(arms: &str) -> String {
+/// A peek-byte variant over a tag of `tag_bits` bits, with `arms` as its
+/// children. A catch-all stands beside arms that leave it a tag, so a variant
+/// that has one is given a bit more than its arms name.
+fn peek_variant(tag_bits: u32, arms: &str) -> String {
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
@@ -40,7 +42,7 @@ fn peek_variant(arms: &str) -> String {
   <datamodel>
     <sce:variant tag="peek.kind">
       <sce:peek-byte id="peek" sce:type="uint8">
-        <sce:flag name="kind" bit="0" width="1"/>
+        <sce:flag name="kind" bit="0" width="{tag_bits}"/>
       </sce:peek-byte>
 {arms}
     </sce:variant>
@@ -73,6 +75,7 @@ fn arms_of(document: &ForgeDocument) -> &[VariantArm] {
 #[test]
 fn a_feature_reaches_its_arm_and_an_arm_without_one_serializes_as_before() {
     let document = parse(&peek_variant(
+        2,
         r#"      <sce:arm value="0x00" type="codec_peek_arm_a" default="true"/>
       <sce:arm value="0x01" type="codec_peek_arm_b" feature="peek-arm-b2"/>
       <sce:default type="codec_peek_arm_a"/>"#,
@@ -103,7 +106,7 @@ const CATCH_ALL_WITH_A_FEATURE: &str = r#"      <sce:arm value="0x00" type="code
 /// its own words.
 #[test]
 fn the_parser_refuses_a_feature_on_a_catch_all_that_does_not_cross() {
-    let err = refusal(&peek_variant(CATCH_ALL_WITH_A_FEATURE));
+    let err = refusal(&peek_variant(2, CATCH_ALL_WITH_A_FEATURE));
     assert_eq!(
         err.diagnostic_payload().code.as_str(),
         "codec/variant-feature-on-required-arm"
@@ -128,6 +131,7 @@ fn the_parser_refuses_a_feature_on_a_catch_all_that_does_not_cross() {
 #[test]
 fn the_default_arm_may_not_name_a_feature() {
     let err = refusal(&peek_variant(
+        2,
         r#"      <sce:arm value="0x00" type="codec_peek_arm_a" default="true" feature="peek-a"/>
       <sce:arm value="0x01" type="codec_peek_arm_b"/>
       <sce:default type="codec_peek_arm_a"/>"#,
@@ -157,6 +161,7 @@ fn the_default_arm_may_not_name_a_feature() {
 #[test]
 fn a_gated_arm_needs_no_catch_all() {
     let document = parse(&peek_variant(
+        1,
         r#"      <sce:arm value="0x00" type="codec_peek_arm_a" default="true"/>
       <sce:arm value="0x01" type="codec_peek_arm_b" feature="peek-b"/>"#,
     ))
@@ -171,16 +176,41 @@ fn a_gated_arm_needs_no_catch_all() {
     }
 }
 
+/// A build without the feature refuses the gated arm's tag and hands it to no
+/// catch-all (docs/adr/0072 §2), so a catch-all beside arms that name every
+/// tag reaches none in any build, and is refused (docs/adr/0100 §2.2).
+///
+/// Turns red where the parser counts a gated arm's tag as one its arms leave,
+/// as it counts the tags of a refusal under a feature.
+#[test]
+fn a_gated_arm_leaves_no_tag_to_a_catch_all() {
+    let err = refusal(&peek_variant(
+        1,
+        r#"      <sce:arm value="0x00" type="codec_peek_arm_a" default="true"/>
+      <sce:arm value="0x01" type="codec_peek_arm_b" feature="peek-b"/>
+      <sce:default type="codec_peek_arm_a"/>"#,
+    ));
+    assert_eq!(
+        err.diagnostic_payload().code.as_str(),
+        "codec/variant-default-unreachable",
+        "got {:?}",
+        err.error
+    );
+}
+
 /// Names outside `[a-z][a-z0-9-]*`: no Cargo feature in kebab case, or the
 /// same C macro as another name.
 const MALFORMED_NAMES: [&str; 6] = ["", "Peek", "peek_b", "9peek", "-peek", "peek.b"];
 
 fn arm_named(name: &str) -> String {
-    peek_variant(&format!(
-        r#"      <sce:arm value="0x00" type="codec_peek_arm_a" default="true"/>
+    peek_variant(
+        2,
+        &format!(
+            r#"      <sce:arm value="0x00" type="codec_peek_arm_a" default="true"/>
       <sce:arm value="0x01" type="codec_peek_arm_b" feature="{name}"/>
       <sce:default type="codec_peek_arm_a"/>"#
-    ))
+        ),
+    )
 }
 
 /// Where the grammar runs, its pattern on the attribute refuses each.
@@ -231,6 +261,7 @@ fn the_overlay_may_not_make_a_gated_arm_the_default() {
     use sce_build::mesh::deploy::parse_deploy_str;
 
     let mut document = parse(&peek_variant(
+        2,
         r#"      <sce:arm value="0x00" type="codec_peek_arm_a" default="true"/>
       <sce:arm value="0x01" type="codec_peek_arm_b" feature="peek-b"/>
       <sce:default type="codec_peek_arm_a"/>"#,
