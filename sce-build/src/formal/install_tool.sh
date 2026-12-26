@@ -143,10 +143,14 @@ scratch="$(cd "$scratch" && pwd)"
 trap 'chmod -R u+w "$scratch" 2>/dev/null || true; rm -rf "$scratch"' EXIT
 
 # Fetch `$2` into `$3` and admit it by the sha256 `$4`, which the pin of `$1`
-# names.
+# names. A fetch that fails is made again from its start, up to five times,
+# whatever it failed by: `--retry` alone asks again after a timeout and a few
+# statuses of HTTP, and ends at a connection that is reset while it is read
+# (curl's status 56).
 fetch_admitted() {
     local key="$1" from="$2" into="$3" pinned="$4" actual
-    curl --fail --silent --show-error --location --retry 3 --output "$into" "$from" ||
+    curl --fail --silent --show-error --location --retry 5 --retry-all-errors \
+        --output "$into" "$from" ||
         die "curl could not fetch $from"
     actual="$(sha256sum "$into")"
     actual="${actual%% *}"

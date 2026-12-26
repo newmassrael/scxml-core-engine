@@ -1832,6 +1832,64 @@ printf 'tla2tools built in %s\n' "$HOME" >dist/tla2tools.jar
         assert!(!java_program(&held).exists());
     }
 
+    /// Turns red if a fetch whose connection is reset while it is read ends the
+    /// installation, which `--retry` alone lets it do, or if what the cut fetch
+    /// left is any part of what the next one is admitted by.
+    ///
+    /// The host answers the first request with the head of its answer and half
+    /// of the archive, and closes the connection with the request still unread,
+    /// which Linux sends as a reset (RFC 1122, section 4.2.2.13): curl ends that
+    /// transfer with its status 56. It answers the second request whole.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_fetch_whose_connection_is_reset_is_made_again() {
+        use std::io::{BufRead, BufReader, Write};
+
+        let dir = super::super::WorkDir::new("test-reset").expect("a working directory");
+        let version = "21.0.0+1";
+        let archive = tarball(
+            dir.path(),
+            "jdk",
+            &format!("jdk-{version}"),
+            &[("bin/java", "#!/bin/sh\n")],
+        );
+        let bytes = std::fs::read(&archive).expect("read");
+        let host = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+        let pin = JavaPin {
+            version: version.to_string(),
+            url: format!("http://{}/jdk.tar.gz", host.local_addr().expect("bound")),
+            sha256: sha256_of(&archive).expect("read"),
+        };
+        let answers = std::thread::spawn(move || {
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                bytes.len()
+            );
+            let (mut reset, _) = host.accept().expect("the first request");
+            reset.peek(&mut [0]).expect("the request is there");
+            reset.write_all(head.as_bytes()).expect("the head");
+            reset.write_all(&bytes[..bytes.len() / 2]).expect("half");
+            drop(reset);
+
+            let (mut whole, _) = host.accept().expect("the second request");
+            for line in BufReader::new(&whole).lines() {
+                if line.expect("a line of the request").is_empty() {
+                    break;
+                }
+            }
+            whole.write_all(head.as_bytes()).expect("the head");
+            whole.write_all(&bytes).expect("the archive");
+        });
+
+        let place = dir.path().join("java");
+        assert_eq!(
+            install_java(&pin, &place).expect("installed by the second fetch"),
+            Installed::Fetched(place.clone())
+        );
+        answers.join().expect("both requests were answered");
+        assert!(java_program(&place).is_file());
+    }
+
     /// Make `path` a program its owner may run.
     #[cfg(target_os = "linux")]
     fn executable(path: &Path) {
