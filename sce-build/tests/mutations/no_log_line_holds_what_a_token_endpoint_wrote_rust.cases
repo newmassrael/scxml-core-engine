@@ -1,0 +1,22 @@
+# Mutation case for what the reference host logs of a credential whose refresh
+# fails (docs/adr/0150, D5: a secret is in no log line).
+#
+# Run with
+# `scripts/mutate sce-build/tests/mutations/no_log_line_holds_what_a_token_endpoint_wrote_rust.cases`.
+#
+# The oracle reads every line of a refresh whose token endpoint hands back the
+# request it was sent. The case logs what the endpoint wrote where one of the
+# codes of OAuth 2.0 belongs.
+#
+# Anchors are literal slices of the source; an edit that moves one is
+# reported INCONCLUSIVE with the anchor quoted, never as a pass.
+
+mutation_tests -p sce-rust-host-features --test no_log_line_holds_a_secret_of_a_credential
+mutation_targets backends/rust/host-features/src/outbound.rs
+mutation_oracles backends/rust/host-features/tests/no_log_line_holds_a_secret_of_a_credential.rs
+
+mutation_case "a line repeats what the token endpoint wrote" <<'PY'
+edit("backends/rust/host-features/src/outbound.rs",
+     r'''            refusal_code(members.get("error"))''',
+     r'''            members.get("error").and_then(Value::as_str).unwrap_or("")''')
+PY

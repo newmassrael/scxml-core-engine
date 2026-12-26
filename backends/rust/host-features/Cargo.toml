@@ -59,8 +59,9 @@ libc = "0.2"
 # (docs/adr/0109, D14).
 sce-rust-session-store = { path = "../session-store" }
 # The record codec, which `tests/payload_record_cross_language.rs` holds to the
-# deterministic CBOR of the record the vector signs (docs/adr/0109, D9).
-sce-rust-runtime = { path = "../runtime", default-features = false, features = ["std", "record-cbor"] }
+# deterministic CBOR of the record the vector signs (docs/adr/0109, D9), and the
+# log, whose lines `tests/no_log_line_holds_a_secret_of_a_credential.rs` reads.
+sce-rust-runtime = { path = "../runtime", default-features = false, features = ["std", "record-cbor", "log"] }
 
 [lints]
 workspace = true

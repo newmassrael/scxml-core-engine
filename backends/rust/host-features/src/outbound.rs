@@ -717,6 +717,25 @@ fn grant(kind: &CredentialKind, refresh: Option<&Secret>) -> Option<Zeroizing<St
     }
 }
 
+/// The code a token endpoint refuses by (RFC 6749 section 5.2, RFC 8707
+/// section 2), or that it gave none of them: what an endpoint writes in its
+/// place may repeat the secret it was sent, and is logged nowhere.
+fn refusal_code(error: Option<&Value>) -> &'static str {
+    let given = error.and_then(Value::as_str);
+    [
+        "invalid_request",
+        "invalid_client",
+        "invalid_grant",
+        "unauthorized_client",
+        "unsupported_grant_type",
+        "invalid_scope",
+        "invalid_target",
+    ]
+    .into_iter()
+    .find(|code| given == Some(*code))
+    .unwrap_or("and no error code of OAuth 2.0")
+}
+
 /// The token a token endpoint's `response` answers: a `200` whose body is a
 /// JSON object with an `access_token`, a `token_type` of `Bearer`, and an
 /// `expires_in` and a `refresh_token` when it gives them; `None` for any
@@ -735,7 +754,7 @@ fn token_of(name: &str, mut response: HttpResponse) -> Option<Token> {
         sce_rust_runtime::sce_log_info!(
             "credential {name}: the token endpoint answered {} {}",
             response.status,
-            members.get("error").and_then(Value::as_str).unwrap_or("")
+            refusal_code(members.get("error"))
         );
         return None;
     }
