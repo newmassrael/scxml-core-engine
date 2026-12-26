@@ -39,6 +39,14 @@ pub enum Violation {
         construct: Construct,
         rule: Rule,
     },
+    /// A place `rule` writes for `construct`, by the documents, that the
+    /// entry of the two does not name.
+    LocationMissing {
+        module: String,
+        path: Vec<Segment>,
+        construct: Construct,
+        rule: Rule,
+    },
     /// A construct of the documents that `rule` translates and that has no
     /// entry of it.
     ConstructMissing { construct: Construct, rule: Rule },
@@ -111,6 +119,7 @@ impl Violation {
             Violation::PlaceUnnamed { .. } => "place-unnamed",
             Violation::PlaceNamedTwice { .. } => "place-named-twice",
             Violation::LocationDangling { .. } => "location-dangling",
+            Violation::LocationMissing { .. } => "location-missing",
             Violation::ConstructMissing { .. } => "construct-missing",
             Violation::EntryDuplicate { .. } => "entry-duplicate",
             Violation::ConstructDangling { .. } => "construct-dangling",
@@ -162,6 +171,17 @@ impl fmt::Display for Violation {
                 f,
                 "{code}: {module} {}: the entry of {construct} by {rule} names it, and the module \
                  holds no such place",
+                path_text(path)
+            ),
+            Violation::LocationMissing {
+                module,
+                path,
+                construct,
+                rule,
+            } => write!(
+                f,
+                "{code}: {module} {}: {rule} writes it for {construct}, and the entry of the two \
+                 does not name it",
                 path_text(path)
             ),
             Violation::ConstructMissing { construct, rule } => {

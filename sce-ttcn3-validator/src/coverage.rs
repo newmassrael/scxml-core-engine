@@ -11,6 +11,11 @@
 //! - [`entries`]: every construct a rule of §9.2 translates has, for each
 //!   rule [`crate::rules`] requires of it, exactly one entry, and every entry
 //!   names a construct of the documents.
+//! - [`owed`]: every entry names each place its rule writes for its construct
+//!   by a name the documents fix ([`crate::owed`]).
+//!
+//! The modules and the witness are held to each other by the first and to the
+//! documents by the other two, so a definition that neither holds is found.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -19,6 +24,7 @@ use crate::place::Segment;
 use crate::rules::{self, Rule};
 use crate::violation::Violation;
 use crate::witness::{Construct, Witness};
+use crate::{stem, types_module, unit_name};
 
 /// The places the reader found in one module.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -148,13 +154,68 @@ pub fn entries(documents: &Documents, witness: &Witness) -> Vec<Violation> {
     violations
 }
 
+/// The places the locations of one entry name, each with its module.
+type Locations<'w> = BTreeSet<(&'w str, &'w [Segment])>;
+
+/// The violations of the entries of `witness` against the places `documents`
+/// owe their constructs, in `modules`, the modules that parsed. A place inside
+/// a definition its module does not hold is held to nothing: the finding of the
+/// definition stands for it.
+pub fn owed(documents: &Documents, modules: &[ModulePlaces], witness: &Witness) -> Vec<Violation> {
+    let mut named: BTreeMap<(&Construct, Rule), Locations<'_>> = BTreeMap::new();
+    for entry in &witness.entries {
+        let locations = named.entry((&entry.construct, entry.rule)).or_default();
+        for location in &entry.produced {
+            locations.insert((location.module.as_str(), location.path.as_slice()));
+        }
+    }
+
+    let behaviour = unit_name(stem(&documents.suite));
+    let types = types_module(&behaviour);
+    let mut violations = Vec::new();
+    for ((construct, rule), locations) in &named {
+        // A construct that is no node of the documents, and a rule that does
+        // not translate it, are other findings.
+        let Some((document, node)) = documents.node(construct) else {
+            continue;
+        };
+        if !rules::applies(document.nodes[node].kind, *rule) {
+            continue;
+        }
+        let module = if *rule == Rule::E1 {
+            &types
+        } else {
+            &behaviour
+        };
+        let Some(read) = modules.iter().find(|read| read.module == *module) else {
+            continue;
+        };
+        for path in crate::owed::places(documents, document, node, *rule) {
+            let around = &path[..1];
+            let in_a_definition = path.len() > 1;
+            if in_a_definition && !read.places.iter().any(|place| place.as_slice() == around) {
+                continue;
+            }
+            if !locations.contains(&(module.as_str(), path.as_slice())) {
+                violations.push(Violation::LocationMissing {
+                    module: module.clone(),
+                    path,
+                    construct: (*construct).clone(),
+                    rule: *rule,
+                });
+            }
+        }
+    }
+    violations
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
 
     use super::*;
     use crate::documents::tests::Memory;
-    use crate::witness;
+    use crate::{fixture, ttcn3, witness};
 
     const SUITE: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext" version="1.0" sce:kind="test-suite" name="s">
@@ -245,6 +306,104 @@ mod tests {
         let witness = witness_of(&[E1, PARAMETER, CONTROL].join(","));
         let both = modules();
         assert_eq!(places(&both[..1], &witness), Vec::<Violation>::new());
+    }
+
+    /// The places of the fixture's two modules.
+    fn fixture_places() -> Vec<ModulePlaces> {
+        [fixture::TYPES, fixture::BEHAVIOUR]
+            .map(|text| {
+                let module = fixture::module(text);
+                ModulePlaces {
+                    places: ttcn3::places(&module),
+                    module: module.name,
+                }
+            })
+            .into()
+    }
+
+    /// Each place of the fixture its documents fix the name of, left out of its
+    /// module and of the witness with all that stands in it, is the one finding
+    /// of the first check: a type, a template, a component type and its timers,
+    /// a function and its labels. What stands in a definition that is gone is
+    /// not found again.
+    #[test]
+    fn a_place_neither_a_module_nor_its_entry_holds_is_found_once() {
+        let documents = fixture::documents();
+        let whole = fixture::witness_of(&fixture::witness_value());
+        let modules = fixture_places();
+        let checked = |modules: &[ModulePlaces], witness: &Witness| {
+            let mut found = places(modules, witness);
+            found.extend(owed(&documents, modules, witness));
+            found
+        };
+        assert_eq!(checked(&modules, &whole), Vec::<Violation>::new());
+
+        let mut left_out = Vec::new();
+        for read in &modules {
+            for path in &read.places {
+                if matches!(
+                    path.last(),
+                    Some(Segment::Statement(_) | Segment::Alternative(_))
+                ) {
+                    continue;
+                }
+                let mut modules = modules.clone();
+                for other in modules.iter_mut().filter(|m| m.module == read.module) {
+                    other.places.retain(|place| !place.starts_with(path));
+                }
+                let mut witness = whole.clone();
+                for entry in &mut witness.entries {
+                    entry.produced.retain(|location| {
+                        location.module != read.module || !location.path.starts_with(path)
+                    });
+                }
+                let found = checked(&modules, &witness);
+                assert!(
+                    matches!(
+                        found.as_slice(),
+                        [Violation::LocationMissing { module, path: missing, .. }]
+                            if *module == read.module && missing == path
+                    ),
+                    "{path:?}: {found:?}"
+                );
+                left_out.push(path.last().map_or("", Segment::kind));
+            }
+        }
+        assert_eq!(
+            left_out,
+            [
+                "type",
+                "template",
+                "component-type",
+                "timer",
+                "timer",
+                "function",
+                "label",
+                "label"
+            ]
+        );
+    }
+
+    /// A construct whose entry is gone is that finding alone, and an entry
+    /// written twice, each half naming some of the places, names them all.
+    #[test]
+    fn a_construct_with_no_entry_or_two_is_no_finding_of_what_it_is_owed() {
+        let documents = fixture::documents();
+        let modules = fixture_places();
+        let mut witness = fixture::witness_value();
+        let at = fixture::position(&witness, "sce:test-timer 't'", "E4");
+        let entries = witness["entries"].as_array_mut().expect("entries");
+        let mut emptied = entries[at].clone();
+        emptied["produced"] = serde_json::json!([]);
+        entries.insert(at, emptied);
+        let twice = fixture::witness_of(&witness);
+        assert_eq!(owed(&documents, &modules, &twice), Vec::<Violation>::new());
+        witness["entries"]
+            .as_array_mut()
+            .expect("entries")
+            .drain(at..=at + 1);
+        let gone = fixture::witness_of(&witness);
+        assert_eq!(owed(&documents, &modules, &gone), Vec::<Violation>::new());
     }
 
     /// A construct with no entry of a rule it requires; a construct and rule

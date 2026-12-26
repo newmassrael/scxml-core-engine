@@ -16,7 +16,10 @@ use std::path::{Path, PathBuf};
 
 use common::profile_suite::{write_event_schema, write_suite_of_component};
 use sce_build::ttcn3_export::{export_suite, ExportError, Ttcn3Export};
-use sce_ttcn3_validator::{validate, validate_directory, Export, Violation};
+use sce_ttcn3_validator::coverage::{self, ModulePlaces};
+use sce_ttcn3_validator::documents::{Directory, Documents};
+use sce_ttcn3_validator::place::Segment;
+use sce_ttcn3_validator::{ttcn3, validate, validate_directory, witness, Export, Violation};
 
 fn manifest_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -254,6 +257,299 @@ fn a_statement_deleted_from_the_behaviour_module_is_found() {
         ],
         "{}",
         lines(&found)
+    );
+}
+
+/// `text` without the `count` lines from the one that begins with `first`,
+/// which one line does.
+fn without_lines(text: &str, first: &str, count: usize) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    let begins: Vec<usize> = (0..lines.len())
+        .filter(|&index| lines[index].starts_with(first))
+        .collect();
+    let [at] = begins[..] else {
+        panic!("one line begins with {first:?}: {begins:?} of\n{text}");
+    };
+    [&lines[..at], &lines[at + count..]].concat().join("\n")
+}
+
+/// `witness` with no location of what stands at `path` of `module` or in it,
+/// each entry still there; that one location named `path` itself is asserted.
+fn without_locations(
+    mut witness: serde_json::Value,
+    module: &str,
+    path: &serde_json::Value,
+) -> String {
+    let prefix = path.as_array().expect("a path");
+    let mut named = 0;
+    for entry in witness["entries"].as_array_mut().expect("entries") {
+        entry["produced"]
+            .as_array_mut()
+            .expect("produced")
+            .retain(|location| {
+                let at = location["path"].as_array().expect("a path");
+                named += usize::from(location["module"] == module && at == prefix);
+                location["module"] != module || !at.starts_with(prefix)
+            });
+    }
+    assert_eq!(named, 1, "one location of {module} names {path}");
+    serde_json::to_string_pretty(&witness).expect("a witness is JSON")
+}
+
+/// The violations of the export of `suite` that leaves `path` out: the
+/// `count` lines of it from the one that begins with `first`, and each
+/// location of the witness that names it or what stands in it.
+fn left_out(
+    suite: &Path,
+    first: &str,
+    count: usize,
+    path: &serde_json::Value,
+) -> (String, Vec<Violation>) {
+    let export = exported(suite);
+    let in_types = ["type", "external-function"]
+        .iter()
+        .any(|kind| path[0].get(kind).is_some());
+    let module = if in_types {
+        format!("{}_Types", export.suite)
+    } else {
+        export.suite.clone()
+    };
+    let witness = without_locations(witness_of(&export), &module, path);
+    let (types_module, behaviour_module) = if in_types {
+        let changed = without_lines(&export.types_module, first, count);
+        (changed, export.behaviour_module)
+    } else {
+        let changed = without_lines(&export.behaviour_module, first, count);
+        (export.types_module, changed)
+    };
+    let found = violations(suite, &types_module, &behaviour_module, &witness);
+    (module, found)
+}
+
+/// A definition, a member of a component type, a reference to a PTC and an
+/// `execute` that neither the module nor the witness holds, the entry of its
+/// construct still there, is found by what the suite's documents owe
+/// (docs/SCE_TEST_PROFILE.md §9.4, **The validator**, 1).
+#[test]
+fn a_definition_neither_the_module_nor_the_witness_holds_is_found() {
+    let octets = octets_message_suite();
+    for (suite, first, count, path) in [
+        (
+            job_suite(),
+            "type integer int64 (",
+            1,
+            serde_json::json!([{"type": "int64"}]),
+        ),
+        (
+            octets.clone(),
+            "type octetstring octets_16 ",
+            1,
+            serde_json::json!([{"type": "octets_16"}]),
+        ),
+        (
+            octets.clone(),
+            "external function dec_octets_16(",
+            1,
+            serde_json::json!([{"external-function": "dec_octets_16"}]),
+        ),
+        (
+            octets,
+            "type record unreadable_octets {",
+            4,
+            serde_json::json!([{"type": "unreadable_octets"}]),
+        ),
+        (
+            codecs_suite(),
+            "external function enc_codecs_note(",
+            1,
+            serde_json::json!([{"external-function": "enc_codecs_note"}]),
+        ),
+        (
+            codecs_suite(),
+            "import from beacon_types all;",
+            1,
+            serde_json::json!([{"import": "beacon_types"}]),
+        ),
+        (
+            job_suite(),
+            "modulepar uint32 elapsed_limit",
+            1,
+            serde_json::json!([{"modulepar": "elapsed_limit"}]),
+        ),
+        (
+            job_suite(),
+            "modulepar boolean PICS_JOB_RETRY;",
+            1,
+            serde_json::json!([{"modulepar": "PICS_JOB_RETRY"}]),
+        ),
+        (
+            job_suite(),
+            "  timer settle;",
+            1,
+            serde_json::json!([{"component-type": "job_tester"}, {"timer": "settle"}]),
+        ),
+        (
+            job_suite(),
+            "  var helper v_helper := null;",
+            1,
+            serde_json::json!([{"function": TESTER}, {"local": "v_helper"}]),
+        ),
+        (
+            job_suite(),
+            "function f_helper() runs on helper {",
+            10,
+            serde_json::json!([{"function": "f_helper"}]),
+        ),
+        (
+            job_suite(),
+            "testcase completes_in_time()",
+            4,
+            serde_json::json!([{"testcase": "completes_in_time"}]),
+        ),
+        (
+            job_suite(),
+            "  if (PICS_JOB_TIMEOUT and PICS_JOB_RETRY) {",
+            3,
+            serde_json::json!([{"control": "job_suite"}, {"statement": 0}]),
+        ),
+    ] {
+        let (module, found) = left_out(&suite, first, count, &path);
+        assert_eq!(
+            codes(&found),
+            ["location-missing"],
+            "{first}: {}",
+            lines(&found)
+        );
+        let place = format!("location-missing: {module} {path}: ");
+        assert!(lines(&found).starts_with(&place), "{}", lines(&found));
+    }
+}
+
+/// The local a receive branch stores its message in, left out of the function
+/// and of the witness, its entry with it, which no table of the rules requires:
+/// the branch that stores in it is found.
+#[test]
+fn a_message_stored_in_no_local_of_its_function_is_found() {
+    let suite = job_suite();
+    let export = exported(&suite);
+    let behaviour = without_lines(
+        &export.behaviour_module,
+        "  var job_status v_job_status;",
+        1,
+    );
+    let mut witness = witness_of(&export);
+    let entries = witness["entries"].as_array_mut().expect("entries");
+    let before = entries.len();
+    entries.retain(|entry| entry["construct"]["node"] != "received job_status");
+    assert_eq!(entries.len() + 1, before, "one local of a received message");
+    let witness = serde_json::to_string_pretty(&witness).expect("a witness is JSON");
+    let found = violations(&suite, &export.types_module, &behaviour, &witness);
+    assert_eq!(codes(&found), ["form"], "{}", lines(&found));
+    assert!(
+        lines(&found).contains("stores its message in 'v_job_status'"),
+        "{}",
+        lines(&found)
+    );
+}
+
+/// Every place of every export of the fixtures that has a name is owed: left
+/// out of its module and of the witness with all that stands in it, it is the
+/// one finding of the first check. The local of a received message is the
+/// second check's, by the branch that stores in it.
+#[test]
+fn every_named_place_of_the_exports_is_owed_by_the_documents() {
+    let mut kinds: Vec<&'static str> = Vec::new();
+    for suite in suites() {
+        let export = exported(&suite);
+        let directory = suite.parent().expect("a directory").to_path_buf();
+        let file = suite.file_name().expect("a file").to_string_lossy();
+        let documents = Documents::read(&Directory::new(directory), &file)
+            .unwrap_or_else(|error| panic!("{}: {error}", suite.display()));
+        let whole = witness::read(&export.witness).expect("a witness");
+        let types_name = format!("{}_Types", export.suite);
+        let modules: Vec<ModulePlaces> = [&export.types_module, &export.behaviour_module]
+            .into_iter()
+            .map(|text| {
+                let module = ttcn3::parse(text).expect("a module");
+                let mut places = ttcn3::imports(&module, &types_name);
+                places.extend(ttcn3::places(&module));
+                ModulePlaces {
+                    module: module.name,
+                    places,
+                }
+            })
+            .collect();
+        for entry in &whole.entries {
+            if entry.construct.node.starts_with("received ") {
+                continue;
+            }
+            for location in &entry.produced {
+                let last = location.path.last().expect("a place has a path");
+                if matches!(
+                    last,
+                    Segment::Statement(_)
+                        | Segment::Then(_)
+                        | Segment::Else(_)
+                        | Segment::Alternative(_)
+                ) {
+                    continue;
+                }
+                let stands = |module: &str, path: &[Segment]| {
+                    module != location.module || !path.starts_with(&location.path)
+                };
+                let mut modules = modules.clone();
+                for read in &mut modules {
+                    let ModulePlaces { module, places } = read;
+                    places.retain(|path| stands(module, path));
+                }
+                let mut witness = whole.clone();
+                for entry in &mut witness.entries {
+                    entry
+                        .produced
+                        .retain(|location| stands(&location.module, &location.path));
+                }
+                let mut found = coverage::places(&modules, &witness);
+                found.extend(coverage::entries(&documents, &witness));
+                found.extend(coverage::owed(&documents, &modules, &witness));
+                assert!(
+                    matches!(
+                        found.as_slice(),
+                        [Violation::LocationMissing { module, path, construct, rule }]
+                            if *module == location.module
+                                && *path == location.path
+                                && *construct == entry.construct
+                                && *rule == entry.rule
+                    ),
+                    "{} {:?}:\n{}",
+                    suite.display(),
+                    location.path,
+                    lines(&found)
+                );
+                kinds.push(last.kind());
+            }
+        }
+    }
+    kinds.sort_unstable();
+    kinds.dedup();
+    assert_eq!(
+        kinds,
+        [
+            "component-type",
+            "control",
+            "external-function",
+            "function",
+            "import",
+            "label",
+            "local",
+            "modulepar",
+            "port",
+            "port-type",
+            "template",
+            "testcase",
+            "timer",
+            "type",
+            "var",
+        ]
     );
 }
 
@@ -849,9 +1145,9 @@ fn a_codec_function_of_a_type_no_system_port_carries_is_found() {
 
 /// docs/adr/0102, section 1.4 (E16): the behaviour module imports each
 /// consumer's module a binding names. An import of a module no binding names
-/// is the wrong form of its place; a bound module the behaviour module does
-/// not import leaves the suite's E16 entry naming a place no module holds,
-/// and is found as the import the entry owes.
+/// is a place no entry names, and the wrong form of one the suite's E16 entry
+/// names; a bound module the behaviour module does not import leaves that
+/// entry naming a place no module holds.
 #[test]
 fn an_import_of_a_consumer_module_is_held_to_the_bindings() {
     let found = codecs_changed(
@@ -863,15 +1159,10 @@ fn an_import_of_a_consumer_module_is_held_to_the_bindings() {
     );
     assert_eq!(
         codes(&found),
-        ["form", "location-dangling", "place-unnamed"],
+        ["location-dangling", "place-unnamed"],
         "{}",
         lines(&found)
     );
     let found = codecs_changed(("", ""), ("import from beacon_types all;\n", ""));
-    assert_eq!(
-        codes(&found),
-        ["form", "location-dangling"],
-        "{}",
-        lines(&found)
-    );
+    assert_eq!(codes(&found), ["location-dangling"], "{}", lines(&found));
 }

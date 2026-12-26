@@ -255,6 +255,29 @@ pub enum Detail {
     StopTimer { timer: String },
 }
 
+impl Detail {
+    /// The name the element declares, where it declares one.
+    pub fn declared(&self) -> Option<&str> {
+        match self {
+            Detail::ModuleParameter { id, .. }
+            | Detail::Port { id, .. }
+            | Detail::Timer { id, .. }
+            | Detail::Variable { id, .. }
+            | Detail::Invoke { id, .. } => Some(id),
+            Detail::Feature { name } => Some(name),
+            Detail::Bare
+            | Detail::Execute { .. }
+            | Detail::Transition { .. }
+            | Detail::Send { .. }
+            | Detail::Assign { .. }
+            | Detail::Log { .. }
+            | Detail::Setverdict { .. }
+            | Detail::StartTimer { .. }
+            | Detail::StopTimer { .. } => None,
+        }
+    }
+}
+
 /// A declaration of a name and its type, as the document writes the type.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Typed {
@@ -379,6 +402,33 @@ impl CodecView {
     pub fn encode(&self) -> String {
         format!("sce-{}/{}", self.encoding, self.format)
     }
+
+    /// The parameters of the property `entry` is, in declared order: a
+    /// property's name is the same in either case.
+    pub fn params_of<'v>(&'v self, entry: &'v CodecEntry) -> impl Iterator<Item = &'v CodecEntry> {
+        self.entries
+            .iter()
+            .filter(move |held| held.param.is_some() && held.of_the_property(entry))
+    }
+
+    /// Whether the view holds a record of each line of the property `entry`
+    /// is (docs/adr/0102, section 4.1): it is repeated, and a line holds more
+    /// than its one value, a parameter or the values it is cut into.
+    pub fn has_line_record(&self, entry: &CodecEntry) -> bool {
+        entry.param.is_none()
+            && entry.repeated
+            && (entry.separated || self.params_of(entry).next().is_some())
+    }
+}
+
+impl CodecEntry {
+    /// Whether the entry and `other` are of one property.
+    pub fn of_the_property(&self, other: &CodecEntry) -> bool {
+        match (&self.property, &other.property) {
+            (Some(property), Some(other)) => property.eq_ignore_ascii_case(other),
+            _ => false,
+        }
+    }
 }
 
 /// An `<sce:import>`, and the document it names, once read.
@@ -465,6 +515,16 @@ impl Document {
     /// Whether the component invokes a PTC.
     pub fn invokes(&self) -> bool {
         self.links.invokes
+    }
+
+    /// The state of the component's statechart whose construct is the node
+    /// `node`, where it is a state.
+    pub fn state(&self, node: usize) -> Option<&ChartState> {
+        self.statechart
+            .as_ref()?
+            .states
+            .iter()
+            .find(|state| state.node == node)
     }
 
     /// The name of the octets message type the port type lists, where it is
