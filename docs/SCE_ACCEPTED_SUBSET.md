@@ -14367,9 +14367,10 @@ The rest of a participant's rule is stated in the document too (ADR 0199):
   header holds one `<codec>_admission_<set>()` per set, one
   `<codec>_<chain>_rules()` per chain, an identity known under a feature
   compiled under `SCE_FEATURE_<NAME>` (1 unless the build defines it), and,
-  for each chain, `<codec>_<chain>_entries`, `<codec>_<chain>_shows` and one
-  `<codec>_kept_<keep>` per kept identity. A chain placed by identity is
-  refused by its `place`, as below.
+  for each chain, `<codec>_<chain>_entry_count`, `<codec>_<chain>_entry_at`,
+  `<codec>_<chain>_shows` and one `<codec>_kept_<keep>` per kept identity, each
+  read off the arm of the gate group that holds the chain where one does. A
+  chain placed by identity is refused by its `place`, as below.
 - **Accepted** on the C++ backend (ADR 0229), but for a chain placed by
   identity, as on C11: the cursor carries the admission and the walk judges
   each entry by the runtime's `::SCE::Forge::cursor_admit`. The codec's struct

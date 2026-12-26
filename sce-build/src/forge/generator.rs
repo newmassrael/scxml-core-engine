@@ -28,8 +28,9 @@ mod admission_plan;
 mod arm_dispatch;
 mod c11_admission;
 pub(crate) use c11_admission::{
-    entries_fn as c11_chain_entries_fn, entry_type as c11_chain_entry_type, kept_fn as c11_kept_fn,
-    set_fn as c11_admission_set_fn, shows_fn as c11_chain_shows_fn,
+    entry_at_fn as c11_chain_entry_at_fn, entry_count_fn as c11_chain_entry_count_fn,
+    entry_type as c11_chain_entry_type, kept_fn as c11_kept_fn, set_fn as c11_admission_set_fn,
+    shows_fn as c11_chain_shows_fn,
 };
 pub mod c11_scenario_table;
 mod c11_source;
@@ -21450,6 +21451,8 @@ fn render_codec(
             "c11_admission_entry_points".into(),
             c11_admission::entry_points(
                 m,
+                presenting,
+                &l,
                 imports,
                 &format!("{flag_input_params_decl}{dispatch_tag_param_decl}"),
                 &format!(

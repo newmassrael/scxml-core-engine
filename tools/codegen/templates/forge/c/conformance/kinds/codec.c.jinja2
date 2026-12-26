@@ -357,12 +357,13 @@ static void test_{{ f.name }}(void) {
                 {
                     static const size_t shown_expected[] = { {% if c.shown %}{{ c.shown | join(", ") }}{% else %}0{% endif %} };
                     const size_t shown_len = {{ c.shown | length }}u;
-                    size_t entries_len = 0u;
-                    const {{ c.entry_type }} *entries = {{ c.entries }}(&admitted, &entries_len);
                     size_t shown_at = 0u;
-                    bool shown_same = true;
-                    for (size_t e = 0u; e < entries_len; ++e) {
-                        if ({{ c.shows }}(&entries[e])) {
+                    bool shown_same = {{ c.entry_at }}(&admitted, {{ c.entry_count }}(&admitted)) == NULL;
+                    for (size_t e = 0u; e < {{ c.entry_count }}(&admitted); ++e) {
+                        const {{ c.entry_type }} *entry = {{ c.entry_at }}(&admitted, e);
+                        if (entry == NULL) {
+                            shown_same = false;
+                        } else if ({{ c.shows }}(entry)) {
                             if (shown_at >= shown_len || shown_expected[shown_at] != e) {
                                 shown_same = false;
                             }
@@ -381,7 +382,7 @@ static void test_{{ f.name }}(void) {
 {% if k.place is none %}
                         if (kept != NULL) {
 {% else %}
-                        if (kept == NULL || (size_t)(kept - entries) != {{ k.place }}u) {
+                        if (kept == NULL || kept != {{ c.entry_at }}(&admitted, {{ k.place }}u)) {
 {% endif %}
                             fprintf(stderr,
                                 "FAIL: {{ f.name }} admission {{ admission_index }} by {{ v.set }}: {{ k.keep }} keeps another entry of {{ c.chain }}: %s\n",

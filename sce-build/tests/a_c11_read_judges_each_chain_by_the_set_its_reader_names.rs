@@ -6,9 +6,9 @@
 //! reads and each admission set the document names, each a function of its
 //! header; its read of a participant hands the decode's cursor an admission,
 //! and the walk of the chain judges each entry it reads by the runtime's one
-//! judge, `sce_forge_cursor_admit`; its value answers its entries, whether a
-//! participant's read shows one, and the entry each kept identity's member
-//! names. What each read answers, frame by frame, the C11 conformance harness
+//! judge, `sce_forge_cursor_admit`; its value answers how many entries it
+//! holds and the one at a place, whether a participant's read shows one, and
+//! the entry each kept identity's member names. What each read answers, frame by frame, the C11 conformance harness
 //! holds against `tests/forge/conformance/binary_model.py`.
 
 use std::path::{Path, PathBuf};
@@ -128,9 +128,10 @@ fn c11_judges_each_entry_of_the_walk_where_the_read_is_a_participants() {
     );
 }
 
-/// docs/adr/0180, D6 and docs/adr/0199, D3: the value answers the entries of
-/// the chain, whether a participant's read shows one, and the last entry of
-/// each kept identity, none where the build does not know it.
+/// docs/adr/0180, D6 and docs/adr/0199, D3: the value answers how many entries
+/// of the chain it holds and the one at a place, whether a participant's read
+/// shows one, and the last entry of each kept identity, none where the build
+/// does not know it.
 ///
 /// Turns red where `chain_entry_points` of `c11_admission.rs` keeps another
 /// identity or leaves out the feature's guard.
@@ -141,14 +142,18 @@ fn c11_answers_the_entries_shown_and_kept_of_a_value() {
         &code,
         &[
             "typedef codec_zenoh_ext_entry_t codec_admission_push_extensions_entry_t;",
-            "static inline const codec_admission_push_extensions_entry_t *codec_admission_push_extensions_entries(\
-             const codec_admission_push_t *self, size_t *len) { *len = self->extensions_len; return self->extensions; }",
+            "static inline size_t codec_admission_push_extensions_entry_count(\
+             const codec_admission_push_t *self) { return self->extensions_len; }",
+            "static inline const codec_admission_push_extensions_entry_t *codec_admission_push_extensions_entry_at(\
+             const codec_admission_push_t *self, size_t at) { \
+             return at < self->extensions_len ? &self->extensions[at] : NULL; }",
             "static inline bool codec_admission_push_extensions_shows(const codec_admission_push_extensions_entry_t *entry) {",
             "static inline const codec_admission_push_extensions_entry_t *codec_admission_push_kept_timestamp(\
              const codec_admission_push_t *self) {",
-            "== 0x41u) { kept = &entries[i]; }",
+            "for (size_t at = codec_admission_push_extensions_entry_count(self); at > 0u; --at) {",
+            "== 0x41u) { return entry; } } return NULL; }",
             "codec_admission_push_kept_shm(const codec_admission_push_t *self) { #if SCE_FEATURE_GATED_KNOWN",
-            "== 0x12u) { kept = &entries[i]; } } return kept; #else (void)self; return NULL; #endif }",
+            "== 0x12u) { return entry; } } return NULL; #else (void)self; return NULL; #endif }",
         ],
     );
 }
