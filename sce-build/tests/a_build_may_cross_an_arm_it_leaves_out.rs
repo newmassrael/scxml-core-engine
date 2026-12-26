@@ -167,13 +167,12 @@ fn the_parser_refuses_an_unbuilt_outside_its_two_values() {
 
 /// The `default="true"` arm and the catch-all may name a feature where a build
 /// without it crosses them: every build holds them, as the arm or as its
-/// crossing.
+/// crossing. Of the one-bit tag the catch-all reads the value no arm names.
 #[test]
 fn the_default_arm_and_the_catch_all_may_name_a_feature_they_are_crossed_without() {
     let document = parse(&peek_variant(
         r#"      <sce:arm value="0x00" type="codec_peek_arm_a" default="true" feature="peek-a" unbuilt="cross"/>
-      <sce:arm value="0x01" type="codec_peek_arm_b"/>
-      <sce:default type="codec_peek_arm_a" feature="peek-a" unbuilt="cross"/>"#,
+      <sce:default type="codec_peek_arm_b" feature="peek-b" unbuilt="cross"/>"#,
     ))
     .expect("a crossed default arm and a crossed catch-all parse");
     let arms = arms_of(&document);
@@ -181,11 +180,7 @@ fn the_default_arm_and_the_catch_all_may_name_a_feature_they_are_crossed_without
         arms.iter()
             .map(|a| (a.is_default, a.feature.as_deref(), a.crosses))
             .collect::<Vec<_>>(),
-        [
-            (true, Some("peek-a"), true),
-            (false, None, false),
-            (false, Some("peek-a"), true)
-        ]
+        [(true, Some("peek-a"), true), (false, Some("peek-b"), true)]
     );
 }
 
