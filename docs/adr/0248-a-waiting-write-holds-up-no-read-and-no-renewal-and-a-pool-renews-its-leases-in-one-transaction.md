@@ -1,10 +1,10 @@
 # ADR 0248 — A waiting write holds up no read and no renewal, and a pool renews its leases in one transaction
 
-- Status: Proposed (2026-12-25). D1 to D7 are built. The two tests that show the causes were seen red without them on
-  2026-12-26 ("The tests that show it"). The number of D3 was measured on the same day and stands, and the measurement
-  showed what D7 repairs. It is accepted once it is measured again with D7.
+- Status: Accepted (2026-12-26) by the main session, D7 with it. Proposed on 2026-12-25. D1 to D7 are built. The two
+  tests that show the causes were seen red without them on 2026-12-26 ("The tests that show it"). The number of D3 was
+  measured on that day, and showed what D7 repairs; both were measured again with D7 ("What was measured").
 - Date: 2026-12-25
-- Would amend, once accepted: ADR 0107 D6 (the store contract gains a renewal of many leases, D3, the two kinds of a
+- Amends: ADR 0107 D6 (the store contract gains a renewal of many leases, D3, the two kinds of a
   failure, D4, and the giving back of many leases, D6); ADR 0107 D5 and D6 (a request for a key another process holds,
   D5); ADR 0109 D1 (what a client is answered when the store is away as room is made for it, D4), D10 (when a stop
   reads its deadline, and how many sessions it saves at once, D6) and D16 (what the readiness check reads is held to a
@@ -66,7 +66,7 @@ For a lease of 15 s renewed every 5 s the second bound is the tighter, `N * c < 
 The pool also holds the lock of a session's lease while the store renews it, so the session's own run, which reads its
 fence there before it writes, waits for the store too.
 
-## Decision (proposed)
+## Decision
 
 ### D1. The store reads on a connection of its own
 
@@ -178,9 +178,9 @@ As it stands in the trait it renews one by one, so a store that shares no transa
 stores of the crate and the sealed wrapper implement it, held to the kit.
 
 - **A bound on a transaction.** Reading and renewing one lease in an open transaction took 8 microseconds in a table of
-  100,000 (SQLite of a developer machine, not measured in the product). A thousand then hold the lock for some 8 ms and
-  a commit, and 100,000 sessions are 100 commits, 2.3 s at 14.5 ms, against 24 minutes. The number is an estimate until
-  it is measured, as said below.
+  100,000 (SQLite of a developer machine). A thousand would then hold the lock for some 8 ms and a commit, and 100,000
+  sessions be 100 commits, 2.3 s at 14.5 ms, against 24 minutes. Measured in the product, a transaction of a thousand
+  takes 8 to 15 ms on a disk, its commit counted, and "What was measured" says how many sessions a pool holds with it.
 - **The clock is read for each transaction**, not once for the pass, and the leases that run out first go first.
 - **The pool lets go of the leases' locks while the store works.** It takes the fences due, asks the store, and gives
   each answer back to the session that still holds the fence it was asked for. A session whose lease was released or
@@ -383,7 +383,9 @@ turn, waits for the database while it has it, and lets it go once it has the dat
   be told nothing. The file is made for whoever may write the database, with its permissions, its group and, where the
   process may give a file away, its owner, as SQLite makes the two files of its own.
 - **What it costs.** Some ten calls of the operating system for a transaction, none of which waits for the disk, since
-  nothing is written to the file. Where nobody waits nothing is given up: a pass and a stop last as long as before.
+  nothing is written to the file: about 17 microseconds. A store in memory shows them, since a transaction of one lease
+  is little else there. On a disk the write hides them, and a pass pays them once for a thousand leases ("What was
+  measured"). Where nobody waits nothing else is given up.
 - **What it does not reach.** A process of a build before this one takes no turn, and neither does another program that
   writes the file. Beside either it is as it was.
 
@@ -541,28 +543,70 @@ Beside the two, in the crates themselves:
   the turn leaves it free (`a_process_killed_while_it_has_the_turn_leaves_it_free`). What three processes leave each
   other is measured and not tested, since no clock may decide a test.
 
-## What is measured before this is accepted
+## What was measured
 
-The number of leases a transaction renews, by a measurement over a store on a disk, once D3 stands. It is a program of
-its own in `tests/server`, `measure_lease_renewals`, so that no run of the suite pays for it; a test runs it small, for
-what holds on any machine. Its procedure is in `docs/SCE_SERVER_DEPLOY.md` beside that of the group commit (ADR 0109,
-D15), and its table goes there. It says first what a pass of a pool takes that holds 1, 100 and 1,000 sessions, in
-memory and on a disk, with a transaction for each lease and with one for all. Then it renews 100,000 leases again and
-again while sessions are saved through the same store, and while two other processes save sessions into the same file.
-For 1, 100, 300, 1,000, 3,000 and 10,000 leases a transaction it reports:
+The number of leases a transaction renews (D3), and what the processes of one file leave each other (D7), over a store
+on a disk and one in memory. The program is `measure_lease_renewals` of `tests/server`, on its own so that no run of the
+suite pays for it; a test runs it small, for what holds on any machine. `docs/SCE_SERVER_DEPLOY.md` section 3.1 has its
+procedure, beside that of the group commit (ADR 0109, D15), and its whole table. It says first what a pass of a pool
+takes that holds 1, 100 and 1,000 sessions, with a transaction for each lease and with one for all. Then it renews
+100,000 leases again and again while sessions are saved through the same store, and while other processes save sessions
+into the same file without a pause. For 1, 100, 300, 1,000, 3,000 and 10,000 leases a transaction it reports what a
+transaction takes with nothing beside it, what a save waits in the pool's process and in the others, and the leases
+renewed in a second.
 
-- what a transaction takes with nothing beside it;
-- what a checkpoint takes, against the same with no renewal beside it, in the pool's process and in the others: the
-  median, the 99th of a hundred, and the longest;
-- the same with no renewal beside it while the pool's process saves without a pause;
-- the leases renewed in a second.
+**How the number is chosen** was said before it was measured. It is the largest whose transaction lasts no more than
+twice as long as one that renews a single lease, so that a checkpoint waits for about one commit more than it would
+have; and with it 100,000 leases are renewed within 7.5 s, what a lease of 15 s renewed every 5 s leaves.
 
-How the number is chosen is said before it is measured. It is the largest whose transaction lasts no more than twice as
-long as one that renews a single lease, so that a checkpoint waits for about one commit more than it would have; and
-with it 100,000 leases are renewed within 7.5 s, what a lease of 15 s renewed every 5 s leaves. By the estimate above
-that is some 400 on the disk whose commit takes 3.4 ms and some 1,800 at 14.5 ms. A number below a thousand does no
-harm: at 400, 100,000 sessions are 250 commits, 1.7 s on the first of the two disks. If no number meets both, D3 is not
-accepted as it stands.
+**A thousand is that number.** In four runs of 2026-12-26 a transaction of one lease took 5 to 10 ms on the disk and one
+of a thousand 8 to 15 ms, less than twice as long each time. One of three thousand, which two of the runs asked for,
+lasted 2.1 and 2.3 times as long.
+
+**100,000 leases within 7.5 s** hang on who else writes the file:
+
+- In the first run, before D7, they took 2.46 s, one other process beside it. That process paid for it: its saves
+  waited for 3 s at the 99th of a hundred, and one failed. The number is not to be counted on.
+- With two others that write without a pause, and the pool's own saves, they took 8.1 s and 13.2 s with D7 and 11 s
+  without it. That is past the 7.5 s. Three thousand a transaction would have come to 3.1 s there and fails the first
+  half; a thousand stands, since the first half is what a checkpoint waits for whatever the load.
+
+So a pool renews 7,600 to 12,300 leases a second beside two such processes, and **holds 50,000 sessions** within the
+7.5 s. With the file to itself a transaction of a thousand takes some 10 ms, which is 700,000 in that time, and
+`sessions.max_live` comes first. A pool that is to hold more than 50,000 beside such a load has a longer lease:
+`docs/SCE_SERVER_DEPLOY.md` section 6 says how to choose it. With a transaction for each lease the same load leaves 16
+to 34 leases a second, some 120 to 250 sessions.
+
+**What two processes that write without a pause leave a third** is what D7 was measured by, before it and with it, in
+two runs of the same arguments. A save in either of the two, in milliseconds, and the saves of theirs that failed. The
+first row of each place renews nothing while the third saves without a pause as well; the others renew that many leases
+a transaction:
+
+| Place | Beside it | Median, before | with D7 | 99th of a hundred, before | with D7 | Longest, before | with D7 | Failed, before | with D7 |
+|---|---|---|---|---|---|---|---|---|---|
+| memory | saves | 3.2 | 1.2 | 2,841 | 8.1 | 3,343 | 28.6 | 0 | 0 |
+| memory | 1 | 3.2 | 0.1 | 1,942 | 7.0 | 2,458 | 16.6 | 0 | 0 |
+| memory | 1,000 | 2,042 | 2.3 | 3,359 | 10.8 | 4,182 | 38.7 | 0 | 0 |
+| disk | saves | 5,011 | 23.2 | 5,028 | 78.7 | 5,029 | 2,668 | 3 | 0 |
+| disk | 1 | 92.7 | 24.1 | 5,035 | 119.9 | 5,054 | 173.6 | 4 | 0 |
+| disk | 1,000 | 31.8 | 24.7 | 3,282 | 229.8 | 4,889 | 1,747 | 0 | 0 |
+
+No save failed with D7, in these or in the 16 rows of the whole table. The longest ones left on the disk are the disk's:
+with nothing renewed at all one of 1,306 ms was seen, and a transaction with nothing beside it once took 8.7 s.
+
+**What a turn costs** shows in memory, where a transaction is little else:
+
+| In memory | Before | With D7 |
+|---|---|---|
+| A transaction of one lease with nothing beside it | 0.011 ms | 0.021 ms |
+| A pass over 1,000 leases, each renewed by itself | 11.7 ms | 28.3 ms |
+| The same pass in one transaction | 2.23 ms | 2.23 ms |
+| Leases renewed in a second, one a transaction | 77,789 | 28,678 |
+| Leases renewed in a second, 1,000 a transaction | 334,693 | 235,685 |
+
+That is about 17 microseconds a transaction. The machine was loaded in both runs, and not alike, so a difference of less
+than a half says little. On a disk the write hides it. A pass pays it once for a thousand leases, and the group commit
+once for a batch.
 
 ## Alternatives rejected
 
