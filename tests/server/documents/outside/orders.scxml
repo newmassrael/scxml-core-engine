@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  The orders of a deployment that is kept in step with a tracker both ways
+  (docs/adr/0243): a session per order, placed by a client. That it was placed
+  is a fact of its journal, which order_out.scxml carries to the tracker and
+  board.scxml reads. Who asks for an order that is placed is answered as the
+  first was.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="open" datamodel="sce-static" name="orders">
+  <sce:import kind="event-schema" src="order_place.scxml" as="Place"/>
+  <sce:import kind="event-schema" src="order_answer.scxml" as="Answer"/>
+  <sce:import kind="event-schema" src="order_placed.scxml" as="Placed"/>
+
+  <state id="open">
+    <transition event="service.request.place" target="placed">
+      <send type="sce:journal" event="order.placed">
+        <param name="order" expr="_event.data.order"/>
+        <param name="title" expr="_event.data.title"/>
+      </send>
+      <send target="#client" event="service.response.place">
+        <param name="order" expr="_event.data.order"/>
+      </send>
+    </transition>
+  </state>
+
+  <state id="placed">
+    <transition event="service.request.place">
+      <send target="#client" event="service.response.place">
+        <param name="order" expr="_event.data.order"/>
+      </send>
+    </transition>
+  </state>
+</scxml>

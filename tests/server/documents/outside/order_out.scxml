@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  The way out (docs/adr/0243, D5 and D6): a session per order that carries each
+  order placed to the tracker, once, and says in its own journal what came of
+  it.
+
+  In ready it takes the next entry of the journal orders (sce:takes). In
+  carrying it makes the seam's call for that entry (sce:for): every start of the
+  call for one entry is one request to the tracker, under one key, whether a
+  restart starts it again or waiting does after an answer that is expected to
+  pass. No state that takes the journal is active with the call, so the entry it
+  is made for is the one it answers.
+
+  A deployment waits longer before it asks again than this one, whose tracker
+  is in the test's process.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="ready" datamodel="sce-static" name="order_out">
+  <sce:import kind="enum" src="create_outcome.scxml" as="create_outcome"/>
+  <sce:import kind="event-schema" src="order_placed.scxml" as="Placed"/>
+  <sce:import kind="event-schema" src="item_created.scxml" as="Created"/>
+  <sce:import kind="event-schema" src="item_not_created.scxml" as="NotCreated"/>
+  <sce:import kind="seam" src="tracker.scxml" as="tracker"/>
+  <datamodel>
+    <data id="order" sce:type="string[32]" expr="''"/>
+    <data id="title" sce:type="string[64]" expr="''"/>
+  </datamodel>
+
+  <state id="ready" sce:takes="orders">
+    <transition event="order.placed" target="carrying">
+      <assign location="order" expr="_event.data.order"/>
+      <assign location="title" expr="_event.data.title"/>
+    </transition>
+  </state>
+
+  <state id="carrying">
+    <invoke type="sce:seam" id="create" sce:operation="tracker.create" sce:for="orders">
+      <param name="order" expr="order"/>
+      <param name="title" expr="title"/>
+    </invoke>
+    <transition event="done.invoke.create" cond="_event.data.outcome === create_outcome.created" target="ready">
+      <send type="sce:journal" event="item.created">
+        <param name="order" expr="order"/>
+        <param name="item" expr="_event.data.item"/>
+      </send>
+    </transition>
+    <transition event="done.invoke.create" cond="_event.data.outcome === create_outcome.unavailable" target="waiting"/>
+    <transition event="done.invoke.create" target="ready">
+      <send type="sce:journal" event="item.not_created">
+        <param name="order" expr="order"/>
+        <param name="outcome" expr="_event.data.outcome"/>
+      </send>
+    </transition>
+    <transition event="error.seam.timeout" target="waiting"/>
+    <transition event="error.seam.contract" target="ready">
+      <send type="sce:journal" event="item.not_created">
+        <param name="order" expr="order"/>
+        <param name="outcome" expr="create_outcome.refused"/>
+      </send>
+    </transition>
+  </state>
+
+  <state id="waiting">
+    <onentry>
+      <send event="again" delay="200ms"/>
+    </onentry>
+    <transition event="again" target="carrying"/>
+  </state>
+</scxml>

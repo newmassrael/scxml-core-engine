@@ -953,8 +953,9 @@ engine, `sce-rust-mesh`'s pool, `sce-rust-session-store`'s `exchanges` and its l
    `a_call_of_a_seam_that_pulls_reads_back_with_its_stream`, `a_valid_time_field_reads_back_marked`,
    `an_operation_that_waits_and_pulls_says_so_on_its_page`.
 
-**Step 7, the worked deployment** (amended 2026-12-27: what a generated server lacked for it. `sce-rust-server`'s
-`exchange` and `seam`, `sce-build`'s `mesh::server_program`; held by
+**Step 7, the worked deployment** (2026-12-27: `tests/server/deployments/outside`, run by
+`an_outside_store_is_kept_in_step_both_ways` of `tests/server`; items 1 to 5 are what a generated server lacked for
+it, in `sce-rust-server`'s `exchange`, `seam` and `credentials` and `sce-build`'s `mesh::server_program`, held by
 `a_seams_world_is_given_the_exchange_where_its_entry_says_so` in `sce-gen-core` and
 `each_call_that_runs_has_a_host_and_the_next_waits_for_one` in `sce-rust-server`):
 
@@ -993,6 +994,23 @@ engine, `sce-rust-mesh`'s pool, `sce-rust-session-store`'s `exchanges` and its l
    `a_credential_names_where_its_secrets_are_and_never_holds_one`, `a_start_gives_the_store_what_the_files_hold`,
    `a_secret_no_request_carries_is_refused_and_not_repeated`, `a_start_takes_back_nothing_a_refresh_obtained`,
    `a_refresh_that_fails_is_logged_by_the_credentials_name`.
+6. **The deployment is four machines and one seam.** `orders` keeps what was ordered, one session an order.
+   `order_out` follows it, one session an order: a state that takes the journal takes the order's entry, the call
+   `tracker.create` is made for that entry (D6), and what came of it is an entry of its own. `tracker_watch`, one
+   session, pulls `tracker.changes` into the stream `items` (D2). `board`, one session, follows the two journals and
+   the stream, and is the read model. Each of its variables is written from the entries of one journal alone, so it
+   ends the same in whatever order entries of different journals reach it.
+7. **The application's code is the seam's body and world and nothing else.** The body reads the tracker's JSON; the
+   world writes its requests and hands them to the exchange. Neither keeps a request, draws a key, repeats a call or
+   holds a token. The tracker is a server of the scenario's own that speaks HTTP: it does what a key asks once, and
+   until the last life it is busy, drops requests and loses answers it owes, while people of its own make items and
+   work on them.
+8. **What the scenario holds.** The server is killed at points of load, checkpoint and delivery and on the clock. At
+   the end the tracker holds one item for each order; each order's session said once what came of it; the stream holds
+   the tracker's log, each change once and in its order; the read model equals the tracker's state. A call that ended
+   left no request behind but the last of each session that carries an entry out (ADR 0150, the amendment of
+   2026-12-27). Every request came with its token, and no other file of the server's directory and no error it
+   reported holds that token in the clear.
 
 **Step 8, the documents** (held by `every_document_a_record_amends_says_it_is_amended`,
 `each_record_adr_0243_amends_says_what_of_it_moved` and
@@ -1007,9 +1025,8 @@ engine, `sce-rust-mesh`'s pool, `sce-rust-session-store`'s `exchanges` and its l
    it says that the write carries what a pull read, with its cursor (D2), and the entries a session left (D6);
    `docs/SCE_ACCEPTED_SUBSET.md` §2.12 says what an `<invoke type="sce:seam">` may be, so it names `sce:observes` and
    `sce:for`.
-4. **"Not built" keeps what is the application's.** The adapter of a stream that is pushed stays there, and the worked
-   deployment of step 7 is named there until that step lands: the pull and the call made for an entry are each held by
-   tests of their own, and by none together.
+4. **"Not built" keeps what is the application's.** The adapter of a stream that is pushed stays there. The worked
+   deployment was named there until step 7 landed.
 
 ## Open questions
 

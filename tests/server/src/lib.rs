@@ -95,6 +95,10 @@
 //! * `a_pulled_entry_holds_from_the_sources_time_of_change` (docs/adr/0243, D4): each entry of
 //!   the stream holds from the moment the source made its change, though the source showed the
 //!   changes out of the order of those moments.
+//! * `an_outside_store_is_kept_in_step_both_ways` (docs/adr/0243, step 7): orders carried out to
+//!   another system over HTTP, each once, and what changes there pulled back into a stream a read
+//!   model follows, by a server killed at every stage of its work while the other one is busy and
+//!   loses answers; at the end both hold the same.
 //! * `an_api_answers_what_one_write_kept` (docs/adr/0238, step 8): a machine that speaks a protocol
 //!   of its own to a client that is not SCE's, over HTTP; the change a request makes and the
 //!   observation that says it are one write, killed at every stage of the session's work; the
@@ -129,6 +133,8 @@
 //! * [`journal`]: the view that follows the ledger's journal, and what reads both back.
 //! * [`pulling`]: the machine that pulls a scripted source into an observed stream, the source,
 //!   which is the body and the world of its seam, and what reads the stream and the cursors back.
+//! * [`outside`]: the other system a deployment is kept in step with, the body and the world of the
+//!   seam that reaches it, and what reads the server's sealed store back.
 //! * [`directory`]: the facts an endpoint for provisioning says of accounts and groups, and a
 //!   reader that follows them.
 //! * [`upgrade`]: the document a server is upgraded between, and the keys its servers are
@@ -153,6 +159,7 @@ pub mod draw;
 pub mod journal;
 pub mod ledger;
 pub mod machines;
+pub mod outside;
 pub mod process;
 pub mod protocol;
 pub mod pulling;

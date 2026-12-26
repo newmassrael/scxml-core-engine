@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  The seam through which this deployment and its tracker are kept in step
+  (docs/adr/0243, D2 and D6). Below it is another system that keeps items,
+  reached over HTTP by the deployment's outbound exchange (docs/adr/0150):
+  `changes` pulls what changed there, and `create` asks it for an item.
+
+  Each world call that asks the tracker something takes the handle of the call
+  it is made for, by whose identity the exchange keeps its request and draws its
+  idempotency key: a call made again, by a restart or by the document, is the
+  same request to the tracker.
+
+  The body reads no more of an answer than its operation names, and it and the
+  world are the one part of this deployment that is no document
+  (tests/server/src/outside.rs).
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="seam" name="tracker">
+  <sce:import kind="enum" src="answered.scxml" as="answered"/>
+  <sce:import kind="enum" src="create_outcome.scxml" as="create_outcome"/>
+  <sce:import kind="enum" src="sce:std/journal/pull_outcome.scxml" as="pull_outcome"/>
+  <sce:import kind="event-schema" src="sce:std/journal/pulled.scxml" as="pulled"/>
+  <sce:import kind="event-schema" src="create_answer.scxml" as="create_answer"/>
+  <sce:import kind="event-schema" src="item_changed.scxml" as="changed"/>
+  <sce:world>
+    <sce:call name="read_changes" result="enum:answered">
+      <sce:param name="asked" type="handle:call"/>
+      <sce:param name="cursor" type="bytes[journal_cursor=1024]"/>
+      <sce:param name="most" type="uint16"/>
+    </sce:call>
+    <sce:call name="post_item" result="enum:answered">
+      <sce:param name="asked" type="handle:call"/>
+      <sce:param name="order" type="string[32]"/>
+      <sce:param name="title" type="string[64]"/>
+    </sce:call>
+    <!-- What the tracker said to the exchange made last. -->
+    <sce:call name="answer" result="string[8192]"/>
+  </sce:world>
+  <sce:operation name="changes" result="record:pulled" waits="true" pull="true" page="changed">
+    <sce:param name="cursor" type="bytes[journal_cursor=1024]"/>
+    <sce:param name="most" type="uint16"/>
+    <sce:returns within="30000000us"/>
+    <sce:require cond="most &gt; 0"/>
+  </sce:operation>
+  <sce:operation name="create" result="record:create_answer" waits="true">
+    <sce:param name="order" type="string[32]"/>
+    <sce:param name="title" type="string[64]"/>
+    <sce:returns within="30000000us"/>
+  </sce:operation>
+</scxml>

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  What the operation create of tracker.scxml answers: what became of the call,
+  and the tracker's id of the item, empty unless the outcome is `created`.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="create_answer"
+       sce:event-name="tracker.create_answer">
+  <sce:import kind="enum" src="create_outcome.scxml" as="create_outcome"/>
+  <datamodel>
+    <data id="outcome" sce:type="enum:create_outcome" sce:direction="in"/>
+    <data id="item" sce:type="string[16]" sce:direction="in"/>
+  </datamodel>
+</scxml>

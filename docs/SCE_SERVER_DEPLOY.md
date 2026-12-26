@@ -131,8 +131,10 @@ outbox through kills of its commit, acknowledgement and expiry, an orderly stop 
 an input killed at every write making one entry of the journal or none, and a follower of many sessions killed again
 and again repeating entries and missing none, two pools on one store sending to each other killed at random points of
 commit and reading, two processes on one store with a lease taken over while envelopes wait in its queue, a send
-past a queue's window refused at admit, and a session that pulls a scripted source, killed at every write and left with
-each change once. It is a test suite, not a guarantee of a deployment's own composition.
+past a queue's window refused at admit, a session that pulls a scripted source, killed at every write and left with
+each change once, and a deployment kept in step with another system both ways (`tests/server/deployments/outside`, the
+worked example of a seam that reaches another server), killed at every stage while the other system loses answers and
+left holding what the other one holds. It is a test suite, not a guarantee of a deployment's own composition.
 
 Not built, and a server must not count on them:
 
@@ -141,9 +143,6 @@ Not built, and a server must not count on them:
   the build generates, from the pages a session's call answers (ADR 0243, D2), and one declared `inbound:` by the
   machine another system's calls reach over a binding (ADR 0238, order step 8). What another system sends in a form no
   binding takes, a webhook, is given to the store through `JournalStore::observe` by an adapter the application writes.
-- A deployment that is kept in step with another system both ways, as a worked example (ADR 0243, step 7 of its order
-  of work). The pull is held by the suite above and the call made for an entry by tests of the Rust backend, each alone;
-  nothing holds the two together in one deployment.
 - What a generated server does not do, each refused where the program is generated (section 2.6): a server in another
   language than Rust; a machine that takes its peers over another transport than `https`, `http_api` and the store, or dials one; one
   that posts notifications or has a model generate, for which the reference host has no adapter; one that runs a script

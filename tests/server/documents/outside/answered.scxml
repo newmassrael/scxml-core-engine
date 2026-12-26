@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  How the tracker answered an exchange of tracker.scxml:
+
+  - `refused`: it refused the request or its credential, or its answer is of no
+    form it states;
+  - `unknown`: the time it keeps the request's key for is over, so asking it
+    again says nothing;
+  - `unavailable`: it gave no answer, or one that says the condition is
+    expected to pass, after the attempts the exchange made;
+  - `gone`: it no longer serves the changes after the cursor it was given;
+  - `served`: it did what it was asked, and `answer` is what it said.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="enum" name="answered" sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="refused" value="0"/>
+      <sce:variant name="unknown" value="1"/>
+      <sce:variant name="unavailable" value="2"/>
+      <sce:variant name="gone" value="3"/>
+      <sce:variant name="served" value="4"/>
+    </data>
+  </datamodel>
+</scxml>

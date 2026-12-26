@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  What became of a call that asks the tracker for an item:
+
+  - `refused`: the tracker refused the request, and asking again is no use;
+  - `unknown`: whether the tracker made the item is not to be learned by asking
+    again, the time it keeps the request's key for being over;
+  - `unavailable`: no answer, or one that says the condition is expected to
+    pass, after the attempts the exchange made; asked again, the call is the
+    same one;
+  - `created`: the tracker holds the item.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="enum" name="create_outcome" sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="refused" value="0"/>
+      <sce:variant name="unknown" value="1"/>
+      <sce:variant name="unavailable" value="2"/>
+      <sce:variant name="created" value="3"/>
+    </data>
+  </datamodel>
+</scxml>

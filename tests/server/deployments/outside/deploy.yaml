@@ -1,0 +1,64 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+#
+# A deployment kept in step with a tracker both ways (docs/adr/0243, step 7 of
+# its order of work, "The worked deployment"): the orders its clients place
+# become items of the tracker, each once, and what changes at the tracker is
+# read back into the stream `items`. `board` follows both.
+#
+# The tracker asks who calls it. The deployment names what is presented to it,
+# `credentials.tracker`, and the server's configuration says where the token
+# is kept. The store is sealed, since it holds the token.
+#
+# The tracker is a server in the test's process, on the one address
+# `destinations` names. A deployment names a public one, over https, and keeps
+# no loopback address in `reaching`.
+#
+# A session of an order is saved and dropped from memory 300 ms after its last
+# event, so that a run loads each many times. A lease lasts longer than a run,
+# so that no live session spends a write on renewing it; a server started again
+# takes its leases over at once, under the same owner.
+version: "1.0"
+topology:
+  store:
+    machines:
+      orders:
+        source: ../../documents/outside/orders.scxml
+        sessions: { key_from: data.order, idle_ms: 300 }
+        journal: true
+        bindings:
+          "#client": { transport: https, listen: "127.0.0.1:9441", authenticator: install, rate: none }
+      order_out:
+        source: ../../documents/outside/order_out.scxml
+        sessions: { key_from: data.order, idle_ms: 300 }
+        follows: [orders]
+        journal: true
+      tracker_watch:
+        source: ../../documents/outside/tracker_watch.scxml
+        sessions: { key_from: none, idle_ms: 300 }
+      board:
+        source: ../../documents/outside/board.scxml
+        sessions: { key_from: none, idle_ms: 300 }
+        follows: [orders, order_out, items]
+    servers:
+      outside:
+        machines: [orders, order_out, tracker_watch, board]
+        lease: { ttl_ms: 600000, renew_every_ms: 300000 }
+        store: sealed
+        stop_within_ms: 20000
+        read_every_ms: 20
+        destinations: [{ url: "http://127.0.0.1:9461", reaching: ["127.0.0.0/8"] }]
+        exchanges: { idempotency_window_ms: 86400000, jitter_pct: 20 }
+        credentials: { tracker: { kind: bearer, origins: ["http://127.0.0.1:9461"] } }
+        seams: { tracker: { body: "crate::outside::Body", world: "crate::outside::World", exchanges: true } }
+        seam_threads: 4
+  phone:
+    machines:
+      client:
+        source: ../../documents/client.scxml
+        bindings:
+          "#orders": { transport: https, url: "http://127.0.0.1:9441", authenticator: install }
+streams:
+  items:
+    schemas: [../../documents/outside/item_changed.scxml]
+    pull: tracker_watch

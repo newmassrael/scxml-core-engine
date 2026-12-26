@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  The way in (docs/adr/0243, D2): one session of the whole deployment that pulls
+  what changed at the tracker into the observed stream items, a page a call. The
+  write that appends a page keeps the cursor past it, so a change is one entry of
+  the stream whenever the process stops. It starts with the server and never
+  ends.
+
+  A cursor the tracker no longer serves is emptied by the platform, and the next
+  pull reads the tracker's whole state. Any other failure is waited out: the
+  cursor is where it was.
+
+  A deployment waits longer between two pulls than this one, whose tracker is in
+  the test's process.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="resting" datamodel="sce-static" name="tracker_watch">
+  <sce:import kind="enum" src="sce:std/journal/pull_outcome.scxml" as="pull_outcome"/>
+  <sce:import kind="seam" src="tracker.scxml" as="tracker"/>
+
+  <state id="resting">
+    <onentry>
+      <send event="tick" delay="100ms"/>
+    </onentry>
+    <transition event="tick" target="pulling"/>
+  </state>
+
+  <state id="pulling">
+    <invoke type="sce:seam" id="pull" sce:operation="tracker.changes" sce:observes="items">
+      <param name="most" expr="8"/>
+    </invoke>
+    <transition event="done.invoke.pull" cond="_event.data.more" target="pulling"/>
+    <transition event="done.invoke.pull" cond="_event.data.outcome === pull_outcome.cursor_expired" target="pulling"/>
+    <transition event="done.invoke.pull" target="resting"/>
+    <transition event="error.seam.contract error.seam.timeout" target="resting"/>
+  </state>
+</scxml>

@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  The read model (docs/adr/0151, D9; docs/adr/0243, D8): one session of the whole
+  deployment that follows what the deployment decided (orders), what it was
+  answered (order_out) and what the tracker says changed (items).
+
+  Each of its variables is written from one of the three alone, so what it holds
+  does not depend on which of them a reader passes first: the item of an order
+  may be read as a change of the tracker before it is read as the answer to the
+  order. The two meet by the tracker's id of the item, which order_out said back.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="reading" datamodel="sce-static" name="board">
+  <sce:import kind="event-schema" src="order_placed.scxml" as="Placed"/>
+  <sce:import kind="event-schema" src="item_created.scxml" as="Created"/>
+  <sce:import kind="event-schema" src="item_not_created.scxml" as="NotCreated"/>
+  <sce:import kind="event-schema" src="item_changed.scxml" as="Changed"/>
+  <datamodel>
+    <!-- The title of each order placed. -->
+    <data id="orders" sce:type="map&lt;string[32], string[64]&gt;[64]"/>
+    <!-- The tracker's item of each order carried there, and the orders it holds none for. -->
+    <data id="carried" sce:type="map&lt;string[32], string[16]&gt;[64]"/>
+    <data id="not_carried" sce:type="set&lt;string[32]&gt;[64]"/>
+    <!-- Every item of the tracker, as its last change left it. -->
+    <data id="items" sce:type="map&lt;string[16], record:Changed&gt;[64]"/>
+  </datamodel>
+
+  <state id="reading">
+    <transition event="order.placed">
+      <sce:put target="orders" key="_event.data.order" expr="_event.data.title"/>
+    </transition>
+    <transition event="item.created">
+      <sce:put target="carried" key="_event.data.order" expr="_event.data.item"/>
+    </transition>
+    <transition event="item.not_created">
+      <sce:put target="not_carried" key="_event.data.order"/>
+    </transition>
+    <transition event="tracker.item_changed">
+      <sce:put target="items" key="_event.data.item" expr="_event.data"/>
+    </transition>
+  </state>
+</scxml>

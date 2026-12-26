@@ -17,7 +17,9 @@ use std::path::Path;
 
 use jsonschema::{Draft, JSONSchema};
 use sce_rust_server::configuration::Configuration;
-use sce_rust_server::declaration::{Accepts, Declaration, HttpsAuthenticator, KeyPinning};
+use sce_rust_server::declaration::{
+    Accepts, Declaration, HttpsAuthenticator, KeyPinning, Presented,
+};
 use sce_server_suite::servers;
 use serde_json::{json, Map, Value};
 
@@ -44,9 +46,9 @@ macro_rules! servers {
 }
 
 /// A server for each thing a declaration may ask of a configuration beside another: an address
-/// alone, a seam's world, the tokens of an API, the keys its documents name, and all the rest at
-/// once.
-const SERVERS: [Server; 5] = servers![ledger, pulling, register, upgrade_2, whole];
+/// alone, a seam's world, the credential its requests present, the tokens of an API, the keys its
+/// documents name, and all the rest at once.
+const SERVERS: [Server; 6] = servers![ledger, outside, pulling, register, upgrade_2, whole];
 
 /// A configuration that states everything `declared` lets one state.
 fn whole(declared: &Declaration) -> Value {
@@ -105,6 +107,20 @@ fn whole(declared: &Declaration) -> Value {
             "symmetric": { "a": secret },
             "mac": { "a": secret },
         });
+    }
+    if !declared.credentials.is_empty() {
+        let credentials: Map<String, Value> = declared
+            .credentials
+            .iter()
+            .map(|credential| {
+                let mut stated = json!({ "secret": secret });
+                if matches!(credential.kind, Presented::Refresh { .. }) {
+                    stated["refresh_token"] = json!({ "variable": "REFRESH_TOKEN" });
+                }
+                (credential.name.to_string(), stated)
+            })
+            .collect();
+        configuration["credentials"] = Value::Object(credentials);
     }
     if !declared.seams.is_empty() {
         let seams: Map<String, Value> = declared
