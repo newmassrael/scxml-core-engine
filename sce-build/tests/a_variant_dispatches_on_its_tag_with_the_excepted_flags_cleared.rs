@@ -183,6 +183,9 @@ fn an_arm_value_with_an_excepted_bit_is_refused_naming_it_without_the_bit() {
     assert!(rule.contains("0x21"), "{rule}");
 }
 
+/// Turns red where `covered_flags` of `codec_roles.rs` answers the flags of a
+/// carrier derived whole alone, or a masked tag's alone, or takes the flag that
+/// is the tag for one the tag covers.
 #[test]
 fn value_on_a_flag_the_tag_covers_is_refused() {
     let flags = FLAGS.replace(
@@ -199,6 +202,28 @@ fn value_on_a_flag_the_tag_covers_is_refused() {
         r#"<sce:flag name="Z" bit="7" value="1"/>"#,
     );
     parse(&entry(TAG, &flags, ARMS, "")).expect("an excepted flag may carry value=");
+
+    // A tag that leaves none out covers it.
+    let (attr, value, rule) = rule_violated(&entry(r#"tag="header""#, &flags, ARMS, ""));
+    assert_eq!((attr.as_str(), value.as_str()), ("value", "1"));
+    assert!(
+        rule.contains(
+            "'header.Z' lies inside the tag of <sce:variant tag=\"header\">, whose arm states its \
+             bits"
+        ),
+        "{rule}"
+    );
+
+    // A flag that is the tag is a bit of a header the value presents, and may
+    // state what its marked arm says.
+    let flags = FLAGS.replace(
+        r#"<sce:flag name="ext_id" bit="0" width="4"/>"#,
+        r#"<sce:flag name="ext_id" bit="0" width="4" value="0x1"/>"#,
+    );
+    let arms = r#"<sce:arm value="0x1" type="qos" default="true"/>
+      <sce:default type="unknown_body"/>"#;
+    parse(&entry(r#"tag="header.ext_id""#, &flags, arms, ""))
+        .expect("the flag a variant is tagged by may carry value=");
 }
 
 #[test]

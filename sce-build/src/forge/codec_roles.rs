@@ -1189,6 +1189,42 @@ impl CodecRoles {
             .collect()
     }
 
+    /// The flags of `model` whose bits no value presents, each with its carrier
+    /// and what states them: a declaration that derives the carrier whole, a
+    /// length, a count or the variant's tag, or a tag that leaves flags out and
+    /// covers this one (docs/adr/0100 §1.1). A flag that is the tag itself, or a
+    /// length itself, is not one: the value presents the carrier, and with it
+    /// the bits the encode writes over.
+    pub fn covered_flags<'m>(
+        &self,
+        model: &'m CodecModel,
+    ) -> Vec<(&'m CodecField, &'m FlagDef, &Derivation)> {
+        let tag = TagPartition::of(model);
+        let flags = model
+            .fields
+            .iter()
+            .flat_map(|carrier| carrier.flags.iter().map(move |flag| (carrier, flag)));
+        flags
+            .filter_map(|(carrier, flag)| {
+                let id = ElementId::Flag {
+                    field: carrier.id.clone(),
+                    flag: flag.name.clone(),
+                };
+                let of_the_tag = tag
+                    .as_ref()
+                    .is_some_and(|tag| tag.field == carrier.id && tag.covers(flag));
+                let own = match self.role_of(&id) {
+                    Some(Role::Derived(by)) if of_the_tag => by
+                        .iter()
+                        .find(|by| matches!(by, Derivation::VariantTag { .. })),
+                    Some(Role::Derived(_) | Role::Presented) | None => None,
+                };
+                let by = self.carrier_by(&id).first().or(own)?;
+                Some((carrier, flag, by))
+            })
+            .collect()
+    }
+
     /// The elements the document fixes that a declaration of another kind
     /// derives too (docs/adr/0100 §3), each with that other derivation: a
     /// length or count field, a variant's tag or a flag it covers, a

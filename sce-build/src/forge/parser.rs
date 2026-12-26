@@ -8816,8 +8816,76 @@ fn parse_codec(
         unbuilt: Vec::new(),
     };
     model.mark_bounds_at_build();
+    validate_codec_covered_flags_state_no_value(&model, label, &datamodel)?;
     Ok(model)
 }
+
+/// docs/adr/0100 §1.1: `value=` states what the carrier a value presents holds
+/// in a flag until the value says otherwise. A flag whose bits the encode writes
+/// from another declaration, the arm of a tag that covers it or the length or
+/// the count its carrier is whole
+/// ([`crate::forge::codec_roles::CodecRoles::covered_flags`]), is in no value,
+/// and a number stated there would be in no frame. The one place that asks it,
+/// from the roles of the one document: no import derives a carrier whole.
+fn validate_codec_covered_flags_state_no_value(
+    model: &CodecModel,
+    label: DocumentLabel<'_>,
+    datamodel: &roxmltree::Node,
+) -> Result<(), Located<ForgeError>> {
+    use crate::forge::codec_roles::Derivation;
+
+    let states_one = |field: &CodecField| field.flags.iter().any(|flag| flag.value.is_some());
+    if !model.fields.iter().any(states_one) {
+        return Ok(());
+    }
+    let roles = crate::forge::codec_roles::classify(model, &[]);
+    let stated = roles
+        .covered_flags(model)
+        .into_iter()
+        .find(|(_, flag, _)| flag.value.is_some());
+    let Some((carrier, flag, by)) = stated else {
+        return Ok(());
+    };
+    let lies = match (by, &model.variant) {
+        (Derivation::VariantTag { .. }, Some(variant)) => {
+            let except = match variant.tag_except.as_slice() {
+                [] => String::new(),
+                names => {
+                    let names: Vec<String> = names
+                        .iter()
+                        .map(|n| format!("{}.{n}", carrier.id))
+                        .collect();
+                    format!(" tag-except=\"{}\"", names.join(" "))
+                }
+            };
+            format!(
+                "the tag of <sce:variant tag=\"{}\"{except}>, whose arm states its bits; the \
+                 default=\"true\" arm's value is their default",
+                carrier.id
+            )
+        }
+        _ => format!(
+            "'{}', which is {}: the encode writes every bit of it, and no value presents one",
+            carrier.id,
+            by.declared_by()
+        ),
+    };
+    let node = field_element(datamodel, &carrier.id);
+    let written = sce_children(&node, "flag")
+        .find(|written| written.attribute("name") == Some(flag.name.as_str()))
+        .unwrap_or(node);
+    Err(located(
+        &written,
+        label.diagnostic_label,
+        ValidationError::AttributeRuleViolated {
+            element: format!("<sce:flag name='{}'>", flag.name),
+            attr: "value".into(),
+            value: flag.value_text.clone(),
+            rule: format!("'{}.{}' lies inside {lies}", carrier.id, flag.name),
+        },
+    ))
+}
+
 /// RFC flag inversion — parse the optional codec-level
 /// `<sce:flag-inputs>` block containing `<sce:flag-input name="X"
 /// width="N"/>` children. Returns an empty `Vec` when the element is
@@ -10254,9 +10322,8 @@ fn parse_codec_variant(
 
     // docs/adr/0100 §1.1: the partition of a tag that leaves flags out. The
     // excepted bits are resolved by the function that resolves a chain's
-    // `entry-id-except`, and refused as it refuses them; an arm's tag, the
-    // `default="true"` arm's included, has none of them set; and a covered
-    // flag, whose bits the arm states, declares no `value=` of its own.
+    // `entry-id-except`, and refused as it refuses them; and an arm's tag, the
+    // `default="true"` arm's included, has none of them set.
     let partition = match (&raw_tag_except, &tag_field) {
         (Some(raw), Some(field_name)) => {
             let refuse = |attr: &str, value: String, rule: String| {
@@ -10321,25 +10388,6 @@ fn parse_codec_variant(
                                  the tag without those bits is {:#x}",
                                 set.join(", "),
                                 arm.value & partition.mask
-                            ),
-                        },
-                    ));
-                }
-            }
-            for flag in partition.covered(carrier) {
-                if flag.value.is_some() {
-                    return Err(located(
-                        &variant_node,
-                        label.diagnostic_label,
-                        ValidationError::AttributeRuleViolated {
-                            element: format!("<sce:flag name='{}'>", flag.name),
-                            attr: "value".into(),
-                            value: flag.value_text.clone(),
-                            rule: format!(
-                                "'{field_name}.{}' lies inside the tag of <sce:variant \
-                                 tag=\"{field_name}\" tag-except=\"{raw}\">, whose arm states \
-                                 its bits; the default=\"true\" arm's value is their default",
-                                flag.name
                             ),
                         },
                     ));
