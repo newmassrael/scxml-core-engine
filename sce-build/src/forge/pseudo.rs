@@ -3661,21 +3661,28 @@ fn render_test_configuration(m: &TestConfigurationModel) -> Vec<Node> {
             ));
         }
         for map in &m.maps {
-            out.line(&format!(
-                "map {} {} system-port {}",
-                text(&map.component),
-                text(&map.port),
-                text(&map.system_port)
-            ));
+            out.line_of(vec![
+                Part::Word(Word::Map),
+                Part::Text(format!(
+                    "{} {} system-port {}",
+                    text(&map.component),
+                    text(&map.port),
+                    text(&map.system_port)
+                )),
+            ]);
             out.nested(|out| {
                 for param in &map.params {
-                    let given = match &param.given {
-                        TestMapValue::Value(value) => format!("value {}", text(value)),
-                        TestMapValue::ModuleParameter(id) => {
-                            format!("module-parameter {}", text(id))
+                    let name = Part::Text(format!("map-param {}", text(&param.name)));
+                    out.line_of(match &param.given {
+                        TestMapValue::Value(value) => {
+                            vec![name, Part::Text(format!("value {}", text(value)))]
                         }
-                    };
-                    out.line(&format!("map-param {} {given}", text(&param.name)));
+                        TestMapValue::ModuleParameter(id) => vec![
+                            name,
+                            Part::Word(Word::ModuleParameter),
+                            Part::Text(text(id).into_owned()),
+                        ],
+                    });
                 }
             });
         }
@@ -3726,18 +3733,14 @@ fn render_test_suite(m: &TestSuiteModel) -> Vec<Node> {
             out.line(&format!("features {}", text(features)));
         }
         for parameter in &m.module_parameters {
-            let mut line = format!(
-                "module-parameter {} {}",
-                text(&parameter.id),
-                parameter.parameter_type
-            );
+            let mut line = format!("{} {}", text(&parameter.id), parameter.parameter_type);
             if parameter.secret {
                 line.push_str(" secret");
             }
             if let Some(value) = &parameter.value {
                 let _ = write!(line, " value {}", text(value));
             }
-            out.line(&line);
+            out.line_of(vec![Part::Word(Word::ModuleParameter), Part::Text(line)]);
             if let Some(description) = &parameter.description {
                 out.nested(|out| out.line(&format!("description {}", text(description))));
             }
@@ -4656,7 +4659,10 @@ fn render_test_component_profile(
         out.line(&line);
     }
     for id in &profile.module_parameters {
-        out.line(&format!("module-parameter {}", text(id)));
+        out.line_of(vec![
+            Part::Word(Word::ModuleParameter),
+            Part::Text(text(id).into_owned()),
+        ]);
     }
 }
 
@@ -6599,6 +6605,79 @@ mod block_heads_carry_their_words_tests {
                 page.lines().any(|l| l == line),
                 "{line:?} is not on the page:\n{page}"
             );
+        }
+    }
+
+    /// docs/SCE_TEST_PROFILE.md §11.6 and §11.8: a configuration's map opens
+    /// the block of what it hands the system adapter and a suite's module
+    /// parameter that of what it is for, each by its word, and a map's value
+    /// names the module parameter it is taken from by the same one. Turns red
+    /// if any of the three lines is raw text.
+    #[test]
+    fn a_map_and_a_module_parameter_open_their_blocks_by_name() {
+        let ko = crate::forge::page::lexicon_named("ko").expect("the Korean lexicon");
+        let endmark = crate::forge::page::shape_named("endmark").expect("the endmark shape");
+        for (name, src, page) in [
+            (
+                "handed_configuration",
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-configuration" name="handed_configuration">
+  <sce:import kind="test-component" src="handed_tester.scxml" as="Tester"/>
+  <sce:import kind="test-port-type" src="handed_port.scxml" as="HandedPort"/>
+  <sce:mtc type="Tester"/>
+  <sce:system-port id="sut" type="HandedPort"/>
+  <sce:map component="mtc" port="sut" system-port="sut">
+    <sce:map-param name="greets" value="true"/>
+    <sce:map-param name="address" module-parameter="device_address"/>
+  </sce:map>
+</scxml>"#,
+                "\
+test-configuration begin handed_configuration
+  mtc Tester
+  system-port sut type HandedPort
+  map begin mtc sut system-port sut
+    map-param greets value true
+    map-param address module-parameter device_address
+  map end
+test-configuration end
+",
+            ),
+            (
+                "described_suite",
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-suite" name="described_suite">
+  <sce:import kind="test-case" src="answers.scxml" as="Answers"/>
+  <sce:module-parameter id="device_address" type="string[64]"
+                        description="Where the device is reached"/>
+  <sce:module-parameter id="answer_limit" type="uint32" value="500"/>
+  <sce:execute test-case="Answers"/>
+</scxml>"#,
+                "\
+test-suite begin described_suite
+  module-parameter begin device_address string[64]
+    description Where the device is reached
+  module-parameter end
+  module-parameter answer_limit uint32 value 500
+  execute Answers
+test-suite end
+",
+            ),
+        ] {
+            let nodes = nodes_of(src, name);
+            assert_every_block_is_closable(&nodes);
+            let written = |lexicon| {
+                endmark
+                    .write(&nodes, lexicon)
+                    .expect("the shape writes the page")
+            };
+            assert_eq!(written(&EN), page);
+            // The word is the lexicon's on every line that spends it.
+            let in_korean = written(ko);
+            assert!(!in_korean.contains("module-parameter"), "{in_korean}");
         }
     }
 
