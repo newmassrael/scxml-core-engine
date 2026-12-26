@@ -275,6 +275,9 @@ type in both directions beside the value of an event schema (TP §12.2).
 
 #### 2.3 A codec failure is `error`
 
+*Amended 2026-12-26 (the last amendment below): the octets of an input that no codec reads are a message of the test
+case and no codec failure. This section holds for a value the test case sends, and for a value an input hands.*
+
 A decode that refuses the octets, that needs more octets than the input holds (`dec_R`'s 2), or that leaves octets
 unread, and an encode that refuses a value, are a codec failure: P13's "a codec or adapter failure", `error`, on both
 sides alike. The failure is recorded as a dynamic error is (TP §12.5): a `verdict-set` with `error` and no reason, of
@@ -294,7 +297,8 @@ run appends a message from the system adapter to its port's queue (TP §12.4 ste
 snapshot of the round; `component` and `port` are the component and its port the system port is mapped to, and
 `value` is the decoded value in the canonical form. It is TCI's event of a message detected at a port (`tliMDetected_m`
 of ES 201 873-6's test logging interface, a name slice D1 checks against the text with the others). It is written for
-every input, an event schema's included, so the native writer has one rule.
+every input, an event schema's included, so the native writer has one rule. (Amended 2026-12-26: of an input no codec
+reads it holds `octets` in place of `value`.)
 
 Without it the two codecs' readings are compared only where a branch takes the message (`message-received`), which is
 after matching: a message that decodes to two values, one of which no template matches, shows as a difference of
@@ -563,7 +567,8 @@ backend the step.
   same value input writes; a value input of a codec type is encoded and decoded (a codec whose decode of its own
   encoding differs is caught by C-2 first); an octets input the codec refuses, one cut short, and one with an octet
   left over each end the test case with `error` at the input's instant, the `verdict-set` of §2.3 written; a send its
-  codec refuses ends it after its `message-sent`.
+  codec refuses ends it after its `message-sent`. (Amended 2026-12-26: the three octets inputs are messages no
+  template matches, held by the acceptance of that amendment.)
 - **C-7. `message-detected`.** All seven log writers write it at the point of §2.4, and the seven runs of
   `answers_the_job` are held to the one expected log, which gains the record
   (`a_test_log_is_held_to_its_wire_schema.rs` and each backend's twin of it).
@@ -663,7 +668,8 @@ Named here as slices of the downstream; DD §13.2 numbers them and may split the
   oracle whole as the content-line binding was.
 - **D7. Octets at the test ports, and the recorder.** The test ports decode each input of a codec type with `dec_R`
   and encode each send with `enc_R` (§2.2), and the trace player hands an octets input to `dec_R` and a value input to
-  `enc_R` then `dec_R`; a codec failure is the dynamic error of §2.3; the logger plugin writes `message-detected`; the
+  `enc_R` then `dec_R`; a codec failure is the dynamic error of §2.3, and an octets input `dec_R` does not read whole is
+  enqueued as an `unreadable_octets` (the amendment of 2026-12-26); the logger plugin writes `message-detected`; the
   recorder of DD §8.1 writes `inputs` and `outputs` of every mapped port (§3).
 - **D8. The encode check** of §2.5, in the lane runner beside C3, reported apart from it.
 
@@ -711,7 +717,8 @@ D6 and D7 need SCE's steps 3 and 5 at the `SCE_PIN` they move to; D8 needs step 
   outcome, not a malformed trace (§2.6).
 - **A decode failure as a message that does not match.** The message would stay at the head of its port's queue and
   block every receive branch of that port (TP §5, a receive examines the head), so the run would end on its guard
-  for a reason it does not name; and ADR 0091 §4 makes a codec failure `error`.
+  for a reason it does not name; and ADR 0091 §4 makes a codec failure `error`. (Chosen after all, with the log naming
+  the octets: the amendment of 2026-12-26.)
 - **The native run decodes inputs and does not encode sends.** A send the TTCN-3 side's encode refuses would end that
   run with `error` and the native run with a verdict, and C3 would report the difference without its cause.
 - **Keeping libical, with its output corrected around it.** A library that does not implement the format would be
@@ -1049,3 +1056,177 @@ and holds the door's refusals. `a_codec_is_a_message_type.rs` holds the views, t
 of a carrier of each size and the words of the refusals,
 `a_test_suite_is_exported_to_ttcn3.rs` the templates and types the export writes, and
 `a_dispatch_on_an_import_holds_wherever_the_import_is_used.rs` the refusals the analysis names.
+
+## Amendment, 2026-12-26: octets no codec reads are a message of the test case
+
+Section 2.3 ends a test case with `error` where an input's octets cannot be decoded. For a conformance suite that is the
+wrong owner: the system under test sent the octets, and whether an answer nobody can read is a `fail` or an `inconc` is
+what the test case is written to say. `error` says that the test case could not be carried out as its documents say
+(docs/adr/0247, D6), and it could. This amendment makes such an input a message that no template matches.
+
+**What the standard says.** The texts are the pinned ones of ADR 0091 answer 2.
+
+- A decode that yields no value is a mismatch and no error. "Encoding attributes also participate in matching in an
+  implicit way, by preventing the decoder to produce an abstract value from the received message" (-1 §22.2.2, NOTE
+  2); the codec answers "the distinct value null" where the octets are not of the type it is asked for (-6
+  §7.3.2.2.1).
+- `p.receive` with no argument "shall remove the message on the top of the incoming port queue (if any)" (-1 §22.2.2,
+  "Receive any message"): it asks for no type, so for no decode.
+- The message is in the queue before anything reads it: the system adapter enqueues it encoded and "the decoding of
+  receivedMessage has to be done in the TE" (-5 §5.5.3.4), and `tliMDetected_m` logs "the received encoded message"
+  (-6 §7.3.4.1.15).
+- Where a behaviour itself asks for a decode, its failure "shall cause a test case error" (-1 §22.2.2, `@decoded`).
+  That is the line this amendment draws too.
+
+**The rule.** It takes the place of section 2.3 for the octets of an input, and of nothing else.
+
+| Case | Before | Now |
+|---|---|---|
+| octets of an input its codec refuses, that end before the message does, or of which some are left | `error` | a message of the port |
+| octets of an input past the bound of the octets message type (amendment of 2026-12-23) | `error` | a message of the port |
+| a value the test case sends that its codec refuses | `error` | unchanged |
+| a value the adapter or a trace hands for a codec type, where its encode or the decode after it refuses | `error` | unchanged: these are no octets the system under test sent |
+| octets for a type that is no codec type, on a port nothing maps, or for a component that is gone | `error` | unchanged |
+
+**The queue.** An entry of a port's queue is a message with its value, or *unreadable octets*: the name of the type the
+adapter said they are of, the octets as they came, and why they could not be read, in the codec's words. It never holds
+the part a decode had read, since a value that stands for half a message is one a template could match. It is appended
+in step 1 of the round (docs/SCE_TEST_PROFILE.md §12.4) in the input's turn, takes one place of the queue, and the
+inputs after it are delivered and decoded each in its own turn, those of the same instant among them.
+
+- A receive with a template does not match it, whatever the template, `<sce:any-value/>` at the root among them: there
+  is no value of the type.
+- A receive any (P2) takes it, as it takes every message.
+- Where no branch takes it, it stands at the head of its queue as any message nothing matches does, and a timer or the
+  guard ends the test case. There is no rule of its own for that.
+
+**No frame is cut.** The octets are kept whole, however many they are, in the queue, in the record and in the trace, so
+their count is the length of what was sent, and a part of a frame never stands where a whole one would. Where the bound
+of the octets message type is what refuses them, the reason beside the record names both lengths, that of the frame and
+the bound: `a frame of 17 octets is past the 16 'octets_16' holds`. A runtime whose storage does not hold the frame ends
+the run by its own bound, as it does for a value it does not hold (docs/SCE_TEST_PROFILE.md §12.6), and keeps no part of
+it; and a system adapter that was given a part of a message alone says that its observation is incomplete, a failure of
+the test system and no message (docs/adr/0247, D6). *Not chosen:* the first octets of a long frame with its length and a
+mark beside them. The record would then hold what nobody sent, and a replay would hand the run another frame.
+
+**What the arm sees: that a message came, and no more.** A message a receive any takes is not stored (-1 §22.2.2,
+restriction d; P4), so its content has no name for the octets, and the arm does not learn whether they could be read. A
+test case that must tell the two apart says so by the order of its arms, with what the profile has: a receive with a
+template of the type whose root is `<sce:any-value/>` takes every message that could be read, and a receive any after it
+is left with those that could not.
+
+    <transition sce:receive="link" sce:test-template="the_answer" target="answered"/>
+    <transition sce:receive="link" sce:test-template="any_frame" target="another_answer"/>
+    <transition sce:receive="link" target="no_frame"/>
+
+A port that takes several codec types has one such arm for each. *Not chosen:* a receive of unreadable octets of its own
+(an attribute, or their octets as `_event.data`). It is no receive of -1, two arms already say it, and a test case that
+judges the octets themselves has the octets message type for its port.
+
+**The log.** `message-detected` and `message-received` hold exactly one of `value` and `octets`, spelled as in the trace
+(section 2.1), with the same `type` either way:
+
+    {"at":"250","component":"mtc","kind":"message-detected","octets":"0300250104","port":"link","type":"frame"}
+
+`octets` in a record says that they could not be read; a message that was read is its value, as section 2.4 has it.
+Every other record is unchanged.
+
+*Why they could not be read stands beside the record and not in it.* C3 compares two logs byte for byte, and each side
+reads with a codec of its own (section 5), whose words and whose first complaint about a frame with two faults are its
+own. A reason in the record would make two codecs that agree, both unable to read, a disagreement, and each malformed
+frame an `error`. It is the rule the `verdict-set` of a dynamic error has (§12.5). So the reason is
+
+- in the protocol of docs/adr/0247, the member `detail` of the `record` frame of a `message-detected`, on the same
+  line as the record it explains, there exactly where that record holds `octets`;
+- in process, a field of the record the sink is handed (`RecordSink`), which the canonical log does not write;
+- in the lines of the result, for a reader.
+
+Whether the octets can be read at all is compared. Two codecs that differ there read the wire differently, and that is
+the disagreement C3 is for.
+
+**The schemas.** `sce-test-log.v1` loses the promise that the two records have a `value`, so the change is not additive.
+The surface is `pre-release`, where such a change lands without a new version (SCE_WIRE_CONTRACTS.md, "Policy while
+`pre-release`", item 1): name and status stay, and its row says what the two records hold. No log written before changes
+but that of a run which met such octets. `sce-test-run-frame.v1` takes the record by reference and gains `detail`. A
+member added there is a new version of the protocol once a program writes it, and none does yet, so this lands before
+the first one does and the protocol stays `sce-test-run.v1`. `sce-test-trace.v1` is unchanged.
+
+**A replay** reads what it reads today. The recorder keeps an input as the octets it came as before anything decodes it,
+unreadable or not, so a trace of such a run holds them, the replay decodes them again and meets the same refusal at the
+same instant: the same log and the same verdict. `check-trace` decodes nothing and is unchanged. A trace recorded before
+this amendment ends at the input that ended its run; replayed now, the run goes on past it to the arm that takes it, or
+to a timer or the guard.
+
+**The export.** The arm is written as it is today, `[guard] p.receive { … }` (E8), and means this by the clause above.
+The port's type gains one line. The exported decode is an external function the test port calls before it enqueues
+(section 2.2), and the queue of the pinned tool holds values of the types the port lists and nothing else, though its
+receive any takes whichever is at the head. So the types module declares, and a port type whose `in` list names a codec
+type or the octets message type lists last,
+
+    type record unreadable_octets { charstring message_type, octetstring octets }
+
+    in unreadable_octets;
+
+The test port enqueues one where `dec_R` answers 1 or 2 or leaves octets, or where the frame is past the bound of the
+octets message type. No template of the suite is of the type, so no receive with a template takes it, and a receive any
+does: the two queues hold the same messages, and the theorem (docs/SCE_TEST_PROFILE.md §9.3) needs no clause about
+decoding. The type is E1 of the first port type, by its unit name, that takes octets in, as the octets message type is
+of the first that lists it, and its line is E3 of each. The manifest states it as a record of no event, no codec
+function is of it, its octets have no bound, and a document whose record would have its name is refused as two types of
+one name are (`test-profile/export-name`). The logger writes its records with `type` from `message_type` and `octets`.
+
+Every port type that takes octets in lists it, whether a system port has the type or not. A `map` asks that the
+component's port type take in all the system port's does (ES 201 873-1 §21.1.1 c), so a line on the system port's type
+alone would make the map of two port types one the standard refuses. On a port that is connected and not mapped no value
+of it comes, and the line changes nothing.
+
+*Not chosen:* the text unchanged and the tool's queue taught to hold a message of no type. That is a change to the tool,
+and an exported suite would then run only on tools that have it.
+
+**Each lane.**
+
+- **Rust** is the one that generates codec messages today, and takes the whole of this. Its queue's entry is one
+  exhaustive type of the two forms; a receive any asks the runtime for a door of its own that returns no message, so
+  the door of a receive with a template still returns one.
+- **Kotlin, C++, Go, Swift, Python, C11** refuse codec messages and the octets message type by name until step 6
+  (`codegen_matrix::CODEC_MESSAGE_BACKENDS`), so no run of theirs meets such octets. Each takes this with its step 6
+  and is held to the logs Rust is held to. On C11 the octets of an entry count against the queue's storage as a value
+  does.
+- **The TTCN-3 executor**, slice D7: the test port and the logger as above, in place of the dynamic error D7 names.
+
+**What it costs.** A receive any that skips what a test case does not care for now skips malformed frames too, where the
+run ended with `error` before; the log shows each. And a frame SCE's codec wrongly refuses now counts against the system
+under test, where `error` pointed at the test system. What answers that is C3, whose second codec reads the same octets,
+and the reason beside the record, which names what was refused.
+
+**The alternative rejected before.** *A decode failure as a message that does not match* was refused because the message
+would block its port until the guard ended the run "for a reason it does not name", and because ADR 0091 section 4 makes
+a codec failure `error`. The log now names the octets at the instant they came; an arm can take them, and a suite that
+has none has decided to wait; and section 4 speaks of faults of the test system, which octets the system under test sent
+are not.
+
+**What changes with it.** §2.2 (what a queue holds), §5.2 and docs/adr/0247's text of it (a codec failure is of a value
+the codec refuses), §11.3 (the bound of the octets message type), §12.4 step 1 and §12.5; ADR 0091 section 4; the
+export's port types and types module (§9.2 E1 and E3, §9.5); docs/adr/0247 D6 (its example "octets its codec does not
+read") and D8 (`detail`); docs/adr/0242 step 7 (the log of a refused frame); the lane's §10.4, §10.5, §12.4 and §14.
+`test-profile/octets-message` stays: a frame is still read by one decoder.
+
+**Acceptance**, in place of C-6 for an input. `sce-build/tests/fixtures/test_profile/unreadable_octets/` holds a message
+of a stream, its length before it, whose body a tag of its first octet picks, and a suite of four test cases over it,
+their traces, logs and records under `runs/unreadable_octets_suite/`: a greeting whose header announces an extension
+that is not there, a carry of its head alone, which reads, a carry whose entry is cut short with a sign of life behind
+it, and the same two before a tester that takes only what reads.
+
+- on a codec of the fixtures, one frame the codec refuses, one that ends inside a body its header announces, one with
+  an octet left over, and on a port of the octets message type one past its bound: each is taken by a receive any, by
+  no receive with a template, not one of `<sce:any-value/>` either, and with neither arm the guard ends the test case
+  with the frame at the head;
+- a frame that cannot be read and a whole one after it at the same instant: a receive any takes the first, and a
+  template matches the second;
+- a send and a value input the codec refuses, and octets for a type that is no codec type: `error`, as before;
+- the record of a frame past the bound holds every octet of it, and the reason beside it names both lengths;
+- each run's record replays to its log and its verdict, byte for byte;
+- the schema refuses a record with both members, with neither, and a `message-sent` with `octets`; the frame of a
+  `message-detected` has `detail` exactly where its record holds `octets`;
+- the export lists the type on the port types named above and on no other, and the validator derives it apart from the
+  exporter.
