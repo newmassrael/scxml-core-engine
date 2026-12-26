@@ -750,8 +750,8 @@ pub const ALGORITHM_TEXT_CALL_BACKENDS: &[Language] = &[Language::Rust];
 /// lent as the `sce_forge_bytes_view_t` the parameter takes, the pointer and
 /// the length the machine's byte string is made of (docs/adr/0187, D3).
 ///
-/// C++ takes the `std::vector<std::uint8_t>` the algorithm answers and holds
-/// it to the variable's bound as any byte string is held, the call failing
+/// C++ takes the `OwnedBytes` of the return's bound the algorithm answers and
+/// holds it to the variable's bound as any byte string is held, the call failing
 /// only where the algorithm declares `may-fail`; a byte string is lent as the
 /// `SCE::Forge::Span<const std::uint8_t>` the parameter takes, a view of the
 /// bytes where the machine holds them (docs/adr/0187, D3 as amended).
@@ -818,8 +818,8 @@ pub const ALGORITHM_BUFFER_CALL_BACKENDS: &[Language] = &[Language::Rust];
 /// every append, and answers `bool` as a byte string's destination does; the
 /// runtime's `sce_forge_algorithm_text_append` family appends a text or a code
 /// point whole or not at all. C++ builds it in a `std::string` of the body's
-/// own, its bound reserved, which grows past it as every buffer of the backend
-/// does, the bound held where the text is taken; the runtime's
+/// own, its bound reserved, which grows past it as no other buffer of the
+/// backend does, the bound held where the text is taken; the runtime's
 /// `SCE::Forge::TextBuffer::appendCodePoint` encodes a code point and
 /// `SCE::Forge::Checked::appendCodePoint` checks it in a `may-fail` body.
 /// Go builds it in the `[]byte` it builds a byte string in, growing as that

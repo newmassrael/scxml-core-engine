@@ -179,13 +179,14 @@ fn expected(language: Language) -> &'static [&'static str] {
             "{ (*out).items[(*out).len++] = sce_item_; }",
         ],
         Language::Cpp => &[
-            "seen.reserve(3);",
-            "his.reserve(7);",
-            "out.reserve(5);",
+            // Each in the frame of the function, its bound in its type.
+            ", 3, ::SCE::Forge::Inline> seen{};",
+            ", 7, ::SCE::Forge::Inline> his{};",
+            ", 5, ::SCE::Forge::Inline> out{};",
             "uint64_t h : his) {",
-            "SCE::Forge::Checked::append(sce_failure_, seen, 3u, ",
-            "SCE::Forge::Checked::append(sce_failure_, his, 7u, static_cast<",
-            "SCE::Forge::Checked::append(sce_failure_, out, 5u, ",
+            "SCE::Forge::Checked::append(sce_failure_, seen, ",
+            "SCE::Forge::Checked::append(sce_failure_, his, static_cast<",
+            "SCE::Forge::Checked::append(sce_failure_, out, ",
         ],
         Language::Go => &[
             ", 0, 3)",

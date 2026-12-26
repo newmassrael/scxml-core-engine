@@ -9489,7 +9489,7 @@ it hands the algorithm the `<symbol>_bytes_t` its machine holds for the call, re
 what was written as a view once the call has answered that it was, and lends a
 byte string as the `sce_forge_bytes_view_t` of its buffer and its length. C++
 lowers the same calls (docs/adr/0187, D3 as amended 2026-12-07): it takes the
-`std::vector<std::uint8_t>` the algorithm answers (out of its `AlgorithmResult`
+`OwnedBytes` of the return's bound the algorithm answers (out of its `AlgorithmResult`
 where it declares `may-fail`), holds it to the variable's bound as it holds any
 byte string, and lends a byte string as the `SCE::Forge::Span<const std::uint8_t>`
 the parameter takes, a view of the bytes where the machine holds them. Every
@@ -9547,8 +9547,10 @@ holds. A C11 machine holds the storage of its calls and of its `<foreach>` copie
 its own `scratch`, a member of the machine, so the machine grows by its largest call
 and its deepest nest of loops, and no function's frame grows with a list's bound
 (`no_c11_frame_grows_with_a_list_bound` compares every frame of the to-do list's
-machine built at two bounds 64 times apart). The C++ backend returns a list in a
-`std::vector` and the others on the heap.
+machine built at two bounds 64 times apart). A C++ algorithm holds the lists and the
+byte string it builds in its own frame and returns one by value, so what it stands on
+grows with their bounds (docs/adr/0086, section 16.12), and the others return a list
+on the heap.
 `sce-build/tests/a_limit_moves_every_bound_that_names_it.rs`
 holds all of this, the text of a schema's field among it
 (`a_name_moves_the_text_a_schema_field_holds`) and a codec field's bound

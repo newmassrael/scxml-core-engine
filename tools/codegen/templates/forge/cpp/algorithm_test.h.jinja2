@@ -10,8 +10,8 @@
    TU. Each row's arguments are literals of the parameters' types, a byte string
    a `SCE::Forge::Span<const std::uint8_t>` over a `std::array` the row declares
    (`decls`), per RFC §synth-5-J-5 (cpp `algorithm_param_type` arm). A text or a
-   byte string the algorithm returns is its `std::string` or `std::vector`,
-   compared whole. A `may-fail` row reads the value only where the result holds
+   byte string the algorithm returns is its `std::string` or the `OwnedBytes` of
+   its bound (docs/adr/0086, section 16.12), compared whole. A `may-fail` row reads the value only where the result holds
    one.
 
    The sidecar holds the rule set of docs/adr/0236 (D1, D5), as every file a
@@ -58,7 +58,7 @@ template <typename Report> std::uint32_t {{ name }}(Report &report) {
 {% else %}
         const {{ return_type }} actual = {{ call }};
 {% endif %}
-        const {{ return_type }} expected{% if return_kind == "scalar" %} = {{ tv.expected }}{% else %}{{ tv.expected }}{% endif %};
+        const {{ return_type }} expected{% if return_kind == "scalar" %} = {{ tv.expected }}{% elif return_kind == "bytes" and tv.expected_len %} = {{ return_type }}::literal({{ tv.expected }}){% else %}{{ tv.expected }}{% endif %};
 {% if compared_as %}
 {% set differs %}static_cast<{{ compared_as }}>(actual) != static_cast<{{ compared_as }}>(expected){% endset %}
 {% else %}

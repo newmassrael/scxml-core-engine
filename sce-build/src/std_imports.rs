@@ -244,6 +244,7 @@ pub(crate) const C11_FORGE_ALGORITHM_HEADER: &str = "sce/c/forge/algorithm.h";
 /// which a C++ text names it.
 const CPP_FORGE_ALGORITHM_NAMES: &[&str] = &[
     "Checked",
+    "Proven",
     "TextBuffer",
     "Wrapping",
     "Saturating",
@@ -652,6 +653,11 @@ mod tests {
         // family, so a body that names no other operation still includes it.
         assert!(cpp_uses_forge_algorithm(
             "return SCE::Forge::Lattice::max<std::uint32_t>(a, 1);"
+        ));
+        // An append proven to find room is the header's `Proven` family, which a
+        // body that declares no `may-fail` names with no other of its members.
+        assert!(cpp_uses_forge_algorithm(
+            "SCE::Forge::Proven::append(out, code);"
         ));
         assert!(c_uses_forge_algorithm(
             "return sce_forge_lattice_min_i8(x, y);"

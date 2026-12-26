@@ -63,7 +63,8 @@ bounded storage. A survey of the tree on 2026-11-03 found the following.
   no refusal guards the bound. A bare-metal host that calls such an algorithm at a large bound overflows its stack
   silently.
 - **The heap backends are not affected.** C++ (`std::vector`), Go, Kotlin, Python and Swift return a handle to a
-  heap container; the return moves the handle.
+  heap container; the return moves the handle. *Amended 2026-12-26 by ADR 0086 section 16.12: a C++ algorithm holds
+  its lists in its own frame and returns one by value, and what stands on a stack at once is held to a budget.*
 - **A list-returning call is always a whole statement.** A statechart takes a returned list only as the whole
   expression of an `<assign>` to a list variable (SCE_ACCEPTED_SUBSET §2.15: "The call is the whole of the
   expression"), and an algorithm hands another algorithm only scalars and records. So two calls that return lists

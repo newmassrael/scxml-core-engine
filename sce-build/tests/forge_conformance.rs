@@ -27634,7 +27634,9 @@ fn c11_include_args() -> Result<[String; 2], String> {
 
 /// C++ COBS run gate, at the `-std=c++17` a consumer builds the generated code
 /// at (docs/adr/0059). An algorithm's `bytes` parameter is the runtime's
-/// `SCE::Forge::Span`, so the driver hands it the case's `std::vector`.
+/// `SCE::Forge::Span`, so the driver hands it the case's `std::vector`; what it
+/// answers is compared with one as well. The last case is the overflow, as the
+/// C11 gate states it.
 fn run_cobs_vectors_cpp(dir: &std::path::Path, test_id: &str) -> Result<(), String> {
     if lacks(test_id, "g++") {
         return Ok(());
@@ -27668,6 +27670,15 @@ fn run_cobs_vectors_cpp(dir: &std::path::Path, test_id: &str) -> Result<(), Stri
          \x20           return 1;\n\
          \x20       }}\n\
          \x20   }}\n\
+         \x20   // §4.12: past the bound the call answers the failure and no bytes.\n\
+         \x20   // 40 non-zero bytes encode to 41, which the bound of 32 cannot hold.\n\
+         \x20   std::vector<std::uint8_t> big;\n\
+         \x20   for (std::uint8_t i = 1; i <= 40; ++i) big.push_back(i);\n\
+         \x20   const auto past = SCE::Generated::AlgorithmCobsEncode::algorithm_cobs_encode(big);\n\
+         \x20   if (past.ok() || past.error() != SCE::Forge::AlgorithmError::CapacityExceeded) {{\n\
+         \x20       std::printf(\"overflow: not answered as capacity-exceeded\\n\");\n\
+         \x20       return 1;\n\
+         \x20   }}\n\
          \x20   return 0;\n\
          }}\n"
     );
@@ -27699,11 +27710,10 @@ fn run_cobs_vectors_cpp(dir: &std::path::Path, test_id: &str) -> Result<(), Stri
     Ok(())
 }
 
-/// C11 COBS run gate. Also the only place the overflow path is observed: the
-/// last case feeds more than the 32-byte `returns-max-size` and asserts the
-/// call answers `false` with `capacity-exceeded` in the caller's failure
-/// record, which is the C11 half of §4.12's "overflow is a declared failure,
-/// never silent truncation".
+/// C11 COBS run gate. Its last case, as the C++ gate's, feeds more than the
+/// 32-byte `returns-max-size` and asserts the call answers `false` with
+/// `capacity-exceeded` in the caller's failure record, which is the C11 half of
+/// §4.12's "overflow is a declared failure, never silent truncation".
 fn run_cobs_vectors_c11(dir: &std::path::Path, test_id: &str) -> Result<(), String> {
     if lacks(test_id, "gcc") {
         return Ok(());

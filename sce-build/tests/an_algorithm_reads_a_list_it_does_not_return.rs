@@ -589,9 +589,10 @@ fn expected(language: Language) -> &'static [&'static str] {
             ", probe_distinct_work_t *sce_work_) {",
             "sce_work_, &sce_value_, sce_failure_)",
         ],
+        // A local of the body, its elements in the frame and its bound in its type.
         Language::Cpp => &[
-            "seen.reserve(8);",
-            "SCE::Forge::Checked::append(sce_failure_, seen, 8u, ",
+            "::SCE::Forge::OwnedList<int32_t, 8, ::SCE::Forge::Inline> seen{};",
+            "SCE::Forge::Checked::append(sce_failure_, seen, ",
         ],
         Language::Go => &[
             "seen := make([]int32, 0, 8)",

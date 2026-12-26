@@ -29,9 +29,9 @@
    string joined to an integer, and what a body needs is a fact about the text:
    `std_includes` is what the render door (`LangCtx::render`) read off it. #}
 {% for header in std_includes %}#include <{{ header }}>
-{% endfor %}{% if needs_vector %}#include <vector>
-{% endif %}{% if needs_span or needs_list_view %}#include <sce/forge/span.h>
+{% endfor %}{% if needs_span or needs_list_view %}#include <sce/forge/span.h>
 {% endif %}{% if may_fail or uses_forge_algorithm %}#include <sce/forge/algorithm.h>
+{% endif %}{% if needs_bounded %}#include <sce/forge/bounded.h>
 {% endif %}{% if needs_optional %}#include <optional>
 #include <sce/forge/optional.h>
 {% endif %}{% for line in runtime_imports %}{{ line }}

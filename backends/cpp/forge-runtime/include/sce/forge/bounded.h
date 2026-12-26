@@ -380,6 +380,44 @@ public:
         }
     }
 
+    /// Append every element of `elements`, each taken as an element of the list,
+    /// where there is room for all of them, and answer whether there was: a list
+    /// without that room refuses them whole and is left as it was. What an
+    /// algorithm appends a byte string, and the bytes of a text, through
+    /// (SCE_FORGE.md §4.12). A list that holds its elements in itself has it,
+    /// since none of them moves while it is filled and `elements` may then be its
+    /// own.
+    template <typename R, typename M = L,
+              std::enable_if_t<!Detail::IsText<M>::value && Detail::IsInlineList<M>::value, int> = 0>
+    [[nodiscard]] bool pushAll(const R &elements) {
+        const std::size_t count = static_cast<std::size_t>(elements.size());
+        if (count > Max - size()) {
+            return false;
+        }
+        for (std::size_t index = 0U; index < count; ++index) {
+            if (!list_.push(static_cast<value_type>(elements[index]))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /// Hold a copy of the elements `other` holds, and no other. The bounds of
+    /// `other` lie within these, so nothing is refused, and each element is copied
+    /// to where it stays: what an algorithm takes the list another returned
+    /// through.
+    template <typename L2, std::size_t Max2, std::size_t Min2, typename M = L,
+              std::enable_if_t<Detail::WithinBounds<Max, Min, Max2, Min2>::value && Detail::IsInlineList<M>::value &&
+                                   std::is_same<typename L2::value_type, typename M::value_type>::value,
+                               int> = 0>
+    void hold(const Bounded<L2, Max2, Min2> &other) {
+        if constexpr (std::is_same<L, L2>::value) {
+            list_ = other.inner();
+        } else {
+            list_.hold(other);
+        }
+    }
+
     /// Hold no element: what a machine's `<sce:clear>` does to a list, which
     /// then takes up to `Max` elements again. Only a list whose bounds admit
     /// none has it.

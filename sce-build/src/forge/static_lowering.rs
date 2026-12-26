@@ -19742,13 +19742,14 @@ impl CppTarget<'_> {
         )
     }
 
-    /// `value`, a `std::vector` an imported algorithm or an adapter gave back,
-    /// held in the `OwnedList` of the variable it is written to, whose type
-    /// names the bound `capacity` (docs/adr/0086, section 7.4): past it the
-    /// runtime records the capacity failure every checked operation records
-    /// and answers the empty list, which the statement never writes. An
-    /// algorithm's list may hold more than the bound it declared on a backend
-    /// whose lists grow, and the machine holds the same list wherever it runs.
+    /// `value`, the list an imported algorithm or an adapter gave back, in the
+    /// call's own answer, held in the `OwnedList` of the variable it is written
+    /// to, whose type names the bound `capacity` (docs/adr/0086, section 7.4):
+    /// past it the runtime records the capacity failure every checked operation
+    /// records and answers the empty list, which the statement never writes.
+    /// The algorithm's list is held to the algorithm's bound
+    /// ([`crate::forge::composed_lowering::cpp_algorithm_list`]), and this one to
+    /// the variable's, as on every target whatever its lists do.
     fn held_list(value: &str, capacity: u32) -> String {
         use crate::forge::composed_lowering::{CPP_FORGE, CPP_STORAGE};
         format!("{CPP_FORGE}::Checked::heldList<{capacity}, {CPP_STORAGE}>(sce_failure_, {value})")
@@ -19893,7 +19894,7 @@ impl StaticTarget for CppTarget<'_> {
             ..generated_callee(Language::Cpp, callee, None)
         })
     }
-    // A byte string an algorithm returns is the `std::vector<std::uint8_t>` it
+    // A byte string an algorithm returns is the `OwnedBytes` of its bound it
     // answers, on the plain path, the one this lane lowers
     // ([`TextCalls::PlainBytes`], docs/adr/0187, D3 as amended): no destination
     // of the return's bound is handed in, so the call is read as its value and
@@ -20240,18 +20241,30 @@ impl StaticTarget for CppTarget<'_> {
                     declarations.push(format!("const {} &{name}", self.list_type(ty)));
                     arguments.push(name);
                 }
+                // A list of records is lent as a view of the largest bound a list
+                // the parameter could be lent has, and each record copied into one
+                // of the algorithm's, in a list of that bound held in the adapter's
+                // own frame (docs/adr/0086, section 16.12), whose room no list a
+                // call hands over can pass.
                 AdapterParam::State {
                     slot: StaticSlot::RecordList(alias),
                     ..
                 } => {
+                    use crate::forge::composed_lowering::CPP_FORGE;
                     declarations.push(format!(
-                        "const {} &{name}",
-                        self.record_list_type(&machine_record(alias))
+                        "const {CPP_FORGE}::List<{}, {}> {name}",
+                        machine_record(alias),
+                        lent_list_bound(spec, index)
                     ));
                     let algorithm = algorithm_record(alias)?;
                     prelude.push_str(&format!(
-                        "    std::vector<{algorithm}> a{index};\n    a{index}.reserve({name}.size());\n    for (const auto &e : {name}) {{\n        a{index}.push_back({});\n    }}\n",
-                        record_of(alias, algorithm.clone(), "e", Crossing::ToAlgorithm)?
+                        "    const auto a{index} = {};\n",
+                        crate::forge::composed_lowering::cpp_algorithm_list_mapped(
+                            &algorithm,
+                            &name,
+                            "e",
+                            &record_of(alias, algorithm.clone(), "e", Crossing::ToAlgorithm)?,
+                        )
                     ));
                     arguments.push(format!("a{index}"));
                 }
@@ -20296,8 +20309,19 @@ impl StaticTarget for CppTarget<'_> {
             StaticSlot::Optional(ty) => spec.optional_type(self, ty)?,
             StaticSlot::OptionalRecord(alias) => self.optional_type(&machine_record(alias))?,
             StaticSlot::Record(alias) => machine_record(alias),
-            StaticSlot::ScalarList(ty) if plain_scalar(ty) => self.list_type(ty),
-            StaticSlot::RecordList(alias) => self.record_list_type(&machine_record(alias)),
+            // A list is answered in the type the algorithm returns it in, a list
+            // of the same bound in the answer itself (docs/adr/0086, section
+            // 16.12), of the machine's own records where it is one of records.
+            StaticSlot::ScalarList(ty) if plain_scalar(ty) => {
+                crate::forge::composed_lowering::cpp_algorithm_list(
+                    crate::forge::generator::cpp_type(ty),
+                    value.max_size?,
+                )
+            }
+            StaticSlot::RecordList(alias) => crate::forge::composed_lowering::cpp_algorithm_list(
+                &machine_record(alias),
+                value.max_size?,
+            ),
             _ => return None,
         };
         // The machine's own value from the algorithm's, `from`.
@@ -20353,16 +20377,25 @@ impl StaticTarget for CppTarget<'_> {
                     record_of(alias, machine_record(alias), from, Crossing::FromAlgorithm)?
                 }
                 StaticSlot::RecordList(alias) => {
-                    let list = self.record_list_type(&machine_record(alias));
-                    let element =
-                        record_of(alias, machine_record(alias), "e", Crossing::FromAlgorithm)?;
-                    format!(
-                        "[&] {{ {list} out; out.reserve({from}.size()); for (const auto &e : {from}) {{ out.push_back({element}); }} return out; }}()"
+                    let machine = machine_record(alias);
+                    let element = record_of(alias, machine.clone(), "e", Crossing::FromAlgorithm)?;
+                    crate::forge::composed_lowering::cpp_algorithm_list_mapped(
+                        &machine, from, "e", &element,
                     )
                 }
             })
         };
         let call = format!("{}({})", spec.call, arguments.join(", "));
+        // A list of numbers is the machine's own type already, so the algorithm's
+        // answer, its failure in it, is the adapter's, built where the caller
+        // holds it and copied nowhere.
+        if let (true, Some(StaticSlot::ScalarList(_))) = (spec.callee.may_fail, &value.ret) {
+            return Some(format!(
+                "inline SCE::Forge::AlgorithmResult<{returned_type}> {}({}) {{\n{prelude}    return {call};\n}}",
+                spec.name,
+                declarations.join(", ")
+            ));
+        }
         Some(if spec.callee.may_fail {
             let result = format!("SCE::Forge::AlgorithmResult<{returned_type}>");
             format!(
@@ -20737,9 +20770,9 @@ impl StaticTarget for CppTarget<'_> {
     fn enum_number_symbols(&self, ty: &str, _model: &EnumModel) -> (String, String) {
         (format!("{ty}ToUnderlying"), format!("{ty}FromUnderlying"))
     }
-    // The list an imported algorithm and an adapter take and answer: the plain
-    // `std::vector`, which an algorithm reads as a span and which the machine's
-    // own list, an `OwnedList` ([`Self::bounded_list`]), is lent as.
+    // The list of numbers an adapter is lent: the plain `std::vector`, which an
+    // algorithm reads as a span and which the machine's own list, an `OwnedList`
+    // ([`Self::bounded_list`]), is lent as.
     fn list_type(&self, elem: &SceType) -> String {
         format!("std::vector<{}>", crate::forge::generator::cpp_type(elem))
     }
@@ -20867,8 +20900,8 @@ impl StaticTarget for CppTarget<'_> {
     fn assign(&self, target: &str, value: &str) -> String {
         format!("{target} = {value};")
     }
-    // An algorithm's list is the `std::vector` it answers; the machine's own is
-    // the `OwnedList` of its variable ([`CppTarget::held_list`]).
+    // An algorithm's list is the one it answers, of its own bound; the machine's
+    // own is the `OwnedList` of its variable ([`CppTarget::held_list`]).
     fn list_within(&self, value: &str, capacity: u32, _symbol: &str, _elem: &SceType) -> String {
         Self::held_list(value, capacity)
     }
@@ -27567,7 +27600,7 @@ impl StaticTarget for CTarget {
                     // longer. A longer one would be a broken promise between the judge and
                     // the lowering, which stops at `SCE_UNREACHED` (`sce/portability.h`, which
                     // the machine's header includes) rather than copy part of it.
-                    let bound = c11_lent_list_bound(spec, index);
+                    let bound = lent_list_bound(spec, index);
                     declarations.push(format!(
                         "{} {p}",
                         self.record_list_view(&machine_record(alias))?
@@ -27600,7 +27633,7 @@ impl StaticTarget for CTarget {
                     slot: StaticSlot::TextList(text_bound),
                     ..
                 } => {
-                    let bound = c11_lent_list_bound(spec, index);
+                    let bound = lent_list_bound(spec, index);
                     helpers.push(c11_text_list_view_def(*text_bound));
                     declarations.push(format!("{} {p}", c11_text_list_view(*text_bound)));
                     prelude.push_str(&format!(
@@ -27962,14 +27995,14 @@ impl StaticTarget for CTarget {
                     members.push(format!(
                         "{} a{index}[{}u];",
                         event_schema_payload_type(&schema.name, Language::C11),
-                        c11_lent_list_bound(spec, index)
+                        lent_list_bound(spec, index)
                     ));
                 }
                 // The address of each text of a list of texts lent
                 // (docs/adr/0223, D6).
                 StaticSlot::TextList(_) => members.push(format!(
                     "const char *a{index}[{}u];",
-                    c11_lent_list_bound(spec, index)
+                    lent_list_bound(spec, index)
                 )),
                 // docs/adr/0175, D11: a record, an optional record and a union
                 // the algorithm is lent, made in its own type where the machine
@@ -31402,12 +31435,12 @@ fn c11_call_union_crossing(
 }
 
 /// The bound of the buffer a C11 adapter copies the list of records, or the
-/// addresses of the list of texts, its parameter `index` is handed into: the
-/// largest bound a list the parameter could be lent has
-/// ([`AdapterSpec::lent_list_bounds`]), a value the deployment supplies among
-/// them, which every list a call hands over fits. At least one, since C declares no
-/// array of none.
-fn c11_lent_list_bound(spec: &AdapterSpec<'_>, index: usize) -> u32 {
+/// addresses of the list of texts, its parameter `index` is handed into, and of
+/// the list a C++ adapter copies one of records into: the largest bound a list
+/// the parameter could be lent has ([`AdapterSpec::lent_list_bounds`]), a value
+/// the deployment supplies among them, which every list a call hands over fits.
+/// At least one, since C declares no array of none.
+fn lent_list_bound(spec: &AdapterSpec<'_>, index: usize) -> u32 {
     spec.lent_list_bounds
         .get(index)
         .copied()

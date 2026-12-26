@@ -438,8 +438,8 @@ fn every_backend_lends_a_list_and_takes_one_whole() {
                 &["head.len = sce_work_->sce_call_Tail.list.len;"],
             ],
             Language::Cpp => &[
-                &["head = SCE::Forge::Checked::take(sce_failure_, "],
-                &["kept = SCE::Forge::Checked::take(sce_failure_, "],
+                &["SCE::Forge::Checked::takeInto(sce_failure_, head, "],
+                &["SCE::Forge::Checked::takeInto(sce_failure_, kept, "],
             ],
             Language::Go => &[
                 &["head = scealgorithm.Take[[]uint16](&sceFailure)("],

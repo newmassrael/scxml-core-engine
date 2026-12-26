@@ -131,8 +131,8 @@
 {% endfor %}
         }
 {% elif f.output.list_of is defined %}
-{# A `list<T>` return (SCE_FORGE.md §4.12) is a `std::vector<T>`: compared
-   by length, then element by element. `std::to_string` prints any element
+{# A `list<T>` return (SCE_FORGE.md §4.12) is the `OwnedList` of its bound:
+   compared by length, then element by element. `std::to_string` prints any element
    type, signed or not, without a per-type format specifier. #}
         auto expected = c["expected"].get<std::vector<{{ f.output.list_of | cpp_type }}>>();
         auto actual = {% if f.may_fail %}returned{% else %}{{ call }}{% endif %};
@@ -154,7 +154,7 @@
 {% endif %}
         }
 {% elif f.output.type == "bytes" %}
-{# A `bytes` return is a `std::vector<std::uint8_t>`, its `expected` a JSON
+{# A `bytes` return is the `OwnedBytes` of its bound, its `expected` a JSON
    array of byte values: compared by length, then byte by byte. #}
         const auto expected = c["expected"].get<std::vector<std::uint8_t>>();
         const auto actual = {% if f.may_fail %}returned{% else %}{{ call }}{% endif %};

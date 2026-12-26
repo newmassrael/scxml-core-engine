@@ -162,8 +162,8 @@ fn a_cpp_algorithm_returns_a_union_it_was_given_or_built() {
 /// union's struct: an element a union local copies is read by the runtime's
 /// checked read, which records `out-of-range` and answers the struct's own
 /// value-initialization for an index outside it (docs/adr/0099, section 2.2),
-/// a loop copies each element, and the list the body builds is a vector each
-/// item is appended to, held to the list's bound.
+/// a loop copies each element, and the list the body builds is one of the
+/// list's own bound, held in the body's frame, each item is appended to.
 #[test]
 fn a_cpp_algorithm_reads_walks_and_builds_a_list_of_unions() {
     let (_, at) = unit("algorithm_shape_at.scxml");
@@ -175,9 +175,12 @@ fn a_cpp_algorithm_reads_walks_and_builds_a_list_of_unions() {
     let (_, widest) = unit("algorithm_shapes_widest.scxml");
     holds(&widest, &format!("for ({SHAPE} shape : shapes) {{"));
     let (_, kept) = unit("algorithm_shapes_kept.scxml");
-    holds(&kept, &format!("std::vector<{SHAPE}> kept;"));
     holds(
         &kept,
-        "SCE::Forge::Checked::append(sce_failure_, kept, 8u, shape);",
+        &format!("::SCE::Forge::OwnedList<{SHAPE}, 8, ::SCE::Forge::Inline> kept{{}};"),
+    );
+    holds(
+        &kept,
+        "SCE::Forge::Checked::append(sce_failure_, kept, shape);",
     );
 }

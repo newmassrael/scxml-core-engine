@@ -1386,6 +1386,11 @@ fn resolve_then_rename(
         // ... and of a statechart's adapter of one, as the adapter takes it.
         lower_c11_adapter_calls(ast, ctx, source)?;
     }
+    // A document that is no algorithm takes the byte string a C++ algorithm
+    // answers, while the callee is the name the author wrote.
+    if matches!(target, ExprTarget::Cpp) && !ctx.project_str_args_as_bytes_view {
+        copy_cpp_algorithm_bytes(ast, ctx, true);
+    }
     // A place the context holds as an array and the length beside it is read as
     // the typed view of the two, before rename, which would take the place for a
     // name and leave a fragment of no type.
@@ -9877,6 +9882,12 @@ const C_TEXT_BYTES: &str = "sce_forge_text_bytes";
 const CPP_TEXT_BYTES: &str = "[](const std::string &sceText) { return \
                               std::vector<std::uint8_t>(sceText.begin(), sceText.end()); }";
 
+/// The C++ function the bytes of a byte string, whatever holds them in a row, are
+/// copied into the `std::vector` a document that is no algorithm holds one in
+/// by, a lambda as [`CPP_TEXT_BYTES`] is.
+const CPP_BYTES_COPIED: &str = "[](const auto &sceBytes) { return \
+                                std::vector<std::uint8_t>(sceBytes.begin(), sceBytes.end()); }";
+
 /// The function `target` makes the byte string of a text's UTF-8 with, where a
 /// text stands where bytes are held (SCE_FORGE.md §3.4, "Typing convention"):
 /// a C string is its bytes, lent as the view of them ([`C_TEXT_BYTES`]); a C++ `std::string`'s are
@@ -13394,6 +13405,33 @@ fn wrap_in_call(node: &mut TypedExpr, callee: &str, ty: InferredType) {
         ty,
         span: None,
     };
+}
+
+/// Each byte string an algorithm answers a C++ document that is no algorithm (a
+/// transform, a condition) copied into the `std::vector` such a document holds
+/// one in, where one is taken: `node` itself where it is `taken`, an arm of a
+/// conditional, whose arms C++ gives one type, and an argument of a callee that
+/// is no algorithm. The algorithm holds what it answers in place, within its
+/// bound (`OwnedBytes`; docs/adr/0086, section 16.12), and that converts to no
+/// `std::vector`. A read of it (its length, an element, a comparison) and another
+/// algorithm, which takes a view, read it where it is.
+fn copy_cpp_algorithm_bytes(node: &mut TypedExpr, ctx: &TypeCtx<'_>, taken: bool) {
+    let callee = match &node.kind {
+        ExprKind::Call { callee, .. } => match &callee.kind {
+            ExprKind::Ident(name) => Some(name.as_str()),
+            _ => None,
+        },
+        _ => None,
+    };
+    let algorithm = callee.is_some_and(|name| ctx.algorithm_callees.contains(name));
+    let takes = matches!(node.kind, ExprKind::Conditional { .. })
+        || (!algorithm && callee.is_some_and(|name| ctx.lookup_func(name).is_some()));
+    for child in node.children_mut() {
+        copy_cpp_algorithm_bytes(child, ctx, takes);
+    }
+    if taken && algorithm && node.ty == InferredType::Bytes {
+        wrap_in_call(node, CPP_BYTES_COPIED, InferredType::Bytes);
+    }
 }
 
 /// The operands of the string concatenation `expr` is, left to right
@@ -21905,6 +21943,60 @@ mod tests {
                 .to_string()
                 .contains("a string where a byte string is held"),
             "{refusal}"
+        );
+    }
+
+    /// The byte string an algorithm answers a C++ transform or condition is copied
+    /// where a `std::vector` is taken, and read where it is anywhere else
+    /// ([`copy_cpp_algorithm_bytes`]). Red where a value held in place is handed to
+    /// a place of a `std::vector`, which it does not convert to, and where a read
+    /// of its length copies it.
+    #[test]
+    fn cpp_copies_the_byte_string_an_algorithm_answers_where_one_is_taken() {
+        let int = InferredType::Int {
+            signed: false,
+            bits: 32,
+        };
+        let mut ctx = TypeCtx::new();
+        ctx.insert_var("payload", InferredType::Bytes);
+        ctx.insert_var("flag", InferredType::Bool);
+        ctx.insert_func(
+            "frame",
+            FuncSig::new(vec![InferredType::Bytes], InferredType::Bytes),
+        );
+        ctx.algorithm_callees.insert("frame".to_string());
+        ctx.insert_func("rank", FuncSig::new(vec![InferredType::Bytes], int));
+        let copied = format!("{CPP_BYTES_COPIED}(frame(payload))");
+        for (written, expected, spelled) in [
+            ("frame(payload)", InferredType::Bytes, copied.clone()),
+            (
+                "flag ? frame(payload) : payload",
+                InferredType::Bytes,
+                format!("flag ? {copied} : payload"),
+            ),
+            ("rank(frame(payload))", int, format!("rank({copied})")),
+            (
+                "frame(frame(payload))",
+                InferredType::Bytes,
+                format!("{CPP_BYTES_COPIED}(frame(frame(payload)))"),
+            ),
+        ] {
+            let lowered =
+                transpile_typed(written, ExprTarget::Cpp, &ctx, &empty_renames(), expected)
+                    .unwrap_or_else(|e| panic!("{written} lowers for C++: {e:?}"));
+            assert_eq!(lowered, spelled, "`{written}`");
+        }
+        let length = transpile_typed(
+            "len(frame(payload))",
+            ExprTarget::Cpp,
+            &ctx,
+            &empty_renames(),
+            int,
+        )
+        .expect("a length lowers for C++");
+        assert!(
+            length.contains("frame(payload).size()") && !length.contains("std::vector"),
+            "{length}"
         );
     }
 

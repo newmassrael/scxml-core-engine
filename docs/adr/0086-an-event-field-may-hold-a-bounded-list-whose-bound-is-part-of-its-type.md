@@ -2230,7 +2230,9 @@ so the two records contradict each other, and the later one states the property 
    - twice the widest value a handler makes, be it a payload's or a variable's: the value it converts for the place it
      assigns, and the temporary an optional value or the case of a union is filled from. A value nested deeper is
      written where it stands, and a value of the place's own type is assigned from where it is held;
-   - the deepest chain of algorithms the machine calls, each with its variables and its result;
+   - the deepest chain of algorithms the machine calls, each with its variables and its result, and beside the first of
+     them the copy the statement takes its result in, and the one the machine makes of each list of records it lends it
+     and of the one it takes back, whose records are the algorithm's own type and not the machine's;
    - 64 KiB for the frames of the engine and of its host.
    A sum past the budget is refused as `codegen/inline-value-over-stack-budget`, which names the machine, the widest
    value of the sum (a payload with its largest field, or a variable) with its type and so its bound, the bytes of each
@@ -2271,11 +2273,12 @@ an upper bound.
 The twelve hold a text, a byte string, a list or a map of 262,140 bytes or more, and were written for wide values: nine
 fixtures of C11, two of which Rust runs too, two of the formal models, and `built_where_it_lives` of Rust, whose payload
 `shelf.held` alone reserves 2,097,156 bytes. The seven algorithms are C11's too. No C++ build names any of the nineteen.
-Of the machines the scenarios replay, `record_list` sums most: a payload of 8,413 bytes, a variable of 77,824 twice, a
-chain of algorithms of 143,406 and the 64 KiB, 373,003 bytes in all. The widest payload of the host features' machines
-reserves 20,564 bytes (`host.http.exchange.request`). The examples of the documentation, 17 documents, import no payload
-schema. The variables of seven machines pass 512 KiB together, none of them named by a C++ build; item 6 is what they
-would meet.
+The copies of the lists of records a call crosses, which item 4 names since the algorithms' lists are held in place, are
+in none of these numbers. Of the machines the scenarios replay, `record_list` sums most: a payload of 8,413 bytes, a
+variable of 77,824 twice, a chain of algorithms of 143,406 and the 64 KiB, 373,003 bytes in all. The widest payload of
+the host features' machines reserves 20,564 bytes (`host.http.exchange.request`). The examples of the documentation, 17
+documents, import no payload schema. The variables of seven machines pass 512 KiB together, none of them named by a C++
+build; item 6 is what they would meet.
 
 **What the steps below leave.** The gate of ADR 0236 counts the places of generated C++ that allocate, by class and by
 file. Its count after the last step is written here from its run; until then this section claims none.

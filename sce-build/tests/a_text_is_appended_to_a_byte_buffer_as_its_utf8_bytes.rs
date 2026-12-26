@@ -91,7 +91,8 @@ fn compact_unit(name: &str, document: &str, language: Language) -> String {
 
 /// Each backend appends a text's UTF-8 bytes to a byte buffer from the
 /// encoding its text is held in, or encodes it to: Rust and C++ read the
-/// bytes of their UTF-8 strings, C11 the text to the zero that ends it, Go
+/// bytes of their UTF-8 strings (C++ in the runtime's append, which is one that
+/// is proven to find room in this algorithm), C11 the text to the zero that ends it, Go
 /// spreads its string's bytes, and Python, Kotlin and Swift encode theirs.
 /// Rust reads the text as a `string` parameter is lent one, a name sliced
 /// whole (`&label[..]`) and a literal as the `&str` it is.
@@ -109,8 +110,9 @@ fn each_backend_appends_a_texts_utf8_bytes() {
         (
             Language::Cpp,
             &[
-                "conststd::string&__src=label;",
-                "for(constchar__c:__src){out.push_back(static_cast<std::uint8_t>(__c));}",
+                "::SCE::Forge::OwnedBytes<16,::SCE::Forge::Inline>out{};",
+                "SCE::Forge::Proven::appendText(out,label);",
+                "returnout;",
             ][..],
         ),
         (

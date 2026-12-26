@@ -224,7 +224,9 @@ declares.
   failure record takes (`Checked::take`). No destination is handed in: a C++ machine holds a byte string by value
   on the heap, as it holds every list, so the call is read as its value (`CallReading::Value`). The variable holds
   what was answered to its own bound, by the checked holding every byte string written to it takes
-  (`Checked::held<OwnedBytes<N>>`), and a failure leaves it as it was (ADR 0184, D1).
+  (`Checked::held<OwnedBytes<N>>`), and a failure leaves it as it was (ADR 0184, D1). *Amended 2026-12-26 by ADR 0086
+  section 16.12: the unit answers an `OwnedBytes` of its return's bound, held in the answer itself and not on the
+  heap; the rest stands.*
 - **Where it lowers.** `ALGORITHM_BYTES_CALL_BACKENDS` names Rust, C11 and C++. C++ refuses by name, as C11 does, a
   text returned and a byte string call made through an adapter ("... and takes a record, a list or a value of an
   enum has no cpp lowering of the call yet").

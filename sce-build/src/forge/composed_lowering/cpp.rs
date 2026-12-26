@@ -27,6 +27,40 @@ pub(crate) const CPP_FORGE: &str = "::SCE::Forge";
 /// runtime's `Heap`, a `std::string` or a `std::vector` that grows to the bound.
 pub(crate) const CPP_STORAGE: &str = "::SCE::Forge::Heap";
 
+/// The storage a generated C++ algorithm holds the lists and byte strings it
+/// builds and returns in (docs/adr/0086, section 16.12): the value itself, so
+/// a call allocates nothing.
+const CPP_ALGORITHM_STORAGE: &str = "::SCE::Forge::Inline";
+
+/// The type a generated C++ algorithm builds and returns a list of at most
+/// `max` values held in `elem` in, and the type an adapter hands one across a
+/// call in.
+pub(crate) fn cpp_algorithm_list(elem: &str, max: u32) -> String {
+    format!("{CPP_FORGE}::OwnedList<{elem}, {max}, {CPP_ALGORITHM_STORAGE}>")
+}
+
+/// The list `from`, a `Bounded`, with each element `item` of it copied by
+/// `element` into a value held in `elem`: a list of the bound of `from` in the
+/// storage of [`cpp_algorithm_list`], what an adapter makes of a list of records
+/// it hands an algorithm or takes back from one.
+pub(crate) fn cpp_algorithm_list_mapped(
+    elem: &str,
+    from: &str,
+    item: &str,
+    element: &str,
+) -> String {
+    format!(
+        "{CPP_FORGE}::widenedMap<{elem}, {CPP_ALGORITHM_STORAGE}>({from}, [&](const auto &{item}) \
+         {{ return {element}; }})"
+    )
+}
+
+/// The type a generated C++ algorithm builds and returns a byte string of at
+/// most `max` bytes in.
+pub(crate) fn cpp_algorithm_bytes(max: u32) -> String {
+    format!("{CPP_FORGE}::OwnedBytes<{max}, {CPP_ALGORITHM_STORAGE}>")
+}
+
 /// The type a C++ machine holds a list of at most `max` values held in `elem`
 /// in, every place alike (docs/adr/0086, section 7.4): a variable, a record's
 /// field and a payload's, so two places of one list type are one C++ type.

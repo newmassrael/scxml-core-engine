@@ -21,6 +21,7 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -253,30 +254,109 @@ template <typename Storage> void a_held_place_is_written_only_within_its_bound()
     ::SCE::Forge::AlgorithmFailure listPast;
     const auto long_list = ::SCE::Forge::Checked::heldList<2, Storage>(listPast, std::vector<std::uint16_t>{1, 2, 3});
     CHECK(listPast.failed() && long_list.empty(), "one past the bound is refused whole");
+
+    // The list an algorithm answers is one of its own bound, held in place.
+    using Answered = ::SCE::Forge::OwnedList<std::uint16_t, 3, Inline>;
+    ::SCE::Forge::AlgorithmFailure answered;
+    const auto taken = ::SCE::Forge::Checked::heldList<2, Storage>(answered, Answered::literal({1, 2}));
+    CHECK(!answered.failed() && taken.size() == 2 && taken[1] == 2, "one of a larger bound is held where it fits");
+    const auto more = ::SCE::Forge::Checked::heldList<2, Storage>(answered, Answered::literal({1, 2, 3}));
+    CHECK(answered.failed() && more.empty(), "and refused whole where it does not");
 }
 
 // An append to an algorithm's list takes the element while the list holds
-// fewer than its bound, and at the bound records capacity-exceeded and leaves
-// the list as it was, though a vector could grow (SCE_FORGE.md §4.12); past a
-// failure already recorded it appends nothing and keeps that failure.
-void an_append_is_held_to_its_lists_bound() {
+// fewer than the bound its type states, and at the bound records
+// capacity-exceeded and leaves the list as it was, though a list that grows
+// could take it (SCE_FORGE.md §4.12); past a failure already recorded it appends
+// nothing and keeps that failure.
+template <typename Storage> void an_append_is_held_to_its_lists_bound() {
+    using List = ::SCE::Forge::OwnedList<std::uint8_t, 2, Storage>;
     ::SCE::Forge::AlgorithmFailure f;
-    std::vector<std::uint8_t> list;
-    ::SCE::Forge::Checked::append(f, list, 2u, std::uint8_t{1});
-    ::SCE::Forge::Checked::append(f, list, 2u, std::uint8_t{2});
+    List list;
+    ::SCE::Forge::Checked::append(f, list, std::uint8_t{1});
+    ::SCE::Forge::Checked::append(f, list, std::uint8_t{2});
     CHECK(!f.failed() && list.size() == 2 && list[1] == 2, "an append up to the bound is taken");
-    ::SCE::Forge::Checked::append(f, list, 2u, std::uint8_t{3});
+    ::SCE::Forge::Checked::append(f, list, std::uint8_t{3});
     CHECK(f.failed() && f.error() == ::SCE::Forge::AlgorithmError::CapacityExceeded,
           "one past the bound is a capacity failure");
-    CHECK(list.size() == 2, "and nothing of it is appended");
+    CHECK(list.size() == 2 && list[1] == 2, "and nothing of it is appended");
 
     ::SCE::Forge::AlgorithmFailure earlier;
     earlier.fail(::SCE::Forge::AlgorithmError::Overflow);
-    std::vector<std::uint8_t> kept;
-    ::SCE::Forge::Checked::append(earlier, kept, 2u, std::uint8_t{1});
+    List kept;
+    ::SCE::Forge::Checked::append(earlier, kept, std::uint8_t{1});
     CHECK(kept.empty() && earlier.error() == ::SCE::Forge::AlgorithmError::Overflow,
           "past a failure nothing is appended and the failure is kept");
 }
+
+// A byte string an algorithm builds takes a whole byte string, or the bytes of a
+// text, where it has room for all of them, and none of them where it has not.
+void a_byte_string_is_appended_whole_or_not_at_all() {
+    using Built = ::SCE::Forge::OwnedBytes<4, Inline>;
+    const std::vector<std::uint8_t> two{1, 2};
+    ::SCE::Forge::AlgorithmFailure f;
+    Built built;
+    ::SCE::Forge::Checked::appendAll(f, built, ::SCE::Forge::Span<const std::uint8_t>(two));
+    ::SCE::Forge::Checked::appendText(f, built, "\xC3\xA9");
+    CHECK((!f.failed() && built == std::vector<std::uint8_t>{1, 2, 0xC3, 0xA9}), "bytes that fill it are taken");
+    ::SCE::Forge::Checked::appendAll(f, built, std::vector<std::uint8_t>{});
+    ::SCE::Forge::Checked::appendText(f, built, "");
+    CHECK(!f.failed() && built.size() == 4, "and none are taken by a full one");
+
+    Built three = Built::literal({7, 8, 9});
+    ::SCE::Forge::Checked::appendAll(f, three, two);
+    CHECK(f.failed() && f.error() == ::SCE::Forge::AlgorithmError::CapacityExceeded,
+          "two bytes where one has room are a capacity failure");
+    CHECK((three == std::vector<std::uint8_t>{7, 8, 9}), "and neither is appended");
+    ::SCE::Forge::Checked::appendText(f, three, "a");
+    CHECK(three.size() == 3, "nor is one that would fit past a failure");
+
+    ::SCE::Forge::AlgorithmFailure text;
+    ::SCE::Forge::Checked::appendText(text, three, "ab");
+    CHECK(text.failed() && three.size() == 3, "a text is appended whole or not at all as well");
+
+    Built twice = Built::literal({5, 6});
+    ::SCE::Forge::AlgorithmFailure own;
+    ::SCE::Forge::Checked::appendAll(own, twice, twice);
+    CHECK((!own.failed() && twice == std::vector<std::uint8_t>{5, 6, 5, 6}), "one is appended to itself once");
+
+    Built proven;
+    ::SCE::Forge::Proven::append(proven, std::uint8_t{1});
+    ::SCE::Forge::Proven::appendAll(proven, two);
+    ::SCE::Forge::Proven::appendText(proven, "a");
+    CHECK((proven == std::vector<std::uint8_t>{1, 1, 2, 0x61}), "an append proven to find room records no failure");
+}
+
+// The list a callee answers is held by a local with room for it, and a callee
+// that failed hands on its failure and leaves the local as it was.
+void a_list_is_taken_whole_from_an_answer() {
+    using Answered = ::SCE::Forge::OwnedList<std::uint16_t, 2, Inline>;
+    using Local = ::SCE::Forge::OwnedList<std::uint16_t, 3, Inline>;
+    using Answer = ::SCE::Forge::AlgorithmResult<Answered>;
+    Local local = Local::literal({7, 8, 9});
+    ::SCE::Forge::AlgorithmFailure f;
+    ::SCE::Forge::Checked::takeInto(f, local, Answer::success(Answered::literal({1, 2})));
+    CHECK((!f.failed() && local == std::vector<std::uint16_t>{1, 2}),
+          "the local holds the answer and no other element");
+    ::SCE::Forge::Checked::takeInto(f, local, ::SCE::Forge::AlgorithmResult<Local>::success(Local::literal({4})));
+    CHECK((!f.failed() && local == std::vector<std::uint16_t>{4}), "one of its own bound as well");
+    ::SCE::Forge::Checked::takeInto(f, local, Answer::failure(::SCE::Forge::AlgorithmError::Overflow));
+    CHECK(f.failed() && f.error() == ::SCE::Forge::AlgorithmError::Overflow, "a failure is handed on");
+    CHECK((local == std::vector<std::uint16_t>{4}), "and the local is as it was");
+}
+
+/// Whether a list held as `P` takes whole one held as `A`.
+template <typename P, typename A, typename = void> struct Takes : std::false_type {};
+
+template <typename P, typename A>
+struct Takes<P, A, std::void_t<decltype(std::declval<P &>().hold(std::declval<const A &>()))>> : std::true_type {};
+
+static_assert(Takes<::SCE::Forge::OwnedBytes<4, Inline>, ::SCE::Forge::OwnedBytes<4, Inline>>::value,
+              "a list takes one of its own bound");
+static_assert(Takes<::SCE::Forge::OwnedBytes<4, Inline>, ::SCE::Forge::OwnedBytes<2, Heap>>::value,
+              "and one of a tighter bound, whichever storage holds it");
+static_assert(!Takes<::SCE::Forge::OwnedBytes<4, Inline>, ::SCE::Forge::OwnedBytes<8, Inline>>::value,
+              "one of a looser bound does not compile");
 
 // Two lists of one count convert as each list does, which keeps each count:
 // owning lists are viewed without a copy, and views are held by an explicit
@@ -386,7 +466,10 @@ int main() {
     a_held_list_grows_only_within_its_bound<Inline>();
     a_held_place_is_written_only_within_its_bound<Heap>();
     a_held_place_is_written_only_within_its_bound<Inline>();
-    an_append_is_held_to_its_lists_bound();
+    an_append_is_held_to_its_lists_bound<Heap>();
+    an_append_is_held_to_its_lists_bound<Inline>();
+    a_byte_string_is_appended_whole_or_not_at_all();
+    a_list_is_taken_whole_from_an_answer();
     if (failures != 0) {
         std::fprintf(stderr, "%d check(s) failed\n", failures);
         return 1;

@@ -15,8 +15,8 @@
 //! (`codegen_matrix::ALGORITHM_BYTES_CALL_BACKENDS`, docs/adr/0187, D3): it
 //! hands the algorithm the destination its machine holds for the call and
 //! lends a byte string as `sce_forge_bytes_view_t`. C++ lowers the same calls
-//! (docs/adr/0187, D3 as amended): it takes the `std::vector<std::uint8_t>` the
-//! algorithm answers and holds it to the variable's bound, and lends a byte
+//! (docs/adr/0187, D3 as amended): it takes the `OwnedBytes` of the return's bound
+//! the algorithm answers and holds it to the variable's bound, and lends a byte
 //! string as the `SCE::Forge::Span<const std::uint8_t>` the parameter takes.
 //! Every other lane, and C11 and C++ for a text and for a call through an
 //! adapter,
@@ -629,7 +629,7 @@ fn a_byte_string_call_through_an_adapter_is_refused_by_name() {
 }
 
 /// What C++ spells for the byte string calls of [`CASES`], every space
-/// removed: the `std::vector<std::uint8_t>` `BytesOf` answers is held to the
+/// removed: the `OwnedBytes` of the return's bound `BytesOf` answers is held to the
 /// variable's bound by the runtime's checked holding, which records a byte string
 /// past the bound in the statement's failure record; the byte string `SizeOf` is
 /// handed is lent as the span of the variable that holds it, `v_frame`, the

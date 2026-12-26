@@ -149,6 +149,21 @@ public:
         return true;
     }
 
+    /// Hold a copy of the elements `elements` holds, which there is room for by
+    /// its type, and no other: each is copied to where it stays, with no list
+    /// made on the way.
+    template <typename L, std::size_t Max, std::size_t Min,
+              std::enable_if_t<(Max <= N) && std::is_same<typename L::value_type, T>::value, int> = 0>
+    constexpr void hold(const Bounded<L, Max, Min> &elements) noexcept(kFillsQuietly && kMovesQuietly) {
+        const std::size_t held = count_;
+        count_ = 0U;
+        for (const T &element : elements) {
+            items_[count_] = element;
+            ++count_;
+        }
+        release(count_, held);
+    }
+
     /// Hold no element.
     constexpr void clear() noexcept(kMovesQuietly) {
         const std::size_t held = count_;

@@ -75,8 +75,8 @@ GenId idOf(const CausalEntry &entry) {
 
 /// What a rule that answers a vector answered, as the runtime holds it: the
 /// vector, or the rule's failure (a vector past the bound of a view is its
-/// `CapacityExceeded`).
-AlgorithmResult<std::vector<CausalEntry>> entries(const AlgorithmResult<std::vector<GenEntry>> &answered) {
+/// `CapacityExceeded`). `Vector` is the list of the bound the rule states.
+template <typename Vector> AlgorithmResult<std::vector<CausalEntry>> entries(const AlgorithmResult<Vector> &answered) {
     if (!answered.ok()) {
         return AlgorithmResult<std::vector<CausalEntry>>::failure(answered.error());
     }
@@ -132,8 +132,8 @@ std::optional<CausalEntry> causalPartner(Span<const CausalEntry> members, const 
         return std::nullopt;
     }
     CausalEntry partner;
-    partner.hi = chosen.front().hi;
-    partner.lo = chosen.front().lo;
+    partner.hi = chosen[0].hi;
+    partner.lo = chosen[0].lo;
     return partner;
 }
 

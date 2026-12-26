@@ -56091,10 +56091,11 @@ fn rust_algorithm_storage(
 /// The containers follow the `bytes` table: Rust the language's
 /// `BoundedList<T, N, SceStorage>`, in the storage its caller chose for the
 /// destination (docs/adr/0086, section 16.3),
-/// C11 a by-value result struct with a fixed `items[N]`, C++ `std::vector`,
-/// Go a slice, Python a `list`, Kotlin the runtime's `SceListBuf` returned as
-/// the primitive array of the element (an unsigned element as the stdlib's
-/// unsigned array view over the same bits).
+/// C11 a by-value result struct with a fixed `items[N]`, C++ the runtime's
+/// `OwnedList<T, N, Inline>`, in the value itself (section 16.12), Go a slice,
+/// Python a `list`, Kotlin the runtime's `SceListBuf` returned as the primitive
+/// array of the element (an unsigned element as the stdlib's unsigned array
+/// view over the same bits).
 ///
 /// A record element is the struct its event-schema import declares. It
 /// takes the same containers except where they are scalar-only: Kotlin's
@@ -56226,7 +56227,8 @@ impl<'a> ListSpelling<'a> {
     /// which carries the capacity, and return only whether they wrote it, or
     /// nothing where every append of the body is proven within the bound
     /// (`appends_proven`, [`crate::forge::int_ranges::appends_are_proven`]).
-    fn return_type(&self, may_fail: bool, appends_proven: bool) -> String {
+    /// C++ returns the list in the type that states its capacity `cap`.
+    fn return_type(&self, cap: u32, may_fail: bool, appends_proven: bool) -> String {
         use crate::generator::Language;
         let t = &self.elem_name;
         match self.lang {
@@ -56234,7 +56236,7 @@ impl<'a> ListSpelling<'a> {
             Language::Rust => format!("Result<(), {}>", rust_algorithm_failure(may_fail)),
             Language::C11 if appends_proven => "void".to_string(),
             Language::C11 => "bool".to_string(),
-            Language::Cpp => format!("std::vector<{t}>"),
+            Language::Cpp => crate::forge::composed_lowering::cpp_algorithm_list(t, cap),
             Language::Go => format!("[]{t}"),
             Language::Python => format!("list[{t}]"),
             Language::Kotlin if self.is_record() => format!("List<{t}>"),
@@ -56289,7 +56291,7 @@ impl<'a> ListSpelling<'a> {
                 | Language::Kotlin
                 | Language::Swift,
                 _,
-            ) => self.declare_growable(pad, local, cap),
+            ) => self.declare_local(pad, local, cap),
         }
     }
 
@@ -56304,18 +56306,21 @@ impl<'a> ListSpelling<'a> {
         )
     }
 
-    /// Declaration of an empty buffer on a backend whose buffers grow, the
-    /// output and a working buffer alike.
-    fn declare_growable(&self, pad: &str, local: &str, cap: u32) -> String {
+    /// Declaration of an empty buffer on a backend that holds every buffer in
+    /// a local of the body, the output and a working buffer alike: C++ in the
+    /// bounded type it returns the output in, which holds the elements in
+    /// itself, and the others in a container that grows.
+    fn declare_local(&self, pad: &str, local: &str, cap: u32) -> String {
         use crate::generator::Language;
         let t = &self.elem_name;
         match self.lang {
             Language::Rust | Language::C11 => {
-                unreachable!("a bounded backend's buffer is declared by `declare`")
+                unreachable!("a buffer its caller holds is declared by `declare`")
             }
-            Language::Cpp => {
-                format!("{pad}std::vector<{t}> {local};\n{pad}{local}.reserve({cap});\n")
-            }
+            Language::Cpp => format!(
+                "{pad}{} {local}{{}};\n",
+                crate::forge::composed_lowering::cpp_algorithm_list(t, cap)
+            ),
             Language::Go => format!("{pad}{local} := make([]{t}, 0, {cap})\n"),
             // A `list` exposes no pre-size API; the capacity reaches the
             // Python backend through the return's `returns-max-size`, as for
@@ -56337,9 +56342,9 @@ impl<'a> ListSpelling<'a> {
     /// Append one element `e`, already lowered into the element's slot, to a
     /// list of capacity `cap` (SCE_FORGE.md §4.12). The bound is part of the
     /// list's type, so every backend fails `capacity-exceeded` at the same
-    /// append: the bounded backends (Rust, C11) by the list they hold, and the
-    /// backends whose lists grow by a check of the list's length against `cap`
-    /// in a `may-fail` body, the one body whose appends are not all proven
+    /// append: the bounded backends (Rust, C11, C++) by the list they hold, and
+    /// the backends whose lists grow by a check of the list's length against
+    /// `cap` in a `may-fail` body, the one body whose appends are not all proven
     /// within the bound ([`crate::forge::int_ranges::list_appends_are_proven`]);
     /// `channel` spells C11's overflow return. The element is computed before
     /// the bound is read, so an element that fails is the failure the append
@@ -56381,15 +56386,12 @@ impl<'a> ListSpelling<'a> {
             // The runtime appends the element where the list has room for it,
             // and records a capacity failure where it has none, for the
             // statement's check after it; nothing is appended past a failure
-            // the element recorded.
-            Language::Cpp if checked && record => format!(
-                "{pad}SCE::Forge::Checked::append(sce_failure_, {local}, {cap}u, {e});\n"
-            ),
-            Language::Cpp if checked => format!(
-                "{pad}SCE::Forge::Checked::append(sce_failure_, {local}, {cap}u, static_cast<{t}>({e}));\n"
-            ),
-            Language::Cpp if record => format!("{pad}{local}.push_back({e});\n"),
-            Language::Cpp => format!("{pad}{local}.push_back(static_cast<{t}>({e}));\n"),
+            // the element recorded. An append that is proven to find room
+            // records none.
+            Language::Cpp if record => cpp_appended(pad, "append", local, e, channel),
+            Language::Cpp => {
+                cpp_appended(pad, "append", local, &format!("static_cast<{t}>({e})"), channel)
+            }
             Language::Go if checked && record => format!(
                 "{pad}{local} = scealgorithm.Append(&sceFailure, {local}, {cap}, {e})\n"
             ),
@@ -58869,8 +58871,7 @@ fn lower_algorithm_stmt(
                         let dest = c11_destination(&local);
                         format!("{pad}{dest}.len = 0u;\n{pad}{dest}.text[0] = '\\0';\n")
                     }
-                    // A `std::string` of the body's own, its bound reserved, as
-                    // a byte buffer's `std::vector` is.
+                    // A `std::string` of the body's own, its bound reserved.
                     Language::Cpp => {
                         format!("{pad}std::string {local};\n{pad}{local}.reserve({cap});\n")
                     }
@@ -59849,8 +59850,9 @@ fn lower_algorithm_stmt(
             // `bytes` value extends the buffer, any integer value pushes one
             // byte. Overflow is fallible on the bounded backends (Rust `?` on
             // `SceBytes::push` / `extend_from_slice`; C11 flips the result
-            // struct's `ok` to false past the fixed `bytes[N]` and returns it),
-            // while the heap backends (Cpp/Go/Python/Kotlin) grow on demand.
+            // struct's `ok` to false past the fixed `bytes[N]` and returns it;
+            // C++ records it in the body's failure), while the heap backends
+            // (Go/Python/Kotlin/Swift) grow on demand.
             //
             // C11 returns AT the overflow rather than flagging and running on,
             // the output's and a working buffer's alike (v2): the function
@@ -60216,9 +60218,7 @@ fn lower_algorithm_stmt(
                     Language::Rust => {
                         rust_appended(pad, &format!("{local}.extend_from_slice({e})"), &channel)
                     }
-                    Language::Cpp => {
-                        format!("{pad}{local}.insert({local}.end(), {e}.begin(), {e}.end());\n")
-                    }
+                    Language::Cpp => cpp_appended(pad, "appendAll", &local, &e, &channel),
                     Language::Go => format!("{pad}{local} = append({local}, {e}...)\n"),
                     Language::Python => format!("{pad}{local}.extend({e})\n"),
                     Language::Kotlin => format!("{pad}{local}.addAll({e})\n"),
@@ -60252,9 +60252,13 @@ fn lower_algorithm_stmt(
                 .map_err(|refusal| rhs_site.place(refusal))?;
                 match lang {
                     Language::Rust => rust_appended(pad, &format!("{local}.push({e})"), &channel),
-                    Language::Cpp => {
-                        format!("{pad}{local}.push_back(static_cast<std::uint8_t>({e}));\n")
-                    }
+                    Language::Cpp => cpp_appended(
+                        pad,
+                        "append",
+                        &local,
+                        &format!("static_cast<std::uint8_t>({e})"),
+                        &channel,
+                    ),
                     Language::Go => format!("{pad}{local} = append({local}, byte({e}))\n"),
                     Language::Python => format!("{pad}{local}.append({e})\n"),
                     Language::Kotlin => format!("{pad}{local}.add(({e}).toByte())\n"),
@@ -61936,9 +61940,11 @@ fn c11_taken_member(alias: &str) -> String {
 /// for the call, a member of its `<symbol>_work_t` beside the callee's own
 /// working lists ([`c11_taken_member`]), copying it into the local only where
 /// the call built it; neither copy can pass the local's bound, which the
-/// returned list fits. Every other backend takes the list the call answers, its
-/// failure passed on as each passes a failure of a call on
-/// ([`expr::pass_failure_on`]): C++, Go, Python and Swift give the local
+/// returned list fits. C++ copies the list out of the result the call answers
+/// where the call built it, by the runtime's `Checked::takeInto`, into the
+/// local, whose type has room for it. Every other backend takes the list the
+/// call answers, its failure passed on as each passes a failure of a call on
+/// ([`expr::pass_failure_on`]): Go, Python and Swift give the local
 /// the list itself, and Kotlin, whose local is a `val` of a growable buffer,
 /// empties it and appends each element. A failure recorded on C++, C11 and
 /// Go is returned by the check after the statement.
@@ -62035,7 +62041,11 @@ fn lower_whole_list_call(
                  {pad}}}\n"
             )
         }
-        Language::Cpp | Language::Python | Language::Swift => {
+        Language::Cpp => format!(
+            "{pad}SCE::Forge::Checked::takeInto(sce_failure_, {local}, {callee}({}));\n",
+            lowered.join(", ")
+        ),
+        Language::Python | Language::Swift => {
             let taken = expr::pass_failure_on(
                 l.expr_target(),
                 callee,
@@ -63306,7 +63316,7 @@ struct ReturnChannel<'a> {
     lang: crate::generator::Language,
     may_fail: bool,
     /// The declared return as the backend spells its value, before any
-    /// failure channel wraps it (`std::int32_t`, `std::vector<…>`).
+    /// failure channel wraps it (`std::int32_t`, `::SCE::Forge::OwnedList<…>`).
     value_type: &'a str,
     /// Whether a C11 algorithm writes the value it returns through the
     /// caller's [`C11_OUT`] (docs/adr/0175, D11): a record, a union and an
@@ -63440,14 +63450,15 @@ impl RustValueDestination {
 
 /// The declaration of the byte buffer `local` of capacity `cap` (SCE_FORGE.md
 /// §4.12), as each backend holds one: in the caller's destination on Rust and
-/// C11, emptied where it is declared (docs/adr/0082), and in a growable local
-/// of the body on every other backend, which a text buffer is too on the
-/// backends that hold a text as its bytes (docs/adr/0184, D3).
+/// C11, emptied where it is declared (docs/adr/0082), in a local of the body
+/// that holds the bound's room in itself on C++ (docs/adr/0086, section 16.12),
+/// and in a growable one on every other backend, which a text buffer is too on
+/// the backends that hold a text as its bytes (docs/adr/0184, D3).
 ///
 /// `capacity` is the author's declared upper bound, so every backend that can
-/// consume it does: the bounded ones (Rust, C11) as the container's fixed size,
-/// and Rust's heap tier also as the one reservation it makes in the caller's
-/// destination, the growable ones (C++, Go, Kotlin, Swift) as the initial
+/// consume it does: the bounded ones (Rust, C11, C++) as the container's fixed
+/// size, and Rust's heap tier also as the one reservation it makes in the
+/// caller's destination, the growable ones (Go, Kotlin, Swift) as the initial
 /// allocation. A growable backend grows past it rather than failing, which is
 /// the §4.12 backend table's documented behaviour.
 fn byte_buffer_declared(
@@ -63463,8 +63474,8 @@ fn byte_buffer_declared(
         // is.
         Language::Rust => format!("{pad}{local}.clear();\n{pad}{local}.reserve({cap});\n"),
         Language::Cpp => format!(
-            "{pad}std::vector<std::uint8_t> {local};\n\
-             {pad}{local}.reserve({cap});\n"
+            "{pad}{} {local}{{}};\n",
+            crate::forge::composed_lowering::cpp_algorithm_bytes(cap)
         ),
         Language::C11 => format!("{pad}{}.len = 0u;\n", c11_destination(local)),
         Language::Go => format!("{pad}{local} := make([]byte, 0, {cap})\n"),
@@ -63501,14 +63512,7 @@ fn text_bytes_appended(
             &format!("{local}.extend_from_slice(str::as_bytes(&({e})))"),
             channel,
         ),
-        Language::Cpp => format!(
-            "{pad}{{\n\
-             {pad}    const std::string &__src = {e};\n\
-             {pad}    for (const char __c : __src) {{\n\
-             {pad}        {local}.push_back(static_cast<std::uint8_t>(__c));\n\
-             {pad}    }}\n\
-             {pad}}}\n"
-        ),
+        Language::Cpp => cpp_appended(pad, "appendText", local, e, channel),
         Language::Go => format!("{pad}{local} = append({local}, ({e})...)\n"),
         Language::Python => format!("{pad}{local}.extend(({e}).encode(\"utf-8\"))\n"),
         Language::Kotlin => format!("{pad}{local}.addAll(({e}).encodeToByteArray())\n"),
@@ -63675,6 +63679,30 @@ fn rust_appended(pad: &str, call: &str, channel: &ReturnChannel<'_>) -> String {
     }
 }
 
+/// The C++ statement that appends `value` to the buffer `local` by the
+/// runtime's `append` (one element, a byte among them), `appendAll` (each byte
+/// of a byte string) or `appendText` (each byte of a text's UTF-8), `helper`
+/// (`sce/forge/algorithm.h`; SCE_FORGE.md §4.12). In a `may-fail` body it is
+/// checked, and an append past the bound the buffer's type states is the
+/// capacity failure the statement's check returns. In any other body the append
+/// is proven to find room, or the algorithm was refused
+/// ([`crate::forge::int_ranges::list_appends_are_proven`],
+/// [`crate::forge::int_ranges::appends_are_proven`]: a byte string is built
+/// only to be returned), so it has no failure to record.
+fn cpp_appended(
+    pad: &str,
+    helper: &str,
+    local: &str,
+    value: &str,
+    channel: &ReturnChannel<'_>,
+) -> String {
+    if channel.may_fail {
+        format!("{pad}SCE::Forge::Checked::{helper}(sce_failure_, {local}, {value});\n")
+    } else {
+        format!("{pad}SCE::Forge::Proven::{helper}({local}, {value});\n")
+    }
+}
+
 impl ReturnChannel<'_> {
     /// The C++ type the body returns when it `may-fail`.
     fn cpp_result(&self) -> String {
@@ -63736,6 +63764,12 @@ impl ReturnChannel<'_> {
             Language::Rust if self.may_fail => format!("{pad}return Ok({value});\n"),
             Language::Kotlin if self.may_fail => {
                 format!("{pad}return com.sce.forge.runtime.AlgorithmResult.Ok({value})\n")
+            }
+            // A buffer is the local the body built, and a failure met while it was
+            // built was returned by the statement that met it: its elements are
+            // copied once, into the result where the caller holds it.
+            Language::Cpp if self.may_fail && buffer => {
+                format!("{pad}return {}::success({value});\n", self.cpp_result())
             }
             // The value is computed first, because computing it can fail.
             Language::Cpp if self.may_fail => {
@@ -66608,7 +66642,7 @@ fn render_algorithm(
         ) if return_list.is_some() => return_list
             .as_ref()
             .zip(list_return_cap)
-            .map(|(list, _)| list.return_type(may_fail, appends_proven))
+            .map(|(list, cap)| list.return_type(cap, may_fail, appends_proven))
             .expect("guarded by the arm"),
         (
             _,
@@ -66659,9 +66693,10 @@ fn render_algorithm(
             | Language::Python
             | Language::C11,
         ) => {
-            // The capacity is the buffer's, the caller's destination's on both
-            // bounded backends; its absence is refused here all the same.
-            bytes_return_cap.ok_or_else(|| {
+            // The capacity is the buffer's, the caller's destination's on Rust and
+            // C11 and the returned type's own on C++; its absence is refused here
+            // all the same.
+            let cap = bytes_return_cap.ok_or_else(|| {
                 GenerateError::InvalidConfig(format!(
                     "algorithm '{}' returns `bytes` but declares no \
                      `sce:returns-max-size` — required for the output buffer's \
@@ -66677,7 +66712,7 @@ fn render_algorithm(
                 Language::Rust => format!("Result<(), {}>", rust_algorithm_failure(may_fail)),
                 Language::C11 if appends_proven => "void".to_string(),
                 Language::C11 => "bool".to_string(),
-                Language::Cpp => "std::vector<std::uint8_t>".to_string(),
+                Language::Cpp => crate::forge::composed_lowering::cpp_algorithm_bytes(cap),
                 Language::Go => "[]byte".to_string(),
                 Language::Python => "bytes".to_string(),
                 Language::Kotlin => "ByteArray".to_string(),
@@ -66797,8 +66832,9 @@ fn render_algorithm(
                 && (lang == Language::C11 || (lang == Language::Rust && return_list.is_some()))),
         c11_wholes: c11_wholes.as_ref(),
     };
-    // Kotlin and C++ wrap every return, a buffer's included — their buffers
-    // grow and have no failure of their own (§4.12).
+    // Kotlin and C++ wrap every return, a buffer's included: Kotlin's buffers
+    // grow and have no failure of their own, and an append past the bound of a
+    // C++ one is a failure of the body, as any other is (§4.12).
     let return_type = match lang {
         // A text written into the caller's destination answers `Result<(), _>`
         // already, as a buffer's does.
@@ -66827,10 +66863,9 @@ fn render_algorithm(
         | Language::Swift => return_type,
     };
 
-    // SCE byte-buffer-build (§4.12): the C++ buffer/return lower to
-    // `std::vector`, which needs `<vector>`. Gate the include so algorithms
-    // without a buffer keep their previous header surface byte-equivalent.
-    let needs_vector = returns_buffer || !append_buffers.is_empty();
+    // SCE byte-buffer-build (§4.12): a C++ buffer and the return of one are the
+    // runtime's bounded types, which `sce/forge/bounded.h` declares.
+    let needs_bounded = returns_buffer || !append_buffers.is_empty();
 
     // Whether the body holds a working list, one it does not return: beside
     // the value it returns, or beside no buffer at all (§4.12; docs/adr/0082,
@@ -66924,8 +66959,9 @@ fn render_algorithm(
         (_, Language::Kotlin) if kotlin_list_import.is_some() => {
             kotlin_list_import.into_iter().map(str::to_string).collect()
         }
-        // C++, Go and Python hold a buffer in their standard library's own
-        // growable type; C11 declares its destination below; Swift returns no
+        // C++ holds a buffer in the runtime's bounded type, which its template
+        // includes, and Go and Python in their standard library's own growable
+        // one; C11 declares its destination below; Swift returns no
         // buffer and no list ([`swift_algorithm_unlowered`]).
         (
             _,
@@ -67469,7 +67505,7 @@ fn render_algorithm(
     // only, and follows every import.
     ctx.insert("runtime_imports".into(), runtime_imports.into());
     ctx.insert("needs_std_array".into(), needs_std_array.into());
-    ctx.insert("needs_vector".into(), needs_vector.into());
+    ctx.insert("needs_bounded".into(), needs_bounded.into());
     // A `list<T>` of an unsigned element — returned or taken — is the
     // stdlib's unsigned array (`ULongArray`, …), which is behind the same
     // opt-in as an unsigned const table.
@@ -67627,7 +67663,28 @@ fn render_algorithm_test_vector_sidecar(
         _ => None,
     }
     .filter(|_| lang == Language::C11);
-    let return_type_native = l.type_name(returned).to_string();
+    // C++ returns a byte string in the type that states its bound
+    // (docs/adr/0086, section 16.12), which the row names its values by.
+    let held_in_cpp = m
+        .signature
+        .returns_max_size()
+        .and_then(|cap| match returned {
+            SceType::Bytes => Some(crate::forge::composed_lowering::cpp_algorithm_bytes(cap)),
+            _ => None,
+        });
+    let return_type_native = match (lang, held_in_cpp) {
+        (Language::Cpp, Some(held)) => held,
+        (
+            Language::Rust
+            | Language::Cpp
+            | Language::Kotlin
+            | Language::Go
+            | Language::Python
+            | Language::C11
+            | Language::Swift,
+            _,
+        ) => l.type_name(returned).to_string(),
+    };
 
     let mut rows: Vec<serde_json::Value> = Vec::with_capacity(m.test_vectors.len());
     for tv in &m.test_vectors {
@@ -68001,8 +68058,8 @@ fn vector_argument(
 /// The value a test-vector row expects, as `l`'s sidecar compares it.
 struct VectorExpected {
     /// The literal the comparison reads: a typed scalar, a text, or a byte
-    /// string (Rust a `&[u8]` slice, C++ the braces a `std::vector` is
-    /// initialised by, every other backend its own byte array).
+    /// string (Rust a `&[u8]` slice, C++ the braces a text and a byte string
+    /// are initialised by, every other backend its own byte array).
     literal: String,
     /// C11: the array `expected` a text or a byte string is compared against,
     /// empty where it holds no byte, since C holds no empty array.

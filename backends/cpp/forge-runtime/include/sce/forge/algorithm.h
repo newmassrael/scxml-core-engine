@@ -31,9 +31,9 @@
 #include <limits>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <utility>
-#include <vector>
 
 #include "sce/forge/bounded.h"
 
@@ -45,11 +45,11 @@ enum class AlgorithmError : std::uint8_t {
     Overflow,
     /// An integer `/` or `%` by zero.
     DivideByZero,
-    /// An append to an algorithm's list past its bound (`Checked::append`),
-    /// or a text, a byte string or a list past the bound of the place it is
-    /// written to (`Checked::held`, `Checked::heldList`). This backend's byte
-    /// and text buffers grow past their capacity (SCE_FORGE.md §4.12), so a
-    /// buffer append never reports one; the failure has one name everywhere.
+    /// An append to a list or a byte string an algorithm builds past its bound
+    /// (`Checked::append`, `Checked::appendAll`), or a text, a byte string or a
+    /// list past the bound of the place it is written to (`Checked::held`,
+    /// `Checked::heldList`). This backend's text buffers grow past their
+    /// capacity (SCE_FORGE.md §4.12), so an append to one never reports it.
     CapacityExceeded,
     /// A `<sce:require>` precondition that does not hold: an input outside
     /// the algorithm's domain.
@@ -86,15 +86,21 @@ constexpr const char *contractName(AlgorithmError error) noexcept {
     return "overflow";
 }
 
-/// What a `may-fail` algorithm returns: its value, or why it has none.
+/// What a `may-fail` algorithm returns: its value, or why it has none. The
+/// value lies in the result, as large as its bound where it is held in place,
+/// so it is copied into it once and a failure makes no other.
 template <typename T> class AlgorithmResult {
 public:
-    static AlgorithmResult success(T value) {
-        return AlgorithmResult(value, true, AlgorithmError::Overflow);
+    static AlgorithmResult success(const T &value) {
+        return AlgorithmResult(value);
+    }
+
+    static AlgorithmResult success(T &&value) {
+        return AlgorithmResult(std::move(value));
     }
 
     static AlgorithmResult failure(AlgorithmError error) {
-        return AlgorithmResult(T{}, false, error);
+        return AlgorithmResult(Failed{}, error);
     }
 
     bool ok() const noexcept {
@@ -112,11 +118,17 @@ public:
     }
 
 private:
-    AlgorithmResult(T value, bool ok, AlgorithmError error) : value_(value), ok_(ok), error_(error) {}
+    struct Failed {};
 
-    T value_;
-    bool ok_;
-    AlgorithmError error_;
+    explicit AlgorithmResult(const T &value) : value_(value) {}
+
+    explicit AlgorithmResult(T &&value) : value_(std::move(value)) {}
+
+    AlgorithmResult(Failed, AlgorithmError error) : ok_(false), error_(error) {}
+
+    T value_{};
+    bool ok_{true};
+    AlgorithmError error_{AlgorithmError::Overflow};
 };
 
 /// The first failure a body's checked operations recorded. Later ones are
@@ -176,6 +188,19 @@ template <typename T> T take(AlgorithmFailure &f, const AlgorithmResult<T> &resu
     return result.value();
 }
 
+/// The list or the byte string a call to another `may-fail` algorithm answers,
+/// held in `place`, a list of the calling body with room for the most the
+/// answer holds (`Bounded::hold`); or the call's failure recorded in `f`, and
+/// `place` as it was (SCE_FORGE.md §4.12). The answer is copied to where it
+/// stays, with no list made on the way.
+template <typename P, typename T> void takeInto(AlgorithmFailure &f, P &place, const AlgorithmResult<T> &result) {
+    if (result.ok()) {
+        place.hold(result.value());
+    } else {
+        f.fail(result.error());
+    }
+}
+
 /// The value a reading found, or an out-of-range failure when it found none:
 /// the variant an enum's `from_underlying` found for a number, which is what
 /// `<alias>.fromNumber(n)` answers (SCE_FORGE.md §4.12), and the value a lookup
@@ -229,33 +254,41 @@ template <typename B, typename V> B held(AlgorithmFailure &f, const V &value) {
 /// algorithm declared, which need not be the variable's, and the machine holds
 /// the same list wherever it runs. The element type is the list's own, so the
 /// place's type is named by its bound and its storage alone.
-template <std::size_t Max, typename Storage, typename T>
-OwnedList<T, Max, Storage> heldList(AlgorithmFailure &f, std::vector<T> value) {
-    auto made = OwnedList<T, Max, Storage>::make(std::move(value));
-    if (!made.has_value()) {
-        f.fail(AlgorithmError::CapacityExceeded);
-        return OwnedList<T, Max, Storage>{};
-    }
-    return std::move(*made);
+template <std::size_t Max, typename Storage, typename V>
+OwnedList<typename V::value_type, Max, Storage> heldList(AlgorithmFailure &f, const V &value) {
+    return held<OwnedList<typename V::value_type, Max, Storage>>(f, value);
 }
 
-/// The append of a `may-fail` algorithm to one of its lists, of at most
-/// `capacity` elements (SCE_FORGE.md §4.12): `value` appended where the list
-/// holds fewer, and a capacity failure recorded in `f`, with nothing appended,
-/// where it holds `capacity` already. The list's bound is part of its type,
-/// so the append fails here where a bounded backend's would, though a vector
-/// could grow. Nothing is appended past a failure already recorded: the
-/// element is computed before it is handed here, so an element that failed is
-/// the failure the statement around it returns.
-template <typename T> void append(AlgorithmFailure &f, std::vector<T> &list, std::size_t capacity, T value) {
-    if (f.failed()) {
-        return;
-    }
-    if (list.size() >= capacity) {
+/// The append of a `may-fail` algorithm to a list or a byte string it builds
+/// (SCE_FORGE.md §4.12): `value` appended where `list` holds fewer than its
+/// bound, which its type states, and a capacity failure recorded in `f`, with
+/// nothing appended, where it holds that many. Nothing is appended past a
+/// failure already recorded: the element is computed before it is handed here,
+/// so an element that failed is the failure the statement around it returns.
+template <typename L, std::size_t Max, std::size_t Min>
+void append(AlgorithmFailure &f, Bounded<L, Max, Min> &list, const typename Bounded<L, Max, Min>::value_type &value) {
+    if (!f.failed() && !list.push(value)) {
         f.fail(AlgorithmError::CapacityExceeded);
-        return;
     }
-    list.push_back(std::move(value));
+}
+
+/// The append of every byte of `bytes`, a byte string, to a byte string a
+/// `may-fail` algorithm builds: all of them, or none and a capacity failure
+/// recorded in `f` where the bound has no room for all. Nothing is appended
+/// past a failure already recorded, as `append` says.
+template <typename L, std::size_t Max, std::size_t Min, typename R>
+void appendAll(AlgorithmFailure &f, Bounded<L, Max, Min> &list, const R &bytes) {
+    if (!f.failed() && !list.pushAll(bytes)) {
+        f.fail(AlgorithmError::CapacityExceeded);
+    }
+}
+
+/// The append of the bytes of the UTF-8 of `text` to a byte string a
+/// `may-fail` algorithm builds (docs/adr/0187, D1), as `appendAll` appends the
+/// bytes of a byte string.
+template <typename L, std::size_t Max, std::size_t Min>
+void appendText(AlgorithmFailure &f, Bounded<L, Max, Min> &list, std::string_view text) {
+    appendAll(f, list, text);
 }
 
 template <typename T> constexpr T add(AlgorithmFailure &f, T a, T b) noexcept {
@@ -791,8 +824,9 @@ inline void appendCodePoint(AlgorithmFailure &f, std::string &text, std::uint32_
 
 }  // namespace Checked
 
-/// What a machine writes where the build proved it cannot fail (docs/adr/0133):
-/// no failure is recorded, so the statement around it has none to receive.
+/// What a machine and an algorithm write where the build proved it cannot fail
+/// (docs/adr/0133): no failure is recorded, so the statement around it has none
+/// to receive.
 namespace Proven {
 
 /// `value` held in `B`, a `Bounded` over a list that owns its elements
@@ -807,6 +841,33 @@ template <typename B, typename V> B held(const V &value) {
         std::abort();
     }
     return std::move(*made);
+}
+
+/// The append of an algorithm that declares no `may-fail` to a list or a byte
+/// string it builds (SCE_FORGE.md §4.12): every one is proven to find room, or
+/// the algorithm is refused, so one that finds none is a broken proof and stops
+/// the program.
+template <typename L, std::size_t Max, std::size_t Min>
+void append(Bounded<L, Max, Min> &list, const typename Bounded<L, Max, Min>::value_type &value) {
+    if (!list.push(value)) {
+        std::abort();
+    }
+}
+
+/// The append of every byte of `bytes`, a byte string, that is proven to find
+/// room, as `append` is.
+template <typename L, std::size_t Max, std::size_t Min, typename R>
+void appendAll(Bounded<L, Max, Min> &list, const R &bytes) {
+    if (!list.pushAll(bytes)) {
+        std::abort();
+    }
+}
+
+/// The append of the bytes of the UTF-8 of `text` (docs/adr/0187, D1) that is
+/// proven to find room, as `append` is.
+template <typename L, std::size_t Max, std::size_t Min>
+void appendText(Bounded<L, Max, Min> &list, std::string_view text) {
+    appendAll(list, text);
 }
 
 }  // namespace Proven

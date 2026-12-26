@@ -284,7 +284,7 @@ pub(crate) struct Judgement {
 /// returns a buffer, a byte string or a list
 /// ([`AlgorithmValueType::is_append_buffer`]), and does not declare
 /// `may-fail`. Such an algorithm answers the value it built and nothing else
-/// (SCE_FORGE.md §4.12), so where a backend bounds its buffers (Rust, C11) it
+/// (SCE_FORGE.md §4.12), so where a backend bounds its buffers (Rust, C11, C++) it
 /// is written with no failure to hand on, and its callers call it so. The one
 /// answer the analysis, the generator and every caller read.
 pub(crate) fn appends_are_proven(may_fail: bool, returned: Option<&AlgorithmValueType>) -> bool {
@@ -298,7 +298,7 @@ pub(crate) fn appends_are_proven(may_fail: bool, returned: Option<&AlgorithmValu
 /// part of the list's type (SCE_FORGE.md §4.12), so where this is false, in a
 /// `may-fail` body, every backend checks each append against it when it runs
 /// and fails `capacity-exceeded` at the same append: the bounded backends
-/// (Rust, C11) by the list they hold, the backends whose lists grow by the
+/// (Rust, C11, C++) by the list they hold, the backends whose lists grow by the
 /// check their append is written with. The one answer the analysis and every
 /// backend's append of a list read.
 pub(crate) fn list_appends_are_proven(may_fail: bool) -> bool {

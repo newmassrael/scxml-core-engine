@@ -140,6 +140,37 @@ void a_value_held_in_place_allocates_nothing() {
     CHECK(allocations == before, "and none of it allocates");
 }
 
+/// What an algorithm builds, answers and takes from another lies in the locals
+/// and the answers themselves: a byte string filled past what a list that grows
+/// would hold in itself, an append past its bound, and a list taken whole.
+void what_an_algorithm_builds_allocates_nothing() {
+    using Answer = ::SCE::Forge::AlgorithmResult<PlaceBytes>;
+    const std::size_t before = allocations;
+
+    const auto build = []() -> Answer {
+        ::SCE::Forge::AlgorithmFailure failure;
+        PlaceBytes built;
+        ::SCE::Forge::Checked::append(failure, built, std::uint8_t{0x2A});
+        ::SCE::Forge::Checked::appendText(failure, built, "seven b");
+        for (std::size_t index = 0; index < 5; ++index) {
+            const PlaceBytes eight = PlaceBytes::literal({1, 2, 3, 4, 5, 6, 7, 8});
+            ::SCE::Forge::Checked::appendAll(failure, built, eight);
+        }
+        if (failure.failed()) {
+            return Answer::failure(failure.error());
+        }
+        return Answer::success(built);
+    };
+    ::SCE::Forge::AlgorithmFailure failure;
+    PlaceBytes held;
+    ::SCE::Forge::Checked::takeInto(failure, held, build());
+    CHECK(!failure.failed() && held.size() == kRoom && held[0] == 0x2A, "a byte string of the bound is answered");
+    ::SCE::Forge::Checked::append(failure, held, std::uint8_t{0});
+    CHECK(failure.failed() && held.size() == kRoom, "one more byte is a failure, and is not appended");
+
+    CHECK(allocations == before, "and none of it allocates");
+}
+
 /// A value past the bound of `Text` and of `Bytes` is refused by every road into
 /// one, and nothing is allocated for it.
 template <typename Text, typename Bytes> void a_value_past_its_bound_costs_no_copy() {
@@ -229,6 +260,19 @@ void a_copy_reads_the_elements_held_and_no_other() {
     CHECK(copies == 2 && assigned.size() == 2 && assigned[0].value == 1, "and so does an assignment");
 }
 
+void a_list_holds_another_in_one_copy_of_each_element() {
+    InlineList<Counted, 2> two;
+    CHECK(two.push(Counted(1)) && two.push(Counted(2)), "two are held");
+    const auto answered = Bounded<InlineList<Counted, 2>, 2>::make(two);
+    Bounded<InlineList<Counted, 16>, 16> local;
+    CHECK(local.push(Counted(7)) && local.push(Counted(8)) && local.push(Counted(9)), "and three others");
+    copies = 0;
+    if (answered.has_value()) {
+        local.hold(*answered);
+    }
+    CHECK(copies == 2 && local.size() == 2 && local[1].value == 2, "the two take the place of the three, copied once");
+}
+
 void lists_compare_as_the_elements_they_hold() {
     InlineList<std::uint8_t, 4> roomy;
     InlineList<std::uint8_t, 2> tight;
@@ -251,6 +295,9 @@ void an_element_no_longer_held_lets_go_of_what_it_kept() {
     CHECK(list.size() == 1 && kept.use_count() == 3, "an assignment of a shorter list lets go of the rest");
     list = none;
     CHECK(list.empty() && kept.use_count() == 2, "one of an empty list lets go of all");
+    CHECK(list.push(kept) && list.push(kept) && kept.use_count() == 4, "two are held again");
+    list.hold(Bounded<std::vector<std::shared_ptr<int>>, 2>{});
+    CHECK(list.empty() && kept.use_count() == 2, "and so does one that takes an empty list whole");
     one.clear();
     CHECK(one.empty() && kept.use_count() == 1, "and so does an emptied list");
 }
@@ -278,12 +325,14 @@ void an_element_no_longer_held_lets_go_of_what_it_kept() {
 
 int main() {
     a_value_held_in_place_allocates_nothing();
+    what_an_algorithm_builds_allocates_nothing();
     a_value_past_its_bound_costs_no_copy<PlaceText, PlaceBytes>();
     a_value_past_its_bound_costs_no_copy<GrownText, GrownBytes>();
     a_value_within_its_bound_is_held<PlaceText>();
     a_value_within_its_bound_is_held<GrownText>();
     a_list_in_place_starts_at_the_fewest_its_bounds_admit();
     a_copy_reads_the_elements_held_and_no_other();
+    a_list_holds_another_in_one_copy_of_each_element();
     lists_compare_as_the_elements_they_hold();
     an_element_no_longer_held_lets_go_of_what_it_kept();
     if (failures != 0) {
