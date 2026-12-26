@@ -154,6 +154,23 @@ opt-level = 3
 [profile.test]
 opt-level = 1
 
+# What runs while a build runs, a build script, a procedural macro and every
+# crate they link, the generator among those, is built without debug
+# information, in the test profile too, which inherits this table. That is what
+# cargo does where nothing is stated, but only "when possible": where the
+# command builds the same crate for the target as well, or runs the build script
+# of one for both, it takes the target's, so that the two are one. The debug
+# information is part of what cargo names a compiled crate by, and a crate's
+# name is part of the name of every crate that links it. So a crate of a build
+# script had another name by what else a command asked for, and was compiled
+# again: a check of one test built the generator, and the check of the workspace
+# after it built it again, for `proc-macro2` and `crc32fast`, whose build
+# scripts run for the target there (242 s on one core, read 2026-12-26;
+# docs/adr/0196, the amendment of that day on this table). Stated, a crate has
+# one name in every command that resolves the same features for it.
+[profile.dev.build-override]
+debug = false
+
 # The generator, `sce-build` and each package under it, is built without debug
 # information, here and in the test profile, which inherits these tables: with
 # none, building it took 706 CPU s in place of 881 and a peak of 8.8 GB in place
