@@ -1,7 +1,8 @@
 # ADR 0248 — A waiting write holds up no read and no renewal, and a pool renews its leases in one transaction
 
-- Status: Proposed (2026-12-25). D1 to D6 are built. The two tests that show the causes were seen red without them on
-  2026-12-26 ("The tests that show it"). It is accepted once the number of D3 is measured.
+- Status: Proposed (2026-12-25). D1 to D7 are built. The two tests that show the causes were seen red without them on
+  2026-12-26 ("The tests that show it"). The number of D3 was measured on the same day and stands, and the measurement
+  showed what D7 repairs. It is accepted once it is measured again with D7.
 - Date: 2026-12-25
 - Would amend, once accepted: ADR 0107 D6 (the store contract gains a renewal of many leases, D3, the two kinds of a
   failure, D4, and the giving back of many leases, D6); ADR 0107 D5 and D6 (a request for a key another process holds,
@@ -9,7 +10,8 @@
   reads its deadline, and how many sessions it saves at once, D6) and D16 (what the readiness check reads is held to a
   time, and the liveness check asks no part, D1); ADR 0113 D4 (an outbox may be ended by a later call than the
   membership it is of, D4); `docs/SCE_SERVER_DEPLOY.md` ("Waiting for a lock" in section 3, "Choosing the lease" in
-  section 6, `max_live` in section 2.2, what the clock loop's tick is for, section 4.1, D6, and section 10.4);
+  section 6, `max_live` in section 2.2, what the clock loop's tick is for, section 4.1, D6, section 10.4, and the file
+  beside the store with what two processes on one file may count on, D7);
   `SCE_MESH.md` section 14.4 (what an envelope the store was away for is told, D4; what a request no session takes in
   is told, D5; an orderly stop, D6) and section 22.8 (when an exchange is acknowledged, D5)
 - Related: ADR 0109 D15 (the group commit, whose shape D3 takes); ADR 0112 (the kit a store is held to); ADR 0115 (the
@@ -344,6 +346,47 @@ answered for, and it leaves its clients to wait for its leases.
 Each session is held from before it is sealed until its inbox is closed, over its save and over its lease given back,
 so that a run that waited for it finds it gone and does not load it again under a lease the process no longer has.
 
+### D7. The processes of one file take turns at it
+
+The measurement of D3 has another process save sessions into the file while leases are renewed without a pause. With a
+thousand in a transaction, on a disk (2026-12-26), a save of the renewing process took 8.9 ms in the median and 59 ms at
+the 99th of a hundred. One of the other process took 19 ms in the median, 3,049 ms at the 99th, and 5,006 ms, the whole
+bound, once: it failed. With no renewal beside it that was 6.9 ms, 62 ms and 151 ms. The number hardly bears on it: it
+is much the same with one lease in a transaction, and with ten thousand.
+
+SQLite gives nobody a turn. A connection that finds the database locked looks again after a while, at last every 100 ms,
+and a process that writes one transaction after another lets go of it for some microseconds between two, in which nobody
+looks. D2 gives the calls of a process their turns and says nothing between processes. A pass of renewals is one that
+writes so. A stop is another (D6), while another process may be taking over, and so is the group commit under load. What
+starves may be a renewal as well: a process that is well then loses its leases to the load of another, which is what
+this ADR is to end.
+
+So the processes take turns by a second lock, on an empty file beside the database, `<file>-turns`. A call takes the
+turn, waits for the database while it has it, and lets it go once it has the database.
+
+- **Whoever has just written does not pass the one that waits.** To ask for the database again it needs the turn. The
+  one that waits has the turn until it has the database. So a call that has the turn waits for one write, the one that
+  is being made.
+- **For the turn itself nobody has a turn**, which matters from three processes on. Every call that waits looks once a
+  millisecond, however long it has waited, so each has the next turn with about the same chance. Where `n` processes all
+  write without a pause, a call has it after `n - 1` writes in the mean, which for two processes is the write being
+  made, and after more than `k * (n - 1)` with a probability below `e^-k`. No number bounds it. SQLite's own waiting is
+  not used for either lock, since its sleeps grow: the one that had waited longest would look the least often.
+- **The two are taken in one order in one place.** `SharedFile::begin` takes the turn and then the database, and lets
+  the turn go whether it had the database or not. Every write is made in a transaction it begins: the store has no
+  other way to the connection that writes, and three calls that wrote one statement without a transaction now make one.
+- **A turn fails no write.** Both locks are the operating system's, which lets go of what a killed process held. One
+  that was stopped and not killed has the turn still. A call therefore waits half of what is left of its bound for the
+  turn, 2.5 s of the 5 s of `BUSY_TIMEOUT`, and then asks for the database without it.
+- **A store whose processes could not take turns is not opened**, and says which file is the reason: a directory where
+  it cannot be made, or a file of another account. A process that went on without it would pass the others each time and
+  be told nothing. The file is made for whoever may write the database, with its permissions, its group and, where the
+  process may give a file away, its owner, as SQLite makes the two files of its own.
+- **What it costs.** Some ten calls of the operating system for a transaction, none of which waits for the disk, since
+  nothing is written to the file. Where nobody waits nothing is given up: a pass and a stop last as long as before.
+- **What it does not reach.** A process of a build before this one takes no turn, and neither does another program that
+  writes the file. Beside either it is as it was.
+
 ## What the fence still guarantees when a transaction of renewals fails as a whole
 
 - **Who may write does not change.** A renewal gives no fence and takes none. A write is judged by its fence and never
@@ -369,11 +412,11 @@ so that a run that waited for it finds it gone and does not load it again under 
 | Loom, `pool::tests::loom_models` | Added: a renewal racing the eviction of its session, and racing a run that gives the lease up and is granted the next one in the same slot. The lock held across the store's call ruled both out. A lease lost to another process is dropped with its slot, and the next one is another slot's, so no answer about the first can reach it. The models of a stop run the one of D6 as they stand. |
 | The kit, `conformance` | Added: many renewals decided lease by lease, the refused among others renewed. A failure that moves none is the SQLite store's own test, since no kit can make a store's medium fail. |
 
-D1 moves no model, and neither does the bound of D2: each is about when a call of the store begins, and the models take
-a call as one step at any time. Nor does D4: a pass that ends early takes fewer of the steps the models have, and one
-that goes on after the last session it tried takes them in another order, which the models leave open. An outbox whose
-end was put off is one that expires later. Nor D5: `SessionPool` says of an envelope its slot left the table with that
-it is answered, and means that the pool is done with it, by a reply or by its receipt.
+D1 moves no model, and neither do the bound of D2 and the turns of D7: each is about when a call of the store begins,
+and the models take a call as one step at any time. Nor does D4: a pass that ends early takes fewer of the steps the
+models have, and one that goes on after the last session it tried takes them in another order, which the models leave
+open. An outbox whose end was put off is one that expires later. Nor D5: `SessionPool` says of an envelope its slot
+left the table with that it is answered, and means that the pool is done with it, by a reply or by its receipt.
 
 ## The tests that show it
 
@@ -488,6 +531,15 @@ Beside the two, in the crates themselves:
   refuses, answered alone (`a_release_that_is_refused_leaves_the_others_given_up`); in `commit.rs` writes handed
   together that are one commit (`writes_handed_together_are_one_commit`); and in `sce-rust-server` the one line for
   each reason (`what_a_stop_left_unsaved_is_counted_by_its_reason`).
+- D7, `backends/rust/session-store/src/sqlite/tests.rs`: of two stores on one file, the one that waited for the database
+  has it before the one that asks as it becomes free (`a_process_does_not_pass_the_one_that_waits`); the turn is let go
+  with the database had and without it (`the_turn_is_let_go_with_the_database_and_without_it`); one that is not let go
+  costs a write half its bound and does not fail it
+  (`a_turn_that_is_not_let_go_is_not_waited_for_beyond_half_the_bound`); and a store without its file of turns is
+  refused by the file's name (`a_store_without_its_file_of_turns_is_refused_by_name`).
+- D7, `backends/rust/session-store/tests/a_sqlite_session_store_survives_its_process.rs`: a process killed while it has
+  the turn leaves it free (`a_process_killed_while_it_has_the_turn_leaves_it_free`). What three processes leave each
+  other is measured and not tested, since no clock may decide a test.
 
 ## What is measured before this is accepted
 
@@ -542,6 +594,17 @@ accepted as it stands.
    3,000 sessions.
 9. **To save on several threads** (D6), as many sessions at once as the group commit finds waiting. It shares the
    commits as well, and holds as many threads as a batch is to be long, for what one thread can hand over at once.
+10. **A pause after each transaction of a pass** (D7), as long as the transaction was, or a bound on the share of the
+    time a process holds the file. Either gives up its time where no other process waits, up to as much again for a pass
+    and for a stop. And it leaves the group commit as it is, and so a renewal that starves behind another process's
+    load.
+11. **A queue of the processes in the order they came** (D7), which would bound how many pass one that waits. Each would
+    write down that it waits, which one that dies leaves behind, and the others would wait for a dead process until a
+    clock says that it is one. Between two processes, which is what section 6 of `docs/SCE_SERVER_DEPLOY.md` deploys,
+    the turn is such a queue already.
+12. **A lock of the standard library on the file of turns** (D7), in place of SQLite's. It needs Rust 1.89, and the
+    crate is held to 1.87. SQLite locks a file on each system it runs on, and is there. That SQLite itself waits by a
+    lock the system queues for is an option of its build, and the store links the system's (ADR 0107, D2).
 
 ## Open questions
 

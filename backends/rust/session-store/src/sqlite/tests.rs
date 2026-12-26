@@ -5,6 +5,11 @@
 //! see: they ask what a call answers, and not what it waits for. The session contract and the
 //! key-value one share the names `get` and `put`, so each call of either names its contract.
 
+use std::path::PathBuf;
+use std::time::Instant;
+
+use rusqlite::{ErrorCode, TransactionBehavior};
+
 use super::*;
 
 #[path = "../../tests/common/mod.rs"]
@@ -24,6 +29,32 @@ fn holding_one(scratch: &Scratch) -> (SqliteStore, u64, Lease) {
     (store, version, lease)
 }
 
+/// The database's write lock, had by `connection`, which takes no turn: another program's.
+fn holding(connection: &mut Connection) -> Transaction<'_> {
+    connection
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .expect("the write lock")
+}
+
+/// The file the processes of the store in `scratch` take turns by.
+fn file_of_turns(scratch: &Scratch) -> PathBuf {
+    scratch.path().join("sessions.db-turns")
+}
+
+/// Whether a call of a store in `scratch` has the turn now.
+fn the_turn_is_had(scratch: &Scratch) -> bool {
+    let looks = Connection::open(file_of_turns(scratch)).expect("the file of turns");
+    looks
+        .busy_timeout(Duration::ZERO)
+        .expect("a look that waits for nothing");
+    let looked = Transaction::new_unchecked(&looks, TransactionBehavior::Immediate);
+    match looked {
+        Ok(_) => false,
+        Err(error) if error.sqlite_error_code() == Some(ErrorCode::DatabaseBusy) => true,
+        Err(error) => panic!("the turn could not be looked at: {error}"),
+    }
+}
+
 /// Every read is answered while a write of this process waits for a write of another
 /// (docs/adr/0248, D1). Red while reads and writes share a connection: the read then waits for the
 /// write, and the write is over when it answers.
@@ -32,13 +63,13 @@ fn a_read_waits_for_no_write() {
     let scratch = Scratch::new("reads-beside-a-write");
     let (store, version, lease) = holding_one(&scratch);
     let mut other = Connection::open(scratch.database()).expect("another process's connection");
-    let holding = begin(&mut other).expect("the write lock");
+    let held = holding(&mut other);
 
     std::thread::scope(|scope| {
         let writer =
             scope.spawn(|| SessionStore::put(&store, "k", b"after", None, version, lease.fence));
         // The write holds the connection it is made on from before it waits for the lock.
-        while store.writer.connection.try_lock().is_ok() {
+        while store.writer.file.try_lock().is_ok() {
             std::thread::yield_now();
         }
         let read = SessionStore::get(&store, "k")
@@ -48,7 +79,7 @@ fn a_read_waits_for_no_write() {
         assert!(!writer.is_finished(), "the read waited for the write");
         assert_eq!((read.version, due.len()), (version, 1));
 
-        holding.rollback().expect("letting the write lock go");
+        held.rollback().expect("letting the write lock go");
         let after = writer.join().expect("no panic").expect("the write");
         assert_eq!(
             SessionStore::get(&store, "k")
@@ -69,7 +100,7 @@ fn a_write_waits_once_however_many_wait_before_it() {
     let scratch = Scratch::new("one-bound");
     let store = SqliteStore::open_with_busy_timeout(scratch.database(), BOUND).expect("the store");
     let mut other = Connection::open(scratch.database()).expect("another process's connection");
-    let _holding = begin(&mut other).expect("the write lock");
+    let _held = holding(&mut other);
 
     let waited = std::thread::scope(|scope| {
         let write = |key: &'static str| {
@@ -117,9 +148,10 @@ fn a_transaction_of_renewals_that_fails_moves_none() {
         .expect("a second lease that needs room");
     let pages: i64 = store
         .writer
-        .connection
+        .file
         .lock()
         .expect("the connection that writes")
+        .database
         .pragma_update_and_check(None, "max_page_count", 1, |row| row.get(0))
         .expect("no page past those the file has");
     assert!(pages > 1, "the bound is what the file holds");
@@ -226,19 +258,23 @@ fn a_failure_says_whether_the_store_was_away_or_refused_the_call() {
     };
     let mut other = Connection::open(scratch.database()).expect("another connection");
 
-    let lock = begin(&mut other).expect("the write lock");
+    let lock = holding(&mut other);
     assert_eq!(written(), FailureKind::Away, "another holds the lock");
     lock.rollback().expect("letting the write lock go");
 
     let turn = store.writing().expect("a turn");
     assert_eq!(written(), FailureKind::Away, "another has the turn");
-    turn.pragma_update(None, "query_only", "ON")
+    turn.file
+        .database
+        .pragma_update(None, "query_only", "ON")
         .expect("a connection that writes nothing");
     drop(turn);
     assert_eq!(written(), FailureKind::Away, "the file may not be written");
     store
         .writing()
         .expect("a turn")
+        .file
+        .database
         .pragma_update(None, "query_only", "OFF")
         .expect("a connection that writes again");
 
@@ -284,4 +320,132 @@ fn nothing_is_written_on_the_connection_that_reads() {
     assert!(read.execute("DELETE FROM sessions", []).is_err());
     drop(read);
     assert!(SessionStore::get(&store, "k").expect("a read").is_some());
+}
+
+/// Two processes, each a store of its own on one file, and a third program that writes: while one
+/// waits for it, the other cannot ask for the database, however soon it asks once it is free
+/// (docs/adr/0248, D7). The numbers fences are drawn from say who committed first. Red if a call
+/// asks for the database without the turn, and red if it lets the turn go before it has the
+/// database: the second would find it free, and the first asleep.
+#[test]
+fn a_process_does_not_pass_the_one_that_waits() {
+    let scratch = Scratch::new("turns-of-two");
+    let open = || SqliteStore::open_with_busy_timeout(scratch.database(), LONG).expect("the store");
+    let (one, other) = (open(), open());
+    let mut program = Connection::open(scratch.database()).expect("another connection");
+    let writes = holding(&mut program);
+
+    let (waited, next) = std::thread::scope(|scope| {
+        let waits = scope.spawn(|| other.acquire("waited", "other", 1_000, 0));
+        let asked = Instant::now();
+        while !the_turn_is_had(&scratch) {
+            assert!(asked.elapsed() < LONG, "the call that waits took no turn");
+            std::thread::yield_now();
+        }
+        writes.rollback().expect("letting the write lock go");
+        let next = one.acquire("next", "one", 1_000, 0).expect("a lease");
+        let waited = waits.join().expect("no panic").expect("a lease");
+        (waited, next)
+    });
+    assert!(
+        waited.fence < next.fence,
+        "the process that waited was given the fence {}, after {} of the one that came later",
+        waited.fence,
+        next.fence
+    );
+}
+
+/// A call lets the turn go once it has the database, and as it fails to get it. Red if it keeps the
+/// turn until its write is made: nobody could take it meanwhile, and the next call of the same
+/// process, which asks at once, would have it first.
+#[test]
+fn the_turn_is_let_go_with_the_database_and_without_it() {
+    const BOUND: Duration = Duration::from_millis(50);
+    let scratch = Scratch::new("turn-let-go");
+    let store = SqliteStore::open_with_busy_timeout(scratch.database(), BOUND).expect("the store");
+
+    let mut other = Connection::open(scratch.database()).expect("another connection");
+    let held = holding(&mut other);
+    let refused = store.acquire("k", "a", 1_000, 0);
+    assert!(
+        matches!(refused, Err(AcquireError::Failed(_))),
+        "{refused:?}"
+    );
+    assert!(!the_turn_is_had(&scratch), "by a call that failed");
+    held.rollback().expect("letting the write lock go");
+
+    let mut writing = store.writing().expect("a turn in the process");
+    let transaction = begin(&mut writing).expect("the database");
+    assert!(!the_turn_is_had(&scratch), "by a write that is being made");
+    transaction.commit().expect("a transaction of nothing");
+
+    let written = std::fs::metadata(file_of_turns(&scratch)).expect("the file of turns");
+    assert_eq!(written.len(), 0, "the file is a lock and holds nothing");
+}
+
+/// A process that was stopped while it had the turn fails no write of another and keeps none from
+/// opening the store: each waits half its bound for the turn, and then asks for the database
+/// without it. Red if the turn is asked for as the database is.
+#[test]
+fn a_turn_that_is_not_let_go_is_not_waited_for_beyond_half_the_bound() {
+    const BOUND: Duration = Duration::from_millis(200);
+    let scratch = Scratch::new("turn-kept");
+    let open = || SqliteStore::open_with_busy_timeout(scratch.database(), BOUND);
+    let store = open().expect("the store");
+    let mut stopped = Connection::open(file_of_turns(&scratch)).expect("the file of turns");
+    let _kept = holding(&mut stopped);
+
+    let asked = Instant::now();
+    store.acquire("k", "a", 1_000, 0).expect("a lease");
+    let waited = asked.elapsed();
+    assert!(waited >= BOUND / 2, "it waited {waited:?} for the turn");
+    open().expect("a store opened meanwhile");
+}
+
+/// A store whose processes could not take turns is not opened, and says which file is the reason.
+/// Red if it goes on without: its process would then pass the others and be told nothing.
+#[test]
+fn a_store_without_its_file_of_turns_is_refused_by_name() {
+    let scratch = Scratch::new("no-file-of-turns");
+    std::fs::create_dir(file_of_turns(&scratch)).expect("a directory in its place");
+    let refused = match SqliteStore::open(scratch.database()) {
+        Ok(_) => panic!("a store was opened whose processes take no turns"),
+        Err(failure) => failure.to_string(),
+    };
+    assert!(refused.contains("sessions.db-turns"), "{refused}");
+}
+
+/// Whoever may write the database may lock the file beside it, and nobody else: it has the
+/// database's permissions, as the files SQLite makes have, whatever the process gives a new file.
+#[cfg(unix)]
+#[test]
+fn the_file_of_turns_is_for_whoever_may_write_the_database() {
+    use std::os::unix::fs::PermissionsExt;
+
+    for mode in [0o600, 0o660] {
+        let scratch = Scratch::new("permissions-of-turns");
+        std::fs::write(scratch.database(), b"").expect("an empty database");
+        std::fs::set_permissions(scratch.database(), std::fs::Permissions::from_mode(mode))
+            .expect("the permissions of the database");
+        drop(SqliteStore::open(scratch.database()).expect("the store"));
+        let made = std::fs::metadata(file_of_turns(&scratch)).expect("the file of turns");
+        assert_eq!(made.permissions().mode() & 0o777, mode, "{mode:o}");
+    }
+}
+
+/// The name of a database need not be text. Only Linux is held to keep such a name.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_database_whose_name_is_no_text_has_its_file_of_turns() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let scratch = Scratch::new("no-text");
+    let database = scratch.path().join(OsStr::from_bytes(b"\xff.db"));
+    let store = SqliteStore::open(&database).expect("the store");
+    store.acquire("k", "a", 1_000, 0).expect("a lease");
+    assert!(scratch
+        .path()
+        .join(OsStr::from_bytes(b"\xff.db-turns"))
+        .is_file());
 }
