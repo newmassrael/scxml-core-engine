@@ -92,15 +92,23 @@ pub fn refusing(position: Position) -> Vec<&'static str> {
 
 /// [`refusing`], for a suite that shows each backend that does not lower
 /// `position` refusing it by its own name: once every backend lowers it, none
-/// is left, and the suite `suite` says on the test's output that it is
-/// skipped and why, rather than passing over nothing in silence.
-pub fn refusing_or_skip(position: Position, suite: &str) -> Vec<&'static str> {
+/// is left, and the suite `suite` says so on the test's output
+/// ([`none_left_to_refuse`]).
+pub fn refusing_if_any(position: Position, suite: &str) -> Vec<&'static str> {
     let left = refusing(position);
     if left.is_empty() {
-        eprintln!(
-            "skipped: {suite}: every backend that lowers sce-static whole lowers this position \
-             of a composed value, so no backend is left to refuse it (ComposedLowering::of)"
+        none_left_to_refuse(
+            suite,
+            "every backend that lowers sce-static whole lowers this position of a composed \
+             value (ComposedLowering::of)",
         );
     }
     left
+}
+
+/// Say that `suite` found nothing in the tree that still refuses what it shows
+/// being refused, because of `cause`, rather than pass over nothing in silence.
+/// An answer about the tree, the same on every machine, and so no skip.
+pub fn none_left_to_refuse(suite: &str, cause: &str) {
+    eprintln!("none left to refuse: {suite}: {cause}");
 }

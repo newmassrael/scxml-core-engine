@@ -15,7 +15,7 @@ mod common;
 
 use std::path::{Path, PathBuf};
 
-use common::composed_lowering::{check_of, checked_backends, refusing_or_skip};
+use common::composed_lowering::{check_of, checked_backends, refusing_if_any};
 use common::rust_policy::put_of;
 use sce_build::{compile_scxml_lang_typed, find_template_dir_for};
 
@@ -538,7 +538,7 @@ fn a_lift_into_a_union_replaces_only_a_variable_of_that_union() {
 /// variable, before it is asked for the lift.
 #[test]
 fn a_backend_that_holds_no_union_refuses_a_lift_into_one_by_name() {
-    for language in refusing_or_skip(
+    for language in refusing_if_any(
         |row| row.unions,
         "a_backend_that_holds_no_union_refuses_a_lift_into_one_by_name",
     ) {

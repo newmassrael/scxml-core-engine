@@ -564,8 +564,10 @@ fn c11_backend_still_ignores_a_rust_callback() {
 fn c_callback_output_compiles_and_pins_the_host_signature() {
     use std::process::Command;
 
-    let Some(cc) = sce_build::toolchain::locate_any(&["gcc", "cc"]) else {
-        eprintln!("SKIP c_callback_output_compiles: no gcc/cc on PATH");
+    let Some(cc) = sce_build::toolchain::require_any_or_skip(
+        &["gcc", "cc"],
+        "compile the output of a C callback",
+    ) else {
         return;
     };
 

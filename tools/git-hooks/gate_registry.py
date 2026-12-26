@@ -6866,7 +6866,10 @@ def warnings_denial_failures(repo_root: Path) -> list[str]:
 #      (SKIP_ON_A_TRACKED_PATH): such a constant names a file of the tree, which
 #      is part of what the test reads, so a file moved or deleted fails the test
 #      instead of silencing it. A tool is found by a function that locates it
-#      (`_default_codegen()`, `shutil.which`), which this does not read.
+#      (`_default_codegen()`, `shutil.which`), which this does not read;
+#   4. a Rust test gives a check up through the one helper ("A Rust test gives a
+#      check up in one way" below), whose call is not a skip to be listed: what
+#      it lacks is its own words, and a lane that claims its tools fails on it.
 SKIP_KINDS = {
     # A program, library or build product the test runs is not on this
     # machine: a compiler, a toolchain, the generator another lane builds. A
@@ -6885,9 +6888,8 @@ SKIP_LANGUAGE = {".cpp": "cpp", ".cc": "cpp", ".c": "cpp", ".h": "cpp", ".hpp": 
                  ".swift": "swift", ".go": "go", ".kt": "kotlin", ".py": "python",
                  ".rs": "rust"}
 
-# What a skip is written as, per language. Rust has no skip: a test that
-# cannot run says so and returns, or is `#[ignore]`d; the line that says so is
-# what is read (a skip word in a printed literal, before any interpolation).
+# What a skip is written as, per language. Rust's harness has one, `#[ignore]`;
+# a test that finds at run time that it cannot judge goes by `bare_rust_skips`.
 SKIP_SITE = {
     "cpp": re.compile(r"\bGTEST_SKIP\b"),
     "swift": re.compile(r"\bXCTSkip(?:If|Unless)?\b"),
@@ -6895,7 +6897,7 @@ SKIP_SITE = {
     "kotlin": re.compile(r"\bassume(?:True|False|That)\(|\bAssume\.|\bAssumptions\.|@Disabled\b|@Ignore\b"),
     "python": re.compile(r"\bskipTest\(|\bskip(?:Unless|If)\(|\bunittest\.skip\b|\bpytest\.skip\("
                          r"|\bpytest\.mark\.skip(?:if)?\b|\bimportorskip\("),
-    "rust": re.compile(r'\be?println!\(\s*"[^"{]*\b(?:[Ss]kip(?:ped|ping|s)?|SKIP(?:PED)?)\b|#\[ignore\b'),
+    "rust": re.compile(r"#\[ignore\b"),
 }
 
 # A line that is a comment, in any of the languages above (a Rust attribute
@@ -6933,44 +6935,18 @@ SKIP_CONDITIONS = {
         "the checker that judges them"),
     "backends/rust/mesh/tests/zenoh_through_a_router.rs": (
         ("tool",), "a Zenoh router (zenohd) on the PATH or named by ZENOH_ROUTER_BIN"),
-    "backends/rust/mls-capi/tests/a_c_abi_is_what_the_lanes_call_and_replays_the_recorded_scenario.rs": (
-        ("tool",), "a lane's compiler or runtime, or the Kotlin replay another lane builds; "
-        "SCE_REQUIRE_TOOLS fails the case"),
-    "backends/rust/peer-capi/tests/a_c_abi_is_what_the_lanes_call_and_replays_the_recorded_scenario.rs": (
-        ("tool",), "a lane's compiler or runtime, or a replay another lane builds; "
-        "SCE_REQUIRE_TOOLS fails the case"),
     "sce-build/crates/formal/src/formal/tlc.rs": (
         ("tool",), "the pinned Java and TLC, which sce-codegen formal install puts in place"),
     "sce-build/crates/formal/src/formal/verdicts.rs": (
         ("tool",), "the pinned Java and TLC, which sce-codegen formal install puts in place"),
     "sce-build/crates/formal/src/formal/verdicts/deployment.rs": (
         ("tool",), "the pinned Java and TLC, which sce-codegen formal install puts in place"),
-    "sce-build/src/target_atomics.rs": (("tool",), "rustc"),
-    "sce-build/src/toolchain.rs": (
-        ("tool",), "the one place a located tool's absence is reported; SCE_REQUIRE_TOOLS "
-        "fails the case"),
-    "sce-build/tests/a_configure_asks_each_plan_once_per_input_state.rs": (("tool",), "cmake 3.20 or later"),
     "sce-build/tests/a_forge_declaration_is_spelled_the_way_the_collision_rule_says.rs": (
         ("declared",), "a measuring instrument for adding a row to the table, run by name"),
     "sce-build/tests/a_judgment_and_a_grandfather_list_are_written_by_the_generator.rs": (
         ("tool",), "the pinned Java and Apalache (sce-codegen formal install)"),
-    "sce-build/tests/a_plan_names_the_machine_a_hyphenated_stem_spells.rs": (("tool",), "cmake 3.20 or later"),
-    "sce-build/tests/c11_log_without_script_engine.rs": (("tool",), "a C compiler"),
-    "sce-build/tests/c11_session_identity.rs": (("tool",), "a C compiler"),
-    "sce-build/tests/cmake_option_guard_scope.rs": (("tool",), "cmake"),
-    "sce-build/tests/codegen_binary_resolution.rs": (("tool",), "cmake"),
     "sce-build/tests/formal_judge.rs": (
         ("tool",), "the pinned Java, TLC, Apalache and TLAPS (sce-codegen formal install)"),
-    "sce-build/tests/mutation_a_binary_that_dies_is_not_a_survivor.rs": (("tool",), "kill(1)"),
-    "sce-build/tests/mutation_a_go_panic_leaves_the_tests_red.rs": (("tool",), "a Go toolchain"),
-    "sce-build/tests/mutation_baseline_says_why.rs": (("tool",), "pytest"),
-    "sce-build/tests/mutation_case_liveness.rs": (("tool",), "ninja and objcopy"),
-    "sce-build/tests/mutation_runner_under_miri.rs": (
-        ("tool",), "a rustup that can run the toolchain the probe declares"),
-    "sce-build/tests/sample_callback_codegen_wireup.rs": (("tool",), "a C compiler"),
-    "sce-build/tests/sce_driver_section.rs": (("tool",), "gcc and readelf"),
-    "sce-specs/tests/acceptance_product.rs": (("tool",), "the generator SCE_CODEGEN names"),
-    "sce-specs/tests/figures.rs": (("tool",), "the generator SCE_CODEGEN names"),
     "tests/engine/AValueLeavesItsEngineToABoundTest.cpp": (
         ("platform",), "WASM, whose QuickJS is compiled without the check of its stack"),
     "tests/engine/SessionManagementTest.cpp": (
@@ -7079,6 +7055,152 @@ def skip_condition_failures(repo_root: Path, conditions=None, texts=None) -> lis
         if not reason.strip():
             failures.append(f"SKIP_CONDITIONS gives {key} no reason")
     return failures
+
+
+# ── A Rust test gives a check up in one way ───────────────────────────────────
+#
+# libtest ends a test that returns as `ok`, so a Rust test that prints a note
+# and returns reads as a pass of a check nobody ran, on the machine that lost
+# the tool as on the one that has it. Until 2026-12-27 every test wrote that
+# note itself: 55 places in 38 files, under a dozen wordings, of which most
+# asked no lane's word for its tools and 14 files asked a variable no lane set.
+#
+# The one way is `skipped` of RUST_SKIP_HELPER, called by a test, by a lookup of
+# sce-build/src/toolchain.rs (`require_or_skip`) or by a helper of the tests'
+# own; under SCE_REQUIRE_TOOLS it fails the test. `bare_rust_skips` refuses the
+# rest:
+#
+#   1. in any source, a print whose words say that a check did not run
+#      (RUST_SKIP_WORDS), before anything it interpolates: a count of what was
+#      skipped is a report and not a skip;
+#   2. in test code, a print that is the last thing the test does on its path
+#      (`rust_print_leaves`), whatever its words: the next note will be worded
+#      in a way nobody listed. Of the 39 the tree held when this was written,
+#      each gave a check up, but for one that said the tree held nothing to
+#      refuse;
+#   3. in test code, a tool looked up (`toolchain::locate`) with no word of a
+#      miss after it (RUST_MISS_SAID), which passes over the check in silence;
+#   4. the switch asked by any other hand (RUST_SWITCH_READ).
+#
+# Test code is what only a test compiles (`rust_test_spans`).
+RUST_SKIP_HELPER = "sce-build/src/skip.rs"
+
+RUST_PRINT = re.compile(r"\be?print(?:ln)?!\(")
+RUST_LOOKUP = re.compile(r"\btoolchain::locate(?:_any)?\(")
+RUST_SWITCH_READ = re.compile(r'\benv::var(?:_os)?\(\s*"SCE_REQUIRE_\w*"')
+
+RUST_SKIP_WORDS = re.compile(
+    r'\(\s*"(?:(?:warning: )?\{[^{}"]*\}:? [Ss]kip'
+    r'|(?:[^"{\\]|\\.)*?(?:\b(?:[Ss]kip(?:ped|ping|s)?|SKIP(?:PED)?)\b'
+    r"|(?<!did )\bnot run\b|\babsent:|\bunmeasured:|\bnot installed\b"
+    r"|\bnot on PATH\b|\bunavailable\b))", re.S)
+RUST_LEAVES = re.compile(
+    r"\s*;?(?:\s*//[^\n]*(?=\n))*\s*(?:return\b|continue\b|break\b|\}\s*else\b"
+    r"|(?:None|false|true|Ok\(\(\)\)|Vec::new\(\)|vec!\[\]|String::new\(\)"
+    r"|Default::default\(\))\s*\})")
+# The other arm of an `if` whose arm ended in a print, where that arm begins with a
+# print too, and the end of an arm.
+RUST_OTHER_ARM_PRINTS = re.compile(
+    r"\s*;?\s*\}\s*else\s*\{\s*e?print(?:ln)?!\(")
+RUST_ARM_ENDS = re.compile(r"\s*;?\s*\}")
+# How far after a lookup its miss is said: the `else` of a `let`, whose message
+# is a few lines of text.
+RUST_MISS_WINDOW = 700
+RUST_MISS_SAID = re.compile(r"\bskipped\(|\bpanic!\(")
+
+# A token a parenthesis of which is none, and a parenthesis.
+RUST_PAREN = re.compile(
+    r'//[^\n]*|/\*.*?\*/|\bb?r(#*)".*?"\1|b?"(?:\\.|[^"\\])*"'
+    r"|'(?:\\[^']*|[^\\'\n])'|[()]", re.S)
+
+
+def rust_call_end(text: str, open_at: int) -> int:
+    """The index just past the parenthesis that closes the one at `open_at`, or
+    the end of `text` where nothing closes it."""
+    depth = 0
+    for token in RUST_PAREN.finditer(text, open_at):
+        depth += {"(": 1, ")": -1}.get(token.group(), 0)
+        if depth == 0:
+            return token.end()
+    return len(text)
+
+
+def rust_print_leaves(text: str, at: int, end: int) -> bool:
+    """Whether the print of `text` from `at` to `end` is the last thing a test
+    does on its path (RUST_LEAVES) and leaves something out. Two arms of which
+    each is a print and nothing else say one thing or the other, and neither
+    leaves out what the other does."""
+    if not RUST_LEAVES.match(text, end):
+        return False
+    other = RUST_OTHER_ARM_PRINTS.match(text, end)
+    return not (other and text[:at].rstrip().endswith("{")
+                and RUST_ARM_ENDS.match(text, rust_call_end(text, other.end() - 1)))
+
+
+def rust_test_spans(path: str, text: str) -> list[tuple[int, int]]:
+    """The parts of `text`, the Rust source at `path`, that only a test
+    compiles: all of a source of a package's tests, and the inline test modules
+    of any other."""
+    parts = path.split("/")[:-1]
+    if any(part in ("tests", "test-support", "benches") and "src" not in parts[at + 1:]
+           for at, part in enumerate(parts)):
+        return [(0, len(text))]
+    return trigger_globs.test_module_spans(text)
+
+
+def bare_rust_skips(path: str, text: str) -> list[tuple[int, str]]:
+    """Where the Rust source `path` holds as `text` gives a check up by another
+    way than RUST_SKIP_HELPER: each line number and what is wrong with it."""
+    if path == RUST_SKIP_HELPER:
+        return []
+    spans = None
+    found = []
+
+    def calls(pattern):
+        for call in pattern.finditer(text):
+            line = text[text.rfind("\n", 0, call.start()) + 1:call.end()]
+            if not SKIP_COMMENT.match(line):
+                yield call.start(), call.end() - 1
+
+    def tested(at):
+        nonlocal spans
+        if spans is None:
+            spans = rust_test_spans(path, text)
+        return any(start <= at < end for start, end in spans)
+
+    def note(at, why):
+        found.append((text.count("\n", 0, at) + 1, why))
+
+    for at, open_at in calls(RUST_PRINT):
+        if RUST_SKIP_WORDS.match(text, open_at):
+            note(at, "a print of its own says that a check did not run")
+        elif rust_print_leaves(text, at, rust_call_end(text, open_at)) and tested(at):
+            note(at, "a test prints and leaves, which reads as a pass of what it leaves out")
+    for at, open_at in calls(RUST_LOOKUP):
+        end = rust_call_end(text, open_at)
+        if tested(at) and not RUST_MISS_SAID.search(text, end, end + RUST_MISS_WINDOW):
+            note(at, "a tool is looked up and its absence is not said")
+    for read in RUST_SWITCH_READ.finditer(text):
+        note(read.start(), "the variable that claims a lane's tools is read here")
+    return sorted(found)
+
+
+def bare_rust_skip_failures(repo_root: Path, texts=None) -> list[str]:
+    """Every bare skip of the tracked Rust sources, or of `texts`."""
+    if texts is None:
+        out = subprocess.run(
+            ["git", "-C", str(repo_root), "grep", "-l", "-I", "-F",
+             "-e", "print!(", "-e", "println!(", "-e", "toolchain::locate",
+             "-e", "SCE_REQUIRE_", "--", "*.rs"],
+            capture_output=True, text=True, check=False)
+        if out.returncode not in (0, 1):
+            raise RuntimeError(f"git grep for prints failed: {out.stderr.strip()}")
+        texts = {path: (repo_root / path).read_text(encoding="utf-8", errors="replace")
+                 for path in out.stdout.splitlines()}
+    return [f"{path}:{number}: {why}; give the check up through `skipped` of "
+            f"{RUST_SKIP_HELPER} (`toolchain::require_or_skip` for a tool), which a run "
+            f"that claims its tools fails on"
+            for path in sorted(texts) for number, why in bare_rust_skips(path, texts[path])]
 
 
 def msrv_release(version: str):
@@ -19195,11 +19317,10 @@ def self_test(repo_root: Path) -> int:
             "    def test_x(self):",
         ]),
         "t/d.rs": "\n".join([
-            '        eprintln!("SKIP: cmake not on PATH");',
-            '    eprintln!("oracle: {} documents ({} skipped)", a, b);',
+            '    // #[ignore] of a comment is not a skip',
             '#[ignore = "needs a Zenoh router"]',
-            '    // eprintln!("skipped: a comment is not a skip")',
         ]),
+        "v/d.rs": '#[ignore = "a source no entry lists"]',
         "t/e.go": '\t\tt.Skipf("the SCQ row is absent on this GOARCH: %s", id)',
         "u/f.kt": "import org.junit.Assume.assumeTrue",
     }
@@ -19211,7 +19332,7 @@ def self_test(repo_root: Path) -> int:
     found = skip_condition_failures(repo_root, conditions=fixture_conditions,
                                     texts=fixture_texts)
     wanted = ["t/a.cpp:2:", "t/a.cpp:5:", "t/b.swift:2:", "t/c.py:1:", "t/c.py:3:",
-              "u/f.kt:1:", "SKIP_CONDITIONS lists t/gone.cpp",
+              "u/f.kt:1:", "v/d.rs:1:", "SKIP_CONDITIONS lists t/gone.cpp",
               "SKIP_CONDITIONS gives t/e.go the kinds", "SKIP_CONDITIONS gives t/e.go no reason"]
     missed = [w for w in wanted if not any(f.startswith(w) for f in found)]
     if missed or len(found) != len(wanted):
@@ -19220,6 +19341,54 @@ def self_test(repo_root: Path) -> int:
             f"the reader missed {missed} and gave {found}")
     failures.extend(f"a-skip-names-what-the-run-lacks: {f}"
                     for f in skip_condition_failures(repo_root))
+
+    # a-rust-test-gives-a-check-up-in-one-way. A test of Rust that prints a note
+    # and returns is `ok` to libtest, so a note of its own is refused by its
+    # words, by its shape and by the silence after a lookup, and a report, a
+    # program written as text and the helper itself are not.
+    cases += 1
+    judged = "fn judged() {\n"
+    refused = {
+        "a/tests/words.rs": judged + '    eprintln!("SKIP: cmake not on PATH");\n    more();\n}\n',
+        "a/tests/named.rs": judged + '    eprintln!("warning: {id} skipped, no {tool}");\n    more();\n}\n',
+        "a/tests/absent.rs": judged + '    println!("python3 absent: the oracle");\n    more();\n}\n',
+        "a/src/testing.rs": judged + '    eprintln!("not run: this user is root");\n    more();\n}\n',
+        "a/tests/shape.rs": judged + '    eprintln!(\n        "no {tool} (\\")\\") here"\n    );\n'
+                                     "    // and so\n    return;\n}\n",
+        "a/tests/tail.rs": 'fn found() -> Option<u8> {\n    eprintln!("nothing here");\n    None\n}\n',
+        "a/tests/other_arm.rs": judged + "    if gone {\n        println!(\"a word nobody listed\");\n"
+                                         "    } else {\n        more();\n    }\n}\n",
+        "a/tests/ran_arm.rs": judged + "    if found {\n        more();\n        println!(\"it ran\");\n"
+                                       "    } else {\n        println!(\"a word nobody listed\");\n"
+                                       "    }\n}\n",
+        "a/src/lib.rs": 'fn shipped() {\n    println!("done");\n    return;\n}\n'
+                        "#[cfg(test)]\nmod tests {\n    const TEXT: &str = r#\"\n}\n\"#;\n"
+                        '    fn judged() {\n        println!("done");\n        return;\n    }\n}\n',
+        "a/tests/silent.rs": judged + '    if let Some(cxx) = toolchain::locate("g++") {\n        more();\n    }\n}\n',
+        "a/tests/switch.rs": judged + '    assert!(std::env::var_os("SCE_REQUIRE_ALL_COMPILERS").is_none());\n}\n',
+    }
+    lines = {"a/tests/other_arm.rs": 3, "a/tests/ran_arm.rs": 4, "a/src/lib.rs": 11}
+    allowed = {
+        RUST_SKIP_HELPER: 'pub fn skipped(reason: &str) {\n    eprintln!("SKIP {reason}");\n}\n',
+        "a/tests/report.rs": judged + '    eprintln!("oracle: {} documents ({} skipped)", a, b);\n    more();\n}\n',
+        "a/tests/either.rs": judged + "    if past {\n        println!(\"more\");\n"
+                                      "    } else {\n        println!(\"{}\", used(1));\n    }\n}\n",
+        "a/tests/comment.rs": judged + '    // eprintln!("skipped: a comment");\n    more();\n}\n',
+        "a/tests/helper.rs": judged + '    let Some(cc) = toolchain::locate("cc") else {\n'
+                                      '        toolchain::skipped("no cc");\n        return;\n    };\n}\n',
+        "a/src/command.rs": 'fn shipped() {\n    println!("{} left as they were", kept);\n    return;\n}\n',
+        "a/tests/server/src/main.rs": 'fn main() {\n    println!("listening");\n    return;\n}\n',
+        "a/tests/child.rs": judged + '    command.env("SCE_REQUIRE_TOOLS", "1");\n}\n',
+    }
+    found = bare_rust_skip_failures(repo_root, texts={**refused, **allowed})
+    wanted = [f"{path}:{lines.get(path, 2)}:" for path in refused]
+    missed = [w for w in wanted if not any(f.startswith(w) for f in found)]
+    if missed or len(found) != len(wanted):
+        failures.append(
+            f"a-rust-test-gives-a-check-up-in-one-way: the fixture's refusals are {wanted}; "
+            f"the reader missed {missed} and gave {found}")
+    failures.extend(f"a-rust-test-gives-a-check-up-in-one-way: {f}"
+                    for f in bare_rust_skip_failures(repo_root))
 
     # a-check-is-judged-by-a-gate-and-not-derived ("An action that checks"
     # above). Over the tree, after the reader of `[land]` is shown to read the

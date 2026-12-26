@@ -46,6 +46,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use sce_build::generator::Language;
+use sce_build::toolchain;
 use sce_build::{
     compile_forge_file, compile_forge_with_imports, DocumentLabel, ForgeCompileOptions,
 };
@@ -120,16 +121,6 @@ fn generated_here_modules() -> tempfile::TempDir {
         std::fs::write(dir.path().join(format!("{stem}.py")), source).expect("write the module");
     }
     dir
-}
-
-/// Whether `python3` can be run here. Absent is reported, and refused under
-/// `SCE_REQUIRE_ALL_COMPILERS`, as every other gate that needs a toolchain.
-fn python_present() -> bool {
-    Command::new("python3")
-        .arg("--version")
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false)
 }
 
 /// The documents a shape imports, in dependency order.
@@ -469,7 +460,7 @@ impl Shape {
 
 /// Every name that could be in the way, derived. See the module comment.
 /// `generated` holds the Python of [`GENERATED_HERE`] ([`generated_here_modules`]).
-fn candidate_names(generated: &Path) -> Vec<String> {
+fn candidate_names(python: &Path, generated: &Path) -> Vec<String> {
     let script = r#"
 import ast, builtins, glob, re, sys
 names = set(dir(builtins))
@@ -485,7 +476,7 @@ for directory in sys.argv[1:]:
                 names.add(node.name)
 print("\n".join(sorted(n for n in names if re.fullmatch(r"[a-z_][a-z0-9_]*", n))))
 "#;
-    let out = Command::new("python3")
+    let out = Command::new(python)
         .arg("-c")
         .arg(script)
         .arg(expected_dir())
@@ -636,14 +627,11 @@ fn generate(shape: &Shape, index: usize, name: &str) -> Result<Outcome, String> 
 /// (`python_source::class_body_default`).
 #[test]
 fn the_names_the_generated_python_keeps_for_itself_are_the_ones_its_output_shows() {
-    if !python_present() {
-        assert!(
-            std::env::var_os("SCE_REQUIRE_ALL_COMPILERS").is_none(),
-            "python3 is required (SCE_REQUIRE_ALL_COMPILERS is set) and is absent"
-        );
-        eprintln!("python3 absent: the derived-names check was not run");
+    let Some(python) =
+        toolchain::require_or_skip("python3", "derive the names the generated Python keeps")
+    else {
         return;
-    }
+    };
     let script = r#"
 import ast, glob, json, os, sys
 import xml.etree.ElementTree as ET
@@ -814,7 +802,7 @@ print(json.dumps({
 }))
 "#;
     let generated = generated_here_modules();
-    let out = Command::new("python3")
+    let out = Command::new(python)
         .arg("-c")
         .arg(script)
         .arg(expected_dir())
@@ -908,17 +896,14 @@ print(json.dumps({
 
 #[test]
 fn an_authors_field_name_never_decides_what_the_generated_python_does() {
-    if !python_present() {
-        assert!(
-            std::env::var_os("SCE_REQUIRE_ALL_COMPILERS").is_none(),
-            "python3 is required (SCE_REQUIRE_ALL_COMPILERS is set) and is absent"
-        );
-        eprintln!("python3 absent: the Python name oracle was not run");
+    let Some(python) =
+        toolchain::require_or_skip("python3", "run the generated Python under every name")
+    else {
         return;
-    }
+    };
 
     let generated = generated_here_modules();
-    let names = candidate_names(generated.path());
+    let names = candidate_names(&python, generated.path());
     assert!(
         names.len() > 100,
         "the derived candidate set is implausibly small ({}); the derivation broke",
@@ -1029,7 +1014,7 @@ print(f"ran {count} generated modules")
 for f in failures:
     print("FAIL\t" + f)
 "#;
-    let out = Command::new("python3")
+    let out = Command::new(&python)
         .arg("-W")
         .arg("error")
         .arg("-c")

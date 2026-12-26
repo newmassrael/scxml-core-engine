@@ -34,7 +34,7 @@ mod common;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use common::composed_lowering::refusing_or_skip;
+use common::composed_lowering::refusing_if_any;
 use sce_build::{compile_scxml_lang_typed, find_template_dir_for};
 use tempfile::tempdir;
 
@@ -407,7 +407,7 @@ fn python_takes_the_read_and_another_backend_refuses_it_by_name() {
         READER,
     );
     assert!(ok, "Python reads a composed payload:\n{out}");
-    for language in refusing_or_skip(
+    for language in refusing_if_any(
         |row| row.reads,
         "python_takes_the_read_and_another_backend_refuses_it_by_name",
     ) {

@@ -66,6 +66,7 @@ modules = [
     "rust_lint_policy",
     "sce_attr",
     "send_id_bound",
+    "skip",
     "source_literal",
     "source_tree",
     "stack",

@@ -23,6 +23,7 @@ use sce_build::forge::codegen_matrix::{emitting_in_part, ALGORITHM_TEXT_BYTE_REA
 use sce_build::forge::model::ForgeKind;
 use sce_build::forge::static_js::lower_algorithm_document;
 use sce_build::generator::Language;
+use sce_build::toolchain;
 use sce_build::{check_forge_files, compile_forge_file, ForgeCompileOptions};
 
 /// Whether `text` holds the byte `byte` anywhere in its UTF-8: each byte read
@@ -157,9 +158,9 @@ fn every_other_lane_refuses_the_read_by_name() {
 /// either is the byte E9, the code point of `é`.
 #[test]
 fn the_compiled_algorithm_reads_the_bytes_of_the_text() {
-    if !tool_present("rustc", "--version") {
+    let Some(rustc) = toolchain::require_or_skip("rustc", "read the bytes of a text") else {
         return;
-    }
+    };
     let (_dir, path) = written();
     let output = compile_forge_file(&path, Language::Rust, &[], &options_for(Language::Rust))
         .unwrap_or_else(|e| panic!("Rust reads a text byte by byte: {}", e.error));
@@ -186,7 +187,7 @@ fn the_compiled_algorithm_reads_the_bytes_of_the_text() {
         ),
     )
     .expect("write the program");
-    let mut compile = Command::new("rustc");
+    let mut compile = Command::new(rustc);
     compile
         .args(["--edition", "2021", "main.rs", "-o", "probe"])
         .args(common::rust_runtime::rustc_flags(&dir.join("runtime")))
@@ -221,20 +222,4 @@ fn scratch() -> PathBuf {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("create the scratch folder");
     dir
-}
-
-fn tool_present(tool: &str, flag: &str) -> bool {
-    let present = Command::new(tool)
-        .arg(flag)
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false);
-    if !present {
-        assert!(
-            std::env::var_os("SCE_REQUIRE_ALL_COMPILERS").is_none(),
-            "{tool} is required (SCE_REQUIRE_ALL_COMPILERS is set) and is absent"
-        );
-        eprintln!("not run: {tool} is not installed here");
-    }
-    present
 }

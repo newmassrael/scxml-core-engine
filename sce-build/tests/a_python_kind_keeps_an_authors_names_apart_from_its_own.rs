@@ -56,6 +56,7 @@ use common::name_oracle::identifiers;
 use common::source_lexing::Lang;
 use regex::Regex;
 use sce_build::generator::Language;
+use sce_build::toolchain;
 use sce_build::{compile_forge_with_imports, DocumentLabel, ForgeCompileOptions};
 
 /// The kinds whose generated Python is a function an author's names are LOCALS
@@ -103,28 +104,6 @@ fn expected_dir() -> PathBuf {
 
 fn python_runtime() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../backends/python/forge-runtime")
-}
-
-/// Whether `python3` can be run here. Absent is reported, and refused under
-/// `SCE_REQUIRE_ALL_COMPILERS`, as every other gate that needs a toolchain.
-fn python_present() -> bool {
-    Command::new("python3")
-        .arg("--version")
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false)
-}
-
-fn require_python() -> bool {
-    if python_present() {
-        return true;
-    }
-    assert!(
-        std::env::var_os("SCE_REQUIRE_ALL_COMPILERS").is_none(),
-        "python3 is required (SCE_REQUIRE_ALL_COMPILERS is set) and is absent"
-    );
-    eprintln!("python3 absent: the Python kind-name oracle was not run");
-    false
 }
 
 /// What the committed Python of each kind uses, derived by Python's own `ast`:
@@ -243,8 +222,8 @@ struct Derived {
     lowercase_imports: BTreeSet<String>,
 }
 
-fn derive() -> Derived {
-    let out = Command::new("python3")
+fn derive(python: &Path) -> Derived {
+    let out = Command::new(python)
         .arg("-c")
         .arg(DERIVE)
         .arg(expected_dir())
@@ -285,10 +264,13 @@ fn derive() -> Derived {
 /// test below is the arbiter for everything this cannot see.
 #[test]
 fn the_names_generated_python_of_the_kinds_reaches_for_are_all_escaped() {
-    if !require_python() {
+    let Some(python) = toolchain::require_or_skip(
+        "python3",
+        "derive the names the generated Python of the kinds reaches for",
+    ) else {
         return;
-    }
-    let derived = derive();
+    };
+    let derived = derive(&python);
     assert!(
         derived.per_kind.len() >= KINDS.len(),
         "implausibly few kinds derived ({:?}); the derivation broke",
@@ -405,10 +387,12 @@ print(json.dumps({"procedures": procedures, "members": sorted(members),
 /// of that name would replace it.
 #[test]
 fn the_names_a_generated_procedure_keeps_for_itself_are_the_ones_its_output_shows() {
-    if !require_python() {
+    let Some(python) =
+        toolchain::require_or_skip("python3", "derive the names a generated procedure keeps")
+    else {
         return;
-    }
-    let out = Command::new("python3")
+    };
+    let out = Command::new(python)
         .arg("-c")
         .arg(DERIVE_PROCEDURE)
         .arg(expected_dir())
@@ -887,10 +871,13 @@ print(json.dumps({"pairs": len(pairs), "failures": failures}))
 
 #[test]
 fn an_authors_name_never_decides_what_the_generated_python_of_a_kind_does() {
-    if !require_python() {
+    let Some(python) = toolchain::require_or_skip(
+        "python3",
+        "run the generated Python of the kinds under every name",
+    ) else {
         return;
-    }
-    let derived = derive();
+    };
+    let derived = derive(&python);
     let docs = documents();
     assert!(
         docs.len() >= 40,
@@ -1024,7 +1011,7 @@ fn an_authors_name_never_decides_what_the_generated_python_of_a_kind_does() {
 
     let manifest = proj.join("pairs.json");
     std::fs::write(&manifest, serde_json::to_string(&pairs).expect("json")).expect("manifest");
-    let out = Command::new("python3")
+    let out = Command::new(&python)
         .arg("-W")
         .arg("error")
         .arg("-c")

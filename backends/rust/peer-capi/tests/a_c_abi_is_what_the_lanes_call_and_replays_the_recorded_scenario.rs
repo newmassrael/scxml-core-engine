@@ -31,6 +31,11 @@ use serde_json::{json, Value};
 
 const MANIFEST: &str = env!("CARGO_MANIFEST_DIR");
 
+/// Whether the tool of a lane is here, and what is done when it is not, shared with the other tests
+/// that load a C ABI.
+#[path = "../../test-support/lane_tool.rs"]
+mod lane_tool;
+
 /// How a test finds the shared library of a package, shared with the other tests that load a C ABI.
 #[path = "../../test-support/shared_library.rs"]
 mod shared_library;
@@ -39,6 +44,8 @@ mod shared_library;
 /// other tests that run what a Kotlin module's build made.
 #[path = "../../../../sce-build/tests/common/kotlin_product.rs"]
 mod kotlin_product;
+
+use lane_tool::{have, skipped};
 
 fn scenario_path() -> PathBuf {
     Path::new(MANIFEST).join("tests/fixtures/two_devices_and_a_relay.json")
@@ -1344,28 +1351,6 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
-/// Say that a lane did not run, by `why`: a failure where the lane claims it ran.
-fn skip(why: &str) {
-    assert!(
-        std::env::var_os("SCE_REQUIRE_TOOLS").is_none(),
-        "SCE_REQUIRE_TOOLS is set and {why}"
-    );
-    eprintln!("skipped: {why}");
-}
-
-/// Whether `tool` runs; a missing one is a skip unless the lane claims it ran.
-fn have(tool: &str, version_flag: &str) -> bool {
-    let present = Command::new(tool)
-        .arg(version_flag)
-        .output()
-        .map(|output| output.status.success())
-        .unwrap_or(false);
-    if !present {
-        skip(&format!("`{tool}` is missing"));
-    }
-    present
-}
-
 /// The shared library this crate builds, which the lanes load. A test binary links the Rust library
 /// and does not build the shared one, so it is built here, into the same target directory, and
 /// found where cargo says it put it.
@@ -1499,7 +1484,7 @@ fn the_scenario_replays_from_kotlin() {
     let checkout = Path::new(MANIFEST).join("../../..");
     let jars = match kotlin_product::jars(&checkout, "backends/kotlin/peer-replay", None) {
         Ok(jars) => jars,
-        Err(why) => return skip(&why),
+        Err(why) => return skipped(&why),
     };
     let scenario = scenario();
     let library = library();
@@ -1577,7 +1562,7 @@ fn swiftc() -> Option<PathBuf> {
 #[test]
 fn the_scenario_replays_from_swift() {
     let Some(swiftc) = swiftc() else {
-        skip("`swiftc` is missing");
+        skipped("`swiftc` is missing");
         return;
     };
     let scenario = scenario();

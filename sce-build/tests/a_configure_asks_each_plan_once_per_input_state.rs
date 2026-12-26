@@ -26,6 +26,8 @@
 // path with a backslash would not survive.
 #![cfg(unix)]
 
+mod common;
+
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -45,20 +47,6 @@ fn repo_root() -> PathBuf {
 
 fn text(path: &Path) -> String {
     path.display().to_string()
-}
-
-/// The version of the `cmake` on PATH, when there is one.
-fn cmake_version() -> Option<(u32, u32)> {
-    let out = Command::new("cmake").arg("--version").output().ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let said = String::from_utf8_lossy(&out.stdout).into_owned();
-    let version = said.lines().next()?.strip_prefix("cmake version ")?;
-    let mut parts = version.split('.');
-    let major = parts.next()?.parse().ok()?;
-    let minor = parts.next()?.parse().ok()?;
-    Some((major, minor))
 }
 
 /// What a configure said its plans cost.
@@ -132,13 +120,9 @@ fn touch(path: &Path) {
 /// without touching the one cargo built.
 #[test]
 fn a_configure_reuses_a_kept_plan_until_its_document_an_argument_or_the_generator_changes() {
-    match cmake_version() {
-        Some(version) if version >= (3, 20) => {}
-        other => {
-            eprintln!("SKIP: no cmake 3.20 or later on PATH ({other:?})");
-            return;
-        }
-    }
+    let Some(cmake) = common::cmake::cmake_or_skip("configure one project again and again") else {
+        return;
+    };
     let sandbox = tempfile::tempdir().expect("temp dir");
     fn copy(from: &str, to: &Path) {
         fs::create_dir_all(to.parent().expect("a directory")).expect("make the directory");
@@ -222,7 +206,7 @@ fn a_configure_reuses_a_kept_plan_until_its_document_an_argument_or_the_generato
 
     let build = sandbox.path().join("build");
     let configure = |extra: &[&str]| -> String {
-        let out = Command::new("cmake")
+        let out = Command::new(&cmake)
             .arg("-S")
             .arg(&project)
             .arg("-B")

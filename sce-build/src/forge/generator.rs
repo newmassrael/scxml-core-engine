@@ -70630,19 +70630,10 @@ mod tests {
     /// its default (UTF-8) or refuses the name.
     #[test]
     fn the_encoding_rule_agrees_with_the_interpreters_reading() {
-        let present = std::process::Command::new("python3")
-            .arg("--version")
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false);
-        if !present {
-            assert!(
-                std::env::var_os("SCE_REQUIRE_ALL_COMPILERS").is_none(),
-                "python3 is required (SCE_REQUIRE_ALL_COMPILERS is set) and is absent"
-            );
-            eprintln!("python3 absent: the encoding rule was not compared");
+        let purpose = "compare the encoding rule with the interpreter";
+        let Some(python) = crate::toolchain::require_or_skip("python3", purpose) else {
             return;
-        }
+        };
         let sources = [
             "# coding: latin-1\nx = 1\n",
             "# SCE-MAP: zenoh_encoding:23 :: _forge_body\n",
@@ -70678,7 +70669,7 @@ for src in sys.argv[1:]:
     except SyntaxError:
         print("1")
 "#;
-        let out = std::process::Command::new("python3")
+        let out = std::process::Command::new(python)
             .arg("-c")
             .arg(script)
             .args(sources)

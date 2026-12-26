@@ -47,6 +47,7 @@ use sce_build::parser::SCXMLParser;
 use sce_build::scxml_content_model::{
     content_model, content_models, outside_content_model, Child, Children, Occurs, Origin, Role,
 };
+use sce_build::toolchain;
 use sce_build::{DocumentLabel, Pipeline};
 
 const CODE: &str = "\"validation/unexpected-child-element\"";
@@ -108,14 +109,6 @@ fn epub() -> PathBuf {
     common::repository::root().join("docs/spec/scxml/.atomic/epub/scxml-REC-20150901.epub")
 }
 
-fn python_present() -> bool {
-    Command::new("python3")
-        .arg("--version")
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false)
-}
-
 fn occurs_word(occurs: Occurs) -> &'static str {
     match occurs {
         Occurs::Any => "any",
@@ -126,15 +119,12 @@ fn occurs_word(occurs: Occurs) -> &'static str {
 
 #[test]
 fn the_table_is_the_recommendations_children_section_for_every_element() {
-    if !python_present() {
-        assert!(
-            std::env::var_os("SCE_REQUIRE_ALL_COMPILERS").is_none(),
-            "python3 is required (SCE_REQUIRE_ALL_COMPILERS is set) and is absent"
-        );
-        eprintln!("python3 absent: the table was not compared with the specification");
+    let Some(python) =
+        toolchain::require_or_skip("python3", "compare the table with the specification")
+    else {
         return;
-    }
-    let out = Command::new("python3")
+    };
+    let out = Command::new(python)
         .args(["-I", "-c", SPEC_CHILDREN])
         .arg(epub())
         .output()

@@ -34,6 +34,7 @@ use std::process::Command;
 use sce_build::forge::diagnostic::ToDiagnostics;
 use sce_build::parser::SCXMLParser;
 use sce_build::scxml_attributes::{unknown_scxml_attributes, SCXML_ATTRIBUTES};
+use sce_build::toolchain;
 use sce_build::{DocumentLabel, Pipeline};
 
 const CODE: &str = "\"validation/unknown-scxml-attribute\"";
@@ -69,14 +70,6 @@ fn epub() -> PathBuf {
     common::repository::root().join("docs/spec/scxml/.atomic/epub/scxml-REC-20150901.epub")
 }
 
-fn python_present() -> bool {
-    Command::new("python3")
-        .arg("--version")
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false)
-}
-
 /// `refusal` as the first record's code, row and message.
 fn refusal_of(
     error: &sce_build::forge::error::Located<sce_build::forge::error::ForgeError>,
@@ -91,15 +84,12 @@ fn refusal_of(
 
 #[test]
 fn the_table_is_the_recommendations_attribute_table_for_every_element() {
-    if !python_present() {
-        assert!(
-            std::env::var_os("SCE_REQUIRE_ALL_COMPILERS").is_none(),
-            "python3 is required (SCE_REQUIRE_ALL_COMPILERS is set) and is absent"
-        );
-        eprintln!("python3 absent: the table was not compared with the specification");
+    let Some(python) =
+        toolchain::require_or_skip("python3", "compare the table with the specification")
+    else {
         return;
-    }
-    let out = Command::new("python3")
+    };
+    let out = Command::new(&python)
         .args(["-I", "-c", SPEC_TABLES])
         .arg(epub())
         .output()
@@ -127,7 +117,7 @@ fn the_table_is_the_recommendations_attribute_table_for_every_element() {
     // of `<if>` ("a tag whose 'cond' attribute") and in its example, not in a
     // table of `<elseif>`'s own.
     let epub_text = String::from_utf8_lossy(
-        &Command::new("python3")
+        &Command::new(&python)
             .args([
                 "-I",
                 "-c",

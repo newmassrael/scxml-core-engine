@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use sce_build::generator::Language;
+use sce_build::toolchain;
 use sce_build::{DocumentLabel, ForgeCompileOptions};
 
 /// The tree's fixtures.
@@ -181,19 +182,9 @@ fn a_codecs_parts_hold_the_least_value_the_build_decides() {
 /// `Bounded::empty` of the runtime is not a constant.
 #[test]
 fn a_least_value_is_the_value_its_checked_constructors_build() {
-    let present = Command::new("rustc")
-        .arg("--version")
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false);
-    if !present {
-        assert!(
-            std::env::var_os("SCE_REQUIRE_ALL_COMPILERS").is_none(),
-            "rustc is required (SCE_REQUIRE_ALL_COMPILERS is set) and is absent"
-        );
-        eprintln!("not run: rustc is not installed here");
+    let Some(rustc) = toolchain::require_or_skip("rustc", "build the least values of a set") else {
         return;
-    }
+    };
     let dir = tempfile::tempdir().expect("a scratch folder");
     let codes = generated(dir.path(), &documents());
     let mut program = String::new();
@@ -261,7 +252,7 @@ fn main() {
     let build = dir.path().join("build");
     std::fs::create_dir_all(&build).expect("a build folder");
     std::fs::write(build.join("main.rs"), program).expect("write the program");
-    let compiled = Command::new("rustc")
+    let compiled = Command::new(rustc)
         .args(["--edition", "2021", "main.rs", "-o", "probe"])
         .args(common::rust_runtime::rustc_flags(&build.join("runtime")))
         .current_dir(&build)

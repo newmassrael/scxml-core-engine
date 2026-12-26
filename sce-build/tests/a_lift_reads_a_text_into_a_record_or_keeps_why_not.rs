@@ -12,7 +12,7 @@ use std::process::Command;
 
 mod common;
 
-use common::composed_lowering::{check_of, lowering, refusing_or_skip};
+use common::composed_lowering::{check_of, lowering, none_left_to_refuse, refusing_if_any};
 use sce_build::forge::event_schema_check::ComposedLowering;
 use sce_build::generator::Language;
 use tempfile::tempdir;
@@ -263,7 +263,7 @@ fn a_schema_that_holds_a_list_is_refused_by_name_where_its_variable_is_not_held(
     let siblings = siblings();
     let borrowed: Vec<(&str, &str)> = siblings.iter().map(|(n, t)| (*n, t.as_str())).collect();
     let doc = listed_statechart(LIFT_LISTED);
-    for language in refusing_or_skip(
+    for language in refusing_if_any(
         |row| row.records,
         "a_schema_that_holds_a_list_is_refused_by_name_where_its_variable_is_not_held",
     ) {
@@ -284,19 +284,20 @@ fn a_schema_that_holds_a_list_is_refused_by_name_where_its_variable_is_not_held(
         );
     }
     if ComposedLowering::ECMASCRIPT.records {
-        eprintln!(
-            "skipped: the Interpreter half of \
-             a_schema_that_holds_a_list_is_refused_by_name_where_its_variable_is_not_held: \
-             its row holds a variable of such a record (ComposedLowering::ECMASCRIPT)"
+        none_left_to_refuse(
+            "the Interpreter half of \
+             a_schema_that_holds_a_list_is_refused_by_name_where_its_variable_is_not_held",
+            "its row holds a variable of such a record (ComposedLowering::ECMASCRIPT)",
         );
-        return;
+    } else {
+        let (ok, out) = run(&["lower"], &doc, &borrowed);
+        assert!(!ok, "the Interpreter holds no such variable yet:\n{out}");
+        assert!(
+            out.contains("generate/unsupported-feature")
+                && out.contains("has no ecmascript lowering"),
+            "the Interpreter refuses it by its own name:\n{out}"
+        );
     }
-    let (ok, out) = run(&["lower"], &doc, &borrowed);
-    assert!(!ok, "the Interpreter holds no such variable yet:\n{out}");
-    assert!(
-        out.contains("generate/unsupported-feature") && out.contains("has no ecmascript lowering"),
-        "the Interpreter refuses it by its own name:\n{out}"
-    );
 }
 
 #[test]

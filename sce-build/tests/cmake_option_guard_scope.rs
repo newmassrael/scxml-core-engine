@@ -797,15 +797,9 @@ fn every_family_a_guard_names_is_declared() {
 /// module keeps each configure to about a second.
 #[test]
 fn a_family_list_registers_the_families_it_names() {
-    if std::process::Command::new("cmake")
-        .arg("--version")
-        .output()
-        .map(|o| !o.status.success())
-        .unwrap_or(true)
-    {
-        eprintln!("SKIP: cmake not on PATH");
+    let Some(cmake) = common::cmake::cmake_or_skip("resolve a list of test families") else {
         return;
-    }
+    };
     let families = declared_test_families(&documents());
     let sandbox = std::env::temp_dir().join(format!("sce-test-families-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&sandbox);
@@ -827,7 +821,7 @@ endforeach()
     // Each list in a build directory of its own: the list is a cache entry,
     // and a second configure of one directory would read the first's.
     let configure = |case: &str, list: Option<&str>| -> (bool, String) {
-        let mut cmd = std::process::Command::new("cmake");
+        let mut cmd = std::process::Command::new(&cmake);
         cmd.arg("-S")
             .arg(&sandbox)
             .arg("-B")

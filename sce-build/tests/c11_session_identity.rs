@@ -96,12 +96,12 @@ fn field<'a>(lines: &'a [&'a str], key: &str) -> (&'a str, &'a str) {
 
 /// The lines `driver` prints, compiled under `-Werror` with the machine of
 /// [`FIXTURE`] generated beside it in a directory of its own (`tag`); `None`
-/// when no C compiler is located.
+/// when no C compiler is located, which the lookup says.
 fn run_driver(tag: &str, driver: &str) -> Option<String> {
-    let Some(cc) = sce_build::toolchain::locate_any(&["gcc", "cc"]) else {
-        eprintln!("no C compiler located; skipping");
-        return None;
-    };
+    let cc = sce_build::toolchain::require_any_or_skip(
+        &["gcc", "cc"],
+        "compile and run the sessions of a machine",
+    )?;
 
     let out_dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("c11-session-identity-{tag}-{}", std::process::id()));

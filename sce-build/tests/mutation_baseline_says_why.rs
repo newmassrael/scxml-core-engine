@@ -47,6 +47,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use sce_build::toolchain;
 use tempfile::{tempdir, TempDir};
 
 fn repo_root() -> PathBuf {
@@ -755,13 +756,20 @@ impl Fixture {
 
 #[test]
 fn a_red_baseline_prints_the_runners_account_on_stdout() {
-    if Command::new("python3")
+    let Some(python) = toolchain::require_or_skip("python3", "run a round over pytest") else {
+        return;
+    };
+    let imports = Command::new(&python)
         .args(["-c", "import pytest"])
         .output()
-        .map(|o| !o.status.success())
-        .unwrap_or(true)
-    {
-        eprintln!("SKIP: pytest unavailable");
+        .expect("run python3");
+    if !imports.status.success() {
+        let said = String::from_utf8_lossy(&imports.stderr);
+        assert!(
+            said.contains("No module named 'pytest'"),
+            "python3 has a pytest that does not import:\n{said}"
+        );
+        toolchain::skipped("a_red_baseline_prints_the_runners_account_on_stdout: no pytest");
         return;
     }
     let f = fixture("account");

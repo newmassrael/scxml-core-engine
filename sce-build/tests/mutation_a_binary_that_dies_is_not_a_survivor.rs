@@ -42,6 +42,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use sce_build::toolchain;
 use tempfile::{tempdir, TempDir};
 
 fn repo_root() -> PathBuf {
@@ -201,13 +202,7 @@ fn account_after(round: &str, label: &str) -> String {
 
 #[test]
 fn a_mutant_that_kills_the_test_binary_is_caught_unless_something_outside_did() {
-    if Command::new("kill")
-        .arg("-l")
-        .output()
-        .map(|o| !o.status.success())
-        .unwrap_or(true)
-    {
-        eprintln!("SKIP: no kill(1) to end the probe's own process with");
+    if toolchain::require_or_skip("kill", "end the probe's own process from outside it").is_none() {
         return;
     }
 

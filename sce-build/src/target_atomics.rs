@@ -417,16 +417,12 @@ mod tests {
     }
 
     /// Every entry holds against the toolchain that is installed: a triple it knows says what the table
-    /// says. One it does not know (the table is of a newer toolchain) is skipped, and so is the whole
-    /// test when there is no `rustc`, unless `SCE_REQUIRE_TOOLS` says the lane has one.
+    /// says. One it does not know (the table is of a newer toolchain) is passed over, and the whole test
+    /// is skipped when there is no `rustc`, unless `SCE_REQUIRE_TOOLS` says the lane has one.
     #[test]
     fn every_entry_is_what_rustc_says_of_the_triple() {
-        if Command::new("rustc").arg("--version").output().is_err() {
-            assert!(
-                std::env::var_os("SCE_REQUIRE_TOOLS").is_none(),
-                "SCE_REQUIRE_TOOLS is set and `rustc` is missing"
-            );
-            eprintln!("skipped: `rustc` is not installed");
+        let purpose = "read from it which atomics each target has";
+        if crate::toolchain::require_or_skip("rustc", purpose).is_none() {
             return;
         }
         let mut wrong = Vec::new();

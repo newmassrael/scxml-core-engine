@@ -145,22 +145,11 @@ pub fn function_names(code: &str) -> Vec<String> {
         .collect()
 }
 
-/// Whether `rustc` is here to compile a set with; where it is not, a run that
-/// requires every compiler (`SCE_REQUIRE_ALL_COMPILERS`) is refused.
+/// Whether `rustc` is here to compile a set with; where it is not, the check
+/// is given up through [`sce_build::toolchain::require_or_skip`], which fails
+/// it in a run that requires its tools.
 pub fn rustc_present() -> bool {
-    let present = Command::new("rustc")
-        .arg("--version")
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false);
-    if !present {
-        assert!(
-            std::env::var_os("SCE_REQUIRE_ALL_COMPILERS").is_none(),
-            "rustc is required (SCE_REQUIRE_ALL_COMPILERS is set) and is absent"
-        );
-        eprintln!("not run: rustc is not installed here");
-    }
-    present
+    sce_build::toolchain::require_or_skip("rustc", "compile the generated set").is_some()
 }
 
 /// Compile, as a library crate that denies every warning, the module of the

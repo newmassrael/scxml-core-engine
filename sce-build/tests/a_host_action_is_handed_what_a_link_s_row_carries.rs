@@ -44,7 +44,7 @@ mod common;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use common::composed_lowering::{lowering, refusing_or_skip};
+use common::composed_lowering::{lowering, refusing_if_any};
 use sce_build::forge::error::{ForgeError, ValidationError};
 use sce_build::forge::link_rows::row_alias;
 use sce_build::forge::type_ctx::StaticScope;
@@ -615,7 +615,7 @@ fn a_backend_takes_the_argument_where_its_row_says_and_refuses_it_by_name_elsewh
         let (ok, out) = check(language);
         assert!(ok, "{language} hands a field of a composed payload:\n{out}");
     }
-    for language in refusing_or_skip(
+    for language in refusing_if_any(
         |row| row.host_arguments,
         "a_backend_takes_the_argument_where_its_row_says_and_refuses_it_by_name_elsewhere",
     ) {

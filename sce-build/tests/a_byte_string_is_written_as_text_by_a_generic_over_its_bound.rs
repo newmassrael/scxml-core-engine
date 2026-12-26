@@ -34,6 +34,7 @@ use sce_build::forge::instance::CanonicalArgument;
 use sce_build::forge::symbol_mangling::instance_unit_name;
 use sce_build::forge::type_param;
 use sce_build::generator::Language;
+use sce_build::toolchain;
 use sce_build::{compile_forge_file, ForgeCompileOptions};
 
 fn repo_root() -> PathBuf {
@@ -426,9 +427,10 @@ fn decoder_calls(made: &Instance, module: &str, random: &mut Random) -> Vec<Call
 /// line, numbered, and the lines are the model's.
 #[test]
 fn every_instance_writes_and_reads_the_texts_the_model_does() {
-    if !tool_present("rustc", "--version") {
+    let Some(rustc) = toolchain::require_or_skip("rustc", "run every instance the generics make")
+    else {
         return;
-    }
+    };
     let mut random = Random(0x5ce0_d5d5_0192_0166);
     let mut modules = String::new();
     let mut calls = Vec::new();
@@ -463,7 +465,7 @@ fn every_instance_writes_and_reads_the_texts_the_model_does() {
         ),
     )
     .expect("write the program");
-    let mut compile = Command::new("rustc");
+    let mut compile = Command::new(rustc);
     compile
         .args(["--edition", "2021", "main.rs", "-o", "probe"])
         .args(common::rust_runtime::rustc_flags(&dir.join("runtime")))
@@ -525,20 +527,4 @@ fn scratch() -> PathBuf {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("create the scratch folder");
     dir
-}
-
-fn tool_present(tool: &str, flag: &str) -> bool {
-    let present = Command::new(tool)
-        .arg(flag)
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false);
-    if !present {
-        assert!(
-            std::env::var_os("SCE_REQUIRE_ALL_COMPILERS").is_none(),
-            "{tool} is required (SCE_REQUIRE_ALL_COMPILERS is set) and is absent"
-        );
-        eprintln!("not run: {tool} is not installed here");
-    }
-    present
 }

@@ -4959,10 +4959,10 @@ fn a_chain_list_built_into_an_arm_names_its_entries_to_the_next_trait_solver() {
     }
 
     let Some(bin) = pinned_nightly_bin() else {
-        eprintln!(
-            "a_chain_list_built_into_an_arm_names_its_entries_to_the_next_trait_solver: \
-             the pinned nightly is not installed, so the sets were not compiled under the \
-             next trait solver; the bindings above were read"
+        sce_build::toolchain::skipped(
+            "a_chain_list_built_into_an_arm_names_its_entries_to_the_next_trait_solver: the \
+             pinned nightly is not installed, so the sets were not compiled under the next \
+             trait solver; the bindings above were read",
         );
         return;
     };
@@ -22817,11 +22817,10 @@ fn forge_parent_tag_consumer_kind_string_dispatch_python() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Probe whether a toolchain binary can be located.
-///
-/// Used by the per-backend compile harnesses (`compile_codec_set_*`)
-/// to decide between hard-fail (toolchain required) and skip-with-
-/// warn (toolchain optional for local dev).
+/// Whether `binary`, which `test_id`'s harness (`compile_codec_set_*`) compiles
+/// with, is missing here. Then the harness is given up, through
+/// [`sce_build::toolchain::skipped`]: a developer without (say) `kotlinc` can
+/// still run the rest, and a lane that requires its tools fails instead.
 ///
 /// Resolution goes through [`sce_build::toolchain`], which searches
 /// past `PATH` into the versioned install directories distributions
@@ -22829,46 +22828,12 @@ fn forge_parent_tag_consumer_kind_string_dispatch_python() {
 /// `/usr/lib/llvm-19/bin/clang`, and this function's answer decides
 /// whether a whole backend's compile harness runs — so a wrong "absent"
 /// silently removes coverage rather than failing.
-fn toolchain_present(binary: &str) -> bool {
-    sce_build::toolchain::locate(binary).is_some()
-}
-
-/// Skip-with-warn vs hard-fail decision for absent toolchains.
-///
-/// Per `feedback_rustc_compile_mirrors_consumer_strictness.md` the
-/// harness must equal or exceed consumer-side strictness — but local
-/// developers without (say) `kotlinc` installed shouldn't see five
-/// spurious failures on `cargo test`. CI opts into strict gating
-/// via `SCE_REQUIRE_ALL_COMPILERS=1`; local runs degrade gracefully
-/// with a one-line warning so the missing-toolchain condition stays
-/// visible (not silently muted).
-///
-/// `SCE_REQUIRE_TOOLS` says the same thing about the same lane, and this
-/// function honours it too. `rust-workspace-tests.yml` — the lane that runs
-/// this suite — sets only that one, with the comment that it "promotes 'tool
-/// not found, skipping' into a hard failure". It did not, here: two variables
-/// spelling one intention meant a missing toolchain still skipped in the lane
-/// that had asked for the opposite, and `toolchain::tools_are_required` is
-/// documented as existing precisely so the question is asked once ("two
-/// readings of one variable are two answers waiting to disagree"). Either
-/// variable now arms the gate.
-fn require_all_or_warn(test_id: &str, binary: &str) -> Result<(), String> {
-    if std::env::var("SCE_REQUIRE_ALL_COMPILERS").as_deref() == Ok("1")
-        || sce_build::toolchain::tools_are_required()
-    {
-        Err(format!(
-            "{test_id}: {binary} not on PATH and \
-             SCE_REQUIRE_ALL_COMPILERS=1 (or SCE_REQUIRE_TOOLS) — install the \
-             toolchain or unset the env var to fall back to skip-with-warn"
-        ))
-    } else {
-        eprintln!(
-            "warning: {test_id} skipped — {binary} not on PATH \
-             (set SCE_REQUIRE_ALL_COMPILERS=1 to make this a hard \
-             failure)"
-        );
-        Ok(())
+fn lacks(test_id: &str, binary: &str) -> bool {
+    if sce_build::toolchain::locate(binary).is_some() {
+        return false;
     }
+    sce_build::toolchain::skipped(&format!("{test_id}: no {binary} found"));
+    true
 }
 
 /// Generate per-backend emit files for the given SCXML inputs.
@@ -23513,8 +23478,8 @@ fn compile_generated_set_cpp(
     all_files: Vec<(String, String)>,
     test_id: &str,
 ) -> Result<(), String> {
-    if !toolchain_present("g++") {
-        return require_all_or_warn(test_id, "g++");
+    if lacks(test_id, "g++") {
+        return Ok(());
     }
     use std::collections::HashSet;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -23616,8 +23581,8 @@ fn compile_generated_set_c11(
     all_files: Vec<(String, String)>,
     test_id: &str,
 ) -> Result<(), String> {
-    if !toolchain_present("gcc") {
-        return require_all_or_warn(test_id, "gcc");
+    if lacks(test_id, "gcc") {
+        return Ok(());
     }
     use std::collections::HashSet;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -23706,8 +23671,8 @@ fn compile_codec_set_go(
 }
 
 fn compile_generated_set_go(all_files: Vec<(String, String)>, test_id: &str) -> Result<(), String> {
-    if !toolchain_present("go") {
-        return require_all_or_warn(test_id, "go");
+    if lacks(test_id, "go") {
+        return Ok(());
     }
     use std::collections::HashSet;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -23835,8 +23800,8 @@ fn compile_generated_set_python(
     all_files: Vec<(String, String)>,
     test_id: &str,
 ) -> Result<(), String> {
-    if !toolchain_present("python3") {
-        return require_all_or_warn(test_id, "python3");
+    if lacks(test_id, "python3") {
+        return Ok(());
     }
     use std::collections::HashSet;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -23984,8 +23949,8 @@ fn run_python_program(
     pkg_name: &str,
     program: String,
 ) -> Result<(), String> {
-    if !toolchain_present("python3") {
-        return require_all_or_warn(&format!("{pkg_name}_exec_python"), "python3");
+    if lacks(&format!("{pkg_name}_exec_python"), "python3") {
+        return Ok(());
     }
     let files = generate_files_for_codec_set(dir, set, sce_build::generator::Language::Python)?;
     let proj = marker_scratch_dir("sce_exec_py")?;
@@ -24029,8 +23994,8 @@ fn run_go_program(
     exec_name: &str,
     program: String,
 ) -> Result<(), String> {
-    if !toolchain_present("go") {
-        return require_all_or_warn(&format!("{exec_name}_go"), "go");
+    if lacks(&format!("{exec_name}_go"), "go") {
+        return Ok(());
     }
     let files = generate_files_for_codec_set(dir, set, sce_build::generator::Language::Go)?;
     let proj = marker_scratch_dir("sce_exec_go")?;
@@ -24442,8 +24407,8 @@ struct NativeMarkerBackend {
 
 fn run_marker_native(dir: &std::path::Path, backend: &NativeMarkerBackend) -> Result<(), String> {
     let tool = backend.tool;
-    if !toolchain_present(tool) {
-        return require_all_or_warn(&format!("marker_exec_{tool}"), tool);
+    if lacks(&format!("marker_exec_{tool}"), tool) {
+        return Ok(());
     }
     let files = generate_files_for_codec_set(dir, backend.set, backend.language)?;
     let proj = marker_scratch_dir(&format!("sce_marker_{tool}"))?;
@@ -27421,8 +27386,8 @@ fn compile_generated_set_kotlin(
     all_files: Vec<(String, String)>,
     test_id: &str,
 ) -> Result<(), String> {
-    if !toolchain_present("kotlinc") {
-        return require_all_or_warn(test_id, "kotlinc");
+    if lacks(test_id, "kotlinc") {
+        return Ok(());
     }
     use std::collections::HashSet;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -27646,8 +27611,8 @@ fn c11_include_args() -> Result<[String; 2], String> {
 /// at (docs/adr/0059). An algorithm's `bytes` parameter is the runtime's
 /// `SCE::Forge::Span`, so the driver hands it the case's `std::vector`.
 fn run_cobs_vectors_cpp(dir: &std::path::Path, test_id: &str) -> Result<(), String> {
-    if !toolchain_present("g++") {
-        return require_all_or_warn(test_id, "g++");
+    if lacks(test_id, "g++") {
+        return Ok(());
     }
     let proj_dir = cobs_proj_dir("cpp", test_id)?;
     let all_files = generate_files_for_codec_set(
@@ -27715,8 +27680,8 @@ fn run_cobs_vectors_cpp(dir: &std::path::Path, test_id: &str) -> Result<(), Stri
 /// record, which is the C11 half of §4.12's "overflow is a declared failure,
 /// never silent truncation".
 fn run_cobs_vectors_c11(dir: &std::path::Path, test_id: &str) -> Result<(), String> {
-    if !toolchain_present("gcc") {
-        return require_all_or_warn(test_id, "gcc");
+    if lacks(test_id, "gcc") {
+        return Ok(());
     }
     let proj_dir = cobs_proj_dir("c11", test_id)?;
     let all_files = generate_files_for_codec_set(
@@ -27814,8 +27779,8 @@ fn run_cobs_vectors_c11(dir: &std::path::Path, test_id: &str) -> Result<(), Stri
 /// `compile_codec_set_go`), with the driver as `package main` at the module
 /// root importing it under the golden module prefix.
 fn run_cobs_vectors_go(dir: &std::path::Path, test_id: &str) -> Result<(), String> {
-    if !toolchain_present("go") {
-        return require_all_or_warn(test_id, "go");
+    if lacks(test_id, "go") {
+        return Ok(());
     }
     let proj_dir = cobs_proj_dir("go", test_id)?;
     let all_files = generate_files_for_codec_set(
@@ -27879,8 +27844,8 @@ fn run_cobs_vectors_go(dir: &std::path::Path, test_id: &str) -> Result<(), Strin
 
 /// Python COBS run gate.
 fn run_cobs_vectors_python(dir: &std::path::Path, test_id: &str) -> Result<(), String> {
-    if !toolchain_present("python3") {
-        return require_all_or_warn(test_id, "python3");
+    if lacks(test_id, "python3") {
+        return Ok(());
     }
     let proj_dir = cobs_proj_dir("py", test_id)?;
     let all_files = generate_files_for_codec_set(
@@ -27926,11 +27891,11 @@ fn run_cobs_vectors_python(dir: &std::path::Path, test_id: &str) -> Result<(), S
 /// Kotlin COBS run gate. Needs the forge runtime on the classpath both to
 /// compile (the emit imports `SceByteBuf`) and to run.
 fn run_cobs_vectors_kotlin(dir: &std::path::Path, test_id: &str) -> Result<(), String> {
-    if !toolchain_present("kotlinc") {
-        return require_all_or_warn(test_id, "kotlinc");
+    if lacks(test_id, "kotlinc") {
+        return Ok(());
     }
-    if !toolchain_present("java") {
-        return require_all_or_warn(test_id, "java");
+    if lacks(test_id, "java") {
+        return Ok(());
     }
     let jar_path = common::kotlin::forge_runtime_jar("kotlinc");
     let proj_dir = cobs_proj_dir("kt", test_id)?;
@@ -28242,8 +28207,7 @@ fn forge_rust_event_schema_reaches_its_enum_as_a_sibling() {
 #[test]
 fn forge_cpp_enum_record_layer_runtime() {
     let test_id = "enum_record_layer_cpp";
-    if !toolchain_present("g++") {
-        require_all_or_warn(test_id, "g++").expect("g++");
+    if lacks(test_id, "g++") {
         return;
     }
     let proj_dir = cobs_proj_dir("cpp", test_id).expect("project dir");
@@ -28322,8 +28286,7 @@ fn forge_cpp_enum_record_layer_runtime() {
 #[test]
 fn forge_c11_enum_record_layer_runtime() {
     let test_id = "enum_record_layer_c11";
-    if !toolchain_present("gcc") {
-        require_all_or_warn(test_id, "gcc").expect("gcc");
+    if lacks(test_id, "gcc") {
         return;
     }
     let proj_dir = cobs_proj_dir("c11", test_id).expect("project dir");
@@ -28404,8 +28367,7 @@ fn forge_c11_enum_record_layer_runtime() {
 #[test]
 fn forge_go_enum_record_layer_runtime() {
     let test_id = "enum_record_layer_go";
-    if !toolchain_present("go") {
-        require_all_or_warn(test_id, "go").expect("go");
+    if lacks(test_id, "go") {
         return;
     }
     let proj_dir = cobs_proj_dir("go", test_id).expect("project dir");
@@ -28515,8 +28477,7 @@ fn forge_go_enum_record_layer_runtime() {
 #[test]
 fn forge_python_enum_record_layer_runtime() {
     let test_id = "enum_record_layer_python";
-    if !toolchain_present("python3") {
-        require_all_or_warn(test_id, "python3").expect("python3");
+    if lacks(test_id, "python3") {
         return;
     }
     let proj_dir = cobs_proj_dir("py", test_id).expect("project dir");
@@ -28577,12 +28538,10 @@ fn forge_python_enum_record_layer_runtime() {
 #[test]
 fn forge_kotlin_enum_record_layer_runtime() {
     let test_id = "enum_record_layer_kotlin";
-    if !toolchain_present("kotlinc") {
-        require_all_or_warn(test_id, "kotlinc").expect("kotlinc");
+    if lacks(test_id, "kotlinc") {
         return;
     }
-    if !toolchain_present("java") {
-        require_all_or_warn(test_id, "java").expect("java");
+    if lacks(test_id, "java") {
         return;
     }
     let proj_dir = cobs_proj_dir("kt", test_id).expect("project dir");
@@ -28779,8 +28738,7 @@ fn forge_rust_enum_validator_runtime() {
 #[test]
 fn forge_cpp_enum_validator_runtime() {
     let test_id = "enum_validator_cpp";
-    if !toolchain_present("g++") {
-        require_all_or_warn(test_id, "g++").expect("g++");
+    if lacks(test_id, "g++") {
         return;
     }
     let proj_dir = cobs_proj_dir("cpp", test_id).expect("project dir");
@@ -28847,8 +28805,7 @@ fn forge_cpp_enum_validator_runtime() {
 #[test]
 fn forge_c11_enum_validator_runtime() {
     let test_id = "enum_validator_c11";
-    if !toolchain_present("gcc") {
-        require_all_or_warn(test_id, "gcc").expect("gcc");
+    if lacks(test_id, "gcc") {
         return;
     }
     let proj_dir = cobs_proj_dir("c11", test_id).expect("project dir");
@@ -28913,8 +28870,7 @@ fn forge_c11_enum_validator_runtime() {
 #[test]
 fn forge_go_enum_validator_runtime() {
     let test_id = "enum_validator_go";
-    if !toolchain_present("go") {
-        require_all_or_warn(test_id, "go").expect("go");
+    if lacks(test_id, "go") {
         return;
     }
     let proj_dir = cobs_proj_dir("go", test_id).expect("project dir");
@@ -29010,8 +28966,7 @@ fn forge_go_enum_validator_runtime() {
 #[test]
 fn forge_python_enum_validator_runtime() {
     let test_id = "enum_validator_python";
-    if !toolchain_present("python3") {
-        require_all_or_warn(test_id, "python3").expect("python3");
+    if lacks(test_id, "python3") {
         return;
     }
     let proj_dir = cobs_proj_dir("py", test_id).expect("project dir");
@@ -29067,12 +29022,10 @@ fn forge_python_enum_validator_runtime() {
 #[test]
 fn forge_kotlin_enum_validator_runtime() {
     let test_id = "enum_validator_kotlin";
-    if !toolchain_present("kotlinc") {
-        require_all_or_warn(test_id, "kotlinc").expect("kotlinc");
+    if lacks(test_id, "kotlinc") {
         return;
     }
-    if !toolchain_present("java") {
-        require_all_or_warn(test_id, "java").expect("java");
+    if lacks(test_id, "java") {
         return;
     }
     let proj_dir = cobs_proj_dir("kt", test_id).expect("project dir");
@@ -32285,8 +32238,8 @@ mod procedure_retry_cases {
 /// runtime's formatter spells the integer extremes a printf without 64-bit
 /// conversions could not.
 fn run_procedure_address_forms_c11(test_id: &str) -> Result<(), String> {
-    if !toolchain_present("gcc") {
-        return require_all_or_warn(test_id, "gcc");
+    if lacks(test_id, "gcc") {
+        return Ok(());
     }
     let proj_dir = cobs_proj_dir("c11", test_id)?;
     let all_files = generate_files_for_codec_set(
@@ -32511,8 +32464,8 @@ fn forge_c11_codec_enum_fields_runtime() {
 }
 
 fn run_codec_enum_fields_c11(test_id: &str) -> Result<(), String> {
-    if !toolchain_present("gcc") {
-        return require_all_or_warn(test_id, "gcc");
+    if lacks(test_id, "gcc") {
+        return Ok(());
     }
     let proj_dir = cobs_proj_dir("c11", test_id)?;
     let all_files = generate_files_for_codec_set(

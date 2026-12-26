@@ -49,8 +49,10 @@ const LOGGING_FIXTURE: &str = r#"<?xml version="1.0"?>
 
 #[test]
 fn c11_log_without_script_engine_compiles_under_werror() {
-    let Some(cc) = sce_build::toolchain::locate_any(&["gcc", "cc"]) else {
-        eprintln!("no C compiler located; skipping");
+    let Some(cc) = sce_build::toolchain::require_any_or_skip(
+        &["gcc", "cc"],
+        "compile a machine that logs without a script engine",
+    ) else {
         return;
     };
 

@@ -30,7 +30,7 @@ mod common;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use common::composed_lowering::{check_of, lowering, refusing_or_skip};
+use common::composed_lowering::{check_of, lowering, refusing_if_any};
 use sce_build::{compile_scxml_lang_typed, find_template_dir_for};
 use tempfile::tempdir;
 
@@ -376,7 +376,7 @@ fn kotlin_takes_the_read_and_another_backend_refuses_it_by_name() {
         READER,
     );
     assert!(ok, "Kotlin reads a composed payload:\n{out}");
-    for language in refusing_or_skip(
+    for language in refusing_if_any(
         |row| row.reads,
         "kotlin_takes_the_read_and_another_backend_refuses_it_by_name",
     ) {
@@ -461,7 +461,7 @@ fn a_payload_that_holds_a_union_is_read_on_kotlin_and_refused_by_name_elsewhere(
         );
         assert!(ok, "{language} reads a payload that holds a union:\n{out}");
     }
-    for language in refusing_or_skip(
+    for language in refusing_if_any(
         |row| row.unions,
         "a_payload_that_holds_a_union_is_read_on_kotlin_and_refused_by_name_elsewhere",
     ) {
