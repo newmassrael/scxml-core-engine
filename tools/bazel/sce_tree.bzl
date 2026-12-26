@@ -17,17 +17,20 @@
 # generator writes beside them (a source map) is not an output, and two actions
 # that place into one directory never write into one directory.
 #
-# `sce_tree` declares a tree: one `sce_generation` per document of each
-# generation, its outputs under `<name>/<place>`, and, for a tree the checkout
-# commits, one test per output that holds it to the committed file at
-# `<place>/<file>`. A declaration is the data a file of tools/bazel/trees holds,
-# which sce-build/tests/the_bazel_trial_declares_what_the_generator_writes.rs
-# holds to the tree's manifest under tools/codegen/trees.
+# `sce_trees` declares every tree it is given: one `sce_generation` per document
+# of each generation, its outputs under `<name>/<place>`, the index of a directory
+# where the tree has one, and, for a tree the checkout commits, one test per file
+# that holds it to the committed file at `<place>/<file>`. A declaration is the data
+# a file of tools/bazel/trees holds, which
+# sce-build/tests/the_bazel_trial_declares_what_the_generator_writes.rs holds to
+# the tree's manifest under tools/codegen/trees.
 #
-# A generation's output names are a function of its document's name (`{stem}`,
-# docs/adr/0237 Q3, applicative): they are declared before anything runs.
+# A generation's output names are a function of its document's name (`{stem}`, or
+# `{pascal}` where a file is named for the type it holds; docs/adr/0237 Q3,
+# applicative): they are declared before anything runs.
 
 load("@bazel_skylib//rules:diff_test.bzl", "diff_test")
+load("@bazel_skylib//rules:write_file.bzl", "write_file")
 
 # The argument the document's path is given as.
 _SOURCE = "{src}"
@@ -36,8 +39,10 @@ _SOURCE = "{src}"
 # `sce_build::action::generation::OUTPUT_PLACEHOLDER` spells it.
 _OUTPUT = "{out}"
 
-# The part of an output's name its document's name is given as.
+# The parts of an output's name, and of the place it goes, that its document's name
+# is given as: the name as it is, and each of its words capitalized and joined.
 _STEM = "{stem}"
+_PASCAL = "{pascal}"
 
 # What every run is given, as `base_environment` of
 # sce-build/crates/facade/action/generation.rs gives a run whose generator reads the
@@ -173,31 +178,34 @@ def _stem(path):
         fail("a document of a tree is an .scxml file, and %s is not" % path)
     return name[:-len(".scxml")]
 
+def _named(text, stem):
+    """`text` with the name of a document filled in."""
+    pascal = "".join([word[:1].upper() + word[1:] for word in stem.split("_")])
+    return text.replace(_STEM, stem).replace(_PASCAL, pascal)
+
 def _label_part(text):
     return "".join([c if c.isalnum() or c == "_" else "_" for c in text.elems()])
 
-def sce_tree(name, tree, visibility = None):
-    """Declares the generations of `tree`, the data of a file of tools/bazel/trees.
+def _held_to_the_committed_file(name, target, place, file):
+    """Declares the test that `file` of the tree `name`, which `target` writes, is the committed one."""
+    test = "%s_%s" % (target, _label_part(file))
+    diff_test(
+        name = test,
+        file1 = ":%s/%s/%s" % (name, place, file),
+        file2 = ":%s/%s" % (place, file),
+    )
+    return ":" + test
 
-    Args:
-        name: the target of every generated file; each file is at
-            `<name>/<place>/<file>` in this package's output tree.
-        tree: the declaration: `committed` and `generations`, each with
-            `documents` (glob patterns), `arguments`, `place` and
-            `outputs` (names, `{stem}` the document's name), and optionally
-            `environment` and `inputs`.
-        visibility: the visibility of `name`.
-    """
-    if native.package_name() != "":
-        fail("sce_tree reads its documents from the root of the module, so it is called in //:BUILD.bazel")
+def _sce_tree(name, tree):
+    """Declares the files of `tree` as `name`, and answers the tests that hold them to the committed ones."""
     generated = []
     tests = []
     for index, generation in enumerate(tree["generations"]):
-        place = generation["place"]
         for document in native.glob(generation["documents"], allow_empty = False):
             stem = _stem(document)
             target = "%s_%d_%s" % (name, index, _label_part(stem))
-            files = [output.replace(_STEM, stem) for output in generation["outputs"]]
+            place = _named(generation["place"], stem)
+            files = [_named(output, stem) for output in generation["outputs"]]
             sce_generation(
                 name = target,
                 document = document,
@@ -208,21 +216,54 @@ def sce_tree(name, tree, visibility = None):
             )
             generated.append(":" + target)
             if tree["committed"]:
-                for file in files:
-                    test = "%s_%s" % (target, _label_part(file))
-                    diff_test(
-                        name = test,
-                        file1 = ":%s/%s/%s" % (name, place, file),
-                        file2 = ":%s/%s" % (place, file),
-                    )
-                    tests.append(":" + test)
+                tests.extend([_held_to_the_committed_file(name, target, place, file) for file in files])
+    for index, declared in enumerate(tree.get("indexes", [])):
+        target = "%s_index_%d" % (name, index)
+        write_file(
+            name = target,
+            out = "%s/%s/%s" % (name, declared["directory"], declared["file"]),
+            content = declared["header"].split("\n"),
+            newline = "unix",
+        )
+        generated.append(":" + target)
+        if tree["committed"]:
+            tests.append(_held_to_the_committed_file(name, target, declared["directory"], declared["file"]))
     native.filegroup(
         name = name,
         srcs = generated,
-        visibility = visibility,
     )
-    if tree["committed"]:
-        native.test_suite(
-            name = name + "_is_the_committed_tree",
-            tests = tests,
-        )
+    return tests
+
+def sce_trees(trees):
+    """Declares every tree of `trees`, each the data of a file of tools/bazel/trees.
+
+    A tree is the target of its name with `_` for `-`, and each of its files is at
+    `<target>/<place>/<file>` in this package's output tree. `<target>_is_the_committed_tree`
+    holds a committed tree to the checkout, and `every_tree_is_the_committed_tree`
+    each of them.
+
+    Args:
+        trees: the declarations, each with `tree` (its name), `committed` and
+            `generations`, each with `documents` (glob patterns), `arguments`,
+            `place` and `outputs` (names, `{stem}` or `{pascal}` the document's
+            name, which `place` may hold as well), and optionally `environment` and
+            `inputs`; and optionally `indexes`, each the `file` of a `directory`
+            that holds `header`.
+    """
+    if native.package_name() != "":
+        fail("sce_trees reads its documents from the root of the module, so it is called in //:BUILD.bazel")
+    held = []
+    for tree in trees:
+        name = tree["tree"].replace("-", "_")
+        tests = _sce_tree(name, tree)
+        if tree["committed"]:
+            suite = name + "_is_the_committed_tree"
+            native.test_suite(
+                name = suite,
+                tests = tests,
+            )
+            held.append(":" + suite)
+    native.test_suite(
+        name = "every_tree_is_the_committed_tree",
+        tests = held,
+    )

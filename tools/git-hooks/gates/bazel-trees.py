@@ -5,21 +5,23 @@
 # ("One file per gate" in tools/git-hooks/gate_table.py).
 #
 # The criterion of docs/adr/0237, step (b): `bazel test` of the holding of
-# each committed tree the module declares, `//:runtime_c_is_the_committed_tree`
-# first, which builds the generator from the BUILD.bazel files beside its
-# crates' manifests, runs one action per generation and compares each file it
-# writes with the committed one (scripts/gates/bazel-trees.sh). The BUILD files
+# every committed tree the module declares, `//:every_tree_is_the_committed_tree`,
+# which builds the generator from the BUILD.bazel files beside its crates'
+# manifests, runs one action per generation and compares each file it writes
+# with the committed one (scripts/gates/bazel-trees.sh). The BUILD files
 # are held to the manifests by
 # sce-build/tests/the_bazel_crates_are_the_crates_cargo_builds.rs, and the
 # trees' declarations to their manifests by
 # sce-build/tests/the_bazel_trial_declares_what_the_generator_writes.rs; this
 # is the run of what those two hold without Bazel.
 #
-# `cost_s` is an ESTIMATE, absent from COST_MEASURED: the gate has no run. A
-# cold run fetches the Rust release and every crate of Cargo.lock the generator
-# links, and compiles them and the generator, as a cold cargo build of the
-# generator does, before it runs the generations. Time `scripts/gate
-# bazel-trees` on a build host and date it here.
+# `cost_s` is an ESTIMATE, absent from COST_MEASURED: the gate has no timed run
+# on a build host. A cold run fetches the Rust release and every crate of
+# Cargo.lock the generator links, and compiles them and the generator, as a cold
+# cargo build of the generator does, before it runs the generations, which are
+# seconds: a tree more costs next to nothing. The hosted jobs of 2026-12-26 took
+# 689 to 932 seconds. Time `scripts/gate bazel-trees` on a build host and date it
+# here.
 {
     "workflows": ["bazel-trees.yml"],
     "runner_workflow": True,
@@ -70,7 +72,11 @@
               "sce/include/static/StaticExecutionEngine.h",
               "sce/src/parsing/scxml_content_model.json",
               "backends/c/runtime/include/sce/generated/**",
-              "backends/c/runtime/seams/generated/**"],
+              "backends/c/runtime/seams/generated/**",
+              "backends/go/runtime/generated/**",
+              "backends/kotlin/runtime/src/commonMain/kotlin/generated/**",
+              "backends/python/runtime/sce_runtime/generated/**",
+              "backends/swift/runtime/Sources/SceRuntime/Generated/**"],
     "cache": True,
     "inputs": None,
     "whole_tree": "in-an-image",

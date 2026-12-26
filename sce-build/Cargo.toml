@@ -898,9 +898,9 @@ name = "a_declared_tree_reproduces_its_committed_tree"
 path = "tests/a_declared_tree_reproduces_its_committed_tree.rs"
 required-features = ["cli"]
 
-# The Bazel trial of docs/adr/0237 (step b), held without Bazel: the tree it
-# declares is its manifest's, and each generation, run by the real binary as
-# the Bazel action runs it, writes the files the trial declares and reads only
+# The trees Bazel builds (docs/adr/0237, step b), held without Bazel: each one's
+# declaration is its manifest's, and each generation, run by the real binary as
+# the Bazel action runs it, writes the files its tree declares and reads only
 # what the action is given.
 [[test]]
 name = "the_bazel_trial_declares_what_the_generator_writes"
