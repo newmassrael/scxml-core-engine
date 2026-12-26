@@ -36564,19 +36564,7 @@ fn lower_action(
             let expr_target = target.expr_target();
             let item_local = expr_target.local_spelling(item);
             let index_local = index.map(|index| expr_target.local_spelling(index));
-            // A loop variable the generated machine already has a field of
-            // that name would hide it in a backend that reaches fields by
-            // their bare names.
-            if let Some((clash, _)) = [Some((item, &item_local)), index.zip(index_local.as_ref())]
-                .into_iter()
-                .flatten()
-                .find(|(_, local)| renames.values().any(|field| field == local))
-            {
-                return Err(GenerateError::unsupported(format!(
-                    "<foreach> names a loop variable `{clash}` that is the name {lang} gives a \
-                     field of the machine"
-                )));
-            }
+            refuse_hiding_loop_variable([Some(item), index], renames, target)?;
             let loop_variables = match &walked.element {
                 WalkedElement::Variable(elem) => {
                     crate::forge::type_ctx::LoopVariables::new(item, index, elem, &rewrites.schemas)
@@ -37601,6 +37589,39 @@ fn lower_graph_statement(
     ))
 }
 
+/// Refuses a `<foreach>` one of whose variables, `names` as written, is spelled
+/// as the generated machine spells something its expressions name alone: a
+/// field a backend reaches by its bare name, or the function a call is written
+/// as, which the variable would hide in the loop's body.
+///
+/// A field of the element a list of records is read at is among the `renames`
+/// too, under the list's own path (`days[].load`), and is no such name: every
+/// backend writes it after the element, so a variable called `load` hides
+/// nothing.
+fn refuse_hiding_loop_variable<'a>(
+    names: impl IntoIterator<Item = Option<&'a str>>,
+    renames: &HashMap<&str, &str>,
+    target: &dyn StaticTarget,
+) -> Result<(), GenerateError> {
+    let named_alone = |local: &str| {
+        renames.iter().any(|(written, spelled)| {
+            *spelled == local && !written.contains(crate::forge::type_ctx::INDEXED_ELEMENT)
+        })
+    };
+    let hiding = names
+        .into_iter()
+        .flatten()
+        .find(|name| named_alone(&target.expr_target().local_spelling(name)));
+    match hiding {
+        None => Ok(()),
+        Some(name) => Err(GenerateError::unsupported(format!(
+            "<foreach> names a loop variable `{name}` that is the name {lang} gives a field of \
+             the machine",
+            lang = target.name()
+        ))),
+    }
+}
+
 /// A `<foreach>` over the map or set variable `map` (docs/adr/0108, D5): its
 /// item bound to each value of a map and each key of a set, its `sce:key` to
 /// each key of a map, and its index to each position from 0, in the order the
@@ -37764,21 +37785,11 @@ fn lower_map_foreach(
     // A fact proven before the loop holds in its body only if nothing in the
     // body ends it, as the judge read it (docs/adr/0055, section 3).
     inner.proven = crate::forge::narrowing::loop_entry(&ctx.proven, &action.actions);
-    // A loop variable the generated machine already has a field of that name
-    // would hide it in a backend that reaches fields by their bare names.
-    if let Some(clash) = [item.as_str(), key.as_str(), index.as_str()]
-        .into_iter()
-        .filter(|name| !name.is_empty())
-        .find(|name| {
-            let local = target.expr_target().local_spelling(name);
-            renames.values().any(|field| *field == local)
-        })
-    {
-        return Err(GenerateError::unsupported(format!(
-            "<foreach> names a loop variable `{clash}` that is the name {lang} gives a field of \
-             the machine"
-        )));
-    }
+    refuse_hiding_loop_variable(
+        [&item, &key, &index].map(|name| Some(name.as_str()).filter(|name| !name.is_empty())),
+        renames,
+        target,
+    )?;
     let inner_renames = binding.renames(renames);
     rewrites
         .loop_records

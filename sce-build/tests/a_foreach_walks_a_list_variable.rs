@@ -351,16 +351,17 @@ fn folded(name: &str) -> String {
         .collect()
 }
 
-/// The code `sce-codegen generate -l <language>` writes for [`CAMEL_LOOPS`],
-/// comments and literals taken out ([`code_of`]).
-fn camel_loops_code(language: &str) -> String {
+/// The code `sce-codegen generate -l <language>` writes for `document`, whose
+/// name is `name`, comments and literals taken out ([`code_of`]); or what it
+/// says where it refuses one.
+fn generated(name: &str, document: &str, language: &str) -> Result<String, String> {
     let input = tempdir().expect("tempdir");
     let fixtures = repo_root().join("sce-build/tests/fixtures/static_datamodel");
-    for name in LOOP_SIBLINGS {
-        std::fs::copy(fixtures.join(name), input.path().join(name)).expect("copy a sibling");
+    for sibling in LOOP_SIBLINGS {
+        std::fs::copy(fixtures.join(sibling), input.path().join(sibling)).expect("copy a sibling");
     }
-    let doc = input.path().join("camel_loops.scxml");
-    std::fs::write(&doc, CAMEL_LOOPS).expect("write the probe");
+    let doc = input.path().join(format!("{name}.scxml"));
+    std::fs::write(&doc, document).expect("write the probe");
     let output = tempdir().expect("tempdir");
     let out = Command::new(sce_codegen_bin())
         .arg("generate")
@@ -373,25 +374,27 @@ fn camel_loops_code(language: &str) -> String {
         .arg("example.test/generated")
         .output()
         .expect("invoke sce-codegen");
-    assert!(
-        out.status.success(),
-        "sce-codegen generate -l {language} refused the probe:\n{}{}",
-        String::from_utf8_lossy(&out.stderr),
-        String::from_utf8_lossy(&out.stdout)
-    );
+    if !out.status.success() {
+        return Err(format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stderr),
+            String::from_utf8_lossy(&out.stdout)
+        ));
+    }
     let mut files = Vec::new();
     read_tree(output.path(), &mut files);
-    files
+    Ok(files
         .iter()
         .map(|text| code_of(text, language))
         .collect::<Vec<_>>()
-        .join("\n")
+        .join("\n"))
 }
 
 #[test]
 fn a_loop_variable_is_bound_and_read_under_one_spelling_in_every_backend() {
     for language in emitting(ForgeKind::Statechart).map(|language| language.canonical_name()) {
-        let code = camel_loops_code(language);
+        let code = generated("camel_loops", CAMEL_LOOPS, language)
+            .unwrap_or_else(|said| panic!("{language} refused the probe:\n{said}"));
         for name in LOOP_VARIABLES {
             let mut spellings: BTreeMap<&str, usize> = BTreeMap::new();
             for token in code
@@ -414,5 +417,89 @@ fn a_loop_variable_is_bound_and_read_under_one_spelling_in_every_backend() {
                  it and the body reads it"
             );
         }
+    }
+}
+
+/// A statechart with a list of records whose schema has the fields `sensor` and
+/// `label`, a `uint32` `total`, the variables `data` and the given `body` in one
+/// transition.
+fn labelled_loops(data: &str, body: &str) -> String {
+    format!(
+        r##"<?xml version="1.0"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="s" datamodel="sce-static" name="labelled_loops">
+  <sce:import kind="event-schema" src="schema_labelled.scxml" as="Labelled"/>
+  <datamodel>
+    <data id="labels" sce:type="list&lt;record:Labelled&gt;" sce:capacity="3"/>
+    <data id="total" sce:type="uint32" expr="0"/>
+    {data}
+  </datamodel>
+  <state id="s">
+    <transition event="go" type="internal">
+      {body}
+    </transition>
+  </state>
+</scxml>
+"##
+    )
+}
+
+/// A loop variable may be called as a field of the records some list holds: such
+/// a field is read after its element (`labels[0].sensor`) and never by its name
+/// alone, so nothing of the machine is hidden. Red if the names a loop variable
+/// is held against are taken with the fields of an element among them, which
+/// refused the loop on every backend.
+#[test]
+fn a_loop_variable_may_be_called_as_a_field_of_an_element() {
+    let list = labelled_loops(
+        r#"<data id="picked" sce:type="list&lt;uint8&gt;" sce:capacity="4"/>"#,
+        r#"<foreach array="picked" item="sensor" index="label">
+        <if cond="len(labels) &gt; 0 &amp;&amp; labels[0].sensor === sensor">
+          <assign location="total" expr="total + sensor + label"/>
+        </if>
+      </foreach>"#,
+    );
+    for language in emitting(ForgeKind::Statechart).map(|language| language.canonical_name()) {
+        if let Err(said) = generated("labelled_loops", &list, language) {
+            panic!("{language}: a loop over a list:\n{said}");
+        }
+    }
+
+    // The same names of a walk of a map, on the backends that hold one.
+    let map = labelled_loops(
+        r#"<data id="ages" sce:type="map&lt;uint32, uint8&gt;[4]"/>"#,
+        r#"<foreach array="ages" item="sensor" sce:key="label">
+        <if cond="len(labels) &gt; 0 &amp;&amp; labels[0].sensor === sensor">
+          <assign location="total" expr="total + sensor + label"/>
+        </if>
+      </foreach>"#,
+    );
+    for language in ["rust", "c11"] {
+        if let Err(said) = generated("labelled_loops", &map, language) {
+            panic!("{language}: a loop over a map:\n{said}");
+        }
+    }
+}
+
+/// A backend that reaches a field of its machine by the bare name refuses a loop
+/// variable spelled as one, which would hide the field in the loop's body: Kotlin
+/// holds `total` as `vTotal`. One that reaches it through the machine takes the
+/// same loop. Red if no name is held against the fields of the machine.
+#[test]
+fn a_loop_variable_is_not_the_bare_name_of_a_field_of_the_machine() {
+    let document = labelled_loops(
+        r#"<data id="picked" sce:type="list&lt;uint8&gt;" sce:capacity="4"/>"#,
+        r#"<foreach array="picked" item="vTotal">
+        <assign location="total" expr="total + vTotal"/>
+      </foreach>"#,
+    );
+    let said = generated("labelled_loops", &document, "kotlin")
+        .expect_err("Kotlin takes a loop variable spelled as the field of `total`");
+    assert!(
+        said.contains("`vTotal`") && said.contains("the name Kotlin gives"),
+        "the refusal names the variable and the backend:\n{said}"
+    );
+    if let Err(said) = generated("labelled_loops", &document, "rust") {
+        panic!("Rust reaches a field through the machine:\n{said}");
     }
 }
