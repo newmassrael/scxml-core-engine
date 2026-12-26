@@ -7079,6 +7079,93 @@ mod tests {
         );
     }
 
+    /// The C++ harness opens the bytes of `encode_to_vec` where the class the
+    /// generator writes answers an optional of them, and reads them as they are
+    /// where it answers the bytes (docs/adr/0065): each codec fixture whose
+    /// cases the harness runs is generated and the return type of its facade
+    /// read beside the harness's function. No C++ compiler runs here, and a
+    /// harness that reads the one as the other does not compile, which hides
+    /// every verdict of the backend.
+    ///
+    /// Turns red where `kinds/codec.cpp.jinja2` stops reading
+    /// `encode_may_fail`, or a document that states its encode may fail is
+    /// given a facade that answers the bytes alone.
+    #[test]
+    fn the_cpp_harness_opens_the_bytes_of_an_encode_that_can_refuse() {
+        let root = Path::new(crate::PACKAGE_DIR).join("..");
+        let manifest = Manifest::load(&root.join("tests/forge/conformance/fixtures.json"))
+            .expect("manifest must load and validate");
+        let resource_dir = root.join("tests/forge/resources");
+        let harness = render_harness(
+            &manifest,
+            Language::Cpp,
+            &root.join("tools/codegen/templates"),
+            &resource_dir,
+        )
+        .expect("the C++ harness renders")
+        .source;
+
+        let (mut opened, mut read_as_they_are) = (Vec::new(), Vec::new());
+        for fixture in &manifest.fixtures {
+            if !matches!(fixture.spec, FixtureSpec::Codec { .. })
+                || !lang_supports_fixture(fixture, Language::Cpp, &resource_dir)
+                    .expect("the fixture's document is read")
+            {
+                continue;
+            }
+            let function = harness
+                .split_once(&format!("\nvoid test_{}(", fixture.name))
+                .and_then(|(_, rest)| rest.split_once("\n}\n"))
+                .unwrap_or_else(|| panic!("the C++ harness tests {}", fixture.name))
+                .0;
+            // A fixture stated by its sources alone encodes over a sink.
+            if !function.contains("_codec_val.encode_to_vec()") {
+                continue;
+            }
+            let document = fixture.document(&resource_dir);
+            let _arguments = document.scope().expect("the fixture's arguments hold");
+            let unit = crate::compile_forge_file(
+                &document.path,
+                Language::Cpp,
+                &[],
+                &crate::ForgeCompileOptions::default(),
+            )
+            .unwrap_or_else(|e| panic!("{} generates in C++: {e:?}", fixture.name));
+            let facades: Vec<&str> = unit
+                .files
+                .iter()
+                .flat_map(|(_, content)| content.lines())
+                .filter(|line| line.contains(" encode_to_vec("))
+                .collect();
+            let [facade] = facades.as_slice() else {
+                panic!("one facade of {}: {facades:?}", fixture.name);
+            };
+            let optional = facade
+                .trim_start()
+                .starts_with("[[nodiscard]] std::optional<std::vector<std::uint8_t>> ");
+            let opens = function.contains(" case %d encode refused\"");
+            assert_eq!(
+                opens,
+                optional,
+                "the harness reads `{}` of {} as another type",
+                facade.trim(),
+                fixture.name
+            );
+            if optional {
+                opened.push(fixture.name.as_str());
+            } else {
+                read_as_they_are.push(fixture.name.as_str());
+            }
+        }
+        // Both forms were read: a positional codec with fields narrower than
+        // their types, and one whose every value has a frame.
+        assert!(opened.contains(&"codec_subbyte"), "{opened:?}");
+        assert!(
+            read_as_they_are.contains(&"codec_simple_frame"),
+            "{read_as_they_are:?}"
+        );
+    }
+
     /// A byte case reaches only a harness whose printer prints the codec from
     /// its plan: Kotlin's is handed none, and the C++ one refuses by name a
     /// codec its backend refuses, whose value no case can be made into
