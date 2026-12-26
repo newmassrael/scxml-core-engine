@@ -106,6 +106,9 @@
 {% endif %}
 #include <type_traits>
 #include <utility>
+{% for header in std_includes %}
+#include <{{ header }}>
+{% endfor %}
 
 #include "sce/forge/codec.h"
 {% if all_imports %}

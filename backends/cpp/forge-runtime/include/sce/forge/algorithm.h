@@ -30,7 +30,6 @@
 #include <iterator>
 #include <limits>
 #include <optional>
-#include <string>
 #include <string_view>
 #include <type_traits>
 #include <utility>
@@ -45,11 +44,13 @@ enum class AlgorithmError : std::uint8_t {
     Overflow,
     /// An integer `/` or `%` by zero.
     DivideByZero,
-    /// An append to a list or a byte string an algorithm builds past its bound
-    /// (`Checked::append`, `Checked::appendAll`), or a text, a byte string or a
-    /// list past the bound of the place it is written to (`Checked::held`,
-    /// `Checked::heldList`). This backend's text buffers grow past their
-    /// capacity (SCE_FORGE.md §4.12), so an append to one never reports it.
+    /// An append to a list, a byte string or a text an algorithm builds past its
+    /// bound (`Checked::append`, `Checked::appendAll`, `Checked::appendText`,
+    /// `Checked::appendCodePoint`), or a text, a byte string or a list past the
+    /// bound of the place it is written to (`Checked::assign`, `Checked::held`,
+    /// `Checked::heldList`) or answered in (`AlgorithmResult::holding`). A text
+    /// that is not well-formed UTF-8 is held in no place either, and is
+    /// reported the same way.
     CapacityExceeded,
     /// A `<sce:require>` precondition that does not hold: an input outside
     /// the algorithm's domain.
@@ -86,9 +87,45 @@ constexpr const char *contractName(AlgorithmError error) noexcept {
     return "overflow";
 }
 
-/// What a `may-fail` algorithm returns: its value, or why it has none. The
-/// value lies in the result, as large as its bound where it is held in place,
-/// so it is copied into it once and a failure makes no other.
+namespace Detail {
+
+/// `value` held in `place` as `Bounded::assign` holds it, and whether it lies
+/// within the place's bounds.
+template <typename L, std::size_t Max, std::size_t Min, typename V>
+bool holds(Bounded<L, Max, Min> &place, const V &value) {
+    return place.assign(value);
+}
+
+/// `value` held as the present value of `place`, and whether it lies within the
+/// bounds of what `place` holds.
+template <typename B, typename V> bool holds(std::optional<B> &place, const V &value) {
+    if (!place.has_value()) {
+        place.emplace();
+    }
+    return holds(*place, value);
+}
+
+/// The present value of `value` held in `place`, which is absent where
+/// `value` is.
+template <typename B, typename V> bool holds(std::optional<B> &place, const std::optional<V> &value) {
+    if (!value.has_value()) {
+        place.reset();
+        return true;
+    }
+    return holds(place, *value);
+}
+
+template <typename B> bool holds(std::optional<B> &place, std::nullopt_t) noexcept {
+    place.reset();
+    return true;
+}
+
+}  // namespace Detail
+
+/// What a `may-fail` algorithm returns, and every algorithm that returns a
+/// text, whose bound the text may pass (SCE_FORGE.md §4.12): its value, or why
+/// it has none. The value lies in the result, as large as its bound where it is
+/// held in place, so it is copied into it once and a failure makes no other.
 template <typename T> class AlgorithmResult {
 public:
     static AlgorithmResult success(const T &value) {
@@ -101,6 +138,20 @@ public:
 
     static AlgorithmResult failure(AlgorithmError error) {
         return AlgorithmResult(Failed{}, error);
+    }
+
+    /// The result whose value, a `Bounded` that holds its elements in itself
+    /// (`OwnedText`) or an optional one, holds a copy of `value` made there,
+    /// where `value` lies within its bounds, and the capacity failure where it
+    /// does not: what an algorithm answers a text through that it did not build
+    /// in the place.
+    template <typename V> static AlgorithmResult holding(const V &value) {
+        AlgorithmResult result;
+        if (!Detail::holds(result.value_, value)) {
+            result.ok_ = false;
+            result.error_ = AlgorithmError::CapacityExceeded;
+        }
+        return result;
     }
 
     bool ok() const noexcept {
@@ -119,6 +170,8 @@ public:
 
 private:
     struct Failed {};
+
+    AlgorithmResult() = default;
 
     explicit AlgorithmResult(const T &value) : value_(value) {}
 
@@ -284,11 +337,56 @@ void appendAll(AlgorithmFailure &f, Bounded<L, Max, Min> &list, const R &bytes) 
 }
 
 /// The append of the bytes of the UTF-8 of `text` to a byte string a
-/// `may-fail` algorithm builds (docs/adr/0187, D1), as `appendAll` appends the
-/// bytes of a byte string.
+/// `may-fail` algorithm builds (docs/adr/0187, D1), and to a text any
+/// algorithm builds (docs/adr/0184, D3), as `appendAll` appends the bytes of a
+/// byte string.
 template <typename L, std::size_t Max, std::size_t Min>
 void appendText(AlgorithmFailure &f, Bounded<L, Max, Min> &list, std::string_view text) {
     appendAll(f, list, text);
+}
+
+/// The append of `codePoint` to a text an algorithm builds (docs/adr/0184, D3)
+/// as its UTF-8 bytes, one to four: all of them, or none and a failure recorded
+/// in `f`, out-of-range for a code point that is no Unicode scalar value and
+/// capacity-exceeded where the bound has no room for its bytes. A body that
+/// declares no `may-fail` appends only a code point the build proved a scalar
+/// value. Nothing is appended past a failure already recorded, as `append`
+/// says.
+template <typename L, std::size_t Max, std::size_t Min>
+void appendCodePoint(AlgorithmFailure &f, Bounded<L, Max, Min> &text, std::uint32_t codePoint) {
+    if (f.failed()) {
+        return;
+    }
+    if (!is_unicode_scalar(codePoint)) {
+        f.fail(AlgorithmError::OutOfRange);
+        return;
+    }
+    if (!text.pushScalar(codePoint)) {
+        f.fail(AlgorithmError::CapacityExceeded);
+    }
+}
+
+/// `value`, a text, stored in `place`, a local of a `may-fail` algorithm that
+/// holds a text, or one that may be absent, in itself (SCE_FORGE.md §3.4.1, "A
+/// text local is held to its bound"): a copy of it made where it stays, or a
+/// capacity failure recorded in `f` where it lies past the bound the place's
+/// type states, which the statement's check returns before the place is read.
+/// Nothing is stored past a failure already recorded, as `append` says.
+template <typename P, typename V> void assign(AlgorithmFailure &f, P &place, const V &value) {
+    if (!f.failed() && !SCE::Forge::Detail::holds(place, value)) {
+        f.fail(AlgorithmError::CapacityExceeded);
+    }
+}
+
+/// What a `may-fail` algorithm answers of `value`, a text or one that may be
+/// absent, in a `B`, the `OwnedText` it answers or an optional one: the
+/// failure recorded in `f` where computing the value failed, and
+/// `AlgorithmResult::holding` of it otherwise.
+template <typename B, typename V> AlgorithmResult<B> answered(const AlgorithmFailure &f, const V &value) {
+    if (f.failed()) {
+        return AlgorithmResult<B>::failure(f.error());
+    }
+    return AlgorithmResult<B>::holding(value);
 }
 
 template <typename T> constexpr T add(AlgorithmFailure &f, T a, T b) noexcept {
@@ -770,60 +868,6 @@ template <typename T, typename C> constexpr T ushr(AlgorithmFailure &f, T a, C n
 
 }  // namespace Checked
 
-// Text-buffer-build (docs/adr/0184, D3): an algorithm builds the text it
-// returns forward in a `std::string`, each append a whole text or one encoded
-// Unicode scalar value, so the bytes it holds are UTF-8 and its `size()` is what
-// `len(out)` reads. The string grows past the bound the buffer declares, as every
-// buffer of this backend does (SCE_FORGE.md §4.12); the bound is held where the
-// text is taken.
-namespace TextBuffer {
-
-/// Whether `codePoint` is a Unicode scalar value: no surrogate (U+D800..U+DFFF)
-/// and not past U+10FFFF (The Unicode Standard, chapter 3, D76).
-constexpr bool isScalar(std::uint32_t codePoint) noexcept {
-    return codePoint < 0xD800U || (codePoint > 0xDFFFU && codePoint <= 0x10FFFFU);
-}
-
-/// `codePoint` appended to `text` as its UTF-8 bytes, one to four. A code point
-/// that is no scalar value is appended as U+FFFD, the replacement character: a
-/// body that does not declare `may-fail` appends only a code point the build
-/// proved a scalar value, so the fallback is never reached, as on every backend.
-inline void appendCodePoint(std::string &text, std::uint32_t codePoint) {
-    const std::uint32_t c = isScalar(codePoint) ? codePoint : 0xFFFDU;
-    if (c < 0x80U) {
-        text.push_back(static_cast<char>(c));
-    } else if (c < 0x800U) {
-        text.push_back(static_cast<char>(0xC0U | (c >> 6)));
-        text.push_back(static_cast<char>(0x80U | (c & 0x3FU)));
-    } else if (c < 0x10000U) {
-        text.push_back(static_cast<char>(0xE0U | (c >> 12)));
-        text.push_back(static_cast<char>(0x80U | ((c >> 6) & 0x3FU)));
-        text.push_back(static_cast<char>(0x80U | (c & 0x3FU)));
-    } else {
-        text.push_back(static_cast<char>(0xF0U | (c >> 18)));
-        text.push_back(static_cast<char>(0x80U | ((c >> 12) & 0x3FU)));
-        text.push_back(static_cast<char>(0x80U | ((c >> 6) & 0x3FU)));
-        text.push_back(static_cast<char>(0x80U | (c & 0x3FU)));
-    }
-}
-
-}  // namespace TextBuffer
-
-namespace Checked {
-
-/// The append of a `may-fail` body, which checks the code point: one that is no
-/// scalar value records an out-of-range failure in `f` and appends nothing, and
-/// the statement after it returns the failure.
-inline void appendCodePoint(AlgorithmFailure &f, std::string &text, std::uint32_t codePoint) {
-    if (!TextBuffer::isScalar(codePoint)) {
-        f.fail(AlgorithmError::OutOfRange);
-        return;
-    }
-    TextBuffer::appendCodePoint(text, codePoint);
-}
-
-}  // namespace Checked
-
 /// What a machine and an algorithm write where the build proved it cannot fail
 /// (docs/adr/0133): no failure is recorded, so the statement around it has none
 /// to receive.
@@ -868,6 +912,24 @@ void appendAll(Bounded<L, Max, Min> &list, const R &bytes) {
 template <typename L, std::size_t Max, std::size_t Min>
 void appendText(Bounded<L, Max, Min> &list, std::string_view text) {
     appendAll(list, text);
+}
+
+/// `value`, a text the build proved within the bound of `place`, stored there
+/// as `Checked::assign` stores one; one that is not within it stops the program,
+/// as `held` says.
+template <typename P, typename V> void assign(P &place, const V &value) {
+    if (!Detail::holds(place, value)) {
+        std::abort();
+    }
+}
+
+/// `value`, a text that may be absent and that the build proved within the bound
+/// of the text `R`, an optional one, holds, as an `R`: what an algorithm
+/// answers one through (SCE_FORGE.md §3.4.1).
+template <typename R, typename V> R answered(const V &value) {
+    R answer{};
+    assign(answer, value);
+    return answer;
 }
 
 }  // namespace Proven

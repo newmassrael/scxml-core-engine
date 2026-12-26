@@ -14,6 +14,9 @@
 #include <cstdint>
 {% if uses_forge_algorithm %}#include <sce/forge/algorithm.h>
 {% endif %}#include <string>
+{% for header in std_includes %}
+#include <{{ header }}>
+{% endfor %}
 {# `round(x)` lowers to `std::llround` and `floor(x)` to `std::floor`, both of
    which live in <cmath>. The include is conditional rather than unconditional
    because an unused header is noise in every generated file that does neither

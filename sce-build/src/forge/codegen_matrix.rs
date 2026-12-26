@@ -817,11 +817,11 @@ pub const ALGORITHM_BUFFER_CALL_BACKENDS: &[Language] = &[Language::Rust];
 /// size_t len; }`, behind a pointer of the buffer's name, terminated after
 /// every append, and answers `bool` as a byte string's destination does; the
 /// runtime's `sce_forge_algorithm_text_append` family appends a text or a code
-/// point whole or not at all. C++ builds it in a `std::string` of the body's
-/// own, its bound reserved, which grows past it as no other buffer of the
-/// backend does, the bound held where the text is taken; the runtime's
-/// `SCE::Forge::TextBuffer::appendCodePoint` encodes a code point and
-/// `SCE::Forge::Checked::appendCodePoint` checks it in a `may-fail` body.
+/// point whole or not at all. C++ builds it in an `OwnedText` of the body's own
+/// that holds the bound's room in itself (docs/adr/0086, section 16.12), and
+/// answers it in a result as Rust does; the runtime's
+/// `SCE::Forge::Checked::appendText` and `appendCodePoint` append whole or not
+/// at all, in a body that declares `may-fail` and in one that does not.
 /// Go builds it in the `[]byte` it builds a byte string in, growing as that
 /// does, and returns its bytes as a `string`; the runtime's
 /// `scealgorithm.AppendCodePoint` encodes a code point and

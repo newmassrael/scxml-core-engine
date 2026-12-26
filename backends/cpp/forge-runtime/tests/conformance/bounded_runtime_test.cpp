@@ -13,6 +13,7 @@
 #include "sce/forge/bounded.h"
 
 #include "sce/forge/algorithm.h"
+#include "sce/forge/optional.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -327,6 +328,164 @@ void a_byte_string_is_appended_whole_or_not_at_all() {
     CHECK((proven == std::vector<std::uint8_t>{1, 1, 2, 0x61}), "an append proven to find room records no failure");
 }
 
+// A text an algorithm stores in a place is copied to where it stays while it
+// lies within the bound the place's type states; past it, or where it is not
+// well-formed UTF-8, the store records capacity-exceeded, and the place is as it
+// was (SCE_FORGE.md §3.4.1, "A text local is held to its bound").
+void a_text_is_stored_only_within_the_bound_of_its_place() {
+    using Held = ::SCE::Forge::OwnedText<4, Inline>;
+    ::SCE::Forge::AlgorithmFailure f;
+    Held held;
+    ::SCE::Forge::Checked::assign(f, held, "ab");
+    CHECK(!f.failed() && held == "ab", "a text within the bound is stored");
+    ::SCE::Forge::Checked::assign(f, held, std::string("a\0bc", 4));
+    CHECK(!f.failed() && held.size() == 4 && held[1] == '\0', "one that fills it, a zero among its bytes, is");
+    ::SCE::Forge::Checked::assign(f, held, ::SCE::Forge::OwnedText<2, Heap>::literal("de"));
+    CHECK(!f.failed() && held == "de", "one of a tighter bound is, and nothing of the last is left");
+    ::SCE::Forge::Checked::assign(f, held, std::string_view(held).substr(1));
+    CHECK(!f.failed() && held == "e", "a part of the text it holds is");
+    ::SCE::Forge::Checked::assign(f, held, held);
+    CHECK(!f.failed() && held == "e", "and so is that text itself");
+    ::SCE::Forge::Checked::assign(f, held, "abcde");
+    CHECK(f.failed() && f.error() == ::SCE::Forge::AlgorithmError::CapacityExceeded,
+          "one past the bound is a capacity failure");
+    CHECK(held == "e", "and the place is as it was");
+    ::SCE::Forge::Checked::assign(f, held, "a");
+    CHECK(held == "e", "past a failure nothing is stored");
+
+    ::SCE::Forge::AlgorithmFailure cut;
+    ::SCE::Forge::Checked::assign(cut, held, "\xC3");
+    CHECK(cut.failed() && held == "e", "bytes that are no UTF-8 are no text a place holds");
+    ::SCE::Forge::Proven::assign(held, "abcd");
+    CHECK(held == "abcd", "a store proven within the bound records no failure");
+
+    std::optional<Held> maybe;
+    ::SCE::Forge::AlgorithmFailure g;
+    ::SCE::Forge::Checked::assign(g, maybe, "ab");
+    CHECK(!g.failed() && maybe.has_value() && *maybe == "ab", "a place that may be absent takes a text");
+    ::SCE::Forge::Checked::assign(g, maybe, std::optional<std::string_view>("cd"));
+    CHECK(!g.failed() && maybe.has_value() && *maybe == "cd", "and the present value of another");
+    ::SCE::Forge::Checked::assign(g, maybe, std::optional<std::string_view>());
+    CHECK(!g.failed() && !maybe.has_value(), "and is absent where the other is");
+    ::SCE::Forge::Checked::assign(g, maybe, "ab");
+    ::SCE::Forge::Checked::assign(g, maybe, std::nullopt);
+    CHECK(!g.failed() && !maybe.has_value(), "and where it is given none");
+    ::SCE::Forge::Checked::assign(g, maybe, std::optional<std::string>("abcde"));
+    CHECK(g.failed() && g.error() == ::SCE::Forge::AlgorithmError::CapacityExceeded,
+          "a present text past the bound is a capacity failure");
+}
+
+// A text an algorithm builds takes a whole text, or the UTF-8 of one code
+// point, where it has room for all of it, and nothing where it has not
+// (docs/adr/0184, D3).
+void a_text_is_built_forward_within_its_bound() {
+    using Built = ::SCE::Forge::OwnedText<8, Inline>;
+    ::SCE::Forge::AlgorithmFailure f;
+    Built built;
+    ::SCE::Forge::Checked::appendText(f, built, "a");
+    ::SCE::Forge::Checked::appendCodePoint(f, built, 0xE9U);
+    ::SCE::Forge::Checked::appendCodePoint(f, built, 0x20ACU);
+    CHECK(!f.failed() && built == "a\xC3\xA9\xE2\x82\xAC", "a text and two code points follow each other");
+    ::SCE::Forge::Checked::appendCodePoint(f, built, 0x1F600U);
+    CHECK(f.failed() && f.error() == ::SCE::Forge::AlgorithmError::CapacityExceeded,
+          "four bytes where two have room are a capacity failure");
+    CHECK(built.size() == 6, "and none of them is appended");
+
+    ::SCE::Forge::AlgorithmFailure text;
+    ::SCE::Forge::Checked::appendText(text, built, "abc");
+    CHECK(text.failed() && built.size() == 6, "a text is appended whole or not at all as well");
+    ::SCE::Forge::AlgorithmFailure cut;
+    ::SCE::Forge::Checked::appendText(cut, built, "\xE2");
+    CHECK(cut.failed() && built.size() == 6, "bytes that are no UTF-8 are no text to append");
+
+    for (const std::uint32_t none : {0xD800U, 0xDFFFU, 0x110000U}) {
+        ::SCE::Forge::AlgorithmFailure surrogate;
+        ::SCE::Forge::Checked::appendCodePoint(surrogate, built, none);
+        CHECK(surrogate.failed() && surrogate.error() == ::SCE::Forge::AlgorithmError::OutOfRange,
+              "a code point that is no scalar value is out of range");
+        CHECK(built.size() == 6, "and nothing of it is appended");
+    }
+
+    const std::vector<std::pair<std::uint32_t, std::string>> encodings{
+        {0x00U, std::string(1, '\0')},
+        {0x7FU, "\x7F"},
+        {0x80U, "\xC2\x80"},
+        {0x7FFU, "\xDF\xBF"},
+        {0x800U, "\xE0\xA0\x80"},
+        {0xD7FFU, "\xED\x9F\xBF"},
+        {0xE000U, "\xEE\x80\x80"},
+        {0xFFFFU, "\xEF\xBF\xBF"},
+        {0x10000U, "\xF0\x90\x80\x80"},
+        {0x10FFFFU, "\xF4\x8F\xBF\xBF"},
+    };
+    for (const auto &[scalar, encoded] : encodings) {
+        ::SCE::Forge::OwnedText<4, Inline> one;
+        CHECK(one.pushScalar(scalar) && one == encoded, "a scalar value is encoded in its bytes");
+    }
+}
+
+// A text an algorithm answers is copied into the result where it lies within the
+// bound of the return, and is its capacity failure where it does not; a failure
+// already recorded is handed on.
+void a_text_is_answered_within_the_bound_of_the_return() {
+    using Held = ::SCE::Forge::OwnedText<4, Inline>;
+    using Answer = ::SCE::Forge::AlgorithmResult<Held>;
+    const Answer fits = Answer::holding(std::string_view("abcd"));
+    CHECK(fits.ok() && fits.value() == "abcd", "a text within the bound is answered");
+    const Answer past = Answer::holding("abcde");
+    CHECK(!past.ok() && past.error() == ::SCE::Forge::AlgorithmError::CapacityExceeded, "one past it is not");
+
+    ::SCE::Forge::AlgorithmFailure f;
+    CHECK(::SCE::Forge::Checked::answered<Held>(f, "ab").ok(), "a text computed with no failure is answered");
+    f.fail(::SCE::Forge::AlgorithmError::Overflow);
+    const Answer failed = ::SCE::Forge::Checked::answered<Held>(f, "ab");
+    CHECK(!failed.ok() && failed.error() == ::SCE::Forge::AlgorithmError::Overflow, "one that failed is not");
+
+    using Maybe = std::optional<Held>;
+    ::SCE::Forge::AlgorithmFailure g;
+    const auto given = ::SCE::Forge::Checked::answered<Maybe>(g, std::optional<std::string_view>("ab"));
+    CHECK(given.ok() && given.value().has_value() && *given.value() == "ab", "a present text is answered as one");
+    const auto none = ::SCE::Forge::Checked::answered<Maybe>(g, std::nullopt);
+    CHECK(none.ok() && !none.value().has_value(), "an absent one is answered as absent");
+    const auto longer = ::SCE::Forge::Checked::answered<Maybe>(g, std::string_view("abcde"));
+    CHECK(!longer.ok() && longer.error() == ::SCE::Forge::AlgorithmError::CapacityExceeded,
+          "a present text past the bound is not");
+    const Maybe present = ::SCE::Forge::Proven::answered<Maybe>(std::string_view("ab"));
+    CHECK(present.has_value() && *present == "ab", "a text answered where one may be absent is present");
+    CHECK(!::SCE::Forge::Proven::answered<Maybe>(std::nullopt).has_value(), "and none is absent");
+}
+
+// A text a place owns is ordered with any text by the bytes of the two, whatever
+// holds the other.
+template <typename Storage> void a_held_text_is_ordered_by_its_bytes() {
+    using Held = ::SCE::Forge::OwnedText<4, Storage>;
+    const Held held = Held::literal("ab");
+    const ::SCE::Forge::OwnedText<8, Inline> later = ::SCE::Forge::OwnedText<8, Inline>::literal("abc");
+    CHECK(held < later && later > held && !(later < held), "a prefix comes first");
+    CHECK(held <= held && held >= held && !(held < held) && !(held > held), "a text is equal to itself");
+    CHECK(held < "b" && "a" < held && held >= "ab" && "ab" <= held, "a literal is ordered with it");
+    CHECK(held > std::string("aa") && std::string_view("aa") < held, "and so is a string and a view");
+    CHECK(held < "\xC3\xA9", "a byte above 0x7F comes after one below it");
+}
+
+// `x ?? d` over a text answers one that owns its bytes, so what a default
+// computes outlives it.
+void a_default_of_a_text_outlives_what_computes_it() {
+    using Held = ::SCE::Forge::OwnedText<4, Inline>;
+    const std::optional<std::string_view> lent{};
+    const auto computed = ::SCE::Forge::otherwise(lent, [] { return std::string(64, 'x'); });
+    static_assert(std::is_same<decltype(computed), const std::string>::value, "a view answers a text of its own");
+    CHECK(computed == std::string(64, 'x'), "the default of an absent text is read whole");
+    const std::optional<Held> held = Held::literal("ab");
+    const auto present = ::SCE::Forge::otherwise(held, [] { return "longer than its bound"; });
+    CHECK(present == "ab", "a present text is read");
+    CHECK(::SCE::Forge::otherwise(std::optional<Held>(), [] { return "longer than its bound"; }) ==
+              "longer than its bound",
+          "and an absent one is a default of any length");
+    CHECK(!::SCE::Forge::otherwise(std::optional<Held>(), [&lent] { return lent; }).has_value(),
+          "which may be absent as well");
+}
+
 // The list a callee answers is held by a local with room for it, and a callee
 // that failed hands on its failure and leaves the local as it was.
 void a_list_is_taken_whole_from_an_answer() {
@@ -469,6 +628,12 @@ int main() {
     an_append_is_held_to_its_lists_bound<Heap>();
     an_append_is_held_to_its_lists_bound<Inline>();
     a_byte_string_is_appended_whole_or_not_at_all();
+    a_text_is_stored_only_within_the_bound_of_its_place();
+    a_text_is_built_forward_within_its_bound();
+    a_text_is_answered_within_the_bound_of_the_return();
+    a_held_text_is_ordered_by_its_bytes<Heap>();
+    a_held_text_is_ordered_by_its_bytes<Inline>();
+    a_default_of_a_text_outlives_what_computes_it();
     a_list_is_taken_whole_from_an_answer();
     if (failures != 0) {
         std::fprintf(stderr, "%d check(s) failed\n", failures);

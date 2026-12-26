@@ -9,7 +9,9 @@
 //! `capacity-exceeded` past it, on every backend and in the Interpreter alike,
 //! or the document is refused by name: the local, its bound, what the value can
 //! hold, and the two ways out. An optional text and an optional byte string are
-//! held so by their present value.
+//! held so by their present value. C++ holds a text local in place
+//! (docs/adr/0086, section 16.12), so it judges every value where it stores it
+//! and never after.
 //!
 //! The bound is what everything after the store reads: `len(held)` of a
 //! `string[16]` fits a `uint8`, and a callee whose parameter is a `string[16]`
@@ -183,6 +185,26 @@ fn capacity_checks(code: &str, language: Language) -> Vec<String> {
         .collect()
 }
 
+/// The backends that check a stored value by the length of the local that holds
+/// it, after the store: all but C++, whose local has room for its bound and no
+/// more ([`cpp_held_store`]).
+fn check_after_the_store(languages: &[Language]) -> Vec<Language> {
+    languages
+        .iter()
+        .copied()
+        .filter(|&language| language != Language::Cpp)
+        .collect()
+}
+
+/// The store of `value` in the text `local` of a C++ body that can fail, and the
+/// return of the failure the store recorded, in the unit with no whitespace.
+fn cpp_held_store(local: &str, value: &str) -> String {
+    format!(
+        "SCE::Forge::Checked::assign(sce_failure_,{local},{value});\
+         if(sce_failure_.failed())return"
+    )
+}
+
 /// What `refusal`, the answer of `route`, says, held to be
 /// `algorithm/value-past-bound`.
 fn refusal_text(refusal: Located<ForgeError>, route: &str) -> String {
@@ -292,7 +314,9 @@ fn a_local_lent_to_a_callee_of_its_bound_holds_no_longer_text() {
 /// algorithm that declares no failure and in one that does: on no backend is a
 /// value past a bound a failure the body can answer. The Interpreter, which
 /// checks what a `may-fail` body does whatever is proven of it, holds the value
-/// there, and never in an algorithm that declares no failure.
+/// there, and never in an algorithm that declares no failure. So does C++, whose
+/// every store goes through the runtime: in a body that can fail none is made
+/// that a broken proof would stop the program at.
 #[test]
 fn a_text_proven_within_its_locals_bound_is_stored_unchecked() {
     for returned in [INFALLIBLE, MAY_FAIL] {
@@ -305,6 +329,18 @@ fn a_text_proven_within_its_locals_bound_is_stored_unchecked() {
                 language.canonical_name()
             );
         }
+        let code = compact_unit(&document, Language::Cpp);
+        let (through, never) = if returned == MAY_FAIL {
+            ("SCE::Forge::Checked::assign(sce_failure_,held,", "Proven::")
+        } else {
+            ("SCE::Forge::Proven::assign(held,", "Checked::")
+        };
+        assert!(
+            code.contains("::SCE::Forge::OwnedText<16,::SCE::Forge::Inline>held{};"),
+            "C++ holds the local in place:\n{code}"
+        );
+        assert_eq!(code.matches(through).count(), 4, "each store:\n{code}");
+        assert!(!code.contains(never), "and no other:\n{code}");
         let code = lowered(&document);
         assert_eq!(
             code.contains(".bounded("),
@@ -316,8 +352,8 @@ fn a_text_proven_within_its_locals_bound_is_stored_unchecked() {
 
 /// An algorithm that declares `may-fail` stores the longer text and fails
 /// `capacity-exceeded` past the bound, by one check of the local's length after
-/// the store, on every backend; a store of the same body the build proves has
-/// none. The Interpreter holds each value as it stores it.
+/// the store, on every backend but C++; a store of the same body the build
+/// proves has none. C++ and the Interpreter hold each value as they store it.
 #[test]
 fn a_may_fail_algorithm_holds_a_longer_text_to_the_bound_when_it_runs() {
     let guarded = r#"    <sce:var name="held" type="string[16]" init="'none'"/>
@@ -331,7 +367,7 @@ fn a_may_fail_algorithm_holds_a_longer_text_to_the_bound_when_it_runs() {
 "#;
     for body in [AT_THE_INIT, AT_AN_ASSIGNMENT, guarded] {
         let document = probe(TEXTS, MAY_FAIL, body);
-        for &language in Language::ALL {
+        for language in check_after_the_store(Language::ALL) {
             let code = compact_unit(&document, language);
             let checks = capacity_checks(&code, language);
             assert_eq!(
@@ -347,6 +383,11 @@ fn a_may_fail_algorithm_holds_a_longer_text_to_the_bound_when_it_runs() {
                 checks[0]
             );
         }
+        let code = compact_unit(&document, Language::Cpp);
+        assert!(
+            code.contains(&cpp_held_store("held", "wide")),
+            "C++ holds `wide` to the room of the local:\n{code}"
+        );
         let code = lowered(&document);
         assert!(
             code.contains("$SceStatic.bounded(wide, 16)"),
@@ -393,7 +434,12 @@ fn an_optional_text_local_is_held_by_its_present_value() {
         "{why}"
     );
     let document = probe(&params, MAY_FAIL, &of("given"));
-    for language in hold_an_optional_text() {
+    let code = compact_unit(&document, Language::Cpp);
+    assert!(
+        code.contains(&cpp_held_store("kept", "given")),
+        "C++ holds the present value to the room of the local:\n{code}"
+    );
+    for language in check_after_the_store(&hold_an_optional_text()) {
         let code = compact_unit(&document, language);
         let checks = capacity_checks(&code, language);
         assert_eq!(checks.len(), 1, "{}:\n{code}", language.canonical_name());
@@ -484,7 +530,12 @@ fn an_optional_text_returned_is_proven_or_refused_on_every_route() {
     <sce:return expr="kept"/>
 "#;
     let document = probe(&params, may_fail, through_a_local);
-    for language in hold_an_optional_text() {
+    let code = compact_unit(&document, Language::Cpp);
+    assert!(
+        code.contains(&cpp_held_store("kept", "given")),
+        "C++ holds the local it returns:\n{code}"
+    );
+    for language in check_after_the_store(&hold_an_optional_text()) {
         let code = compact_unit(&document, language);
         assert_eq!(
             capacity_checks(&code, language).len(),

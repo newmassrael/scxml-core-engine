@@ -20,6 +20,7 @@
 #include <charconv>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -35,15 +36,25 @@ template <typename T> struct IsOptional : std::false_type {};
 template <typename T> struct IsOptional<std::optional<T>> : std::true_type {};
 
 /// The type `x ?? d` answers where `x` holds a `T`: `T` itself, and the plain
-/// text or byte string a machine's bounded text or byte string holds
-/// (`OwnedText`, `OwnedBytes`; docs/adr/0086, section 7.4), so a default of
-/// another bound, or a literal, is read as the text it is and held to the
-/// bound of the place the answer is written to there.
+/// text or byte string a machine's or an algorithm's bounded text or byte
+/// string holds (`OwnedText`, `OwnedBytes`; docs/adr/0086, section 7.4), so a
+/// default of another bound, or a literal, is read as the text it is and held
+/// to the bound of the place the answer is written to there. A text an
+/// algorithm is lent as a view answers one that owns its bytes as well: the
+/// default may be a text that ends where it is computed.
 template <typename T> struct Answered {
     using type = T;
 };
 
 template <std::size_t Max, std::size_t Min> struct Answered<Bounded<std::string, Max, Min>> {
+    using type = std::string;
+};
+
+template <std::size_t N, std::size_t Max, std::size_t Min> struct Answered<Bounded<InlineText<N>, Max, Min>> {
+    using type = std::string;
+};
+
+template <> struct Answered<std::string_view> {
     using type = std::string;
 };
 

@@ -10,9 +10,10 @@
    TU. Each row's arguments are literals of the parameters' types, a byte string
    a `SCE::Forge::Span<const std::uint8_t>` over a `std::array` the row declares
    (`decls`), per RFC §synth-5-J-5 (cpp `algorithm_param_type` arm). A text or a
-   byte string the algorithm returns is its `std::string` or the `OwnedBytes` of
-   its bound (docs/adr/0086, section 16.12), compared whole. A `may-fail` row reads the value only where the result holds
-   one.
+   byte string the algorithm returns is the `OwnedText` or the `OwnedBytes` of
+   its bound (docs/adr/0086, section 16.12), compared whole. A row of an
+   algorithm that answers a result, one that declares `may-fail` or returns a
+   text (`answers_result`), reads the value only where the result holds one.
 
    The sidecar holds the rule set of docs/adr/0236 (D1, D5), as every file a
    consumer's test build compiles does: it declares nothing in the global
@@ -20,7 +21,7 @@
    text. A failed row is handed to the caller's `report`, which says it:
    `report.differs(line, actual, expected)` for a row whose value is not the
    one it states, with the two values in the algorithm's return type, and
-   `report.failed(line, error)` for a `may-fail` row whose call failed, with
+   `report.failed(line, error)` for a row whose call answered a failure, with
    the `SCE::Forge` contract the call broke; `line` is the row's line in the
    document. #}
 
@@ -47,7 +48,7 @@ template <typename Report> std::uint32_t {{ name }}(Report &report) {
         {{ decl }}
 {% endfor %}
 {% set call %}::SCE::Generated::{{ name_pascal }}::{{ primary_symbol }}({{ tv.args }}){% endset %}
-{% if may_fail %}
+{% if answers_result %}
         // SCE_FORGE.md §3.4.1: a row expects a value, so a failure fails it.
         const auto result = {{ call }};
         if (!result.ok()) {
@@ -58,13 +59,13 @@ template <typename Report> std::uint32_t {{ name }}(Report &report) {
 {% else %}
         const {{ return_type }} actual = {{ call }};
 {% endif %}
-        const {{ return_type }} expected{% if return_kind == "scalar" %} = {{ tv.expected }}{% elif return_kind == "bytes" and tv.expected_len %} = {{ return_type }}::literal({{ tv.expected }}){% else %}{{ tv.expected }}{% endif %};
+        const {{ return_type }} expected{% if return_kind == "scalar" %} = {{ tv.expected }}{% elif return_kind == "text" or tv.expected_len %} = {{ return_type }}::literal({{ tv.expected }}){% else %}{{ tv.expected }}{% endif %};
 {% if compared_as %}
 {% set differs %}static_cast<{{ compared_as }}>(actual) != static_cast<{{ compared_as }}>(expected){% endset %}
 {% else %}
 {% set differs %}actual != expected{% endset %}
 {% endif %}
-        if ({% if may_fail %}result.ok() && ({{ differs }}){% else %}{{ differs }}{% endif %}) {
+        if ({% if answers_result %}result.ok() && ({{ differs }}){% else %}{{ differs }}{% endif %}) {
             report.differs({{ tv.source_line }}U, actual, expected);
             ++failures;
         }

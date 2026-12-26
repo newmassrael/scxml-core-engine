@@ -2220,7 +2220,10 @@ so the two records contradict each other, and the later one states the property 
    the deployments that asked for it. A machine generated with no deployment is held in place whole.
 3. **A value that may grow is still bounded.** `make` takes a view and judges its count before it copies, and `push`
    judges it before it appends, so a grown value refuses an element past its bound without allocating for it. At the
-   bound both storages answer what 16.1, item 3 says, so naming one changes no run.
+   bound both storages answer what 16.1, item 3 says, so naming one changes no run. An algorithm that returns a text
+   answers it in a result whether or not it declares `may-fail`, as Rust's does (ADR 0184, D1), since what it returns
+   may be longer than its return says; so a document that is no algorithm, which receives no failure, calls none that
+   returns a text on C++ either.
 4. **What stands on one stack at once is held to the stack budget, and what passes it is refused by name.** The budget
    is the whole stack of a thread, so no one value is compared with it alone. The generator sums what can stand at the
    same moment:

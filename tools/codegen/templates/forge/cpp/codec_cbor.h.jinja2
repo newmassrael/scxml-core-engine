@@ -18,6 +18,9 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
+{% for header in std_includes %}
+#include <{{ header }}>
+{% endfor %}
 
 #include "sce/forge/cbor.h"
 #include "sce/forge/codec.h"

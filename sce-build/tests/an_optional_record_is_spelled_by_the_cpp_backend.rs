@@ -99,11 +99,13 @@ fn generated(documents: &[(&str, &str)], file: &str) -> String {
     written
 }
 
-/// Every `needle` is in `written`.
+/// Every `needle` is in `written`, wherever the formatter breaks its line.
 fn holds_each(written: &str, needles: &[&str]) {
+    let unspaced = |text: &str| -> String { text.split_whitespace().collect() };
+    let code = unspaced(written);
     for needle in needles {
         assert!(
-            written.contains(needle),
+            code.contains(&unspaced(needle)),
             "the generated C++ holds `{needle}`:\n{written}"
         );
     }
@@ -284,26 +286,41 @@ fn slots(param: &str, ret: &str, local: &str) -> String {
 
 /// A text, a value of an enum and a record are each an optional element of an
 /// algorithm's parameter, return and local, spelled `std::optional` over the type the
-/// element is held in.
+/// element is held in: a parameter views a text, and a return and a local hold it in
+/// place, within the bound of its type (docs/adr/0086, section 16.12).
 #[test]
 fn an_algorithm_holds_an_optional_text_enum_and_record_in_every_slot() {
-    for (written, spelled) in [
-        ("optional&lt;string&gt;", "std::optional<std::string>"),
+    let status = "std::optional<SCE::Generated::EnumItemStatus::EnumItemStatus>";
+    let item = "std::optional<SCE::Generated::SchemaItemPick::SchemaItemPickPayload>";
+    let text = "std::optional<::SCE::Forge::OwnedText<16, ::SCE::Forge::Inline>>";
+    for (written, lent, held, returned) in [
+        (
+            "optional&lt;string&gt;",
+            "std::optional<std::string_view>",
+            format!("{text} held{{}};"),
+            format!("return SCE::Forge::Proven::answered<{text}>(held);"),
+        ),
         (
             "optional&lt;enum:Status&gt;",
-            "std::optional<SCE::Generated::EnumItemStatus::EnumItemStatus>",
+            status,
+            format!("{status} held = std::nullopt;"),
+            "return held;".to_string(),
         ),
         (
             "optional&lt;record:Item&gt;",
-            "std::optional<SCE::Generated::SchemaItemPick::SchemaItemPickPayload>",
+            item,
+            format!("{item} held = std::nullopt;"),
+            "return held;".to_string(),
         ),
     ] {
-        let text = slots(written, written, written);
-        let out = generated(&[("slot_probe.scxml", &text)], "slot_probe.scxml");
+        let document = slots(written, written, written);
+        let out = generated(&[("slot_probe.scxml", &document)], "slot_probe.scxml");
+        let (spelled, _) = held.split_once(" held").expect("a declaration of `held`");
         let needles = [
-            format!("{spelled} given"),
-            format!("{spelled} held = std::nullopt;"),
-            format!("inline {spelled}"),
+            format!("{lent} given"),
+            format!("inline {spelled} "),
+            held.clone(),
+            returned,
         ];
         let needles: Vec<&str> = needles.iter().map(String::as_str).collect();
         holds_each(&out, &needles);
@@ -405,14 +422,16 @@ fn an_algorithm_reads_the_optional_fields_of_a_record_it_holds() {
         &[
             "d.status.has_value()",
             "return std::nullopt;",
-            "return d.title;",
+            "Proven::answered<std::optional<::SCE::Forge::OwnedText<16, ::SCE::Forge::Inline>>>(\
+             d.title);",
         ],
     );
 }
 
 /// The record crosses the adapter field by field: an optional text as it is, and an
 /// optional enum by the declared name of its variant, mapped where it is present
-/// (`mapPresent`) and absent where it is absent; the answer is an optional text.
+/// (`mapPresent`) and absent where it is absent; the answer is the optional text the
+/// algorithm holds in it.
 #[test]
 fn an_optional_enum_field_crosses_an_adapter_by_the_declared_name_of_its_variant() {
     let written = generated(
@@ -425,7 +444,7 @@ fn an_optional_enum_field_crosses_an_adapter_by_the_declared_name_of_its_variant
     holds_each(
         &written,
         &[
-            "std::optional<std::string> call_Retitle__v(",
+            "std::optional<::SCE::Forge::OwnedText<16, ::SCE::Forge::Inline>> call_Retitle__v(",
             "/*title=*/p0.title",
             "SCE::Forge::mapPresent(p0.status, [&](const auto &scePresent)",
         ],

@@ -181,6 +181,14 @@ constexpr L listOf(const Bounded<L2, Max2, Min2> &from) noexcept(Takes<L, L2>::q
 template <std::size_t Max, std::size_t Min, std::size_t Max2, std::size_t Min2>
 struct WithinBounds : std::bool_constant<Max2 <= Max && Min <= Min2> {};
 
+/// Whether `T` is a `Bounded` whose bounds lie within `Max` and `Min`: a list a
+/// source may present for a list of those bounds, of any type it holds its
+/// entries in.
+template <typename T, std::size_t Max, std::size_t Min = 0> struct IsBoundedWithin : std::false_type {};
+
+template <typename L, std::size_t Max2, std::size_t Min2, std::size_t Max, std::size_t Min>
+struct IsBoundedWithin<Bounded<L, Max2, Min2>, Max, Min> : WithinBounds<Max, Min, Max2, Min2> {};
+
 /// The list a `Bounded` holds, lent read only wherever that list is expected:
 /// a host lent a machine's text as a `const std::string &`, a function that
 /// takes a `const std::vector<T> &`, a `std::string` made of it. Only a list
@@ -364,8 +372,8 @@ public:
     /// whether it did: a full list refuses it and is left as it was, so the list
     /// never holds more than its type says (docs/adr/0086, section 7.4). What a
     /// machine's `<sce:append>` writes through. A list that owns its elements
-    /// has one; a text has none, since a byte appended could leave it no UTF-8,
-    /// and is written whole instead.
+    /// has one; a text has none, since a byte appended could leave it no UTF-8:
+    /// it takes a whole text (`pushAll`) or a scalar value (`pushScalar`).
     template <typename V, typename M = L,
               std::enable_if_t<!Detail::IsText<M>::value && Detail::MakesCopies<M>::value, int> = 0>
     [[nodiscard]] bool push(V &&value) {
@@ -382,17 +390,24 @@ public:
 
     /// Append every element of `elements`, each taken as an element of the list,
     /// where there is room for all of them, and answer whether there was: a list
-    /// without that room refuses them whole and is left as it was. What an
-    /// algorithm appends a byte string, and the bytes of a text, through
-    /// (SCE_FORGE.md §4.12). A list that holds its elements in itself has it,
-    /// since none of them moves while it is filled and `elements` may then be its
-    /// own.
-    template <typename R, typename M = L,
-              std::enable_if_t<!Detail::IsText<M>::value && Detail::IsInlineList<M>::value, int> = 0>
+    /// without that room refuses them whole and is left as it was. A text takes a
+    /// text, and refuses one that is not well-formed UTF-8 the same way, so what
+    /// it holds stays so. What an algorithm appends a byte string, and a text,
+    /// through (SCE_FORGE.md §4.12). A list that holds its elements in itself has
+    /// it, since none of them moves while it is filled and `elements` may then be
+    /// its own.
+    template <typename R, typename M = L, std::enable_if_t<Detail::IsInlineList<M>::value, int> = 0>
     [[nodiscard]] bool pushAll(const R &elements) {
         const std::size_t count = static_cast<std::size_t>(elements.size());
         if (count > Max - size()) {
             return false;
+        }
+        if constexpr (Detail::IsText<L>::value) {
+            static_assert(Detail::IsText<R>::value, "a text takes the bytes of a text");
+            // One a `Bounded` holds was judged where it was made.
+            if (!Detail::IsBounded<R>::value && !is_well_formed_utf8(elements.data(), count)) {
+                return false;
+            }
         }
         for (std::size_t index = 0U; index < count; ++index) {
             if (!list_.push(static_cast<value_type>(elements[index]))) {
@@ -400,6 +415,52 @@ public:
             }
         }
         return true;
+    }
+
+    /// Append the UTF-8 of the Unicode scalar value `codePoint`, one to four
+    /// bytes, where there is room for all of them, and answer whether there was: a
+    /// text without that room is left as it was, and so is one handed a code point
+    /// that is no scalar value, which UTF-8 has no bytes for. What an algorithm
+    /// appends a code point to the text it builds through (docs/adr/0184, D3).
+    template <typename M = L, std::enable_if_t<Detail::IsText<M>::value && Detail::IsInlineList<M>::value, int> = 0>
+    [[nodiscard]] bool pushScalar(std::uint32_t codePoint) {
+        if (!is_unicode_scalar(codePoint)) {
+            return false;
+        }
+        const EncodedScalar encoded = encode_utf8(codePoint);
+        if (encoded.size > Max - size()) {
+            return false;
+        }
+        for (std::size_t index = 0U; index < encoded.size; ++index) {
+            if (!list_.push(encoded.bytes[index])) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /// Hold a copy of the elements of `elements`, whatever holds them in a row,
+    /// and no other, where they lie within the bounds, and answer whether they do:
+    /// they are viewed and judged first, as `make` judges them, and a list handed
+    /// what it does not admit is left as it was. Each is copied to where it stays,
+    /// and `elements` may view the list's own. A `Bounded` within these bounds is
+    /// admitted by its type. What an algorithm stores a text through, whose local
+    /// holds it in itself (SCE_FORGE.md §3.4.1, "A text local is held to its
+    /// bound").
+    template <typename V, typename M = L,
+              std::enable_if_t<std::conjunction<Detail::IsInlineList<M>, Detail::IsViewedAs<M, V>>::value, int> = 0>
+    [[nodiscard]] bool assign(const V &elements) {
+        if constexpr (Detail::IsBoundedWithin<V, Max, Min>::value) {
+            hold(elements);
+            return true;
+        } else {
+            const std::optional<Viewed> judged = Viewed::make(Detail::viewed<L>(elements));
+            if (!judged.has_value()) {
+                return false;
+            }
+            hold(*judged);
+            return true;
+        }
     }
 
     /// Hold a copy of the elements `other` holds, and no other. The bounds of
@@ -665,14 +726,6 @@ constexpr bool operator!=(const Aligned<A, B> &a, const Aligned<A2, B2> &b) {
 
 namespace Detail {
 
-/// Whether `T` is a `Bounded` whose bounds lie within `Max` and `Min`: a list a
-/// source may present for a list of those bounds, of any type it holds its
-/// entries in.
-template <typename T, std::size_t Max, std::size_t Min = 0> struct IsBoundedWithin : std::false_type {};
-
-template <typename L, std::size_t Max2, std::size_t Min2, std::size_t Max, std::size_t Min>
-struct IsBoundedWithin<Bounded<L, Max2, Min2>, Max, Min> : WithinBounds<Max, Min, Max2, Min2> {};
-
 /// The type of the elements a list `T` holds, as iteration reads them.
 template <typename T> using ElementOf = std::decay_t<decltype(*std::declval<const T &>().begin())>;
 
@@ -851,6 +904,53 @@ bool operator!=(const Bounded<L, Max, Min> &a, const char *b) {
 template <typename L, std::size_t Max, std::size_t Min, std::enable_if_t<Detail::IsText<L>::value, int> = 0>
 bool operator!=(const char *a, const Bounded<L, Max, Min> &b) {
     return !(b == a);
+}
+
+// A text that owns its bytes is ordered with any text, by the bytes of the two
+// (SCE_FORGE.md §3.4.1): the order `std::string` has, which is that of their
+// code points.
+
+namespace Detail {
+
+/// Whether one of `A` and `B` is a text a `Bounded` owns and the other is a
+/// text: two texts neither of which is a `Bounded` have an order of their own.
+template <typename A, typename B>
+struct AreOrderedTexts
+    : std::conjunction<std::disjunction<IsBounded<A>, IsBounded<B>>, std::is_convertible<const A &, std::string_view>,
+                       std::is_convertible<const B &, std::string_view>> {};
+
+/// Below 0 where the text `a` comes before the text `b`, 0 where the two are
+/// equal, and above 0 where it comes after.
+template <typename A, typename B> int ordered(const A &a, const B &b) noexcept {
+    const std::string_view left = a;
+    const std::string_view right = b;
+    return left.compare(right);
+}
+
+}  // namespace Detail
+
+/// Whether the text `a` comes before the text `b`.
+template <typename A, typename B, std::enable_if_t<Detail::AreOrderedTexts<A, B>::value, int> = 0>
+bool operator<(const A &a, const B &b) noexcept {
+    return Detail::ordered(a, b) < 0;
+}
+
+/// Whether the text `a` comes before the text `b` or is equal to it.
+template <typename A, typename B, std::enable_if_t<Detail::AreOrderedTexts<A, B>::value, int> = 0>
+bool operator<=(const A &a, const B &b) noexcept {
+    return Detail::ordered(a, b) <= 0;
+}
+
+/// Whether the text `a` comes after the text `b`.
+template <typename A, typename B, std::enable_if_t<Detail::AreOrderedTexts<A, B>::value, int> = 0>
+bool operator>(const A &a, const B &b) noexcept {
+    return Detail::ordered(a, b) > 0;
+}
+
+/// Whether the text `a` comes after the text `b` or is equal to it.
+template <typename A, typename B, std::enable_if_t<Detail::AreOrderedTexts<A, B>::value, int> = 0>
+bool operator>=(const A &a, const B &b) noexcept {
+    return Detail::ordered(a, b) >= 0;
 }
 
 }  // namespace SCE::Forge

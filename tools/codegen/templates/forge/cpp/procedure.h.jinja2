@@ -35,6 +35,9 @@
 #include <tuple>
 #include <utility>
 #include <vector>
+{% for header in std_includes %}
+#include <{{ header }}>
+{% endfor %}
 
 #include "sce/forge/ProcedureServiceTypes.h"
 #include "sce/forge/ProcedureStateMachine.h"

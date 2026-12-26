@@ -15,6 +15,9 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+{% for header in std_includes %}
+#include <{{ header }}>
+{% endfor %}
 {% if fenced %}
 
 #include "sce/forge/text_template.h"

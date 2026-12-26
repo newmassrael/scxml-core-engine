@@ -13,10 +13,13 @@
 //!   value in any other, which is refused where the proof fails.
 //! * What the buffer takes, how it is written and read, and what is returned
 //!   are judged before any backend is asked, or where Rust lowers the body.
-//! * C++, Go, Kotlin, Python and Swift build it in a buffer of the body's own,
-//!   which grows past the bound as each one's byte buffer does, and return it:
-//!   the generated text is pinned here, and each runtime's own tests hold how a
-//!   code point is encoded and checked.
+//! * C++ builds it in a value of the body's own that holds the bound's room in
+//!   itself, and answers it in a result: an append past the bound is a failure
+//!   there as on Rust and C11 (docs/adr/0086, section 16.12).
+//! * Go, Kotlin, Python and Swift build it in a buffer of the body's own, which
+//!   grows past the bound as each one's byte buffer does, and return it. The
+//!   generated text of these five is pinned here, and each runtime's own tests
+//!   hold how a code point is encoded and checked.
 //! * Every backend builds such an algorithm, and none refuses it.
 
 mod common;
@@ -426,30 +429,52 @@ fn the_text_c11_builds_in_the_destination_is_the_one_returned() {
     assert_eq!(printed, EXPECTED_RUN, "the text built is the one returned");
 }
 
-/// C++ builds the text in a `std::string` of the body's own, its bound reserved,
-/// a text appended whole and a code point encoded by the runtime, which the
-/// header includes for that name alone, and returns the string.
+/// The text of 8 bytes a C++ algorithm builds and answers, held in place, in a
+/// unit with no whitespace.
+const CPP_TEXT_OF_8: &str = "::SCE::Forge::OwnedText<8,::SCE::Forge::Inline>";
+
+/// C++ builds the text in a value of the body's own that holds its bound's room
+/// in itself, a text and the bytes of a code point appended by the runtime where
+/// there is room for all of them, and answers it in a result: an append past the
+/// bound is a failure of an algorithm that declares no `may-fail` too, as Rust
+/// and C11 answer one (docs/adr/0086, section 16.12). Red where the buffer grows
+/// past its bound, and where the failure of an append is not returned.
 #[test]
-fn cpp_builds_the_text_in_a_string_of_its_own() {
+fn cpp_builds_the_text_in_place_and_answers_whether_it_fit() {
     let code = compact(&unit("key_of", &key_of(), Language::Cpp, ".h"));
+    let returned = format!("inlineSCE::Forge::AlgorithmResult<{CPP_TEXT_OF_8}>key_of(");
+    let declared = format!("{CPP_TEXT_OF_8}out{{}};");
+    let failed = format!(
+        "if(sce_failure_.failed())returnSCE::Forge::AlgorithmResult<{CPP_TEXT_OF_8}>::failure(\
+         sce_failure_.error());"
+    );
     for held in [
         "#include<sce/forge/algorithm.h>",
-        "std::stringout;out.reserve(8);",
-        "out.append(",
-        "SCE::Forge::TextBuffer::appendCodePoint(out,",
-        "returnout;",
+        "#include<sce/forge/bounded.h>",
+        &returned,
+        "SCE::Forge::AlgorithmFailuresce_failure_;",
+        &declared,
+        "SCE::Forge::Checked::appendText(sce_failure_,out,",
+        "SCE::Forge::Checked::appendCodePoint(sce_failure_,out,",
+        "::success(out);",
     ] {
         assert!(code.contains(held), "no `{held}` in the header:\n{code}");
     }
+    let appends = code.matches("SCE::Forge::Checked::append").count();
+    assert_eq!(
+        code.matches(&failed).count(),
+        appends,
+        "each append returns its failure:\n{code}"
+    );
     assert!(
-        !code.contains("SCE::Forge::Checked::appendCodePoint"),
-        "a body that is not may-fail checks no code point:\n{code}"
+        !code.contains("std::stringout") && !code.contains(".reserve("),
+        "nothing of it grows:\n{code}"
     );
 }
 
 /// A `may-fail` C++ body checks the code point it appends through the runtime,
 /// which records one that is no scalar value, and the statement after it
-/// returns the failure.
+/// returns the failure, once.
 #[test]
 fn a_may_fail_cpp_body_records_a_code_point_that_is_no_scalar_value() {
     let code = compact(&unit("point_of", &point_of(), Language::Cpp, ".h"));
@@ -459,6 +484,10 @@ fn a_may_fail_cpp_body_records_a_code_point_that_is_no_scalar_value() {
     ] {
         assert!(code.contains(held), "no `{held}` in the header:\n{code}");
     }
+    assert!(
+        !code.contains("sce_failure_.error());if(sce_failure_.failed())"),
+        "the failure of a statement is read once:\n{code}"
+    );
 }
 
 /// Go builds the text in the `[]byte` a byte buffer is, appends a text's bytes

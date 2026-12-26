@@ -14,6 +14,9 @@
 #include <cstdint>
 {% if uses_forge_algorithm %}#include <sce/forge/algorithm.h>
 {% endif %}#include <sce/forge/observer.h>
+{% for header in std_includes %}
+#include <{{ header }}>
+{% endfor %}
 {% if all_imports %}
 {% for imp in all_imports %}
 {{ imp.include_stmt }}

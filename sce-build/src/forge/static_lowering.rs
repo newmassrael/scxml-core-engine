@@ -20168,9 +20168,19 @@ impl StaticTarget for CppTarget<'_> {
                         Crossing::ToAlgorithm,
                     )?);
                 }
-                // `std::optional<T>` on both sides, by value (docs/adr/0055).
+                // `std::optional<T>` on both sides, by value (docs/adr/0055), over
+                // a view of a text, as the algorithm's own parameter is.
                 AdapterParam::Optional(ty) => {
-                    declarations.push(format!("{} {name}", spec.optional_type(self, ty)?));
+                    let held = match ty {
+                        SceType::String => self.optional_type(
+                            &crate::forge::generator::algorithm_scalar_param_type(
+                                Language::Cpp,
+                                ty,
+                            ),
+                        ),
+                        _ => spec.optional_type(self, ty),
+                    }?;
+                    declarations.push(format!("{held} {name}"));
                     arguments.push(name);
                 }
                 AdapterParam::State {
@@ -20306,6 +20316,11 @@ impl StaticTarget for CppTarget<'_> {
                 .union_type(&union.document)
             }
             StaticSlot::Scalar(ty) if plain_scalar(ty) => self.scalar_type(ty),
+            // A text is answered in the type the algorithm returns it in, held in
+            // the answer itself (docs/adr/0086, section 16.12).
+            StaticSlot::Optional(SceType::String) => self.optional_type(
+                &crate::forge::composed_lowering::cpp_algorithm_text(spec.callee.ret_bound?),
+            )?,
             StaticSlot::Optional(ty) => spec.optional_type(self, ty)?,
             StaticSlot::OptionalRecord(alias) => self.optional_type(&machine_record(alias))?,
             StaticSlot::Record(alias) => machine_record(alias),

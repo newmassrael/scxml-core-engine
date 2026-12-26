@@ -61,6 +61,12 @@ pub(crate) fn cpp_algorithm_bytes(max: u32) -> String {
     format!("{CPP_FORGE}::OwnedBytes<{max}, {CPP_ALGORITHM_STORAGE}>")
 }
 
+/// The type a generated C++ algorithm holds a text of at most `max` bytes in: a
+/// local of the body, the text it builds, and the one it returns.
+pub(crate) fn cpp_algorithm_text(max: u32) -> String {
+    format!("{CPP_FORGE}::OwnedText<{max}, {CPP_ALGORITHM_STORAGE}>")
+}
+
 /// The type a C++ machine holds a list of at most `max` values held in `elem`
 /// in, every place alike (docs/adr/0086, section 7.4): a variable, a record's
 /// field and a payload's, so two places of one list type are one C++ type.

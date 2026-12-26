@@ -149,8 +149,9 @@ string is lent. The lanes that lend a text by value or by reference lend a byte 
   - C++ (`std::string`), Go (`[]byte`), Kotlin (`SceByteBuf`), Python (`bytearray`) and Swift (`[UInt8]`) build it
     in a buffer of the body's own, the one each builds a byte string in, which grows past `M` as that one does. The
     bound is held where the returned text is taken, so on these lanes a text past it is the capacity failure of the
-    return's type, not of the append. *Amended 2026-12-26 by ADR 0086 section 16.12: C++ builds a byte string in a
-    buffer of its bound, whose append past it fails; its text buffer is still the `std::string` named here.*
+    return's type, not of the append. *Amended 2026-12-26 by ADR 0086 section 16.12: C++ builds a byte string and a
+    text in a buffer that holds the bound's room in itself and whose append past it fails, whole or not at all, and an
+    algorithm that returns a text answers it in a result whether or not it declares `may-fail`, as D1's does.*
   - The Interpreter holds the buffer as the string it builds and holds each append to `M` UTF-8 bytes, whole or not
     at all (`SceStatic.appendText`).
   - Each lane's runtime encodes a code point in one helper and checks it in another. A `may-fail` body's append fails

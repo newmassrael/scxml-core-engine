@@ -4,8 +4,8 @@ A generated C++ algorithm builds each list and byte string in its own frame and 
 bound: `SCE::Forge::OwnedList<T, N, SCE::Forge::Inline>` where it returned a `std::vector<T>`, and
 `SCE::Forge::OwnedBytes<N, SCE::Forge::Inline>` where it returned a `std::vector<std::uint8_t>`, `N` its
 `returns-max-size`, in the same `AlgorithmResult` where it declares `may-fail`. A call allocates nothing. A byte string
-that would pass its bound is the failure `CapacityExceeded`, as on Rust and C11; it used to grow. A text an algorithm
-returns is still a `std::string`.
+that would pass its bound is the failure `CapacityExceeded`, as on Rust and C11; it used to grow. A text it
+returns has an entry of its own.
 
 ## Who it concerns
 

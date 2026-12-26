@@ -3451,7 +3451,7 @@ pub(crate) fn host_param_type(lang: crate::generator::Language, ty: &EntryType) 
 /// `ty` with: the one spelling [`algorithm_param_type`] gives every algorithm's
 /// signature, for a statechart's adapter that hands such a parameter on as it is
 /// (`forge::static_lowering`, an `AdapterParam::Scalar`). A text is the view
-/// the algorithm takes (`&str` in Rust, `const std::string&` in C++), and so
+/// the algorithm takes (`&str` in Rust, `std::string_view` in C++), and so
 /// is a byte string (`&[u8]` in Rust, docs/adr/0184, D2), so the argument the
 /// call site spells for the algorithm's own signature is the one the adapter
 /// takes. Not for a value of an enum, which an adapter crosses into
@@ -52602,11 +52602,15 @@ fn sce_type_of_list_elem(elem: crate::forge::types::ListElem) -> SceType {
 /// matches the other five backends (all already borrow: Cpp `Span`,
 /// Rust `&[u8]`, Go `[]byte`, …). A pure function reads its input, so it
 /// takes the view, never the owned 256-byte `sce_forge_bytes_t` copy
-/// (borrowed-by-default). Other types and languages reuse `param_type`.
+/// (borrowed-by-default). A C++ algorithm takes a text as a view of it as well,
+/// whatever holds it: a literal, a `std::string` or a text held in place
+/// (docs/adr/0086, section 16.12). Other types and languages reuse
+/// `param_type`.
 fn algorithm_param_type(l: &LangCtx, ty: &SceType) -> String {
     use crate::generator::Language;
     match (l.lang, ty) {
         (Language::Cpp, SceType::Bytes) => format!("{}<const std::uint8_t>", expr::CPP_SPAN),
+        (Language::Cpp, SceType::String) => CPP_TEXT_VIEW.to_string(),
         (Language::C11, SceType::Bytes) => "sce_forge_bytes_view_t".to_string(),
         // Swift takes no byte string yet (`swift_algorithm_unlowered`), and every
         // other parameter by value.
@@ -52668,6 +52672,9 @@ fn algorithm_format_bc_import_param(
     }
 }
 
+/// The view a C++ algorithm is lent a text as.
+const CPP_TEXT_VIEW: &str = "std::string_view";
+
 /// Format a single algorithm parameter per RFC §synth-5-J-5 emitter table.
 ///
 /// The placement is [`LangCtx::place_param`]'s; only the type differs, and
@@ -52722,7 +52729,7 @@ fn algorithm_optional_parts(
 /// Where an algorithm declares a value that may be absent: a parameter borrows
 /// what its caller hands it, and the return and a local own what they hold.
 /// The two differ only where a backend borrows an argument and owns what it
-/// keeps (Rust's text, [`algorithm_optional_slot_type`]).
+/// keeps (Rust's and C++'s text, [`algorithm_optional_slot_type`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SlotKind {
     Param,
@@ -52735,7 +52742,9 @@ enum SlotKind {
 /// ([`RecordImport::qualified_type`]), so a statechart's call hands one over as
 /// its own optional record is held; on Rust a parameter borrows the text it takes
 /// (`Option<&str>`, as a `string` parameter is a `&str`) and a return or a local
-/// owns the one it holds (`Option<String>`). `imports` are the document's,
+/// owns the one it holds (`Option<String>`), as on C++, where a parameter views
+/// it and a return or a local holds it in place, within the bound its type
+/// states ([`cpp_held_text`]). `imports` are the document's,
 /// `spelling` the `type` attribute that names the record and `element` the element
 /// that carries it, which a refusal of the record is placed at ([`resolve_record`]).
 fn algorithm_optional_slot_type(
@@ -52790,6 +52799,14 @@ fn algorithm_optional_slot_parts(
         {
             rust_param_type(&SceType::String)
         }
+        (Some(SceType::String), _) if l.lang == crate::generator::Language::Cpp => match kind {
+            SlotKind::Param => CPP_TEXT_VIEW.to_string(),
+            // A schema's own field states its bound beside the type, and its
+            // unit names the text it holds ([`algorithm_optional_type`]).
+            SlotKind::Held => {
+                cpp_held_text(elem).unwrap_or_else(|| cpp_type(&SceType::String).to_string())
+            }
+        },
         (Some(ty), _) => l.type_name(ty).into_owned(),
         (None, Some(alias)) => resolve_record(imports, alias, spelling, element)?
             .qualified_type
@@ -52814,6 +52831,20 @@ fn algorithm_optional_slot_parts(
         })
         .ok_or_else(refused)?;
     Ok((present, optional))
+}
+
+/// The type a C++ algorithm holds a value of `ty` in where it is a text, a local
+/// or the value it returns: the text in place, within the bound its type states
+/// (docs/adr/0086, section 16.12). `None` for a value of any other type and for a
+/// text that states no bound.
+fn cpp_held_text(ty: &AlgorithmValueType) -> Option<String> {
+    let text = matches!(
+        ty,
+        AlgorithmValueType::Text { .. } | AlgorithmValueType::Regexp { .. }
+    );
+    ty.stated_outer_bound()
+        .filter(|_| text)
+        .map(|bound| crate::forge::composed_lowering::cpp_algorithm_text(bound.max))
 }
 
 /// The optional value of one element as C11 holds it (docs/adr/0055, section 5):
@@ -54349,7 +54380,7 @@ fn resolve_record_param<'i>(
 /// runtime's bounded text and reads it as a `&str`; C11 holds it in the
 /// bounded buffer of [`crate::forge::static_lowering::c_string_storage_type`]
 /// and reads its `data`, which a `const char *` parameter takes; C++ holds it
-/// in the runtime's `OwnedText`, which a `const std::string&` takes; every
+/// in the runtime's `OwnedText`, which a `std::string_view` takes; every
 /// other backend's field is the language's own string.
 fn record_text_operand(lang: crate::generator::Language, member: &str) -> String {
     use crate::generator::Language;
@@ -57276,7 +57307,9 @@ fn lower_algorithm_stmt_and_check(
 /// counted as `len` counts them wherever a body reads it. Nothing is written
 /// for any other statement, and in a body that declares no failure, which was
 /// refused unless it proves each such value
-/// ([`crate::forge::int_ranges::check`]).
+/// ([`crate::forge::int_ranges::check`]); and nothing on C++, whose local has
+/// room for its bound and no more, so its store judges the value before it is
+/// made ([`cpp_text_written`]).
 fn lower_store_check(
     s: &AlgorithmStmt,
     ctx: &AlgorithmLowerCtx<'_>,
@@ -57299,7 +57332,7 @@ fn lower_store_check(
         .type_ctx
         .stated_lengths
         .get(local)
-        .filter(|_| ctx.channel.may_fail)
+        .filter(|_| ctx.channel.may_fail && ctx.lang != Language::Cpp)
         .filter(|_| !ctx.held.contains(&(local.to_string(), value.to_string())))
     else {
         return Ok(());
@@ -58871,10 +58904,12 @@ fn lower_algorithm_stmt(
                         let dest = c11_destination(&local);
                         format!("{pad}{dest}.len = 0u;\n{pad}{dest}.text[0] = '\\0';\n")
                     }
-                    // A `std::string` of the body's own, its bound reserved.
-                    Language::Cpp => {
-                        format!("{pad}std::string {local};\n{pad}{local}.reserve({cap});\n")
-                    }
+                    // A text of the body's own, which holds its bound's room in
+                    // itself (docs/adr/0086, section 16.12).
+                    Language::Cpp => format!(
+                        "{pad}{} {local}{{}};\n",
+                        crate::forge::composed_lowering::cpp_algorithm_text(cap)
+                    ),
                     // The byte buffer the backend declares, whose bytes the
                     // return reads as a text ([`text_buffer_returned`]).
                     Language::Go | Language::Kotlin | Language::Python | Language::Swift => {
@@ -58933,7 +58968,9 @@ fn lower_algorithm_stmt(
             // its element (lifted) or an optional value.
             let (ty, slot) = match (sce_type.scalar(), sce_type.optional_elem()) {
                 (Some(scalar), _) => (
-                    l.type_name(scalar).into_owned(),
+                    cpp_held_text(sce_type)
+                        .filter(|_| lang == Language::Cpp)
+                        .unwrap_or_else(|| l.type_name(scalar).into_owned()),
                     InferredType::from_sce_type(scalar),
                 ),
                 (None, Some(elem)) => (
@@ -59006,6 +59043,21 @@ fn lower_algorithm_stmt(
                         .map_err(|refusal| site.place(refusal))?,
                     },
                 };
+            // A C++ text is declared holding none and stored where it stays
+            // ([`cpp_text_written`]), which an initial value of no text needs not.
+            if lang == Language::Cpp && is_text_slot(slot) {
+                out.push_str(&format!("{pad}{ty} {local}{{}};\n"));
+                if !cpp_is_declared_value(init) {
+                    out.push_str(&cpp_text_written(
+                        pad,
+                        "assign",
+                        &local,
+                        &init_lowered,
+                        &channel,
+                    ));
+                }
+                return Ok(());
+            }
             // Rust: emit `let mut` only when the local is reassigned
             // somewhere in the body (`-D warnings` makes an unused `mut`
             // an error). The `<sce:assign>` pre-pass at
@@ -59836,6 +59888,17 @@ fn lower_algorithm_stmt(
                 out.push_str(&c11_written(wholes, pad, &lhs, &rhs_lowered));
                 return Ok(());
             }
+            // The field of a record is written above, so a text is a local's here.
+            if lang == Language::Cpp && is_text_slot(lhs_ty) {
+                out.push_str(&cpp_text_written(
+                    pad,
+                    "assign",
+                    &lhs,
+                    &rhs_lowered,
+                    &channel,
+                ));
+                return Ok(());
+            }
             let semi = statement_terminator(lang);
             out.push_str(&format!("{pad}{lhs} = {rhs_lowered}{semi}\n"));
         }
@@ -60124,16 +60187,18 @@ fn lower_algorithm_stmt(
                             channel.c11_capacity_exceeded()
                         )
                     }
-                    // The runtime encodes a code point, and a `may-fail` body's
-                    // checked append records one that is no scalar value for the
-                    // statement's check after it; a text is appended whole.
-                    Language::Cpp if code_point && channel.may_fail => format!(
-                        "{pad}SCE::Forge::Checked::appendCodePoint(sce_failure_, {local}, {e});\n"
-                    ),
-                    Language::Cpp if code_point => {
-                        format!("{pad}SCE::Forge::TextBuffer::appendCodePoint({local}, {e});\n")
+                    // The runtime encodes a code point and appends a text whole,
+                    // each where the buffer has room for all of it, and records an
+                    // append it has none for, or a code point that is no scalar
+                    // value.
+                    Language::Cpp => {
+                        let helper = if code_point {
+                            "appendCodePoint"
+                        } else {
+                            "appendText"
+                        };
+                        cpp_text_written(pad, helper, &local, &e, &channel)
                     }
-                    Language::Cpp => format!("{pad}{local}.append({e});\n"),
                     // The runtime encodes a code point, and a `may-fail` body's
                     // checked append records one that is no scalar value for the
                     // statement's check after it; a text appends its bytes as it
@@ -61129,7 +61194,8 @@ fn lower_algorithm_stmt(
                         return Err(at.place(refusal));
                     }
                     match text_buffer_returned(lang, &l.local_id(name)) {
-                        Some(text) => channel.value(pad, &text, false),
+                        // C++'s is the text its result holds, as a byte buffer is.
+                        Some(text) => channel.value(pad, &text, lang == Language::Cpp),
                         None => channel.value(pad, "", true),
                     }
                 }
@@ -63336,6 +63402,9 @@ struct ReturnChannel<'a> {
     /// text there and answers that it did. `None` on every other backend and
     /// for every other return.
     rust_text_destination: Option<&'static str>,
+    /// The text a C++ algorithm answers ([`CppTextAnswer`]). `None` on every
+    /// other backend and for every other return.
+    cpp_text: Option<CppTextAnswer>,
     /// Whether the body has no capacity failure to hand on: every append of
     /// it is proven within its buffer's capacity
     /// ([`crate::forge::int_ranges::appends_are_proven`]), a byte string or a
@@ -63356,6 +63425,19 @@ struct ReturnChannel<'a> {
     /// stands, part by part ([`c11_written`]). `None` on every other
     /// backend.
     c11_wholes: Option<&'a crate::forge::static_lowering::CWholes>,
+}
+
+/// The text a C++ algorithm answers, which it holds in place within the bound
+/// its return declares (docs/adr/0086, section 16.12).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CppTextAnswer {
+    /// A text, answered in the runtime's `AlgorithmResult` whatever the
+    /// algorithm declares: one it returns, or builds, may pass the bound, which
+    /// Rust answers from a `Result` and C11 as `false`.
+    Text,
+    /// A text that may be absent. Each one returned is proven within the bound
+    /// ([`crate::forge::int_ranges::check`]), so it has no failure of its own.
+    Optional,
 }
 
 /// The name of the Rust parameter an algorithm that returns a text writes it
@@ -63703,10 +63785,111 @@ fn cpp_appended(
     }
 }
 
+/// The C++ statement that hands `value` to the runtime's `helper` over
+/// `place`, a text the body holds in itself or an optional one
+/// (`sce/forge/algorithm.h`): `assign`, which stores a text whole where
+/// `place` stays, and `appendText` and `appendCodePoint`, which append to a
+/// text the body builds (docs/adr/0184, D3). Each judges the value before it
+/// writes any of it, so `place` never holds more than its type states nor a
+/// text that is no UTF-8, and a body that answers a failure records one there:
+/// a `may-fail` one returns it by the check after every statement, and one
+/// that returns a text by the check written here. In any other body the value
+/// is proven within the bound, or the algorithm was refused
+/// ([`crate::forge::int_ranges::check`]); a text buffer is only ever the text
+/// the body returns, so no such body appends to one.
+fn cpp_text_written(
+    pad: &str,
+    helper: &str,
+    place: &str,
+    value: &str,
+    channel: &ReturnChannel<'_>,
+) -> String {
+    if !channel.cpp_answers_a_result() {
+        return format!("{pad}SCE::Forge::Proven::{helper}({place}, {value});\n");
+    }
+    let written = format!("{pad}SCE::Forge::Checked::{helper}(sce_failure_, {place}, {value});\n");
+    if channel.may_fail {
+        written
+    } else {
+        format!("{written}{}", channel.cpp_check(pad))
+    }
+}
+
+/// Whether `init`, the initial value of a C++ text local, is the one its
+/// declaration gives it (`T x{}`): the empty text, or `null` of one that may be
+/// absent.
+fn cpp_is_declared_value(init: &str) -> bool {
+    init.trim() == "null"
+        || expr::cpp_literal_elements(init, false).flatten() == Some(expr::cpp_text_literal(""))
+}
+
+/// Whether a place of `ty` holds a text, or one that may be absent.
+fn is_text_slot(ty: crate::forge::types::InferredType) -> bool {
+    use crate::forge::types::{InferredType, OptionalElem};
+    matches!(
+        ty,
+        InferredType::Str | InferredType::Optional(OptionalElem::Str)
+    )
+}
+
 impl ReturnChannel<'_> {
-    /// The C++ type the body returns when it `may-fail`.
+    /// The C++ type the body returns when it answers a result.
     fn cpp_result(&self) -> String {
         format!("SCE::Forge::AlgorithmResult<{}>", self.value_type)
+    }
+
+    /// Whether a C++ body answers an `AlgorithmResult`, and so has a failure to
+    /// hand on: one that declares `may-fail`, and one that returns a text.
+    fn cpp_answers_a_result(&self) -> bool {
+        self.may_fail || self.cpp_text == Some(CppTextAnswer::Text)
+    }
+
+    /// C++'s return of the failure a statement recorded in the body's
+    /// `sce_failure_`.
+    fn cpp_check(&self, pad: &str) -> String {
+        format!(
+            "{pad}if (sce_failure_.failed()) return {}::failure(sce_failure_.error());\n",
+            self.cpp_result()
+        )
+    }
+
+    /// C++'s return of `value`, `buffer` saying it is the local the body built.
+    fn cpp_value(&self, pad: &str, value: &str, buffer: bool) -> String {
+        // A failure met while a buffer was built was returned by the statement
+        // that met it: its elements are copied once, into the result where the
+        // caller holds it.
+        if buffer && self.cpp_answers_a_result() {
+            return format!("{pad}return {}::success({value});\n", self.cpp_result());
+        }
+        let ty = self.value_type;
+        match (self.cpp_text, self.may_fail) {
+            // The value is computed first, because computing it can fail, and is
+            // copied once, into the result, where it lies within the bound.
+            (Some(CppTextAnswer::Text | CppTextAnswer::Optional), true) => {
+                format!("{pad}return SCE::Forge::Checked::answered<{ty}>(sce_failure_, {value});\n")
+            }
+            (Some(CppTextAnswer::Text), false) => {
+                format!("{pad}return {}::holding({value});\n", self.cpp_result())
+            }
+            // The absent value holds no text that a bound could be asked of.
+            (Some(CppTextAnswer::Optional), false) if value == "std::nullopt" => {
+                format!("{pad}return {value};\n")
+            }
+            (Some(CppTextAnswer::Optional), false) => {
+                format!("{pad}return SCE::Forge::Proven::answered<{ty}>({value});\n")
+            }
+            // The value is computed first, because computing it can fail.
+            (None, true) => format!(
+                "{pad}{{\n\
+                 {pad}    const {ty} sce_value_ = {value};\n\
+                 {check}\
+                 {pad}    return {result}::success(sce_value_);\n\
+                 {pad}}}\n",
+                check = self.cpp_check(&format!("{pad}    ")),
+                result = self.cpp_result(),
+            ),
+            (None, false) => format!("{pad}return {value};\n"),
+        }
     }
 
     /// Whether failures are recorded and read back after each statement,
@@ -63765,24 +63948,7 @@ impl ReturnChannel<'_> {
             Language::Kotlin if self.may_fail => {
                 format!("{pad}return com.sce.forge.runtime.AlgorithmResult.Ok({value})\n")
             }
-            // A buffer is the local the body built, and a failure met while it was
-            // built was returned by the statement that met it: its elements are
-            // copied once, into the result where the caller holds it.
-            Language::Cpp if self.may_fail && buffer => {
-                format!("{pad}return {}::success({value});\n", self.cpp_result())
-            }
-            // The value is computed first, because computing it can fail.
-            Language::Cpp if self.may_fail => {
-                let result = self.cpp_result();
-                format!(
-                    "{pad}{{\n\
-                     {pad}    const {ty} sce_value_ = {value};\n\
-                     {pad}    if (sce_failure_.failed()) return {result}::failure(sce_failure_.error());\n\
-                     {pad}    return {result}::success(sce_value_);\n\
-                     {pad}}}\n",
-                    ty = self.value_type,
-                )
-            }
+            Language::Cpp => self.cpp_value(pad, value, buffer),
             // A buffer is already in the caller's destination (docs/adr/0082): the
             // return says only that it was written. A scalar is computed first
             // and then wrapped.
@@ -63842,7 +64008,7 @@ impl ReturnChannel<'_> {
             Language::Python | Language::Kotlin | Language::Go | Language::Swift => {
                 format!("{pad}return {value}\n")
             }
-            Language::Rust | Language::Cpp | Language::C11 => format!("{pad}return {value};\n"),
+            Language::Rust | Language::C11 => format!("{pad}return {value};\n"),
         }
     }
 
@@ -63873,10 +64039,7 @@ impl ReturnChannel<'_> {
     fn check(&self, pad: &str) -> String {
         use crate::generator::Language;
         match self.lang {
-            Language::Cpp if self.may_fail => format!(
-                "{pad}if (sce_failure_.failed()) return {}::failure(sce_failure_.error());\n",
-                self.cpp_result()
-            ),
+            Language::Cpp if self.may_fail => self.cpp_check(pad),
             // A body that writes the caller's destination or its out pointer
             // answers `false` and passes its failure on into the caller's record
             // (docs/adr/0082; docs/adr/0175, D11).
@@ -66684,6 +66847,17 @@ fn render_algorithm(
         // ... or built in the caller's `<symbol>_text_t` (docs/adr/0184, D3),
         // the call answering whether it was, as a byte string's does.
         (Some(SceType::String), Language::C11) if text_buffer.is_some() => "bool".to_string(),
+        // ... or held in place in the result C++ answers (docs/adr/0086, section
+        // 16.12), whichever way the body made it.
+        (Some(SceType::String), Language::Cpp) => {
+            declared_return.and_then(cpp_held_text).ok_or_else(|| {
+                GenerateError::InvalidConfig(format!(
+                    "algorithm '{}' returns a text that states no bound — the parser \
+                     refuses this before codegen",
+                    m.name
+                ))
+            })?
+        }
         (
             Some(SceType::Bytes),
             Language::Rust
@@ -66820,6 +66994,22 @@ fn render_algorithm(
         && !append_buffers.is_empty()
         && crate::forge::int_ranges::list_appends_are_proven(may_fail)
         && matches!(lang, Language::Rust | Language::C11);
+    let cpp_text = match (lang, return_scalar) {
+        (Language::Cpp, Some(SceType::String)) => Some(CppTextAnswer::Text),
+        (Language::Cpp, _) => declared_return
+            .and_then(|t| t.optional_elem())
+            .and_then(cpp_held_text)
+            .map(|_| CppTextAnswer::Optional),
+        (
+            Language::Rust
+            | Language::Kotlin
+            | Language::Go
+            | Language::Python
+            | Language::C11
+            | Language::Swift,
+            _,
+        ) => None,
+    };
     let channel = ReturnChannel {
         lang,
         may_fail,
@@ -66827,6 +67017,7 @@ fn render_algorithm(
         c11_out,
         c11_wide: c11_out && c11_wide_return,
         rust_text_destination,
+        cpp_text,
         appends_proven: working_lists_proven
             || (appends_proven
                 && (lang == Language::C11 || (lang == Language::Rust && return_list.is_some()))),
@@ -66834,7 +67025,8 @@ fn render_algorithm(
     };
     // Kotlin and C++ wrap every return, a buffer's included: Kotlin's buffers
     // grow and have no failure of their own, and an append past the bound of a
-    // C++ one is a failure of the body, as any other is (§4.12).
+    // C++ one is a failure of the body, as any other is (§4.12). C++ wraps a
+    // text whatever the algorithm declares ([`CppTextAnswer::Text`]).
     let return_type = match lang {
         // A text written into the caller's destination answers `Result<(), _>`
         // already, as a buffer's does.
@@ -66844,7 +67036,7 @@ fn render_algorithm(
         Language::Kotlin if may_fail => {
             format!("com.sce.forge.runtime.AlgorithmResult<{return_type}>")
         }
-        Language::Cpp if may_fail => channel.cpp_result(),
+        Language::Cpp if channel.cpp_answers_a_result() => channel.cpp_result(),
         // A value written through the caller's pointer answers whether it was
         // where the algorithm may fail, and nothing where it cannot
         // (docs/adr/0175, D11).
@@ -66864,8 +67056,10 @@ fn render_algorithm(
     };
 
     // SCE byte-buffer-build (§4.12): a C++ buffer and the return of one are the
-    // runtime's bounded types, which `sce/forge/bounded.h` declares.
-    let needs_bounded = returns_buffer || !append_buffers.is_empty();
+    // runtime's bounded types, which `sce/forge/bounded.h` declares, and so is
+    // the text a C++ algorithm returns; one it holds in a local is read off the
+    // body that declares it.
+    let needs_bounded = returns_buffer || !append_buffers.is_empty() || channel.cpp_text.is_some();
 
     // Whether the body holds a working list, one it does not return: beside
     // the value it returns, or beside no buffer at all (§4.12; docs/adr/0082,
@@ -67355,6 +67549,18 @@ fn render_algorithm(
     // that does not declare `may-fail` reaches too (docs/adr/0055): whether the
     // module is imported is read off the body that names it.
     let python_uses_runtime = lang == Language::Python && body.contains("sce_algorithm.");
+    // A text a C++ body holds in a local is the runtime's bounded type, as the one
+    // it returns is.
+    let needs_bounded =
+        needs_bounded || (lang == Language::Cpp && body.contains("::SCE::Forge::OwnedText<"));
+    // The failure a C++ body records is declared where a statement of it hands
+    // one to the runtime: in one that declares `may-fail`, whose arithmetic
+    // does, and in one that returns a text it builds or keeps on the way
+    // ([`cpp_text_written`]).
+    ctx.insert(
+        "cpp_records_failure".into(),
+        (lang == Language::Cpp && (may_fail || body.contains("sce_failure_"))).into(),
+    );
     // A Rust body that names the forge runtime depends on it whether or not it
     // may fail: an operation the interval analysis proved is printed through
     // the runtime's `algorithm::proven` in a body that declares no `may-fail`,
@@ -67663,13 +67869,14 @@ fn render_algorithm_test_vector_sidecar(
         _ => None,
     }
     .filter(|_| lang == Language::C11);
-    // C++ returns a byte string in the type that states its bound
+    // C++ returns a byte string and a text in the type that states its bound
     // (docs/adr/0086, section 16.12), which the row names its values by.
     let held_in_cpp = m
         .signature
         .returns_max_size()
         .and_then(|cap| match returned {
             SceType::Bytes => Some(crate::forge::composed_lowering::cpp_algorithm_bytes(cap)),
+            SceType::String => Some(crate::forge::composed_lowering::cpp_algorithm_text(cap)),
             _ => None,
         });
     let return_type_native = match (lang, held_in_cpp) {
@@ -67763,6 +67970,12 @@ fn render_algorithm_test_vector_sidecar(
     // SCE_FORGE.md §3.4.1: a `may-fail` algorithm hands its value back
     // through the failure channel, and a vector's row expects a value.
     ctx.insert("may_fail".into(), m.signature.may_fail.into());
+    // C++ answers a text in the same result whatever the algorithm declares
+    // ([`CppTextAnswer::Text`]).
+    ctx.insert(
+        "answers_result".into(),
+        (m.signature.may_fail || (lang == Language::Cpp && return_kind == "text")).into(),
+    );
     // A byte string returned with no `may-fail` has every append of its body
     // proven within its capacity (SCE_FORGE.md §4.12): the Rust and the C11
     // unit answer nothing, so a row calls them with no answer to read.
@@ -68058,8 +68271,9 @@ fn vector_argument(
 /// The value a test-vector row expects, as `l`'s sidecar compares it.
 struct VectorExpected {
     /// The literal the comparison reads: a typed scalar, a text, or a byte
-    /// string (Rust a `&[u8]` slice, C++ the braces a text and a byte string
-    /// are initialised by, every other backend its own byte array).
+    /// string (Rust a `&[u8]` slice, C++ the braces of its bytes, every other
+    /// backend its own byte array). C++'s text is what the `literal` of the
+    /// text it returns is handed.
     literal: String,
     /// C11: the array `expected` a text or a byte string is compared against,
     /// empty where it holds no byte, since C holds no empty array.
@@ -68077,7 +68291,7 @@ fn vector_expected(
     let (literal, c11_decl, len) = match value {
         TestVectorValue::Text(text) => {
             let literal = match l.lang {
-                Language::Cpp => format!("{{{}}}", vector_text_literal(l, text)),
+                Language::Cpp => expr::cpp_text_literal(text),
                 Language::Rust
                 | Language::C11
                 | Language::Kotlin

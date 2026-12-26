@@ -20,6 +20,9 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
+{% for header in std_includes %}
+#include <{{ header }}>
+{% endfor %}
 
 #include "sce/forge/codec.h"
 #include "sce/forge/content_line.h"

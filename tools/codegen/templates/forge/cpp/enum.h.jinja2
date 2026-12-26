@@ -21,6 +21,9 @@
 {% if not is_open %}
 #include <optional>
 {% endif %}
+{% for header in std_includes %}
+#include <{{ header }}>
+{% endfor %}
 
 namespace SCE::Generated::{{ namespace }} {
 

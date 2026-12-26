@@ -39,7 +39,9 @@
 //!   the type of a number returns the buffer its body builds as any body does,
 //!   and each instance of it writes as many bytes as its width has.
 //! * A document that is no algorithm declares no buffer, so on Rust its call
-//!   of such an algorithm is refused by the return.
+//!   of such an algorithm is refused by the return. On C++ so is its call of
+//!   one that returns a text, whose failure it receives nowhere, and it takes a
+//!   byte string by a copy.
 
 mod common;
 
@@ -456,14 +458,19 @@ fn compiles_and_runs(
     );
 }
 
-/// What the Rust lane says first of the document `text`, written as
+/// What the lane of `language` says first of the document `text`, written as
 /// `<name>.scxml` beside the callees.
-fn rust_said(name: &str, text: &str) -> Diagnostic {
+fn lane_said(language: Language, name: &str, text: &str) -> Diagnostic {
     let file = format!("{name}.scxml");
     let dir = staged(&[(file.as_str(), text.to_string())]);
-    Route::Lane(Language::Rust)
+    Route::Lane(language)
         .first_said(&dir.path().join(&file))
         .unwrap_or_else(|| panic!("the document is admitted:\n{text}"))
+}
+
+/// What the Rust lane says first of the document `text` ([`lane_said`]).
+fn rust_said(name: &str, text: &str) -> Diagnostic {
+    lane_said(Language::Rust, name, text)
 }
 
 /// D8: the caller hands the callee's body the room its buffer has left, at
@@ -1327,29 +1334,118 @@ const LABELLING: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 </scxml>
 "#;
 
-/// A document that is no algorithm declares no buffer, the one place a Rust
-/// algorithm's text is written by a call, so a transform's call of one is
-/// refused on Rust by the return, naming where such a call stands. Turns red
-/// where an import's `destination_only` is not read by the documents that are
-/// no algorithm (`insert_stateless_imports`, `sce-build/src/forge/type_ctx.rs`).
-#[test]
-fn a_document_that_is_no_algorithm_cannot_call_one_on_rust() {
-    let said = rust_said("labelling", LABELLING);
-    assert_eq!(
-        said.code,
-        DiagnosticCode::ExpressionUnsupportedConstruct,
-        "{}",
-        said.message
-    );
-    for piece in [
-        "`Label`",
-        "returns string[8], which it writes into a destination its caller holds",
-        "on Rust an algorithm's body alone hands it one",
+/// A condition that compares the text [`label_of`] returns.
+const CHECKING: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="condition" name="checking">
+  <sce:import kind="algorithm" src="label_of.scxml" as="Label"/>
+  <datamodel>
+    <data id="flag" sce:type="uint8" sce:direction="in"/>
+    <data id="result" sce:type="bool" sce:direction="out" expr="Label(flag) === 'on'"/>
+  </datamodel>
+</scxml>
+"#;
+
+/// A validator whose rule compares the text [`label_of`] returns.
+const VALIDATING: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="validator" name="validating">
+  <sce:import kind="algorithm" src="label_of.scxml" as="Label"/>
+  <datamodel>
+    <data id="flag" sce:type="uint8" sce:direction="in"/>
+    <data id="valid" sce:type="bool" sce:direction="out"
+          sce:plausibility="Label(flag) === 'on'"/>
+  </datamodel>
+</scxml>
+"#;
+
+/// The lane of `language` refuses a transform, a condition and a validator
+/// that call [`label_of`], each by the callee's name, its return and what
+/// `says` lists.
+fn no_other_document_calls_label_of(language: Language, says: &[&str]) {
+    for (name, text) in [
+        ("labelling", LABELLING),
+        ("checking", CHECKING),
+        ("validating", VALIDATING),
     ] {
-        assert!(
-            said.message.contains(piece),
-            "no `{piece}`: {}",
+        let said = lane_said(language, name, text);
+        assert_eq!(
+            said.code,
+            DiagnosticCode::ExpressionUnsupportedConstruct,
+            "{name}: {}",
             said.message
         );
+        for piece in ["`Label`", "returns string[8], which it "]
+            .iter()
+            .chain(says)
+        {
+            assert!(
+                said.message.contains(piece),
+                "{name}: no `{piece}`: {}",
+                said.message
+            );
+        }
     }
+}
+
+/// A document that is no algorithm declares no buffer, the one place a Rust
+/// algorithm's text is written by a call, so the call of one from a transform, a
+/// condition or a validator is refused on Rust by the return, naming where such
+/// a call stands. Turns red where an import's `destination_only` is not read by
+/// the documents that are no algorithm (`insert_stateless_imports`,
+/// `sce-build/src/forge/type_ctx.rs`).
+#[test]
+fn a_document_that_is_no_algorithm_cannot_call_one_on_rust() {
+    no_other_document_calls_label_of(
+        Language::Rust,
+        &[
+            "which it writes into a destination its caller holds",
+            "on Rust an algorithm's body alone hands it one",
+        ],
+    );
+}
+
+/// A transform that reads the byte string [`u32_bytes`] returns as the value of
+/// an output.
+const FRAMING: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="transform" name="framing">
+  <sce:import kind="algorithm" src="u32_bytes.scxml" as="U32"/>
+  <datamodel>
+    <data id="id" sce:type="uint32" sce:direction="in"/>
+    <data id="frame" sce:type="bytes" sce:direction="out" expr="U32(id)"/>
+  </datamodel>
+</scxml>
+"#;
+
+/// A C++ algorithm answers a text in a result that says whether it lies within
+/// its bound (docs/adr/0086, section 16.12), and a document that is no algorithm
+/// receives no failure: the call of one from a transform, a condition or a
+/// validator is refused by the return, and one of an algorithm that returns a
+/// byte string, which it answers by value, is copied into the `std::vector` the
+/// transform holds a byte string in. Turns red
+/// where the call of the first is generated, whose result is no text, and where
+/// the value of the second is handed on as it is held.
+#[test]
+fn a_document_that_is_no_algorithm_takes_bytes_of_one_and_no_text_on_cpp() {
+    no_other_document_calls_label_of(
+        Language::Cpp,
+        &[
+            "which it answers in a result that says whether the text lies within that bound",
+            "on C++ no document that is no algorithm receives that failure",
+        ],
+    );
+    let dir = staged(&[("framing.scxml", FRAMING.to_string())]);
+    let output = compile_forge_file(
+        &dir.path().join("framing.scxml"),
+        Language::Cpp,
+        &[],
+        &options_for(Language::Cpp),
+    )
+    .unwrap_or_else(|refused| panic!("C++ refuses the transform: {}", refused.error));
+    let code: String = output.files.iter().map(|(_, text)| compact(text)).collect();
+    assert!(
+        code.contains("std::vector<std::uint8_t>(sceBytes.begin(),sceBytes.end());}("),
+        "the byte string is handed on as the algorithm holds it:\n{code}"
+    );
 }

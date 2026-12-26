@@ -57,6 +57,15 @@ fn resource_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/resources")
 }
 
+/// The forge runtime of `backend` in this tree, which the C++ algorithm of a
+/// text names: the text it returns is held to its bound there.
+fn forge_runtime(backend: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(format!("../backends/{backend}/forge-runtime"))
+        .canonicalize()
+        .unwrap_or_else(|e| panic!("the forge runtime of {backend}: {e}"))
+}
+
 /// A synthetic algorithm: nothing in it comes from a product. The sum is
 /// parenthesised on purpose -- it is the shape an identifier built from a
 /// base and an index takes, and the one that read memory in C++.
@@ -468,10 +477,11 @@ fn the_generated_go_compiles_and_returns_the_identifier() {
 }
 
 /// C++ built `"E" + (7300 + n)` as pointer arithmetic, so the first thing to
-/// run is the generated header itself: it is compiled with nothing but the
-/// standard library, which also asks whether it includes what it names
-/// (`std::string`, `std::to_string`). The namespace and function are read off
-/// the generated file.
+/// run is the generated header itself: it is compiled before any other header,
+/// which also asks whether it includes what it names (`std::string`,
+/// `std::to_string`), against the runtime of this tree, whose result the
+/// program reads the text out of. The namespace and function are read off the
+/// generated file.
 #[test]
 fn the_generated_cpp_compiles_and_returns_the_identifier() {
     let Some(gxx) = toolchain::require_or_skip("g++", "compile and run the generated C++") else {
@@ -486,24 +496,30 @@ fn the_generated_cpp_compiles_and_returns_the_identifier() {
         .to_string();
     let function = source
         .lines()
-        .find_map(|line| line.strip_prefix("inline std::string "))
+        .find_map(|line| line.strip_prefix("inline "))
         .and_then(|rest| rest.split('(').next())
-        .expect("the generated C++ declares a string function")
+        .and_then(|declared| declared.rsplit(' ').next())
+        .expect("the generated C++ declares a function")
         .to_string();
     let dir = scratch("cpp");
     std::fs::write(dir.join("concat_probe.h"), &source).expect("write the header");
     std::fs::write(
         dir.join("main.cpp"),
         format!(
-            "#include \"concat_probe.h\"\n#include <iostream>\n\
-             int main() {{\n  using namespace {namespace};\n  \
-             std::cout << {function}(1) << ' ' << {function}(66) << ' ' << {function}(0) << '\\n';\n}}\n"
+            "#include \"concat_probe.h\"\n#include <iostream>\n#include <string>\n\
+             static std::string text(int n) {{\n  \
+             const auto answered = {namespace}::{function}(n);\n  \
+             return answered.ok() ? std::string(answered.value()) : std::string(\"failed\");\n}}\n\
+             int main() {{\n  \
+             std::cout << text(1) << ' ' << text(66) << ' ' << text(0) << '\\n';\n}}\n"
         ),
     )
     .expect("write the driver");
     let mut compile = Command::new(gxx);
     compile
         .args(["-std=c++17", "-Wall", "-Werror", "main.cpp", "-o", "probe"])
+        .arg("-I")
+        .arg(forge_runtime("cpp").join("include"))
         .current_dir(&dir);
     run(compile, "g++");
     let mut probe = Command::new(dir.join("probe"));

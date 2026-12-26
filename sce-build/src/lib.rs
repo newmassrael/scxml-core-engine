@@ -11287,17 +11287,33 @@ fn validate_and_enrich_imports(
                 // a destination its caller holds. An algorithm's body hands it
                 // the room of a buffer it declares (docs/adr/0210, D8); a
                 // document that is no algorithm declares none, so its call is
-                // refused by that return.
-                if *language == generator::Language::Rust {
-                    ctx.destination_only = ctx.returned_buffer.as_ref().map(|returned| {
-                        format!(
-                            "returns {}, which it writes into a destination its caller holds: \
-                             on Rust an algorithm's body alone hands it one, the buffer its \
-                             value is appended to whole (docs/adr/0210, D2)",
-                            returned.written
-                        )
-                    });
-                }
+                // refused by that return. A C++ algorithm answers a text in a
+                // result that says whether the text lies within its bound
+                // (docs/adr/0086, section 16.12), a failure no such document
+                // receives; it answers a byte string by value.
+                ctx.destination_only =
+                    ctx.returned_buffer
+                        .as_ref()
+                        .and_then(|returned| match language {
+                            generator::Language::Rust => Some(format!(
+                                "returns {}, which it writes into a destination its caller holds: \
+                                 on Rust an algorithm's body alone hands it one, the buffer its \
+                                 value is appended to whole (docs/adr/0210, D2)",
+                                returned.written
+                            )),
+                            generator::Language::Cpp if returned.text => Some(format!(
+                                "returns {}, which it answers in a result that says whether the \
+                                 text lies within that bound: on C++ no document that is no \
+                                 algorithm receives that failure (docs/adr/0086, section 16.12)",
+                                returned.written
+                            )),
+                            generator::Language::Cpp
+                            | generator::Language::Kotlin
+                            | generator::Language::Go
+                            | generator::Language::Python
+                            | generator::Language::C11
+                            | generator::Language::Swift => None,
+                        });
                 ctx.enum_slots =
                     algorithm_enum_slots(am, &parsed.imports, &callee_base, &own_enums);
                 // docs/adr/0108, D8: whether the callee takes its caller's map

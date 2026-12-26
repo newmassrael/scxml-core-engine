@@ -27,6 +27,9 @@
 {% endif %}
 #include <string>
 #include <vector>
+{% for header in std_includes %}
+#include <{{ header }}>
+{% endfor %}
 {% if needs_bounded %}
 {# docs/adr/0086, section 7.4: a bounded text or list is held in the forge
    runtime's type of it, the type a machine holds the same value in. #}

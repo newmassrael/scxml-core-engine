@@ -11,17 +11,18 @@
    delivers each `bytes` argument as a JSON array of integers, materialised
    here into a `std::vector<std::uint8_t>` so a `Span` can borrow into it.
 
-   A `may-fail` algorithm (SCE_FORGE.md §3.4.1) returns an
-   `SCE::Forge::AlgorithmResult<T>`. A case that names a failure
-   (`"fails": "overflow"`) carries no `expected`; it is judged by the error's
-   contract name before anything reads `expected`, and every other case reads
-   the value. #}
+   A `may-fail` algorithm (SCE_FORGE.md §3.4.1), and any that returns a text,
+   returns an `SCE::Forge::AlgorithmResult<T>` (`answers_result`). A case that
+   names a failure (`"fails": "overflow"`) carries no `expected`; it is judged by
+   the error's contract name before anything reads `expected`, and every other
+   case reads the value. #}
 {% set call %}SCE::Generated::{{ f.name | to_pascal_case }}::{{ f.function }}({% for arg_ty in f.args %}arg{{ loop.index0 }}{% if not loop.last %}, {% endif %}{% endfor %}){% endset %}
 {# The values of a record's field, of an enum and of a union (docs/adr/0092:
    the unit's struct holding the alternative of the case the wire's object
    names by its tag) are built by `values.cpp.jinja2`, which a union fixture's
    fragment builds its values by too. #}
 {% import "values.cpp.jinja2" as values %}
+{% set answers_result = f.may_fail or f.output.type == "string" %}
 {# A value that may be absent (docs/adr/0055) is the `std::optional` the
    generated algorithm's slot is, empty where the oracle writes `null`; an
    optional answer is compared whole, so an absent answer equals only an absent
@@ -84,7 +85,7 @@
         auto arg{{ loop.index0 }} = c["args"][{{ loop.index0 }}].get<{{ arg_ty | cpp_type }}>();
 {% endif %}
 {% endfor %}
-{% if f.may_fail %}
+{% if answers_result %}
         const auto result = {{ call }};
         if (c.contains("fails")) {
             const std::string fails = c["fails"].get<std::string>();
@@ -172,10 +173,10 @@
                   static_cast<unsigned>(expected[k]));
         }
 {% elif f.output.type == "string" %}
-{# A text is a `std::string`, compared by its bytes, which is what every
-   backend means by two texts being equal. #}
+{# A text is the `OwnedText` of its bound, compared by its bytes, which is what
+   every backend means by two texts being equal. #}
         const auto expected = c["expected"].get<std::string>();
-        const std::string actual = {% if f.may_fail %}returned{% else %}{{ call }}{% endif %};
+        const std::string actual(returned.data(), returned.size());
         CHECK(actual == expected,
               "{{ f.name }} case %d: actual='%s' expected='%s'",
               i,

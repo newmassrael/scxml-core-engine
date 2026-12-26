@@ -82,10 +82,14 @@ pub(crate) const SWIFT_TEST_RUNTIME_MODULE: &str = "SceTestProfile";
 /// the order an include block lists them. `std::vector`, `std::array` and the
 /// runtime's `SCE::Forge::Span` stay with the templates that know their element
 /// types; this table is for what only the text can say.
-const CPP_NAMES: &[(&str, &str)] = &[("string", "string"), ("to_string", "string")];
+const CPP_NAMES: &[(&str, &str)] = &[
+    ("string", "string"),
+    ("to_string", "string"),
+    ("string_view", "string_view"),
+];
 
 /// The headers of [`CPP_NAMES`], without repeats, in listing order.
-pub const CPP_HEADERS: &[&str] = &["string"];
+pub const CPP_HEADERS: &[&str] = &["string", "string_view"];
 
 /// The Go packages in [`GO_PACKAGES`] that `source` uses, in that order.
 pub fn go_used_in(source: &str) -> Vec<&'static str> {
@@ -245,7 +249,6 @@ pub(crate) const C11_FORGE_ALGORITHM_HEADER: &str = "sce/c/forge/algorithm.h";
 const CPP_FORGE_ALGORITHM_NAMES: &[&str] = &[
     "Checked",
     "Proven",
-    "TextBuffer",
     "Wrapping",
     "Saturating",
     "Lattice",
@@ -603,6 +606,11 @@ mod tests {
         );
         assert_eq!(cpp_used_in("std::to_string(n)"), ["string"]);
         assert_eq!(cpp_used_in("std::string s;"), ["string"]);
+        assert_eq!(cpp_used_in("std::string_view tag"), ["string_view"]);
+        assert_eq!(
+            cpp_used_in("std::string f(std::string_view tag);"),
+            ["string", "string_view"]
+        );
     }
 
     #[test]
