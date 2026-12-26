@@ -781,8 +781,8 @@ UNMEASURED_COST_CEILING = 54
 # printed to whoever is looking at the drift, so it has to say why the
 # two figures differ.
 PACE_NORMALISED: dict[str, str] = {
-    "codegen-build": "25s is the Cargo.lock rebuild its own script records "
-                     "at 24.6s; the 7.2-8.0s one-crate case and the 0.111s "
+    "codegen-build": "25s is a Cargo.lock rebuild read at 24.6s by 2026-08-09, "
+                     "and low since; the 7.2-8.0s one-crate case and the 0.111s "
                      "no-op are both timed, that worst case is not",
     "w3c-kotlin": "152s, what it cost on 2026-08-24 under a full run",
 }

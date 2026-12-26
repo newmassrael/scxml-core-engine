@@ -48,13 +48,15 @@
     # exactly `sce-build/**` and the manifests below. Three runs after
     # `touch sce-build/src/lib.rs` read 7.254 7.960 7.136 — one crate
     # recompiling. A `Cargo.lock` move rebuilds the dependency tree
-    # instead, and this gate's own script records that at 24.6s "in a
-    # tree those gates had already warmed". The budget bounds the WORST
-    # case, so `cost_s` is that one.
+    # instead, read at 24.6s by 2026-08-09 in a tree the clippy and
+    # workspace runs had warmed. The budget bounds the WORST case, so
+    # `cost_s` is that one.
     #
-    # ⚠ 25 is pace-normalised — quoted from that script, not timed here.
-    # `cargo clean` would be needed to reproduce it and this machine's
-    # target/ is shared with sibling sessions. That is why this slug is
+    # ⚠ 25 is pace-normalised — quoted from that reading, not timed here,
+    # and low: a job of hosted run 51852823632 whose compile cache did not
+    # hold the generator took 288s. `cargo clean` would be needed to
+    # reproduce it and this machine's target/ is shared with sibling
+    # sessions. That is why this slug is
     # back in PACE_NORMALISED after a round that wrongly emptied it:
     # declaring the 0.111 alone left PUSH_BUDGET_S blind to tens of
     # seconds on precisely the pushes that select this gate.

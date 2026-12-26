@@ -1992,10 +1992,11 @@ fn every_target_the_workspace_suite_runs_is_in_exactly_one_shard() {
 }
 
 /// What the gate builds of the workspace beside its `cargo test` commands is
-/// built in the profile they are built in. A crate compiled for one profile
-/// serves no other, so a `cargo build --workspace` in `dev`, its default,
-/// compiles the workspace again: on run 51775086988 of the lane, 311 s of the
-/// shard that builds the examples, most of it the generator's library.
+/// built in the profile they are built in. Cargo takes no crate compiled at
+/// another level, and `dev` compiles at another than `test`, so a `cargo build
+/// --workspace` in `dev`, its default, compiles the workspace again: on run
+/// 51775086988 of the lane, 311 s of the shard that builds the examples, most of
+/// it the generator's library.
 #[test]
 fn the_workspace_gate_builds_in_the_profile_its_suite_is_built_in() {
     let gate = uncommented(&read(WORKSPACE_GATE)).replace("\\\n", " ");

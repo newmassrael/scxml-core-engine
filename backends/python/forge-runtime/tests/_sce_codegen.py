@@ -6,14 +6,11 @@
 #
 # Search order is debug first, release second — the same order
 # scripts/lib/sce_codegen.sh, cmake/SCEFindCodegen.cmake and the Gradle
-# builds use. Debug leads because that is the profile every build path
-# in this repository now produces: the generator's cost is process
-# start-up and I/O rather than optimisation, so a release build only
-# compiles the dependency tree a second time instead of sharing the one
-# clippy and the test suite already produced. Release stays in the
-# search path so a tree still holding an older release build keeps
-# working, and it is looked at second so a stale binary cannot outrank
-# a fresh one.
+# builds use. Debug leads because that is where every build of the
+# generator in this repository writes it (scripts/lib/sce_codegen.sh says
+# why). Release stays in the search path so a tree still holding an older
+# release build keeps working, and it is looked at second so a stale
+# binary cannot outrank a fresh one.
 #
 # Consumers call require() instead of naming a profile, because naming
 # one is what broke: the profile was spelled out independently at ~100

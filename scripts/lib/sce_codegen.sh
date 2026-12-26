@@ -17,13 +17,16 @@
 #
 # Among those the search order is debug first, release second — the same order
 # cmake/SCEFindCodegen.cmake, the Gradle builds and the Python harness
-# use. Debug leads because that is the profile every build path in this
-# repository now produces: the generator's cost is process start-up and
-# I/O rather than optimisation, so a release build only compiles the
-# dependency tree a second time instead of sharing the one clippy and
-# the test suite already produced. Release stays in the search path so a
-# tree still holding an older release build keeps working, and it is
-# looked at second so a stale binary cannot outrank a fresh one.
+# use, which send their reader here for the reason. Debug leads because every
+# build of the program in this repository writes it there: cargo's `dev`
+# profile, a cargo test's, and the build of the one a landing is given
+# (scripts/build_codegen_product.sh). Cargo.toml compiles the generator at
+# level 1 in both profiles (`[profile.dev.package.sce-build]`, with what that
+# was measured to give), and a release build would compile it and every crate
+# under it again, since cargo takes no crate of a build at another level.
+# Release stays in the search path so a tree still holding an older release
+# build keeps working, and it is looked at second so a stale binary cannot
+# outrank a fresh one.
 #
 # Every consumer resolves both profiles rather than naming one, because
 # naming one is what broke: the profile is a build-layout detail that

@@ -6,19 +6,18 @@
 #
 # Build the generator every downstream gate executes.
 #
-# A prerequisite rather than a gate in its own right: `nostd-mcu`,
-# `forge-go`, `forge-cpp` and `example-codegen` all run
-# `target/debug/sce-codegen`, and declare it through `deps` in the registry
-# so selecting any of them pulls this in.
+# A prerequisite rather than a gate in its own right: a gate that runs the
+# generator names this one in the `deps` of its registry entry, so selecting it
+# pulls this in. The entries are the list of them.
 #
-# Debug profile. The generator's cost is process start-up and I/O, not
-# optimisation — measured at 2.75s vs 2.89s over forty runs of the largest
-# fixture, with the two profiles producing byte-identical output across all
-# 1588 committed generated files. Building it in release compiled the entire
-# dependency tree a second time, sharing nothing with the clippy or workspace
-# test runs: 145.7s against 24.6s in a tree those gates had already warmed.
-# `cargo test --release` in `forge-rust` is a different thing and stays —
-# that one pins optimised floating-point output, which is what ships.
+# In the `dev` profile, for the reason scripts/lib/sce_codegen.sh gives where
+# it says which build it looks for first. Another gate's runs leave little of it
+# done: a cargo test compiles the crates under the generator at another level,
+# and clippy compiles none of them to code. The command took 4 min 48 s in a
+# job of hosted run 51852823632 whose compile cache did not hold the generator,
+# and 27 to 35 s in the three whose cache did.
+# `cargo test --release` in `forge-rust` is a different thing: that one pins
+# optimised floating-point output, which is what ships.
 #
 # A unit of a plan that was GIVEN the generator builds none. The action
 # `sce-codegen` of bx.toml built it once for every run of a landing

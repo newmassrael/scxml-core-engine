@@ -9,14 +9,11 @@
 #           2) In-tree cargo build output (debug, then release)
 #           3) System PATH
 #
-# Debug comes first because that is the only profile anything in this
-# repository now builds the generator in: the binary runs identically
-# either way (its cost is process start-up and I/O, not optimisation),
-# while a release build compiles the whole dependency tree a second
-# time instead of sharing the one clippy and the test suite already
-# produced. `target/release` stays in the search path so a tree that
-# still holds an older release build keeps working — but it is looked
-# at second, or a stale binary would silently outrank a fresh one.
+# Debug comes first because that is where every build of the generator in
+# this repository writes it (scripts/lib/sce_codegen.sh says why).
+# `target/release` stays in the search path so a tree that still holds an
+# older release build keeps working — but it is looked at second, or a
+# stale binary would silently outrank a fresh one.
 #
 # Consumers include this module instead of naming a profile, because
 # naming one is what broke: the profile was spelled out independently
