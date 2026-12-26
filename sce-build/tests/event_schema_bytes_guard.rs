@@ -166,12 +166,23 @@ int main() {
     SM sm;
     if (sm.initialize()) { std::puts("FAIL start"); return 4; }
     if (sm.getCurrentState() != SM::State::Waiting) { std::puts("FAIL initial"); return 1; }
-    sm.raiseSignalReceived(std::vector<uint8_t>{0x61, 0x63, 0x6b}); // "ack" -> guard matches
+    // "ack" -> guard matches
+    if (!sm.raiseSignalReceived(std::vector<uint8_t>{0x61, 0x63, 0x6b}).empty()) {
+        std::puts("FAIL raise"); return 5;
+    }
     sm.step();
     if (sm.getCurrentState() != SM::State::Done) { std::puts("FAIL match"); return 2; }
     SM sm2;
     if (sm2.initialize()) { std::puts("FAIL start"); return 4; }
-    sm2.raiseSignalReceived(std::vector<uint8_t>{0x6e, 0x6f}); // "no" -> guard rejects
+    // "no" -> guard rejects
+    if (!sm2.raiseSignalReceived(std::vector<uint8_t>{0x6e, 0x6f}).empty()) {
+        std::puts("FAIL raise"); return 5;
+    }
+    // Nine bytes past the eight the schema declares: refused where the host hands them over.
+    if (sm2.raiseSignalReceived(std::vector<uint8_t>(9, 0x61)) !=
+        "'raw' is 9 bytes, past the 8 its type declares") {
+        std::puts("FAIL bound"); return 6;
+    }
     sm2.step();
     if (sm2.getCurrentState() != SM::State::Waiting) { std::puts("FAIL non-match"); return 3; }
     std::puts("OK"); return 0;

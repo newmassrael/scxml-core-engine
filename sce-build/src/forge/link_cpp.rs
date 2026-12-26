@@ -204,11 +204,11 @@ pub struct CppLinkRow {
     pub tag: String,
     /// The policy's member the typed channel binds the record into.
     pub pending: String,
-    /// The record made of the handle `instance`, the listener `cameInOn`
-    /// where the link names its listeners, the framer's value `header` and
-    /// the row's value `value`: the inside of the struct's initializer by
-    /// position.
-    pub made: String,
+    /// Each field of the record, made of the handle `instance`, the listener
+    /// `cameInOn` where the link names its listeners, the framer's value
+    /// `header` and the row's value `value`, in the record's order: written
+    /// where the event's carrier holds the record.
+    pub fields: Vec<CppLinkField>,
     /// The record's JSON, written from the record `scePayload`, as the
     /// machine's typed seam of the event writes it.
     pub data: String,
@@ -217,6 +217,15 @@ pub struct CppLinkRow {
     /// Each byte string of the record lent on, in the record's order; empty
     /// for a record that holds none.
     pub lent: Vec<CppLentField>,
+}
+
+/// One field of the record a row's event carries.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct CppLinkField {
+    /// The record's member.
+    pub member: String,
+    /// The value it holds.
+    pub value: String,
 }
 
 /// The C++ machine's spelling of the links `model` imports, the machine
@@ -489,10 +498,10 @@ fn row(
         if lent_on.contains(id) {
             reads_value = true;
             let view = format!("sceView_{member}");
-            fields.push((
-                member.clone(),
-                format!("{}({view})", crate::forge::generator::CPP_LENT_BYTES),
-            ));
+            fields.push(CppLinkField {
+                member: member.clone(),
+                value: format!("{}({view})", crate::forge::generator::CPP_LENT_BYTES),
+            });
             lent.push(CppLentField {
                 accessor: Access::Accessor.of("value", id),
                 view,
@@ -500,7 +509,7 @@ fn row(
             });
             continue;
         }
-        let made = match id {
+        let value = match id {
             LINK_FIELD => made(
                 &field.sce_type,
                 Some(held.alias),
@@ -543,7 +552,7 @@ fn row(
             }
         }
         .map_err(|why| format!("the field '{id}' of the record {alias}: {why}"))?;
-        fields.push((member, made));
+        fields.push(CppLinkField { member, value });
     }
     let variant = crate::filters::to_event_variant(event.to_string());
     let machine = crate::filters::to_pascal_case(model.name.clone());
@@ -560,7 +569,7 @@ fn row(
         payload: format!("{machine}{variant}Payload"),
         tag: format!("{machine}PayloadTag::{variant}"),
         pending: format!("pending{variant}Payload_"),
-        made: crate::forge::generator::cpp_positional_init(&fields),
+        fields,
         data,
         reads_value,
         lent,

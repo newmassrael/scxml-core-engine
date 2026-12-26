@@ -1564,7 +1564,7 @@ pub fn shared_plain_field<'u>(union: &'u ScopedUnion, field: &str) -> Option<&'u
 
 /// Whether a value of `ty` is copied as it is read, which a copy says
 /// ([`ComposedSpelling::copy_whole`]).
-fn plain(ty: &ValueType) -> bool {
+pub(crate) fn plain(ty: &ValueType) -> bool {
     match ty {
         ValueType::Scalar(_) => true,
         ValueType::Optional { elem } => matches!(**elem, ValueType::Scalar(_)),

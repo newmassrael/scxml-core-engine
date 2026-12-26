@@ -8,6 +8,7 @@
 #include "common/Latin1Bytes.h"
 #include "core/LogMacros.h"
 #include "sce/forge/bounded.h"
+#include "sce/forge/utf8.h"
 
 #include <algorithm>
 #include <cmath>
@@ -1612,12 +1613,17 @@ public:
      * nothing bounds what a sender writes in it. `read` writes each field where it stands in
      * `out`, so that a record as large as its bounds is held once: `out` holds the record the
      * text is only when no refusal is answered, and after one it is the caller's to let go of.
+     *
+     * The text is a view, since a machine holds it in a type of its own (docs/adr/0086, section
+     * 16.12), and is copied for as long as it is read: the scan below stops at a NUL, which a view
+     * does not end in.
      */
     template <typename T, typename Read>
-    static EventPayloadRefusal liftRecord(const std::string &text, const char *schema, uint32_t depth,
-                                          uint32_t pathBound, const char *defaults, T &out, Read read) {
+    static EventPayloadRefusal liftRecord(std::string_view text, const char *schema, uint32_t depth, uint32_t pathBound,
+                                          const char *defaults, T &out, Read read) {
+        const std::string held(text);
         EventPayloadFields fields;
-        EventPayloadRefusal refusal = lift(text, depth, pathBound, defaults, fields);
+        EventPayloadRefusal refusal = lift(held, depth, pathBound, defaults, fields);
         if (refusal.empty()) {
             refusal = read(static_cast<const EventPayloadFields &>(fields), out);
         }
@@ -1634,14 +1640,15 @@ public:
      * `lift` says what is refused before the value is read: a text that is no object is
      * `NotObject`, as a record's is. A type read whole has no defaults of its own, a union none
      * and a record's inside its reader. The value stands at the root, so a refusal inside it
-     * points below it as a field of a record lifted whole does. Logged as `liftRecord` logs,
-     * and `out` written as `liftRecord` writes it.
+     * points below it as a field of a record lifted whole does. The text is taken and logged
+     * as `liftRecord` takes and logs it, and `out` written as `liftRecord` writes it.
      */
     template <typename T, typename Read>
-    static EventPayloadRefusal liftValue(const std::string &text, const char *schema, uint32_t depth,
-                                         uint32_t pathBound, T &out, Read read) {
+    static EventPayloadRefusal liftValue(std::string_view text, const char *schema, uint32_t depth, uint32_t pathBound,
+                                         T &out, Read read) {
+        const std::string held(text);
         EventPayloadFields fields;
-        EventPayloadRefusal refusal = lift(text, depth, pathBound, nullptr, fields);
+        EventPayloadRefusal refusal = lift(held, depth, pathBound, nullptr, fields);
         if (refusal.empty()) {
             const EventPayloadValue whole(fields.object_, std::string(), std::string());
             refusal = read(whole, out);
@@ -1941,17 +1948,24 @@ EventPayloadRefusal EventPayloadValue::readUnion(const char *tag, ReadTag readTa
  *
  * A machine's text, byte string and list hold their bounds in their types
  * (`OwnedText`, `OwnedBytes`, `OwnedList`; section 7.4), so a host cannot build one
- * past its bound; what no type holds is a list's lower count, which the raise
- * checks, one call per constructor that reaches such a list, and refuses the event
- * whole. Each answers an empty string, or why the value is not one of its type, the
- * path first, in the words the payload reader uses. A list is any whose `size()`
- * counts its elements and whose `operator[]` reads one: a `std::vector` and an
- * `OwnedList` alike.
+ * past its bound. What no type holds is a list's lower count, which the raise
+ * checks, one call per constructor that reaches such a list, and the bound of a text
+ * or a byte string that is a whole entry of the event, which the raise takes as a
+ * view of what the host holds. The event is refused whole. Each check answers an
+ * empty string, or why the value is not one of its type, the path first, in the
+ * words the payload reader uses. A list is any whose `size()` counts its elements
+ * and whose `operator[]` reads one: a `std::vector` and an `OwnedList` alike.
  */
 class EventPayloadBounds {
 public:
+    /** A text within `bound` bytes that is well-formed UTF-8, as `readText` holds one a delivery carries. */
     static std::string text(const std::string &path, std::string_view value, size_t bound) {
-        return value.size() > bound ? past(path, value.size(), bound) : std::string{};
+        if (value.size() > bound) {
+            return past(path, value.size(), bound);
+        }
+        return ::SCE::Forge::is_well_formed_utf8(value.data(), value.size())
+                   ? std::string{}
+                   : "'" + path + "' is not well-formed UTF-8";
     }
 
     static std::string bytes(const std::string &path, const std::vector<uint8_t> &value, size_t bound) {

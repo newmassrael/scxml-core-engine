@@ -599,7 +599,8 @@ the encoder, and ADR 0085's domain bump starts signing with it.**
    and Swift have no checked constructor on a plain struct; the generated `raise_<event>` runs the same generated
    check before it encodes. C++ holds every upper bound in its type since section 7.4's amendment of 2026-11-09
    (`OwnedList<T, N>`, `OwnedText<N>`, `OwnedBytes<N>`), so its `raise<Event>` checks only a list's lower count,
-   which no type holds. C11's encode refuses a `len` past a bound at any depth.
+   which no type holds, and the bound of a text or a byte string that is a whole entry, which it takes as a view
+   of what the host holds. C11's encode refuses a `len` past a bound at any depth.
 
 ### 6. A statechart reads a composed payload as it reads a variable of the same type
 
@@ -2257,7 +2258,9 @@ so the two records contradict each other, and the later one states the property 
 7. **What stays as it is, and where it closes.** The engine's queues carry a payload in a `std::any`, which allocates
    for one of any size: that is the step of the engine's header (ADR 0236, step 7). A codec's record keeps the grown
    form, bounded as its field states: five of the 356 codecs in the tree, the mesh's, own from 16 to 48 MiB, which no
-   frame holds, and a codec is generated with no machine whose deployment could name them.
+   frame holds, and a codec is generated with no machine whose deployment could name them. The reader of a payload's
+   JSON stops at a NUL, which a text held in place does not end in, and keeps the names it met in lists of its own, so a
+   `<sce:lift>` copies the text it reads onto the heap: that is a step of the reader's.
 
 **What the budget refuses today: at most twelve machines of 994 and seven algorithms of 257, none of them the C++
 lane's.** Counted on 2026-12-26 over every statechart and every algorithm the tree tracks, from the documents by the

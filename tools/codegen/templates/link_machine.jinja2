@@ -240,15 +240,19 @@ private:
                 return false;
             }
 {% endfor %}
-            const {{ row.payload }} scePayload{ {{ row.made }} };
+            made = EventWithMetadata(PolicyType::Event::{{ row.event_enum }});
+            // The record is made where the event's carrier holds it
+            // (docs/adr/0086, section 16.12).
+            auto &scePayload = made.typedPayload.template emplace<{{ row.payload }}>();
+{% for field in row.fields %}
+            scePayload.{{ field.member }} = {{ field.value }};
+{% endfor %}
 {% for lent in row.lent %}
             if (!scePayload.{{ lent.member }}.held()) {
                 return false;
             }
 {% endfor %}
-            made = EventWithMetadata(PolicyType::Event::{{ row.event_enum }});
             made.data = {{ row.data }};
-            made.typedPayload = scePayload;
             return true;
         }
 {% endfor %}

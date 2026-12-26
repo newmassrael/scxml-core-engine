@@ -92,7 +92,7 @@ TEST_F(NativeActionAotTest, NativeActionDispatchesTypedPayloadToHostInterface) {
     // Per-event typed inject: `fragment.received` with a bytes payload and an
     // offset. The transition fires appendFragmentPayload.
     const std::vector<std::uint8_t> abc{'a', 'b', 'c'};
-    sm.raiseFragmentReceived(abc, 7);
+    EXPECT_EQ(sm.raiseFragmentReceived(abc, 7), "") << "a byte string within its bound is raised";
     sm.step();
 
     EXPECT_EQ(sm.getCurrentState(), State::Assembling) << "fragment.received must move idle -> assembling";

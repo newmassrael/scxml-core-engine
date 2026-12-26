@@ -1937,12 +1937,18 @@ fn statechart_native_lowering_cpp_compiles_and_runs() {
     // as its schema is reported for the engine to raise as error.execution.
     assert!(
         header.contains("::SCE::Common::EventPayloadFields::decode(meta.data, fields)")
-            && header.contains("fields.readInteger(\"elapsed_ms\", payload.elapsed_ms)"),
+            && header.contains(
+                "fields.readInteger(\"elapsed_ms\", pendingJobCompletedPayload_.elapsed_ms)"
+            ),
         "expected the lift that reads the typed view out of `data`; got:\n{header}"
     );
     assert!(
         header.contains("void raiseJobCompleted(uint32_t elapsed_ms)")
-            && header.contains("m.typedPayload = StatechartMinimalJobCompletedPayload{")
+            && header.contains(
+                "auto &scePayload = sceRaised.typedPayload.template \
+                 emplace<StatechartMinimalJobCompletedPayload>();\n        \
+                 scePayload.elapsed_ms = elapsed_ms;\n"
+            )
             // Both carriers, and the wire built by the same header the lift
             // reads it with: a generated C++ machine LINKS against
             // `sce/include` alone, so a call into the runtime library here
@@ -1952,8 +1958,9 @@ fn statechart_native_lowering_cpp_compiles_and_runs() {
             // the text read here was clang-format's, which wraps the call at
             // its own column; the generator writes it on one line.
             && header.contains(
-                "m.data = ::SCE::Common::EventPayloadFields::wire(\
-                 {::SCE::Common::EventPayloadFields::field(\"elapsed_ms\", elapsed_ms)});"
+                "sceRaised.data = ::SCE::Common::EventPayloadFields::wire(\
+                 {::SCE::Common::EventPayloadFields::field(\"elapsed_ms\", \
+                 scePayload.elapsed_ms)});"
             ),
         "expected the per-event typed inject seam; got:\n{header}"
     );

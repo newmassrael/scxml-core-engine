@@ -1598,7 +1598,7 @@ pub fn render_cpp(model: &SCXMLModel, static_enums: &[StaticEnumType]) -> CppHos
                     // 64-bit integer crosses as the text of its digits and an
                     // absent value as `null`, its key written all the same
                     // (docs/adr/0055, section 4).
-                    .map(crate::forge::generator::cpp_payload_data_item)
+                    .map(|f| crate::forge::generator::cpp_payload_data_item(f, &f.id))
                     .collect();
                 format!(
                     "\n    /// The JSON `done.invoke.{id}` carries this record as.\n    \

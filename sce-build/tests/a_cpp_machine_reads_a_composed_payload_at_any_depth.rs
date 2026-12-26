@@ -20,8 +20,8 @@
 //!   optional element, a list that may be absent, a top-level text held to its
 //!   bound, and the defaults of the list the second revision added.
 //! * The inject seam: the checks it runs over what it is handed, the refusal
-//!   it answers, and the payload it builds, written as the JSON a lift reads
-//!   back.
+//!   it answers, and the payload it fills where the event's carrier holds it,
+//!   written as the JSON a lift reads back.
 //! * The reads: `<foreach>` over a list the payload holds and over a list an
 //!   enclosing loop's item holds.
 //! * A list taken whole into a variable, copied by value.
@@ -193,13 +193,16 @@ fn the_payload_is_held_in_the_machine_types_each_record_declared_once() {
 /// (`sce-build/src/forge/composed_lowering/cpp.rs`), the lift's statements
 /// `cpp_composed_payload` writes (`sce-build/src/forge/generator.rs`), and
 /// `composed_defaults_wire` (`sce-build/src/forge/schema_revision.rs`): each
-/// field read by one lambda per constructor into the payload, a text held to
+/// field read by one lambda per constructor into the policy's place of the
+/// payload, a text held to
 /// its bound at the top level too, a list the second revision added read as
 /// empty.
 #[test]
 fn the_lift_reads_each_field_by_its_type_at_every_depth() {
     let code = reader_machine();
     let whole = format!("{R} {{ return sceValue.readInteger(sceInto); }}");
+    // The policy's place of the event's data, which each reader fills.
+    let held = "pendingBatchSentPayload_";
     holds(
         &code,
         &[
@@ -231,33 +234,40 @@ fn the_lift_reads_each_field_by_its_type_at_every_depth() {
             "return sceValue.unknownVariant(sceName, \"SignalLevel\"); }",
             &format!(
                 "refusal = ({R} {{ return sceValue.readList(2u, sceInto, {R} {{ return \
-                 sceValue.readList(2u, sceInto, {whole}); }}); }})(sceValue, payload.grid);"
+                 sceValue.readList(2u, sceInto, {whole}); }}); }})(sceValue, {held}.grid);"
             ),
             &format!(
                 "refusal = ({R} {{ return sceValue.readList(2u, sceInto, {R} {{ return \
-                 sceValue.readOptional(sceInto, {whole}); }}); }})(sceValue, payload.maybe);"
+                 sceValue.readOptional(sceInto, {whole}); }}); }})(sceValue, {held}.maybe);"
             ),
             &format!(
                 "refusal = ({R} {{ return sceValue.readOptional(sceInto, {R} {{ return \
-                 sceValue.readList(2u, sceInto, {whole}); }}); }})(sceValue, payload.spare);"
+                 sceValue.readList(2u, sceInto, {whole}); }}); }})(sceValue, {held}.spare);"
             ),
             &format!(
                 "refusal = ({R} {{ return sceValue.readText(4u, sceInto); }})(sceValue, \
-                 payload.note);"
+                 {held}.note);"
             ),
         ],
+    );
+    // The policy's own place is what the lift fills, so no payload is read
+    // beside it (docs/adr/0086, section 16.12, item 4).
+    assert!(
+        !code.contains("BatchReaderBatchSentPayload payload{}"),
+        "the payload is read a second time beside its place:\n{code}"
     );
 }
 
 /// Pinned by `cpp_raise_checks` and `cpp_bound_check`, `CppComposed::write_list`,
 /// `CppComposed::write_record` and `CppComposed::write_optional`
-/// (`sce-build/src/forge/composed_lowering/cpp.rs`), and by the prelude and the
-/// answer `cpp_composed_payload` gives the inject seam
-/// (`sce-build/src/forge/generator.rs`): the seam takes each field in the type
-/// that holds its bounds (docs/adr/0086, section 7.4), so a host cannot hand it
-/// a value past one and it checks nothing of a payload that states no lower
-/// count, refuses nothing and answers nothing, and it writes the payload it
-/// builds as the JSON a lift reads back.
+/// (`sce-build/src/forge/composed_lowering/cpp.rs`), and by the prelude, the
+/// fills and the answer `cpp_composed_payload` gives the inject seam
+/// (`sce-build/src/forge/generator.rs`): the seam takes each field by reference
+/// in the type that holds its bounds (docs/adr/0086, section 7.4), so a host
+/// cannot hand it a value past one and it checks nothing of a payload that
+/// states no lower count, refuses nothing and answers nothing; it fills the
+/// payload where the event's carrier holds it (section 16.12), and writes it as
+/// the JSON a lift reads back.
 #[test]
 fn the_inject_seam_takes_each_field_in_its_type_and_writes_it_as_its_json() {
     let code = reader_machine();
@@ -269,29 +279,31 @@ fn the_inject_seam_takes_each_field_in_its_type_and_writes_it_as_its_json() {
     holds(
         &code,
         &[
-            "    void raiseBatchSent(::SCE::Forge::OwnedList<BatchReaderItemRecord, 3, \
-             ::SCE::Forge::Heap> items, \
-             ::SCE::Forge::OwnedList<::SCE::Forge::OwnedList<uint8_t, 2, ::SCE::Forge::Heap>, 2, \
-             ::SCE::Forge::Heap> grid, \
-             ::SCE::Forge::OwnedList<BatchReaderSignalLevelEnum, 2, ::SCE::Forge::Heap> levels, \
-             ::SCE::Forge::OwnedList<std::optional<uint16_t>, 2, ::SCE::Forge::Heap> maybe, \
-             std::optional<::SCE::Forge::OwnedList<uint8_t, 2, ::SCE::Forge::Heap>> spare, \
-             ::SCE::Forge::OwnedText<4, ::SCE::Forge::Heap> \
-             note, ::SCE::Forge::OwnedList<uint8_t, 2, ::SCE::Forge::Heap> late) {\n",
-            "        BatchReaderBatchSentPayload scePayload{/*items=*/::std::move(items), \
-             /*grid=*/::std::move(grid), /*levels=*/::std::move(levels), \
-             /*maybe=*/::std::move(maybe), /*spare=*/::std::move(spare), \
-             /*note=*/::std::move(note), /*late=*/::std::move(late)};\n",
-            "        m.typedPayload = scePayload;\n",
+            "    void raiseBatchSent(const ::SCE::Forge::OwnedList<BatchReaderItemRecord, 3, \
+             ::SCE::Forge::Heap> &items, \
+             const ::SCE::Forge::OwnedList<::SCE::Forge::OwnedList<uint8_t, 2, ::SCE::Forge::Heap>, \
+             2, ::SCE::Forge::Heap> &grid, \
+             const ::SCE::Forge::OwnedList<BatchReaderSignalLevelEnum, 2, ::SCE::Forge::Heap> \
+             &levels, const ::SCE::Forge::OwnedList<std::optional<uint16_t>, 2, \
+             ::SCE::Forge::Heap> &maybe, \
+             const std::optional<::SCE::Forge::OwnedList<uint8_t, 2, ::SCE::Forge::Heap>> &spare, \
+             const ::SCE::Forge::OwnedText<4, ::SCE::Forge::Heap> \
+             &note, const ::SCE::Forge::OwnedList<uint8_t, 2, ::SCE::Forge::Heap> &late) {\n",
+            "        auto &scePayload = sceRaised.typedPayload.template \
+             emplace<BatchReaderBatchSentPayload>();\n        \
+             scePayload.items = items;\n        scePayload.grid = grid;\n        \
+             scePayload.levels = levels;\n        scePayload.maybe = maybe;\n        \
+             scePayload.spare = spare;\n        scePayload.note = note;\n        \
+             scePayload.late = late;\n",
             &format!(
-                "        m.data = ::SCE::Common::EventPayloadFields::record({{{{\"items\", \
+                "        sceRaised.data = ::SCE::Common::EventPayloadFields::record({{{{\"items\", \
                  ::SCE::Common::EventPayloadFields::list(scePayload.items, [&](const auto \
                  &sceElement) -> ::std::string {{ return \
                  ::SCE::Common::EventPayloadFields::record({{{{\"id\", {j}(sceElement.id)}}, \
                  {{\"amount\", {j}(::std::to_string(sceElement.amount))}}, "
             ),
             &format!("{{\"note\", {j}(scePayload.note)}}"),
-            "        this->raiseExternal(m);\n    }\n",
+            "        this->raiseExternal(sceRaised);\n    }\n",
         ],
     );
 }

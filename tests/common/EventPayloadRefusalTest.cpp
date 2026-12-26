@@ -18,6 +18,7 @@
 #include <optional>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -345,6 +346,11 @@ TEST(EventPayloadRefusal, ALiftReadsARecordOrAnswersItsRefusal) {
     ASSERT_TRUE(EventPayloadFields::liftRecord(R"({"v":1})", "Pair", 1, 256, R"({"w":7})", lifted, read).empty());
     EXPECT_EQ(lifted.v, 1);
     EXPECT_EQ(lifted.w, 7);
+    // A text that ends where its view does, as one a machine holds in place, is read to there.
+    constexpr std::string_view beside = R"({"v":2}{"v":3})";
+    ASSERT_TRUE(
+        EventPayloadFields::liftRecord(beside.substr(0, 7), "Pair", 1, 256, R"({"w":7})", lifted, read).empty());
+    EXPECT_EQ(lifted.v, 2);
     const std::pair<const char *, RefusalCode> refused[] = {
         {" \t", RefusalCode::NotJson},
         {"[[", RefusalCode::TooDeep},
@@ -406,6 +412,9 @@ TEST(EventPayloadRefusal, ALiftReadsAUnionWholeOrAnswersItsRefusal) {
         EventPayloadFields::liftValue(R"({"radius":4,"kind":"circle"})", "Shape", 1, 256, lifted, read).empty());
     EXPECT_EQ(lifted.kind, Kind::Circle);
     EXPECT_EQ(lifted.radius, 4);
+    constexpr std::string_view beside = R"({"kind":"dot"} beside)";
+    ASSERT_TRUE(EventPayloadFields::liftValue(beside.substr(0, 14), "Shape", 1, 256, lifted, read).empty());
+    EXPECT_EQ(lifted.kind, Kind::Dot);
     ASSERT_TRUE(EventPayloadFields::liftValue(R"({"kind":"dot"})", "Shape", 1, 256, lifted, read).empty());
     EXPECT_EQ(lifted.kind, Kind::Dot);
 

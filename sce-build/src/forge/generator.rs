@@ -12679,7 +12679,7 @@ pub struct CppEventPayload {
     pub guard_writes: Vec<NativeGuardWrite>,
     /// The JSON each event whose schema holds a composition is written as,
     /// by event: the expression the inject seam writes `data` from, over the
-    /// payload it built, `scePayload`. What the coupling of a link writes
+    /// payload it fills, `scePayload`. What the coupling of a link writes
     /// beside the record of a row it makes (docs/adr/0233, D5).
     pub record_data: std::collections::BTreeMap<String, String>,
 }
@@ -12726,6 +12726,122 @@ fn cpp_payload_reader(f: &EntryField, into: &str) -> String {
     format!("fields.{call}(\"{id}\", {into})")
 }
 
+/// The type a C++ machine holds a present value of the entry `f` of a payload
+/// in: a text and a byte string in the runtime's type of its bound, the type a
+/// variable, a record's field and a schema unit's hold the same value in
+/// (docs/adr/0086, section 7.4), and every other value in the type of its own.
+fn cpp_entry_type(l: &LangCtx, f: &EntryField) -> String {
+    match f.sce_type.present_type() {
+        SceType::String => crate::forge::composed_lowering::cpp_text_type(lift_text_bound(f)),
+        SceType::Bytes => crate::forge::composed_lowering::cpp_bytes_type(lift_bytes_bound(f)),
+        ty @ (SceType::Uint8
+        | SceType::Uint16
+        | SceType::Uint32
+        | SceType::Uint64
+        | SceType::Int8
+        | SceType::Int16
+        | SceType::Int32
+        | SceType::Int64
+        | SceType::Float32
+        | SceType::Float64
+        | SceType::Bool
+        | SceType::Enum(_)) => l.type_name(ty).into_owned(),
+    }
+}
+
+/// How the raise seam of an event takes the entry `f` of its payload
+/// ([`cpp_entry_seam`]).
+struct CppEntrySeam {
+    /// The parameter's type.
+    param: String,
+    /// The refusal of a value past the bound the entry's type declares, an
+    /// expression of `std::string` that is empty for a value within it; `None`
+    /// for an entry whose type every value of the parameter is one of.
+    check: Option<String>,
+    /// The statement that puts the parameter's value into the entry of
+    /// [`CPP_PAYLOAD_LOCAL`].
+    fill: String,
+}
+
+/// How the raise seam takes the entry `f`, which the payload holds a present
+/// value of in `present`: a text and a byte string as views of what the host
+/// holds, held to their bound before anything is built and copied once, into
+/// the place the event carries them in; every other value as itself, an
+/// optional one in the one optional type of each (docs/adr/0055).
+fn cpp_entry_seam(l: &LangCtx, f: &EntryField, present: &str) -> CppEntrySeam {
+    let id = &f.id;
+    let name = filters::escape_cpp(id.clone());
+    let place = format!("{CPP_PAYLOAD_LOCAL}.{id}");
+    let optional = matches!(f.sce_type, EntryType::Optional { .. });
+    let optional_of = |ty: &str| l.optional_of(ty).expect("C++ spells an optional value");
+    // The view the seam takes a present value as, and what of `value`, one, is
+    // refused past its bound.
+    let viewed = |value: &str| match f.sce_type.present_type() {
+        SceType::String => Some((
+            format!("::{CPP_TEXT_VIEW}"),
+            format!(
+                "{CPP_PAYLOAD_BOUNDS}::text(\"{name}\", {value}, {}u)",
+                lift_text_bound(f)
+            ),
+        )),
+        SceType::Bytes => Some((
+            format!("::{}<const ::std::uint8_t>", crate::forge::expr::CPP_SPAN),
+            format!(
+                "{CPP_PAYLOAD_BOUNDS}::length(\"{name}\", {value}.size(), {}u)",
+                lift_bytes_bound(f)
+            ),
+        )),
+        SceType::Uint8
+        | SceType::Uint16
+        | SceType::Uint32
+        | SceType::Uint64
+        | SceType::Int8
+        | SceType::Int16
+        | SceType::Int32
+        | SceType::Int64
+        | SceType::Float32
+        | SceType::Float64
+        | SceType::Bool
+        | SceType::Enum(_) => None,
+    };
+    let held = if optional {
+        viewed(&format!("(*{id})"))
+    } else {
+        viewed(id)
+    };
+    match (held, optional) {
+        (None, false) => CppEntrySeam {
+            param: present.to_string(),
+            check: None,
+            fill: format!("{place} = {id};"),
+        },
+        (None, true) => CppEntrySeam {
+            param: optional_of(present),
+            check: None,
+            fill: format!("{place} = {id};"),
+        },
+        (Some((view, check)), false) => CppEntrySeam {
+            param: view,
+            check: Some(check),
+            fill: format!("(void){place}.assign({id});"),
+        },
+        (Some((view, check)), true) => CppEntrySeam {
+            param: optional_of(&view),
+            check: Some(format!("{id}.has_value() ? {check} : ::std::string{{}}")),
+            fill: format!("if ({id}.has_value()) {{ (void){place}.emplace().assign(*{id}); }}"),
+        },
+    }
+}
+
+/// The statement that returns the refusal `check` answers, an expression of
+/// `std::string` that is empty where it refuses nothing.
+fn cpp_refusing(check: &str) -> String {
+    format!(
+        "        if (::std::string sceRefused = {check}; !sceRefused.empty()) {{\n            \
+return sceRefused;\n        }}\n"
+    )
+}
+
 /// The statements that lift the text or byte-string field `f` into `into`, held
 /// to its bound where the delivery is read, the top level included
 /// (docs/adr/0086, section 4.4): the value the field's name holds, read by the
@@ -12747,15 +12863,15 @@ if (!refusal.empty()) {{\n                    return refusal;\n                }
     )
 }
 
-/// The statements that lift the payload field `f` into `payload.<id>`: a
-/// present field read at its declared width (an enum by [`cpp_enum_lift`]), and
-/// an optional field (docs/adr/0055) left absent for `null` and otherwise read
-/// as its present value is, into a local of its element's type `present`, and
-/// held. A delivery that lacks the key of either is refused, since every field
-/// of the first revision is carried.
+/// The statements that lift the payload field `f` into the member of its name of
+/// `payload`, the policy's own place of the event's data: a present field read at
+/// its declared width (an enum by [`cpp_enum_lift`]), and an optional field
+/// (docs/adr/0055) left absent for `null` and otherwise read as its present
+/// value is, where the member holds it. A delivery that lacks the key of either
+/// is refused, since every field of the first revision is carried.
 fn cpp_payload_field_lift(
     f: &EntryField,
-    present: &str,
+    payload: &str,
     static_enums: &[crate::forge::static_lowering::StaticEnumType],
 ) -> String {
     let read = |into: &str| match f.sce_type.present_type() {
@@ -12773,15 +12889,16 @@ if (!refusal.empty()) {{\n                return refusal;\n            }}\n",
         ),
     };
     match &f.sce_type {
-        EntryType::Scalar(_) => read(&format!("payload.{}", f.id)),
+        EntryType::Scalar(_) => read(&format!("{payload}.{}", f.id)),
+        // The member is emptied first: it holds what the event before it did.
         EntryType::Optional { .. } => format!(
             "            {{\n            \
 bool absent = false;\n            \
 refusal = fields.readAbsent(\"{id}\", absent);\n            \
 if (!refusal.empty()) {{\n                return refusal;\n            }}\n            \
+{payload}.{id}.reset();\n            \
 if (!absent) {{\n            \
-{present} held{{}};\n{read}            \
-payload.{id} = held;\n            \
+auto &held = {payload}.{id}.emplace();\n{read}            \
 }}\n            \
 }}\n",
             id = f.id,
@@ -12790,11 +12907,11 @@ payload.{id} = held;\n            \
     }
 }
 
-/// The JSON value the inject seam writes for the payload field `f`, whose value
-/// is named by its id: a present value at the spelling its type deserves, and an
-/// optional one (docs/adr/0055) as `null` where it is absent, the key always
-/// written.
-pub(crate) fn cpp_payload_data_item(f: &EntryField) -> String {
+/// The JSON value a record of entries is written with for its field `f`, read as
+/// `value` — the member of the payload an inject seam built, or of the record
+/// itself: a present value at the spelling its type deserves, and an optional one
+/// (docs/adr/0055) as `null` where it is absent, the key always written.
+pub(crate) fn cpp_payload_data_item(f: &EntryField, value: &str) -> String {
     let id = &f.id;
     // An enum rides as the name its document declares for the value, which the
     // enum's `sceLogName` answers; a 64-bit integer as the text of its digits.
@@ -12810,10 +12927,10 @@ pub(crate) fn cpp_payload_data_item(f: &EntryField) -> String {
         )
     };
     match &f.sce_type {
-        EntryType::Scalar(_) => field(id),
+        EntryType::Scalar(_) => field(value),
         EntryType::Optional { .. } => format!(
-            "({id}.has_value() ? {} : ::SCE::Common::EventPayloadFields::absent(\"{id}\"))",
-            field(&format!("*{id}"))
+            "({value}.has_value() ? {} : ::SCE::Common::EventPayloadFields::absent(\"{id}\"))",
+            field(&format!("*{value}"))
         ),
     }
 }
@@ -12853,7 +12970,8 @@ struct CppPayloadParts {
     /// The inject seam's parameters, joined by `, `.
     params: String,
     /// The lift's statements that read each member out of the decoded
-    /// `fields` into `payload`, returning the first refusal.
+    /// `fields` into the policy's own place of the event's data, returning the
+    /// first refusal.
     field_reads: String,
     /// The JSON of the defaults of the fields a later revision added, or
     /// `None` for a schema that added none.
@@ -12861,8 +12979,9 @@ struct CppPayloadParts {
     /// The statements the inject seam runs before it builds the event, each a
     /// line of its own; empty where it needs none.
     prelude: String,
-    /// The typed carrier the inject seam sends.
-    typed_payload: String,
+    /// The statements that fill each member of the payload the event carries,
+    /// [`CPP_PAYLOAD_LOCAL`], each a line of its own.
+    fills: String,
     /// The JSON text the inject seam writes as the event's `data`.
     data: String,
     /// Whether the inject seam answers a `std::string`: the refusal of a value
@@ -12871,17 +12990,26 @@ struct CppPayloadParts {
     refuses: bool,
 }
 
-/// [`CppPayloadParts`] of a schema each field of which is one entry, the struct
-/// `struct_name`: each field read by the reader of its declared type.
+/// What a C++ raise seam names the payload it fills, where the event's carrier
+/// holds it, so the payload stands in no frame of the seam (docs/adr/0086,
+/// section 16.12); named in the prefix the generator keeps for its own names, so
+/// it shadows no parameter of the seam, each of which a field names.
+const CPP_PAYLOAD_LOCAL: &str = "scePayload";
+
+/// The runtime's checks of a value a host hands a raise seam.
+const CPP_PAYLOAD_BOUNDS: &str = "::SCE::Common::EventPayloadBounds";
+
+/// [`CppPayloadParts`] of a schema each field of which is one entry, lifted into
+/// `payload`: each field read by the reader of its declared type.
 fn cpp_entry_payload(
     schema: &EntrySchema,
     l: &LangCtx,
     static_enums: &[crate::forge::static_lowering::StaticEnumType],
-    struct_name: &str,
+    payload: &str,
 ) -> CppPayloadParts {
     let mut field_lines = String::new();
     let mut params: Vec<String> = Vec::new();
-    let mut struct_inits: Vec<(&str, String)> = Vec::new();
+    let mut fills = String::new();
     // What the lift reads back out of `data`, and what the inject seam
     // writes into it beside the typed carrier: the same fields, named once.
     let mut field_reads = String::new();
@@ -12899,24 +13027,28 @@ fn cpp_entry_payload(
             params.push(format!("const {C11_LENT_BYTES_VIEW} &{}", f.id));
             // Held to its field's bound before the hold is taken, as the Rust
             // and the C11 seams hold it.
+            let name = filters::escape_cpp(f.id.clone());
+            prelude.push_str(&cpp_refusing(&format!(
+                "{CPP_PAYLOAD_BOUNDS}::length(\"{name}\", sce_lent_bytes_len(&{}), {}u)",
+                f.id,
+                lift_bytes_bound(f)
+            )));
             prelude.push_str(&format!(
-                "        if (::std::string sceRefused = ::SCE::Common::EventPayloadBounds::length(\n                \
-\"{name}\", sce_lent_bytes_len(&{id}), {bound}u);\n            \
-!sceRefused.empty()) {{\n            return sceRefused;\n        }}\n        \
-{CPP_LENT_BYTES} {held}({id});\n        \
+                "        {CPP_LENT_BYTES} {held}({id});\n        \
 if (!{held}.held()) {{\n            \
 return \"'{name}': {}\";\n        }}\n",
                 filters::escape_cpp(CPP_LENT_STALE.to_string()),
                 id = f.id,
-                name = filters::escape_cpp(f.id.clone()),
-                bound = lift_bytes_bound(f)
             ));
-            struct_inits.push((f.id.as_str(), format!("::std::move({held})")));
+            fills.push_str(&format!(
+                "        {CPP_PAYLOAD_LOCAL}.{} = ::std::move({held});\n",
+                f.id
+            ));
             continue;
         }
         // An optional field is held in the one optional type over its
         // present value's (docs/adr/0055).
-        let present = l.type_name(f.sce_type.present_type()).into_owned();
+        let present = cpp_entry_type(l, f);
         let ty = match &f.sce_type {
             EntryType::Scalar(_) => present.clone(),
             EntryType::Optional { .. } => l
@@ -12924,11 +13056,13 @@ return \"'{name}': {}\";\n        }}\n",
                 .expect("C++ spells an optional value"),
         };
         field_lines.push_str(&format!("    {ty} {};\n", f.id));
-        params.push(format!("{ty} {}", f.id));
-        // By position, in the order `field_lines` declares the struct
-        // (docs/adr/0059, section 5).
-        struct_inits.push((f.id.as_str(), f.id.clone()));
-        field_reads.push_str(&cpp_payload_field_lift(f, &present, static_enums));
+        let seam = cpp_entry_seam(l, f, &present);
+        params.push(format!("{} {}", seam.param, f.id));
+        if let Some(check) = seam.check {
+            prelude.push_str(&cpp_refusing(&check));
+        }
+        fills.push_str(&format!("        {}\n", seam.fill));
+        field_reads.push_str(&cpp_payload_field_lift(f, payload, static_enums));
         // ⚠ The wire is built by the same header the lift reads it with,
         // and by nothing else: a generated C++ machine LINKS against
         // `sce/include` alone (`event_schema_bytes_guard.rs` builds one
@@ -12936,7 +13070,10 @@ return \"'{name}': {}\";\n        }}\n",
         // that property away. Each field's spelling follows its declared
         // type — a `bytes` field as its byte-exact Latin-1 text, because
         // JSON has no byte string ([`cpp_payload_data_item`]).
-        data_items.push(cpp_payload_data_item(f));
+        data_items.push(cpp_payload_data_item(
+            f,
+            &format!("{CPP_PAYLOAD_LOCAL}.{}", f.id),
+        ));
     }
     CppPayloadParts {
         field_lines,
@@ -12945,7 +13082,7 @@ return \"'{name}': {}\";\n        }}\n",
         defaults: crate::forge::schema_revision::defaults_wire(schema),
         refuses: !prelude.is_empty(),
         prelude,
-        typed_payload: format!("{struct_name}{{{}}}", cpp_positional_init(&struct_inits)),
+        fills,
         data: format!(
             "::SCE::Common::EventPayloadFields::wire({{{}}})",
             data_items.join(", ")
@@ -12971,17 +13108,18 @@ fn cpp_held_lent(id: &str) -> String {
     format!("sceHeld_{id}")
 }
 
-/// [`CppPayloadParts`] of the payload of `event`, the struct `struct_name`,
-/// whose schema holds a composition (docs/adr/0086), by the walks over its type
+/// [`CppPayloadParts`] of the payload of `event`, lifted into `payload`, whose
+/// schema holds a composition (docs/adr/0086), by the walks over its type
 /// ([`crate::forge::composed_lowering`]): each member in the type the machine
 /// holds it in (section 7.1, the C++ row), each read by one lambda per
 /// constructor over the runtime's `EventPayloadValue`, which refuses the
 /// delivery whole, naming the path, at the first value outside its type
 /// (section 4), and written as its JSON (section 3.1) from the payload the
-/// inject seam builds. A C++ struct has no constructor that could refuse a
-/// value, so the inject seam holds what a host hands it to every bound its type
-/// declares, at any depth, before it builds anything, and answers the refusal
-/// (section 5.4).
+/// inject seam fills. A host's value holds every upper bound in its type, so the
+/// inject seam holds it to what no type holds, a list's lower count at any
+/// depth, before it builds anything, and answers the refusal (section 5.4). It
+/// takes each value that owns what it holds by reference, and copies it once,
+/// into the place the event carries it in (section 16.12).
 ///
 /// The static lowering declared every record and enum the payload names before
 /// the channel is built ([`crate::forge::static_lowering::lower_cpp`]), so a
@@ -12991,7 +13129,7 @@ fn cpp_composed_payload(
     machine_name: &str,
     event: &str,
     static_enums: &[crate::forge::static_lowering::StaticEnumType],
-    struct_name: &str,
+    payload: &str,
 ) -> CppPayloadParts {
     use crate::forge::composed_lowering::{self as composed, ComposedSpelling, RecordEnv};
     let unlowered = |why: &str| -> String {
@@ -13039,16 +13177,13 @@ fn cpp_composed_payload(
     }
     let mut readers = walked(composed::field_readers(held, &records, &enums, &spelling));
     readers.retain(|(id, _)| !lent_on.contains(id));
-    // The inject seam builds the payload once its checks have passed, and
-    // writes each field from the value the typed carrier holds. The local is
-    // named in the prefix the generator keeps for its own names, so it shadows
-    // no parameter of the seam, each of which a field names.
-    const PAYLOAD_LOCAL: &str = "scePayload";
+    // The inject seam fills the payload once its checks have passed, and writes
+    // each field from the value the typed carrier holds.
     let mut writers = walked(composed::field_writers(
         held,
         &records,
         &spelling,
-        &composed::Held::place(PAYLOAD_LOCAL),
+        &composed::Held::place(CPP_PAYLOAD_LOCAL),
     ));
     writers.retain(|(id, _)| !lent_on.contains(id));
     let checks = composed::cpp_raise_checks(held, &records, &lent_on)
@@ -13062,47 +13197,40 @@ fn cpp_composed_payload(
             format!(
                 "            {{\n                ::SCE::Common::EventPayloadValue {binding};\n                \
 refusal = fields.value(\"{}\", {binding});\n                if (!refusal.empty()) {{\n                    \
-return refusal;\n                }}\n                refusal = ({read})({binding}, payload.{id});\n                \
+return refusal;\n                }}\n                refusal = ({read})({binding}, {payload}.{id});\n                \
 if (!refusal.empty()) {{\n                    return refusal;\n                }}\n            }}\n",
                 filters::escape_cpp(id.clone())
             )
         })
         .collect();
-    let mut prelude = String::new();
-    if !checks.is_empty() {
-        prelude.push_str("        ::std::string sceRefused;\n");
-        for check in &checks {
-            prelude.push_str(&format!(
-                "        sceRefused = {check};\n        if (!sceRefused.empty()) {{\n            \
-return sceRefused;\n        }}\n"
-            ));
-        }
-    }
-    // Built by position, in the order the struct declares its members
-    // (docs/adr/0059, section 5), each parameter moved into the member it
-    // fills, since the seam takes it by value.
-    let moved: Vec<(String, String)> = members
+    let prelude: String = checks.iter().map(|check| cpp_refusing(check)).collect();
+    // Each member of the struct is one field of the schema, in its order: a
+    // number, a truth value and an enum are taken as they are, as an optional
+    // one of them is, and every value that owns what it holds is lent.
+    let params: Vec<String> = members
         .iter()
-        .map(|(id, _)| (id.clone(), format!("::std::move({id})")))
+        .zip(&held.schema.fields)
+        .map(|((id, ty), field)| {
+            if composed::plain(&field.sce_type) {
+                format!("{ty} {id}")
+            } else {
+                format!("const {ty} &{id}")
+            }
+        })
         .collect();
-    prelude.push_str(&format!(
-        "        {struct_name} {PAYLOAD_LOCAL}{{{}}};\n",
-        cpp_positional_init(&moved)
-    ));
     CppPayloadParts {
         field_lines: members
             .iter()
             .map(|(id, ty)| format!("    {ty} {id};\n"))
             .collect(),
-        params: members
-            .iter()
-            .map(|(id, ty)| format!("{ty} {id}"))
-            .collect::<Vec<_>>()
-            .join(", "),
+        params: params.join(", "),
         field_reads,
         defaults: crate::forge::schema_revision::composed_defaults_wire(schema),
         prelude,
-        typed_payload: PAYLOAD_LOCAL.to_string(),
+        fills: members
+            .iter()
+            .map(|(id, _)| format!("        {CPP_PAYLOAD_LOCAL}.{id} = {id};\n"))
+            .collect(),
         data: spelling.write_record(&writers),
         refuses: !checks.is_empty(),
     }
@@ -13254,12 +13382,12 @@ pendingPayloadTag_ = {TAG}::None;\n",
             field_reads,
             defaults,
             prelude,
-            typed_payload,
+            fills,
             data,
             refuses,
         } = match entry_schemas.get(event) {
-            Some(schema) => cpp_entry_payload(schema, &l, static_enums, &struct_name),
-            None => cpp_composed_payload(model, &machine, event, static_enums, &struct_name),
+            Some(schema) => cpp_entry_payload(schema, &l, static_enums, &field),
+            None => cpp_composed_payload(model, &machine, event, static_enums, &field),
         };
         // A field a later revision of the schema added is read out of the
         // schema's defaults where the delivery lacks it
@@ -13313,9 +13441,8 @@ meta.data, {}, {}, {},\n                {});\n            ",
                 "        case Event::{event_enum}: {{\n            \
     {opened}::SCE::Common::EventPayloadFields fields;\n            \
     ::std::string refusal = ::SCE::Common::EventPayloadFields::decode({decode_args});\n            \
-    if (!refusal.empty()) {{\n                return refusal;\n            }}\n            \
-    {struct_name} payload{{}};\n{field_reads}            \
-    {field} = payload;\n            pendingPayloadTag_ = {tag_type}::{variant};\n            \
+    if (!refusal.empty()) {{\n                return refusal;\n            }}\n{field_reads}            \
+    pendingPayloadTag_ = {tag_type}::{variant};\n            \
     break;\n        }}\n"
             ));
         } else {
@@ -13324,9 +13451,9 @@ meta.data, {}, {}, {},\n                {});\n            ",
                 filters::escape_cpp(crate::forge::link_coupling::NO_RECORD_OF_ITS_LINK.to_string())
             ));
         }
-        // The JSON of a payload the walks over its type build, written from the
-        // payload the seam holds.
-        if typed_payload == "scePayload" {
+        // The JSON of a payload the walks over its type write, from the payload
+        // the seam fills.
+        if !entry_schemas.contains_key(event) {
             record_data.insert(event.clone(), data.clone());
         }
         structs.push_str(&format!(
@@ -13363,6 +13490,12 @@ pendingPayloadTag_ = {tag_type}::{variant};\n            \
         } else {
             ("", "void", "")
         };
+        // A payload of no field is raised as one, and nothing fills it.
+        let bound = if fills.is_empty() {
+            String::new()
+        } else {
+            format!("auto &{CPP_PAYLOAD_LOCAL} = ")
+        };
         inject.push_str(&format!(
             "    /// Typed `_event.data` inject for `{event}` —\n    \
 /// binds the event name and the payload field values in one call so the\n    \
@@ -13370,14 +13503,16 @@ pendingPayloadTag_ = {tag_type}::{variant};\n            \
 {refusal_doc}    \
 {result} raise{variant}({params}) {{\n\
 {prelude}        \
-EventWithMetadata m(PolicyType::Event::{event_enum});\n        \
-m.typedPayload = {typed_payload};\n        \
+EventWithMetadata sceRaised(PolicyType::Event::{event_enum});\n        \
+// The payload is filled where the event's carrier holds it (docs/adr/0086,\n        \
+// section 16.12), so it stands in no frame of this call.\n        \
+{bound}sceRaised.typedPayload.template emplace<{struct_name}>();\n{fills}        \
 // Both carriers are filled: the typed one a native guard reads, and\n        \
 // `data`, which is what the script engine binds `_event.data` from.\n        \
 // Filling only the first left an `<assign expr=\"_event.data.x\">` on this\n        \
 // event reading nothing, on every backend alike.\n        \
-m.data = {data};\n        \
-this->raiseExternal(m);\n\
+sceRaised.data = {data};\n        \
+this->raiseExternal(sceRaised);\n\
 {answered}    }}\n"
         ));
     }
@@ -69658,8 +69793,10 @@ mod tests {
             &cpp,
             &[
                 "refusal = fields.value(\"label\", sceValue);",
-                "refusal = sceValue.readText(8u, payload.label);",
-                "refusal = sceValue.readBytes(8u, payload.frame);",
+                "refusal = sceValue.readText(8u, pendingLabelledTakenPayload_.label);",
+                "refusal = sceValue.readBytes(8u, pendingLabelledTakenPayload_.frame);",
+                "pendingLabelledTakenPayload_.title.reset();",
+                "auto &held = pendingLabelledTakenPayload_.title.emplace();",
                 "refusal = sceValue.readText(16u, held);",
             ],
         );

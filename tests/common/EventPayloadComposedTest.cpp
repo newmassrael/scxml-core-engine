@@ -832,6 +832,9 @@ TEST(EventPayloadComposed, AValueAHostBuiltIsCheckedAtEveryDepthBeforeItIsRaised
               "'items/1/1' is 4 bytes, past the 3 its type declares");
     EXPECT_EQ(EventPayloadBounds::bytes("blob", std::vector<uint8_t>(5, 0), 4),
               "'blob' is 5 bytes, past the 4 its type declares");
+    EXPECT_EQ(EventPayloadBounds::text("note", "a\xC3\xA9", 3), "");
+    EXPECT_EQ(EventPayloadBounds::text("note", "a\xC3", 3), "'note' is not well-formed UTF-8")
+        << "a text no payload could carry is refused where the host hands it over";
     std::vector<std::string> checked;
     const auto present = [&](const std::string &p, const std::string &) {
         checked.push_back(p);

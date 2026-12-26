@@ -7949,8 +7949,15 @@ lower count, at any depth, before it builds anything (docs/adr/0086, section 5.4
 by the runtime's `EventPayloadBounds`: where a list states one it answers the
 refusal as a `std::string` naming the path (`'items/0/tags' holds 1 elements,
 fewer than the 2 its type declares`) and raises nothing, and answers an empty one
-where it raised the event; where none does it returns nothing. Either way it writes
-the payload as the JSON a lift reads back. A list a place holds is taken whole into
+where it raised the event; where none does it returns nothing. Either way it takes
+each field that owns what it holds by reference, fills the payload where the event
+carries it, and writes it as the JSON a lift reads back. The payload of a schema of
+entries holds each text and byte string in `OwnedText` and `OwnedBytes` too; its
+seam takes them as views (`std::string_view`, `SCE::Forge::Span<const std::uint8_t>`,
+an optional one as `std::optional` of the view), so where the schema declares one it
+checks each view against its type and answers the refusal in the same words
+(`'name' is 9 bytes, past the 8 its type declares`). A list a place holds is taken
+whole into
 a list variable whose type it fits, each element copied into a list of the place's
 bound by a widening the build proved (`widenedMap`), so the variable shares nothing
 with the place. A payload that holds a union, at any depth, holds it in the machine's
