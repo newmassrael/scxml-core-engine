@@ -625,8 +625,8 @@ does (section 6).
 Rust, C, C++, Python (ctypes), Go (cgo), Kotlin (JNA through the binding, `backends/kotlin/peer-replay`)
 and Swift (the module map) replay the same file
 (`a_c_abi_is_what_the_lanes_call_and_replays_the_recorded_scenario`); a lane whose toolchain is
-missing is skipped unless `SCE_REQUIRE_TOOLS` is set, and the Kotlin lane needs
-`./gradlew :sce-kotlin-peer-replay:installDist`.
+missing is skipped unless `SCE_REQUIRE_TOOLS` is set, and the Kotlin lane needs its program built
+from the same tree (`./gradlew :sce-kotlin-peer-replay:recordProduct`).
 
 Everything in it is deterministic (Ed25519 signs deterministically; bob's state is sealed with
 `sce_peer_save_sealed_under` under a data key the recording fixes, and its nonce is a keyed hash of

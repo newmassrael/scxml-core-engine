@@ -16,7 +16,7 @@
 // no relay, by C, C++, Python (ctypes), Go (cgo), Kotlin (JNA) and Swift (a module map over the
 // header), and every text each core gives is the recorded one. A lane whose tool is missing says so
 // and passes, unless `SCE_REQUIRE_TOOLS` is set, which is a lane's claim that it ran. The Kotlin lane
-// needs its JVM program built (`./gradlew :sce-kotlin-peer-replay:installDist`).
+// needs its JVM program built from this tree (`./gradlew :sce-kotlin-peer-replay:recordProduct`).
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
@@ -34,6 +34,11 @@ const MANIFEST: &str = env!("CARGO_MANIFEST_DIR");
 /// How a test finds the shared library of a package, shared with the other tests that load a C ABI.
 #[path = "../../test-support/shared_library.rs"]
 mod shared_library;
+
+/// The jars of the Kotlin lane's program, taken where they were built from this tree, shared with the
+/// other tests that run what a Kotlin module's build made.
+#[path = "../../../../sce-build/tests/common/kotlin_product.rs"]
+mod kotlin_product;
 
 fn scenario_path() -> PathBuf {
     Path::new(MANIFEST).join("tests/fixtures/two_devices_and_a_relay.json")
@@ -1339,13 +1344,13 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
-/// A missing tool is a skip unless the lane claims it ran.
-fn skip(what: &str) {
+/// Say that a lane did not run, by `why`: a failure where the lane claims it ran.
+fn skip(why: &str) {
     assert!(
         std::env::var_os("SCE_REQUIRE_TOOLS").is_none(),
-        "SCE_REQUIRE_TOOLS is set and {what} is missing"
+        "SCE_REQUIRE_TOOLS is set and {why}"
     );
-    eprintln!("skipped: {what} is missing");
+    eprintln!("skipped: {why}");
 }
 
 /// Whether `tool` runs; a missing one is a skip unless the lane claims it ran.
@@ -1356,7 +1361,7 @@ fn have(tool: &str, version_flag: &str) -> bool {
         .map(|output| output.status.success())
         .unwrap_or(false);
     if !present {
-        skip(&format!("`{tool}`"));
+        skip(&format!("`{tool}` is missing"));
     }
     present
 }
@@ -1484,28 +1489,24 @@ fn the_scenario_replays_from_python() {
     );
 }
 
-/// The Kotlin lane needs its JVM program built: `./gradlew :sce-kotlin-peer-replay:installDist`.
+/// The Kotlin lane needs its JVM program built from this tree:
+/// `./gradlew :sce-kotlin-peer-replay:recordProduct`.
 #[test]
 fn the_scenario_replays_from_kotlin() {
     if !have("java", "-version") {
         return;
     }
-    let lib = Path::new(MANIFEST)
-        .join("../../kotlin/peer-replay/build/install/sce-kotlin-peer-replay/lib");
-    let built = std::fs::read_dir(&lib).is_ok_and(|entries| entries.count() > 0);
-    if !built {
-        skip(&format!(
-            "{} (`./gradlew :sce-kotlin-peer-replay:installDist`)",
-            lib.display()
-        ));
-        return;
-    }
+    let checkout = Path::new(MANIFEST).join("../../..");
+    let jars = match kotlin_product::jars(&checkout, "backends/kotlin/peer-replay", None) {
+        Ok(jars) => jars,
+        Err(why) => return skip(&why),
+    };
     let scenario = scenario();
     let library = library();
     replay_in(
         Command::new("java")
             .arg("-cp")
-            .arg(lib.join("*"))
+            .arg(std::env::join_paths(jars).expect("a jar's path holds no separator"))
             .arg("com.sce.peer.ReplayKt")
             .arg(&library)
             .arg(scenario_path()),
@@ -1576,7 +1577,7 @@ fn swiftc() -> Option<PathBuf> {
 #[test]
 fn the_scenario_replays_from_swift() {
     let Some(swiftc) = swiftc() else {
-        skip("`swiftc`");
+        skip("`swiftc` is missing");
         return;
     };
     let scenario = scenario();

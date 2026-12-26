@@ -6,13 +6,15 @@
 // building worlds in which some of the three actors are those processes.
 //
 // The step server is the module `:sce-kotlin-world` (backends/kotlin/world), built by
-// `./gradlew :sce-kotlin-world:installDist`. A test that needs it follows the
+// `./gradlew :sce-kotlin-world:recordProduct`. A test that needs it follows the
 // convention every test that needs a toolchain follows: with the tool or the build
 // missing it says so and passes, unless `SCE_REQUIRE_TOOLS` is set, which is a lane's claim
-// that the check ran, and then it fails.
+// that the check ran, and then it fails. A build of other sources than this tree's is no build
+// of it (`kotlin_product`).
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use sce_build::toolchain;
 use sce_forge_runtime::codec::SceCursor;
@@ -24,8 +26,13 @@ use sce_rust_world::{Fate, World};
 
 use super::{todo_world_of, TodoPeer, TodoPeerPersist};
 
-/// Where the step server's distribution is built, from the root of the repository.
-const DISTRIBUTION: &str = "backends/kotlin/world/build/install/sce-kotlin-world";
+/// The jars of the step server, taken where they were built from this tree, shared with the other
+/// tests that run what a Kotlin module's build made.
+#[path = "../../../../../sce-build/tests/common/kotlin_product.rs"]
+mod kotlin_product;
+
+/// The step server's module, from the root of the repository.
+const MODULE: &str = "backends/kotlin/world";
 
 /// The machine the world hosts, by the name the step server knows it under.
 const MACHINE: &str = "todo_peer";
@@ -48,25 +55,13 @@ pub fn step_server() -> Option<ExternalCommand> {
 /// When `SCE_REQUIRE_TOOLS` is set and the JVM or the build is missing.
 pub fn step_server_for(machine: &str) -> Option<ExternalCommand> {
     let java = toolchain::require_or_skip("java", "host a generated Kotlin copy in a JVM")?;
-    let lib = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../..")
-        .join(DISTRIBUTION)
-        .join("lib");
-    let built = std::fs::read_dir(&lib).is_ok_and(|entries| {
-        entries.flatten().any(|entry| {
-            entry
-                .file_name()
-                .to_string_lossy()
-                .starts_with("sce-kotlin-world-")
-        })
-    });
-    if !built {
-        toolchain::skipped(&format!(
-            "the Kotlin step server is not built at {} (run `./gradlew :sce-kotlin-world:installDist`)",
-            lib.display()
-        ));
-        return None;
-    }
+    let jars = match step_server_jars() {
+        Ok(jars) => jars,
+        Err(why) => {
+            toolchain::skipped(&format!("the Kotlin step server: {why}"));
+            return None;
+        }
+    };
     Some(
         ExternalCommand::new(java)
             .args([
@@ -78,7 +73,7 @@ pub fn step_server_for(machine: &str) -> Option<ExternalCommand> {
                 "-Dfile.encoding=UTF-8",
             ])
             .arg("-cp")
-            .arg(lib.join("*"))
+            .arg(std::env::join_paths(jars).expect("a jar's path holds no separator"))
             .arg("com.sce.world.MainKt")
             .args(["--machine", machine]),
     )
@@ -107,6 +102,20 @@ pub fn identity(who: &str) -> [String; 4] {
         "--incarnation".into(),
         incarnation_text(&incarnation_of(who)),
     ]
+}
+
+/// The jars of the step server, where they were built from this tree, its machines by the
+/// generator this test is built with; else why there are none. Asked once: the record is held to
+/// every file the server was built from.
+fn step_server_jars() -> &'static Result<Vec<PathBuf>, String> {
+    static JARS: OnceLock<Result<Vec<PathBuf>, String>> = OnceLock::new();
+    JARS.get_or_init(|| {
+        kotlin_product::jars(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."),
+            MODULE,
+            Some(sce_build::GENERATOR_SOURCE_DIGEST),
+        )
+    })
 }
 
 /// The actors of the to-do list: its three copies.

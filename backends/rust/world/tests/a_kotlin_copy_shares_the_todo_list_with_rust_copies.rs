@@ -15,7 +15,7 @@
 // network, not the copies, so it judges the mix.
 //
 // These tests need a JVM and the step server's build (`./gradlew
-// :sce-kotlin-world:installDist`); without them they say so and pass, unless
+// :sce-kotlin-world:recordProduct`); without them they say so and pass, unless
 // `SCE_REQUIRE_TOOLS` is set, which fails them.
 
 mod common;

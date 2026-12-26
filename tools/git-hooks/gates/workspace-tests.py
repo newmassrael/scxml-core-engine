@@ -307,6 +307,10 @@
         "scripts/generated_diff.sh",
         "scripts/lib/sce_codegen.sh",
         "scripts/lib/sce_build_jobs.sh",
+        # What a suite says to build a Kotlin module's jars with where it finds
+        # none of its tree, which `a_refusal_names_a_command_of_this_tree`
+        # looks for.
+        "scripts/gradlew-on-ci-jdk.sh",
         # The build of the generator that is given to other runs, and the
         # library that keeps a machine's paths out of it, which
         # `codegen_binary_resolution` copies into a repository of its own and
@@ -400,8 +404,9 @@
     "cost_s": 1363,
     "summary": "cargo test --workspace --features cli,sce-rust-mesh/wss",
     # The gate builds the Gradle prerequisites the suites run (the Kotlin
-    # runtime jars and the three JVM programs) before the suites, so a
-    # pass no longer depends on what the machine built before. What is
+    # statechart runtime and the three JVM programs) before the suites, and
+    # a suite takes none built from another tree, so a pass does not depend
+    # on what the machine built before. What is
     # left is a test that skips on a missing tool, and a landing runs the
     # suites under SCE_REQUIRE_TOOLS and reads such a miss as could not
     # run. It also reads HEAD's history (`lowering_decision_ledger`),

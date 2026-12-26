@@ -17,8 +17,9 @@
 // peer core (ADR 0079): the server then runs the core beside the machine, through the Kotlin
 // binding of its C ABI, and loads the core's shared library from the path the world gives.
 //
-// Built with `./gradlew :sce-kotlin-world:installDist`; the world tests read the
-// distribution's `lib/` directory.
+// Built with `./gradlew :sce-kotlin-world:recordProduct`, which installs the distribution and
+// records what it was built from; the world tests take its jars by that record
+// (gradle/sce-product-record.gradle.kts).
 
 import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException
@@ -70,6 +71,9 @@ val checkout: String = rootProject.projectDir.absolutePath
 val codegen: String = sceCodegenAbsoluteOrNull ?: File(checkout, sceCodegenBuiltRelative).absolutePath
 val hostedTree = layout.buildDirectory.dir("sce-tree")
 
+// What the generator says the tree was made from: itself and every file it read.
+val hostedTreeProvenance = layout.buildDirectory.file("sce-tree-provenance.json")
+
 // Every build writes the tree, as the suites' builds write theirs
 // (gradle/sce-generated-trees.gradle.kts says why); an action whose inputs did not move is
 // answered by the action cache without running the generator. How many run at once is what the
@@ -83,14 +87,19 @@ val materializeHostedTree by tasks.registering(Exec::class) {
     dependsOn(":verifySceCodegen")
     val program = codegen
     val into = hostedTree.get().asFile.absolutePath
+    val made = hostedTreeProvenance.get().asFile.absolutePath
     workingDir = File(checkout)
     commandLine(
         listOf(
             program, "--workspace-root", checkout,
             "materialize", "kotlin-static-datamodel", "--into", into, "--replace",
+            "--provenance", made,
         ) + hostedTreeJobs,
     )
     doFirst {
+        // One file holds the trees of one generator: the generator refuses to add to a record
+        // that an earlier one began, and this one is begun by every build.
+        File(made).delete()
         if (!File(program).canExecute()) {
             throw GradleException(
                 "no sce-codegen at $program to write the hosted machines with, and they are " +
@@ -176,6 +185,14 @@ sourceSets["main"].kotlin.srcDir(selectHostedMachines.map { it.into })
 application {
     mainClass.set("com.sce.world.MainKt")
 }
+
+// What the world tests run: the distribution, by the sources of this module and of the
+// projects it is built on, and by the generator and what it read to write the machines.
+extra["sceProducts"] = files(tasks.named("installDist"))
+extra["sceProductClasspath"] = "runtimeClasspath"
+extra["sceProductProvenance"] = files(hostedTreeProvenance).builtBy(materializeHostedTree)
+extra["sceProductSources"] = listOf("tools/codegen/trees/kotlin-static-datamodel.toml")
+apply(from = rootProject.file("gradle/sce-product-record.gradle.kts"))
 
 kotlin {
     jvmToolchain(17)

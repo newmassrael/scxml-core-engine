@@ -642,15 +642,15 @@ const CI_ONLY: &[(&str, &str)] = &[
     // `cargo test` stops at the first failing TARGET and two earlier ones
     // were failing. Found 2026-09-18 only after those were repaired.
     //
-    // The two Kotlin runtime jars (`:sce-forge-runtime-kotlin:jvmJar`,
-    // `:sce-kotlin-runtime:jvmJar`) and the three JVM programs the suites
-    // start (`:sce-kotlin-world`, `:sce-kotlin-mls-replay` and
-    // `:sce-kotlin-peer-replay`, each `installDist`) used to sit here as
-    // prerequisites CI built and a push did not, so a machine that had never
-    // built them skipped their cases and passed. `workspace-tests` builds them
-    // itself since 2026-11-08, when an update to main began to be judged on
-    // the build machines with every gate it reaches: a pass that depends on
-    // what a machine built before is not a verdict about the tree.
+    // The Kotlin runtime jars and the three JVM programs the suites start
+    // (`:sce-kotlin-world`, `:sce-kotlin-mls-replay` and
+    // `:sce-kotlin-peer-replay`) used to sit here as prerequisites CI built
+    // and a push did not, so a machine that had never built them skipped their
+    // cases and passed. `workspace-tests` builds them itself since 2026-11-08,
+    // when an update to main began to be judged on the build machines with
+    // every gate it reaches, and a suite takes only what was built from the
+    // tree it stands in: a pass that depends on what a machine built before is
+    // not a verdict about the tree.
     // `gradlew :sce-kotlin-tests:test` used to sit here for the same
     // reason as the forge-runtime task above. The reason was mechanical,
     // not structural: the task regenerated the committed tree while the

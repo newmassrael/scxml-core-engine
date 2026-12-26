@@ -22,6 +22,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use super::kotlin_product;
+
 /// The Gradle builds of the runtimes a generated file is compiled against,
 /// relative to the repository root: the forge runtime a codec calls and the
 /// statechart runtime a machine runs on.
@@ -119,25 +121,14 @@ pub fn jvm_target_args() -> [String; 2] {
     ["-jvm-target".to_string(), jvm_target()]
 }
 
-/// The report the Kotlin runtime's Gradle build writes of the classpath a JVM
-/// program that runs on the runtime is started with, relative to the
-/// repository root: `writeJvmRuntimeClasspath` in
-/// `backends/kotlin/runtime/build.gradle.kts`.
-pub const RUNTIME_CLASSPATH_REPORT: &str =
-    "backends/kotlin/runtime/build/jvm-runtime-classpath.txt";
+/// The Kotlin statechart runtime, the module whose build the suites take a classpath from.
+const RUNTIME_MODULE: &str = "backends/kotlin/runtime";
 
-/// The Gradle task that writes [`RUNTIME_CLASSPATH_REPORT`], for the message of
-/// a suite that skips without it.
-pub const RUNTIME_CLASSPATH_TASK: &str = ":sce-kotlin-runtime:writeJvmRuntimeClasspath";
-
-/// The build directory of the Kotlin runtime, relative to the repository root:
-/// where the runtime's own jar, the report's first entry, is.
-const RUNTIME_BUILD_DIRECTORY: &str = "backends/kotlin/runtime/build";
-
-/// The classpath the Kotlin runtime's build resolved, in its order: the
+/// The classpath the Kotlin statechart runtime's build resolved, in its order: the
 /// runtime's own jar, then every jar it needs at run time, each where Gradle
-/// put it. `None` when the build has not written its report; the caller skips,
-/// naming [`RUNTIME_CLASSPATH_TASK`].
+/// put it, as the build recorded it from this tree ([`kotlin_product::jars`]).
+/// Where it has no such record, what is missing and the command that builds it:
+/// the caller skips by that.
 ///
 /// A suite takes a JVM classpath from here and from nowhere else. Only Gradle
 /// knows where it keeps a dependency: its user home is `GRADLE_USER_HOME` or
@@ -149,57 +140,20 @@ const RUNTIME_BUILD_DIRECTORY: &str = "backends/kotlin/runtime/build";
 ///
 /// # Panics
 ///
-/// When the report is there and is not a classpath ([`read_classpath_report`]),
-/// or its first entry is not under the runtime's build directory.
-pub fn runtime_classpath() -> Option<Vec<PathBuf>> {
+/// When the first jar of the record is not the runtime's own.
+pub fn runtime_classpath() -> Result<Vec<PathBuf>, String> {
     let root = repository_root();
-    let report = root.join(RUNTIME_CLASSPATH_REPORT);
-    let text = match std::fs::read_to_string(&report) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
-        Err(e) => panic!("read {}: {e}", report.display()),
-    };
-    let entries = read_classpath_report(&text).unwrap_or_else(|why| {
-        panic!(
-            "{}: {why}; run `./gradlew {RUNTIME_CLASSPATH_TASK}` again",
-            report.display()
-        )
-    });
-    let build = root.join(RUNTIME_BUILD_DIRECTORY);
+    let jars = kotlin_product::jars(&root, RUNTIME_MODULE, None)?;
     assert!(
-        entries[0].starts_with(&build),
-        "{}: the first entry, {}, is not the runtime's own jar under {}",
-        report.display(),
-        entries[0].display(),
-        build.display()
+        jars[0].starts_with(root.join(RUNTIME_MODULE)),
+        "the first jar the build of {RUNTIME_MODULE} records, {}, is not the runtime's own",
+        jars[0].display()
     );
-    Some(entries)
+    Ok(jars)
 }
 
-/// The entries of a classpath report as the build writes it: one path a line,
-/// each absolute and naming a file that is there. Anything else is refused, so
-/// a report is the build's account of a classpath or no classpath at all: a
-/// relative path would be read against whatever directory a suite runs in, and
-/// a path that names no file is a report older than the build it describes.
-pub fn read_classpath_report(text: &str) -> Result<Vec<PathBuf>, String> {
-    let entries: Vec<PathBuf> = text
-        .lines()
-        .filter(|line| !line.is_empty())
-        .map(PathBuf::from)
-        .collect();
-    if entries.is_empty() {
-        return Err("the report names no entry".to_string());
-    }
-    for entry in &entries {
-        if !entry.is_absolute() {
-            return Err(format!(
-                "the entry {} is not an absolute path",
-                entry.display()
-            ));
-        }
-        if !entry.is_file() {
-            return Err(format!("the entry {} is not a file", entry.display()));
-        }
-    }
-    Ok(entries)
+/// The Kotlin statechart runtime's own jar, the first of [`runtime_classpath`],
+/// for a suite that compiles generated machines against it and runs none.
+pub fn runtime_jar() -> Result<PathBuf, String> {
+    runtime_classpath().map(|mut jars| jars.swap_remove(0))
 }

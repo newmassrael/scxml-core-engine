@@ -1582,26 +1582,14 @@ fn the_kotlin_table_compiles_and_holds_the_export() {
         toolchain::skipped("the_kotlin_table_compiles_and_holds_the_export: java not on PATH");
         return;
     };
-    let libs = repo_root().join("backends/kotlin/runtime/build/libs");
-    let mut jars: Vec<PathBuf> = std::fs::read_dir(&libs)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| {
-            let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
-            name.starts_with("sce-kotlin-runtime-jvm-")
-                && name.ends_with(".jar")
-                && !name.ends_with("-sources.jar")
-        })
-        .collect();
-    jars.sort();
-    let Some(runtime_jar) = jars.pop() else {
-        toolchain::skipped(
-            "the_kotlin_table_compiles_and_holds_the_export: runtime jar missing under \
-             backends/kotlin/runtime/build/libs (run `./gradlew :sce-kotlin-runtime:assemble`)",
-        );
-        return;
+    let runtime_jar = match common::kotlin::runtime_jar() {
+        Ok(jar) => jar,
+        Err(why) => {
+            toolchain::skipped(&format!(
+                "the_kotlin_table_compiles_and_holds_the_export: {why}"
+            ));
+            return;
+        }
     };
     let (header, spelled, work, doc) = held_to("kotlin");
     let out = work.join("out");

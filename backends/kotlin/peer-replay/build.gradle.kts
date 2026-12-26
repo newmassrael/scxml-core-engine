@@ -8,9 +8,10 @@
 // recorded scenario, gives them the machine's sends, the rounds' answers and a save, with no relay,
 // and checks that every text a core gives is the recorded one.
 //
-// A MODULE OF ITS OWN: the Rust test that runs it builds `installDist` and nothing else.
-// Built with `./gradlew :sce-kotlin-peer-replay:installDist`; the Rust test reads the distribution's
-// `lib/` directory.
+// A MODULE OF ITS OWN: the Rust test that runs it needs this distribution and nothing else.
+// Built with `./gradlew :sce-kotlin-peer-replay:recordProduct`, which installs it and records what it
+// was built from; the Rust test takes its jars by that record
+// (gradle/sce-product-record.gradle.kts).
 
 plugins {
     alias(libs.plugins.kotlin.jvm)
@@ -31,6 +32,10 @@ dependencies {
 application {
     mainClass.set("com.sce.peer.ReplayKt")
 }
+
+extra["sceProducts"] = files(tasks.named("installDist"))
+extra["sceProductClasspath"] = "runtimeClasspath"
+apply(from = rootProject.file("gradle/sce-product-record.gradle.kts"))
 
 kotlin {
     jvmToolchain(17)

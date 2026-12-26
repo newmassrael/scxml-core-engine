@@ -7,7 +7,8 @@
 // through the library by C, by C++, by Python (ctypes), by Go (cgo) and by Kotlin (JNA) and each
 // derives the recorded keys for every epoch, until the device is removed and derives none. A lane whose
 // tool is missing says so and passes, unless `SCE_REQUIRE_TOOLS` is set, which is a lane's claim that it
-// ran. The Kotlin lane needs the JVM program built (`./gradlew :sce-kotlin-mls-replay:installDist`).
+// ran. The Kotlin lane needs the JVM program built from this tree
+// (`./gradlew :sce-kotlin-mls-replay:recordProduct`).
 
 use std::ffi::{c_char, CStr};
 use std::path::{Path, PathBuf};
@@ -21,6 +22,11 @@ const MANIFEST: &str = env!("CARGO_MANIFEST_DIR");
 /// How a test finds the shared library of a package, shared with the other tests that load a C ABI.
 #[path = "../../test-support/shared_library.rs"]
 mod shared_library;
+
+/// The jars of the Kotlin lane's program, taken where they were built from this tree, shared with the
+/// other tests that run what a Kotlin module's build made.
+#[path = "../../../../sce-build/tests/common/kotlin_product.rs"]
+mod kotlin_product;
 
 fn scenario_path() -> PathBuf {
     Path::new(MANIFEST).join("../mls/tests/fixtures/join_and_remove.json")
@@ -304,13 +310,18 @@ fn have(tool: &str, version_flag: &str) -> bool {
         .map(|output| output.status.success())
         .unwrap_or(false);
     if !present {
-        assert!(
-            std::env::var_os("SCE_REQUIRE_TOOLS").is_none(),
-            "SCE_REQUIRE_TOOLS is set and `{tool}` is missing"
-        );
-        eprintln!("skipped: `{tool}` is not installed");
+        skip(&format!("`{tool}` is missing"));
     }
     present
+}
+
+/// Say that a lane did not run, by `why`: a failure where the lane claims it ran.
+fn skip(why: &str) {
+    assert!(
+        std::env::var_os("SCE_REQUIRE_TOOLS").is_none(),
+        "SCE_REQUIRE_TOOLS is set and {why}"
+    );
+    eprintln!("skipped: {why}");
 }
 
 /// The shared library this crate builds, which the lanes load. A test binary links the Rust library
@@ -420,23 +431,16 @@ fn the_scenario_replays_from_kotlin() {
     if !have("java", "-version") {
         return;
     }
-    let lib =
-        Path::new(MANIFEST).join("../../kotlin/mls-replay/build/install/sce-kotlin-mls-replay/lib");
-    let built = std::fs::read_dir(&lib).is_ok_and(|entries| entries.count() > 0);
-    if !built {
-        assert!(
-            std::env::var_os("SCE_REQUIRE_TOOLS").is_none(),
-            "SCE_REQUIRE_TOOLS is set and {} is not built (`./gradlew :sce-kotlin-mls-replay:installDist`)",
-            lib.display()
-        );
-        eprintln!("skipped: {} is not built", lib.display());
-        return;
-    }
+    let checkout = Path::new(MANIFEST).join("../../..");
+    let jars = match kotlin_product::jars(&checkout, "backends/kotlin/mls-replay", None) {
+        Ok(jars) => jars,
+        Err(why) => return skip(&why),
+    };
     let library = library();
     replay_in(
         Command::new("java")
             .arg("-cp")
-            .arg(lib.join("*"))
+            .arg(std::env::join_paths(jars).expect("a jar's path holds no separator"))
             .arg("com.sce.mls.ReplayKt")
             .arg(&library)
             .arg(scenario_path()),

@@ -47,6 +47,7 @@ pub mod hostile_document;
 pub mod integration_channels;
 pub mod journal_machine;
 pub mod kotlin;
+pub mod kotlin_product;
 pub mod lane_corpus;
 pub mod ledger;
 pub mod materialized;
