@@ -594,8 +594,12 @@ const HELD: &str = "the server's state is never left mid-update: nothing in it p
 /// One client's mailbox and presence.
 struct Client {
     /// The incarnation this mailbox numbers in (section 22.3): drawn when the entry was made with
-    /// its mailbox empty, so an entry removed and made again numbers anew in another.
+    /// its mailbox empty, so an entry removed and made again numbers anew in another, as does the
+    /// mailbox of an instance whose next incarnation was confirmed ([`Mailboxes::stand_under`]).
     epoch: String,
+    /// The latest incarnation of its instance's membership an exchange was admitted under;
+    /// `None` before one, and for a client that is no instance.
+    under: Option<u64>,
     /// The envelopes not yet acknowledged, by number, oldest first; the numbers are consecutive.
     entries: VecDeque<(u64, Vec<u8>)>,
     /// The member of a group each entry that names one is for, by the entry's number
@@ -620,6 +624,7 @@ impl Client {
     fn new(epoch: String) -> Self {
         Client {
             epoch,
+            under: None,
             entries: VecDeque::new(),
             members: BTreeMap::new(),
             version: None,
@@ -766,6 +771,32 @@ impl Mailboxes {
                 let epoch = draw_epoch().map_err(|_| NoEntry::Unrandom)?;
                 Ok(vacant.insert(Client::new(epoch)))
             }
+        }
+    }
+
+    /// An exchange of the instance `name` was admitted under `incarnation` of its membership,
+    /// which stood, or which the exchange `confirmed`. A mailbox filled for the incarnation before
+    /// it is let go of, and numbers anew in `epoch`: what was sent to one incarnation is never given
+    /// to the next, which may act for another person (docs/adr/0116, D1). What a session put in the
+    /// mailbox before any exchange of an incarnation that stood reached it stays. An incarnation
+    /// before the latest changes nothing. A durable client's outbox ends in the store
+    /// ([`Outboxes::open`]).
+    fn stand_under(&self, name: &str, incarnation: u64, confirmed: bool, epoch: String) {
+        let mut clients = self.lock();
+        // The exchange is in flight, so its entry is held; one whose connection closed meanwhile
+        // may have been the last to hold it, and it then held nothing.
+        let Some(client) = clients.get_mut(name) else {
+            return;
+        };
+        if client.under >= Some(incarnation) {
+            return;
+        }
+        let last = client.under.replace(incarnation);
+        if last.is_some() || confirmed {
+            client.entries.clear();
+            client.members.clear();
+            client.next = 1;
+            client.epoch = epoch;
         }
     }
 
@@ -1355,6 +1386,24 @@ async fn tell_member(
     tokio::task::spawn_blocking(move || host.deliver_member(&member, events, judged))
         .await
         .unwrap_or(Durability::NotDurable)
+}
+
+/// Whether the store holds the instance `member` as a member under `incarnation` still, the person
+/// it acts for among it; `None` when the store does not answer. The lease is not read: the exchange
+/// that asks renewed it, and is the instance's presence while it is held.
+async fn stands_under(shared: &Shared, member: &str, incarnation: u64) -> Option<bool> {
+    let store = Arc::clone(&shared.members.get()?.store);
+    let member = member.to_string();
+    let held = tokio::task::spawn_blocking(move || store.membership(&member))
+        .await
+        .ok()?
+        .ok()?;
+    Some(held.member.is_some_and(|held| {
+        held.incarnation == incarnation
+            && held
+                .delegation
+                .is_none_or(|delegation| unix_millis() < delegation.until_ms)
+    }))
 }
 
 /// Wait until the host reported durable a checkpoint above `sealed`, at most `bound`. Whether it
@@ -2125,6 +2174,14 @@ async fn exchange(shared: Arc<Shared>, request: Request<Incoming>, came: Came) -
                     };
                 }
                 Asked::Under { incarnation, mark } => {
+                    let Ok(epoch) = draw_epoch() else {
+                        return shared.shed(
+                            ServerShed::RandomSource,
+                            ResponseStatus::ServiceUnavailable,
+                            settings.retry_after,
+                        );
+                    };
+                    let mailboxes = Arc::clone(&shared.mailboxes);
                     let key = signed_by.clone();
                     let proof = body.to_vec();
                     let reads_people = people.is_some();
@@ -2158,15 +2215,26 @@ async fn exchange(shared: Arc<Shared>, request: Request<Incoming>, came: Came) -
                             };
                             (edge.confirm(&confirming, now)?, true)
                         };
+                        let confirmed = match judged {
+                            Proved::Judged(sce_rust_session_store::Admission::Current {
+                                ..
+                            }) => Some(false),
+                            Proved::Judged(sce_rust_session_store::Admission::Confirmed {
+                                ..
+                            }) => Some(true),
+                            _ => None,
+                        };
+                        // Here, and not once the answer is back: an exchange whose connection
+                        // closed meanwhile has confirmed its incarnation all the same.
+                        if let Some(confirmed) = confirmed {
+                            mailboxes.stand_under(&member, incarnation, confirmed, epoch);
+                        }
                         // docs/adr/0116, D1 and D3: the person the incarnation the exchange was
                         // taken in under acts for, as the store holds it, which every event its
                         // envelopes raise carries; a delegation is bound only where the program
                         // keeps the people behind instances.
-                        let acting = match judged {
-                            Proved::Judged(
-                                sce_rust_session_store::Admission::Current { .. }
-                                | sce_rust_session_store::Admission::Confirmed { .. },
-                            ) if reads_people => store
+                        let acting = match confirmed {
+                            Some(_) if reads_people => store
                                 .membership(&member)?
                                 .member
                                 .filter(|held| held.incarnation == incarnation)
@@ -2192,11 +2260,20 @@ async fn exchange(shared: Arc<Shared>, request: Request<Incoming>, came: Came) -
                         Ok(Ok((
                             Proved::Judged(sce_rust_session_store::Admission::Confirmed {
                                 mark,
+                                undelivered,
                                 ..
                             }),
                             with_proof,
                             acting,
                         ))) => {
+                            // docs/adr/0109, D16: what the last incarnation's outbox still owed was
+                            // let go of as an expiry lets an entry go.
+                            if undelivered > 0 {
+                                shared
+                                    .front
+                                    .metrics()
+                                    .count(Counter::OutboxExpiries, undelivered);
+                            }
                             // A body that was a proof of a person carries no envelope.
                             proof_taken = with_proof;
                             Some(judgement(mark, true, acting))
@@ -2258,6 +2335,7 @@ async fn exchange(shared: Arc<Shared>, request: Request<Incoming>, came: Came) -
     // docs/adr/0109, D15: the acknowledgement is committed through the pool's committer with the
     // checkpoints handed meanwhile, and waits for that commit, so it runs on the blocking pool
     // rather than on the runtime's workers.
+    let incarnation = judged.as_ref().map(|judged| judged.incarnation);
     let durable_outboxes = shared.mailboxes.outboxes_of(&name).cloned();
     if let Some(outboxes) = &durable_outboxes {
         let now = unix_millis();
@@ -2272,13 +2350,13 @@ async fn exchange(shared: Arc<Shared>, request: Request<Incoming>, came: Came) -
         let client = name.clone();
         let acked_in = acked_in.clone();
         let kept = tokio::task::spawn_blocking(move || {
-            let Ok(incarnation) = outboxes.open(&client, &drawn, now) else {
+            let Ok(numbered_in) = outboxes.open(&client, incarnation, &drawn, now) else {
                 return false;
             };
-            let acknowledges = ack > 0 && acked_in.as_deref() == Some(incarnation.as_str());
+            let acknowledges = ack > 0 && acked_in.as_deref() == Some(numbered_in.as_str());
             !acknowledges
                 || outboxes
-                    .acknowledge(&client, &incarnation, ack, now)
+                    .acknowledge(&client, &numbered_in, ack, now)
                     .is_ok()
         })
         .await
@@ -2301,7 +2379,6 @@ async fn exchange(shared: Arc<Shared>, request: Request<Incoming>, came: Came) -
     } else {
         taken_apart(split_sequence(&body), version)
     };
-    let incarnation = judged.as_ref().map(|judged| judged.incarnation);
     let (ends, live) = match (shared.subscriptions.get(), incarnation) {
         _ if subscribes.is_empty() => (Vec::new(), Vec::new()),
         // docs/adr/0152, D9: a subscription is served only over a binding whose requests and
@@ -2509,6 +2586,23 @@ async fn exchange(shared: Arc<Shared>, request: Request<Incoming>, came: Came) -
         let room = settings.max_response_bytes.saturating_sub(body.len());
         body.extend(subscriptions::carry(source, &ends, owes, room, version));
     }
+    // docs/adr/0116, D1: what the exchange carries was read after its incarnation was judged, and
+    // a held one may have waited long since. Were it ended then, what was read may be the next
+    // incarnation's, so it is judged again now that nothing more is read; one that carries nothing
+    // gives nothing away.
+    if let Some(incarnation) = incarnation.filter(|_| !body.is_empty()) {
+        match stands_under(&shared, &name, incarnation).await {
+            Some(true) => {}
+            Some(false) => return fenced(&shared, answered.as_ref()),
+            None => {
+                return shared.shed(
+                    ServerShed::Store,
+                    ResponseStatus::ServiceUnavailable,
+                    settings.retry_after,
+                )
+            }
+        }
+    }
     // §mesh-22.2: the body is the unacknowledged envelopes it carries as a CBOR sequence,
     // `Sce-Mesh-First` numbers its first (absent when it is empty), and every `200` names its
     // incarnation; the value envelopes after them are numbered by nothing.
@@ -2665,6 +2759,7 @@ mod tests {
 
     use super::*;
 
+    mod incarnations;
     mod waiting;
 
     /// §mesh-22.1: a server serves both versions of the binding and refuses any other at the path.

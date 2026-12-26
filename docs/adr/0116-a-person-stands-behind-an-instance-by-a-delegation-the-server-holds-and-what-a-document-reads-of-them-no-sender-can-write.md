@@ -12,6 +12,7 @@
   (section "Amendment of 2026-12-25"); items 8, 10 and 11 of "Decided while landing step 5" are extended there.
 - Amended (2026-12-26): a document may say a revocation, which its session's write ends (D6; ADR 0238, order step 8,
   item 14).
+- Amended (2026-12-27): the write that confirms an incarnation is what ends the outbox of the one before it (D1).
 - Written under the owner's standing rule (the most long-term correct structure, textbook in its foundations, cost
   ignored) and the owner's scope rule of 2026-11-22: built on the backend a consumer needs, Rust first; the contract is
   general; what is special to one application stays in the application.
@@ -58,6 +59,13 @@ incarnation with none acts for nobody, which is a value (`null`) and never a def
 Logging in, logging out and a change of person are each a new incarnation. What was sent to the last one, its answers
 and its outbox, ends with it and is never given to the next: two people at one device would otherwise read each other's
 mail. (OWASP's guidance, that a session's id is renewed when its privilege changes, is the same rule.)
+
+(Amended 2026-12-27.) The outbox ends in the write that confirms the next incarnation, as the member before it does. It
+was left to the sweep of the members whose lease ended (ADR 0113 D4), which never sees one that was replaced, so the
+person who came next was handed what the one before was owed. A process that holds what it read of an outbox reads it
+again for a later incarnation, and a mailbox kept in memory under a `transport` receipt starts empty for one. The other
+way is closed as well: an exchange that carries anything is judged once more after it was read, so one held under an
+incarnation that ended meanwhile is fenced and not given what the next one is sent.
 
 **Invariant 12 of §10.9**: what a machine reads of a person comes from the delegation its own server holds for the link
 the event came on, and from no field of an envelope.

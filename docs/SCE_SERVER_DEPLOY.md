@@ -266,7 +266,9 @@ What these mean for an operator:
 - **A durable outbox expires.** An entry kept longer than `retain_ms` without its client acknowledging it is deleted
   by `Pool::expire`, which the clock loop calls on its schedule; the program is told (`PoolError::OutboxExpired`), and
   the session that sent it is told at its next run as row 15 (`outboundStaleDrop`). Choose `retain_ms` as the longest
-  a client may be gone and still be owed what was sent to it.
+  a client may be gone and still be owed what was sent to it. An instance's outbox (section 2.5) ends sooner, with the
+  incarnation it was filled for: once its lease ended (`Pool::end_members`), or by the write that confirms the
+  instance's next one, whose sessions are told the same way and whose entries `sce_pool_outbox_expiries` counts.
 - **A client costs a stated bound** (ADR 0109, D1). A client's entry is removed once its mailbox is empty, no
   exchange of it is in flight and it is not ready, so the names that make one exchange and go away are forgotten
   `absence_ms` after; `max_clients` bounds the entries held at once, and a name past it is answered `503` with

@@ -324,6 +324,70 @@ impl Records {
         self.entries.range(from..=to).map(|(_, entry)| entry)
     }
 
+    /// What [`SessionStore::expire`] does to the outbox of `client`.
+    fn expire(&mut self, client: &str, before_ms: u64, limit: usize) -> Expiry {
+        let old: Vec<OutboxEntry> = self
+            .entries_of(client)
+            .filter(|entry| entry.at_ms < before_ms)
+            .take(limit)
+            .cloned()
+            .collect();
+        let mut expiry = Expiry::default();
+        for entry in old {
+            let place = (client.to_string(), entry.number);
+            self.entries.remove(&place);
+            // A note is for the session of the machine that sent the entry, while the store holds
+            // it: one that ended has no next run.
+            let machine = self.senders.remove(&place).unwrap_or_default();
+            let noted = entry
+                .sender
+                .as_deref()
+                .map(|sender| session(&machine, sender))
+                .filter(|sender| self.sessions.contains_key(sender));
+            if let Some(sender) = noted {
+                let id = self.next_number();
+                self.notes.insert(
+                    id,
+                    NoteRow {
+                        session: sender.clone(),
+                        note: Note {
+                            id,
+                            client: client.to_string(),
+                            number: entry.number,
+                            at_ms: entry.at_ms,
+                            envelope: entry.envelope.clone(),
+                        },
+                    },
+                );
+                if let Some(stored) = self.sessions.get_mut(&sender) {
+                    stored.earliest_due = Some(rules::DUE_AT_ONCE);
+                }
+            }
+            expiry.expired.push(Expired {
+                client: client.to_string(),
+                entry,
+            });
+        }
+        let empty = self.entries_of(client).next().is_none();
+        let untouched = self
+            .heads
+            .get(client)
+            .is_some_and(|head| head.touched_ms < before_ms);
+        if empty && untouched {
+            self.heads.remove(client);
+            expiry.closed = true;
+        }
+        expiry
+    }
+
+    /// End the outbox of `client`, a member another incarnation now stands for: every envelope it
+    /// still owes is let go as [`Self::expire`] lets one go, and it is closed. Answers how many
+    /// those were.
+    fn end_outbox(&mut self, client: &str) -> u64 {
+        let owed = self.expire(client, u64::MAX, usize::MAX).expired.len();
+        u64::try_from(owed).unwrap_or(u64::MAX)
+    }
+
     /// What [`SessionStore::write`] does to the session of `machine` that `key` names, on these
     /// records: nothing unless the rules admit it and the bytes of each of its facts could be made.
     fn write(
@@ -1223,59 +1287,7 @@ impl SessionStore for MemoryStore {
     }
 
     fn expire(&self, client: &str, before_ms: u64, limit: usize) -> Result<Expiry, Failure> {
-        let mut records = self.records();
-        let old: Vec<OutboxEntry> = records
-            .entries_of(client)
-            .filter(|entry| entry.at_ms < before_ms)
-            .take(limit)
-            .cloned()
-            .collect();
-        let mut expiry = Expiry::default();
-        for entry in old {
-            let place = (client.to_string(), entry.number);
-            records.entries.remove(&place);
-            // A note is for the session of the machine that sent the entry, while the store holds
-            // it: one that ended has no next run.
-            let machine = records.senders.remove(&place).unwrap_or_default();
-            let noted = entry
-                .sender
-                .as_deref()
-                .map(|sender| session(&machine, sender))
-                .filter(|sender| records.sessions.contains_key(sender));
-            if let Some(sender) = noted {
-                let id = records.next_number();
-                records.notes.insert(
-                    id,
-                    NoteRow {
-                        session: sender.clone(),
-                        note: Note {
-                            id,
-                            client: client.to_string(),
-                            number: entry.number,
-                            at_ms: entry.at_ms,
-                            envelope: entry.envelope.clone(),
-                        },
-                    },
-                );
-                if let Some(stored) = records.sessions.get_mut(&sender) {
-                    stored.earliest_due = Some(rules::DUE_AT_ONCE);
-                }
-            }
-            expiry.expired.push(Expired {
-                client: client.to_string(),
-                entry,
-            });
-        }
-        let empty = records.entries_of(client).next().is_none();
-        let untouched = records
-            .heads
-            .get(client)
-            .is_some_and(|head| head.touched_ms < before_ms);
-        if empty && untouched {
-            records.heads.remove(client);
-            expiry.closed = true;
-        }
-        Ok(expiry)
+        Ok(self.records().expire(client, before_ms, limit))
     }
 
     fn notes(&self, key: &str) -> Result<Vec<Note>, Failure> {
@@ -1407,7 +1419,11 @@ impl MembershipStore for MemoryStore {
             terms,
             now_ms,
         );
-        let admission = judged.admission();
+        let undelivered = match judged {
+            Judged::Confirm { .. } => records.end_outbox(member),
+            Judged::Renew { .. } | Judged::Refuse(_) => 0,
+        };
+        let admission = judged.admission(undelivered);
         match judged {
             Judged::Renew { member: renewed } => {
                 records.members.insert(member.to_string(), renewed);

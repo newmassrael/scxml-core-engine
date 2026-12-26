@@ -1153,65 +1153,7 @@ impl SessionStore for SqliteStore {
     fn expire(&self, client: &str, before_ms: u64, limit: usize) -> Result<Expiry, Failure> {
         let mut connection = self.writing()?;
         let transaction = begin(&mut connection)?;
-        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
-        let old = {
-            let mut statement = transaction.prepare_cached(
-                "SELECT number, at_ms, sender, envelope, machine FROM outbox_entries \
-                 WHERE client = ?1 AND at_ms < ?2 ORDER BY number LIMIT ?3",
-            )?;
-            let rows = statement.query_map((client, moment(before_ms), limit), |row| {
-                Ok((entry_row(row)?, row.get::<_, String>(4)?))
-            })?;
-            rows.collect::<rusqlite::Result<Vec<(OutboxEntry, String)>>>()?
-        };
-        let mut expiry = Expiry::default();
-        for (entry, machine) in old {
-            transaction
-                .prepare_cached("DELETE FROM outbox_entries WHERE client = ?1 AND number = ?2")?
-                .execute((client, entry.number))?;
-            // A note is written for a session the store holds, of the machine that sent the
-            // entry: one that ended has no next run.
-            let noted = match &entry.sender {
-                Some(sender) if version_of(&transaction, &machine, sender)? != 0 => Some(sender),
-                _ => None,
-            };
-            if let Some(sender) = noted {
-                let id = next_number(&transaction)?;
-                transaction
-                    .prepare_cached(
-                        "INSERT INTO outbox_notes \
-                         (id, machine, session, client, number, at_ms, envelope) \
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                    )?
-                    .execute((
-                        id,
-                        machine.as_str(),
-                        sender,
-                        client,
-                        entry.number,
-                        entry.at_ms,
-                        &entry.envelope,
-                    ))?;
-                transaction
-                    .prepare_cached(
-                        "UPDATE sessions SET earliest_due = ?3 WHERE machine = ?1 AND session = ?2",
-                    )?
-                    .execute((machine.as_str(), sender, rules::DUE_AT_ONCE))?;
-            }
-            expiry.expired.push(Expired {
-                client: client.to_string(),
-                entry,
-            });
-        }
-        let left: i64 = transaction
-            .prepare_cached("SELECT count(*) FROM outbox_entries WHERE client = ?1")?
-            .query_row((client,), |row| row.get(0))?;
-        if left == 0 {
-            let closed = transaction
-                .prepare_cached("DELETE FROM outbox_heads WHERE client = ?1 AND touched_ms < ?2")?
-                .execute((client, moment(before_ms)))?;
-            expiry.closed = closed == 1;
-        }
+        let expiry = expire_in(&transaction, client, before_ms, limit)?;
         transaction.commit()?;
         Ok(expiry)
     }
@@ -1761,6 +1703,84 @@ fn append_in(
         });
     }
     Ok(appended)
+}
+
+/// What [`SessionStore::expire`] does to the outbox of `client`, in the transaction `connection`
+/// holds.
+fn expire_in(
+    connection: &Connection,
+    client: &str,
+    before_ms: u64,
+    limit: usize,
+) -> rusqlite::Result<Expiry> {
+    let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+    let old = {
+        let mut statement = connection.prepare_cached(
+            "SELECT number, at_ms, sender, envelope, machine FROM outbox_entries \
+             WHERE client = ?1 AND at_ms < ?2 ORDER BY number LIMIT ?3",
+        )?;
+        let rows = statement.query_map((client, moment(before_ms), limit), |row| {
+            Ok((entry_row(row)?, row.get::<_, String>(4)?))
+        })?;
+        rows.collect::<rusqlite::Result<Vec<(OutboxEntry, String)>>>()?
+    };
+    let mut expiry = Expiry::default();
+    for (entry, machine) in old {
+        connection
+            .prepare_cached("DELETE FROM outbox_entries WHERE client = ?1 AND number = ?2")?
+            .execute((client, entry.number))?;
+        // A note is written for a session the store holds, of the machine that sent the
+        // entry: one that ended has no next run.
+        let noted = match &entry.sender {
+            Some(sender) if version_of(connection, &machine, sender)? != 0 => Some(sender),
+            _ => None,
+        };
+        if let Some(sender) = noted {
+            let id = next_number(connection)?;
+            connection
+                .prepare_cached(
+                    "INSERT INTO outbox_notes \
+                     (id, machine, session, client, number, at_ms, envelope) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                )?
+                .execute((
+                    id,
+                    machine.as_str(),
+                    sender,
+                    client,
+                    entry.number,
+                    entry.at_ms,
+                    &entry.envelope,
+                ))?;
+            connection
+                .prepare_cached(
+                    "UPDATE sessions SET earliest_due = ?3 WHERE machine = ?1 AND session = ?2",
+                )?
+                .execute((machine.as_str(), sender, rules::DUE_AT_ONCE))?;
+        }
+        expiry.expired.push(Expired {
+            client: client.to_string(),
+            entry,
+        });
+    }
+    let left: i64 = connection
+        .prepare_cached("SELECT count(*) FROM outbox_entries WHERE client = ?1")?
+        .query_row((client,), |row| row.get(0))?;
+    if left == 0 {
+        let closed = connection
+            .prepare_cached("DELETE FROM outbox_heads WHERE client = ?1 AND touched_ms < ?2")?
+            .execute((client, moment(before_ms)))?;
+        expiry.closed = closed == 1;
+    }
+    Ok(expiry)
+}
+
+/// End the outbox of `client`, a member another incarnation now stands for, in the transaction
+/// `connection` holds: every envelope it still owes is let go as [`expire_in`] lets one go, and it
+/// is closed. Answers how many those were.
+fn end_outbox(connection: &Connection, client: &str) -> rusqlite::Result<u64> {
+    let owed = expire_in(connection, client, u64::MAX, usize::MAX)?;
+    Ok(u64::try_from(owed.expired.len()).unwrap_or(u64::MAX))
 }
 
 /// An outbox entry from its columns, read in the order `number, at_ms, sender, envelope`.
@@ -2777,8 +2797,11 @@ impl MembershipStore for SqliteStore {
             terms,
             now_ms,
         );
-        match &judged {
-            Judged::Renew { member: renewed } => put_member(&transaction, member, renewed)?,
+        let undelivered = match &judged {
+            Judged::Renew { member: renewed } => {
+                put_member(&transaction, member, renewed)?;
+                0
+            }
             Judged::Confirm {
                 member: confirmed,
                 ended,
@@ -2790,11 +2813,12 @@ impl MembershipStore for SqliteStore {
                 if let Some(ended) = ended {
                     end_subscriptions(&transaction, *ended)?;
                 }
+                end_outbox(&transaction, member)?
             }
-            Judged::Refuse(_) => {}
-        }
+            Judged::Refuse(_) => 0,
+        };
         transaction.commit()?;
-        Ok(judged.admission())
+        Ok(judged.admission(undelivered))
     }
 
     fn membership(&self, member: &str) -> Result<Membership, Failure> {
