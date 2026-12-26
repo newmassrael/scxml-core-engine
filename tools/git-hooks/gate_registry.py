@@ -1034,7 +1034,8 @@ PEAK_MEASURED: dict[str, str] = {
     "workspace-compiles": "14,642 and 14,194 MB needed at the peak of two runs "
                           "of its unit on eight cores (bx, 2026-12-25, the "
                           "second in a landing), 15,922 and 15,851 MB charged "
-                          "with what the kernel can take back",
+                          "with what the kernel can take back; 15.5 GB needed "
+                          "in the landing of 2026-12-26",
 }
 
 # `parallelism` and `inputs` take their marks from `gate_table.py`, where
