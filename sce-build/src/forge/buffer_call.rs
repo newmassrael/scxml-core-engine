@@ -101,8 +101,8 @@ impl ReturnedBuffer {
     }
 }
 
-/// One argument of a call that is the whole of an expression
-/// ([`WholeCall`]).
+/// One argument of a call that is the whole of an expression ([`WholeCall`],
+/// `forge::generator::WholeListCall`).
 #[derive(Debug, Clone)]
 pub struct WholeCallArgument {
     /// The argument as written.
@@ -112,6 +112,20 @@ pub struct WholeCallArgument {
 }
 
 impl WholeCallArgument {
+    /// Each of `args`, the arguments of the call that is the whole of
+    /// `expression`, trimmed. `None` where one has no place in it.
+    pub fn each(expression: &str, args: &[TypedExpr]) -> Option<Vec<Self>> {
+        args.iter()
+            .map(|arg| {
+                let at = arg.span.clone()?;
+                Some(Self {
+                    written: expression.get(at.clone())?.to_string(),
+                    at,
+                })
+            })
+            .collect()
+    }
+
     /// `refusal`, raised while the argument alone was read, placed where the
     /// argument stands in the expression that holds the call.
     pub fn within(&self, mut refusal: Refusal) -> Refusal {
@@ -143,20 +157,10 @@ pub fn whole_call<'i>(expr: &str, imports: &'i [ImportContext]) -> Option<WholeC
     let ast = parse_to_ast(written).ok()?;
     let (alias, args) = named_call(&ast)?;
     let (imp, returned) = callee(imports, alias)?;
-    let args = args
-        .iter()
-        .map(|arg| {
-            let at = arg.span.clone()?;
-            Some(WholeCallArgument {
-                written: written.get(at.clone())?.to_string(),
-                at,
-            })
-        })
-        .collect::<Option<Vec<_>>>()?;
     Some(WholeCall {
         imp,
         returned,
-        args,
+        args: WholeCallArgument::each(written, args)?,
     })
 }
 

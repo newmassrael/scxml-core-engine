@@ -6135,12 +6135,17 @@ fn string_for_a_bytes_parameter<'a>(
 /// address "of no type this document establishes" — no mention of the
 /// name, and no near miss offered (measured 2026-09-23).
 pub fn resolve(expr: &str, ctx: &TypeCtx<'_>) -> Result<TypedExpr, Refusal> {
+    resolve_at(expr, ctx, Position::Operand)
+}
+
+/// [`resolve`] of an expression that stands at `position`.
+fn resolve_at(expr: &str, ctx: &TypeCtx<'_>, position: Position) -> Result<TypedExpr, Refusal> {
     let expr = expr.trim();
     if expr.is_empty() {
         return Err(ExprError::Empty { what: "expression" }.at(None));
     }
     let mut ast = parse_to_ast(expr)?;
-    resolve_names(&mut ast, ctx, expr, Position::Operand)?;
+    resolve_names(&mut ast, ctx, expr, position)?;
     Ok(ast)
 }
 
@@ -6153,16 +6158,48 @@ pub fn resolve(expr: &str, ctx: &TypeCtx<'_>) -> Result<TypedExpr, Refusal> {
 /// Emitter-specific refusals are not reached: they belong to the backend
 /// that lowers the expression, and a backend that does not lower the
 /// document says so itself.
-pub(crate) fn judge_into(
+pub fn judge_into(
     expr: &str,
     ctx: &TypeCtx<'_>,
     expected: Expected,
 ) -> Result<InferredType, Refusal> {
+    judge_at(expr, ctx, expected, Position::Operand)
+}
+
+/// [`judge_into`] of an expression that stands at `position`.
+fn judge_at(
+    expr: &str,
+    ctx: &TypeCtx<'_>,
+    expected: Expected,
+    position: Position,
+) -> Result<InferredType, Refusal> {
     let expr = expr.trim();
-    let mut ast = resolve(expr, ctx)?;
+    let mut ast = resolve_at(expr, ctx, position)?;
     let ty = ast.ty;
     judge_value(&mut ast, expected, expr)?;
     Ok(ty)
+}
+
+/// [`judge_into`] of the argument [`transpile_argument`] lowers for a
+/// parameter `param` says the type of: the same document refused in the same
+/// words, and nothing a target alone lacks. For a caller that tells the two
+/// apart (the emitter's `forge::static_js_algorithm`).
+pub fn judge_argument(
+    written: &str,
+    ctx: &TypeCtx<'_>,
+    param: Expected,
+) -> Result<InferredType, Refusal> {
+    let position = match param.ty() {
+        InferredType::Str => match record_text_place(&parse_to_ast(written.trim())?, ctx) {
+            Some(path) if reads_an_element(&path) => Position::LentRecordText,
+            // Lent by its name, which is judged where the record is read.
+            Some(_) => return Ok(InferredType::Str),
+            None => Position::Copied,
+        },
+        InferredType::Record(_) => Position::RecordArgument,
+        _ => Position::Operand,
+    };
+    judge_at(written, ctx, param, position)
 }
 
 /// [`judge_into`]'s tree rather than its type: resolved, judged, and typed

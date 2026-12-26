@@ -80,9 +80,7 @@ use std::collections::HashMap;
 use crate::forge::composed_lowering::RUST_STORAGE;
 use crate::forge::error::{ForgeError, GenerateError};
 use crate::forge::map_order::RustOrder;
-use crate::forge::model::{
-    AlgorithmBinding, AlgorithmModel, AlgorithmStmt, AlgorithmValueType, SceType,
-};
+use crate::forge::model::{AlgorithmBinding, AlgorithmModel, AlgorithmValueType, SceType};
 use crate::forge::value_type::MapOrder;
 
 /// How a key or a value of a map that is no text and no byte string is
@@ -284,9 +282,8 @@ impl RustAlgorithmMaps {
     /// the imported algorithms the body may call that take one; `comparisons`
     /// are the algorithms the document imports, which an order names one of.
     /// Refused by name: a part `part` does not spell, a map local whose text
-    /// or byte string states no bound, a map return that is not one local
-    /// returned by its name, and an order whose comparison takes its caller's
-    /// seed.
+    /// or byte string states no bound, and an order whose comparison takes its
+    /// caller's seed.
     pub fn of(
         m: &AlgorithmModel,
         part: PartSpelling<'_>,
@@ -377,31 +374,9 @@ impl RustAlgorithmMaps {
             .into_iter()
             .filter(|(_, ty)| ty.map_key().is_some())
             .collect();
-        // The local a map return returns, by its name at every return.
-        if m.signature
-            .return_type
-            .as_ref()
-            .is_some_and(|ty| ty.map_key().is_some())
-        {
-            let mut returned = Vec::new();
-            returned_names(&m.body, &mut returned);
-            let output = match returned.as_slice() {
-                [first, rest @ ..]
-                    if rest.iter().all(|name| name == first)
-                        && map_locals.iter().any(|(name, _)| *name == first.as_str()) =>
-                {
-                    first.clone()
-                }
-                _ => {
-                    return Err(refused(
-                        "returns a map that is not one map local, named at every \
-                         <sce:return>"
-                            .to_string(),
-                    ))
-                }
-            };
-            maps.output = Some(output);
-        }
+        // The local a map return returns, by its name at every return, which the
+        // judge held them to.
+        maps.output = crate::forge::algorithm_types::map_output(m).map(str::to_string);
         // A working local follows the owned storage of the map its seed is
         // drawn from: the first map lent, or else the destination.
         if maps.working_storage.is_none() && maps.output.is_some() {
@@ -681,11 +656,6 @@ impl RustAlgorithmMaps {
         Some(format!("{}: &mut {}", local(name), held.ty))
     }
 
-    /// The local the body returns, by its declared name.
-    pub fn output(&self) -> Option<&str> {
-        self.output.as_deref()
-    }
-
     /// The alias of the enum the local `name` holds a value of: what a
     /// statement's `outcome` names.
     pub fn outcome_alias(&self, name: &str) -> Option<&str> {
@@ -889,48 +859,6 @@ fn order_key(key_type: &AlgorithmValueType, key: &str) -> (String, String) {
 /// holds them in the value, since a run is lent to one map.
 fn owned_storage(storage: &str) -> String {
     format!("<{storage} as {RUST_ALGORITHM_MAP_CRATE}::MapStorage>::Owned")
-}
-
-/// Every name a `<sce:return>` of `stmts` returns, nested bodies included, in
-/// document order.
-fn returned_names(stmts: &[AlgorithmStmt], into: &mut Vec<String>) {
-    for stmt in stmts {
-        match stmt {
-            AlgorithmStmt::Return {
-                expr: Some(expr), ..
-            } => into.push(expr.trim().to_string()),
-            AlgorithmStmt::If {
-                then_body,
-                else_body,
-                ..
-            } => {
-                returned_names(then_body, into);
-                if let Some(else_body) = else_body {
-                    returned_names(else_body, into);
-                }
-            }
-            AlgorithmStmt::While { body, .. } | AlgorithmStmt::Foreach { body, .. } => {
-                returned_names(body, into);
-            }
-            AlgorithmStmt::Return { expr: None, .. }
-            | AlgorithmStmt::Var { .. }
-            | AlgorithmStmt::RecordVar { .. }
-            | AlgorithmStmt::RecordFromCall { .. }
-            | AlgorithmStmt::UnionVar { .. }
-            | AlgorithmStmt::UnionCopied { .. }
-            | AlgorithmStmt::Assign { .. }
-            | AlgorithmStmt::Append { .. }
-            | AlgorithmStmt::Put { .. }
-            | AlgorithmStmt::Remove { .. }
-            | AlgorithmStmt::Clear { .. }
-            | AlgorithmStmt::Call { .. }
-            | AlgorithmStmt::Require { .. }
-            | AlgorithmStmt::Graph(_)
-            | AlgorithmStmt::GraphSearch(_)
-            // docs/adr/0209, D2: no lane meets a static statement.
-            | AlgorithmStmt::Static(_) => {}
-        }
-    }
 }
 
 /// What a statement of a map writes into its `outcome`: the place, and the

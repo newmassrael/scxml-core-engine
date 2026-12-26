@@ -9073,7 +9073,7 @@ fn validate_and_enrich_imports(
                         }
                         Some(listed) => {
                             ctx.record_composed =
-                                Some(listed_record_unlowered(&full.name, &listed, *language));
+                                Some(listed_record_unlowered(&full.name, &listed));
                             None
                         }
                         None => {
@@ -11409,14 +11409,11 @@ fn listed_record_fields(
 }
 
 /// The refusal of a record whose schema `schema` holds the list fields
-/// `listed` by an algorithm of `language`, a backend that holds no such record
-/// yet ([`forge::codegen_matrix::ALGORITHM_LISTED_RECORD_BACKENDS`]): the
-/// field and its type, and the backends that hold one.
-fn listed_record_unlowered(
-    schema: &str,
-    listed: &[forge::generator::RecordListField],
-    language: generator::Language,
-) -> String {
+/// `listed` by an algorithm of a backend that holds no such record yet
+/// ([`forge::codegen_matrix::ALGORITHM_LISTED_RECORD_BACKENDS`]): the field and
+/// its type, and the backends that hold one. The route that asked is not named,
+/// since the Interpreter reads an algorithm's imports by this one too.
+fn listed_record_unlowered(schema: &str, listed: &[forge::generator::RecordListField]) -> String {
     let lowered: Vec<&str> = forge::codegen_matrix::ALGORITHM_LISTED_RECORD_BACKENDS
         .iter()
         .map(|backend| backend.canonical_name())
@@ -11426,9 +11423,8 @@ fn listed_record_unlowered(
     });
     format!(
         "{schema}: the field{field} holds a list, and an algorithm holds a record that holds \
-         a list on {} alone; no {} algorithm holds one yet (docs/adr/0086, section 7.3)",
-        lowered.join(", "),
-        language.canonical_name()
+         a list on {} alone (docs/adr/0086, section 7.3)",
+        lowered.join(", ")
     )
 }
 

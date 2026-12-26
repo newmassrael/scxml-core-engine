@@ -103,7 +103,7 @@ pub fn entry_variables(edges: &Place) -> Option<LoopVariables> {
 
 /// An expression a graph statement of an algorithm holds, with where it is
 /// written.
-pub(crate) type Written<'a> = (&'a str, Option<&'a AttributeSpelling>);
+pub type Written<'a> = (&'a str, Option<&'a AttributeSpelling>);
 
 /// The expressions the graph `decl` reads an entry of its `edges` by: its
 /// `tail`, its `head` and, where it declares one, its `weight`.

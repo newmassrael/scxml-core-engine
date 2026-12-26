@@ -205,7 +205,8 @@ impl Translator<'_> {
         dir: &Path,
         symbol: &str,
     ) -> Result<Callee, String> {
-        let resolved = Imports::resolve(&m.name, imports, dir).map_err(|e| e.to_string())?;
+        let resolved =
+            Imports::resolve(&m.name, imports, dir, &m.name).map_err(|e| e.error.to_string())?;
         static_js_algorithm::judge(m, &resolved).map_err(|e| e.to_string())?;
         let constants = self.constants(m)?;
         // The algorithms it calls, each written before it.
@@ -1099,10 +1100,10 @@ impl<'b> Body<'b, '_> {
         let mut args = Vec::with_capacity(call.args.len());
         for (arg, slot) in call.args.iter().zip(&slots.params) {
             let value = match slot.list() {
-                Some(param) => self.lent_list(arg, alias, param)?,
+                Some(param) => self.lent_list(&arg.written, alias, param)?,
                 None => {
                     let expected = slot.union().is_none().then(|| slot.inferred());
-                    self.computed(arg, proven, expected)?
+                    self.computed(&arg.written, proven, expected)?
                 }
             };
             args.push(value);

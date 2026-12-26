@@ -226,7 +226,8 @@ pub fn writing_map_walks(m: &AlgorithmModel) -> Vec<(&AlgorithmStmt, &str)> {
 /// The map local `m` returns, the one its first `<sce:return>` names, for an
 /// algorithm that returns a map or a set (docs/adr/0108, D5): the map its body
 /// builds in its caller's storage on a lane without a heap. `None` for one that
-/// returns no map.
+/// returns no map. That it is a map local, which every return names, is judged
+/// before a lane asks ([`crate::forge::algorithm_judgement::judge_algorithm_body`]).
 pub fn map_output(m: &AlgorithmModel) -> Option<&str> {
     m.signature.return_type.as_ref()?.map_key()?;
     let mut returned = None;

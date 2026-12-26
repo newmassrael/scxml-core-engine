@@ -9,8 +9,8 @@
 use crate::filters;
 pub use crate::forge::algorithm_types::AlgorithmTypes;
 use crate::forge::algorithm_types::{
-    algorithm_map_place, algorithm_union_case, each_algorithm_statement, map_locals, map_output,
-    optional_locals, order_record_fields, record_locals, writing_map_walks,
+    algorithm_map_place, algorithm_union_case, map_locals, map_output, optional_locals,
+    order_record_fields, record_locals, writing_map_walks,
 };
 use crate::forge::bit_layout::{BitSpan, Piece, Slot};
 use crate::forge::built_in_place::{c11_lends, c11_returned_in_place};
@@ -135,6 +135,7 @@ use crate::generator::{self, GeneratedOutput};
 use std::path::Path;
 
 mod admission_plan;
+pub(crate) mod algorithm_faults;
 mod arm_dispatch;
 mod c11_admission;
 pub(crate) use c11_admission::{
@@ -46895,30 +46896,7 @@ impl<'a> C11AlgorithmMaps<'a> {
         takes_seed: bool,
         seeded: &[&ImportContext],
     ) -> Result<Self, ForgeError> {
-        let refused = |what: String| -> ForgeError {
-            GenerateError::unsupported_at(
-                format!("algorithm '{}' {what} (docs/adr/0108, D4 and D8)", m.name),
-                m.source_location.clone(),
-            )
-            .into()
-        };
         let output = map_output(m);
-        if let Some(output) = output {
-            let mut every = Vec::new();
-            each_algorithm_statement(&m.body, &mut |s| {
-                if let AlgorithmStmt::Return { expr: Some(e), .. } = s {
-                    every.push(e.trim());
-                }
-            });
-            let local = map_locals(m).iter().any(|(name, _)| *name == output);
-            if !local || every.iter().any(|named| *named != output) {
-                return Err(refused(format!(
-                    "returns a map, and c11 builds the map an algorithm returns in its \
-                     caller's storage, so each <sce:return> names the one map local `{output}`, \
-                     the map built there"
-                )));
-            }
-        }
         let mut renames = Vec::new();
         let mut params = Vec::new();
         let mut starts = std::collections::HashMap::new();
@@ -47715,7 +47693,6 @@ fn lower_text_write(
     dest: &RecordField,
     ctx: &AlgorithmLowerCtx<'_>,
 ) -> Result<String, ForgeError> {
-    use crate::forge::error::ExprError;
     use crate::forge::types::InferredType;
     use crate::generator::Language;
     let lang = ctx.lang;
@@ -47744,34 +47721,8 @@ fn lower_text_write(
         };
         resolve_record(ctx.imports, alias, None, "<sce:set>").ok()
     };
-    let source = judge_text_write(rhs, dest, &record_of).map_err(|refusal| match refusal {
-        TextRefusal::Unreadable(refusal) => site.place(refusal),
-        TextRefusal::Shape(what) => {
-            let at = site.locate(Some(0..rhs.trim().len()));
-            let refusal: ForgeError = ExprError::UnsupportedConstruct {
-                construct: format!(
-                    "{what} written to the string field `{}` ({TEXT_WRITE_SOURCES})",
-                    dest.id
-                ),
-                observed: at.observed(),
-            }
-            .into();
-            at.place(refusal)
-        }
-        TextRefusal::TooLong { held, what } => {
-            let at = site.locate(Some(0..rhs.trim().len()));
-            let refusal: ForgeError = ExprError::TypeMismatch {
-                expected: format!(
-                    "a string of at most {bound} UTF-8 bytes (the bound of `{}`)",
-                    dest.id
-                ),
-                got: format!("{what} of up to {held} bytes"),
-                observed: at.observed(),
-            }
-            .into();
-            at.place(refusal)
-        }
-    })?;
+    let source = judge_text_write(rhs, dest, &record_of)
+        .map_err(|refusal| algorithm_faults::text_refused(refusal, dest, (rhs, spelling)))?;
     Ok(match source {
         TextSource::Literal => {
             let literal = expr::transpile_typed(
@@ -49567,15 +49518,6 @@ impl<'a> HeldMaps<'a> {
         match self {
             Self::C11(maps) => maps.call_storage.get(alias).cloned(),
             Self::Rust(_) => None,
-        }
-    }
-
-    /// The map local the body returns, built in the caller's destination
-    /// (docs/adr/0108, D5), by its declared name.
-    fn output(self) -> Option<&'a str> {
-        match self {
-            Self::C11(maps) => maps.output,
-            Self::Rust(maps) => maps.output(),
         }
     }
 }
@@ -51913,17 +51855,10 @@ fn lower_algorithm_stmt(
             // `val`, so its field update is a `copy`.
             let trimmed_target = target.trim();
             if records.contains_key(trimmed_target) {
-                let site = ExpressionSite::new(target, target_spelling.as_ref());
-                let at = site.locate(Some(0..trimmed_target.len()));
-                let refusal: ForgeError = crate::forge::error::ExprError::UnsupportedConstruct {
-                    construct: format!(
-                        "an assignment to the whole record `{trimmed_target}` (v1 updates a \
-                         record one field at a time: `{trimmed_target}.<field>`)"
-                    ),
-                    observed: at.observed(),
-                }
-                .into();
-                return Err(at.place(refusal));
+                return Err(algorithm_faults::whole_record_assigned((
+                    target,
+                    target_spelling.as_ref(),
+                )));
             }
             // A record of the optional's own schema, taken whole into it by its name
             // (`held = it`, docs/adr/0055, step 9): the name is the local itself, in
@@ -52274,7 +52209,6 @@ fn lower_algorithm_stmt(
             // pass. Rust already leaves at the first failure through `?`; this
             // is that shape on the backend that has no `?`.
             let target_key = target.trim();
-            let target_site = ExpressionSite::new(target, target_spelling.as_ref());
             let rhs_site = ExpressionSite::new(rhs, expr_spelling.as_ref());
             // The target must be a declared `<sce:var type="bytes">` or
             // `type="list<T>"` buffer. Codegen-time check (mirrors the
@@ -52282,19 +52216,11 @@ fn lower_algorithm_stmt(
             // lowering pass that has the buffer table). C11 then bounds every
             // append against the buffer's declared capacity; the other
             // backends carry the bound in the buffer type itself.
-            let buffer = match append_buffers.get(target_key) {
-                Some(decl) => decl,
-                None => {
-                    let mut candidates: Vec<String> = append_buffers.keys().cloned().collect();
-                    candidates.sort();
-                    let refusal: ForgeError =
-                        crate::forge::error::ValidationError::AlgorithmAppendTargetNotBuffer {
-                            target: target.clone(),
-                            candidates,
-                        }
-                        .into();
-                    return Err(target_site.locate(Some(0..target_key.len())).place(refusal));
-                }
+            let Some(buffer) = append_buffers.get(target_key) else {
+                return Err(algorithm_faults::append_to_no_buffer(
+                    (target, target_spelling.as_ref()),
+                    append_buffers.keys().map(String::as_str),
+                ));
             };
             let cap_n = buffer.cap;
             // C11's buffer is in storage its caller holds (docs/adr/0082): the
@@ -52336,21 +52262,11 @@ fn lower_algorithm_stmt(
                     // by name — there is no record expression, the rule a
                     // record return keeps (SCE_FORGE.md §4.12).
                     AlgorithmValueType::Record { alias } => {
-                        let name = rhs.trim();
-                        if records.get(name) != Some(alias) {
-                            let at = rhs_site.locate(Some(0..name.len()));
-                            let refusal: ForgeError =
-                                crate::forge::error::ExprError::UnsupportedConstruct {
-                                    construct: format!(
-                                        "an append to a list<record:{alias}> of something other \
-                                         than a record:{alias} parameter, local or foreach item \
-                                         (v1 appends a record by name)"
-                                    ),
-                                    observed: at.observed(),
-                                }
-                                .into();
-                            return Err(at.place(refusal));
-                        }
+                        let name = algorithm_faults::appended_record(
+                            alias,
+                            records.get(rhs.trim()).map(String::as_str),
+                            (rhs, expr_spelling.as_ref()),
+                        )?;
                         // The list keeps its own copy: a Rust record that holds
                         // text is cloned in, as the body may read it again.
                         let holds_text =
@@ -52362,26 +52278,11 @@ fn lower_algorithm_stmt(
                     // as a union is handed to a call (docs/adr/0099, "Still open"
                     // item 2): the list keeps its own value, a clone on Rust.
                     AlgorithmValueType::Union { alias } => {
-                        let name = rhs.trim();
-                        let same_union = unions
-                            .alias_of(name)
-                            .and_then(|held| unions.union(held))
-                            .zip(unions.union(alias))
-                            .is_some_and(|(held, listed)| held.identity == listed.identity);
-                        if !same_union {
-                            let at = rhs_site.locate(Some(0..name.len()));
-                            let refusal: ForgeError =
-                                crate::forge::error::ExprError::UnsupportedConstruct {
-                                    construct: format!(
-                                        "an append to a list<union:{alias}> of something other \
-                                         than a union:{alias} parameter, local or foreach item \
-                                         (a union is appended by the name that holds it)"
-                                    ),
-                                    observed: at.observed(),
-                                }
-                                .into();
-                            return Err(at.place(refusal));
-                        }
+                        let name = algorithm_faults::appended_union(
+                            alias,
+                            unions,
+                            (rhs, expr_spelling.as_ref()),
+                        )?;
                         // A union a C11 algorithm is lent is copied out of the
                         // place its pointer names (docs/adr/0175, D11).
                         if lang == Language::C11 {
@@ -52468,19 +52369,8 @@ fn lower_algorithm_stmt(
                 buffer.ty,
                 AlgorithmValueType::Text { .. } | AlgorithmValueType::Regexp { .. }
             ) {
+                algorithm_faults::check_text_append(target, rhs_ty, (rhs, expr_spelling.as_ref()))?;
                 let code_point = rhs_ty.is_code_point();
-                if rhs_ty != InferredType::Str && !code_point {
-                    let at = rhs_site.locate(Some(0..rhs.trim().len()));
-                    let refusal: ForgeError =
-                        crate::forge::error::ValidationError::AlgorithmAppendTypeMismatch {
-                            target: target.clone(),
-                            takes: TEXT_BUFFER_TAKES.iter().map(|t| t.to_string()).collect(),
-                            got: rhs_ty.describe(),
-                            observed: at.observed(),
-                        }
-                        .into();
-                    return Err(at.place(refusal));
-                }
                 let appended = if code_point {
                     InferredType::Int {
                         signed: false,
@@ -52593,27 +52483,11 @@ fn lower_algorithm_stmt(
             }
             // The RHS static type selects the operation: a `bytes` value
             // extends the buffer, a `string` extends it by the text's UTF-8
-            // bytes (docs/adr/0187, D1), and a `uint8` value pushes one byte. A
-            // wider integer would silently truncate, so it is rejected — the
-            // author narrows it explicitly. (An untyped integer literal coerces
-            // to a byte and is accepted.)
+            // bytes (docs/adr/0187, D1), and a `uint8` value or an untyped
+            // integer literal pushes one byte. Any other is refused.
+            algorithm_faults::check_byte_append(target, rhs_ty, (rhs, expr_spelling.as_ref()))?;
             let rhs_is_bytes = matches!(rhs_ty, InferredType::Bytes);
             let rhs_is_text = matches!(rhs_ty, InferredType::Str);
-            let rhs_is_byte = matches!(rhs_ty, InferredType::UntypedInt)
-                || matches!(rhs_ty, InferredType::Int { bits, .. } if bits <= 8);
-            if !rhs_is_bytes && !rhs_is_text && !rhs_is_byte {
-                // The value appended, as written, is what the author narrows.
-                let at = rhs_site.locate(Some(0..rhs.trim().len()));
-                let refusal: ForgeError =
-                    crate::forge::error::ValidationError::AlgorithmAppendTypeMismatch {
-                        target: target.clone(),
-                        takes: BYTE_BUFFER_TAKES.iter().map(|t| t.to_string()).collect(),
-                        got: rhs_ty.describe(),
-                        observed: at.observed(),
-                    }
-                    .into();
-                return Err(at.place(refusal));
-            }
             let line = if rhs_is_text {
                 // The append reads the text whole and keeps none of it, as a
                 // `string` parameter it is lent to does: a record's text field
@@ -53262,28 +53136,11 @@ fn lower_algorithm_stmt(
                     _ => None,
                 };
                 let Some(item_name) = item_name else {
-                    let mut candidates: Vec<String> = type_ctx
-                        .vars
-                        .iter()
-                        .filter(|(_, ty)| ty.is_walked())
-                        .map(|(name, _)| (*name).to_string())
-                        .collect();
-                    candidates.extend(
-                        imports
-                            .iter()
-                            .filter(|imp| imp.kind == "bounded-collection")
-                            .map(|imp| imp.alias.clone()),
-                    );
-                    candidates.sort();
-                    let refusal: ForgeError =
-                        crate::forge::error::ValidationError::AlgorithmForeachSourceNotIterable {
-                            src: source.clone(),
-                            candidates,
-                        }
-                        .into();
-                    return Err(source_site
-                        .locate(Some(0..source.trim().len()))
-                        .place(refusal));
+                    return Err(algorithm_faults::walk_of_no_sequence(
+                        (source, source_spelling.as_ref()),
+                        type_ctx,
+                        imports,
+                    ));
                 };
                 // A buffer is storage and no value an expression yields, so it is
                 // named as its append names it: on C11 where its caller's storage
@@ -53460,24 +53317,10 @@ fn lower_algorithm_stmt(
                 }
                 // A map return (docs/adr/0108, D5): the local the body returns
                 // is the caller's destination already, so the return says only
-                // that it was written, as a list return's does.
-                Some(rhs) if return_value.is_some_and(|t| t.map_key().is_some()) => {
-                    let name = rhs.trim();
-                    if maps.and_then(HeldMaps::output) != Some(name) {
-                        let site = ExpressionSite::new(rhs, expr_spelling.as_ref());
-                        let at = site.locate(Some(0..name.len()));
-                        let refusal: ForgeError =
-                            crate::forge::error::ExprError::UnsupportedConstruct {
-                                construct: format!(
-                                    "a {} return that is not the map local the body returns, \
-                                     by name",
-                                    return_value.map(|t| t.as_attr()).unwrap_or_default()
-                                ),
-                                observed: at.observed(),
-                            }
-                            .into();
-                        return Err(at.place(refusal));
-                    }
+                // that it was written, as a list return's does. The judge held
+                // every return to that local's name
+                // (`forge::algorithm_judgement::judge_algorithm_body`).
+                Some(_) if return_value.is_some_and(|t| t.map_key().is_some()) => {
                     channel.value(pad, "", true)
                 }
                 // A union return (docs/adr/0092, Landing order step 5): the
@@ -53501,19 +53344,10 @@ fn lower_algorithm_stmt(
                     let record = resolve_record(imports, alias, None, "<sce:return>")?;
                     if records.get(name).map(String::as_str) != Some(alias) {
                         if expr::whole_call_callee(rhs).is_none() {
-                            let at = site.locate(Some(0..name.len()));
-                            let refusal: ForgeError =
-                                crate::forge::error::ExprError::UnsupportedConstruct {
-                                    construct: format!(
-                                        "a record:{alias} return that is neither a \
-                                         record:{alias} parameter or local nor the whole call \
-                                         of an algorithm that returns one (a record is \
-                                         returned by name or as the value of a call)"
-                                    ),
-                                    observed: at.observed(),
-                                }
-                                .into();
-                            return Err(at.place(refusal));
+                            return Err(algorithm_faults::returned_no_record(
+                                alias,
+                                (rhs, expr_spelling.as_ref()),
+                            ));
                         }
                         // The call's value is held to this record by the typed
                         // pipeline, as a record local's init from a call is.
@@ -53557,7 +53391,6 @@ fn lower_algorithm_stmt(
                             )
                     }) =>
                 {
-                    let site = ExpressionSite::new(rhs, expr_spelling.as_ref());
                     let name = rhs.trim();
                     let is_the_buffer = append_buffers.get(name).is_some_and(|decl| {
                         decl.output
@@ -53567,18 +53400,10 @@ fn lower_algorithm_stmt(
                             )
                     });
                     if !is_the_buffer {
-                        let at = site.locate(Some(0..name.len()));
-                        let refusal: ForgeError =
-                            crate::forge::error::ExprError::UnsupportedConstruct {
-                                construct: "a string return that is not the text buffer the \
-                                            body builds (a body that builds its text in a \
-                                            buffer returns the buffer, by name, from every \
-                                            return)"
-                                    .to_string(),
-                                observed: at.observed(),
-                            }
-                            .into();
-                        return Err(at.place(refusal));
+                        return Err(algorithm_faults::returned_no_text_buffer((
+                            rhs,
+                            expr_spelling.as_ref(),
+                        )));
                     }
                     // Each append was held to the bound where it was made, so the
                     // text is answered as it is.
@@ -53752,67 +53577,20 @@ fn lower_algorithm_stmt(
             // the expression form `km(a, b)`; `alias.method` is a bounded
             // collection's read-only method, or an imported algorithm by its
             // own declared name.
-            let callee = resolve_call_target(
-                target,
-                &ExpressionSite::new(target, target_spelling.as_ref()),
-                imports,
-                type_ctx.receives_failures,
+            let written = algorithm_faults::WrittenCall {
+                target: (target, target_spelling.as_ref()),
+                args,
+                args_spelling: args_spelling.as_ref(),
+            };
+            let callee = algorithm_faults::called(written, imports, type_ctx.receives_failures)?;
+            let mut lowered_args = algorithm_faults::handed(
+                &callee,
+                written,
+                l.expr_target(),
+                type_ctx,
+                renames,
+                &algorithm_faults::own_fault,
             )?;
-            if args.len() != callee.arity() {
-                let refusal: ForgeError =
-                    crate::forge::error::ValidationError::AlgorithmCallArgCountMismatch {
-                        target: target.clone(),
-                        actual: args.len(),
-                        expected: callee.arity(),
-                    }
-                    .into();
-                // About the call's shape, so about `args` as a whole — or,
-                // with no `args` written, about the call's target.
-                return Err(crate::forge::expression_site::WrittenAt::attribute(
-                    args_spelling.as_ref().or(target_spelling.as_ref()),
-                )
-                .place(refusal));
-            }
-            let mut lowered_args: Vec<String> = args
-                .iter()
-                .enumerate()
-                .map(|(i, arg)| {
-                    let site = ExpressionSite::new(&arg.expr, arg.spelling.as_ref());
-                    // A union is handed by the name that holds it, as the
-                    // expression form hands it (docs/adr/0092, "Decided while
-                    // handing a union from one algorithm to another"), a list
-                    // by the place that holds it and a record's text by its
-                    // field, each lent as the expression form lends it.
-                    if let Some(param) = callee.list_parameter(i) {
-                        return expr::transpile_list_argument(
-                            &arg.expr,
-                            l.expr_target(),
-                            type_ctx,
-                            renames,
-                            target.trim(),
-                            param,
-                        )
-                        .map_err(|refusal| site.place(refusal));
-                    }
-                    match callee.union_parameter(i) {
-                        Some(param) => expr::transpile_union_argument(
-                            &arg.expr,
-                            l.expr_target(),
-                            type_ctx,
-                            target.trim(),
-                            param,
-                        ),
-                        None => expr::transpile_argument(
-                            &arg.expr,
-                            l.expr_target(),
-                            type_ctx,
-                            renames,
-                            callee.parameter(i),
-                        ),
-                    }
-                    .map_err(|refusal| site.place(refusal))
-                })
-                .collect::<Result<Vec<_>, _>>()?;
             // docs/adr/0108, D4 "Storage" and D8: an algorithm that takes its
             // caller's seed is handed the one this body derives for it, and on
             // C11 the storage of its own maps after it, as the expression form
@@ -54013,7 +53791,7 @@ fn algorithm_call_target<'a>(
 pub struct WholeListCall<'i> {
     pub imp: &'i ImportContext,
     pub(crate) returned: &'i crate::forge::types::ListParam,
-    pub args: Vec<String>,
+    pub args: Vec<crate::forge::buffer_call::WholeCallArgument>,
 }
 
 /// The call the expression `expr` is, when it is, whole, a call of an imported
@@ -54033,20 +53811,10 @@ pub fn whole_list_call<'i>(expr: &str, imports: &'i [ImportContext]) -> Option<W
         .iter()
         .find(|imp| imp.alias == *alias && imp.is_callable_algorithm())?;
     let returned = imp.record_slots.as_ref()?.ret.as_ref()?.list()?;
-    let args = args
-        .iter()
-        .map(|arg| {
-            arg.span
-                .clone()
-                .and_then(|span| written.get(span))
-                .unwrap_or_default()
-                .to_string()
-        })
-        .collect();
     Some(WholeListCall {
         imp,
         returned,
-        args,
+        args: crate::forge::buffer_call::WholeCallArgument::each(written, args)?,
     })
 }
 
@@ -54139,19 +53907,21 @@ pub fn judge_whole_list_call(
 }
 
 /// Each argument of the call `call` ([`judge_whole_list_call`] admitted it),
-/// lowered for `target` as a `<sce:call>`'s is, a refusal placed in `rhs`, the
-/// expression the call is written as: a list lent by the place that holds it
-/// (`expr::handed_list`), a union by its name, every other value as the
-/// expression it is. After them, what every call of the callee is handed after
-/// its arguments: the seed this body derives for one that takes its caller's
-/// (docs/adr/0108, D8), and the storage of its own maps a C11 body holds for
-/// it ([`crate::forge::types::FuncSig::storage`]).
+/// lowered for `target` as a `<sce:call>`'s is, a refusal placed where the
+/// argument stands in `rhs`, the expression the call is written as: a list lent
+/// by the place that holds it (`expr::handed_list`), a union by its name,
+/// every other value as the expression it is, `refused` asked what a refusal of
+/// one says ([`algorithm_faults::Refused`]). After them, what every call of the
+/// callee is handed after its arguments: the seed this body derives for one
+/// that takes its caller's (docs/adr/0108, D8), and the storage of its own maps
+/// a C11 body holds for it ([`crate::forge::types::FuncSig::storage`]).
 pub(crate) fn whole_list_call_arguments(
     call: &WholeListCall<'_>,
     target: expr::ExprTarget,
     type_ctx: &crate::forge::types::TypeCtx<'_>,
     renames: &std::collections::HashMap<&str, &str>,
     rhs: (&str, Option<&crate::attribute_spelling::AttributeSpelling>),
+    refused: &algorithm_faults::Refused<'_>,
 ) -> Result<Vec<String>, ForgeError> {
     let alias = call.imp.alias.as_str();
     let site = ExpressionSite::new(rhs.0, rhs.1);
@@ -54165,22 +53935,25 @@ pub(crate) fn whole_list_call_arguments(
         })?;
     let mut lowered = Vec::with_capacity(call.args.len() + 2);
     for (arg, slot) in call.args.iter().zip(&slots.params) {
+        let written = arg.written.as_str();
         let argument = match (slot.list(), slot.union()) {
             (Some(param), _) => {
-                expr::transpile_list_argument(arg, target, type_ctx, renames, alias, param)
+                expr::transpile_list_argument(written, target, type_ctx, renames, alias, param)
+                    .map_err(Ok)
             }
             (None, Some(param)) => {
-                expr::transpile_union_argument(arg, target, type_ctx, alias, param)
+                expr::transpile_union_argument(written, target, type_ctx, alias, param).map_err(Ok)
             }
-            (None, None) => expr::transpile_argument(
-                arg,
-                target,
-                type_ctx,
-                renames,
-                expr::Expected::Slot(slot.inferred()),
-            ),
+            (None, None) => {
+                let param = expr::Expected::Slot(slot.inferred());
+                expr::transpile_argument(written, target, type_ctx, renames, param)
+                    .map_err(|refusal| refused(written, param, refusal))
+            }
         }
-        .map_err(|refusal| site.place(refusal))?;
+        .map_err(|told| match told {
+            Ok(own) => site.place(arg.within(own)),
+            Err(lack) => lack,
+        })?;
         lowered.push(argument);
     }
     lowered.extend(type_ctx.seeded_calls.get(alias).cloned());
@@ -54232,7 +54005,14 @@ fn lower_whole_list_call(
     })?;
     judge_whole_list_call(call, (name, &decl.ty), type_ctx, rhs)?;
     let l = ctx.l;
-    let mut lowered = whole_list_call_arguments(call, l.expr_target(), type_ctx, ctx.renames, rhs)?;
+    let mut lowered = whole_list_call_arguments(
+        call,
+        l.expr_target(),
+        type_ctx,
+        ctx.renames,
+        rhs,
+        &algorithm_faults::own_fault,
+    )?;
     let callee = call.imp.qualified_call.as_str();
     let local = decl.named(l, name);
     Ok(match ctx.lang {

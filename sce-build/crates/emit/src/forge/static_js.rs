@@ -2837,9 +2837,11 @@ struct LoweredCallees {
 /// Refused here, by name: an import with no directory to be read from, one that
 /// cannot be read, one that is not an algorithm, one that calls itself, and
 /// every construct of a body that has no lowering yet, each located in the
-/// statechart, `label`; and, with the judge's own diagnostic located in the
-/// algorithm's document, a body the judges every backend's route runs refuse
-/// ([`static_js_algorithm::judge`]).
+/// statechart, `label`; and, with the diagnostic every backend refuses it with,
+/// located in the algorithm's document, what that document itself gets wrong:
+/// a body the judges every backend's route runs refuse
+/// ([`static_js_algorithm::judge`]), and a statement of one its lowering finds
+/// wrong ([`static_js_algorithm::lower`]).
 fn lowered_algorithms(
     model: &SCXMLModel,
     base_dir: Option<&Path>,
@@ -2930,9 +2932,11 @@ fn install(into: &mut Vec<LoweredAlgorithm>, more: Vec<LoweredAlgorithm>) {
 /// The algorithm `read` is, as the function it becomes, followed by the
 /// functions of every algorithm it imports, and theirs. The first is the
 /// document's own. `what` words a refusal in the caller's own name for the
-/// document, and a refusal of this lowering is located where the caller is,
-/// `caller`; what the judge refuses of a body ([`static_js_algorithm::judge`])
-/// is the document's own fault, and is located in the document.
+/// document, and the refusal of a construct ECMAScript has no lowering for is
+/// located where the caller is, `caller`; what the document itself gets wrong,
+/// whether the judge refuses it ([`static_js_algorithm::judge`]) or the lowering
+/// meets it, is located in the document
+/// ([`static_js_algorithm::lacks_a_lowering`]).
 ///
 /// `visiting` holds the symbols being lowered above this one, so an algorithm
 /// that imports itself, however far round, is refused rather than followed
@@ -2955,14 +2959,25 @@ fn algorithm_functions(
         ));
     }
     visiting.push(symbol.clone());
-    let imports = static_js_algorithm::Imports::resolve(&algorithm.name, &parsed.imports, &dir)
-        .map_err(|error| refuse(error.into()))?;
+    let imports =
+        static_js_algorithm::Imports::resolve(&algorithm.name, &parsed.imports, &dir, &label)
+            .map_err(|refusal| {
+                if static_js_algorithm::lacks_a_lowering(&refusal.error) {
+                    refuse(refusal.error)
+                } else {
+                    refusal
+                }
+            })?;
     static_js_algorithm::judge(&algorithm, &imports)
         .map_err(|error| Located::in_file(error, label.as_str()))?;
-    let mut functions = vec![LoweredAlgorithm {
-        symbol,
-        function: static_js_algorithm::lower(&algorithm, &imports).map_err(refuse)?,
-    }];
+    let function = static_js_algorithm::lower(&algorithm, &imports).map_err(|error| {
+        if static_js_algorithm::lacks_a_lowering(&error) {
+            refuse(error)
+        } else {
+            Located::in_file(error, label.as_str())
+        }
+    })?;
+    let mut functions = vec![LoweredAlgorithm { symbol, function }];
     for import in parsed
         .imports
         .iter()

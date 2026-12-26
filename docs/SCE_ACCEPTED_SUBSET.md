@@ -12418,7 +12418,13 @@ name it in each driver; a driver that does not fails the guard above.
 `sce:kind="algorithm"` document without a statechart around it — an
 `sce:std/...` name or a path — and prints one JSON line naming the symbol and the
 expression that installs the library and the algorithm. It is refused as an
-import of it would be, and for the same reasons. A failure throws an Error whose
+import of it would be, and for the same reasons. What the document itself gets
+wrong is refused with the code, the words and the place in it that every backend
+refuses it with, there and where a statechart calls it; a construct the document
+says rightly and this lowering has no form for is `generate/unsupported-feature`,
+located in the statechart that calls it
+(`sce-build/tests/the_interpreter_judges_an_algorithm_as_every_backend_does.rs`).
+A failure throws an Error whose
 `sceFailure` is the name a generated backend reports (`overflow`,
 `divide-by-zero`, `precondition`, `out-of-range`, `capacity-exceeded`), so a
 caller compares failures by name and not by message. A signed minimum divided by

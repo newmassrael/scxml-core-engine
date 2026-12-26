@@ -18,6 +18,15 @@
 //! owns is the statement shapes, and it refuses, by name, every statement and
 //! every signature it does not yet spell.
 //!
+//! ⚠ Two refusals that must not be taken for one another. What a document gets
+//! wrong is refused here with the code, the words and the place in the document
+//! every lane refuses it with ([`Body::told`],
+//! [`crate::forge::generator::algorithm_faults`]): a name nothing declares, an
+//! append to no buffer, a text past its field's bound. What the document says
+//! rightly and ECMAScript has no lowering for is refused as
+//! `generate/unsupported-feature` ([`lacks_a_lowering`]), which tells an author
+//! that another lane generates it.
+//!
 //! # Values
 //!
 //! A number, a truth value and a string are what the script engine calls them,
@@ -94,15 +103,17 @@
 //! `error.execution` is raised (§scxml-5.9.1, 3.12.2).
 
 use crate::forge::algorithm_end::{ends_unreached, unreached_end_reason};
-use crate::forge::algorithm_types::AlgorithmTypes;
+use crate::forge::algorithm_graph::Written;
+use crate::forge::algorithm_types::{order_record_fields, AlgorithmTypes};
 use crate::forge::algorithm_union::AlgorithmUnions;
 use crate::forge::const_fold::{self, ConstSite, ConstValue};
-use crate::forge::error::{ForgeError, GenerateError};
-use crate::forge::expr::{self, ExprTarget};
+use crate::forge::error::{ForgeError, GenerateError, Located};
+use crate::forge::expr::{self, Expected, ExprTarget};
 use crate::forge::expression_site::ExpressionSite;
+use crate::forge::generator::algorithm_faults::{self, WrittenCall};
 use crate::forge::generator::{
     judge_text_write, judge_whole_list_call, returned_text_bound, whole_list_call,
-    whole_list_call_arguments, TextRefusal, TextSource, TEXT_WRITE_SOURCES,
+    whole_list_call_arguments, TextSource,
 };
 use crate::forge::import_context::{ImportContext, RecordField, RecordImport};
 use crate::forge::js_names::{HELD_ERROR, RUNTIME_GLOBAL};
@@ -158,11 +169,34 @@ fn refuse(algorithm: &str, what: impl std::fmt::Display) -> GenerateError {
     ))
 }
 
-/// [`refuse`], as the error a statement of the body hands on: a statement's
-/// lowering also hands on what the judge of a union local refuses, which keeps
-/// its own code ([`AlgorithmUnions::built`]).
+/// [`refuse`], as the error a statement of the body hands on beside what the
+/// document itself gets wrong, which keeps its own code.
 fn refusal(algorithm: &str, what: impl std::fmt::Display) -> ForgeError {
     refuse(algorithm, what).into()
+}
+
+/// Whether `error` says that ECMAScript has no lowering for what a document
+/// says rightly, and not that the document is wrong: what the caller of an
+/// algorithm is told where it calls it, since the algorithm's own document
+/// holds nothing to repair. An error placed at a row is about that row of the
+/// algorithm's document, whatever it says, so it is told there.
+pub(crate) fn lacks_a_lowering(error: &ForgeError) -> bool {
+    match error {
+        ForgeError::Generate(error) => {
+            matches!(**error, GenerateError::UnsupportedFeature { .. })
+        }
+        ForgeError::Positioned { .. }
+        | ForgeError::Xml(_)
+        | ForgeError::Validation(_)
+        | ForgeError::Expression(_)
+        | ForgeError::Import(_)
+        | ForgeError::Manifest(_)
+        | ForgeError::Scxml(_)
+        | ForgeError::Mesh(_)
+        | ForgeError::Cli(_)
+        | ForgeError::Profile(_)
+        | ForgeError::Io { .. } => false,
+    }
 }
 
 /// Whether a scalar type is a value this lowering can hold in a local, an
@@ -287,29 +321,41 @@ impl Imports {
     /// A callable algorithm is called here as the library installs it:
     /// `$SceStatic.algorithms.<symbol>`. A call of it that fails is a throw, so
     /// nothing wraps it ([`crate::forge::expr`]).
+    ///
+    /// An import that is no document, or is one of another kind, is refused as
+    /// every backend refuses it, in `label`, the document that wrote it, or in
+    /// the document it names. What the language the imports are read in has no
+    /// lowering for says nothing of ECMAScript, so it is refused in this
+    /// lowering's own words.
     pub fn resolve(
         algorithm: &str,
         imports: &[ForgeImport],
         base_dir: &Path,
-    ) -> Result<Self, GenerateError> {
-        let refuse = |why: String| {
-            GenerateError::unsupported(format!(
-                "the algorithm `{algorithm}`: its imports cannot be read: {why}"
-            ))
+        label: &str,
+    ) -> Result<Self, Located<ForgeError>> {
+        let refuse = |refusal: Located<ForgeError>| {
+            if !lacks_a_lowering(&refusal.error) {
+                return refusal;
+            }
+            let why = GenerateError::unsupported(format!(
+                "the algorithm `{algorithm}`: its imports cannot be read: {}",
+                refusal.error
+            ));
+            Located::in_file(why.into(), label)
         };
         let options = crate::compile_options::ForgeCompileOptions::default();
         let mut contexts =
             crate::forge::generator::resolve_imports(imports, &ENRICHMENT_LANGUAGE, &options)
-                .map_err(|e| refuse(e.to_string()))?;
+                .map_err(|error| refuse(Located::in_file(error, label)))?;
         crate::validate_and_enrich_imports(
             &mut contexts,
             imports,
             base_dir,
             &ENRICHMENT_LANGUAGE,
             &options,
-            algorithm,
+            label,
         )
-        .map_err(|e| refuse(e.error.to_string()))?;
+        .map_err(refuse)?;
         for context in &mut contexts {
             if context.is_callable_algorithm() {
                 context.qualified_call = format!(
@@ -390,11 +436,12 @@ enum BufferElement<'a> {
     Byte,
     /// A fixed-width number or a truth value.
     Scalar(&'a SceType),
-    /// A record, appended by name.
-    Record,
-    /// A union, appended by the name of the parameter, local or loop item that
-    /// holds it (docs/adr/0099, "Still open" item 2).
-    Union,
+    /// A record of the schema imported under this alias, appended by name.
+    Record(&'a str),
+    /// A union of the document imported under this alias, appended by the name
+    /// of the parameter, local or loop item that holds it (docs/adr/0099,
+    /// "Still open" item 2).
+    Union(&'a str),
     /// A text a text buffer is built of (docs/adr/0184, D3): the string it
     /// holds, appended a text or a code point at a time, its bound counted in
     /// the UTF-8 bytes `len` reads.
@@ -433,8 +480,8 @@ fn collect_buffers<'a>(stmts: &'a [AlgorithmStmt], out: &mut HashMap<&'a str, Bu
                     AlgorithmValueType::Bytes { .. } => Some(BufferElement::Byte),
                     AlgorithmValueType::List { elem, .. } => match &**elem {
                         AlgorithmValueType::Scalar(elem) => Some(BufferElement::Scalar(elem)),
-                        AlgorithmValueType::Record { .. } => Some(BufferElement::Record),
-                        AlgorithmValueType::Union { .. } => Some(BufferElement::Union),
+                        AlgorithmValueType::Record { alias } => Some(BufferElement::Record(alias)),
+                        AlgorithmValueType::Union { alias } => Some(BufferElement::Union(alias)),
                         AlgorithmValueType::Text { .. }
                         | AlgorithmValueType::Regexp { .. }
                         | AlgorithmValueType::Bytes { .. }
@@ -524,11 +571,13 @@ struct Body<'a> {
     buffers: HashMap<&'a str, Buffer<'a>>,
     /// The parameters a `foreach` reads: a list, or bytes.
     iterable: HashSet<&'a str>,
-    /// What a `return` hands back by name, without judging it as an
-    /// expression: a buffer, a record, a list or bytes parameter, a union
-    /// parameter or local. None of them is an operand, and each is returned
-    /// whole (SCE_FORGE.md §4.12).
-    whole_values: HashSet<&'a str>,
+    /// The type the signature returns, which says how a `return` hands a value
+    /// back: whole and by name, or as the expression it is
+    /// ([`Body::returned`]).
+    returns: Option<&'a AlgorithmValueType>,
+    /// The buffer the body returns, a text built in one (docs/adr/0184, D3)
+    /// among them ([`AlgorithmModel::output_buffer`]).
+    output: Option<&'a str>,
     /// The unions the parameters and locals hold, and the case a union local
     /// builds (docs/adr/0092, Landing order step 5).
     unions: AlgorithmUnions<'a>,
@@ -560,45 +609,98 @@ impl Body<'_> {
         }
     }
 
-    /// `expr` as ECMAScript, in the slot of type `slot`, read where nothing is
-    /// proven present: a text written to a record's field.
-    fn slot(&self, expr_text: &str, slot: InferredType) -> Result<String, GenerateError> {
-        self.slot_at(expr_text, slot, &Facts::none())
-    }
-
-    /// `expr` as ECMAScript, in the slot of type `slot`, read where `proven`
+    /// `written` as ECMAScript, in the slot of type `slot`, read where `proven`
     /// holds (docs/adr/0055): a `.value` the narrowing admitted is the read of
     /// the present value it is.
     fn slot_at(
         &self,
-        expr_text: &str,
+        written: Written<'_>,
         slot: InferredType,
         proven: &Facts,
-    ) -> Result<String, GenerateError> {
-        let proving;
-        let ctx = if proven.is_empty() {
-            self.ctx
+    ) -> Result<String, ForgeError> {
+        self.reading(proven, |ctx| {
+            expr::transpile_into(written.0, ExprTarget::Js, ctx, self.renames, slot)
+                .map_err(|refusal| {
+                    let own = expr::judge_into(written.0, ctx, Expected::Slot(slot)).err();
+                    self.told(written.0, own, &refusal)
+                })
+                .map_err(|told| placed(written, told))
+        })
+    }
+
+    /// `written` as ECMAScript where it is lent whole to a reader that keeps
+    /// none of it, an `<sce:append>` of a text: a record's text field is read
+    /// there as the body reads it, which no operand is
+    /// ([`expr::transpile_argument`]).
+    fn lent_text(&self, written: Written<'_>, proven: &Facts) -> Result<String, ForgeError> {
+        let text = Expected::Slot(InferredType::Str);
+        self.reading(proven, |ctx| {
+            expr::transpile_argument(written.0, ExprTarget::Js, ctx, self.renames, text)
+                .map_err(|refusal| self.argument_told(written.0, text, &refusal, ctx))
+                .map_err(|told| placed(written, told))
+        })
+    }
+
+    /// `read`, handed what the body's expressions are typed against where
+    /// `proven` holds.
+    fn reading<T>(&self, proven: &Facts, read: impl FnOnce(&TypeCtx<'_>) -> T) -> T {
+        if proven.is_empty() {
+            read(self.ctx)
         } else {
-            proving = self.ctx.proving(proven.clone());
-            &proving
-        };
-        expr::transpile_into(expr_text, ExprTarget::Js, ctx, self.renames, slot).map_err(
-            |refusal| {
-                GenerateError::unsupported(format!(
-                    "the algorithm `{}`: `{}` has no ecmascript lowering: {}",
-                    self.algorithm,
-                    expr_text.trim(),
-                    refusal.error
-                ))
-            },
+            read(&self.ctx.proving(proven.clone()))
+        }
+    }
+
+    /// What is told of `written`, whose lowering met `refusal`, `own` what the
+    /// judge every backend asks before it emits refuses it as
+    /// ([`expr::judge_into`]): the document's own fault where there is one, for
+    /// the caller to place. Where the judge admits the expression the document
+    /// is right, and ECMAScript has no lowering for it, which is what the error
+    /// says.
+    fn told(
+        &self,
+        written: &str,
+        own: Option<expr::Refusal>,
+        refusal: &expr::Refusal,
+    ) -> Result<expr::Refusal, ForgeError> {
+        own.ok_or_else(|| {
+            GenerateError::unsupported(format!(
+                "the algorithm `{}`: `{}` has no ecmascript lowering: {}",
+                self.algorithm,
+                written.trim(),
+                refusal.error
+            ))
+            .into()
+        })
+    }
+
+    /// [`Self::told`] of `written` where it is handed to a parameter `param`
+    /// says the type of.
+    fn argument_told(
+        &self,
+        written: &str,
+        param: Expected,
+        refusal: &expr::Refusal,
+        ctx: &TypeCtx<'_>,
+    ) -> Result<expr::Refusal, ForgeError> {
+        self.told(
+            written,
+            expr::judge_argument(written, ctx, param).err(),
+            refusal,
         )
     }
 
     /// The value written to the `string` field `dest` of a record, judged as
     /// every backend judges it ([`judge_text_write`]) and held to the field's
     /// bound where it is written, so the Interpreter fails a text past it as
-    /// the generated backends refuse one (SCE_FORGE.md §4.12).
-    fn text_write(&self, rhs: &str, dest: &RecordField) -> Result<String, GenerateError> {
+    /// the generated backends refuse one (SCE_FORGE.md §4.12). It is read where
+    /// `proven` holds.
+    fn text_write(
+        &self,
+        rhs: Written<'_>,
+        dest: &RecordField,
+        proven: &Facts,
+    ) -> Result<String, ForgeError> {
         let bound = dest
             .max_size
             .expect("resolve_record refuses a string field with no bound");
@@ -611,32 +713,13 @@ impl Body<'_> {
             }
             .and_then(|alias| self.imports.record(alias))
         };
-        let source = judge_text_write(rhs, dest, &record_of).map_err(|refusal| match refusal {
-            TextRefusal::Unreadable(refusal) => refuse(
-                self.algorithm,
-                format!("`{}`: {}", rhs.trim(), refusal.error),
-            ),
-            TextRefusal::Shape(what) => refuse(
-                self.algorithm,
-                format!(
-                    "{what} written to the string field `{}` ({TEXT_WRITE_SOURCES})",
-                    dest.id
-                ),
-            ),
-            TextRefusal::TooLong { held, what } => refuse(
-                self.algorithm,
-                format!(
-                    "{what} of up to {held} bytes written to the string field `{}`, which holds \
-                     at most {bound}",
-                    dest.id
-                ),
-            ),
-        })?;
+        let source = judge_text_write(rhs.0, dest, &record_of)
+            .map_err(|refusal| algorithm_faults::text_refused(refusal, dest, rhs))?;
         let text = match source {
             // The absent value of a field that may be absent holds no text: it is
             // `null`, and nothing is bounded (docs/adr/0055).
             TextSource::Absent => return Ok("null".to_string()),
-            TextSource::Literal => self.slot(rhs, InferredType::Str)?,
+            TextSource::Literal => self.slot_at(rhs, InferredType::Str, proven)?,
             // A record is a plain object, and a field that may be absent holds
             // `null` or its text: the present value a test proved is the member
             // itself, as a proven `.value` reads anywhere (docs/adr/0055).
@@ -645,48 +728,126 @@ impl Body<'_> {
             }
             // The field of the element read at an index, read as the body reads
             // the element, an index outside the list failing as it fails there.
-            TextSource::ElementField { .. } => {
-                expr::transpile_lent_record_text(rhs, ExprTarget::Js, self.ctx, self.renames)
-                    .map_err(|refusal| {
-                        refuse(
-                            self.algorithm,
-                            format!("`{}`: {}", rhs.trim(), refusal.error),
-                        )
-                    })?
-            }
+            TextSource::ElementField { .. } => self.lent_text(rhs, proven)?,
         };
         Ok(format!("{RUNTIME_GLOBAL}.bounded({text}, {bound})"))
     }
 
     /// The members of a plain object that holds a value of `record`, one per
     /// field in the schema's order, each `'<id>': <value>` with the value the
-    /// `<sce:set>` among `given` that names the field gives, read where
-    /// `proven` holds: what a record local is, and what a union local holds
-    /// beside its tag. `local` names the local a refusal is about.
+    /// `<sce:set>` of `ordered` that names the field gives
+    /// ([`order_record_fields`]), read where `proven` holds: what a record local
+    /// is, and what a union local holds beside its tag.
     fn field_values(
         &self,
-        local: &str,
         record: &RecordImport,
-        given: &[&RecordFieldInit],
+        ordered: &[&RecordFieldInit],
         proven: &Facts,
-    ) -> Result<Vec<String>, GenerateError> {
-        let mut members = Vec::with_capacity(record.fields.len());
-        for field in &record.fields {
-            let id = &field.id;
-            let Some(set) = given.iter().find(|set| &set.name == id) else {
-                return Err(refuse(
-                    self.algorithm,
-                    format!("{local}, which gives no value for `{id}`"),
-                ));
-            };
-            let value = if field.holds_text() {
-                self.text_write(&set.expr, field)?
-            } else {
-                self.slot_at(&set.expr, InferredType::of_field(&field.ty), proven)?
-            };
-            members.push(format!("{}: {value}", quoted(id)));
+    ) -> Result<Vec<String>, ForgeError> {
+        record
+            .fields
+            .iter()
+            .zip(ordered)
+            .map(|(field, set)| {
+                let given = (set.expr.as_str(), set.expr_spelling.as_ref());
+                let value = if field.holds_text() {
+                    self.text_write(given, field, proven)?
+                } else {
+                    self.slot_at(given, InferredType::of_field(&field.ty), proven)?
+                };
+                Ok(format!("{}: {value}", quoted(&field.id)))
+            })
+            .collect()
+    }
+
+    /// The value written to the field `field` of a record of the schema imported
+    /// as `alias`, which lands in `slot`: a text judged and held to its bound as
+    /// a record's text is written everywhere ([`Self::text_write`]), any other
+    /// value the expression it is.
+    fn field_written(
+        &self,
+        alias: &str,
+        field: &str,
+        rhs: Written<'_>,
+        slot: InferredType,
+        proven: &Facts,
+    ) -> Result<String, ForgeError> {
+        let text_field = self
+            .imports
+            .record(alias)
+            .and_then(|record| record.field(field))
+            .filter(|f| f.holds_text());
+        match text_field {
+            Some(text_field) => self.text_write(rhs, text_field, proven),
+            None => self.slot_at(rhs, slot, proven),
         }
-        Ok(members)
+    }
+
+    /// The value a `<sce:return>` of `written` hands back, as the signature's
+    /// return says it is handed back, which every lane reads the same: a value
+    /// held whole by its name, and any other as the expression it is.
+    fn returned(&self, written: Written<'_>, proven: &Facts) -> Result<String, ForgeError> {
+        let name = written.0.trim();
+        let by_name = match self.returns {
+            // The parser held every return of a byte string and a list to the
+            // buffer the body builds, and the judge every return of a union to
+            // the name of one (docs/adr/0092, "Decided while landing step 5"
+            // item 4).
+            Some(
+                AlgorithmValueType::Bytes { .. }
+                | AlgorithmValueType::List { .. }
+                | AlgorithmValueType::Union { .. },
+            ) => true,
+            // The array of a map's entries (docs/adr/0108, D5), by the name the
+            // judge held the return to.
+            Some(AlgorithmValueType::Map { .. } | AlgorithmValueType::Set { .. }) => true,
+            // A record is returned by its name, or as the value of a call
+            // (SCE_FORGE.md §4.12).
+            Some(AlgorithmValueType::Record { alias }) => {
+                let named = self.records.get(name) == Some(&alias.as_str());
+                if !named && expr::whole_call_callee(written.0).is_none() {
+                    return Err(algorithm_faults::returned_no_record(alias, written));
+                }
+                named
+            }
+            // A text built in a buffer is returned as the buffer, from every
+            // return (docs/adr/0184, D3); any other text is a value.
+            Some(AlgorithmValueType::Text { .. }) => {
+                if self.output.is_some_and(|buffer| buffer != name) {
+                    return Err(algorithm_faults::returned_no_text_buffer(written));
+                }
+                self.output.is_some()
+            }
+            // A record returned where a record may be absent is the present
+            // value it is, by its name (docs/adr/0055, step 9).
+            Some(AlgorithmValueType::Optional { elem }) => {
+                elem.record_alias().is_some() && self.records.contains_key(name)
+            }
+            // A decimal, a JSON object and a value of an inductive document are
+            // held by no algorithm the Interpreter lowers, and were refused with
+            // the signature ([`holds`]).
+            Some(
+                AlgorithmValueType::Scalar(_)
+                | AlgorithmValueType::Regexp { .. }
+                | AlgorithmValueType::Decimal(_)
+                | AlgorithmValueType::JsonObject(_)
+                | AlgorithmValueType::Inductive { .. },
+            )
+            | None => false,
+            Some(AlgorithmValueType::Param { .. }) => {
+                unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+            }
+        };
+        if by_name {
+            return Ok(name.to_string());
+        }
+        // A text buffer's appends held it to the bound the return states; any
+        // other text is held to it here (docs/adr/0184, D1).
+        let value = self.slot_at(written, self.return_ty, proven)?;
+        Ok(match self.returned_bound {
+            Some(bound) => format!("{RUNTIME_GLOBAL}.bounded({value}, {bound})"),
+            None => value,
+        })
     }
 
     /// The statements of one block, entered with `entry` proven present
@@ -819,26 +980,26 @@ impl Body<'_> {
     fn map_part(
         &self,
         element: &str,
-        written: &str,
+        written: Written<'_>,
         ty: &crate::forge::value_type::ValueType,
         proven: &Facts,
     ) -> Result<String, ForgeError> {
         use crate::forge::value_type::ValueType;
-        let written = written.trim();
+        let name = written.0.trim();
         match ty {
             ValueType::Record { .. } => {
-                let named = self.records.contains_key(written)
+                let named = self.records.contains_key(name)
                     || self
                         .ctx
-                        .value_of(written)
+                        .value_of(name)
                         .is_some_and(|place| matches!(place.ty, ValueType::Record { .. }));
                 if named {
-                    Ok(written.to_string())
+                    Ok(name.to_string())
                 } else {
                     Err(refusal(
                         self.algorithm,
                         format!(
-                            "{element} of `{written}`, which is not a record parameter, local or \
+                            "{element} of `{name}`, which is not a record parameter, local or \
                              loop item"
                         ),
                     ))
@@ -849,9 +1010,9 @@ impl Body<'_> {
                 self.slot_at(written, InferredType::Str, proven)?,
                 max.max
             )),
-            ValueType::Scalar(scalar) if has_a_value_form(scalar) => self
-                .slot_at(written, InferredType::from_sce_type(scalar), proven)
-                .map_err(ForgeError::from),
+            ValueType::Scalar(scalar) if has_a_value_form(scalar) => {
+                self.slot_at(written, InferredType::from_sce_type(scalar), proven)
+            }
             ValueType::Scalar(_)
             | ValueType::Bytes { .. }
             | ValueType::Optional { .. }
@@ -863,7 +1024,7 @@ impl Body<'_> {
             | ValueType::JsonObject(_)
             | ValueType::Inductive { .. } => Err(refusal(
                 self.algorithm,
-                format!("{element} of `{written}`, a key or a value of type `{ty}`"),
+                format!("{element} of `{name}`, a key or a value of type `{ty}`"),
             )),
             ValueType::Param { .. } => {
                 unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
@@ -879,7 +1040,7 @@ impl Body<'_> {
         depth: usize,
         proven: &Facts,
     ) -> Result<String, ForgeError> {
-        let lowered = |text: &str, ty: InferredType| self.slot_at(text, ty, proven);
+        let lowered = |written: Written<'_>, ty: InferredType| self.slot_at(written, ty, proven);
         Ok(match stmt {
             // A map or a set local starts as the array of no entries
             // (docs/adr/0108, D5); its bound is what a put is held to.
@@ -895,14 +1056,15 @@ impl Body<'_> {
                     BufferElement::Text => format!("var {name} = '';"),
                     BufferElement::Byte
                     | BufferElement::Scalar(_)
-                    | BufferElement::Record
-                    | BufferElement::Union => format!("var {name} = [];"),
+                    | BufferElement::Record(_)
+                    | BufferElement::Union(_) => format!("var {name} = [];"),
                 }
             }
             AlgorithmStmt::Var {
                 name,
                 sce_type,
                 init: Some(init),
+                init_spelling,
                 ..
             } => {
                 check_name(self.algorithm, name)?;
@@ -920,7 +1082,7 @@ impl Body<'_> {
                         ))
                     }
                 };
-                let value = self.held_whole(name, lowered(init, ty)?);
+                let value = self.held_whole(name, lowered((init, init_spelling.as_ref()), ty)?);
                 format!("var {name} = {value};")
             }
             AlgorithmStmt::Var { name, sce_type, .. } => {
@@ -933,25 +1095,24 @@ impl Body<'_> {
             // in the schema's order.
             AlgorithmStmt::RecordVar {
                 name,
+                name_spelling,
                 alias,
                 fields,
                 ..
             } => {
                 check_name(self.algorithm, name)?;
                 let record = self.record_import(alias)?;
-                let given: Vec<&RecordFieldInit> = fields.iter().collect();
-                let members = self.field_values(
-                    &format!("the record local `{name}`"),
-                    record,
-                    &given,
-                    proven,
+                let declared: Vec<&str> = record.fields.iter().map(|f| f.id.as_str()).collect();
+                let ordered = order_record_fields(
+                    fields,
+                    &declared,
+                    alias,
+                    format!("<sce:var name=\"{name}\">"),
+                    "name",
+                    name,
+                    name_spelling.as_ref(),
                 )?;
-                if fields.len() != record.fields.len() {
-                    return Err(refusal(
-                        self.algorithm,
-                        format!("the record local `{name}`, which gives a field `{alias}` does not declare"),
-                    ));
-                }
+                let members = self.field_values(record, &ordered, proven)?;
                 format!("var {name} = {{{}}};", members.join(", "))
             }
             // A union built whole as the case its tag names (docs/adr/0092,
@@ -991,12 +1152,7 @@ impl Body<'_> {
                 )];
                 if let Some(record_alias) = built.record.as_deref() {
                     let record = self.record_import(record_alias)?;
-                    members.extend(self.field_values(
-                        &format!("the union local `{name}`"),
-                        record,
-                        &built.fields,
-                        proven,
-                    )?);
+                    members.extend(self.field_values(record, &built.fields, proven)?);
                 }
                 format!("var {name} = {{{}}};", members.join(", "))
             }
@@ -1006,9 +1162,15 @@ impl Body<'_> {
             // declared. The object is the list's own, which no algorithm writes,
             // as a union handed to a call is ("Decided while landing step 5"
             // item 3 of docs/adr/0092).
-            AlgorithmStmt::UnionCopied { name, init, .. } => {
+            AlgorithmStmt::UnionCopied {
+                name,
+                init,
+                init_spelling,
+                ..
+            } => {
                 check_name(self.algorithm, name)?;
-                format!("var {name} = {};", lowered(init, InferredType::Unknown)?)
+                let copied = lowered((init, init_spelling.as_ref()), InferredType::Unknown)?;
+                format!("var {name} = {copied};")
             }
             // A record received whole from a call, or copied whole from the
             // element of a list of its record at an index (SCE_FORGE.md §4.12),
@@ -1042,16 +1204,21 @@ impl Body<'_> {
                     )
                     .map_err(|refusal| site.place(refusal))?
                 } else {
-                    lowered(init, InferredType::Record(record.id))?
+                    lowered(
+                        (init, init_spelling.as_ref()),
+                        InferredType::Record(record.id),
+                    )?
                 };
                 format!("var {name} = {value};")
             }
             AlgorithmStmt::Assign {
                 target,
+                target_spelling,
                 expr,
                 expr_spelling,
-                ..
             } => {
+                let written = (target.as_str(), target_spelling.as_ref());
+                let rhs = (expr.as_str(), expr_spelling.as_ref());
                 let target = target.trim();
                 // A list local takes whole the list an imported algorithm
                 // returns (SCE_FORGE.md §4.12, "Where a list crosses"), judged as
@@ -1064,66 +1231,43 @@ impl Body<'_> {
                     .filter(|buffer| buffer.declared.list_elem().is_some())
                     .zip(whole_list_call(expr, self.imports.contexts()))
                 {
-                    let rhs = (expr.as_str(), expr_spelling.as_ref());
-                    judge_whole_list_call(&call, (target, buffer.declared), self.ctx, rhs)?;
-                    let args = whole_list_call_arguments(
-                        &call,
-                        ExprTarget::Js,
-                        self.ctx,
-                        self.renames,
-                        rhs,
-                    )?;
+                    let args = self.reading(proven, |ctx| {
+                        judge_whole_list_call(&call, (target, buffer.declared), ctx, rhs)?;
+                        whole_list_call_arguments(
+                            &call,
+                            ExprTarget::Js,
+                            ctx,
+                            self.renames,
+                            rhs,
+                            &|written, param, refusal| {
+                                self.argument_told(written, param, &refusal, ctx)
+                            },
+                        )
+                    })?;
                     return Ok(format!(
                         "{target} = {}({});",
                         call.imp.qualified_call,
                         args.join(", ")
                     ));
                 }
-                // A field of a record is the record, written again with that
-                // field changed; a field of the present value of an optional
-                // record (`x.value.f`, written where a test proves it present) is
-                // the object `x` holds, written again the same way.
-                let held = match present_record_of(target)
-                    .filter(|holder| self.optional_records.contains_key(holder))
-                {
-                    Some(root) => target
-                        .rsplit_once('.')
-                        .map(|(_, field)| (root, field.trim(), self.optional_records.get(root))),
-                    None => target.split_once('.').map(|(root, field)| {
-                        let root = root.trim();
-                        (root, field.trim(), self.records.get(root))
-                    }),
-                };
-                if let Some((root, field, alias)) = held {
-                    let Some(alias) = alias.copied() else {
-                        return Err(refusal(
-                            self.algorithm,
-                            format!("an assignment to the member `{target}`"),
-                        ));
-                    };
-                    if field.contains(['.', '[']) {
-                        return Err(refusal(
-                            self.algorithm,
-                            format!("an assignment to the member `{target}`"),
-                        ));
-                    }
-                    let text_field = self
-                        .imports
-                        .record(alias)
-                        .and_then(|record| record.field(field))
-                        .filter(|f| f.holds_text());
-                    let value = match text_field {
-                        Some(text_field) => self.text_write(expr, text_field)?,
-                        None => {
-                            let slot = expr::infer_expr_type(target, self.ctx)
-                                .unwrap_or(InferredType::Unknown);
-                            lowered(expr, slot)?
-                        }
-                    };
-                    return Ok(format!(
-                        "{root} = {RUNTIME_GLOBAL}.set({root}, {}, {value});",
-                        quoted(field),
-                    ));
+                // A field of the present value of an optional record
+                // (`x.value.f`, written where a test proves it present) is the
+                // object `x` holds, written again with that field changed. The
+                // place is three names deep, which is no assignment target of the
+                // expression layer, so it is typed as the read of it is.
+                let present = present_record_of(target).and_then(|root| {
+                    let alias = self.optional_records.get(root)?;
+                    Some((root, *alias, target.rsplit_once('.')?.1.trim()))
+                });
+                if let Some((root, alias, field)) = present {
+                    let slot = expr::infer_expr_type(target, self.ctx).map_err(|refusal| {
+                        ExpressionSite::new(written.0, written.1).place(refusal)
+                    })?;
+                    let value = self.field_written(alias, field, rhs, slot, proven)?;
+                    return Ok(field_set(root, field, &value));
+                }
+                if self.records.contains_key(target) {
+                    return Err(algorithm_faults::whole_record_assigned(written));
                 }
                 // A record put into an optional record is the object it is, by
                 // its name: there is no record expression (SCE_FORGE.md §4.12).
@@ -1133,27 +1277,49 @@ impl Body<'_> {
                         return Ok(format!("{target} = {name};"));
                     }
                 }
-                if target.contains('[') {
-                    return Err(refusal(
-                        self.algorithm,
-                        format!("an assignment to the element `{target}`"),
-                    ));
+                let slot = self.reading(proven, |ctx| {
+                    expr::transpile_lvalue(written.0, ExprTarget::Js, ctx, self.renames)
+                        .map(|(_, slot)| slot)
+                        .map_err(|refusal| ExpressionSite::new(written.0, written.1).place(refusal))
+                })?;
+                // A field of a record is the record, written again with that
+                // field changed.
+                if let Some((root, field)) = target.split_once('.') {
+                    let (root, field) = (root.trim(), field.trim());
+                    let Some(alias) = self.records.get(root) else {
+                        return Err(refusal(
+                            self.algorithm,
+                            format!("an assignment to the member `{target}`"),
+                        ));
+                    };
+                    let value = self.field_written(alias, field, rhs, slot, proven)?;
+                    return Ok(field_set(root, field, &value));
                 }
-                let slot = expr::infer_expr_type(target, self.ctx).unwrap_or(InferredType::Unknown);
-                let value = self.held_whole(target, lowered(expr, slot)?);
+                let value = self.held_whole(target, lowered(rhs, slot)?);
                 format!("{target} = {value};")
             }
             // The buffer written again with the element at its end. One that is
             // already full fails `capacity-exceeded`, as the bounded backends do
             // (SCE_FORGE.md §4.12): a body that outgrows the bound it declared
             // is wrong there, and passing it here would hide that.
-            AlgorithmStmt::Append { target, expr, .. } => {
+            AlgorithmStmt::Append {
+                target,
+                target_spelling,
+                expr,
+                expr_spelling,
+            } => {
+                let written = (target.as_str(), target_spelling.as_ref());
+                let value = (expr.as_str(), expr_spelling.as_ref());
                 let target = target.trim();
                 let Some(buffer) = self.buffers.get(target) else {
-                    return Err(refusal(
-                        self.algorithm,
-                        format!("<sce:append target=\"{target}\">, which is not a buffer"),
+                    return Err(algorithm_faults::append_to_no_buffer(
+                        written,
+                        self.buffers.keys().copied(),
                     ));
+                };
+                let appended = || {
+                    expr::infer_lent_type(value.0, self.ctx)
+                        .map_err(|refusal| ExpressionSite::new(value.0, value.1).place(refusal))
                 };
                 let element = match buffer.element {
                     // A text is appended whole, and a code point as the
@@ -1164,23 +1330,13 @@ impl Body<'_> {
                     // (docs/adr/0184, D3); in any other body the range the
                     // judge proved holds it to one.
                     BufferElement::Text => {
-                        let rhs = expr::infer_expr_type(expr, self.ctx)
-                            .map_err(|e| refuse(self.algorithm, e.error))?;
-                        if matches!(rhs, InferredType::Str) {
+                        let ty = appended()?;
+                        algorithm_faults::check_text_append(written.0, ty, value)?;
+                        if matches!(ty, InferredType::Str) {
                             return Ok(format!(
                                 "{target} = {RUNTIME_GLOBAL}.appendText({target}, {}, {});",
                                 buffer.capacity,
-                                lowered(expr, InferredType::Str)?
-                            ));
-                        }
-                        if !rhs.is_code_point() {
-                            return Err(refusal(
-                                self.algorithm,
-                                format!(
-                                    "<sce:append target=\"{target}\"> of a value of type \
-                                     `{}`, which is neither a text nor a code point",
-                                    rhs.describe()
-                                ),
+                                self.lent_text(value, proven)?
                             ));
                         }
                         let append = if self.may_fail {
@@ -1192,7 +1348,7 @@ impl Body<'_> {
                             "{target} = {RUNTIME_GLOBAL}.{append}({target}, {}, {});",
                             buffer.capacity,
                             lowered(
-                                expr,
+                                value,
                                 InferredType::Int {
                                     signed: false,
                                     bits: 32,
@@ -1204,25 +1360,25 @@ impl Body<'_> {
                     // by its UTF-8 bytes (docs/adr/0187, D1), and a byte is
                     // pushed, as the expression's own type says.
                     BufferElement::Byte => {
-                        let rhs = expr::infer_expr_type(expr, self.ctx)
-                            .map_err(|e| refuse(self.algorithm, e.error))?;
-                        if matches!(rhs, InferredType::Bytes) {
+                        let ty = appended()?;
+                        algorithm_faults::check_byte_append(written.0, ty, value)?;
+                        if matches!(ty, InferredType::Bytes) {
                             return Ok(format!(
                                 "{target} = {RUNTIME_GLOBAL}.extend({target}, {}, {});",
                                 buffer.capacity,
-                                lowered(expr, InferredType::Bytes)?
+                                lowered(value, InferredType::Bytes)?
                             ));
                         }
-                        if matches!(rhs, InferredType::Str) {
+                        if matches!(ty, InferredType::Str) {
                             return Ok(format!(
                                 "{target} = {RUNTIME_GLOBAL}.extend({target}, {}, \
                                  {RUNTIME_GLOBAL}.utf8Bytes({}));",
                                 buffer.capacity,
-                                lowered(expr, InferredType::Str)?
+                                self.lent_text(value, proven)?
                             ));
                         }
                         lowered(
-                            expr,
+                            value,
                             InferredType::Int {
                                 signed: false,
                                 bits: 8,
@@ -1230,38 +1386,14 @@ impl Body<'_> {
                         )?
                     }
                     BufferElement::Scalar(elem) => {
-                        lowered(expr, InferredType::from_sce_type(elem))?
+                        lowered(value, InferredType::from_sce_type(elem))?
                     }
-                    // A record is appended by name: there is no record
-                    // expression (SCE_FORGE.md §4.12).
-                    BufferElement::Record => {
-                        let name = expr.trim();
-                        if !self.records.contains_key(name) {
-                            return Err(refusal(
-                                self.algorithm,
-                                format!(
-                                    "<sce:append target=\"{target}\"> of `{name}`, which is not a \
-                                     record parameter, local or foreach item"
-                                ),
-                            ));
-                        }
-                        name.to_string()
+                    BufferElement::Record(alias) => {
+                        let held = self.records.get(expr.trim()).copied();
+                        algorithm_faults::appended_record(alias, held, value)?.to_string()
                     }
-                    // A union is appended by the name that holds it, the object
-                    // no algorithm writes, which the judge held to the list's
-                    // union where the append was lowered on every backend.
-                    BufferElement::Union => {
-                        let name = expr.trim();
-                        if !self.unions.holds(name) {
-                            return Err(refusal(
-                                self.algorithm,
-                                format!(
-                                    "<sce:append target=\"{target}\"> of `{name}`, which is not a \
-                                     union parameter, local or foreach item"
-                                ),
-                            ));
-                        }
-                        name.to_string()
+                    BufferElement::Union(alias) => {
+                        algorithm_faults::appended_union(alias, &self.unions, value)?.to_string()
                     }
                 };
                 format!(
@@ -1273,14 +1405,15 @@ impl Body<'_> {
             // where it does not (docs/adr/0055).
             AlgorithmStmt::If {
                 cond,
+                cond_spelling,
                 then_body,
                 else_body,
-                ..
+                else_location: _,
             } => {
                 let chain = Chain::of(proven, &[cond.as_str()]);
                 let mut text = format!(
                     "if ({}) {{ {} }}",
-                    lowered(cond, InferredType::Bool)?,
+                    lowered((cond, cond_spelling.as_ref()), InferredType::Bool)?,
                     self.statements(then_body, depth, &chain.block(0))?
                         .join(" ")
                 );
@@ -1295,11 +1428,16 @@ impl Body<'_> {
             }
             // The condition is read where every turn starts, and the body where
             // it holds besides.
-            AlgorithmStmt::While { cond, body, .. } => {
+            AlgorithmStmt::While {
+                cond,
+                cond_spelling,
+                body,
+                ..
+            } => {
                 let turn = loop_entry(proven, body);
                 format!(
                     "while ({}) {{ {} }}",
-                    self.slot_at(cond, InferredType::Bool, &turn)?,
+                    self.slot_at((cond, cond_spelling.as_ref()), InferredType::Bool, &turn)?,
                     self.statements(body, depth, &turn.and(&proves_written(cond, true)))?
                         .join(" ")
                 )
@@ -1310,11 +1448,13 @@ impl Body<'_> {
             AlgorithmStmt::Foreach {
                 item,
                 source,
+                source_spelling,
                 key,
                 body,
                 ..
             } => {
                 check_name(self.algorithm, item)?;
+                let written = (source.as_str(), source_spelling.as_ref());
                 let source = source.trim();
                 if self.imports.is_bounded_collection(source) {
                     // Not a gap to close: a `sce-static` statechart has no
@@ -1374,6 +1514,15 @@ impl Body<'_> {
                     ));
                 }
                 if !self.iterable.contains(source) {
+                    if !self.ctx.lookup_var(source).is_walked() {
+                        return Err(algorithm_faults::walk_of_no_sequence(
+                            written,
+                            self.ctx,
+                            self.imports.contexts(),
+                        ));
+                    }
+                    // A sequence every lane walks and this lowering does not
+                    // yet: a list a record holds.
                     return Err(refusal(
                         self.algorithm,
                         format!("<sce:foreach item=\"{item}\" in=\"{source}\">, which is not a list or bytes parameter or a list buffer"),
@@ -1398,7 +1547,9 @@ impl Body<'_> {
             AlgorithmStmt::Put {
                 target,
                 key,
+                key_spelling,
                 expr,
+                expr_spelling,
                 outcome,
                 ..
             } => {
@@ -1412,9 +1563,11 @@ impl Body<'_> {
                         format!("{element}, whose target has no key"),
                     )
                 })?;
+                let key = (key.as_str(), key_spelling.as_ref());
                 let key = self.map_part(&element, key, &key_place.ty, proven)?;
                 let value = match (place.map_value(), expr) {
                     (Some(value), Some(expr)) => {
+                        let expr = (expr.as_str(), expr_spelling.as_ref());
                         format!(", {}", self.map_part(&element, expr, &value.ty, proven)?)
                     }
                     (None, None) => String::new(),
@@ -1440,6 +1593,7 @@ impl Body<'_> {
             AlgorithmStmt::Remove {
                 target,
                 key,
+                key_spelling,
                 outcome,
                 ..
             } => {
@@ -1453,6 +1607,7 @@ impl Body<'_> {
                         format!("{element}, whose target has no key"),
                     )
                 })?;
+                let key = (key.as_str(), key_spelling.as_ref());
                 let key = self.map_part(&element, key, &key_place.ty, proven)?;
                 let removed = format!("{RUNTIME_GLOBAL}.mapRemove({map}, {descriptor}, {key})");
                 match outcome.as_deref().map(str::trim) {
@@ -1491,46 +1646,80 @@ impl Body<'_> {
             }
             // The body goes on only where the condition holds, and fails
             // `precondition` where it does not (SCE_FORGE.md §3.4.1).
-            AlgorithmStmt::Require { cond, .. } => format!(
+            AlgorithmStmt::Require {
+                cond,
+                cond_spelling,
+            } => format!(
                 "{RUNTIME_GLOBAL}.require({}, {});",
-                lowered(cond, InferredType::Bool)?,
+                lowered((cond, cond_spelling.as_ref()), InferredType::Bool)?,
                 quoted(cond.trim())
             ),
-            // A call is typed as the expression it is, by the signature of the
-            // algorithm it names; what it answers is not kept, and what it
-            // fails with is thrown through this function.
-            AlgorithmStmt::Call { target, args, .. } => {
-                let call = format!(
-                    "{}({})",
-                    target.trim(),
-                    args.iter()
-                        .map(|arg| arg.expr.trim())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                );
-                format!("{};", lowered(&call, InferredType::Unknown)?)
+            // A call is judged as every lane judges the statement, against the
+            // signature of the algorithm it names; what it answers is not kept,
+            // and what it fails with is thrown through this function.
+            AlgorithmStmt::Call {
+                target,
+                target_spelling,
+                args,
+                args_spelling,
+            } => {
+                let call = WrittenCall {
+                    target: (target, target_spelling.as_ref()),
+                    args,
+                    args_spelling: args_spelling.as_ref(),
+                };
+                let called = self.reading(proven, |ctx| {
+                    algorithm_faults::algorithm_called(
+                        call,
+                        self.imports.contexts(),
+                        ExprTarget::Js,
+                        ctx,
+                        self.renames,
+                        &|written, param, refusal| {
+                            self.argument_told(written, param, &refusal, ctx)
+                        },
+                    )
+                })?;
+                let Some((callee, args)) = called else {
+                    return Err(refusal(
+                        self.algorithm,
+                        format!(
+                            "<sce:call target=\"{}\">, a method of a bounded-collection import, \
+                             which a sce-static statechart cannot hold,",
+                            target.trim()
+                        ),
+                    ));
+                };
+                format!("{}({});", callee.qualified_call, args.join(", "))
             }
             AlgorithmStmt::Return {
-                expr: Some(expr), ..
+                expr: Some(expr),
+                expr_spelling,
             } => {
-                let name = expr.trim();
-                // A text buffer's appends held it to the bound the return
-                // states; any other text is held to it here.
-                if self.whole_values.contains(name) {
-                    format!("return {name};")
-                } else {
-                    let value = lowered(expr, self.return_ty)?;
-                    match self.returned_bound {
-                        Some(bound) => {
-                            format!("return {RUNTIME_GLOBAL}.bounded({value}, {bound});")
-                        }
-                        None => format!("return {value};"),
-                    }
-                }
+                let returned = self.returned((expr, expr_spelling.as_ref()), proven)?;
+                format!("return {returned};")
             }
             AlgorithmStmt::Return { expr: None, .. } => "return;".to_string(),
         })
     }
+}
+
+/// The error of `written` for what is `told` of it ([`Body::told`]): the
+/// document's own fault where it is written, or that ECMAScript lowers it not.
+fn placed(written: Written<'_>, told: Result<expr::Refusal, ForgeError>) -> ForgeError {
+    match told {
+        Ok(own) => ExpressionSite::new(written.0, written.1).place(own),
+        Err(lack) => lack,
+    }
+}
+
+/// The statement that writes the field `field` of the record `root` holds: the
+/// record written again with that field changed.
+fn field_set(root: &str, field: &str, value: &str) -> String {
+    format!(
+        "{root} = {RUNTIME_GLOBAL}.set({root}, {}, {value});",
+        quoted(field)
+    )
 }
 
 /// Whether `ty` is a parameter or a return this lowering can hold.
@@ -1668,7 +1857,6 @@ pub fn judge(m: &AlgorithmModel, imports: &Imports) -> Result<(), ForgeError> {
 pub(crate) fn lower(m: &AlgorithmModel, imports: &Imports) -> Result<String, ForgeError> {
     let mut params = Vec::new();
     let mut iterable: HashSet<&str> = HashSet::new();
-    let mut whole_values: HashSet<&str> = HashSet::new();
     let mut maps: HashMap<&str, MapHeld> = HashMap::new();
     // Each `inout` map or set parameter, by name, with the holder the caller
     // lends it in (docs/adr/0108, D6 item 2): `{map, capacity}`, the array of
@@ -1689,19 +1877,6 @@ pub(crate) fn lower(m: &AlgorithmModel, imports: &Imports) -> Result<String, For
         let is_bytes = matches!(param.sce_type, AlgorithmValueType::Bytes { .. });
         if param.sce_type.list_elem().is_some() || is_bytes {
             iterable.insert(&param.name);
-        }
-        // A value that may be absent is an operand, judged where it is
-        // returned as any other value is (docs/adr/0055).
-        if is_bytes
-            || !matches!(
-                param.sce_type,
-                AlgorithmValueType::Scalar(_)
-                    | AlgorithmValueType::Text { .. }
-                    | AlgorithmValueType::Regexp { .. }
-                    | AlgorithmValueType::Optional { .. }
-            )
-        {
-            whole_values.insert(&param.name);
         }
         // A map or a set is the array of its entries (docs/adr/0108, D10). One
         // lent to be read is that array, and one written in place arrives in
@@ -1758,11 +1933,9 @@ pub(crate) fn lower(m: &AlgorithmModel, imports: &Imports) -> Result<String, For
                 set: matches!(sce_type, AlgorithmValueType::Set { .. }),
             },
         );
-        whole_values.insert(name);
     }
     let mut buffers = HashMap::new();
     collect_buffers(&m.body, &mut buffers);
-    whole_values.extend(buffers.keys().copied());
     // A list buffer is walked as a list parameter is (SCE_FORGE.md §4.12, v2):
     // the parser has refused a loop that appends to the buffer it walks, so
     // the array the loop reads is not written while it reads it. A byte
@@ -1776,8 +1949,7 @@ pub(crate) fn lower(m: &AlgorithmModel, imports: &Imports) -> Result<String, For
             .map(|(name, _)| *name),
     );
 
-    let types = AlgorithmTypes::collect(m, &imports.contexts)
-        .map_err(|e| GenerateError::unsupported(format!("the algorithm `{}`: {e}", m.name)))?;
+    let types = AlgorithmTypes::collect(m, &imports.contexts)?;
     types.refuse_optional(LOWERED_DATAMODEL, &holds_optional)?;
     let mut ctx = types.type_ctx(m, &imports.contexts);
     // An integer here is exact and may be a BigInt; one leaves the function as
@@ -1840,9 +2012,6 @@ pub(crate) fn lower(m: &AlgorithmModel, imports: &Imports) -> Result<String, For
         .iter()
         .map(|(name, alias, _)| (*name, *alias))
         .collect();
-    whole_values.extend(records.keys().copied());
-    // A union parameter or local is returned by name, as a record is.
-    whole_values.extend(types.unions.iter().map(|&(name, _)| name));
     let optional_records: HashMap<&str, &str> = types
         .optional_records
         .iter()
@@ -1865,7 +2034,8 @@ pub(crate) fn lower(m: &AlgorithmModel, imports: &Imports) -> Result<String, For
         optional_records,
         buffers,
         iterable,
-        whole_values,
+        returns: m.signature.return_type.as_ref(),
+        output: m.output_buffer(),
         unions: types.union_rules(),
         maps,
         may_fail: m.signature.may_fail,
@@ -2332,8 +2502,8 @@ mod tests {
         let ForgeDocument::Algorithm(algorithm) = &parsed.document else {
             panic!("the document is not an algorithm");
         };
-        let imports = Imports::resolve(&algorithm.name, &parsed.imports, &dir)
-            .unwrap_or_else(|e| panic!("the imports resolve: {e}"));
+        let imports = Imports::resolve(&algorithm.name, &parsed.imports, &dir, "probe")
+            .unwrap_or_else(|e| panic!("the imports resolve: {}", e.error));
         judge(algorithm, &imports).unwrap_or_else(|e| panic!("the body is judged: {e}"));
         let function = lower(algorithm, &imports).unwrap_or_else(|e| panic!("lowers: {e}"));
         let key = "{key: {record: [['low', 'integer'], ['high', 'integer']]}}";
@@ -2364,8 +2534,8 @@ mod tests {
         let ForgeDocument::Algorithm(algorithm) = &parsed.document else {
             panic!("{file} is not an algorithm");
         };
-        let imports = Imports::resolve(&algorithm.name, &parsed.imports, &dir)
-            .unwrap_or_else(|e| panic!("the imports of {file} resolve: {e}"));
+        let imports = Imports::resolve(&algorithm.name, &parsed.imports, &dir, stem)
+            .unwrap_or_else(|e| panic!("the imports of {file} resolve: {}", e.error));
         judge(algorithm, &imports).unwrap_or_else(|e| panic!("the body of {file} is judged: {e}"));
         lower(algorithm, &imports).unwrap_or_else(|e| panic!("{file} lowers: {e}"))
     }

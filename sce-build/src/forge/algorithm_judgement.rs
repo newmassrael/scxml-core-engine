@@ -34,6 +34,9 @@ pub fn judge_algorithm_body(
     crate::forge::algorithm_names::check(&m.body, &types.type_ctx(m, imports), &|target, site| {
         crate::forge::call_target::judge_call_target(target, site, imports)
     })?;
+    // A map or a set is returned as the one local the body builds it in
+    // (docs/adr/0108, D5).
+    check_map_returns(m)?;
     // A value that may be absent is read only where a test proves it present
     // (docs/adr/0055): the narrowing a statechart's judge keeps, over the body,
     // before its operations are judged by the values they read.
@@ -62,4 +65,53 @@ pub fn judge_algorithm_body(
     // budget it declares or the default of a call (docs/adr/0169, D2 item 5),
     // judged last, over the body every judge above admitted.
     crate::forge::cost_term::check(m, imports)
+}
+
+/// Refuse a `<sce:return>` of `m`, an algorithm that returns a map or a set,
+/// that does not name the one map local its body returns (docs/adr/0108, D5):
+/// the map is built where its caller holds it, so every return names the same
+/// local, and the first says which. Judged before any route lowers a return,
+/// which then holds the name it reads
+/// ([`crate::forge::algorithm_types::map_output`]).
+fn check_map_returns(
+    m: &crate::forge::model::AlgorithmModel,
+) -> Result<(), crate::forge::error::ForgeError> {
+    use crate::forge::algorithm_types::{each_algorithm_statement, map_locals, map_output};
+    let Some(ty) = m
+        .signature
+        .return_type
+        .as_ref()
+        .filter(|ty| ty.map_key().is_some())
+    else {
+        return Ok(());
+    };
+    let output =
+        map_output(m).filter(|output| map_locals(m).iter().any(|(name, _)| name == output));
+    let mut wrong = None;
+    each_algorithm_statement(&m.body, &mut |s| {
+        if let crate::forge::model::AlgorithmStmt::Return {
+            expr: Some(expr),
+            expr_spelling,
+        } = s
+        {
+            if wrong.is_none() && output != Some(expr.trim()) {
+                wrong = Some((expr.as_str(), expr_spelling.as_ref()));
+            }
+        }
+    });
+    let Some((value, spelling)) = wrong else {
+        return Ok(());
+    };
+    let at = crate::forge::expression_site::ExpressionSite::new(value, spelling)
+        .locate(Some(0..value.trim().len()));
+    Err(at.place(
+        crate::forge::error::ExprError::UnsupportedConstruct {
+            construct: format!(
+                "a {} return that is not the map local the body returns, by name",
+                ty.as_attr()
+            ),
+            observed: at.observed(),
+        }
+        .into(),
+    ))
 }
