@@ -787,7 +787,7 @@ fn verify_passes_on_the_materialized_rust_static_datamodel_tree() {
     let workspace = workspace_root();
     let target = materialized(
         "rust-static-datamodel",
-        "backends/rust/tests/src/integration/static_datamodel",
+        "backends/rust/scenarios/src/integration/static_datamodel",
     );
     let fixtures = workspace.join("sce-build/tests/fixtures");
     let roots = [

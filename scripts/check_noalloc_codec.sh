@@ -68,7 +68,7 @@ source "$REPO_ROOT/scripts/lib/sce_codegen.sh"
 CODEGEN="$(sce_codegen_require "$REPO_ROOT")"
 TREES="$WORK/trees"
 "$CODEGEN" materialize rust-static-datamodel --into "$TREES" --jobs "$(sce_build_jobs_value)"
-ALGORITHM_EXPECTED="$TREES/backends/rust/tests/src/integration/static_datamodel"
+ALGORITHM_EXPECTED="$TREES/backends/rust/scenarios/src/integration/static_datamodel"
 
 # List-free borrowed scalar codecs. Each is its own module file loaded
 # via `#[path] mod`, which keeps the golden's leading `#![doc]` inner

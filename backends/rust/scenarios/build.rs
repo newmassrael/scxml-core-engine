@@ -27,7 +27,7 @@ use sce_build::action::build_script::{
 /// records' bounds moved (docs/adr/0109, D17), and the machine that holds a
 /// view with a viewer, built with the `max_viewers` it keeps (docs/adr/0151,
 /// D8).
-const MOUNTED: &str = "backends/rust/tests/src/integration";
+const MOUNTED: &str = "backends/rust/scenarios/src/integration";
 
 /// The modules the replay names, each a directory the tree places in
 /// [`MOUNTED`].

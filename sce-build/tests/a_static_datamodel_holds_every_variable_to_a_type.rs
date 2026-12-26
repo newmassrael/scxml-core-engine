@@ -6516,7 +6516,7 @@ const PLACED_MACHINES: &[(&str, Placed, &str)] = &[
     (
         "rust",
         Placed::Materialized("rust-static-datamodel"),
-        "backends/rust/tests/src/integration/static_datamodel/{m}_sm.rs",
+        "backends/rust/scenarios/src/integration/static_datamodel/{m}_sm.rs",
     ),
     (
         "kotlin",

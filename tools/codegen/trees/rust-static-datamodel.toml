@@ -25,9 +25,9 @@
 [tree]
 name = "rust-static-datamodel"
 roots = [
-    "backends/rust/tests/src/integration/static_datamodel",
-    "backends/rust/tests/src/integration/static_datamodel_ap",
-    "backends/rust/tests/src/integration/static_datamodel_large",
+    "backends/rust/scenarios/src/integration/static_datamodel",
+    "backends/rust/scenarios/src/integration/static_datamodel_ap",
+    "backends/rust/scenarios/src/integration/static_datamodel_large",
 ]
 committed = false
 
@@ -51,7 +51,7 @@ each = { files = "sce-build/tests/fixtures/static_datamodel/*.scxml", containing
     "static_mesh_relay",
 ], as = "machine" }
 arguments = ["generate", "sce-build/tests/fixtures/static_datamodel/{machine}.scxml", "--with-imports", "-l", "rust", "-o", "{out}"]
-place = "backends/rust/tests/src/integration/static_datamodel"
+place = "backends/rust/scenarios/src/integration/static_datamodel"
 keep = ["*.rs"]
 skip_unsupported = true
 
@@ -61,7 +61,7 @@ skip_unsupported = true
 # holds every such scenario machine to a generation here.
 [[generation]]
 arguments = ["generate", "sce:std/shared/record_list.scxml", "--with-imports", "-l", "rust", "-o", "{out}"]
-place = "backends/rust/tests/src/integration/static_datamodel"
+place = "backends/rust/scenarios/src/integration/static_datamodel"
 keep = ["*.rs"]
 
 # The standard rules no machine above imports and every backend generates:
@@ -77,7 +77,7 @@ arguments = [
     "sce:std/merge/orset_observed.scxml",
     "-l", "rust", "-o", "{out}",
 ]
-place = "backends/rust/tests/src/integration/static_datamodel"
+place = "backends/rust/scenarios/src/integration/static_datamodel"
 keep = ["*.rs"]
 
 # docs/adr/0124: the data of an event, owned by a queue or lent by a host,
@@ -96,7 +96,7 @@ arguments = [
     "sce-build/tests/fixtures/lent_payload/lent_tally_amount.scxml",
     "-l", "rust", "-o", "{out}",
 ]
-place = "backends/rust/tests/src/integration/static_datamodel"
+place = "backends/rust/scenarios/src/integration/static_datamodel"
 keep = ["*.rs"]
 
 # docs/adr/0175, D1 to D4: a machine whose map, list, set and record that
@@ -112,7 +112,7 @@ arguments = [
     "sce-build/tests/fixtures/in_place/built_where_it_lives.scxml",
     "-l", "rust", "-o", "{out}",
 ]
-place = "backends/rust/tests/src/integration/static_datamodel"
+place = "backends/rust/scenarios/src/integration/static_datamodel"
 keep = ["*.rs"]
 
 # docs/adr/0175, D2: a machine that takes whole a record that holds lists, and
@@ -125,7 +125,7 @@ arguments = [
     "sce-build/tests/fixtures/in_place/copied_where_it_stands.scxml",
     "-l", "rust", "-o", "{out}",
 ]
-place = "backends/rust/tests/src/integration/static_datamodel"
+place = "backends/rust/scenarios/src/integration/static_datamodel"
 keep = ["*.rs"]
 
 # docs/adr/0151, D9: a machine that holds a view in a variable, kept by the
@@ -139,7 +139,7 @@ arguments = [
     "sce-build/tests/fixtures/view_machine/held_board.scxml",
     "-l", "rust", "-o", "{out}",
 ]
-place = "backends/rust/tests/src/integration/static_datamodel"
+place = "backends/rust/scenarios/src/integration/static_datamodel"
 keep = ["*.rs"]
 
 # docs/adr/0151, D8 and D9: a machine that holds a view with a viewer, whose
@@ -157,7 +157,7 @@ arguments = [
     "--limit", "max_viewers=2",
     "-l", "rust", "-o", "{out}",
 ]
-place = "backends/rust/tests/src/integration/static_datamodel_large"
+place = "backends/rust/scenarios/src/integration/static_datamodel_large"
 keep = ["*.rs"]
 
 # docs/adr/0165, D1 to D3: a machine that keeps a router's table and declares
@@ -174,7 +174,7 @@ arguments = [
     "sce-build/tests/fixtures/graph_machine/router_table.scxml",
     "-l", "rust", "-o", "{out}",
 ]
-place = "backends/rust/tests/src/integration/static_datamodel"
+place = "backends/rust/scenarios/src/integration/static_datamodel"
 keep = ["*.rs"]
 
 # docs/adr/0165, D3, and docs/adr/0151, D9: a machine that holds a view over
@@ -190,7 +190,7 @@ arguments = [
     "sce-build/tests/fixtures/graph_machine/router_nearest.scxml",
     "-l", "rust", "-o", "{out}",
 ]
-place = "backends/rust/tests/src/integration/static_datamodel"
+place = "backends/rust/scenarios/src/integration/static_datamodel"
 keep = ["*.rs"]
 
 # docs/adr/0188, D5 and D8: the machines that normalise a text by the pinned
@@ -208,7 +208,7 @@ arguments = [
     "sce-build/tests/fixtures/normal_forms/text_nfkc.scxml",
     "-l", "rust", "-o", "{out}",
 ]
-place = "backends/rust/tests/src/integration/static_datamodel"
+place = "backends/rust/scenarios/src/integration/static_datamodel"
 keep = ["*.rs"]
 
 [[generation]]
@@ -217,7 +217,7 @@ arguments = [
     "sce-build/tests/fixtures/normal_forms/password_nfkc.scxml",
     "-l", "rust", "-o", "{out}",
 ]
-place = "backends/rust/tests/src/integration/static_datamodel"
+place = "backends/rust/scenarios/src/integration/static_datamodel"
 keep = ["*.rs"]
 
 # The test profile (docs/SCE_TEST_PROFILE.md): the templates
@@ -276,7 +276,7 @@ arguments = [
     "sce-build/tests/fixtures/ttcn3_export/keepalive_suite.scxml",
     "-l", "rust", "-o", "{out}",
 ]
-place = "backends/rust/tests/src/integration/static_datamodel"
+place = "backends/rust/scenarios/src/integration/static_datamodel"
 keep = ["*.rs"]
 
 # Every machine above, and the standard machine a scenario names, generated
@@ -300,13 +300,13 @@ each = { files = "sce-build/tests/fixtures/static_datamodel/*.scxml", containing
     "static_mesh_relay",
 ], as = "machine" }
 arguments = ["generate", "sce-build/tests/fixtures/static_datamodel/{machine}.scxml", "--with-imports", "--platform-class", "ap", "-l", "rust", "-o", "{out}"]
-place = "backends/rust/tests/src/integration/static_datamodel_ap"
+place = "backends/rust/scenarios/src/integration/static_datamodel_ap"
 keep = ["*.rs"]
 skip_unsupported = true
 
 [[generation]]
 arguments = ["generate", "sce:std/shared/record_list.scxml", "--with-imports", "--platform-class", "ap", "-l", "rust", "-o", "{out}"]
-place = "backends/rust/tests/src/integration/static_datamodel_ap"
+place = "backends/rust/scenarios/src/integration/static_datamodel_ap"
 keep = ["*.rs"]
 
 # The signing and sealing machine built with the bounds of its records moved
@@ -324,24 +324,24 @@ arguments = [
     "--limit", "cose_plaintext=8448", "--limit", "cose_sealed=8576",
     "-l", "rust", "-o", "{out}",
 ]
-place = "backends/rust/tests/src/integration/static_datamodel_large"
+place = "backends/rust/scenarios/src/integration/static_datamodel_large"
 keep = ["*.rs"]
 
 [[index]]
-directories = "backends/rust/tests/src/integration/static_datamodel_ap"
+directories = "backends/rust/scenarios/src/integration/static_datamodel_ap"
 file = "mod.rs"
 header = "// GENERATED -- DO NOT EDIT (sce-codegen materialize rust-static-datamodel)\n\n"
 entries = [{ files = "*.rs", line = "pub mod {module};\n" }]
 
 [[index]]
-directories = "backends/rust/tests/src/integration/static_datamodel_large"
+directories = "backends/rust/scenarios/src/integration/static_datamodel_large"
 file = "mod.rs"
 header = "// GENERATED -- DO NOT EDIT (sce-codegen materialize rust-static-datamodel)\n\n"
 entries = [{ files = "*.rs", line = "pub mod {module};\n" }]
 
 # The module index: every file the actions placed, a public module each.
 [[index]]
-directories = "backends/rust/tests/src/integration/static_datamodel"
+directories = "backends/rust/scenarios/src/integration/static_datamodel"
 file = "mod.rs"
 header = "// GENERATED -- DO NOT EDIT (sce-codegen materialize rust-static-datamodel)\n\n"
 entries = [{ files = "*.rs", line = "pub mod {module};\n" }]

@@ -4,9 +4,8 @@
 # The Rust integration machines (ADR 0097): a directory each under
 # backends/rust/tests/src/integration, holding a document's machine, the
 # machines of the children it writes (`--children`) and the module index that
-# names them. The static datamodel's directory is a tree of its own; the
-# index of the integration directory itself (`src/integration/mod.rs`) is
-# written by hand.
+# names them. The index of the integration directory itself
+# (`src/integration/mod.rs`) is written by hand.
 #
 # Two stems are generated for a host that serves the `x-sce-host` processor
 # or invoker; their test drives that host, so the declaration is the
@@ -21,10 +20,6 @@
 [tree]
 name = "rust-integration"
 roots = ["backends/rust/tests/src/integration/*"]
-except = [
-    "backends/rust/tests/src/integration/static_datamodel",
-    "backends/rust/tests/src/integration/static_datamodel_large",
-]
 committed = false
 
 # Every fixture of integration_resources: a directory holding the document of
@@ -417,8 +412,6 @@ keep = ["*.rs"]
 [[index]]
 directories = "backends/rust/tests/src/integration/*"
 except = [
-    "backends/rust/tests/src/integration/static_datamodel",
-    "backends/rust/tests/src/integration/static_datamodel_large",
     "backends/rust/tests/src/integration/seam_call",
     "backends/rust/tests/src/integration/waiting_seam_call",
     "backends/rust/tests/src/integration/pulling_seam",
