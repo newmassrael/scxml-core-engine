@@ -758,10 +758,12 @@ def rust_module_walk(repo_root: Path, roots, test: bool = False,
 #   * a string of the script, or of a module of it, that is a tracked file, or
 #     a directory that holds one (`<dir>/**`), from the crate's directory, where
 #     cargo runs the script, or from the root. A string in a module no build
-#     script compiles (`#[cfg(test)]`) names nothing, and neither does one of
-#     `..` alone, which is where a script's paths start: the directory above a
-#     crate that stands inside another one is that crate, and read as a tree it
-#     made the key of every gate that builds the generator the whole of it;
+#     script compiles (`#[cfg(test)]`) names nothing, and neither does a run of
+#     `..` alone that ends at the root, which is where a script's paths start. A
+#     run that ends between the crate and the root is not read (below): the
+#     directory above a crate that stands inside another one is that crate, and
+#     read as a tree it made the key of every gate that builds the generator the
+#     whole of it;
 #   * a string that is the name of a tree (docs/adr/0097), whose manifest is
 #     `tools/codegen/trees/<name>.toml`: every manifest, since the generator
 #     reads them all to find one, and what each generation of the tree's own
@@ -785,11 +787,14 @@ def rust_module_walk(repo_root: Path, roots, test: bool = False,
 # schemas, the standard documents) is what `sce-build` embeds, which the build of
 # each of these crates links: `generator_witness_globs` names it.
 #
-# A script that has a tree written and names none that has a manifest, and a
-# generation none of whose words is a tracked path, are not read: the answer is
-# the whole tree (`**`), the direction that runs a gate rather than losing it,
-# and `every-build-script-of-the-workspace-is-read` in the registry's
-# self-test refuses one by name. What the text cannot say at all, bx says: a
+# A script that has a tree written and names none that has a manifest, one that
+# goes up by `..` alone to a directory between its crate and the root (what it
+# joins there is looked for from the crate and from the root, and stands in
+# neither; `"../name"` in one string is read), and a generation none of whose
+# words is a tracked path, are not read: the answer is the whole tree (`**`),
+# the direction that runs a gate rather than losing it, and
+# `every-build-script-of-the-workspace-is-read` in the registry's self-test
+# refuses one by name. What the text cannot say at all, bx says: a
 # unit runs in a copy of its inputs and a read outside them is "could not
 # measure" (bx RFC 0020, 5.2), never a pass. That is a file whose path is
 # computed from no string, and a directory a library names by a join and lists
@@ -806,6 +811,11 @@ def rust_module_walk(repo_root: Path, roots, test: bool = False,
 # files and directories, and all but one were given: the oracle above, which
 # the library names and which no rule here asked the library for.
 TREE_MANIFESTS = "tools/codegen/trees"
+# A string of `..` alone, and a run of them, each joined to the one before it, by
+# which a script goes up (`.join("..").join("..")`).
+_RUST_DOTS = r'"\.{1,2}(?:/\.{1,2})*/?"'
+_RUST_CLIMB = re.compile(
+    _RUST_DOTS + r"(?:\s*,?\s*\)\s*\.join\(\s*" + _RUST_DOTS + r")*")
 # What a script calls to have trees written into its output directory
 # (`sce_build::action::build_script`).
 _WRITES_TREES = "materialize_trees("
@@ -1107,6 +1117,19 @@ def build_script_reads(repo_root: Path, crate: str) -> tuple[list[str], list[str
     return list(reads), list(listed)
 
 
+def climbs_between(crate: str, code: str) -> bool:
+    """Whether `code`, a build script's of `crate`, goes up by `..` alone to a
+    directory above the crate and below the root of the checkout. See "What a
+    build script reads"."""
+    here = posixpath.normpath(crate)
+    for run in _RUST_CLIMB.findall(code):
+        steps = [dots.strip('"') for dots in re.findall(_RUST_DOTS, run)]
+        end = posixpath.normpath(posixpath.join(here, *steps))
+        if end not in (here, ".") and end.split("/", 1)[0] != "..":
+            return True
+    return False
+
+
 def _build_script_reads(repo_root: Path, crate: str) -> tuple[list[str], list[str]]:
     script, _ = cargo_build_targets(repo_root, crate)
     if script is None:
@@ -1123,6 +1146,8 @@ def _build_script_reads(repo_root: Path, crate: str) -> tuple[list[str], list[st
             code = _built_code((repo_root / source).read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError):
             continue
+        if climbs_between(crate, code):
+            return ["**"], []
         writes_trees |= _WRITES_TREES in code
         for word in dict.fromkeys(_RUST_PATH_LITERAL.findall(code)):
             if not set(word.split("/")) - {"", ".", ".."}:
@@ -1879,7 +1904,13 @@ def module_source_globs(repo_root: Path, directory: str) -> list[str]:
     source under the directory of a root file, and each one outside it that the
     module tree reaches, the modules of its tests among them
     (`rust_module_walk`). The whole tree where no crate stands there or a root
-    cannot be read. See "What a reader of the crates in a directory opens"."""
+    cannot be read. See "What a reader of the crates in a directory opens".
+
+    The pattern of a root's directory gives the root of a binary and a build
+    script that stand under it too (`sce-build/crates/facade/bin/`,
+    `sce-build/src/build.rs`), though no library reaches them. That is meant:
+    the workflow's own filter gives them, and to leave them out would take a
+    list of them."""
     roots = followed_roots(repo_root, directory)
     if not roots or any(_rust_source(repo_root, r) is None for r in roots.values()):
         return ["**"]

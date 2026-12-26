@@ -16603,9 +16603,11 @@ def self_test(repo_root: Path) -> int:
     # not compile, a file only a comment names,
     # a file no call of the macro completes, a file only a test module of that
     # library joins, one of the same name where nothing read is below it, or a
-    # crate that is no member. Then one change at a time that makes a part
-    # unreadable, each of which has to give the whole tree rather than a key
-    # with a hole in it.
+    # crate that is no member. Then a member that stands inside a directory of
+    # its own, whose script goes up to the root and names a file from there and
+    # names one beside the crate in one string, both read. Then one change at a
+    # time that makes a part unreadable, each of which has to give the whole tree
+    # rather than a key with a hole in it.
     cases += 1
     compile_fixture = {
         "Cargo.toml": '[workspace]\nmembers = ["one", "two"]\n',
@@ -16716,7 +16718,28 @@ def self_test(repo_root: Path) -> int:
         if any(pattern_gives(p, read) for p in watched_answer):
             failures.append(f"compiles-from: {read} changes nothing the compile "
                             f"answers, and it was derived as if it did")
+    inner_fixture = {
+        "Cargo.toml": '[workspace]\nmembers = ["one", "two", "group/low"]\n',
+        "group/low/Cargo.toml": '[package]\nname = "low"\n',
+        "group/low/src/lib.rs": "",
+        "group/low/build.rs":
+            'fn main() {\n    let root = here().join("..").join("..");\n'
+            '    read(root.join("rows/of_the_root.txt"), "../beside_low.txt");\n}\n',
+        "group/beside_low.txt": "", "rows/of_the_root.txt": ""}
+    inner_globs, inner_given = compiled_from(
+        {**whole_fixture, **inner_fixture, "group/unread.txt": ""})
+    if inner_given != {*compile_fixture, *inner_fixture}:
+        failures.append(
+            f"compiles-from: a member inside a directory whose script starts its "
+            f"paths at the root was derived without "
+            f"{sorted({*compile_fixture, *inner_fixture} - inner_given)} and with "
+            f"{sorted(inner_given - {*compile_fixture, *inner_fixture})}, by "
+            f"{inner_globs}")
     for label, changed in (
+            ("a build script that goes up to a directory between its crate and "
+             "the root and joins a name there",
+             {**inner_fixture, "group/low/build.rs":
+              'fn main() {\n    read(here().join("..").join("beside_low.txt"));\n}\n'}),
             ("a build script that writes a tree no manifest names",
              {"one/build.rs": 'fn main() {\n    materialize_trees(tree());\n}\n'}),
             ("a generation none of whose words is a path",
@@ -16753,7 +16776,8 @@ def self_test(repo_root: Path) -> int:
                 f"workspace-compiles: what the build script of {member} reads "
                 f"cannot be derived from its text and what that names, so a "
                 f"compile of the workspace is read as reading the whole tree; "
-                f"name the trees and files it reads by literal paths")
+                f"name the trees and files it reads by literal paths, each in one "
+                f"string from the crate's directory or from the root")
     everything = sorted(tracked_paths(repo_root))
     compile_gate = "workspace-compiles"
     compile_selects = paths_given_by(everything, triggers_of_inputs[compile_gate])
@@ -17189,8 +17213,22 @@ def self_test(repo_root: Path) -> int:
     if layers_given:
         failures.append(f"{layers_gate}: it is keyed on {sorted(layers_given)}, "
                         f"which its reader opens none of")
-    layers_roots = sorted(trigger_globs.followed_roots(
-        repo_root, layers_spec.get("modules_followed_from", "")).values())
+    # And no crate stands there that is not followed. Cargo makes a path
+    # dependency below the root a member without being told, and the reader asks
+    # `members` alone: a crate cut out and not listed would compile, and be read
+    # by no run.
+    layers_dir = layers_spec.get("modules_followed_from", "")
+    layers_followed = trigger_globs.followed_roots(repo_root, layers_dir)
+    layers_manifests = {path for path in tracked_paths(repo_root)
+                        if path.startswith(f"{layers_dir}/")
+                        and posixpath.basename(path) == "Cargo.toml"}
+    for path in sorted(layers_manifests ^ set(layers_followed)):
+        failures.append(
+            f"{layers_gate}: {path} is "
+            + ("followed and is no tracked file" if path in layers_followed else
+               "the manifest of a crate the workspace's `members` does not name, so "
+               "its modules are read by no run of the gate; name it there"))
+    layers_roots = sorted(layers_followed.values())
     layers_toml = (repo_root / layers_of / "layers.toml").read_text(encoding="utf-8")
     layers_named = re.findall(r'^root = "([^"]+)"', layers_toml, re.M)
     if len(layers_named) != 1 or layers_named[0] not in layers_roots:
