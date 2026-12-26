@@ -1,8 +1,8 @@
 name: Bazel Trees
 
 # The criterion of docs/adr/0237, step (b): the gate `bazel-trees`, which runs
-# `bazel test` of the holding of each committed tree the module declares
-# (`//:runtime_c_is_the_committed_tree` first). Bazel builds the generator from
+# `bazel test` of the holding of every committed tree the module declares
+# (`//:every_tree_is_the_committed_tree`). Bazel builds the generator from
 # the BUILD.bazel files beside its crates' manifests, runs one action per
 # generation of the tree, and compares every file an action writes with the
 # committed one (scripts/gates/bazel-trees.sh).
@@ -73,11 +73,15 @@ on:
       - 'backends/python/tests/conftest.py'
       - 'backends/rust/tests/src/harness.rs'
       - 'sce/include/scripting/**'
-      # The committed trees the generations are held to:
       - 'sce/include/static/StaticExecutionEngine.h'
       - 'sce/src/parsing/scxml_content_model.json'
+      # The committed trees the generations are held to:
       - 'backends/c/runtime/include/sce/generated/**'
       - 'backends/c/runtime/seams/generated/**'
+      - 'backends/go/runtime/generated/**'
+      - 'backends/kotlin/runtime/src/commonMain/kotlin/generated/**'
+      - 'backends/python/runtime/sce_runtime/generated/**'
+      - 'backends/swift/runtime/Sources/SceRuntime/Generated/**'
       # The gate, the runner and the library it runs through, this file, the Rust release mounted
       # into the image, the image, and the action that signs the job in to the registry it is pulled
       # from.

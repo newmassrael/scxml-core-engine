@@ -344,14 +344,18 @@
         # The Bazel trial of docs/adr/0237 (step b) and the pins it is held
         # to, which `the_bazel_trial_declares_what_the_generator_writes`
         # reads: the module, its Bazel release and root package, the rules
-        # and the trial tree's declaration, the Bazel pins, and the manifest
-        # of the tree the trial declares.
+        # and the trees' declarations, the Bazel pins, and the manifests of
+        # the trees declared with the committed files no trigger here names.
         "MODULE.bazel",
         ".bazelversion",
         "BUILD.bazel",
         "tools/bazel/**",
         "scripts/lib/bazel_pins.sh",
-        "tools/codegen/trees/runtime-c.toml",
+        "tools/codegen/trees/runtime-*.toml",
+        "backends/go/runtime/generated/**",
+        "backends/kotlin/runtime/src/commonMain/kotlin/generated/**",
+        "backends/python/runtime/sce_runtime/generated/**",
+        "backends/swift/runtime/Sources/SceRuntime/Generated/**",
         # The one package the Bazel trial builds a crate of that no other
         # trigger names: `the_bazel_crates_are_the_crates_cargo_builds`
         # reads its BUILD.bazel and Cargo.toml, and the suite runs its tests.

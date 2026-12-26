@@ -2,5 +2,5 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 #
 # The declarations of the trees built as targets, one file per tree, each the
-# data `sce_tree` of //tools/bazel:sce_tree.bzl reads (docs/adr/0237, step b).
+# data `sce_trees` of //tools/bazel:sce_tree.bzl reads (docs/adr/0237, step b).
 # A package so that its files can be loaded.

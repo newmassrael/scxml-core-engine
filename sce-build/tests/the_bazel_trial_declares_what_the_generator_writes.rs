@@ -1,19 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 //
-// The Bazel trial of docs/adr/0237 (step b), held to the repository without
-// running Bazel. The trial declares one tree, runtime-c, in
-// tools/bazel/trees/runtime_c.bzl, and `sce_tree` of tools/bazel/sce_tree.bzl
-// turns each of its generations into one action per document with declared
-// outputs. What the actions do is `bazel test //:runtime_c_is_the_committed_tree`'s
-// to judge; what is judged here is that the declaration says what the tree's
-// manifest and the generator say:
+// The generated trees Bazel builds (docs/adr/0237, step b), held to the repository
+// without running Bazel. Each file of tools/bazel/trees declares one tree, and
+// `sce_trees` of tools/bazel/sce_tree.bzl turns each of its generations into one
+// action per document with declared outputs, and writes its index. What the
+// actions do is `bazel test //:every_tree_is_the_committed_tree`'s to judge; what
+// is judged here is that a declaration says what the tree's manifest and the
+// generator say:
 //
-// - it declares the generations the manifest declares
-//   (`the_trial_declares_the_generations_its_manifest_declares`);
+// - it declares the generations and the indexes its manifest declares
+//   (`each_tree_declares_what_its_manifest_declares`);
 // - each generation, run as the Bazel action runs it, writes the files it
 //   declares and the committed bytes, and reads nothing it does not give
 //   (`each_generation_writes_what_it_declares_and_reads_only_what_it_is_given`);
+// - the root package declares every tree, and the lane of the gate runs where a
+//   file of one moves (`every_declared_tree_is_built_and_judged`);
 // - the module pins what the repository pins
 //   (`the_module_pins_the_releases_the_repository_pins`);
 // - crate_universe is given every member of the Cargo workspace by a label of
@@ -38,17 +40,23 @@ use sce_build::generator_witness::{
 use sce_build::run_time_files::{COMPILED_IN, VARIABLE};
 use serde::Deserialize;
 
-/// The trial tree's declaration.
-const TRIAL: &str = "tools/bazel/trees/runtime_c.bzl";
+/// Where the trees are declared, one a file.
+const TREES: &str = "tools/bazel/trees";
 
-/// What opens and closes the JSON text the declaration decodes.
-const JSON_OPENS: &str = "json.decode(\"\"\"";
-const JSON_CLOSES: &str = "\"\"\"";
+/// What opens and closes the JSON text a declaration decodes: a raw string of
+/// Starlark, so that JSON's own escapes reach the decoder.
+const JSON_OPENS: &str = " = json.decode(r\"\"\"";
+const JSON_CLOSES: &str = "\"\"\")";
 
-/// The argument the document's path is given as, and the part of an output's
-/// name its document's name is given as (tools/bazel/sce_tree.bzl).
+/// The argument the document's path is given as, and the parts of an output's name
+/// and of a place its document's name is given as: as it is, and in Pascal case
+/// (tools/bazel/sce_tree.bzl).
 const SOURCE: &str = "{src}";
 const STEM: &str = "{stem}";
+const PASCAL: &str = "{pascal}";
+
+/// The lane that runs the gate of the trees.
+const LANE: &str = ".github/workflows/bazel-trees.yml";
 
 /// The root package of the module, the package of the generator, that of its
 /// core and that of its judges.
@@ -73,13 +81,32 @@ fn read(relative: &str) -> String {
     fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
 }
 
-/// A tree as tools/bazel/trees declares it for `sce_tree`.
+/// A tree as tools/bazel/trees declares it for `sce_trees`.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Declaration {
     tree: String,
     committed: bool,
     generations: Vec<DeclaredGeneration>,
+    #[serde(default)]
+    indexes: Vec<DeclaredIndex>,
+}
+
+/// An index of a declaration: the file of a directory that holds `header` and
+/// nothing of the modules beside it.
+#[derive(Debug, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(deny_unknown_fields)]
+struct DeclaredIndex {
+    directory: String,
+    file: String,
+    header: String,
+}
+
+/// A declaration, the file it is in and the name that file gives it.
+struct Declared {
+    path: String,
+    constant: String,
+    declaration: Declaration,
 }
 
 /// A generation of a declaration: its documents by glob patterns, the
@@ -97,7 +124,7 @@ struct DeclaredGeneration {
     inputs: Vec<String>,
 }
 
-/// One action `sce_tree` declares: a generation on one document.
+/// One action `sce_trees` declares: a generation on one document.
 #[derive(Debug)]
 struct Action {
     document: String,
@@ -108,34 +135,60 @@ struct Action {
     inputs: BTreeSet<String>,
 }
 
-fn declaration() -> Declaration {
-    let text = read(TRIAL);
-    let start = text
-        .find(JSON_OPENS)
-        .unwrap_or_else(|| panic!("{TRIAL} decodes no JSON text"))
-        + JSON_OPENS.len();
-    let end = start
-        + text[start..]
-            .find(JSON_CLOSES)
-            .unwrap_or_else(|| panic!("{TRIAL} does not close its JSON text"));
-    serde_json::from_str(&text[start..end])
-        .unwrap_or_else(|e| panic!("{TRIAL} holds no declaration of a tree: {e}"))
+/// Every declaration of [`TREES`], by the name of its file.
+fn declarations() -> Vec<Declared> {
+    let directory = repo_root().join(TREES);
+    let mut files: Vec<String> = fs::read_dir(&directory)
+        .unwrap_or_else(|e| panic!("read {}: {e}", directory.display()))
+        .filter_map(|entry| {
+            let name = entry.expect("an entry").file_name();
+            name.to_str().map(str::to_string)
+        })
+        .filter(|name| name.ends_with(".bzl"))
+        .collect();
+    files.sort();
+    assert!(!files.is_empty(), "{TREES} declares no tree");
+    files
+        .iter()
+        .map(|name| {
+            let path = format!("{TREES}/{name}");
+            let text = read(&path);
+            let at = text
+                .find(JSON_OPENS)
+                .unwrap_or_else(|| panic!("{path} decodes no JSON text"));
+            let start = at + JSON_OPENS.len();
+            let end = start
+                + text[start..]
+                    .find(JSON_CLOSES)
+                    .unwrap_or_else(|| panic!("{path} does not close its JSON text"));
+            Declared {
+                constant: text[..at]
+                    .rsplit('\n')
+                    .next()
+                    .unwrap_or_default()
+                    .to_string(),
+                declaration: serde_json::from_str(&text[start..end])
+                    .unwrap_or_else(|e| panic!("{path} holds no declaration of a tree: {e}")),
+                path,
+            }
+        })
+        .collect()
 }
 
 /// The files `pattern` matches from the root, as Bazel's `glob` matches the
 /// patterns a declaration writes: a path, or a path whose last component holds
 /// one `*`. Any other pattern is refused rather than matched in a way `glob`
 /// might not match it.
-fn matched(root: &Path, pattern: &str) -> Vec<String> {
+fn matched(root: &Path, declared_in: &str, pattern: &str) -> Vec<String> {
     let (directory, name) = pattern.rsplit_once('/').unwrap_or(("", pattern));
     assert!(
         !directory.contains('*') && name.matches('*').count() <= 1,
-        "{TRIAL}: the pattern {pattern} is not one this test reads as glob does"
+        "{declared_in}: the pattern {pattern} is not one this test reads as glob does"
     );
     let Some((prefix, suffix)) = name.split_once('*') else {
         assert!(
             root.join(pattern).is_file(),
-            "{TRIAL}: {pattern} names no file"
+            "{declared_in}: {pattern} names no file"
         );
         return vec![pattern.to_string()];
     };
@@ -161,25 +214,35 @@ fn matched(root: &Path, pattern: &str) -> Vec<String> {
     found.sort();
     assert!(
         !found.is_empty(),
-        "{TRIAL}: {pattern} matches no file, which glob refuses"
+        "{declared_in}: {pattern} matches no file, which glob refuses"
     );
     found
 }
 
-/// The name of `document` without `.scxml`, as `sce_tree` takes it.
-fn stem(document: &str) -> &str {
+/// `text` with the name of `document` filled in, as `sce_trees` fills it: the
+/// document's name without `.scxml`, and each word of that name capitalized and
+/// joined.
+fn named(text: &str, document: &str) -> String {
     let name = document.rsplit('/').next().unwrap_or(document);
-    name.strip_suffix(".scxml")
-        .unwrap_or_else(|| panic!("{TRIAL}: {document} is not an .scxml document"))
+    let stem = name
+        .strip_suffix(".scxml")
+        .unwrap_or_else(|| panic!("{document} is not an .scxml document"));
+    let pascal: String = stem
+        .split('_')
+        .map(|word| {
+            let (first, rest) = word.split_at(word.len().min(1));
+            first.to_uppercase() + rest
+        })
+        .collect();
+    text.replace(STEM, stem).replace(PASCAL, &pascal)
 }
 
-/// Every action the declaration makes `sce_tree` declare.
-fn actions(root: &Path, declared: &Declaration) -> Vec<Action> {
+/// Every action the declaration makes `sce_trees` declare.
+fn actions(root: &Path, declared: &Declared) -> Vec<Action> {
     let mut actions = Vec::new();
-    for generation in &declared.generations {
+    for generation in &declared.declaration.generations {
         for pattern in &generation.documents {
-            for document in matched(root, pattern) {
-                let name = stem(&document);
+            for document in matched(root, &declared.path, pattern) {
                 actions.push(Action {
                     arguments: generation
                         .arguments
@@ -187,11 +250,11 @@ fn actions(root: &Path, declared: &Declaration) -> Vec<Action> {
                         .map(|argument| argument.replace(SOURCE, &document))
                         .collect(),
                     environment: generation.environment.clone(),
-                    place: generation.place.clone(),
+                    place: named(&generation.place, &document),
                     outputs: generation
                         .outputs
                         .iter()
-                        .map(|output| output.replace(STEM, name))
+                        .map(|output| named(output, &document))
                         .collect(),
                     inputs: generation.inputs.iter().cloned().collect(),
                     document,
@@ -274,64 +337,109 @@ fn files_under(dir: &Path) -> BTreeSet<String> {
 }
 
 #[test]
-fn the_trial_declares_the_generations_its_manifest_declares() {
+fn each_tree_declares_what_its_manifest_declares() {
     let root = repo_root();
-    let declared = declaration();
-    let manifest = tree(&root, &declared.tree)
-        .unwrap_or_else(|e| panic!("{TRIAL} names the tree {}: {e}", declared.tree));
-    assert_eq!(
-        declared.committed, manifest.tree.committed,
-        "{TRIAL} and the manifest of {} disagree on whether the checkout commits it",
-        declared.tree
-    );
-    let expanded = manifest.expand(&root).expect("the manifest expands");
-    // A step the trial does not declare would stand between the generator and
-    // the committed file: `sce_tree` runs generations and nothing else.
-    assert!(
-        expanded.indexes.is_empty() && expanded.formats.is_empty(),
-        "the manifest of {} writes an index or formats its files, which {TRIAL} does not declare",
-        declared.tree
-    );
-    let skipping: Vec<&Vec<String>> = expanded
-        .generations
-        .iter()
-        .filter(|placed| placed.skip_unsupported)
-        .map(|placed| &placed.generation.arguments)
-        .collect();
-    assert!(
-        skipping.is_empty(),
-        "the manifest of {} lets a generation be refused, which an action of {TRIAL} cannot be: {skipping:?}",
-        declared.tree
-    );
+    for declared in &declarations() {
+        let Declared {
+            path, declaration, ..
+        } = declared;
+        let name = &declaration.tree;
+        let manifest =
+            tree(&root, name).unwrap_or_else(|e| panic!("{path} names the tree {name}: {e}"));
+        assert_eq!(
+            declaration.committed, manifest.tree.committed,
+            "{path} and the manifest of {name} disagree on whether the checkout commits it"
+        );
+        let expanded = manifest.expand(&root).expect("the manifest expands");
+        // A step the declaration does not state would stand between the generator
+        // and the committed file: `sce_trees` runs generations, writes indexes that
+        // name no module, and does nothing else.
+        assert!(
+            expanded.formats.is_empty(),
+            "the manifest of {name} formats its files, which {path} does not declare"
+        );
+        let skipping: Vec<&Vec<String>> = expanded
+            .generations
+            .iter()
+            .filter(|placed| placed.skip_unsupported)
+            .map(|placed| &placed.generation.arguments)
+            .collect();
+        assert!(
+            skipping.is_empty(),
+            "the manifest of {name} lets a generation be refused, which an action of {path} cannot be: {skipping:?}"
+        );
 
-    let actions = actions(&root, &declared);
-    let of_manifest: BTreeSet<Shape> = expanded.generations.iter().map(shape_of_placed).collect();
-    let of_bazel: BTreeSet<Shape> = actions.iter().map(shape_of_action).collect();
-    let missing: Vec<&Shape> = of_manifest.difference(&of_bazel).collect();
-    let extra: Vec<&Shape> = of_bazel.difference(&of_manifest).collect();
-    assert!(
-        missing.is_empty() && extra.is_empty(),
-        "{TRIAL} does not declare the generations of the manifest of {}:\n\
-         only the manifest: {missing:#?}\nonly the trial: {extra:#?}",
-        declared.tree
-    );
-    assert_eq!(
-        actions.len(),
-        expanded.generations.len(),
-        "{TRIAL} declares a generation of the manifest of {} more than once",
-        declared.tree
-    );
+        let actions = actions(&root, declared);
+        let of_manifest: BTreeSet<Shape> =
+            expanded.generations.iter().map(shape_of_placed).collect();
+        let of_bazel: BTreeSet<Shape> = actions.iter().map(shape_of_action).collect();
+        let missing: Vec<&Shape> = of_manifest.difference(&of_bazel).collect();
+        let extra: Vec<&Shape> = of_bazel.difference(&of_manifest).collect();
+        assert!(
+            missing.is_empty() && extra.is_empty(),
+            "{path} does not declare the generations of the manifest of {name}:\n\
+             only the manifest: {missing:#?}\nonly {path}: {extra:#?}"
+        );
+        assert_eq!(
+            actions.len(),
+            expanded.generations.len(),
+            "{path} declares a generation of the manifest of {name} more than once"
+        );
+
+        let indexes: Vec<DeclaredIndex> = expanded
+            .indexes
+            .iter()
+            .map(|index| {
+                assert!(
+                    index.entries.is_empty()
+                        && index.except.is_empty()
+                        && !index.directories.contains('*')
+                        && !index.file.contains("{dir}"),
+                    "the manifest of {name} writes an index of a form {path} does not declare: {index:?}"
+                );
+                DeclaredIndex {
+                    directory: index.directories.clone(),
+                    file: index.file.clone(),
+                    header: index.header.clone(),
+                }
+            })
+            .collect();
+        assert_eq!(
+            declaration.indexes, indexes,
+            "{path} does not declare the indexes of the manifest of {name}"
+        );
+    }
 }
 
 #[test]
 fn each_generation_writes_what_it_declares_and_reads_only_what_it_is_given() {
+    let report: Vec<String> = declarations()
+        .iter()
+        .flat_map(|declared| {
+            let found = findings_of_the_actions(declared);
+            found
+                .into_iter()
+                .map(|finding| format!("{}: {finding}", declared.path))
+        })
+        .collect();
+    assert!(
+        report.is_empty(),
+        "the declared actions are not what the generator does ({} finding(s)):\n{}",
+        report.len(),
+        report.join("\n")
+    );
+}
+
+/// What the actions `declared` makes `sce_trees` declare do that it does not say,
+/// each run as Bazel runs it.
+fn findings_of_the_actions(declared: &Declared) -> Vec<String> {
     let root = repo_root();
     let canonical_root = root.canonicalize().expect("the root resolves");
     let binary = sce_codegen_bin()
         .canonicalize()
         .expect("the generator resolves");
-    let declared = declaration();
-    let manifest = tree(&root, &declared.tree).expect("the trial names a tree");
+    let declaration = &declared.declaration;
+    let manifest = tree(&root, &declaration.tree).expect("the declaration names a tree");
     let expanded = manifest.expand(&root).expect("the manifest expands");
     let keep_of: BTreeMap<Shape, &Vec<String>> = expanded
         .generations
@@ -340,7 +448,7 @@ fn each_generation_writes_what_it_declares_and_reads_only_what_it_is_given() {
         .collect();
 
     let mut report = Vec::new();
-    for action in actions(&root, &declared) {
+    for action in actions(&root, declared) {
         let shown = action.arguments.join(" ");
         let Some(keep) = keep_of.get(&shape_of_action(&action)) else {
             report.push(format!(
@@ -390,7 +498,7 @@ fn each_generation_writes_what_it_declares_and_reads_only_what_it_is_given() {
                 action.outputs
             ));
         }
-        if declared.committed {
+        if declaration.committed {
             for output in action.outputs.intersection(&written) {
                 let committed = format!("{}/{output}", action.place);
                 let generated = fs::read(out.path().join(output)).expect("read a generated file");
@@ -414,7 +522,7 @@ fn each_generation_writes_what_it_declares_and_reads_only_what_it_is_given() {
         for line in listed.lines().filter(|line| !line.is_empty()) {
             if let Some(tool) = line.strip_prefix('!') {
                 report.push(format!(
-                    "{shown}: runs the tool {tool}, which no action of {TRIAL} is given"
+                    "{shown}: runs the tool {tool}, which no action is given"
                 ));
                 continue;
             }
@@ -445,12 +553,59 @@ fn each_generation_writes_what_it_declares_and_reads_only_what_it_is_given() {
             }
         }
     }
-    assert!(
-        report.is_empty(),
-        "the actions of {TRIAL} are not what the generator does ({} finding(s)):\n{}",
-        report.len(),
-        report.join("\n")
-    );
+    if declaration.committed {
+        for index in &declaration.indexes {
+            let committed = format!("{}/{}", index.directory, index.file);
+            if fs::read(root.join(&committed)).ok().as_deref() != Some(index.header.as_bytes()) {
+                report.push(format!(
+                    "the committed {committed} is not the index declared"
+                ));
+            }
+        }
+    }
+    report
+}
+
+/// A tree declared in a file no package calls would be built by nothing, and one
+/// whose committed files the gate's lane does not watch could be edited by hand
+/// without a run of the gate.
+#[test]
+fn every_declared_tree_is_built_and_judged() {
+    let root = repo_root();
+    let build = read(ROOT_BUILD);
+    let called = build
+        .find("sce_trees([")
+        .unwrap_or_else(|| panic!("{ROOT_BUILD} calls sce_trees"));
+    let called = &build[called..];
+    let called = &called[..called.find("])").expect("the list of trees is closed")];
+    let lane = read(LANE);
+    let mut report = Vec::new();
+    for declared in &declarations() {
+        let Declared {
+            path,
+            constant,
+            declaration,
+        } = declared;
+        let name = path.rsplit('/').next().unwrap_or(path);
+        let load = format!("load(\"//{TREES}:{name}\", \"{constant}\")");
+        if !build.contains(&load) || !called.contains(&format!("    {constant},\n")) {
+            report.push(format!(
+                "{ROOT_BUILD} does not give sce_trees {constant} of {path}"
+            ));
+        }
+        if !declaration.committed {
+            continue;
+        }
+        let manifest = tree(&root, &declaration.tree).expect("the declaration names a tree");
+        for committed in &manifest.tree.roots {
+            if !lane.contains(&format!("- '{committed}/**'\n")) {
+                report.push(format!(
+                    "{LANE} is not started by {committed}, which {path} writes"
+                ));
+            }
+        }
+    }
+    assert!(report.is_empty(), "{}", report.join("\n"));
 }
 
 /// The value of the shell assignment `NAME="value"` in `text`.

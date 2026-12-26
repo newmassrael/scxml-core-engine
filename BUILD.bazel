@@ -5,8 +5,12 @@
 # checkout that live in no package of their own, named for the targets that read
 # them, and the generated trees declared as targets.
 
-load("//tools/bazel:sce_tree.bzl", "sce_tree")
+load("//tools/bazel:sce_tree.bzl", "sce_trees")
 load("//tools/bazel/trees:runtime_c.bzl", "RUNTIME_C")
+load("//tools/bazel/trees:runtime_go.bzl", "RUNTIME_GO")
+load("//tools/bazel/trees:runtime_kotlin.bzl", "RUNTIME_KOTLIN")
+load("//tools/bazel/trees:runtime_python.bzl", "RUNTIME_PYTHON")
+load("//tools/bazel/trees:runtime_swift.bzl", "RUNTIME_SWIFT")
 
 # The members of the generator's witness that are in this package
 # (`WITNESS_FILES` and `WITNESS_TREES` of sce-build/src/generator_witness.rs),
@@ -102,11 +106,16 @@ filegroup(
     visibility = ["//sce-build/src:__pkg__"],
 )
 
-# The C11 runtime's generated headers (tools/codegen/trees/runtime-c.toml):
-# `bazel build //:runtime_c` generates them, and
+# The generated trees, each declared by a file of tools/bazel/trees and named as
+# its manifest under tools/codegen/trees names it: `bazel build //:runtime_c`
+# generates the C11 runtime's headers (runtime-c.toml),
 # `bazel test //:runtime_c_is_the_committed_tree` holds each to the committed
-# file.
-sce_tree(
-    name = "runtime_c",
-    tree = RUNTIME_C,
-)
+# file, and `bazel test //:every_tree_is_the_committed_tree` each file of every
+# tree.
+sce_trees([
+    RUNTIME_C,
+    RUNTIME_GO,
+    RUNTIME_KOTLIN,
+    RUNTIME_PYTHON,
+    RUNTIME_SWIFT,
+])

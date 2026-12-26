@@ -9,8 +9,8 @@
 # BUILD.bazel files beside its crates' manifests, runs one action per
 # generation of each tree it declares (tools/bazel/sce_tree.bzl, the trees of
 # tools/bazel/trees), and holds every file an action writes to the committed
-# one with a diff_test. The test suites below are those holdings, one per
-# committed tree the root package declares.
+# one with a diff_test. The test suite below is those holdings, every committed
+# tree the root package declares.
 #
 # Bazel is the pinned release (`SCE_BAZEL_VERSION` of scripts/lib/bazel_pins.sh),
 # found by `sce_bazel_select`: the host image's at BAZEL_ROOT, where the gate
@@ -32,17 +32,16 @@ command -v bazel >/dev/null 2>&1 \
     || sce_gate_cannot_run "no Bazel on this machine (the host image holds the pinned one at BAZEL_ROOT; bx installs it as [platform.linux.tools.bazel] of bx.toml)"
 
 # The holding of each committed tree the root package declares to its
-# committed files (`sce_tree` in BUILD.bazel).
-BAZEL_TREE_TESTS=(
-    "//:runtime_c_is_the_committed_tree"
-)
+# committed files (`sce_trees` in BUILD.bazel), which gathers the trees, so that
+# none is declared and not run.
+BAZEL_TREE_TESTS="//:every_tree_is_the_committed_tree"
 
 sce_gate_on_exit "bazel shutdown >/dev/null 2>&1 || true"
 
-sce_gate_step "Bazel $SCE_BAZEL_VERSION: bazel test ${BAZEL_TREE_TESTS[*]}"
+sce_gate_step "Bazel $SCE_BAZEL_VERSION: bazel test $BAZEL_TREE_TESTS"
 status=0
 bazel test --symlink_prefix=/ --lockfile_mode=off --test_output=errors \
-    "${BAZEL_TREE_TESTS[@]}" || status=$?
+    "$BAZEL_TREE_TESTS" || status=$?
 
 # Bazel's exit codes: 1 a target did not build, 3 a test failed, 4 the
 # patterns named no test. Each is the tree's failure. Any other is Bazel's own
@@ -51,6 +50,6 @@ case "$status" in
     0) sce_gate_step "every file each tree's actions write is the committed one" ;;
     1) sce_gate_fail "a target of the trees did not build (Bazel's output is above)" ;;
     3) sce_gate_fail "an action of a tree wrote a file other than the committed one (the failing diff_test is above)" ;;
-    4) sce_gate_fail "${BAZEL_TREE_TESTS[*]} names no test the module declares" ;;
+    4) sce_gate_fail "$BAZEL_TREE_TESTS names no test the module declares" ;;
     *) sce_gate_cannot_run "Bazel ended with status $status before it judged the trees (its output is above)" ;;
 esac
