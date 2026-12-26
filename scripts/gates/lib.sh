@@ -45,21 +45,24 @@ _SCE_GATE_SCRIPT="${_SCE_GATE_SCRIPT#"$SCE_REPO_ROOT"/}"
 SCE_GATE_SKIP_NOTE_FILE="${SCE_GATE_SKIP_NOTE:-}"
 unset SCE_GATE_SKIP_NOTE
 
-# Whether a run of several test programs goes on after one that failed.
-# `cargo test` runs the programs it selects one after another, ends at the
-# first that fails and says nothing of those after it, and Gradle does so with
-# test tasks. A developer and a landing want that: the first failure, and the
-# machine back. A hosted lane sets SCE_GATE_NO_FAIL_FAST=1, since nobody
-# iterates on a runner and what a run left unjudged waits for the next push. It
-# is a choice of what is reported and no other verification.
+# Whether a run of several test programs goes on after one that failed, and a
+# gate of several parts after one that is red ("A gate of several judgements
+# says every one that is red", below). `cargo test` runs the programs it selects
+# one after another, ends at the first that fails and says nothing of those
+# after it, and Gradle does so with test tasks. A developer and a landing want
+# that: the first failure, and the machine back. A hosted lane sets
+# SCE_GATE_NO_FAIL_FAST=1, since nobody iterates on a runner and what a run left
+# unjudged waits for the next push. It is a choice of what is reported and no
+# other verification.
 #
 # A `cargo test` that selects more than one test program takes the switch by
 # the word `${SCE_GATE_NO_FAIL_FAST:+--no-fail-fast}`, and a Gradle run of more
 # than one test task by `${SCE_GATE_NO_FAIL_FAST:+--continue}`, in a gate and in
-# a script a gate runs alike. `gate_registry_contract` refuses such a `cargo
-# test` without it, and a hosted step that runs a gate which takes the switch
-# and leaves it unset. A value that says no is taken out of the environment
-# here, so that these words read it as no.
+# a script a gate runs alike; `sce_gate_part` takes it for a gate's parts.
+# `gate_registry_contract` refuses such a `cargo test` without it, and a hosted
+# step that runs a gate which takes the switch and leaves it unset. A value that
+# says no is taken out of the environment here, so that these words read it as
+# no.
 case "${SCE_GATE_NO_FAIL_FAST:-}" in
     "" | 0 | false) unset SCE_GATE_NO_FAIL_FAST ;;
 esac
@@ -187,7 +190,9 @@ sce_gate_landing() {
 #
 # There is no third way to end early, and one way to reach the end without
 # having judged all: a suite that passed and whose tests gave checks up, which
-# `sce_gate_tested` counts and treats as a skip of what they are.
+# `sce_gate_tested` counts and treats as a skip of what they are. In a part of a
+# gate each of the two ends that part ("A gate of several judgements says every
+# one that is red", below).
 #
 # A bare `exit 0` says neither, which is how
 # `generated-deterministic` said "skipped" and passed in every landing until
@@ -231,8 +236,11 @@ _sce_gate_count_given_up() {
 
 # End the gate with what this run was asked to judge judged, or none of it in
 # the tree, saying which: `sce_gate_judged <what was judged, or is not there>`.
+# Past a part that did not pass that is not so, and is not said.
 sce_gate_judged() {
-    sce_gate_step "$1"
+    if sce_gate_parts_passed; then
+        sce_gate_step "$1"
+    fi
     exit 0
 }
 
@@ -309,10 +317,11 @@ sce_gate_run_suite() {
 #       reads it afterwards), with the runner asked for the machine-readable
 #       report the reader takes (`repro.py prepare`: ctest's JUnit, go's
 #       -json, pytest's JUnit, swift's xUnit). When it fails the commands are
-#       recorded; its status is the command's. When it passes, the checks its tests gave up are counted
-#       and are a skip of the gate (`_sce_gate_count_given_up`). `--first` is
-#       what a clean checkout runs before it, and `--report` a directory a
-#       Gradle test task writes its results to.
+#       recorded; its status is the command's. When it passes, the checks its
+#       tests gave up are counted and are a skip of the gate
+#       (`_sce_gate_count_given_up`). `--first` is what a clean checkout runs
+#       before it, and `--report` a directory a Gradle test task writes its
+#       results to.
 #   sce_gate_repro_from <log> [--cwd <dir>] [--first <command>]...
 #           [--report <dir>]... [--changed <path>]... -- <command...>
 #       records from output the gate kept itself.
@@ -769,12 +778,14 @@ _sce_gate_say_unchecked_end() {
 }
 
 _sce_gate_run_cleanups() {
-    local rc=$? c
+    local rc=$? c ended_with
     # The command the gate ended on, read before anything here runs another.
     local ended_on="$BASH_COMMAND"
+    ended_with="$rc"
     if (( rc != 0 )); then
         _sce_gate_say_unchecked_end "$rc" "$ended_on" || true
     fi
+    _sce_gate_parts_end "$rc" || rc=$?
     # A script run by itself ends red with what reproduces its failure (3 is
     # "could not run", which claims nothing about the tree to reproduce).
     if (( _SCE_GATE_REPRO_OWN )); then
@@ -787,12 +798,109 @@ _sce_gate_run_cleanups() {
     for c in "${SCE_GATE_CLEANUPS[@]:-}"; do
         [[ -n "$c" ]] && eval "$c" || true
     done
+    # The status the script ended with stands unless this ends it with another,
+    # as the parts that did not pass do.
+    (( rc == ended_with )) || exit "$rc"
     # An EXIT trap's final status becomes the script's exit status; a
     # cleanup that legitimately returns non-zero must not turn a passing
     # gate into a failing one.
     return 0
 }
 trap _sce_gate_run_cleanups EXIT
+
+# ── A gate of several judgements says every one that is red ────────
+#
+# A gate that makes one judgement after another ended at the first that was red
+# and said nothing of the rest, as `cargo test` does at the first program that
+# fails. `forge-go` holds seven suites, and while its first was red no hosted
+# run said how the queue does under the race detector. So a judgement that stands
+# on its own is a part of its gate:
+#
+#   sce_gate_parts <name>...
+#       runs the functions `part_<name>`, one after another;
+#   sce_gate_part <name> <command> [argument]...
+#       runs a part that is no such function, or one with arguments.
+#
+# Where a part does not pass, the gate ends with its status, as it does without
+# parts. With SCE_GATE_NO_FAIL_FAST set it goes on to the next, and when its
+# script ends it names each part that did not pass and is red.
+#
+# A part runs in a shell of its own, and what it sets, the directory it changes
+# into and what it registers for its exit end with it. So it stands on what the
+# script made before its parts and on nothing another part made: what needs
+# another judgement's outcome is in the part of that one, after it, or, where it
+# needs that of several, after `sce_gate_parts_passed`. A skip, a check that
+# cannot run and `sce_gate_judged` end the part and not the gate. A part may have
+# parts.
+#
+# The status of a call decides nothing, so a part is a command of its own, never
+# before a `||` nor in a condition, itself or a function it is called in: bash
+# heeds no `set -e` in what runs there, and the part would go on past a command
+# that failed. A call from there is refused.
+_SCE_GATE_PARTS_RED=()
+_SCE_GATE_PARTS_UNRUN=()
+
+sce_gate_parts() {
+    local name
+    for name in "$@"; do
+        sce_gate_part "$name" "part_$name"
+    done
+}
+
+sce_gate_part() {
+    local name="$1" status
+    shift
+    set +e
+    # Ends 1 where bash heeds the `set -e`, and 0 where it does not.
+    ( set -e; false; true )
+    status=$?
+    (( status != 0 )) || sce_gate_fail "its part $name is run before a || or in a condition, where bash heeds no set -e (\"A gate of several judgements\", scripts/gates/lib.sh)"
+    (
+        set -e
+        _SCE_GATE_PARTS_RED=()
+        _SCE_GATE_PARTS_UNRUN=()
+        # What reproduces its failure is reported once, by the gate.
+        _SCE_GATE_REPRO_OWN=0
+        SCE_GATE_CLEANUPS=()
+        trap _sce_gate_run_cleanups EXIT
+        "$@"
+    )
+    status=$?
+    set -e
+    (( status != 0 )) || return 0
+    [[ -n "${SCE_GATE_NO_FAIL_FAST:-}" ]] || exit "$status"
+    # 3 is "could not run", which claims nothing about the tree.
+    if (( status == 3 )); then
+        _SCE_GATE_PARTS_UNRUN+=("$name")
+    else
+        _SCE_GATE_PARTS_RED+=("$name")
+    fi
+}
+
+# Whether every part this shell has run so far passed. For what is judged on what
+# they all left, which a part that did not pass may have left out.
+sce_gate_parts_passed() {
+    (( ${#_SCE_GATE_PARTS_RED[@]} + ${#_SCE_GATE_PARTS_UNRUN[@]} == 0 ))
+}
+
+# Say which parts did not pass, each of which said why where it ended, and
+# return the status they make of the one the script ended with, `$1`: a red part
+# is the tree's whatever ended the script after it, and one that could not run
+# leaves a script that is not red unjudged.
+_sce_gate_parts_end() {
+    local status="$1"
+    if (( ${#_SCE_GATE_PARTS_UNRUN[@]} )); then
+        sce_gate_error "${#_SCE_GATE_PARTS_UNRUN[@]} part(s) of it could not run, each for the reason it gave above:"
+        printf '    %s\n' "${_SCE_GATE_PARTS_UNRUN[@]}" >&2
+        (( status != 0 )) || status=3
+    fi
+    if (( ${#_SCE_GATE_PARTS_RED[@]} )); then
+        sce_gate_error "${#_SCE_GATE_PARTS_RED[@]} part(s) of it are red, each for the reason it gave above:"
+        printf '    %s\n' "${_SCE_GATE_PARTS_RED[@]}" >&2
+        status=1
+    fi
+    return "$status"
+}
 
 # Whether this run is the unit of a plan that was given what the action `$1` of
 # bx.toml makes ("What a unit is given ready made" in

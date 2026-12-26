@@ -2006,14 +2006,15 @@ def module_source_globs(repo_root: Path, directory: str) -> list[str]:
 # operator or a keyword of the shell, after the `--` a wrapper hands its command
 # on with (`sce_gate_tested -- cargo ...`), after the label the gate library's
 # suite runner takes before the command it runs (`sce_gate_run_suite "<label>"
-# cargo ...`, scripts/gates/lib.sh), or after assignments to its environment.
+# cargo ...`, scripts/gates/lib.sh) or the name `sce_gate_part` there gives a
+# part of a gate, or after assignments to its environment.
 # The same words inside a message (`echo "  cargo build ..."`) are not a
 # command. `cargo rustc` is a build of one target that hands its last compile
 # flags of its own, and is read as the `cargo build` of the same words
 # (`cargo_commands_in`).
 _CARGO_COMMAND = re.compile(
     r"(?:^|[;&|({!]|\s--|\b(?:then|do|else|if|while|until|time|exec|env)"
-    r"|\bsce_gate_run_suite\s+\"[^\"\n]*\")"
+    r"|\bsce_gate_(?:part|run_suite)\s+\"[^\"\n]*\")"
     r"(?:\s+[A-Za-z_][A-Za-z0-9_]*=\S*)*\s*"
     r"\bcargo\s+(?:\+\S+\s+)?(?P<kind>build|check|clippy|run|rustc|test)\b"
     r"(?P<args>[^\n|;&()<>]*)", re.M)

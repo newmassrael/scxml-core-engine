@@ -463,7 +463,19 @@ fn a_gate_that_runs_several_test_programs_can_say_every_failure() {
     );
 }
 
-/// A hosted step that runs a gate which takes the switch sets it.
+/// Whether a script says every failure where its lane asks for that: a command
+/// of it takes the switch, or it runs parts, and goes on past one that is red
+/// (`sce_gate_part` in scripts/gates/lib.sh).
+fn can_say_every_failure(text: &str) -> bool {
+    code_lines(text).any(|line| {
+        line.contains(TAKES_THE_SWITCH)
+            || line
+                .split_whitespace()
+                .any(|word| ["sce_gate_part", "sce_gate_parts"].contains(&word))
+    })
+}
+
+/// A hosted step that runs a gate which can say every failure sets the switch.
 ///
 /// The gate of the workspace's tests was the first to take it, and its lane the
 /// one that sets it. Both halves are held because either one alone is silent: a
@@ -471,17 +483,17 @@ fn a_gate_that_runs_several_test_programs_can_say_every_failure() {
 /// iterate on, and a gate that takes nothing ignores its lane (the test above).
 #[test]
 fn a_hosted_step_sets_the_switch_of_a_gate_that_can_say_every_failure() {
-    let takes = |text: &str| code_lines(text).any(|line| line.contains(TAKES_THE_SWITCH));
     let scripts = shell_scripts();
+    // A gate names a script that does by its path, from the root or beside its own.
     let suites: Vec<&str> = scripts
         .iter()
-        .filter(|(path, text)| !path.starts_with("scripts/gates/") && takes(text))
-        .map(|(path, _)| path.as_str())
+        .filter(|(path, text)| !path.starts_with("scripts/gates/") && can_say_every_failure(text))
+        .filter_map(|(path, _)| path.strip_prefix("scripts"))
         .collect();
     let gates: BTreeSet<&str> = scripts
         .iter()
         .filter(|(_, text)| {
-            takes(text)
+            can_say_every_failure(text)
                 || code_lines(text).any(|line| suites.iter().any(|suite| line.contains(suite)))
         })
         .filter_map(|(path, _)| path.strip_prefix("scripts/gates/")?.strip_suffix(".sh"))

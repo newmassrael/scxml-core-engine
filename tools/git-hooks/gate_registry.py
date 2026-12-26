@@ -4853,10 +4853,13 @@ SUBMISSION_BUILTINS = frozenset({
     "false", "local", "mapfile", "printf", "pwd", "read", "readonly", "return",
     "set", "shift", "shopt", "source", "test", "true", "unset"})
 # The functions of the gate library that say how a gate goes and start nothing
-# for it. The others run what they are handed.
+# for it. `sce_gate_parts` starts functions of the script itself, the
+# `part_<name>` of each name it is given, which are read where they stand. The
+# others run what they are handed; of those `sce_gate_part` is read past
+# (`shell_start_refused`, `handed_on`).
 SUBMISSION_LIBRARY = frozenset({
     "sce_gate_cannot_run", "sce_gate_error", "sce_gate_fail", "sce_gate_judged",
-    "sce_gate_skip", "sce_gate_step"})
+    "sce_gate_parts", "sce_gate_parts_passed", "sce_gate_skip", "sce_gate_step"})
 # The modules of Python's library that open a connection, or start a program or
 # another module in a way `python_starts` does not read.
 SUBMISSION_PYTHON_APART = frozenset({
@@ -4994,6 +4997,8 @@ def shell_start_refused(words: list[str], functions) -> tuple[str, str]:
     name = words[0]
     if name in ("command", "exec") and len(words) > 1:
         return shell_start_refused(words[1:], functions)
+    if name == "sce_gate_part" and len(words) > 2:
+        return shell_start_refused(words[2:], functions)
     if name in SUBMISSION_BUILTINS or name in SUBMISSION_LIBRARY or name in functions:
         return "", ""
     if _PATH_FROM_ROOT.fullmatch(name):
@@ -5318,7 +5323,7 @@ def handed_on(words: list[str]) -> list[str]:
             words = words[1:]
         elif words[0] == "sce_gate_tested" and "--" in words:
             words = words[words.index("--") + 1:]
-        elif words[0] == "sce_gate_run_suite":
+        elif words[0] in ("sce_gate_part", "sce_gate_run_suite"):
             words = words[2:]
         else:
             return words
@@ -9153,10 +9158,12 @@ def generator_compile_failures(repo_root: Path, table=None, script_of=None) -> l
 
 # A function of the gate library a script calls, and those that judge nothing of
 # their own: two run a command and report it, one asks what the unit was given,
-# and two end the gate with what the lines before them found.
+# two end the gate with what the lines before them found, and three run the
+# script's own functions as parts of it and ask how they went.
 GATE_FUNCTION = re.compile(r"\bsce_gate_[a-z0-9_]+")
 GATE_JUDGES_NOTHING = {"sce_gate_tested", "sce_gate_fail", "sce_gate_uses",
-                       "sce_gate_cannot_run", "sce_gate_judged"}
+                       "sce_gate_cannot_run", "sce_gate_judged", "sce_gate_part",
+                       "sce_gate_parts", "sce_gate_parts_passed"}
 
 
 def reached_beside(repo_root: Path, globs, by) -> list[str]:
@@ -16489,6 +16496,7 @@ def self_test(repo_root: Path) -> int:
                    "sce_gate_run_suite \"the goldens\" \\\n"
                    "    cargo test --profile dev -p sce-build --features cli "
                    "--test forge_conformance\n"
+                   "sce_gate_part \"json\" cargo test -p sce-json-text\n"
                    "cargo rustc --locked --bin sce-codegen --features cli -p sce-build "
                    "-- -C strip=debuginfo\n")
     read_commands = cargo_commands_in(repo_root, cargo_probe)
@@ -16510,6 +16518,7 @@ def self_test(repo_root: Path) -> int:
          False, True, (), (), "dev"),
         ("test", ("sce-build",), True, False, ("forge_conformance",), ("cli",),
          "dev"),
+        ("test", ("backends/rust/json-text",), True, False, (), (), "test"),
         ("build", ("sce-build",), True, False, (), ("cli",), "dev")]
     if read_commands != want_commands:
         failures.append(f"cargo-reads: the reader of a script's cargo commands "
@@ -20009,6 +20018,8 @@ def self_test(repo_root: Path) -> int:
                         'look() { grep -q x "$1"; }\n'
                         'for name in curl "${names[@]}"; do look "$name"; done\n'
                         'case "$found" in curl | wget) : ;; *) sed -n 1p a ;; esac\n'
+                        'part_of_it() { sce_gate_part "$found" look a; }\n'
+                        'sce_gate_parts of_it\nsce_gate_parts_passed || look b\n'
                         'if [[ -n "$found" && -f curl ]]; then awk 1 a; fi\n'
                         'LC_ALL=C python3 scripts/probe.py < <(find . -name a)\n'),
                     "scripts/probe.py": "import re, subprocess\nimport beside\n"
@@ -20035,6 +20046,13 @@ def self_test(repo_root: Path) -> int:
                 ("a function of the library that runs what it is handed", {
                     "scripts/gates/probe.sh": library + "sce_gate_run curl c\n"},
                  "starts sce_gate_run"),
+                ("one a part of the gate is handed", {
+                    "scripts/gates/probe.sh": library + 'sce_gate_part "a" curl c\n'},
+                 "starts curl"),
+                ("one in a part of the gate", {
+                    "scripts/gates/probe.sh":
+                        library + "part_a() {\n    curl c\n}\nsce_gate_parts a\n"},
+                 "scripts/gates/probe.sh:3 starts curl"),
                 ("a name only a run knows", {
                     "scripts/gates/probe.sh": library + '"$tool" a\n'},
                  "which its text does not name"),
@@ -20164,7 +20182,9 @@ def self_test(repo_root: Path) -> int:
                         'command -v jq >/dev/null || sce_gate_fail "none"\n'
                         '</dev/null 2> /dev/null LC_ALL=C grep a b\n'
                         'sce_gate_tested --log "$log" -- env A=b cargo check -p a\n'
-                        'find . -name a | sed -n 1p; { look a; } 2>&1\n')},
+                        'find . -name a | sed -n 1p; { look a; } 2>&1\n'
+                        'part_a() { sce_gate_part "$found" look a; }\n'
+                        'sce_gate_parts a\nsce_gate_parts_passed || look b\n')},
                  {"one": {}}, None),
                 *((f"{label}, unsaid", {"one": library + text, "other": text_of_other},
                    {"one": {}}, f"has `{name}`")
@@ -20173,6 +20193,10 @@ def self_test(repo_root: Path) -> int:
                       ("one in a substitution", 'a="b$(curl c)"\n', "", "curl"),
                       ("one a function of the library is handed",
                        'sce_gate_run_suite "a" env A=b ctest a\n', "", "ctest"),
+                      ("one a part of the gate is handed",
+                       'sce_gate_part "a" env A=b ctest a\n', "", "ctest"),
+                      ("one in a part of the gate",
+                       "part_a() {\n    curl c\n}\nsce_gate_parts a\n", "", "curl"),
                       ("one behind exec", "exec curl c\n", "", "curl"),
                       ("one behind a redirection", "< a 2>/dev/null curl c\n", "",
                        "curl"),
