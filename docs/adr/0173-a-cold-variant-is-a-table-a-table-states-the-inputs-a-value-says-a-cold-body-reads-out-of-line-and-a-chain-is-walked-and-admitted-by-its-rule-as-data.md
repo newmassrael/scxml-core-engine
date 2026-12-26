@@ -205,7 +205,8 @@ answers.
   the last entry read declares another, or where the chain ends with its frame at a depth, and answers every other
   chain with no call: those are the cases in which `close_chain` can refuse. The judgement is handed three values and
   not the scan, so no walk keeps its scan in memory for that call. This is every walk's, one of a table's chain among
-  them, not a site's of one identity alone.
+  them, not a site's of one identity alone. A walk refused in its loop asks nothing of how the chain ended, since the
+  frame keeps its first refusal (ADR 0225, D7, fourteenth amendment, 2026-12-26).
 - **What a consumer states to get it.** Its build names the chain to be walked in place (`BodyReadSites::inline_chains`,
   `--inline-chain`; ADR 0225, D7, eleventh amendment, before which naming the codec hot gave it), and its read names the
   document's own set as a type (`ByDocument`). A chain it does not name is walked by one instance for its sites: the

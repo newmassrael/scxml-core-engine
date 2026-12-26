@@ -51,6 +51,9 @@
 - Amended: 2026-12-26 (D7, thirteenth amendment: where a chain's first entry ends is held with that entry, by the keep
   of a view that holds it apart, and no walk asks whether an entry is the first counted: a compiler that sees the
   question answered alike in every turn but the first holds the loop twice).
+- Amended: 2026-12-26 (D7, fourteenth amendment: a walk that is refused leaves its chain without judging how it ended,
+  so no turn of its loop reads what the turn before it declared, the second state for which a compiler held the loop
+  twice).
 - Amended by: docs/adr/0229 (2026-12-14): a backend other than Rust prints each set and each chain's rules as
   constants of the codec's own header.
 - Amends: docs/adr/0180, D6 (how a printed view keeps an entry of its chain); docs/adr/0173, decision 5 (where a
@@ -1197,14 +1200,42 @@ walker by a set held them once.
   no store and no test. `Kept::ended` is gone.
 - **Whether an entry is the first is asked of what holds one.** `HoldsFirst::awaits` answers whether the place is still
   empty, a load the walk makes at each turn, where the count was compared with 1. A view that holds its first entry
-  hands the place empty, as every generated read does. So no walk of the runtime asks what is true in its first turn
-  alone, by whichever keep it is handed.
+  hands the place empty, as every generated read does. So no walk of the runtime asks its keep what is true in its
+  first turn alone, whichever keep it is handed. The scan beside the keep still did (fourteenth amendment).
 - **What holds it.** `scripts/codec_frame_probe.sh` reads each walk out of line of its x86_64 image and refuses one
   that calls the judgement of an entry, or the rank of one, at more places than one, since the shape of the source says
   only that this reason is gone and the image says whether another took its place. The shape is held by a test of the
   keep's size.
 - **What it gives back.** By the listing about 700 bytes in each of the two walks of that consumer, an estimate until it
   builds them. The first entry of a chain is read by the steps it was, and a later one by one test less.
+
+No verdict moves, no byte a codec reads or writes, and no generated text.
+
+Fourteenth amendment of 2026-12-26: the codec frame probe was first run on the eleventh to the thirteenth amendment
+together after they had landed, and it refused them. At the consumer's profile eight walks out of line called the
+judgement of an entry, or the rank of one, at two places. The read of the message by the document's own set, whose build
+names one loop to be held in place, was 1,837 bytes larger than the plain read of it, where one loop is 1,357. The same
+consumer's listing, of an image built on that runtime, shows it in both of its walks, 1,324 and 1,181 bytes: 591 and 518
+of them are the first turn a second time.
+
+- **What the compiler took the first turn out for.** The scan carried from one turn of the loop to the next whether the
+  last entry read had declared another (`RuleScan::more`), and a refusal left the loop for the judgement of how the
+  chain ended, which reads it. It is false before the first entry. On a chain that ends on a flag it is true whenever a
+  later turn begins, since the loop goes on only where the flag was set. A compiler sees that where it knows that the
+  chain ends on a flag: in a walk that has one site, whose rule is a constant to it (eleventh amendment); in a loop held
+  in place; and in a set whose scans all end on a flag, as that consumer's do. The listing says so: a refusal in the
+  first copy answers at once, and one in the second calls `close_by_rule`.
+- **What the thirteenth amendment missed.** It took away one state that the first turn alone finds as it is, and said
+  that no walk held another. This one stood beside it. The probe reads the image for the copy and not the source for a
+  reason, and names no reason, so it refuses the next one too.
+- **A walk that is refused leaves without asking how its chain ended.** Each step of the loop that finds the frame
+  refused answers the count there. No answer moves by it: `close_chain` records by `SceReader::fail`, which keeps the
+  first refusal, and the reader of a refused frame has no byte left, so on such a frame it changed nothing. What an
+  entry declares is now read in the turn that read the entry and, after the last turn, by the judgement of the end. No
+  turn is handed it.
+- **What it gives back.** By the listing 591 and 518 bytes in the two walks of that consumer, an estimate until it
+  builds them. The first entry of a chain is read by the steps it was, so a frame of few entries is read in as many
+  instructions.
 
 No verdict moves, no byte a codec reads or writes, and no generated text.
 
@@ -1506,6 +1537,9 @@ No verdict moves, no byte a codec reads or writes, and no generated text.
 - `scripts/codec_frame_probe.sh` (the `nostd-mcu` gate; D7, thirteenth amendment): each walk out of line of the x86_64
   image calls the judgement of an entry, or the rank of one, at one place, so its loop stands in it once. A walk of
   each kind that makes the call is the control.
+- `backends/rust/forge-runtime/src/chain.rs`, `tests` (D7, fourteenth amendment): a walk refused at its second entry,
+  by the entry's read, the admission, the codec of its body or the hook, calls no judgement of how the chain ended
+  (`a_walk_judges_no_end_of_a_chain_an_entry_of_which_is_refused`).
 
 ## Consequences
 

@@ -3154,7 +3154,12 @@ pub(crate) struct RuleScan {
     depth: Option<u32>,
     /// The entries the chain's depth still allows, `None` where it has none.
     left: Option<u32>,
-    /// Whether the last entry read declares another after it.
+    /// Whether the last entry read declares another after it: written by each
+    /// turn ([`Self::after`]) and read once, after the last ([`Self::close`]).
+    /// A turn that read what the turn before it declared would find it false
+    /// before the first entry and, on a chain that ends on a flag, true before
+    /// every other, and a compiler that sees that takes the first turn out of
+    /// the loop (docs/adr/0225, D7, fourteenth amendment).
     more: bool,
 }
 
@@ -3205,7 +3210,10 @@ impl RuleScan {
     /// anything to judge ([`close_chain`]): the last entry read declares
     /// another, or the chain ends with its frame at a depth. A chain whose last
     /// entry declares none after it ended whole, and so did one that ends with
-    /// its frame and has no depth: they are answered here, with no call.
+    /// its frame and has no depth: they are answered here, with no call. Of a
+    /// frame that is refused already there is nothing to judge, since
+    /// [`SceReader::fail`] keeps the first refusal, so a walk that is refused
+    /// leaves without asking.
     ///
     /// The judgement is one function out of line that is handed three values
     /// and not the scan (docs/adr/0173, decision 4, amendment of 2026-12-25), so
@@ -3850,8 +3858,12 @@ where
         // (`Kept::held`, docs/adr/0227, amendment of 2026-12-26).
         let mut entry = <W::Entry<'f>>::default();
         W::read_into_with(reader, &mut entry, &keep.args, hook);
+        // A frame refused has its verdict, and how its chain ended cannot move
+        // it (`RuleScan::close`): each step that finds one leaves the walk
+        // there, and not by the end of the loop, so no turn reads what the turn
+        // before it declared (docs/adr/0225, D7, fourteenth amendment).
         if reader.failed() {
-            break;
+            return count;
         }
         let carrier = entry.carrier(place);
         let admitted = S::admit(&rule, reader, carrier, &mut seen);
@@ -3872,15 +3884,15 @@ where
                     &mut keep.bodies,
                 );
                 if reader.failed() {
-                    break;
+                    return count;
                 }
             }
             if let Err(refused) = hook.entry(*site, &entry, bytes) {
                 reader.fail(refused.into());
-                break;
+                return count;
             }
         } else if reader.failed() {
-            break;
+            return count;
         }
         count += 1;
         W::advance(&entry, &mut keep.args);
@@ -8339,14 +8351,81 @@ mod tests {
             closed(&FRAME_AT_2, &[0x04, 0x04, 0x04]),
             (2, Err(CodecError::TooManyElements), 1)
         );
+        // The frame ends where the entry declared would start: the read of
+        // that entry refuses it, and there is nothing left to judge.
         assert_eq!(
             closed(&FLAG_ANY, &[0x84]),
-            (1, Err(CodecError::NeedMoreBytes), 1)
+            (1, Err(CodecError::NeedMoreBytes), 0)
+        );
+        // At its depth no entry is read after the last, which declares one: the
+        // judgement refuses it, whether a byte is left or none.
+        assert_eq!(
+            closed(&FLAG_AT_4, &[0x84, 0x84, 0x84, 0x84]),
+            (4, Err(CodecError::NeedMoreBytes), 1)
         );
         assert_eq!(
             closed(&FLAG_AT_4, &[0x84, 0x84, 0x84, 0x84, 0x04]),
             (4, Err(CodecError::TooManyElements), 1)
         );
+    }
+
+    /// docs/adr/0225, D7, fourteenth amendment: a walk leaves a chain at the
+    /// entry that is refused, whichever step refuses it, and judges nothing of
+    /// how the chain ended, though the entry before declared another: the frame
+    /// has its verdict, and no turn reads what the turn before it declared.
+    ///
+    /// Turns red where a step of `walk_chain_by` that finds the frame refused
+    /// leaves the loop for `RuleScan::close`, which then calls the judgement in
+    /// every turn but the first. That a compiler holds the loop once for it is
+    /// read off an image by `scripts/codec_frame_probe.sh`.
+    #[test]
+    fn a_walk_judges_no_end_of_a_chain_an_entry_of_which_is_refused() {
+        use crate::calls::{take, Body};
+        let closed = || take().of(Body::ChainClosed);
+        let _ = take();
+        // Each frame's first entry is whole and declares another, which is
+        // refused by the step named.
+        for (step, (count, verdict, _), judged, why) in [
+            (
+                "its read",
+                scan_by(&FLAG_ANY, &[0x84, 0x05], &mut ()),
+                closed(),
+                CodecError::NeedMoreBytes,
+            ),
+            (
+                "the admission",
+                scan_admitting(&FLAG_ANY, plain(&ADMIT), &[0x84, 0x1C], &mut ()),
+                closed(),
+                CodecError::ChainEntryRefused,
+            ),
+            (
+                "the codec of its body",
+                scan_admitting(
+                    &FLAG_ANY,
+                    reading::<Bodies>(&RULED_READING),
+                    &[0x85, 0x02, 0x05, 0x03],
+                    &mut below_all(),
+                ),
+                closed(),
+                CodecError::ChainEntryRefused,
+            ),
+            (
+                "the hook",
+                scan_by(
+                    &FLAG_ANY,
+                    &[0x84, 0x88],
+                    &mut Below {
+                        limit: 0x85,
+                        seen: heapless::Vec::new(),
+                    },
+                ),
+                closed(),
+                CodecError::ChainEntryRefused,
+            ),
+        ] {
+            assert_eq!((count, verdict), (1, Err(why)), "refused by {step}");
+            assert_eq!(judged, 0, "refused by {step}");
+        }
     }
 
     /// What a frame of one chain answers: the count where it was read whole,
