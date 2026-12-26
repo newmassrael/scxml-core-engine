@@ -2629,8 +2629,14 @@
   <state id="failing">
     <onentry>
       <sce:clear target="body"/>
+      <assign location="etag" expr="null"/>
+      <assign location="location" expr="null"/>
+      <assign location="media" expr="null"/>
       <send target="#requester" event="service.response.http" sce:answers="w.request">
         <param name="status" expr="500"/>
+        <param name="entity_tag" expr="etag"/>
+        <param name="location" expr="location"/>
+        <param name="media_type" expr="media"/>
         <param name="body" expr="body"/>
       </send>
     </onentry>

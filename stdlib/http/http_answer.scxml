@@ -17,6 +17,10 @@
     (sce:std/json/json_node.scxml), empty for an answer without one, as one of
     `204` and `304` is.
 
+  Every answer gives each of the five, and a header it has none of is `null`, the
+  value a variable of the field's type holds for it. The build refuses a machine
+  that is asked over HTTP and leaves one out.
+
   An answer no HTTP message can say - another status, a field that is no value
   of its header, a body under `204`, a list of nodes that is no text's - is not
   sent: the client is answered `500` and the host is told.

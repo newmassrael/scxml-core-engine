@@ -26,6 +26,9 @@ const ANSWER: &str = "sce:std/http/http_answer.scxml";
 /// The answer every request of the client gets: `204`, which has no body.
 const ANSWERED: &str = r##"<send target="#requester" event="service.response.http">
         <param name="status" expr="204"/>
+        <param name="entity_tag" expr="none"/>
+        <param name="location" expr="none"/>
+        <param name="media_type" expr="none"/>
         <param name="body" expr="nothing"/>
       </send>"##;
 
@@ -41,6 +44,7 @@ fn statechart(request: &str, answer: &str, event: &str, said: &str) -> String {
   <sce:import kind="event-schema" src="sce:std/json/json_node.scxml" as="JsonNode"/>
   <datamodel>
     <data id="nothing" sce:type="list&lt;record:JsonNode&gt;[1]"/>
+    <data id="none" sce:type="optional&lt;string[128]&gt;" expr="null"/>
   </datamodel>
   <state id="serving">
     <transition event="{event}" type="internal">
@@ -153,6 +157,17 @@ fn refused(run: &Run, code: &str, words: &str) {
     assert!(record.contains(words), "with `{words}`: {record}");
 }
 
+/// Assert that `run` was refused with `code`, saying `words`, and that this is all its author reads.
+fn refused_once(run: &Run, code: &str, words: &str) {
+    refused(run, code, words);
+    let records = run
+        .said
+        .lines()
+        .filter(|row| row.contains("\"code\":\""))
+        .count();
+    assert_eq!(records, 1, "one refusal, with `{words}`:\n{}", run.said);
+}
+
 const REFUSED: &str = "mesh/deploy-invalid-http-api-binding";
 
 /// The peer table carries the binding with each default applied, the event a request is answered
@@ -256,6 +271,84 @@ fn a_document_that_does_not_answer_the_client_is_refused() {
         let run = generate("rust", &[], &doc, own, &deployment("/api/v1"));
         refused(&run, REFUSED, words);
     }
+}
+
+/// An answer gives every field of its record, one without a value as `null`: what the data holds is
+/// what the server reads, and it refuses a record that lacks a field, each time. A document that
+/// leaves one out is refused by its name where the document is generated, and once: the `body`, a
+/// list, by the rule of every send of a list a schema declares, before the deployment is asked, and
+/// each other field by the binding. Red if a field left out is generated, whose client would be
+/// answered `500` by a machine that did what it was asked, or if two rules speak of one field.
+#[test]
+fn an_answer_that_leaves_a_field_out_is_refused_by_its_name() {
+    let taken = "service.request.http";
+    for (field, given, code, words) in [
+        ("status", "204", REFUSED, "without the field `status`"),
+        (
+            "entity_tag",
+            "none",
+            REFUSED,
+            "without the field `entity_tag`",
+        ),
+        ("location", "none", REFUSED, "without the field `location`"),
+        (
+            "media_type",
+            "none",
+            REFUSED,
+            "without the field `media_type`",
+        ),
+        (
+            "body",
+            "nothing",
+            "generate/unsupported-feature",
+            "of its event that gives the field no value",
+        ),
+    ] {
+        let line = format!("        <param name=\"{field}\" expr=\"{given}\"/>\n");
+        let short = ANSWERED.replace(&line, "");
+        assert_ne!(short, ANSWERED, "`{field}` is given on a line of its own");
+        let run = generate(
+            "rust",
+            &[],
+            &statechart(REQUEST, ANSWER, taken, &short),
+            "own",
+            &deployment("/api/v1"),
+        );
+        refused_once(&run, code, words);
+        refused_once(&run, code, &format!("the field `{field}`"));
+    }
+}
+
+/// An answer given as a record held whole (`<content expr>`) leaves no field out, since a record is
+/// built whole where it is declared: each field from its `<sce:set>`, a header it has none of as
+/// `null`, and a list empty. Red if such an answer is refused, or if a record that is not whole is
+/// refused by the binding as well as by the rule of every record.
+#[test]
+fn an_answer_given_as_a_record_held_whole_is_served() {
+    let whole = r##"<send target="#requester" event="service.response.http">
+        <content expr="answer"/>
+      </send>"##;
+    let without = "      <sce:set name=\"location\" expr=\"null\"/>\n";
+    let held = format!(
+        r#"<datamodel>
+    <data id="answer" sce:type="record:HttpAnswer">
+      <sce:set name="status" expr="204"/>
+      <sce:set name="entity_tag" expr="null"/>
+{without}      <sce:set name="media_type" expr="null"/>
+    </data>"#
+    );
+    let doc =
+        statechart(REQUEST, ANSWER, "service.request.http", whole).replace("<datamodel>", &held);
+    let run = generate("rust", &[], &doc, "own", &deployment("/api/v1"));
+    assert!(run.ok, "{}", run.said);
+
+    let short = doc.replace(without, "");
+    assert_ne!(short, doc);
+    refused_once(
+        &generate("rust", &[], &short, "own", &deployment("/api/v1")),
+        "validation/attribute-rule-violated",
+        "given by a <sce:set>, and `location` is not",
+    );
 }
 
 /// What a request holds is past the stack of every thread where a machine keeps it in itself, so a

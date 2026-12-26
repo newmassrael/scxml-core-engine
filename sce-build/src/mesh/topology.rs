@@ -1841,7 +1841,7 @@ pub struct SendActionSummary {
 /// `mesh://<machine>/<instance>` (docs/adr/0113, D2), its machine's `#<machine>`:
 /// the instance is reached over the one binding of its machine, and is bound
 /// by the router when it arrives.
-fn addressed_target(raw: &str) -> Option<TargetId> {
+pub(super) fn addressed_target(raw: &str) -> Option<TargetId> {
     match crate::host_processor_analyzer::instance_origin(raw) {
         Some(name) => {
             let machine = name.split_once('/').map_or(name, |(machine, _)| machine);

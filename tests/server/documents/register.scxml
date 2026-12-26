@@ -51,6 +51,12 @@
       <sce:set name="text" expr="''"/>
     </data>
     <data id="shown" sce:type="list&lt;record:JsonNode&gt;[3]"/>
+    <!-- The fields of an answer that may have no value, which it gives all the
+         same. This register knows no address of its own, so no answer names
+         one. -->
+    <data id="entity_tag" sce:type="optional&lt;string[http_tag=128]&gt;" expr="null"/>
+    <data id="address" sce:type="optional&lt;string[http_location=1024]&gt;" expr="null"/>
+    <data id="media_type" sce:type="optional&lt;string[128]&gt;" expr="null"/>
   </datamodel>
 
   <state id="serving">
@@ -112,7 +118,8 @@
 
       <!-- The item as the answer's body, `{"item": ..., "state": ...}`. -->
       <if cond="status === 200 || status === 201">
-        <assign location="tag" expr="'&quot;' + item.version + '&quot;'"/>
+        <assign location="entity_tag" expr="'&quot;' + item.version + '&quot;'"/>
+        <assign location="media_type" expr="'application/json'"/>
         <sce:append target="shown" expr="node"/>
         <sce:append target="path" expr="'item'"/>
         <assign location="node.path" expr="path"/>
@@ -124,18 +131,14 @@
         <assign location="node.path" expr="path"/>
         <assign location="node.text" expr="item.state"/>
         <sce:append target="shown" expr="node"/>
-        <send target="#requester" event="service.response.http">
-          <param name="status" expr="status"/>
-          <param name="entity_tag" expr="tag"/>
-          <param name="media_type" expr="'application/json'"/>
-          <param name="body" expr="shown"/>
-        </send>
-      <else/>
-        <send target="#requester" event="service.response.http">
-          <param name="status" expr="status"/>
-          <param name="body" expr="shown"/>
-        </send>
       </if>
+      <send target="#requester" event="service.response.http">
+        <param name="status" expr="status"/>
+        <param name="entity_tag" expr="entity_tag"/>
+        <param name="location" expr="address"/>
+        <param name="media_type" expr="media_type"/>
+        <param name="body" expr="shown"/>
+      </send>
 
       <assign location="name" expr="''"/>
       <assign location="item.state" expr="''"/>
@@ -150,6 +153,8 @@
       <assign location="node.kind" expr="json_kind.object"/>
       <assign location="node.text" expr="''"/>
       <sce:clear target="shown"/>
+      <assign location="entity_tag" expr="null"/>
+      <assign location="media_type" expr="null"/>
     </transition>
   </state>
 </scxml>
