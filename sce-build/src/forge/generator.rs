@@ -10139,7 +10139,7 @@ return false;\n    }}\n"
             lift_readers.push_str(&format!(
                 "/* Read `{event}`'s schema fields out of the data it carries. Answers false\n   \
 with the sentence the door takes `error.execution` on, in the delivery's place. */\n\
-static bool {sm}_lift_{member}({sm}_t *sm, const char *_data, {struct_name} *out,\n                                \
+SCE_SM_FN static bool {sm}_lift_{member}({sm}_t *sm, const char *_data, {struct_name} *out,\n                                \
 char *_message, size_t _message_cap) {{\n    \
 sce_payload_fields_t _fields;\n    \
 const char *_refusal = {decode};\n    \
@@ -10428,7 +10428,7 @@ evt.data = sm->scratch.seam;\n\
                     "/* Hold the data a host lent `{event}` to the bounds its schema declares,\n   \
 as the lift holds a delivery's. Answers false with the sentence the lift\n   \
 refuses the same data with (docs/adr/0124, D2). */\n\
-static bool {sm}_admit_{member}(const {struct_name} *_lent, char *_message, size_t _message_cap) {{\n    \
+SCE_SM_FN static bool {sm}_admit_{member}(const {struct_name} *_lent, char *_message, size_t _message_cap) {{\n    \
 const char *_refusal = NULL;\n{checks}    return true;\n}}\n\n"
                 ));
                 admit_arms.push_str(&format!(
@@ -10587,7 +10587,7 @@ taken, the one a delivery's data meets at the lift (docs/adr/0086, section\n   \
 and refused in the lift's words, and a refusal is answered as the lift's is.\n   \
 A record of a schema that holds a composition is held by the types it is\n   \
 made of. */\n\
-static {sm}_door_t {sm}_admit_lent({sm}_t *sm, {sm}_event_with_meta_t *evt) {{\n\
+SCE_SM_FN static {sm}_door_t {sm}_admit_lent({sm}_t *sm, {sm}_event_with_meta_t *evt) {{\n\
 {admit_body}}}\n\n\
 /* docs/adr/0124, D5: the window of the data a call lent closes when the call\n   \
 returns. The data of the event being processed is again the payload the\n   \
@@ -10595,7 +10595,7 @@ machine holds, and an event the call queued that its turn did not reach, the\n  
 call's budget of external events spent first (ARCHITECTURE.md \"External-Event\n   \
 Budget\"), stays queued as a delivery that carries no data of the lend,\n   \
 refused at its door as any such delivery is (docs/adr/0086, section 4.2). */\n\
-static void {sm}_close_lend({sm}_t *sm) {{\n    \
+SCE_SM_FN static void {sm}_close_lend({sm}_t *sm) {{\n    \
 sm->lend.tag = {name_upper}_PAYLOAD_NONE;\n    \
 sm->event_data = {sm}_event_data_of(&sm->pending_payload);\n    \
 for (uint16_t _at = 0u; _at < sm->external_queue.count; ++_at) {{\n        \
@@ -10621,7 +10621,7 @@ _queued->payload.tag = {name_upper}_PAYLOAD_NONE;\n        }}\n    }}\n}}\n"
         format!(
             "\n/* docs/adr/0111, D7: whether `payload` is of an event whose schema holds a byte\n   \
 string lent on. */\n\
-static bool {sm}_payload_lent(const {union_type} *payload) {{\n    \
+SCE_SM_FN static bool {sm}_payload_lent(const {union_type} *payload) {{\n    \
 switch (payload->tag) {{\n{lent_cases}        return true;\n    default:\n        \
 return false;\n    }}\n}}\n\n\
 /* docs/adr/0111, D7: hold each byte string lent on of the event whose data `data`\n   \
@@ -10630,18 +10630,18 @@ lies in, where a host hands the machine the event. False, and nothing held,\n   
 for a view past its bound, for one whose slot the pool no longer holds lent\n   \
 at its generation, and for data that names no struct; true, holding nothing,\n   \
 for the data of any other event. */\n\
-static bool {sm}_data_lent_take(const {data_type} *data) {{\n    \
+SCE_SM_FN static bool {sm}_data_lent_take(const {data_type} *data) {{\n    \
 switch (data->tag) {{\n{lent_take_arms}    default:\n        return true;\n    }}\n}}\n\n\
 /* docs/adr/0111, D7: release the hold the event whose data `data` views has of\n   \
 each slot a byte string lent on of it lies in: the slot returns to its pool at\n   \
 the release that leaves no hold. Nothing for the data of any other event. */\n\
-static void {sm}_data_lent_release(const {data_type} *data) {{\n    \
+SCE_SM_FN static void {sm}_data_lent_release(const {data_type} *data) {{\n    \
 switch (data->tag) {{\n{lent_release_arms}    default:\n        break;\n    }}\n}}\n\n\
 /* docs/adr/0111, D7: the event whose payload `payload` holds ends: the hold of\n   \
 each slot a byte string lent on of it lies in is released, and the holder\n   \
 holds none, so a holder ended twice releases nothing the second time. Nothing\n   \
 for the payload of any other event. */\n\
-static void {sm}_payload_lent_end({union_type} *payload) {{\n    \
+SCE_SM_FN static void {sm}_payload_lent_end({union_type} *payload) {{\n    \
 if (!{sm}_payload_lent(payload)) {{\n        return;\n    }}\n    \
 const {data_type} data = {sm}_event_data_of(payload);\n    \
 {sm}_data_lent_release(&data);\n    \
@@ -10669,7 +10669,7 @@ payload->tag = {name_upper}_PAYLOAD_NONE;\n}}\n"
 /* The door the pop loop asks: the typed payload the inject seam fills is one\n   \
 producer, and every other producer fills `data`, so an event that arrived\n   \
 without a payload has its fields read out of that instead. */\n\
-static {sm}_door_t {sm}_lift_payload({sm}_t *sm, {sm}_event_with_meta_t *evt) {{\n    \
+SCE_SM_FN static {sm}_door_t {sm}_lift_payload({sm}_t *sm, {sm}_event_with_meta_t *evt) {{\n    \
 /* sce-scratch-activity: lift */\n    \
 if (sm->pending_payload.tag != {name_upper}_PAYLOAD_NONE) {{\n        \
 return {sm_upper}_DOOR_ADMITTED;\n    }}\n    \
@@ -10680,13 +10680,13 @@ switch (evt->event) {{\n{lift_arms}    default:\n        return {sm_upper}_DOOR_
 {report}}}\n\n\
 /* docs/adr/0124, D1: the data of the event being processed, read out of the\n   \
 payload the machine holds for a queued event: a pointer to its member. */\n\
-static {data_type} {sm}_event_data_of(const {union_type} *payload) {{\n    \
+SCE_SM_FN static {data_type} {sm}_event_data_of(const {union_type} *payload) {{\n    \
 {data_type} data = {{0}};\n    \
 data.tag = payload->tag;\n    \
 switch (payload->tag) {{\n{data_of_arms}{lent_data_arm}    default:\n        \
 data.tag = {name_upper}_PAYLOAD_NONE;\n        break;\n    }}\n    \
 return data;\n}}\n\n\
-static void {sm}_payload_keep({union_type} *dst, const {data_type} *src) {{\n    \
+SCE_SM_FN static void {sm}_payload_keep({union_type} *dst, const {data_type} *src) {{\n    \
 dst->tag = src->tag;\n    \
 switch (src->tag) {{\n{keep_arms}    default:\n        break;\n    }}\n}}\n{lend_defs}{lent_defs}"
     );

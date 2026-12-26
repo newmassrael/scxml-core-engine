@@ -12,6 +12,8 @@
 
 {% include 'license_header.jinja2' %}
 {%- import '_macros/sce_map_marker.jinja2' as sce_map %}
+{%- import '_macros/c_section_attribute.jinja2' as section_attribute %}
+{% set inline_fn = csym_prefix | upper ~ model.name | upper ~ '_SM_FN' %}
 {# docs/adr/0096: every initialiser answers whether the machine started, as
    `<machine>_start_status_t`, one type for every document shape: a machine
    whose document declares `<sce:action>`s cannot start without a host that
@@ -366,6 +368,8 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+{{ section_attribute.define_inline(model, inline_fn) }}
 
 /* ── W3C SCXML 3.3: State enumeration ─────────────────────────────── */
 {# docs/adr/0224: a state's enumerator is its id in the tables the engine
@@ -2038,14 +2042,14 @@ const char *{{ csym_prefix }}{{ model.name }}_scxml_location(const {{ csym_prefi
    invoker carries beside the session's id and a saved state writes at its root; NULL for a
    session that holds none, and for a NULL machine. Defined here, as `_hold_incarnation` is:
    a deployment that asks no machine for it and gives none carries neither in its image. */
-SCE_C_UNUSED static inline const sce_incarnation_t *{{ csym_prefix }}{{ model.name }}_incarnation(const {{ csym_prefix }}{{ model.name }}_t *sm) {
+{{ inline_fn }} SCE_C_UNUSED static inline const sce_incarnation_t *{{ csym_prefix }}{{ model.name }}_incarnation(const {{ csym_prefix }}{{ model.name }}_t *sm) {
     return (sm == NULL || !sm->has_incarnation) ? NULL : &sm->incarnation;
 }
 
 /* docs/adr/0150, D6: make `incarnation` the one this session holds, NULL for none. A parent
    gives each child it begins or resumes its own, so every session of a tree holds its root's;
    a host gives a root's through `_init_with_session_identity`. */
-SCE_C_UNUSED static inline void {{ csym_prefix }}{{ model.name }}_hold_incarnation({{ csym_prefix }}{{ model.name }}_t *sm,
+{{ inline_fn }} SCE_C_UNUSED static inline void {{ csym_prefix }}{{ model.name }}_hold_incarnation({{ csym_prefix }}{{ model.name }}_t *sm,
                                                        const sce_incarnation_t *incarnation) {
     if (sm == NULL) {
         return;
@@ -2575,7 +2579,7 @@ sce_start_refusal_t {{ csym_prefix }}{{ model.name }}_init_with_session_identity
    (docs/adr/0096).
 {% endif %}
 */
-SCE_WARN_UNUSED SCE_C_UNUSED static inline
+{{ inline_fn }} SCE_WARN_UNUSED SCE_C_UNUSED static inline
 sce_start_refusal_t {{ csym_prefix }}{{ model.name }}_init_with_session_id({{ csym_prefix }}{{ model.name }}_t *sm,
                                        const char *session_id{% if model.needs_event_scheduler %},
                                        sce_clock_t clock{% endif %}{% if model.needs_script_engine %},
@@ -3213,7 +3217,7 @@ void {{ csym_prefix }}{{ model.name }}_raise({{ csym_prefix }}{{ model.name }}_t
 
    `send_id` is for the `<send>` failures W3C SCXML 6.2.4 requires it on
    (test 332); it is the empty string everywhere else. */
-SCE_C_UNUSED static inline void {{ csym_prefix }}{{ model.name }}_raise_platform_event(
+{{ inline_fn }} SCE_C_UNUSED static inline void {{ csym_prefix }}{{ model.name }}_raise_platform_event(
         {{ csym_prefix }}{{ model.name }}_t *sm,
         {{ csym_prefix }}{{ model.name }}_event_t event,
         uint8_t error_reason,
@@ -3238,7 +3242,7 @@ SCE_C_UNUSED static inline void {{ csym_prefix }}{{ model.name }}_raise_platform
    has no allocator to build one with. C has no default arguments, so the plain
    form below forwards to this one rather than the two spelling the body
    twice. */
-SCE_C_UNUSED static inline void {{ csym_prefix }}{{ model.name }}_raise_platform_error_with_send_id(
+{{ inline_fn }} SCE_C_UNUSED static inline void {{ csym_prefix }}{{ model.name }}_raise_platform_error_with_send_id(
         {{ csym_prefix }}{{ model.name }}_t *sm,
         {{ csym_prefix }}{{ model.name }}_event_t event,
         ErrorReason_t reason,
@@ -3249,7 +3253,7 @@ SCE_C_UNUSED static inline void {{ csym_prefix }}{{ model.name }}_raise_platform
 }
 
 /* The common form: no sendid to carry. */
-SCE_C_UNUSED static inline void {{ csym_prefix }}{{ model.name }}_raise_platform_error(
+{{ inline_fn }} SCE_C_UNUSED static inline void {{ csym_prefix }}{{ model.name }}_raise_platform_error(
         {{ csym_prefix }}{{ model.name }}_t *sm,
         {{ csym_prefix }}{{ model.name }}_event_t event,
         ErrorReason_t reason,

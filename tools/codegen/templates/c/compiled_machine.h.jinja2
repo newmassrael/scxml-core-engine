@@ -7,7 +7,7 @@
    tables' machine, and for every machine the one name a host builds against
    (docs/adr/0159, decision 4).
    Included at the end of state_machine.h.jinja2, inside its `extern "C"`, and
-   read in its context (`init_rc`, `takes_simulated_host`). #}
+   read in its context (`init_rc`, `takes_simulated_host`, `inline_fn`). #}
 {% set _t = csym_prefix ~ model.name %}
 {% set _u = csym_prefix | upper ~ model.name | upper %}
 {% if compiled and compiled.lean %}
@@ -149,7 +149,7 @@ typedef {{ _form }}_t {{ _t }}_machine_t;
 {% if compiled %}
 #define {{ _t }}_machine_process_event {{ _t }}_compiled_process_event
 {% else %}
-SCE_C_UNUSED static inline void {{ _t }}_machine_process_event({{ _t }}_t *sm, {{ _t }}_event_t event) {
+{{ inline_fn }} SCE_C_UNUSED static inline void {{ _t }}_machine_process_event({{ _t }}_t *sm, {{ _t }}_event_t event) {
     {{ _t }}_event_with_meta_t evt;
     memset(&evt, 0, sizeof(evt));
     evt.event = event;
