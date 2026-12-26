@@ -9154,6 +9154,43 @@ mod tests {
         );
     }
 
+    /// docs/adr/0116, D6: a revocation the host makes of its store (`end_revoked`) ends the
+    /// incarnation at once, and the sweep that follows tells it as it tells one whose lease ran out,
+    /// though no lease did: the session that binds the instance unbinds it, and is told what the
+    /// outbox still owed. Red if the store removes the member itself: no sweep finds it, and the
+    /// session holds the instance, and its place among the deployment's, for good.
+    #[test]
+    fn an_incarnation_a_host_revokes_is_told_by_the_next_sweep() {
+        let (store, clock, probe) = (MemoryStore::new(), Clock::new(), Arc::new(Probe::default()));
+        let (pool, _wire) = open_pool(&store, &clock, &probe);
+        let a1 = joined(&store, "phone/a1", "n1", &clock);
+        pool.peer_ready("phone/a1");
+        pool.receive_member("phone/a1", a1, standing(a1), from_instance("a1", "r1", 1));
+        pool.run("r1");
+        assert_eq!(outboxed_of(&store, "phone/a1").len(), 1);
+
+        let ended = store
+            .end_revoked(sce_rust_session_store::Revocation::Instance("phone/a1"))
+            .expect("the store ends it");
+        assert_eq!(ended.len(), 1);
+        assert_eq!(pool.end_members(), ["r1"]);
+        pool.run("r1");
+        assert!(!binds(&store, "r1", "phone/a1"));
+        assert!(
+            pool.peer_ready("phone/a1").is_empty(),
+            "no session binds it"
+        );
+        assert!(
+            pool.take_errors().iter().any(|error| matches!(
+                error,
+                PoolError::OutboxExpired { client, sender, .. }
+                    if client == "phone/a1" && sender.as_deref() == Some("r1")
+            )),
+            "what it still owed is told"
+        );
+        assert!(pool.end_members().is_empty(), "and told once");
+    }
+
     /// docs/adr/0116, D1: an instance that joined again, for another person it may be, is given
     /// nothing its last incarnation was sent, before any sweep of members ran: the confirmation let
     /// go of what the outbox still owed, and the session that sent it is told as SCE_MESH.md section
@@ -9559,7 +9596,7 @@ mod tests {
         use sce_rust_session_store::{
             Address, Admission, Appended, Changelog, Cursor, Ended, Exchange, Expiry, Join, Joined,
             Membership, Named, Note, Outbox, Owed, Owing, PersonKey, Renewal, Revocation,
-            Subscribing, Subscription, SubscriptionStore, Terms,
+            RevokedMember, Subscribing, Subscription, SubscriptionStore, Terms,
         };
 
         /// A store that answers every call as `inner` does but the reading of a membership while
@@ -9763,7 +9800,10 @@ mod tests {
                 Ok(ended)
             }
 
-            fn end_revoked(&self, revocation: Revocation<'_>) -> Result<Vec<Ended>, Failure> {
+            fn end_revoked(
+                &self,
+                revocation: Revocation<'_>,
+            ) -> Result<Vec<RevokedMember>, Failure> {
                 self.inner.end_revoked(revocation)
             }
 

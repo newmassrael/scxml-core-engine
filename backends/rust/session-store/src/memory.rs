@@ -24,7 +24,7 @@ use crate::kv::{rules as kv_rules, Identity, KvEntry, KvStore, Put, PutIf};
 use crate::membership::judge::{self, JoinJudged, Judged};
 use crate::membership::{
     Admission, Ended, Exchange, Join, Joined, Member, Membership, MembershipStore, Offer, Offered,
-    PersonKey, Renewal, Revocation, Terms,
+    PersonKey, Renewal, Revocation, RevokedMember, Terms,
 };
 use crate::outbound_credentials::{
     OutboundCredentialRow, OutboundCredentialStore, OutboundWrite, OutboundWritten,
@@ -427,6 +427,22 @@ impl Records {
         self.expire(client, u64::MAX, usize::MAX).expired
     }
 
+    /// End every member `revocation` names, by the rule both a write's revocation and a host's are
+    /// ([`judge::revoke`]), and answer those it ended, by name.
+    fn revoke(&mut self, revocation: &Revocation<'_>) -> Vec<RevokedMember> {
+        let mut ended = Vec::new();
+        for (name, held) in &mut self.members {
+            if let Some(revoked) = judge::revoke(revocation, name, held) {
+                *held = revoked;
+                ended.push(RevokedMember {
+                    member: name.clone(),
+                    incarnation: held.incarnation,
+                });
+            }
+        }
+        ended
+    }
+
     /// Remove the member `name` held under `incarnation`, and with it what ends with its
     /// incarnation: its subscriptions and the outbox of a client of its name.
     fn end_member(&mut self, name: String, incarnation: u64) -> Ended {
@@ -554,11 +570,7 @@ impl Records {
             }
         }
         for &person in write.revoked {
-            for (name, member) in &mut self.members {
-                if judge::revokes(&Revocation::Person(person), name, member) {
-                    *member = judge::revoked(member);
-                }
-            }
+            self.revoke(&Revocation::Person(person));
         }
         Ok(Written {
             version,
@@ -1534,18 +1546,8 @@ impl MembershipStore for MemoryStore {
         Ok(ended)
     }
 
-    fn end_revoked(&self, revocation: Revocation<'_>) -> Result<Vec<Ended>, Failure> {
-        let mut records = self.records();
-        let named: Vec<(String, u64)> = records
-            .members
-            .iter()
-            .filter(|(name, held)| judge::revokes(&revocation, name, held))
-            .map(|(name, held)| (name.clone(), held.incarnation))
-            .collect();
-        Ok(named
-            .into_iter()
-            .map(|(name, incarnation)| records.end_member(name, incarnation))
-            .collect())
+    fn end_revoked(&self, revocation: Revocation<'_>) -> Result<Vec<RevokedMember>, Failure> {
+        Ok(self.records().revoke(&revocation))
     }
 
     fn renew_delegation(

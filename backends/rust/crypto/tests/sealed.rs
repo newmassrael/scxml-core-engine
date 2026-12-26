@@ -1420,7 +1420,7 @@ mod members_sealed {
     use sce_rust_crypto::sealed::{record_key_id, Sealed};
     use sce_rust_session_store::{
         Admission, Delegation, Ended, Exchange, Join, Joined, Joining, MembershipStore, Person,
-        PersonKey, Renewal, Revocation, SqliteStore, Terms,
+        PersonKey, Renewal, Revocation, RevokedMember, SqliteStore, Terms,
     };
 
     use super::{keys_of, on_sqlite, ID_1, ID_2, KEY_1, KEY_2};
@@ -1528,12 +1528,20 @@ mod members_sealed {
             store
                 .end_revoked(Revocation::Person(alice))
                 .expect("revoking"),
+            vec![RevokedMember {
+                member: store.member_entry("phone/a1"),
+                incarnation: phone,
+            }],
+            "and so does a revocation, which names the member by its entry"
+        );
+        assert_eq!(
+            store.end_expired(0, 1).expect("sweeping"),
             vec![Ended {
                 member: store.member_entry("phone/a1"),
                 incarnation: phone,
                 undelivered: Vec::new(),
             }],
-            "and so does a revocation, which names the member by its entry"
+            "as the sweep that removes it does"
         );
     }
 

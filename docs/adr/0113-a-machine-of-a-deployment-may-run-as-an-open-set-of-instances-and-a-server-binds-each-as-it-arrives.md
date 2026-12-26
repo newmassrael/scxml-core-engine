@@ -154,9 +154,9 @@ stays refused.
   §22.4's and §22.9's change.)
 - **What is forgotten together is dropped together**: a member's records, window and outbox end with its lease, an
   outbox that still owes what `retain_ms` keeps ending first (ADR 0109 D10). (Amended 2026-12-27.) The outbox ends in
-  the write that removes the member, a sweep's (`MembershipStore::end_expired`) or a revocation's (`end_revoked`), as
-  it does in the write that confirms the instance's next incarnation (ADR 0116 D1), and what it still owed is answered
-  with the member (`Ended::undelivered`). The pool ended it by calls of its own after the sweep's: an instance confirmed
+  the write that removes the member, a sweep's (`MembershipStore::end_expired`), as it does in the write that confirms
+  the instance's next incarnation (ADR 0116 D1), and what it still owed is answered with the member
+  (`Ended::undelivered`). A revocation removes no member: it ends it, and the sweep removes it (ADR 0116 D6). The pool ended it by calls of its own after the sweep's: an instance confirmed
   again in between, and sent an envelope, lost that with what its last incarnation was owed. A sweep removes no further
   member once those it removed owed as many envelopes as it removes members at most, so its write is bounded.
 - **A name is held by its membership** (added 2026-12-27). Under `install`, and under `key` where a server takes a key on

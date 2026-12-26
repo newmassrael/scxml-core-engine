@@ -35,10 +35,12 @@
 //!   `until` the member stands no more, as past its lease, so no write made under it keeps
 //!   anything. A renewal moves `until` alone, and only for the same person
 //!   ([`MembershipStore::renew_delegation`]); a revocation ends, in one write, every incarnation it
-//!   names ([`MembershipStore::end_revoked`]). A session's own write may revoke a person
-//!   ([`Write::revoked`], ADR 0238, step 8): the delegations of theirs that stand end before any
-//!   moment, with the state that says so, and [`MembershipStore::end_expired`] removes their
-//!   members and tells the host, as it does of every one that ran out.
+//!   names, by a call of the host ([`MembershipStore::end_revoked`]) or, for a person, by a
+//!   session's own write with the state that says so ([`Write::revoked`], ADR 0238, step 8). A
+//!   member ended so stands at no moment ([`Member::revoked`]), and stays until
+//!   [`MembershipStore::end_expired`] removes it and tells the host, as it does of every one that
+//!   ran out: a member removed by another's write would be an end that no host that holds something
+//!   of it hears of.
 //! * **A name is held by the credential it was joined with** ([`Join::credential`]), for a server
 //!   that proves a name by whatever its first exchange brought (trust on first use): while an offer
 //!   or a member of the name stands, no join and no exchange that brings another credential is
@@ -252,6 +254,14 @@ impl Member {
                 self.expires_ms.min(delegation.until_ms)
             })
     }
+
+    /// Whether a revocation ended it ([`MembershipStore::end_revoked`], [`Write::revoked`]): it
+    /// stands at no moment, whatever a clock is set to, and waits for the sweep that removes it.
+    ///
+    /// [`Write::revoked`]: crate::Write::revoked
+    pub fn revoked(&self) -> bool {
+        self.ends_ms() == 0
+    }
 }
 
 /// An offer that waits for the exchange that confirms it.
@@ -307,8 +317,7 @@ pub struct Under<'a> {
     pub incarnation: u64,
 }
 
-/// A member [`MembershipStore::end_expired`] or [`MembershipStore::end_revoked`] removed: what a host
-/// held for it ends with it.
+/// A member [`MembershipStore::end_expired`] removed: what a host held for it ends with it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ended {
     /// The entry the store kept the member under ([`MembershipStore::member_entry`]): its name,
@@ -322,9 +331,18 @@ pub struct Ended {
     pub undelivered: Vec<Expired>,
 }
 
+/// A member whose incarnation [`MembershipStore::end_revoked`] ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RevokedMember {
+    /// The entry the store keeps the member under ([`MembershipStore::member_entry`]): its name,
+    /// for a store that keeps names as they are given.
+    pub member: String,
+    pub incarnation: u64,
+}
+
 /// What a revocation names (ADR 0116, D6). Every incarnation it names ends, in one write, by the
-/// one way an incarnation ends: the store holds it no more, so an exchange under it is fenced and
-/// a write made under it keeps nothing.
+/// one way an incarnation ends: it stands no more, so an exchange under it is fenced and a write
+/// made under it keeps nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Revocation<'a> {
     /// Every incarnation that acts for the person: what an operator, or the adapter of an identity
@@ -462,11 +480,15 @@ pub trait MembershipStore: SessionStore {
     fn end_expired(&self, before_ms: u64, limit: usize) -> Result<Vec<Ended>, Failure>;
 
     /// End every incarnation `revocation` names, standing or run out and not yet removed, in one
-    /// write, and answer the members removed, each by the entry the store kept it under
-    /// ([`Self::member_entry`]), in the order of those entries' UTF-8 bytes: what a host held for
-    /// each ends with it, and its outbox in the same write, as [`Self::end_expired`] ends one. An
-    /// offer is no incarnation yet, and stays.
-    fn end_revoked(&self, revocation: Revocation<'_>) -> Result<Vec<Ended>, Failure>;
+    /// write, and answer the members whose incarnations it ended, each by the entry the store keeps
+    /// it under ([`Self::member_entry`]), in the order of those entries' UTF-8 bytes; one a
+    /// revocation ended before is not answered again. An offer is no incarnation yet, and stays.
+    ///
+    /// Each stands at no moment from this write on ([`Member::revoked`]), as one a session's write
+    /// revoked, and is not removed by it: the next [`Self::end_expired`] finds it first, ends its
+    /// outbox and tells the host, which has the sessions that hold something of the member let go of
+    /// it.
+    fn end_revoked(&self, revocation: Revocation<'_>) -> Result<Vec<RevokedMember>, Failure>;
 
     /// Renew the delegation of `member` under `incarnation` for `person` until `until_ms`, at
     /// `now_ms` (ADR 0116, D6): a proof of the same person, or the host's answer that the identity
@@ -778,12 +800,19 @@ pub(crate) mod judge {
         }
     }
 
-    /// `member` once a write revoked the person it acts for: its delegation ended before any moment,
-    /// so it stands at none, whatever a clock is set to, and the sweep of what ran out finds it
-    /// first. Its lease is not moved, and no renewal moves its `until` again, since one asks a
+    /// The member `held` of the name `name` once `revocation` ended it, or `None` where the
+    /// revocation names another or one ended it before. Its lease and the delegation it holds end
+    /// before any moment, so it stands at none, whatever a clock is set to, and the sweep of what
+    /// ran out finds it first. No exchange and no renewal moves either again, since each asks a
     /// member that stands.
+    pub(crate) fn revoke(revocation: &Revocation<'_>, name: &str, held: &Member) -> Option<Member> {
+        (revokes(revocation, name, held) && !held.revoked()).then(|| revoked(held))
+    }
+
+    /// `member`, whoever it acts for or nobody, as a revocation leaves it.
     pub(crate) fn revoked(member: &Member) -> Member {
         Member {
+            expires_ms: 0,
             delegation: member.delegation.as_ref().map(|delegation| Delegation {
                 until_ms: 0,
                 ..delegation.clone()
@@ -846,7 +875,7 @@ pub(crate) mod judge {
 #[cfg(test)]
 mod tests {
     use super::judge::{
-        admit, admit_under, join, kept, renew, revoked, revokes, JoinJudged, Judged,
+        admit, admit_under, join, kept, renew, revoke, revoked, revokes, JoinJudged, Judged,
     };
     use super::*;
     use crate::outbox::OutboxEntry;
@@ -1265,9 +1294,11 @@ mod tests {
         );
     }
 
-    /// ADR 0116, D6; ADR 0238, step 8: a member a write revoked stands at no moment, the first one
-    /// a clock could read among them, and no renewal of its person makes it stand again. Red if its
-    /// end is the moment of the write, which a clock set back would undo.
+    /// ADR 0116, D6; ADR 0238, step 8: a member a revocation ended stands at no moment, the first one
+    /// a clock could read among them, whoever it acts for or nobody, and no renewal of its person
+    /// makes it stand again; a revocation that names it again ends nothing more. Red if its end is
+    /// the moment of the write, which a clock set back would undo, or if only a delegation is
+    /// ended, which leaves a member that acts for nobody standing.
     #[test]
     fn a_revoked_member_stands_at_no_moment() {
         let held = Member {
@@ -1287,14 +1318,24 @@ mod tests {
         let (renewal, written) = renew(Some(&ended), 7, alice.key(), 9_000, 0);
         assert_eq!(renewal, Renewal::Fenced { current: None });
         assert_eq!(written, None);
+        let named = Revocation::Instance("phone/a1");
+        assert_eq!(revoke(&named, "phone/a1", &held), Some(ended.clone()));
+        assert_eq!(revoke(&named, "phone/a1", &ended), None);
+        assert_eq!(revoke(&named, "phone/b2", &held), None);
         assert_eq!(
             Member {
+                expires_ms: held.expires_ms,
                 delegation: held.delegation.clone(),
                 ..ended
             },
             held,
             "nothing else of the member is moved"
         );
+
+        let nobodys = member(7, 500);
+        assert!(!nobodys.revoked());
+        assert!(revoked(&nobodys).revoked());
+        assert!(admit_under(Some(&revoked(&nobodys)), 7, 0).is_err());
     }
 
     /// ADR 0116, D6: a renewal moves `until` alone, never back, and only for the person the

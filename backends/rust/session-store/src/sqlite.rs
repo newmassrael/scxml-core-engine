@@ -31,7 +31,7 @@ use crate::kv::{rules as kv_rules, Identity, KvEntry, KvStore, Put, PutIf};
 use crate::membership::judge::{self, JoinJudged, Judged};
 use crate::membership::{
     Admission, Delegation, Ended, Exchange, Join, Joined, Joining, Member, Membership,
-    MembershipStore, Offer, Offered, Person, PersonKey, Renewal, Revocation, Terms,
+    MembershipStore, Offer, Offered, Person, PersonKey, Renewal, Revocation, RevokedMember, Terms,
 };
 use crate::outbound_credentials::{
     OutboundCredentialRow, OutboundCredentialStore, OutboundWrite, OutboundWritten,
@@ -1368,11 +1368,7 @@ fn write_in(
         }
     }
     for &person in write.revoked {
-        for name in members_for(connection, person)? {
-            if let Some(held) = member_of(connection, &name)? {
-                put_member(connection, &name, &judge::revoked(&held))?;
-            }
-        }
+        revoke_in(connection, &Revocation::Person(person))?;
     }
     Ok(Written {
         version,
@@ -1648,6 +1644,36 @@ fn members_for(connection: &Connection, person: PersonKey<'_>) -> rusqlite::Resu
     )?;
     let rows = statement.query_map((person.issuer, person.subject), |row| row.get(0))?;
     rows.collect()
+}
+
+/// End every member `revocation` names, in the transaction (or the savepoint of one) `connection`
+/// holds, and answer those it ended, by name: what a write's revocation and a host's both do.
+fn revoke_in(
+    connection: &Connection,
+    revocation: &Revocation<'_>,
+) -> rusqlite::Result<Vec<RevokedMember>> {
+    // The names a revocation may end: every member of the person, found by the index of persons,
+    // or the one member it names. Each is then judged by the rule every store reads.
+    let named: Vec<String> = match *revocation {
+        Revocation::Person(person) => members_for(connection, person)?,
+        Revocation::Instance(member) | Revocation::Incarnation { member, .. } => {
+            vec![member.to_string()]
+        }
+    };
+    let mut ended = Vec::new();
+    for name in named {
+        let Some(held) = member_of(connection, &name)? else {
+            continue;
+        };
+        if let Some(revoked) = judge::revoke(revocation, &name, &held) {
+            put_member(connection, &name, &revoked)?;
+            ended.push(RevokedMember {
+                member: name,
+                incarnation: held.incarnation,
+            });
+        }
+    }
+    Ok(ended)
 }
 
 /// What [`SessionStore::acknowledge`] does, in the transaction (or the savepoint of one)
@@ -2978,26 +3004,10 @@ impl MembershipStore for SqliteStore {
         Ok(ended)
     }
 
-    fn end_revoked(&self, revocation: Revocation<'_>) -> Result<Vec<Ended>, Failure> {
+    fn end_revoked(&self, revocation: Revocation<'_>) -> Result<Vec<RevokedMember>, Failure> {
         let mut connection = self.writing()?;
         let transaction = begin(&mut connection)?;
-        // The names a revocation may end: every member of the person, found by the index of
-        // persons, or the one member it names. Each is then judged by the rule every store reads.
-        let named: Vec<String> = match revocation {
-            Revocation::Person(person) => members_for(&transaction, person)?,
-            Revocation::Instance(member) | Revocation::Incarnation { member, .. } => {
-                vec![member.to_string()]
-            }
-        };
-        let mut ended = Vec::new();
-        for name in named {
-            let Some(held) = member_of(&transaction, &name)? else {
-                continue;
-            };
-            if judge::revokes(&revocation, &name, &held) {
-                ended.push(end_member(&transaction, name, held.incarnation)?);
-            }
-        }
+        let ended = revoke_in(&transaction, &revocation)?;
         transaction.commit()?;
         Ok(ended)
     }

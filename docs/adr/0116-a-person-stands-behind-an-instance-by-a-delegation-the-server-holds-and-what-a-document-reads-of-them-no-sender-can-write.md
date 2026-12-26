@@ -168,7 +168,11 @@ answer tells: section "Amendment of 2026-12-25: a position asked over the store,
   the store. So does `until`, and so does the instance that gives it up. There is one way to end, and it is ADR 0113's:
   the fence, with its reason. (Amended 2026-12-26.) A machine that keeps what a directory says of a person says itself
   that the person stands no more, and the write that keeps its state ends their incarnations with it (ADR 0238, order
-  step 8, item 14).
+  step 8, item 14). (Amended 2026-12-27.) A revocation a host makes of its store (`MembershipStore::end_revoked`)
+  ends an incarnation the same way, whoever it acts for or nobody: its member stands at no moment from that write on and
+  is removed by the next sweep, which tells the sessions that bind the instance and ends its outbox. It removed the
+  member itself before, and no sweep found one to tell, so a session of any pool kept the instance bound, with the
+  records it held of it, until it was next loaded.
 - **What is not yet done is not done.** An event that came under an incarnation that ended while it waited is fenced and
   not run. It is never run as nobody's: an event that was said for a person and is run for none is another event.
 - **What is in hand is not kept.** The write that keeps a run names the incarnations it was made under and is refused

@@ -31,7 +31,7 @@ use sce_rust_session_store::{
     Committed, Conflict, Decided, Due, Ended, Exchange, Expiry, Fact, Failure, HeldLease, Join,
     Joined, JournalPage, JournalStore, Lease, LeaseError, Membership, MembershipStore, Note,
     Observation, Outbox, PersonKey, Queue, QueueName, QueuePage, QueueStore, Renewal, Revocation,
-    SessionStore, Stored, Stream, Terms, Write, WriteError, Written,
+    RevokedMember, SessionStore, Stored, Stream, Terms, Write, WriteError, Written,
 };
 
 use crate::exit::{self, Refusal};
@@ -894,7 +894,7 @@ impl MembershipStore for Watched {
         self.reach().end_expired(before_ms, limit)
     }
 
-    fn end_revoked(&self, revocation: Revocation<'_>) -> Result<Vec<Ended>, Failure> {
+    fn end_revoked(&self, revocation: Revocation<'_>) -> Result<Vec<RevokedMember>, Failure> {
         self.reach().end_revoked(revocation)
     }
 

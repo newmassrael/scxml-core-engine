@@ -35,10 +35,10 @@
 //! * [`an_envelope_is_kept_for_the_incarnation_it_was_written_for_alone`]: an append written for
 //!   an incarnation its client no longer stands under is kept nowhere, answered as such and noted
 //!   for the session that sent it.
-//! * [`an_ended_member_is_ended_to_every_handle`]: a member a sweep or a revocation removed is
-//!   no member to any handle, and one that ran out and was not yet removed is answered with the
-//!   end it ran out at, which a host checks a session's bindings by (ADR 0113, D4 and D6,
-//!   amended 2026-12-09).
+//! * [`an_ended_member_is_ended_to_every_handle`]: a member a sweep removed is no member to
+//!   any handle, one a revocation ended stands to none, and one that ran out and was not yet
+//!   removed is answered with the end it ran out at, which a host checks a session's bindings by
+//!   (ADR 0113, D4 and D6, amended 2026-12-09).
 //! * [`a_name_is_held_by_its_credential_while_its_offer_or_its_member_stands`]: a join or an
 //!   exchange that brings another credential than the one a name was joined with is refused while
 //!   an offer or a member of the name stands, to every handle, and taken once neither does.
@@ -81,7 +81,8 @@
 use crate::batch::{Batched, Decided};
 use crate::membership::{
     Admission, Delegation, Ended, Exchange, Holder, Join, Joined, Joining, Member, Membership,
-    MembershipStore, Offer, Offered, Person, PersonKey, Renewal, Revocation, Terms, Under,
+    MembershipStore, Offer, Offered, Person, PersonKey, Renewal, Revocation, RevokedMember, Terms,
+    Under,
 };
 use crate::outbox::{Append, Appended, Expired, OutboxEntry, Write, Written};
 use crate::{AcquireError, Conflict, Lease, SessionStore, WriteError};
@@ -185,9 +186,17 @@ fn offer_for_a_proof(
 }
 
 /// `ended` in the order of their entries' UTF-8 bytes, the order a store answers them in.
-fn in_entry_order(mut ended: Vec<Ended>) -> Vec<Ended> {
+fn in_entry_order(mut ended: Vec<RevokedMember>) -> Vec<RevokedMember> {
     ended.sort_by(|a, b| a.member.cmp(&b.member));
     ended
+}
+
+/// The member `member` as the revocation that ended `incarnation` answers it.
+fn revoked(store: &impl MembershipStore, member: &str, incarnation: u64) -> RevokedMember {
+    RevokedMember {
+        member: store.member_entry(member),
+        incarnation,
+    }
 }
 
 /// The member `member` as the write that removed it under `incarnation` answers it, when no
@@ -748,11 +757,15 @@ pub fn a_removed_members_outbox_ends_in_the_write_that_removes_it(
         store
             .end_revoked(Revocation::Instance(OTHER))
             .expect("revoking"),
+        vec![revoked(&store, OTHER, other)]
+    );
+    assert_eq!(
+        store.end_expired(0, 10).expect("sweeping"),
         vec![Ended {
             undelivered: vec![let_go(OTHER, 1, 600, b"two")],
             ..ended(&store, OTHER, other)
         }],
-        "a revocation ends the outbox with the member it removes"
+        "the outbox of a member a revocation ended ends with the sweep that tells it"
     );
     assert_eq!(another.outbox(OTHER).expect("reading an outbox"), None);
     assert_eq!(noted().len(), 3);
@@ -905,9 +918,9 @@ pub fn an_envelope_is_kept_for_the_incarnation_it_was_written_for_alone(
 }
 
 /// ADR 0113, D4 and D6, amended 2026-12-09: the end of a member is the store's, read by every
-/// handle: one a sweep or a revocation removed is no member to any of them, and one that ran out
-/// and was not yet removed is answered with the end it ran out at
-/// ([`Member::ends_ms`]). A host that loads a session reads this to unbind each instance whose
+/// handle: one a sweep removed is no member to any of them, one a revocation ended stands to none
+/// ([`Member::revoked`]), and one that ran out and was not yet removed is answered with the end it
+/// ran out at ([`Member::ends_ms`]). A host that loads a session reads this to unbind each instance whose
 /// member ended. Red if an end is kept by the handle that made it alone, or if a member that ran
 /// out is answered as standing past its end.
 pub fn an_ended_member_is_ended_to_every_handle(harness: &impl MembershipHarness) {
@@ -945,11 +958,11 @@ pub fn an_ended_member_is_ended_to_every_handle(harness: &impl MembershipHarness
         store
             .end_revoked(Revocation::Instance(OTHER))
             .expect("revoking"),
-        vec![ended(&store, OTHER, other)]
+        vec![revoked(&store, OTHER, other)]
     );
     assert_eq!(
-        held(&another, OTHER).member,
-        None,
+        held(&another, OTHER).member.map(|member| member.revoked()),
+        Some(true),
         "a revocation's end is read by every handle"
     );
 }
@@ -1252,8 +1265,11 @@ pub fn a_delegation_ends_its_incarnation_at_until(harness: &impl MembershipHarne
 /// ADR 0116, D6: a revocation of a person ends every incarnation that acts for them, one of an
 /// instance ends its incarnation whoever it acts for, and one of an incarnation ends it when it is
 /// the member's; each in one write that every handle reads, after which a write made under what it
-/// ended keeps nothing. An offer is no incarnation yet, and stays. Red without a durable end: a
-/// run kept after its incarnation ended, which a crash took back.
+/// ended keeps nothing. An offer is no incarnation yet, and stays. The member is removed by the next
+/// sweep, which tells it as it tells every one that ran out, and a revocation that names it again
+/// meanwhile ends nothing more. Red without a durable end: a run kept after its incarnation ended,
+/// which a crash took back; and if the revocation removes the member itself: no sweep tells the
+/// sessions that hold something of it.
 pub fn a_revocation_ends_what_it_names_in_one_write(harness: &impl MembershipHarness) {
     let store = harness.handle();
     let lease = granted(store.acquire("room", "a", 60_000, 0));
@@ -1271,18 +1287,28 @@ pub fn a_revocation_ends_what_it_names_in_one_write(harness: &impl MembershipHar
             .end_revoked(Revocation::Person(person("alice")))
             .expect("revoking"),
         in_entry_order(vec![
-            ended(&store, PHONE, phone),
-            ended(&store, OTHER, other),
+            revoked(&store, PHONE, phone),
+            revoked(&store, OTHER, other),
         ]),
         "every incarnation of the person ends, in the order of the members' entries"
     );
     let another = harness.handle();
+    for (member, incarnation) in [(PHONE, phone), (OTHER, other)] {
+        for now_ms in [0, 200, 40_000] {
+            assert_eq!(
+                admit(&another, member, incarnation, 1, now_ms),
+                Admission::Fenced { current: None },
+                "the end is the store's, and every handle reads it, at {now_ms}"
+            );
+        }
+    }
     assert_eq!(
-        held(&another, PHONE).member,
-        None,
-        "the end is the store's, and every handle reads it"
+        another
+            .end_revoked(Revocation::Person(person("alice")))
+            .expect("revoking"),
+        Vec::new(),
+        "what one ended a repeat does not end again"
     );
-    assert_eq!(held(&another, OTHER).member, None);
     let under = [Under {
         member: PHONE,
         incarnation: phone,
@@ -1318,8 +1344,13 @@ pub fn a_revocation_ends_what_it_names_in_one_write(harness: &impl MembershipHar
         store
             .end_revoked(Revocation::Instance(PHONE))
             .expect("revoking"),
-        vec![ended(&store, PHONE, nobodys)],
+        vec![revoked(&store, PHONE, nobodys)],
         "an instance's revocation ends its incarnation, whoever it acts for"
+    );
+    assert_eq!(
+        admit(&another, PHONE, nobodys, 1, 0),
+        Admission::Fenced { current: None },
+        "one that acts for nobody stands at no moment either"
     );
     assert_eq!(
         store
@@ -1328,7 +1359,7 @@ pub fn a_revocation_ends_what_it_names_in_one_write(harness: &impl MembershipHar
                 incarnation: third
             })
             .expect("revoking"),
-        vec![ended(&store, THIRD, third)]
+        vec![revoked(&store, THIRD, third)]
     );
     let waiting = offer(&store, OTHER, "n2", 400);
     assert_eq!(
@@ -1342,6 +1373,15 @@ pub fn a_revocation_ends_what_it_names_in_one_write(harness: &impl MembershipHar
         Some(waiting.incarnation),
         "an offer is no incarnation yet, and stays"
     );
+    let mut swept = store.end_expired(0, 10).expect("sweeping");
+    swept.sort_by_key(|gone| gone.incarnation);
+    let mut told = vec![
+        ended(&store, OTHER, other),
+        ended(&store, PHONE, nobodys),
+        ended(&store, THIRD, third),
+    ];
+    told.sort_by_key(|gone| gone.incarnation);
+    assert_eq!(swept, told, "the sweep tells every one a revocation ended");
 }
 
 /// ADR 0238, step 8 (ADR 0116, D6): a session's write that revokes persons ends every delegation of

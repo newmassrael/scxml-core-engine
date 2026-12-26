@@ -24,7 +24,7 @@ use sce_forge_runtime::cbor::{
 };
 use sce_rust_session_store::{
     moment, Admission, Delegation, Ended, Exchange, Failure, Join, Joined, Member, Membership,
-    MembershipStore, Person, PersonKey, Renewal, Revocation, Terms,
+    MembershipStore, Person, PersonKey, Renewal, Revocation, RevokedMember, Terms,
 };
 use zeroize::Zeroizing;
 
@@ -281,25 +281,24 @@ impl<S: MembershipStore> MembershipStore for Sealed<S> {
 
     /// A person's revocation by the entry the wrapped store finds them by, and an instance's or an
     /// incarnation's by the entry of the member's name.
-    fn end_revoked(&self, revocation: Revocation<'_>) -> Result<Vec<Ended>, Failure> {
-        let ended = match revocation {
+    fn end_revoked(&self, revocation: Revocation<'_>) -> Result<Vec<RevokedMember>, Failure> {
+        match revocation {
             Revocation::Person(person) => {
                 let entry = self.person_entry(person);
                 self.inner
-                    .end_revoked(Revocation::Person(person_named(&entry)))?
+                    .end_revoked(Revocation::Person(person_named(&entry)))
             }
             Revocation::Instance(member) => self
                 .inner
-                .end_revoked(Revocation::Instance(&self.digest_of(member)))?,
+                .end_revoked(Revocation::Instance(&self.digest_of(member))),
             Revocation::Incarnation {
                 member,
                 incarnation,
             } => self.inner.end_revoked(Revocation::Incarnation {
                 member: &self.digest_of(member),
                 incarnation,
-            })?,
-        };
-        Ok(self.opened_ended(ended))
+            }),
+        }
     }
 
     fn renew_delegation(

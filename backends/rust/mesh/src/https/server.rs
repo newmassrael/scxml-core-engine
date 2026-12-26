@@ -1439,8 +1439,9 @@ async fn tell_member(
 }
 
 /// Whether the store holds the instance `member` as a member under `incarnation` still, the person
-/// it acts for among it; `None` when the store does not answer. The lease is not read: the exchange
-/// that asks renewed it, and is the instance's presence while it is held.
+/// it acts for among it, and no revocation ended it; `None` when the store does not answer. When
+/// the lease runs out is not read: the exchange that asks renewed it, and is the instance's presence
+/// while it is held.
 async fn stands_under(shared: &Shared, member: &str, incarnation: u64) -> Option<bool> {
     let store = Arc::clone(&shared.members.get()?.store);
     let member = member.to_string();
@@ -1450,6 +1451,7 @@ async fn stands_under(shared: &Shared, member: &str, incarnation: u64) -> Option
         .ok()?;
     Some(held.member.is_some_and(|held| {
         held.incarnation == incarnation
+            && !held.revoked()
             && held
                 .delegation
                 .is_none_or(|delegation| unix_millis() < delegation.until_ms)
