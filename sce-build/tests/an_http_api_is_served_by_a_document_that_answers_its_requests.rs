@@ -278,34 +278,19 @@ fn a_document_that_does_not_answer_the_client_is_refused() {
 
 /// An answer gives every field of its record, one without a value as `null`: what the data holds is
 /// what the server reads, and it refuses a record that lacks a field, each time. A document that
-/// leaves one out is refused by its name where the document is generated, and once: the `body`, a
-/// list, by the rule of every send of a list a schema declares, before the deployment is asked, and
-/// each other field by the binding. Red if a field left out is generated, whose client would be
-/// answered `500` by a machine that did what it was asked, or if two rules speak of one field.
+/// leaves one out is refused by its name where the document is generated, and once, by the rule of
+/// every send of an event a schema declares, whatever the field holds, before the deployment is
+/// asked. Red if a field left out is generated, whose client would be answered `500` by a machine
+/// that did what it was asked, or if two rules speak of one field.
 #[test]
 fn an_answer_that_leaves_a_field_out_is_refused_by_its_name() {
     let taken = "service.request.http";
-    for (field, given, code, words) in [
-        ("status", "204", REFUSED, "without the field `status`"),
-        (
-            "entity_tag",
-            "none",
-            REFUSED,
-            "without the field `entity_tag`",
-        ),
-        ("location", "none", REFUSED, "without the field `location`"),
-        (
-            "media_type",
-            "none",
-            REFUSED,
-            "without the field `media_type`",
-        ),
-        (
-            "body",
-            "nothing",
-            "generate/unsupported-feature",
-            "of its event that gives the field no value",
-        ),
+    for (field, given) in [
+        ("status", "204"),
+        ("entity_tag", "none"),
+        ("location", "none"),
+        ("media_type", "none"),
+        ("body", "nothing"),
     ] {
         let line = format!("        <param name=\"{field}\" expr=\"{given}\"/>\n");
         let short = ANSWERED.replace(&line, "");
@@ -317,8 +302,11 @@ fn an_answer_that_leaves_a_field_out_is_refused_by_its_name() {
             "own",
             &deployment("/api/v1"),
         );
-        refused_once(&run, code, words);
-        refused_once(&run, code, &format!("the field `{field}`"));
+        refused_once(
+            &run,
+            "validation/event-payload-field-missing",
+            &format!("gives no value for the field '{field}'"),
+        );
     }
 }
 

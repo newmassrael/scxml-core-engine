@@ -5072,7 +5072,7 @@ A key that holds no value above is `mesh/topology-invalid-binding-field`, and on
 - the machine is no keyed pool, or the target names a machine of the deployment;
 - `receipt:`, `retry:` or `auth:`, none of which it reads; `deadline_ms:` is refused as on every binding that holds no request (`mesh/deploy-deadline-on-one-way-binding`);
 - another binding of the device, on this transport or `https`, accepts at the same address;
-- the document has no transition for `service.request.http`, imports another record for either event or none, sends the target another event, answers it nothing, or leaves a field of the record out of an answer: a header the answer has none of is given as `null`, the value a variable of the field's type holds for it.
+- the document has no transition for `service.request.http`, imports another record for either event or none, sends the target another event, or answers it nothing. An answer that leaves a field of the record out is refused as any `<send>` is, as `validation/event-payload-field-missing`: a header the answer has none of is given as `null`, the value a variable of the field's type holds for it.
 
 A `<invoke type="sce:mesh-rpc">` that may reach the client is `mesh/topology-request-over-one-way-binding`: the client asks and takes no request.
 

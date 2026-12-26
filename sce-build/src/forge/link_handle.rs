@@ -577,16 +577,12 @@ fn send_refusal(
     }
     for (field, kind) in linked {
         let alias = kinds[*kind].alias.as_str();
-        let given: Vec<_> = action.params.iter().filter(|p| p.name == *field).collect();
-        let Some(param) = given.first() else {
-            return Some((
-                action.event.clone(),
-                format!(
-                    "no <param> gives the field {field}, a handle of the link {alias}: a send \
-                     of the event says it from a place that holds one (docs/adr/0111, \
-                     amendment of 2026-12-14)"
-                ),
-            ));
+        // A handle has no default a delivery that lacks one could take, so its
+        // field is of the schema's first revision, and a send that gives it no
+        // value was refused where the send was held to the schema
+        // ([`crate::forge::event_schema_check::check_send_side`]).
+        let Some(param) = action.params.iter().find(|p| p.name == *field) else {
+            continue;
         };
         if !matches!(param.origin, PairOrigin::Param) {
             return Some((field.clone(), by_param));

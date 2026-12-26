@@ -7757,6 +7757,52 @@ pub enum ValidationError {
         candidates: Vec<String>,
     },
 
+    /// Send-side payload validation, the other half of
+    /// [`Self::EventPayloadFieldUnknown`]: a `<send event="X">` gives no
+    /// value for fields of the first revision of the EventSchema imported for
+    /// event `X`, which every delivery of it carries (docs/adr/0086, section
+    /// 10.1), so each receiver would refuse what the send delivers. Wire
+    /// code: `validation/event-payload-field-missing`. Every such field is
+    /// named at once, and the record carries them as its `expected`: which
+    /// value each takes is the author's, so there is no `fix`.
+    #[error(
+        "{importing_kind} '{importing_name}': <send event=\"{event_name}\"> {}gives no value for {} of the EventSchema for '{event_name}' (imported {imported_kind} '{imported_name}'), and every delivery of the event carries each field of that schema's first revision (docs/adr/0086, section 10.1): give each by a <param>, a name of the namelist or a field of the record a <content expr> names, an optional one that has no value by a variable of its type that holds null",
+        content
+            .as_ref()
+            .map(|content| format!("with {content} "))
+            .unwrap_or_default(),
+        if fields.len() == 1 {
+            format!("the field '{}'", fields[0])
+        } else {
+            format!("the fields '{}'", fields.join("', '"))
+        }
+    )]
+    EventPayloadFieldMissing {
+        /// Importing kind — `ForgeKind::Statechart`, as a `<send>` is
+        /// SCXML executable content.
+        importing_kind: ForgeKind,
+        /// Statechart-document name carrying the offending send.
+        importing_name: String,
+        /// SCXML event name (the `event="..."` attribute of the
+        /// `<send>`).
+        event_name: String,
+        /// The fields the send gives no value, in the order the schema
+        /// declares them; never empty.
+        fields: Vec<String>,
+        /// Imported kind — fixed at `ForgeKind::EventSchema` for this
+        /// variant, as [`Self::EventPayloadFieldUnknown`]'s is.
+        imported_kind: ForgeKind,
+        /// Schema-document `name` attribute.
+        imported_name: String,
+        /// The `<content>` the send carries its data as, where it has one:
+        /// what gives the fields no value.
+        content: Option<String>,
+        /// That content's value as written on one row, which the record's
+        /// `actual` is; `None` where nothing of the document is the value
+        /// at fault.
+        observed: Option<String>,
+    },
+
     /// A transition guard applies an ordering operator (`<`, `>`, `<=`,
     /// `>=`) to a `bytes`-typed `_event.data.<field>`. Lexicographic
     /// ordering of an opaque payload byte-blob is not a meaningful

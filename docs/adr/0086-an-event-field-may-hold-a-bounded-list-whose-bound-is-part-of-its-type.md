@@ -30,7 +30,9 @@
   list in place, a deployment names what may grow, and a payload past the stack is refused as Rust's is (section
   16.12).
   Amended again on 2026-12-27: a composed value read through an index is taken whole by no statement, and the
-  document is refused where it is read (section 6, item 1).
+  document is refused where it is read (section 6, item 1); and a `<send>` that leaves out a field every delivery
+  carries is refused for a scalar as for a composed field, by one code of its own (section 5, item 2, and
+  section 10, item 1).
 - Date: 2026-11-03; amended 2026-11-04, 2026-11-06, 2026-11-08, 2026-11-28, 2026-12-03, 2026-12-06, 2026-12-08,
   2026-12-22, 2026-12-26 and 2026-12-27; section 16 accepted 2026-11-29
 - Amended by: ADR 0108 D1 and D7 (2026-11-19): section 1's grammar gains `map<K, T>[B]` and `set<K>[B]`, whose
@@ -586,6 +588,13 @@ the encoder, and ADR 0085's domain bump starts signing with it.**
    field, by the judge or by a backend's lowering, names the `<content expr>` and the field and is placed on that
    attribute, never on a `<param>` the author did not write
    (`sce-build/tests/a_refused_pair_of_a_content_record_names_the_content.rs`).
+
+   **Amended 2026-12-27: what a send leaves out is one refusal, whatever the field holds and however the data is
+   written.** A record of another document that lacks a field of the schema's first revision, one value and an inline
+   text are refused as a `<send>` whose pairs leave the field out is (section 10, item 1), as
+   `validation/event-payload-field-missing`, and no longer as `scxml/static-datamodel-rule`; one value is refused where
+   the schema declares scalars alone too. The fields are asked where the document is read, before a lowering is, and a
+   `<content expr>` is asked by the judge, which types it.
 3. **The lowering.** `wire_param_slot` (`types.rs:688`) gives a composed value a slot, and `lower_wire_value`
    (`static_lowering.rs:14124`) writes it through the runtime's writer by walking its type. Each writer of the
    ARCHITECTURE.md key-order table gains the array and nested-object cases, held to
@@ -1438,6 +1447,18 @@ the encoder, and ADR 0085's domain bump starts signing with it.**
 ### 10. Revisions of a schema unit (ADR 0044)
 
 1. **A field of the first revision** is carried by every delivery; an empty list is `[]`, an absent optional `null`.
+
+   **Amended 2026-12-27: a `<send>` that leaves one out is refused where the document is read.** A receiver refuses a
+   delivery that lacks such a field (section 4), so a send that gives it no value fails at each peer each time it runs.
+   The build refused that for a composed field alone, as a lowering no backend had, and a send that left out a scalar
+   built. It is one fact of the document and has one code, `validation/event-payload-field-missing`, the other half of
+   `validation/event-payload-field-unknown`: it names every such field at once, in the schema's order, on the `<send>`.
+   An optional field is given by a variable of its type, which holds `null` where it has no value; a field a later
+   revision added may be left out (item 2, ADR 0044). A `<raise>` is asked nothing, since it carries no data and reaches
+   no peer; an entry of the journal and a revocation are held to their records by their own rules (ADR 0114 D1, ADR
+   0116 D6); and under the ECMAScript data model a `<content>` is asked nothing, since what it holds is known when the
+   send runs. Held by `sce-build/tests/event_schema_kind.rs` and
+   `sce-build/tests/a_send_carries_a_whole_record_as_its_content.rs`.
 2. **A list a later revision adds** declares `sce:since="k"` and no `sce:default`; a delivery without it reads the
    empty list, and `defaults_wire` (`schema_revision.rs:144`) writes `[]` for it. `sce:default` on a list is refused
    (`validation/attribute-rule-violated`): the empty list is the only value meaning "the sender said nothing", and the
@@ -1505,6 +1526,7 @@ the encoder, and ADR 0085's domain bump starts signing with it.**
 | `sce:default` on a list | `validation/attribute-rule-violated` | parse |
 | a composed type on a content-line entry (a CBOR entry holds one since ADR 0101 section 1) | `validation/invalid-attribute`, with the entry types | parse |
 | a value sent, forwarded or assigned whole where its type does not fit | `scxml/static-datamodel-rule`, naming the path | check |
+| a `<send>` that gives a field every delivery carries no value (amended 2026-12-27) | `validation/event-payload-field-missing`, naming each | check |
 | a composed value as an operand, or compared | `expression/unsupported-construct` | check |
 | two machines whose fields are not one field | `mesh/event-schema-mismatch` | deploy |
 | a position or backend that does not lower a composition yet | `generate/unsupported-feature` | generate |

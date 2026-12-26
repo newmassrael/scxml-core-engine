@@ -794,6 +794,7 @@
         "validation/feature-selection-incomplete",
         "validation/event-schema-on-builtin-event",
         "validation/event-payload-field-unknown",
+        "validation/event-payload-field-missing",
         "validation/bytes-comparison-not-equality",
         "mesh/event-schema-mismatch",
         "validation/migration-not-total",

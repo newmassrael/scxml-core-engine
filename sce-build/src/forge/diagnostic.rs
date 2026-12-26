@@ -5071,16 +5071,18 @@ pub enum DiagnosticCode {
     ValidationFeatureSelectionIncomplete,
 
     // ── NL→IR Item C1 Path A: EventSchema kind ───────
-    //    Three new codes for the 18th Forge kind:
+    //    Four codes for the 18th Forge kind:
     //    `validation/event-schema-on-builtin-event` (DL-9'; rejects
     //    schema declarations against the W3C SCXML reserved event
     //    namespaces `error.*` / `done.invoke.*` / `done.state.*`),
     //    `validation/event-payload-field-unknown` (DL-4' send-side;
     //    rejects `<send>/<param name="F">` whose `F` is not declared
-    //    on the imported EventSchema), and `mesh/event-schema-mismatch`
-    //    (DL-7' cross-machine; rejects `<send target="#...">` whose
-    //    sender and receiver disagree on the event's typed payload
-    //    contract). Field-not-found + type-mismatch on the receive-
+    //    on the imported EventSchema), its mirror
+    //    `validation/event-payload-field-missing` (rejects a `<send>` that
+    //    leaves out a field every delivery carries), and
+    //    `mesh/event-schema-mismatch` (DL-7' cross-machine; rejects
+    //    `<send target="#...">` whose sender and receiver disagree on
+    //    the event's typed payload contract). Field-not-found + type-mismatch on the receive-
     //    side reuse the existing `validation/cross-kind-field-not-found`
     //    + `validation/cross-kind-type-mismatch` codes per Item 4
     //    reuse precedent — the type-mismatch code is also reused on
@@ -5089,6 +5091,10 @@ pub enum DiagnosticCode {
     ValidationEventSchemaOnBuiltinEvent,
     #[serde(rename = "validation/event-payload-field-unknown")]
     ValidationEventPayloadFieldUnknown,
+    /// A `<send>` that gives no value for a field every delivery of its event
+    /// carries — see [`ValidationError::EventPayloadFieldMissing`].
+    #[serde(rename = "validation/event-payload-field-missing")]
+    ValidationEventPayloadFieldMissing,
     // RFC `rfc-eventschema-bytes-guard.md` §bytesguard-3 B3 — an ordering operator
     // (`<`/`>`/`<=`/`>=`) applied to a bytes-typed `_event.data.<field>`
     // in a transition guard. Distinct operator-domain rule (no existing
@@ -6104,6 +6110,7 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         // ── NL→IR Item C1 Path A: EventSchema kind ────
         ValidationEventSchemaOnBuiltinEvent,
         ValidationEventPayloadFieldUnknown,
+        ValidationEventPayloadFieldMissing,
         ValidationBytesComparisonNotEquality,
         MeshEventSchemaMismatch,
         // ── docs/adr/0109, D11: a declared migration ────
@@ -6692,6 +6699,9 @@ impl DiagnosticCode {
             ValidationLowerCountPastBound | ValidationLowerCountMisplaced => {
                 Some("ADR 0086 §15")
             }
+            // What every delivery of a typed event carries is stated where a
+            // schema's revisions are.
+            ValidationEventPayloadFieldMissing => Some("ADR 0086 §10.1"),
             ValidationModelAnswerSchema => Some("ADR 0087 §4.1"),
 
             // ── Algorithm kind (SCE Protocol-Synthesis RFC §synth-5-A) ──────────
@@ -8220,6 +8230,7 @@ impl DiagnosticCode {
             | ValidationEnumUnsupportedUnderlyingType
             | ValidationEventSchemaOnBuiltinEvent
             | ValidationEventPayloadFieldUnknown
+            | ValidationEventPayloadFieldMissing
             | ValidationBytesComparisonNotEquality
             | MeshEventSchemaMismatch
             // docs/adr/0109, D11: a step is judged against the shape of the
@@ -9222,6 +9233,7 @@ impl DiagnosticCode {
             // ── NL→IR Item C1 Path A: EventSchema kind ──
             ValidationEventSchemaOnBuiltinEvent => "validation/event-schema-on-builtin-event",
             ValidationEventPayloadFieldUnknown => "validation/event-payload-field-unknown",
+            ValidationEventPayloadFieldMissing => "validation/event-payload-field-missing",
             ValidationBytesComparisonNotEquality => "validation/bytes-comparison-not-equality",
             MeshEventSchemaMismatch => "mesh/event-schema-mismatch",
             // ── docs/adr/0109, D11 ──
@@ -15613,6 +15625,35 @@ fn validation_fields(e: &ValidationError) -> DiagnosticPayload {
                 event_name.clone(),
                 field.clone(),
             ],
+        },
+        ValidationError::EventPayloadFieldMissing {
+            importing_kind,
+            importing_name,
+            event_name,
+            fields,
+            imported_kind: _,
+            imported_name: _,
+            content: _,
+            observed,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::ValidationEventPayloadFieldMissing,
+            stage: Stage::Validation,
+            // The fields the position takes and the send does not give. What
+            // each is given is the author's, so nothing is proposed.
+            expected: Some(fields.clone()),
+            actual: observed.clone(),
+            fix: None,
+            // As its mirror's: two sends of one statechart that leave
+            // different fields out, or fields of different events, stay
+            // distinct.
+            key_fragments: [
+                importing_kind.to_string(),
+                importing_name.clone(),
+                event_name.clone(),
+            ]
+            .into_iter()
+            .chain(fields.iter().cloned())
+            .collect(),
         },
         ValidationError::BytesComparisonNotEquality {
             importing_kind,
@@ -24972,6 +25013,36 @@ mod tests {
                 .into(),
                 r#"{"v":1,"id":"fnv1a:fa3df31661845cdb","code":"validation/event-payload-field-unknown","stage":"validation","message":"statechart 'demo': <send event=\"job.completed\"> declares <param name=\"stauts\"> not in the EventSchema for 'job.completed' (imported event-schema 'job_completed_schema') (declared fields: count, status)","actual":"stauts","fix":{"kind":"replace_one_of","candidates":["count","status"]}}"#,
             ),
+            (
+                "validation/event-payload-field-missing",
+                ValidationError::EventPayloadFieldMissing {
+                    importing_kind: ForgeKind::Statechart,
+                    importing_name: "demo".into(),
+                    event_name: "job.completed".into(),
+                    fields: vec!["count".into(), "status".into()],
+                    imported_kind: ForgeKind::EventSchema,
+                    imported_name: "job_completed_schema".into(),
+                    content: None,
+                    observed: None,
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:b1d1d3d7c81f666b","code":"validation/event-payload-field-missing","stage":"validation","spec":"ADR 0086 §10.1","message":"statechart 'demo': <send event=\"job.completed\"> gives no value for the fields 'count', 'status' of the EventSchema for 'job.completed' (imported event-schema 'job_completed_schema'), and every delivery of the event carries each field of that schema's first revision (docs/adr/0086, section 10.1): give each by a <param>, a name of the namelist or a field of the record a <content expr> names, an optional one that has no value by a variable of its type that holds null","expected":["count","status"]}"#,
+            ),
+            (
+                "validation/event-payload-field-missing",
+                ValidationError::EventPayloadFieldMissing {
+                    importing_kind: ForgeKind::Statechart,
+                    importing_name: "demo".into(),
+                    event_name: "job.completed".into(),
+                    fields: vec!["count".into()],
+                    imported_kind: ForgeKind::EventSchema,
+                    imported_name: "job_completed_schema".into(),
+                    content: Some("<content expr=\"kept\">".into()),
+                    observed: Some("kept".into()),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:0822e1ba8ac7642c","code":"validation/event-payload-field-missing","stage":"validation","spec":"ADR 0086 §10.1","message":"statechart 'demo': <send event=\"job.completed\"> with <content expr=\"kept\"> gives no value for the field 'count' of the EventSchema for 'job.completed' (imported event-schema 'job_completed_schema'), and every delivery of the event carries each field of that schema's first revision (docs/adr/0086, section 10.1): give each by a <param>, a name of the namelist or a field of the record a <content expr> names, an optional one that has no value by a variable of its type that holds null","expected":["count"],"actual":"kept"}"#,
+            ),
             // ── RFC `rfc-eventschema-bytes-guard.md` §bytesguard-3 B3: ordering
             //   operator on a bytes payload. `id` is a placeholder; the
             //   goldens test prints the actual FNV1a on first run.
@@ -28138,6 +28209,9 @@ mod tests {
             // which one the author meant is theirs to say, so none is
             // proposed as the edit.
             | ValidationExactlyOneAttribute
+            // The fields a `<send>` of a typed event gives: which value each
+            // of them takes is the author's to say.
+            | ValidationEventPayloadFieldMissing
             // The same of a link's entry: `bind` and `listeners` are the two it
             // writes one of, and which the link needs is its document's to say.
             | MeshDeployLinkEndpointNotExactlyOne
@@ -30997,6 +31071,7 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | ValidationFeatureSelectionIncomplete
             | ValidationEventSchemaOnBuiltinEvent
             | ValidationEventPayloadFieldUnknown
+            | ValidationEventPayloadFieldMissing
             | ValidationBytesComparisonNotEquality
             | MeshEventSchemaMismatch
             | ScxmlGeneratedNameCollision

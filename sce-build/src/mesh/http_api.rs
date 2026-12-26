@@ -27,7 +27,7 @@ use super::topology::{
     HTTPS_DEFAULT_MAX_BODY_BYTES,
 };
 use crate::forge::value_type::{ScopedRecord, TypeOf, ValueType};
-use crate::model::{Action, SCXMLModel};
+use crate::model::SCXMLModel;
 
 /// The binding's name in deploy.yaml (`transport:`).
 pub const TRANSPORT: &str = "http_api";
@@ -462,9 +462,10 @@ fn in_order(machine: &MachineConfig) -> Vec<(&TargetId, &BindingConfig)> {
 /// How much a request's record holds in this build, for a machine whose document serves the
 /// `http_api` bindings the deployment gives it; `None` for a machine that has none. Refused, as
 /// [`DeployError::InvalidHttpApiBinding`], where the document does not speak them: it takes no
-/// [`REQUEST_EVENT`] of [`REQUEST_RECORD`], answers by no [`ANSWER_EVENT`] of [`ANSWER_RECORD`],
-/// leaves a field of that record out of an answer, which the server would refuse each time, or sends
-/// the client another event, which no exchange of HTTP would carry (SCE_MESH.md §mesh-23.3).
+/// [`REQUEST_EVENT`] of [`REQUEST_RECORD`], answers by no [`ANSWER_EVENT`] of [`ANSWER_RECORD`], or
+/// sends the client another event, which no exchange of HTTP would carry (SCE_MESH.md §mesh-23.3).
+/// That an answer gives every field of its record is asked of it as of any send, where the document
+/// is read ([`crate::forge::event_schema_check::check_send_side`]).
 pub fn check_document(
     machine: &str,
     entry: Option<&MachineConfig>,
@@ -511,13 +512,13 @@ pub fn check_document(
         ));
     }
     let request = record(REQUEST_EVENT, REQUEST_RECORD).map_err(|reason| refuse(first, reason))?;
-    let answer = record(ANSWER_EVENT, ANSWER_RECORD).map_err(|reason| refuse(first, reason))?;
+    record(ANSWER_EVENT, ANSWER_RECORD).map_err(|reason| refuse(first, reason))?;
     let sends = model.sends();
     // Only a written target reaches a client: a pool keeps machines that are saved, whose data
     // model declares every route a computed target may take and takes no peer among them.
     for target in &doors {
         let mut answers = false;
-        for (state, send) in &sends {
+        for (_, send) in &sends {
             if addressed_target(&send.target).as_ref() != Some(*target) {
                 continue;
             }
@@ -529,17 +530,6 @@ pub fn check_document(
                          but the answer to its request, `{ANSWER_EVENT}`",
                         target.as_str(),
                         send.event
-                    ),
-                ));
-            }
-            if let Some(field) = left_out(send, answer) {
-                return Err(refuse(
-                    target,
-                    format!(
-                        "its document answers '{}' in the state `{state}` without the field \
-                         `{field}`, and an answer gives every field of `{ANSWER_RECORD}`: one that \
-                         has no value is `null`, as a variable of its type holds it",
-                        target.as_str()
                     ),
                 ));
             }
@@ -559,22 +549,6 @@ pub fn check_document(
     Ok(Some(HttpRequestBounds::of(request).unwrap_or_else(|| {
         unreachable!("{REQUEST_RECORD} states each bound the server reads")
     })))
-}
-
-/// The first field of `answer` that `send` leaves out: a record's data holds each of its fields,
-/// one without a value as `null` (docs/adr/0055, section 4), and what reads it takes no other. A
-/// `<content expr>` leaves none out, since the static data model holds the record it names to the
-/// schema of the event whole.
-fn left_out<'a>(send: &Action, answer: &'a ScopedRecord) -> Option<&'a str> {
-    if !send.contentexpr.is_empty() {
-        return None;
-    }
-    let given = send.payload_pairs(None);
-    answer
-        .fields
-        .iter()
-        .map(|(name, _)| name.as_str())
-        .find(|name| !given.iter().any(|pair| pair.name == *name))
 }
 
 #[cfg(test)]

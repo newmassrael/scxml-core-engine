@@ -411,10 +411,9 @@ fn a_send_that_gives_a_first_revision_field_no_value_is_refused_on_go() {
         &without_items,
     );
     assert!(!ok, "a send without `items` lacks its value:\n{out}");
-    assert!(out.contains("generate/unsupported-feature"), "{out}");
-    assert!(out.contains("the field `items`"), "{out}");
     assert!(
-        out.contains("a statechart's <send> of its event that gives the field no value"),
+        out.contains("validation/event-payload-field-missing")
+            && out.contains("gives no value for the field 'items'"),
         "{out}"
     );
     let without_late = text.replace("        <param name=\"late\" expr=\"late\"/>\n", "");

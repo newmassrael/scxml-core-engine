@@ -172,6 +172,17 @@ fn refused_saying(out: &str, why: &str) -> bool {
     out.contains("scxml/static-datamodel-rule") && out.contains(why)
 }
 
+/// Whether `sce-codegen` refused a send whose `content`, as written, gives the
+/// `fields` of its event's schema no value, and said nothing else of it.
+fn refused_for_leaving_out(out: &str, content: &str, fields: &str) -> bool {
+    out.contains("\"code\":\"validation/event-payload-field-missing\"")
+        && out.matches("\"code\":\"").count() == 1
+        && out.contains(&format!(
+            "with {} gives no value for {fields} of the EventSchema",
+            content.replace('"', "\\\"")
+        ))
+}
+
 /// The relay of the administration client: a request that holds a record,
 /// forwarded under its own name by `<content expr="_event.data"/>`. The
 /// payload is a record of the event's own schema, so it fits, and the record it
@@ -261,9 +272,36 @@ fn a_record_that_lacks_a_field_the_events_schema_declares_is_refused() {
     ));
     assert!(!ok, "the record lacks a field of the schema:\n{out}");
     assert!(
-        refused_saying(&out, "which lacks the field `right`"),
+        refused_for_leaving_out(&out, r#"<content expr="singled">"#, "the field 'right'"),
         "the refusal names the field:\n{out}"
     );
+}
+
+/// The item of a `<foreach>` over a list of such records lacks the field as the
+/// variable does. Red if a record that is no place of its own is held to the
+/// fields it has alone.
+#[test]
+fn a_loops_item_that_lacks_a_field_the_events_schema_declares_is_refused() {
+    let transition = r#"<transition event="pair.sent" type="internal">
+      <foreach array="singles" item="one">
+        <send event="pair.sent">
+          <content expr="one"/>
+        </send>
+      </foreach>
+    </transition>"#;
+    let singles = r#"<data id="singles" sce:type="list&lt;record:Single&gt;[2]"/>"#;
+    let (ok, out) = check(&statechart(singles, transition));
+    assert!(!ok, "the item lacks a field of the schema:\n{out}");
+    assert!(
+        refused_for_leaving_out(&out, r#"<content expr="one">"#, "the field 'right'"),
+        "the refusal names the field:\n{out}"
+    );
+    let fits = transition.replace(
+        r#"<send event="pair.sent">"#,
+        r#"<send event="single.sent">"#,
+    );
+    let (ok, out) = check(&statechart(singles, &fits));
+    assert!(ok, "the item is a record of the event's schema:\n{out}");
 }
 
 /// A list named whole is no event's data: a typed event is a record of the
@@ -282,20 +320,45 @@ fn a_list_named_as_the_content_is_refused() {
 }
 
 /// One value is no record of the event's fields: sent as an event whose schema
-/// holds a record every delivery carries, it gives that field none, as a send
-/// of no pair gives none.
+/// declares fields every delivery carries, a record or a number alike, it gives
+/// each none, as a send of no pair gives none. Red if one value is refused where
+/// the schema holds a composed field alone, and builds a send every receiver
+/// refuses where it holds scalars.
 #[test]
-fn a_value_sent_as_the_event_of_a_schema_that_holds_a_record_is_refused() {
-    let (ok, out) = check(&statechart(
-        "",
-        &relay("pair.sent", "policy.create", "relays"),
-    ));
-    assert!(!ok, "one value gives the record no value:\n{out}");
+fn a_value_sent_as_the_event_of_a_schema_of_fields_is_refused() {
+    for (event, fields) in [
+        ("policy.create", "the fields 'policy_id', 'terms'"),
+        ("pair.sent", "the fields 'left', 'right'"),
+        ("single.sent", "the field 'left'"),
+    ] {
+        let (ok, out) = check(&statechart("", &relay("policy.read", event, "relays")));
+        assert!(!ok, "one value gives {fields} no value:\n{out}");
+        assert!(
+            refused_for_leaving_out(&out, r#"<content expr="relays">"#, fields),
+            "the refusal names each field and the value:\n{out}"
+        );
+    }
+}
+
+/// So is the text a `<content>` holds inline, which the static data model reads
+/// as one string. Under the ECMAScript one the text may spell an object, known
+/// when the send runs, so no field of it is asked there.
+#[test]
+fn a_text_sent_as_the_event_of_a_schema_of_fields_is_refused() {
+    let transition = r#"<transition event="policy.read" type="internal">
+      <send event="pair.sent"><content>{"left": 1, "right": 2}</content></send>
+    </transition>"#;
+    let (ok, out) = check(&statechart("", transition));
+    assert!(!ok, "one text gives the fields no value:\n{out}");
     assert!(
-        refused_saying(&out, "holds the field `terms`")
-            && refused_saying(&out, "the one value `relays` gives it none"),
-        "the refusal names the field and the value:\n{out}"
+        refused_for_leaving_out(&out, "<content>", "the fields 'left', 'right'"),
+        "the refusal names each field:\n{out}"
     );
+    let scripted = statechart("", transition)
+        .replace(r#"datamodel="sce-static""#, r#"datamodel="ecmascript""#)
+        .replace(r#" sce:type="uint32" expr="0""#, r#" expr="0""#);
+    let (ok, out) = check(&scripted);
+    assert!(ok, "the text may be an object there:\n{out}");
 }
 
 /// An event this document declares no schema for has no field to hold a

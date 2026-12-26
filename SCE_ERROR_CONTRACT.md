@@ -1165,6 +1165,7 @@ references against a real document and drift silently.
 | `validation/enum-variant-duplicate-value` | `validation` | no |  |
 | `validation/enum-variant-value-overflows-underlying` | `validation` | no |  |
 | `validation/event-name-grammar` | `validation` | no | W3C SCXML §3.12.1 |
+| `validation/event-payload-field-missing` | `validation` | no | ADR 0086 §10.1 |
 | `validation/event-payload-field-unknown` | `validation` | `replace_one_of` |  |
 | `validation/event-schema-on-builtin-event` | `validation` | no |  |
 | `validation/exactly-one-attribute` | `validation` | no |  |

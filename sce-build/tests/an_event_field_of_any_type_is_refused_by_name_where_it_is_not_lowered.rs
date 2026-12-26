@@ -375,51 +375,52 @@ fn a_read_of_the_data_of_a_composed_schema_is_refused_by_name() {
 }
 
 #[test]
-fn a_send_or_raise_of_the_event_of_a_composed_schema_is_refused_by_name() {
-    for (entry, element) in [
-        (
-            r##"<send event="batch.sent" target="#_internal"/>"##,
-            "<send>",
-        ),
-        (r#"<raise event="batch.sent"/>"#, "<raise>"),
-    ] {
-        let out = refusal_of(
-            &["check"],
-            &reader("", entry, r#"<transition event="go" target="idle"/>"#),
-        );
-        assert!(out.contains("the field `items`"), "{out}");
-        assert!(
-            out.contains(&format!("a statechart's {element} of its event")),
-            "{out}"
-        );
-    }
+fn a_raise_of_the_event_of_a_composed_schema_is_refused_by_name() {
     // A `<raise>` carries no data, so the backend that sends a composed value
     // refuses it too.
-    let out = refusal_of(
-        &["check", "-l", "rust"],
-        &reader(
-            "",
-            r#"<raise event="batch.sent"/>"#,
-            r#"<transition event="go" target="idle"/>"#,
-        ),
+    for args in [["check"].as_slice(), &["check", "-l", "rust"]] {
+        let out = refusal_of(
+            args,
+            &reader(
+                "",
+                r#"<raise event="batch.sent"/>"#,
+                r#"<transition event="go" target="idle"/>"#,
+            ),
+        );
+        assert!(out.contains("the field `items`"), "{out}");
+        assert!(out.contains("a statechart's <raise> of its event"), "{out}");
+    }
+}
+
+/// A `<send>` that gives a field no value is refused before a backend is asked
+/// what it lowers, composed field and scalar alike and each named at once: a
+/// field of the schema's first revision is carried by every delivery
+/// (docs/adr/0086, section 10.1), and `late`, which the second added, may be
+/// left out. Red if a composed field left out is a value some backend does not
+/// lower, which its author would wait for.
+#[test]
+fn a_send_that_gives_the_fields_no_value_is_refused_on_every_target_alike() {
+    let document = reader(
+        "",
+        r##"<send event="batch.sent" target="#_internal"/>"##,
+        r#"<transition event="go" target="idle"/>"#,
     );
-    assert!(out.contains("a statechart's <raise> of its event"), "{out}");
-    // A `<send>` that gives the composed field no value lacks it as a
-    // `<raise>` does, where sends are lowered too: a field of the schema's
-    // first revision is carried by every delivery (ADR 0086 section 10.1).
-    let out = refusal_of(
-        &["check", "-l", "rust"],
-        &reader(
-            "",
-            r##"<send event="batch.sent" target="#_internal"/>"##,
-            r#"<transition event="go" target="idle"/>"#,
-        ),
-    );
-    assert!(out.contains("the field `items`"), "{out}");
-    assert!(
-        out.contains("a statechart's <send> of its event that gives the field no value"),
-        "{out}"
-    );
+    for args in EVERY_TARGET {
+        let (ok, out) = run(
+            args,
+            &[("batch_reader.scxml", &document)],
+            "batch_reader.scxml",
+        );
+        assert!(!ok, "{args:?}: {out}");
+        assert!(
+            out.contains("validation/event-payload-field-missing")
+                && out.contains(
+                    "gives no value for the fields 'items', 'grid', 'levels', 'maybe', 'spare', \
+                     'note' of the EventSchema"
+                ),
+            "{args:?}: {out}"
+        );
+    }
 }
 
 /// Pinned by `ComposedLowering::of`'s `record_lists` and the arm of the gate

@@ -64,7 +64,7 @@ use crate::forge::model::{
     EntryField, EntrySchema, EntryType, EnumModel, EventSchemaModel, ForgeKind, SceType,
 };
 use crate::forge::types::{InferredType, TypeCtx};
-use crate::model::{Action, Param, SCXMLModel, Transition};
+use crate::model::{Action, Datamodel, Param, SCXMLModel, Transition};
 
 /// The W3C SCXML reserved system-variable path a typed guard reads its
 /// payload through (§scxml-5.10) — the object [`lower_typed_guard`]
@@ -996,56 +996,23 @@ fn first_unlowered_composed_use(
     // Every block of executable content, a `<history>`'s default transition
     // included at the history's parent, in the order the states are written.
     let blocks = scxml.content_blocks_in_document_order();
-    // A `<send>`'s `<content expr>` is the event's data whole (docs/adr/0086,
-    // section 5.2, amended 2026-12-03), which the static data model types where
-    // this walk reads no type ([`crate::forge::static_datamodel::check`]): a
-    // record crosses as the pairs of its fields and is held to every field the
-    // schema's first revision declares, a list, a map or a set is refused, and
-    // one value is refused where the schema holds a composed field it gives
-    // none. Under that data model the content gives every field here.
-    let content_typed = scxml.datamodel == crate::model::Datamodel::SceStatic;
     let mut sent = None;
     let mut copied = None;
     for action in blocks.iter().flat_map(|block| block.actions()) {
         action.walk(&mut |a| {
-            // A `<send>` carries the event's data in its params, which a
-            // lowering that sends a composed value writes. A composed field of
-            // the schema's first revision is carried by every delivery
-            // (docs/adr/0086, section 10.1), so a `<send>` that gives one of
-            // them no `<param>`, `namelist` name or `<content>` lacks its value as a
-            // `<raise>` does, which carries no data, and no lowering writes a
-            // value it lacks. A list a later revision adds (`sce:since`) reads
-            // empty when it is not sent (section 10.2), so it may be left out.
-            // A test component's `<send>` carries no data in its params: its
-            // message is its template's value, which the template's own unit
-            // builds whole (docs/SCE_TEST_PROFILE.md §4.6 P6, §12.3), so it
-            // gives every field.
-            if sent.is_none() {
-                if let Some((schema, composed)) = composed_schema(a.event.as_str()) {
-                    let content_whole = content_typed && !a.contentexpr.trim().is_empty();
-                    let gives = |field: &str| {
-                        a.test_message.is_some()
-                            || content_whole
-                            || a.params.iter().any(|p| p.name == field)
-                            || a.namelist.split_whitespace().any(|n| n == field)
-                    };
-                    let lacking = schema
-                        .fields
-                        .iter()
-                        .filter(|f| f.since.is_none())
-                        .filter_map(|f| f.entry_field().err())
-                        .find(|c| !gives(&c.field));
-                    match a.action_type.as_str() {
-                        "send" if !lowers_sends => sent = Some((schema, composed, a)),
-                        "send" => {
-                            if let Some(lacking) = lacking {
-                                sent = Some((schema, lacking, a));
-                            }
-                        }
-                        "raise" => sent = Some((schema, composed, a)),
-                        _ => {}
-                    }
-                }
+            // A `<send>` carries the event's data in its pairs, which a
+            // lowering that sends a composed value writes; that it leaves out
+            // no field was judged where the document was read
+            // ([`check_send_side`]). A `<raise>` carries no data, so none
+            // writes a composed value of its event.
+            let unlowered = match a.action_type.as_str() {
+                "send" => !lowers_sends,
+                "raise" => true,
+                _ => false,
+            };
+            if sent.is_none() && unlowered {
+                sent = composed_schema(a.event.as_str())
+                    .map(|(schema, composed)| (schema, composed, a));
             }
             if copied.is_none()
                 && !lowers_copies
@@ -1058,17 +1025,10 @@ fn first_unlowered_composed_use(
         });
     }
     if let Some((schema, composed, action)) = sent {
-        // Where sends are lowered, a `<send>` is refused only for the value
-        // it does not give, which is what its refusal says.
-        let what = if action.action_type == "send" && lowers_sends {
-            "a statechart's <send> of its event that gives the field no value".to_string()
-        } else {
-            format!("a statechart's <{}> of its event", action.action_type)
-        };
         return refused(
             schema,
             composed,
-            &what,
+            &format!("a statechart's <{}> of its event", action.action_type),
             at_location(&action.source_location),
         );
     }
@@ -2846,7 +2806,8 @@ fn located_expr_on_transition(
 /// Walks every `<send event="X">` / `<raise event="X">` executable-
 /// content action reachable from the SCXML's state graph and verifies
 /// each `<param name="F" expr="..."/>` against the imported
-/// [`EntrySchema`] for `X`:
+/// [`EntrySchema`] for `X`, then that a `<send>` leaves out no field every
+/// delivery of `X` carries ([`check_every_field_is_sent`]):
 ///
 /// * `<param name="F">` whose `F` is not a declared field on the
 ///   schema → [`ValidationError::EventPayloadFieldUnknown`] with the
@@ -2858,6 +2819,8 @@ fn located_expr_on_transition(
 ///   [`ValidationError::CrossKindTypeMismatch`] (reused per Item 4
 ///   precedent — see [`check_comparison_type`] for the receive-side
 ///   mirror).
+/// * a field of the schema's first revision, of any type, that a `<send>`
+///   gives no value → [`ValidationError::EventPayloadFieldMissing`].
 ///
 /// Non-literal `<param expr="…">` expressions (variable references,
 /// nested computations, function calls) are deferred to the existing
@@ -2879,7 +2842,7 @@ pub fn check_send_side(
     imported_enums: &BTreeMap<String, EnumModel>,
     diag_label: &str,
 ) -> Result<(), Located<ForgeError>> {
-    if imported_schemas.is_empty() {
+    if scxml.imported_event_schemas.is_empty() {
         // Schemaless fallback — no imported schemas means every event keeps
         // the dynamic-payload baseline. Skip the walk entirely so
         // statecharts that opt not to declare schemas pay no
@@ -2893,9 +2856,9 @@ pub fn check_send_side(
     for block in scxml.content_blocks() {
         walk_actions(
             block.actions(),
+            scxml,
             imported_schemas,
             imported_enums,
-            &scxml.name,
             diag_label,
         )?;
     }
@@ -2908,19 +2871,13 @@ pub fn check_send_side(
 /// still surfaces for typecheck.
 fn walk_actions(
     actions: &[Action],
+    scxml: &SCXMLModel,
     imported_schemas: &BTreeMap<String, EntrySchema>,
     imported_enums: &BTreeMap<String, EnumModel>,
-    statechart_name: &str,
     diag_label: &str,
 ) -> Result<(), Located<ForgeError>> {
     for action in actions {
-        check_send_action(
-            action,
-            imported_schemas,
-            imported_enums,
-            statechart_name,
-            diag_label,
-        )?;
+        check_send_action(action, scxml, imported_schemas, imported_enums, diag_label)?;
         // Composite-action bodies, as `Action::nested_blocks` defines
         // them. It lists every block unconditionally — the shapes are
         // mutually exclusive by `action_type`, and an empty vec costs
@@ -2929,9 +2886,9 @@ fn walk_actions(
         for block in action.nested_blocks() {
             walk_actions(
                 block.actions,
+                scxml,
                 imported_schemas,
                 imported_enums,
-                statechart_name,
                 diag_label,
             )?;
         }
@@ -2945,9 +2902,9 @@ fn walk_actions(
 /// schema (schemaless fallback).
 fn check_send_action(
     action: &Action,
+    scxml: &SCXMLModel,
     imported_schemas: &BTreeMap<String, EntrySchema>,
     imported_enums: &BTreeMap<String, EnumModel>,
-    statechart_name: &str,
     diag_label: &str,
 ) -> Result<(), Located<ForgeError>> {
     if action.action_type != "send" && action.action_type != "raise" {
@@ -2959,25 +2916,127 @@ fn check_send_action(
     if action.event.is_empty() {
         return Ok(());
     }
-    let Some(schema) = imported_schemas.get(&action.event) else {
-        return Ok(());
-    };
     // The pairs the send carries, its `namelist`'s names among them: a name
     // the schema does not declare is a field no reader reads. A `<content
     // expr>` that names a record is judged whole against the schema where the
     // static data model types it (docs/adr/0086, section 5.2, amended
     // 2026-12-03); this check has no types to read a record's fields by.
-    for pair in action.payload_pairs(None) {
-        check_send_param(
-            &pair,
-            action,
-            schema,
-            imported_enums,
-            statechart_name,
-            diag_label,
-        )?;
+    if let Some(schema) = imported_schemas.get(&action.event) {
+        for pair in action.payload_pairs(None) {
+            check_send_param(
+                &pair,
+                action,
+                schema,
+                imported_enums,
+                &scxml.name,
+                diag_label,
+            )?;
+        }
     }
-    Ok(())
+    match scxml.imported_event_schemas.get(&action.event) {
+        Some(schema) => check_every_field_is_sent(action, schema, scxml, diag_label),
+        None => Ok(()),
+    }
+}
+
+/// Hold a `<send>` to the fields every delivery of its event carries, those of
+/// the first revision of its schema, whatever each holds (docs/adr/0086,
+/// section 10.1): a receiver refuses a delivery that lacks one, so a send that
+/// leaves one out would be refused by each peer it reaches, every time it runs.
+/// A field a later revision added reads its default where a delivery lacks it,
+/// so it may be left out.
+///
+/// Held here is what the text says: the send's pairs, and an inline `<content>`,
+/// which is one value under a data model that reads no object in a text. What a
+/// `<content expr>` holds is typed by the static data model alone, whose judge
+/// asks the same of it by [`fields_left_out`]; under the ECMAScript one either
+/// content may be an object, known when the send runs.
+///
+/// Three hand their pairs to no peer. A `<raise>` carries no data. An entry of
+/// the journal and a revocation are carried out by the write that keeps the run,
+/// and each is held to its record where it is resolved
+/// ([`crate::forge::journal`], [`crate::forge::revocation`]). A test
+/// component's send names its template and no event here: the template's value
+/// holds every field.
+fn check_every_field_is_sent(
+    action: &Action,
+    schema: &EventSchemaModel,
+    scxml: &SCXMLModel,
+    diag_label: &str,
+) -> Result<(), Located<ForgeError>> {
+    if action.action_type != "send"
+        || crate::forge::journal::is_journal_send(action)
+        || crate::forge::revocation::is_revocation(action)
+        || !action.contentexpr.trim().is_empty()
+    {
+        return Ok(());
+    }
+    let inline = !action.content.trim().is_empty();
+    match scxml.datamodel {
+        Datamodel::EcmaScript if inline => return Ok(()),
+        Datamodel::EcmaScript | Datamodel::Null | Datamodel::SceStatic => {}
+    }
+    let text = action
+        .content_text_spelling
+        .as_ref()
+        .filter(|_| inline)
+        .and_then(crate::attribute_spelling::AttributeSpelling::value)
+        .filter(|text| text.on_one_row().is_some());
+    let observed = text
+        .as_ref()
+        .and_then(|text| text.on_one_row())
+        .map(str::to_string);
+    let pairs = action.payload_pairs(None);
+    let Some(refusal) = fields_left_out(
+        &scxml.name,
+        &action.event,
+        schema,
+        |field| pairs.iter().any(|pair| pair.name == field),
+        inline.then_some("<content>"),
+        observed,
+    ) else {
+        return Ok(());
+    };
+    Err(match text {
+        Some(text) => Located::new(
+            ForgeError::Validation(Box::new(refusal)),
+            diag_label,
+            Some(text.row),
+            Some(text.col),
+        ),
+        None => located_at(action.source_location.as_ref(), diag_label, refusal),
+    })
+}
+
+/// What a `<send>` of `event` in the statechart `document` is refused as for the
+/// fields of `schema` every delivery carries that it gives no value, those
+/// `gives` answers no for; `None` where it gives each. The one answer for every
+/// way a send carries its data: its pairs, or a `<content>`, named by `content`
+/// and `observed` as written.
+pub(crate) fn fields_left_out(
+    document: &str,
+    event: &str,
+    schema: &EventSchemaModel,
+    gives: impl Fn(&str) -> bool,
+    content: Option<&str>,
+    observed: Option<String>,
+) -> Option<ValidationError> {
+    let fields: Vec<String> = schema
+        .fields
+        .iter()
+        .filter(|field| field.since.is_none() && !gives(&field.id))
+        .map(|field| field.id.clone())
+        .collect();
+    (!fields.is_empty()).then(|| ValidationError::EventPayloadFieldMissing {
+        importing_kind: ForgeKind::Statechart,
+        importing_name: document.to_string(),
+        event_name: event.to_string(),
+        fields,
+        imported_kind: ForgeKind::EventSchema,
+        imported_name: schema.name.clone(),
+        content: content.map(str::to_string),
+        observed,
+    })
 }
 
 /// Per-`<param>` validator. Two failure modes:

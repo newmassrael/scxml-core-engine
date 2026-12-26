@@ -448,7 +448,12 @@ fn a_send_carries_an_optional_value_to_a_field_that_may_be_absent() {
 fn a_send_of_an_optional_value_to_a_field_that_is_never_absent_is_refused() {
     refused(
         &on_tick(
-            r##"<send event="item.due" target="#_internal"><param name="id" expr="due"/></send>"##,
+            r##"<send event="item.due" target="#_internal">
+                 <param name="id" expr="due"/>
+                 <param name="due" expr="due"/>
+                 <param name="title" expr="title"/>
+                 <param name="status" expr="status"/>
+               </send>"##,
         ),
         &[],
         DATAMODEL_RULE,

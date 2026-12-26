@@ -456,12 +456,22 @@ fn the_timer_is_given_its_handle_from_a_place_that_holds_one() {
 /// refused. Red if a send of the event is judged as a send of any other.
 #[test]
 fn a_send_of_the_timer_is_to_the_machine_itself_by_its_params() {
-    let rule = refused(&on("kept.opened", &due(r#"delay="60s""#, "")));
-    assert!(
-        rule.rule.contains("no <param> gives the field link"),
-        "{}",
-        rule.rule
-    );
+    // A handle is a field every delivery carries, so a send that gives none is
+    // refused by the rule of every such field.
+    let without = document("", &on("kept.opened", &due(r#"delay="60s""#, "")));
+    match read_beside(&without) {
+        Err(ForgeError::Validation(refused)) => match *refused {
+            ValidationError::EventPayloadFieldMissing {
+                event_name, fields, ..
+            } => assert_eq!(
+                (event_name.as_str(), fields.as_slice()),
+                ("keepalive.due", ["link".to_string()].as_slice())
+            ),
+            other => panic!("refused as something other than the field left out: {other:?}"),
+        },
+        Err(other) => panic!("refused as something other than the field left out: {other:?}"),
+        Ok(_) => panic!("the document is refused:\n{without}"),
+    }
 
     let rule = refused(&on(
         "kept.opened",

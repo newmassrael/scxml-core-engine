@@ -20,6 +20,7 @@
 //!       - builtin event         → EventSchemaOnBuiltinEvent
 //!       - unknown send param    → EventPayloadFieldUnknown
 //!         (with did-you-mean candidates)
+//!       - send leaves out fields → EventPayloadFieldMissing
 //!       - send type mismatch    → CrossKindTypeMismatch
 //!       - mesh sender-only      → DeployError::EventSchemaMismatch
 //!         (reason=SenderOnly)
@@ -470,6 +471,160 @@ fn negative_send_extra_param_rejects_with_did_you_mean() {
     }
 }
 
+/// A statechart under `datamodel` that imports the schema of the file
+/// `schema` and says `said` as it enters its one state, which takes the event of
+/// either schema a test gives: a session's send to itself that no transition
+/// takes is refused as discarded.
+fn saying(datamodel: &str, schema: &str, said: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="working" datamodel="{datamodel}" name="saying">
+  <sce:import src="{schema}" kind="event-schema" as="Said"/>
+  <datamodel>
+    <data id="job_id" sce:type="string[64]" expr="'j1'"/>
+  </datamodel>
+  <state id="working">
+    <onentry>
+      {said}
+    </onentry>
+    <transition event="job.completed reading.taken" type="internal"/>
+  </state>
+</scxml>
+"#
+    )
+}
+
+/// What the build says of [`saying`] beside `text` in the file `schema`.
+fn said_beside(datamodel: &str, (schema, text): (&str, &str), said: &str) -> Built {
+    let dir = tempdir().expect("tempdir");
+    let schema_path = dir.path().join(schema);
+    fs::write(&schema_path, text).expect("write the schema");
+    let path = dir.path().join("saying.scxml");
+    fs::write(&path, saying(datamodel, schema, said)).expect("write the statechart");
+    run(&[path.as_path()], &[schema_path.as_path()])
+}
+
+/// The schema of three scalars, by its file.
+fn three_scalars() -> (&'static str, String) {
+    let name = "schema_job_completed_multi.scxml";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join(FIXTURES_DIR)
+        .join(name);
+    (name, fs::read_to_string(path).expect("read the schema"))
+}
+
+/// docs/adr/0086, section 10.1: every delivery of an event carries each field of
+/// its schema's first revision, so a `<send>` that leaves one out, a scalar as
+/// any other, is refused where it is read and each such field named at once.
+/// Red if a scalar left out builds, whose every delivery the receiver refuses.
+#[test]
+fn negative_send_that_leaves_fields_out_names_each_of_them() {
+    let (name, schema) = three_scalars();
+    for datamodel in ["ecmascript", "sce-static"] {
+        let err = said_beside(
+            datamodel,
+            (name, &schema),
+            r#"<send event="job.completed"><param name="retried" expr="true"/></send>"#,
+        )
+        .expect_err("a delivery of the send lacks two fields");
+        // The record stands where the send begins, six columns in.
+        assert_eq!(
+            (err.location.line, err.location.col),
+            (Some(10), Some(7)),
+            "{err:?}"
+        );
+        let records = err.error.to_diagnostics();
+        assert_eq!(records.len(), 1, "{records:?}");
+        let record = &records[0];
+        assert_eq!(
+            record.code.as_str(),
+            "validation/event-payload-field-missing"
+        );
+        assert_eq!(
+            record.expected.as_deref(),
+            Some(["elapsed_ms".to_string(), "job_id".to_string()].as_slice())
+        );
+        assert!(record.fix.is_none(), "{record:?}");
+        match err.error {
+            ForgeError::Validation(boxed) => match *boxed {
+                ValidationError::EventPayloadFieldMissing {
+                    event_name, fields, ..
+                } => {
+                    assert_eq!(event_name, "job.completed");
+                    assert_eq!(fields, ["elapsed_ms", "job_id"]);
+                }
+                other => panic!("expected EventPayloadFieldMissing, got {other:?}"),
+            },
+            other => panic!("expected Validation error, got {other:?}"),
+        }
+    }
+}
+
+/// Every way a send has of giving a field counts, a `namelist` name as a
+/// `<param>`; a field a later revision added may be left out, since a receiver
+/// reads its default (docs/adr/0086, section 10.2); and a `<raise>`, which
+/// carries no data to any peer, is held to none. Red if the rule reads the
+/// `<param>`s alone, asks every declared field or asks a `<raise>`.
+#[test]
+fn positive_send_that_gives_the_first_revisions_fields_builds() {
+    let (name, schema) = three_scalars();
+    let given = r#"<send event="job.completed" namelist="job_id"><param name="elapsed_ms" expr="500"/><param name="retried" expr="true"/></send>"#;
+    said_beside("sce-static", (name, &schema), given).expect("a namelist's name gives its field");
+    said_beside(
+        "ecmascript",
+        (name, &schema),
+        r#"<raise event="job.completed"/>"#,
+    )
+    .expect("a raise carries no data");
+
+    let grown = reading_schema("schema_reading", 2, &[LEVEL, URGENT]);
+    let reading = ("schema_reading.scxml", grown.as_str());
+    said_beside(
+        "sce-static",
+        reading,
+        r#"<send event="reading.taken"><param name="level" expr="4"/></send>"#,
+    )
+    .expect("`urgent` is a field the second revision added");
+    said_beside(
+        "sce-static",
+        reading,
+        r#"<send event="reading.taken"><param name="urgent" expr="true"/></send>"#,
+    )
+    .expect_err("`level` is a field of the first");
+}
+
+/// An optional field of the first revision is carried too, as `null` where it
+/// has no value, so a send that says nothing of it is refused; a variable of its
+/// type gives it. Red if a field is taken as left out for being optional.
+#[test]
+fn negative_send_that_leaves_an_optional_field_out_is_refused() {
+    let schema = reading_schema(
+        "schema_reading",
+        1,
+        &[
+            LEVEL,
+            r#"<data id="note" sce:type="optional&lt;uint8&gt;" sce:direction="in"/>"#,
+        ],
+    );
+    let reading = ("schema_reading.scxml", schema.as_str());
+    let err = said_beside(
+        "sce-static",
+        reading,
+        r#"<send event="reading.taken"><param name="level" expr="4"/></send>"#,
+    )
+    .expect_err("a delivery of the send lacks `note`");
+    match err.error {
+        ForgeError::Validation(boxed) => match *boxed {
+            ValidationError::EventPayloadFieldMissing { fields, .. } => {
+                assert_eq!(fields, ["note"]);
+            }
+            other => panic!("expected EventPayloadFieldMissing, got {other:?}"),
+        },
+        other => panic!("expected Validation error, got {other:?}"),
+    }
+}
+
 /// Negative — `<param name="F" expr="literal">` whose literal type
 /// does not unify with the field's declared `sce_type` surfaces
 /// `validation/cross-kind-type-mismatch` (reused per Item 4
@@ -678,16 +833,18 @@ fn build_two_machines_holding(
         write("schema_sender.scxml", sender_schema),
         write("schema_receiver.scxml", receiver_schema),
     ];
-    let (sender_enum_import, receiver_enum_import) = match enums {
+    // The sender gives every field its schema declares, `mode` among them where an enum is held.
+    let (sender_enum_import, receiver_enum_import, mode) = match enums {
         Some((sender_enum, receiver_enum)) => {
             forge.push(write("enum_sender.scxml", sender_enum));
             forge.push(write("enum_receiver.scxml", receiver_enum));
             (
                 r#"<sce:import src="enum_sender.scxml" kind="enum" as="Mode"/>"#,
                 r#"<sce:import src="enum_receiver.scxml" kind="enum" as="Mode"/>"#,
+                r#"<param name="mode" expr="Mode.slow"/>"#,
             )
         }
-        None => ("", ""),
+        None => ("", "", ""),
     };
     let alpha = write(
         "alpha.scxml",
@@ -700,7 +857,7 @@ fn build_two_machines_holding(
   <state id="working">
     <transition event="report" type="internal">
       <send target="#beta" event="reading.taken">
-        <param name="level" expr="4"/>
+        <param name="level" expr="4"/>{mode}
       </send>
     </transition>
   </state>

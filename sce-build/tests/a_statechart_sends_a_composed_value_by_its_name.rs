@@ -125,9 +125,9 @@ fn run_on(args: &[&str], path: &Path) -> (bool, String) {
 }
 
 /// A statechart that holds the variables `data` and, on each `batch.sent`,
-/// sends `batch.sent` to itself with `params`, after a param for each composed
-/// field of the schema's first revision, which every delivery carries
-/// (docs/adr/0086, section 10.1), each the received event's own (a variable
+/// sends `batch.sent` to itself with `params`, after a param for each field of
+/// the schema's first revision, which every delivery carries (docs/adr/0086,
+/// section 10.1), each the received event's own (a variable
 /// cannot hold a list of records that hold lists, so `static_composed_send`
 /// passes them on the same way). It then rests in `sent`, which takes no
 /// event, so what it sends itself ends the macrostep: an internal event that
@@ -151,6 +151,7 @@ fn sender(data: &str, params: &str) -> String {
         <param name="levels" expr="_event.data.levels"/>
         <param name="maybe" expr="_event.data.maybe"/>
         <param name="spare" expr="_event.data.spare"/>
+        <param name="note" expr="_event.data.note"/>
         {params}
       </send>
     </transition>
@@ -642,8 +643,7 @@ fn a_value_that_names_no_place_is_refused() {
 /// a backend that does not send a composed value yet refuses the document by
 /// name, never generating it. A whole send gives every composed field of the
 /// first revision from a variable of its type, and such a backend refuses the
-/// first of those variables before it reaches the `<send>`; the gate's `<send>`
-/// arm is held by `a_send_or_raise_of_the_event_of_a_composed_schema_is_refused_by_name`.
+/// first of those variables before it reaches the `<send>`.
 #[test]
 fn a_backend_that_sends_none_refuses_the_send_by_name() {
     let document = sender(

@@ -2253,9 +2253,9 @@ another binding of the device accepts on, over this transport or `https`; and, w
 machine is generated with its deployment, a document that has no transition for
 `service.request.http`, whose schema of it is not `sce:std/http/http_request.scxml` or of
 `service.response.http` not `sce:std/http/http_answer.scxml`, that sends the target
-another event, that answers it nothing, or that leaves a field of the record out of an
-answer (a header the answer has none of is given as `null`, which a variable of the
-field's type holds). A `<invoke type="sce:mesh-rpc">` that may reach the client is
+another event, or that answers it nothing. An answer that leaves a field of the record
+out is refused as any send is (`validation/event-payload-field-missing`): a header the
+answer has none of is given as `null`, which a variable of the field's type holds. A `<invoke type="sce:mesh-rpc">` that may reach the client is
 refused as over every binding that holds no request
 (`mesh/topology-request-over-one-way-binding`), and `deadline_ms:` on it
 (`mesh/deploy-deadline-on-one-way-binding`). The Rust backend generates the machine: its
@@ -5909,13 +5909,14 @@ of a `<foreach>` over a list of records of one entry per field. Where the docume
 the event, the record is held to it as one value: a record of that schema fits,
 and a record of another document fits when it holds no field the schema does not
 declare and every field its first revision declares; a misfit is refused once,
-naming the schema, the record and the field. The record crosses as the
+naming the schema, the record and the field, and a record that lacks fields as a
+`<send>` that leaves them out is (`validation/event-payload-field-missing`). The record crosses as the
 `<param name="f" expr="record.f"/>` of each of its fields, held to the same rule a
 param is, a list, a record or another composed field by its name; it takes no
 `<param>` or `namelist` beside it (§scxml-6.2.4: the element carries its data one
 way). A place that holds a list, a map or a set, named whole, is refused: such a
 value crosses as a field of the event's record, by name. One value sent as an
-event whose schema holds a composed field every delivery carries gives that
+event whose schema declares a field every delivery carries gives that
 field none, and is refused as a `<send>` of no pair is. A `namelist` name the
 event's schema does not declare is refused as a `<param>` of that name is
 (`validation/event-payload-field-unknown`). A refusal of a field of the record, by the
@@ -13874,7 +13875,8 @@ shared receive-side checks (RFC `rfc-eventschema-bytes-guard.md` §3):
 `<onexit>` content, including nested `<if>` / `<foreach>` bodies)
 whose event name `X` resolves to an imported EventSchema has its
 `<param name="F" expr="..."/>` children validated against the
-schema's declared field surface. Two rejections:
+schema's declared field surface, and a `<send>` to the fields every
+delivery of the event carries. Three rejections:
 
 - `validation/event-payload-field-unknown` — `<param name="F">`
   carries a name `F` that is not declared on the schema. The
@@ -13888,6 +13890,20 @@ schema's declared field surface. Two rejections:
   `sce_type`. Non-literal expressions (variable references,
   nested computations, function calls) defer to the existing
   typed-expression pipeline at codegen time.
+- `validation/event-payload-field-missing` — a `<send>` gives no value
+  for fields of the schema's first revision, a scalar, an optional and
+  a composed one alike, by no `<param>`, `namelist` name or field of
+  the record its `<content expr>` names. Every delivery of the event
+  carries each of them (docs/adr/0086, section 10.1), so a receiver
+  refuses what the send delivers. The record stands on the `<send>`, or
+  on the `<content>`, and its `expected` names every such field in the
+  schema's order; which value each takes is the author's, so it carries
+  no `fix`. An optional field without a value is given by a variable of
+  its type, which holds `null`. A field a later revision added
+  (`sce:since`) may be left out, and so may a field of a `<raise>`, which
+  carries no data to a peer. Under `datamodel="ecmascript"` a
+  `<content>` is not asked, since what it holds is known when the send
+  runs; under the others an inline one is one text and gives no field.
 
 **Mesh cross-machine validation** (DL-7'): when `<send target="#X">`
 appears on a statechart deployed to machine A and addresses
@@ -15832,6 +15848,7 @@ Codes that the author can avoid by writing a better SCXML /
 | `validation/feature-selection-incomplete` | Validation |
 | `validation/event-schema-on-builtin-event` | Validation |
 | `validation/event-payload-field-unknown` | Validation |
+| `validation/event-payload-field-missing` | Validation |
 | `validation/bytes-comparison-not-equality` | Validation |
 | `validation/migration-not-total` | Validation |
 | `validation/migration-type-change` | Validation |

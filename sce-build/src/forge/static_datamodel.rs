@@ -397,6 +397,7 @@ pub fn check(
         payload_place: Default::default(),
         payload_declared: Default::default(),
         diag_label,
+        document: &model.name,
         read: Default::default(),
         whole_state_call_ok: Default::default(),
         whole_text_call_ok: Default::default(),
@@ -1784,6 +1785,8 @@ struct Judge<'a> {
     /// Each enum-typed variable's id and the alias of the enum it holds.
     enum_vars: std::collections::BTreeMap<String, String>,
     diag_label: &'a str,
+    /// The statechart's name, which a refusal of a send held to a schema says.
+    document: &'a str,
     /// Every name an expression of the document reads or calls, so an
     /// imported algorithm nothing calls is found.
     read: std::cell::RefCell<std::collections::BTreeSet<String>>,
@@ -6547,8 +6550,9 @@ impl<'a> Judge<'a> {
     /// event is a record of the fields its schema declares, and such a value
     /// crosses as one of them, by name. Any other expression is the one value the
     /// event carries, judged as a param's value is ([`WireParam::of_content`]),
-    /// and answers `None`; where the event's schema holds a composed field every
-    /// delivery carries, one value gives it none and is refused.
+    /// and answers `None`; where the event's schema declares a field every
+    /// delivery carries, one value gives it none and is refused
+    /// ([`Self::content_gives_every_field`]).
     fn content_payload(
         &self,
         ctx: &TypeCtx<'_>,
@@ -6587,8 +6591,16 @@ impl<'a> Judge<'a> {
             written,
         );
         if let Some(record) = record {
-            if let (Some(event), Some(place)) = (event, &record.place) {
-                self.content_fits_schema(event, place, &record.fields, content, state)?;
+            match (event, &record.place) {
+                (Some(event), Some(place)) => {
+                    self.content_fits_schema(event, place, &record.fields, content, state)?;
+                }
+                // The item of a `<foreach>` over a list of records is read field
+                // by field, each held to the schema as a param is.
+                (Some(event), None) => {
+                    self.content_gives_every_field(event, &record.fields, content)?;
+                }
+                (None, _) => {}
             }
             return Ok(Some(record.fields));
         }
@@ -6611,37 +6623,10 @@ impl<'a> Judge<'a> {
                 written,
             ));
         }
-        // One value is no record of the event's fields: where the schema this
-        // document declares the event by holds a composed field every delivery
-        // carries (docs/adr/0086, section 10.1), the value gives that field
-        // none, as a `<send>` of no pair gives none, and no lowering writes a
-        // value it lacks.
-        if let Some((event, schema, lacking)) = event.and_then(|event| {
-            let schema = self
-                .lift_schemas
-                .values()
-                .find(|schema| schema.event_name == event)?;
-            schema
-                .fields
-                .iter()
-                .filter(|field| field.since.is_none())
-                .find_map(|field| field.entry_field().err())
-                .map(|lacking| (event, schema, lacking))
-        }) {
-            return Err(self.rule_at(
-                construct,
-                &format!(
-                    "the schema `{}` this document declares `{event}` by holds the field `{}`, \
-                     a `{}` every delivery carries, and the one value `{written}` gives it \
-                     none: the event's data is a record of that schema's fields, which a place \
-                     that holds one names whole",
-                    schema.name, lacking.field, lacking.composition.place
-                ),
-                line,
-                col,
-                state,
-                written,
-            ));
+        // One value is no record of the event's fields, so it gives none of
+        // them, as a `<send>` of no pair gives none.
+        if let Some(event) = event {
+            self.content_gives_every_field(event, &[], content)?;
         }
         // Anything else is the one value the element carries: what the
         // expression computes is the event's data as it is, held to the rule a
@@ -6725,16 +6710,44 @@ impl<'a> Judge<'a> {
                 "which holds the field `{stray}` that schema does not declare"
             )));
         }
-        if let Some((missing, _)) = declared
-            .fields
-            .iter()
-            .find(|(id, _)| !declared.added.contains_key(id) && !fields.contains(id))
-        {
-            return Err(refuse(format!(
-                "which lacks the field `{missing}` that schema's first revision declares"
-            )));
+        self.content_gives_every_field(event, fields, content)
+    }
+
+    /// Refuse the `<content expr>` `content` of a `<send>` of `event` whose
+    /// `fields` leave out one every delivery of the event carries (docs/adr/0086,
+    /// section 10.1): what the send is refused as where its `<param>`s leave it
+    /// out ([`crate::forge::event_schema_check::fields_left_out`]). An event this
+    /// document imports no schema for has no field to give.
+    fn content_gives_every_field(
+        &self,
+        event: &str,
+        fields: &[String],
+        content: &ContentExpr<'_>,
+    ) -> Result<(), Located<ForgeError>> {
+        let written = content.written.trim();
+        let refusal = self
+            .lift_schemas
+            .values()
+            .find(|schema| schema.event_name == event)
+            .and_then(|schema| {
+                crate::forge::event_schema_check::fields_left_out(
+                    self.document,
+                    event,
+                    schema,
+                    |field| fields.iter().any(|given| given == field),
+                    Some(&format!("<content expr=\"{written}\">")),
+                    Some(written.to_string()),
+                )
+            });
+        match refusal {
+            None => Ok(()),
+            Some(refusal) => Err(Located::new(
+                refusal.into(),
+                self.diag_label,
+                content.spelling.map(|s| s.row()),
+                content.spelling.map(|s| s.col()),
+            )),
         }
-        Ok(())
     }
 
     /// A `<param>` of a `<send>`, of an `<invoke>` the host runs or of a
