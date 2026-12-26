@@ -79,13 +79,12 @@ sce_gate_require_jdk "$SCE_REPO_ROOT/backends/kotlin/runtime/build.gradle.kts"
 # the suite took nothing of: 258 s of a job of hosted run 51852823632 where the
 # compile cache did not hold it.
 #
-# And built as a target of its own: cargo writes `target/debug/sce-codegen.d`,
-# the list of every file the binary compiled in, only for a target it was asked
-# for, and `generator_source_witness` holds the generator's source witness to
-# that list; built only as a dependency of the tests, the list would be that of
-# whichever tree last built it here. A reused checkout must not select an old
-# release binary over the debug binary built here, so a stale one is dropped
-# first.
+# `generator_source_witness` asks cargo for the binary's list of sources in the
+# build it runs in, which is the one named here: under another selection cargo
+# would compile the generator once more to answer. A reused checkout must not
+# select an old release binary over the debug binary built here, so a stale one
+# is dropped first.
+export SCE_SUITE_SELECTION="--workspace --features $SCE_WORKSPACE_SUITE_FEATURES"
 source "$SCE_REPO_ROOT/scripts/lib/sce_codegen.sh"
 sce_codegen_drop_stale_release
 sce_gate_tested -- cargo build --profile test --workspace --features "$SCE_WORKSPACE_SUITE_FEATURES" \

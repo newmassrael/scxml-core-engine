@@ -304,6 +304,12 @@ fn a_current_binary_lists_the_set_its_digest_is_taken_over() {
 // for the binary and for the local packages it links, every file a macro
 // included, and every file a local build script watches. The test reads
 // that list and requires each local member of it to be a witness member.
+//
+// Cargo writes the list of a binary it is asked for by name, and none for one
+// it builds because a test runs it. The test took the list that lay beside its
+// binary until 2026-12-27, and a build directory that several trees use held
+// the list of the tree that had last asked: a run of this one was red by a
+// source another had. So the test asks cargo itself, for the build it runs in.
 
 /// The checkout file a file of the build directory is the copy of, by its
 /// path from the workspace root: `<OUT_DIR>/<OUT_DIR_TREE>/<path>`, where the
@@ -349,25 +355,76 @@ fn dep_info_prerequisites(text: &str) -> Vec<PathBuf> {
     paths
 }
 
+/// The packages and the features this test was built with, as arguments of
+/// cargo: those a suite names that runs it among others
+/// (scripts/gates/workspace-tests.sh), or this package alone with the features
+/// it has here.
+///
+/// Cargo compiles a crate again for another selection, so a selection that is
+/// not the one of this run costs a build of the generator, and answers the same.
+fn this_builds_selection() -> Vec<String> {
+    if let Ok(selection) = std::env::var("SCE_SUITE_SELECTION") {
+        return selection.split_whitespace().map(str::to_string).collect();
+    }
+    let mut features = vec!["cli"];
+    if cfg!(feature = "remote-cache") {
+        features.push("remote-cache");
+    }
+    if cfg!(feature = "ffi") {
+        features.push("ffi");
+    }
+    ["-p", "sce-build", "--features", &features.join(",")]
+        .map(str::to_string)
+        .to_vec()
+}
+
+/// `sce-codegen` as cargo builds it from this checkout for this test, with its
+/// list of sources beside it. What the test was built with is up to date, so
+/// cargo compiles nothing and writes the list.
+fn sce_codegen_with_its_list() -> PathBuf {
+    let built_in = sce_codegen_bin();
+    let profile = built_in
+        .parent()
+        .and_then(Path::file_name)
+        .and_then(|name| name.to_str())
+        .expect("the binary sits in <target>/<profile>");
+    // A test's profile writes where `dev` does.
+    let profile = if profile == "debug" { "test" } else { profile };
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    // The test is named beside the binary because cargo counts the features a
+    // package's `[dev-dependencies]` turn on only in a command that builds a
+    // test.
+    let built = Command::new(cargo)
+        .current_dir(repo_root())
+        .args(["build", "--message-format=json", "--profile", profile])
+        .args(this_builds_selection())
+        .args(["--bin", "sce-codegen", "--test", "generator_source_witness"])
+        .output()
+        .expect("cargo starts");
+    assert!(
+        built.status.success(),
+        "cargo builds sce-codegen as it built it for this test: {}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    String::from_utf8_lossy(&built.stdout)
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter(|message| message["reason"] == "compiler-artifact")
+        .filter(|message| message["target"]["name"] == "sce-codegen")
+        .find_map(|message| message["executable"].as_str().map(PathBuf::from))
+        .expect("cargo names the binary it was asked for")
+}
+
 /// Each file of this checkout the compiler read to build `sce-codegen`, as a
 /// path relative to the checkout. Files outside the checkout (the registry,
 /// the toolchain) and files the build itself wrote (under the target
 /// directory, wherever it is linked to) are not sources of this tree.
-///
-/// Cargo writes the list when it builds `sce-codegen` as a target it was asked
-/// for, and not when it builds it for an integration test. So a target
-/// directory no such build ran in has none, and one another tree built last
-/// has that tree's: a file of the list that is not here says so, and judging
-/// this tree by it would judge some other tree.
 fn compiled_in_sources() -> Vec<PathBuf> {
-    const REPAIR: &str = "Build the generator as a target first (`cargo build --bin sce-codegen \
-                          --features cli -p sce-build`; scripts/gates/workspace-tests.sh builds \
-                          it before its suite) and run this test again";
-    let bin = sce_codegen_bin();
+    let bin = sce_codegen_with_its_list();
     let dep_info = bin.with_extension("d");
     let text = std::fs::read_to_string(&dep_info).unwrap_or_else(|e| {
         panic!(
-            "cargo writes the binary's dep-info at {}, and it could not be read: {e}. {REPAIR}",
+            "cargo writes the binary's dep-info at {}, and it could not be read: {e}",
             dep_info.display()
         )
     });
@@ -385,8 +442,7 @@ fn compiled_in_sources() -> Vec<PathBuf> {
         .filter_map(|path| {
             let canonical = path.canonicalize().unwrap_or_else(|e| {
                 panic!(
-                    "the dep-info at {} names {}, which is not on disk ({e}), so it was \
-                     written for another tree. {REPAIR}",
+                    "the dep-info at {} names {}, which is not on disk: {e}",
                     dep_info.display(),
                     path.display()
                 )
