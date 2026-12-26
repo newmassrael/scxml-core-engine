@@ -182,7 +182,8 @@ of more than eight bytes, or keeps more than sixteen numbers in one routine.
   them by accessors (`tag()`, `body()`, `bytes()`); C++ and Swift likewise; C says so on the
   type.
 - The encode writes the bytes verbatim in the arm's place. The tag the parent derives from the arm
-  is the one it holds, as the catch-all presents the tag it keeps. A crossed value adds no
+  is the one it holds, as the catch-all presents the tag it keeps, whether the parent embeds the
+  body or holds it in an arm or in the default arm's pair (ADR 0100 §1.2). A crossed value adds no
   refusal, so `sce:encode-may-fail` and the totality of the encode are the statements they were
   (ADR 0065).
 - Round trip: the bytes are written as they were read, so a crossing build decodes the frame to the

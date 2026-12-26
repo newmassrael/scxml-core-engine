@@ -33,7 +33,7 @@ use crate::forge::encode_failure::EncodeFailure;
 use crate::forge::encode_plan::{
     Absent, Against, ArmDispatch, Automaton, Bound, CheckSite, Clause, CodecPlan, Derive, Element,
     EncodePlan, EntryId, Guard, HandedFrom, InputCheck, Law, ListWrite, Measure, Measured, Narrow,
-    Number, NumberInto, Offset, ParentTag, Presence, TagArm, Value, Write,
+    Number, NumberInto, Offset, ParentTag, Presence, TagArm, TagTerm, Value, Write,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -3523,11 +3523,7 @@ fn parent_tag(plan: &EncodePlan<'_>, l: &LangCtx, tag: &ParentTag<'_>, local: &s
             &prefix,
             &held,
             &term.arms,
-            Others {
-                catch_all: term.catch_all,
-                catch_all_feature: term.catch_all_feature.as_deref(),
-                crosses: term.crosses,
-            },
+            Others::of_term(term),
             Some(term.mask),
             local,
             "        ",
@@ -3541,10 +3537,11 @@ fn parent_tag(plan: &EncodePlan<'_>, l: &LangCtx, tag: &ParentTag<'_>, local: &s
 /// of the arm the body `held` holds, a `{prefix}_source_ref_t` of a variant
 /// whose arms are `arms`: the arm read off the source through the function
 /// of its codec's table that presents the arm, each arm's tag as `arms` gives
-/// it and, where `catch_all`, the tag the catch-all holds: the bits of `mask`
-/// that a carrier's flag takes, or, with none, the tag whole, which is what
-/// names the arm. An arm the body's codec compiles under a build feature is a
-/// case inside the guard of its macro.
+/// it and, of the `others` the variant has, the tag the catch-all holds and the
+/// one an arm its build crosses holds: the bits of `mask` that a carrier's flag
+/// takes, or, with none, the tag whole, which is what names the arm. An arm the
+/// body's codec compiles under a build feature is a case inside the guard of
+/// its macro.
 /// The one reading of a body's arm every derivation from it prints: an
 /// embedded body's ([`parent_tag`]), an arm's or the default arm's body
 /// outside the tag ([`arm_dispatch_tag`]) and the default arm's pair
@@ -3611,14 +3608,22 @@ struct Others<'a> {
     crosses: bool,
 }
 
-impl Others<'_> {
-    /// A variant whose catch-all, where `catch_all`, every build reads, and
-    /// whose arms no build crosses.
-    fn catch_all(catch_all: bool) -> Self {
+impl<'a> Others<'a> {
+    /// Those of an embedded body's variant.
+    fn of_term(term: &'a TagTerm<'_>) -> Self {
         Others {
-            catch_all,
-            catch_all_feature: None,
-            crosses: false,
+            catch_all: term.catch_all,
+            catch_all_feature: term.catch_all_feature.as_deref(),
+            crosses: term.crosses,
+        }
+    }
+
+    /// Those of the variant of the body an arm or the default arm holds.
+    fn of_dispatch(dispatch: &'a ArmDispatch<'_>) -> Self {
+        Others {
+            catch_all: dispatch.catch_all,
+            catch_all_feature: dispatch.catch_all_feature.as_deref(),
+            crosses: dispatch.crosses,
         }
     }
 }
@@ -3691,7 +3696,7 @@ fn arm_dispatch_tag(
             &arm.prefix,
             &format!("{held}.arm.{}", arm.member),
             &dispatch.arms,
-            Others::catch_all(dispatch.catch_all),
+            Others::of_dispatch(dispatch),
             Some(mask),
             local,
             "                ",
@@ -3733,7 +3738,7 @@ fn default_arm_maker(plan: &EncodePlan<'_>, l: &LangCtx, snake: &str, arms: &Arm
         &arm.prefix,
         "body",
         &dispatch.arms,
-        Others::catch_all(dispatch.catch_all),
+        Others::of_dispatch(dispatch),
         None,
         "_said",
         "    ",
@@ -4637,7 +4642,11 @@ mod tests {
             "by_enc",
             "held",
             &arms,
-            Others::catch_all(true),
+            Others {
+                catch_all: true,
+                catch_all_feature: None,
+                crosses: false,
+            },
             Some(0x3),
             "_p",
             "    ",

@@ -191,6 +191,12 @@ pub struct ArmDispatch<'m> {
     /// Whether the body's variant has a `<sce:default>` arm, which takes the
     /// value no arm names.
     pub catch_all: bool,
+    /// The build feature that arm is compiled under (docs/adr/0072).
+    pub catch_all_feature: Option<String>,
+    /// Whether a build of the body crosses an arm (docs/adr/0072, amendment of
+    /// 2026-12-15), whose value holds the tag its frame named: the flag's bits
+    /// of the arm the body holds, as of any other.
+    pub crosses: bool,
 }
 
 impl ArmDispatch<'_> {
@@ -1474,6 +1480,8 @@ fn arm_dispatches<'m>(
                 bits,
                 arms,
                 catch_all: import.codec_variant_has_catch_all,
+                catch_all_feature: import.codec_variant_catch_all_feature.clone(),
+                crosses: import.codec_variant_crosses,
             })
         })
         .collect()
