@@ -53,6 +53,10 @@
   tool in is the account's or the one its run declares (`formal seams --tools`), laid out alike, and a Bazel repository
   rule puts the tools there by the installer of this record; D4, the runners of Kani, Verus and CBMC then give a run
   nothing of the caller's.
+- Amended 2026-12-26, at a change of how a file is fetched that built all eight tools again on every build machine,
+  TLAPS among them: D3, a tool is put together by a procedure of its own, `sce-build/src/formal/install/<tool>.sh`,
+  from files the build machine's store has fetched and admitted itself, and `install_tool.sh` fetches for `formal
+  install` alone.
 - Date: 2026-11-26
 - Also amends `SCE_ERROR_CONTRACT.md` (the stage `formal`, its three codes, and the exit status 15) and
   `docs/SCE_ACCEPTED_SUBSET.md` (its appendix of codes).
@@ -198,10 +202,25 @@ is pinned apart from the CBMC Kani's bundle carries, which is built for Kani: th
 harness is judged by the one its pin names. The three are declared to `bx.toml` for runs that no command line holds yet
 (`needed_by`), so no machine is asked for them before a judge runs them.
 
-The transport is `curl`. The digest admits the bytes, as D3's source says. The fetching, the admission and the
-unpacking are written once, in `install_tool.sh` beside the pins and compiled in with them: `formal install` runs
-it, and `bx.toml`'s table of each tool runs it from the tree with the script and the pins as its only inputs. No network crate enters the default
-build of `sce-build`, which keeps its one network client behind `remote-cache`.
+The digest admits the bytes, as D3's source says, and the transport is not trusted. What puts a tool together from the
+files admitted is written once, a procedure for each tool beside the pins (`sce-build/src/formal/install/<tool>.sh`,
+amended 2026-12-26), which fetches nothing: it is given its version, the directory of its files, the prefix it fills and
+a scratch. Two roads give it the files. On a build machine `bx.toml`'s table of the tool names each as a source, by its
+address and its digest, and bx fetches and admits it and then runs the procedure. `formal install`, for a machine
+without bx, runs `install_tool.sh`, compiled in with the pins and the procedures: it fetches by `curl`, admits by the
+same digests and runs the same procedure. The pins are written in `toolchain.json` alone; the gate registry's self-test
+holds the sources and the words of `bx.toml` to what `install_tool.sh --declared` prints of them. No network crate
+enters the default build of `sce-build`, which keeps its one network client behind `remote-cache`.
+
+A build machine keeps a tool under a key made of its version, its table's command, the digests of its sources and the
+files its procedure is and reads. So a pin that moves builds the tools put together from it, a change of a procedure
+builds its tool (that of TLC builds TLAPS too, whose SANY it builds), and a change of how `formal install` fetches builds
+none. Until 2026-12-26 one script fetched, admitted and unpacked for both roads, and it and the pins were the inputs of
+all eight, so either moved every key. A landing that moves a key is prepared before it is submitted (`bx --prepare-tools
+--at <commit>`), so its judgement does not wait for a build of the tool. What opam fetches while it builds TLAPS's switch
+it still fetches itself, admitted by the digests of the pinned repository. The installers of the other tools
+`bx.toml` declares (cosign, Bazel, Go, Rust, emsdk, the Arm toolchain, Swift) fetch for themselves, and can follow by
+the same form.
 
 ### D4. One runner for every level
 

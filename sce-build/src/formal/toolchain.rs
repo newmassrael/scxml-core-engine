@@ -10,10 +10,13 @@
 //! tools are what this repository's gates ran together.
 //!
 //! A judge never fetches; `sce-codegen formal install` does, by the installer
-//! beside the pins (`install_tool.sh`, compiled in as `INSTALLER`), which
-//! fetches by `curl` and admits the bytes by their digest. A build machine's
-//! declaration runs the same script from the tree, so the procedure is written
-//! once, and the pins are read from this one file by both. The transport is not trusted, the digest is
+//! beside the pins (`install_tool.sh`, compiled in as [`INSTALLER`]), which
+//! fetches by `curl`, admits the bytes by their digest and runs the tool's own
+//! procedure over them (`install/<tool>.sh`, compiled in as [`PROCEDURES`]). A
+//! build machine's tool store runs the same procedure from the tree, over the
+//! files its declaration names by the same address and digest and it has fetched
+//! itself, so what puts a tool together is written once, and the pins are read
+//! from this one file by both. The transport is not trusted, the digest is
 //! (the fixed-output derivations of Nix, Dolstra 2006). A judge admits what it
 //! finds by the same digest before it runs it, so a tool replaced under the same
 //! name is refused as `formal/tool-unavailable`, never run.
@@ -61,14 +64,14 @@ pub const TOOLCHAIN_JSON: &str = include_str!("toolchain.json");
 
 /// TLC, the model checker of levels 2, 4 and 5, pinned by its source: `version`
 /// is the full hash of one commit of tlaplus/tlaplus, and `url` and `sha256`
-/// GitHub's archive of that commit and its digest. The installer holds the
-/// archive to that commit as well as to its digest and builds the jar by the
-/// source tree's own build ([`TlcBuild`]). A release is not what is pinned:
-/// TLA+ publishes none of its 1.8 line whose bytes stay. The asset of the
-/// rolling release `v1.8.0` is replaced in place (its digest moved between
-/// 2026-10-17 and 2026-11-19, and again on 2026-12-06), so a machine that
-/// fetched it later got another program under the same name, and Maven Central
-/// holds no 1.8 release, only snapshots it removes.
+/// GitHub's archive of that commit and its digest. The archive is held to that
+/// commit as well as to its digest, and the jar is built by the source tree's own
+/// build ([`TlcBuild`]). A release is not what is pinned: TLA+ publishes none of
+/// its 1.8 line whose bytes stay. The asset of the rolling release `v1.8.0` is
+/// replaced in place (its digest moved between 2026-10-17 and 2026-11-19, and
+/// again on 2026-12-06), so a machine that fetched it later got another program
+/// under the same name, and Maven Central holds no 1.8 release, only snapshots it
+/// removes.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct TlcPin {
@@ -187,8 +190,8 @@ pub struct StormPin {
 /// TLAPS, the TLA+ proof system, pinned by its source: `commit` is the full
 /// hash of one commit of tlaplus/tlapm, and `url` and `sha256` GitHub's archive
 /// of that commit and its digest. The archive records the commit it was made
-/// from, and the installer holds it to `commit` as well as to its digest, so the
-/// pin is as reproducible as a release's. A release is not what is pinned: the
+/// from, and it is held to `commit` as well as to its digest, so the pin is as
+/// reproducible as a release's. A release is not what is pinned: the
 /// last stable one, 1.5.0, cannot parse the standard module `Apalache` every
 /// model here extends through `Values.tla`, and the `1.6.0-pre` after it is a
 /// rolling pre-release whose asset is replaced, as TLC's rolling `v1.8.0` is.
@@ -230,8 +233,8 @@ pub struct TlapsInputPin {
 /// source digest.
 pub const TLAPM_SWITCH: &str = include_str!("tlapm-switch.export");
 
-/// The name the export is kept under beside the pins, where the installer
-/// reads it.
+/// The name the export is kept under beside the pins, where the procedure of
+/// TLAPS reads it.
 const TLAPM_SWITCH_FILE: &str = "tlapm-switch.export";
 
 /// The installer's names of the inputs of TLAPS's build in the pins.
@@ -810,13 +813,32 @@ pub enum Installed {
     Fetched(PathBuf),
 }
 
-/// The installer of the pinned tools, as the tree holds it beside the pins:
-/// the one procedure that fetches a tool, admits what was fetched by its pin's
-/// digest and unpacks it (docs/adr/0146, D3). A build machine's declaration
-/// runs it from the tree (`bx.toml`, a table for each tool); it is compiled
-/// into the binary with the pins, so `formal install` runs the same procedure
-/// where there is no tree.
+/// The installer of the pinned tools, as the tree holds it beside the pins: it
+/// fetches the files a tool is put together from, admits each by the digest its
+/// pin names and runs the tool's procedure over them ([`PROCEDURES`];
+/// docs/adr/0146, D3). It is compiled into the binary with the pins, so `formal
+/// install` needs no tree. A build machine's tool store runs the procedure alone.
 pub const INSTALLER: &str = include_str!("install_tool.sh");
+
+/// What the installer runs, each file by its path beside it and its text: the
+/// procedure of each tool, which puts it together from the files admitted, and
+/// `source_of_commit.sh`, which two of them run. A tool has a file of its own
+/// because a build machine keys what it installed by the files that made it
+/// (`bx.toml`, a table for each tool), so a change of one builds one tool again.
+pub const PROCEDURES: [(&str, &str); 9] = [
+    ("install/apalache.sh", include_str!("install/apalache.sh")),
+    ("install/cbmc.sh", include_str!("install/cbmc.sh")),
+    ("install/java.sh", include_str!("install/java.sh")),
+    ("install/kani.sh", include_str!("install/kani.sh")),
+    (
+        "install/source_of_commit.sh",
+        include_str!("install/source_of_commit.sh"),
+    ),
+    ("install/storm.sh", include_str!("install/storm.sh")),
+    ("install/tlaps.sh", include_str!("install/tlaps.sh")),
+    ("install/tlc.sh", include_str!("install/tlc.sh")),
+    ("install/verus.sh", include_str!("install/verus.sh")),
+];
 
 /// A pin as the installer reads it: one line of JSON.
 fn pin_line<P: Serialize>(tool: &str, pin: &P) -> Result<String, FormalError> {
@@ -826,8 +848,7 @@ fn pin_line<P: Serialize>(tool: &str, pin: &P) -> Result<String, FormalError> {
 
 /// Install the tool `pin` pins, whose name in the pins is `key` and in a
 /// refusal `tool`, into `place` by the installer, run beside a
-/// `toolchain.json` that holds that pin alone, as it is run beside the tree's
-/// pins.
+/// `toolchain.json` that holds that pin alone.
 fn run_installer<P: Serialize>(
     tool: &str,
     key: &str,
@@ -839,10 +860,10 @@ fn run_installer<P: Serialize>(
 
 /// Install the tool whose name in the pins is `key` and in a refusal `tool`
 /// into `place` by the installer, run beside a `toolchain.json` that holds
-/// `pins` (each a name and its pin's line), and beside `files` (each a name
-/// and its text), as it is run beside the tree's pins and the files beside
-/// them. `place` is absent or an empty directory: the installer refuses one
-/// that holds anything, and puts the tool there whole or not at all.
+/// `pins` (each a name and its pin's line), beside the procedures and beside
+/// `files` (each a name and its text), as the tree holds them. `place` is absent
+/// or an empty directory: the installer refuses one that holds anything, and puts
+/// the tool there whole or not at all.
 fn run_installer_with(
     tool: &str,
     key: &str,
@@ -872,9 +893,9 @@ fn run_installer_with(
 }
 
 /// Write the installer into `dir` beside a `toolchain.json` that holds
-/// `pins` (each a name and its pin's line) and beside `files` (each a name
-/// and its text), as bx runs it beside the tree's pins: the installer's path.
-/// A refusal names `tool`.
+/// `pins` (each a name and its pin's line), the procedures it runs and `files`
+/// (each a name and its text), laid out as the tree holds them: the installer's
+/// path. A refusal names `tool`.
 fn write_installer(
     dir: &Path,
     tool: &str,
@@ -891,10 +912,12 @@ fn write_installer(
         ("toolchain.json", pins.as_str()),
     ]
     .into_iter()
+    .chain(PROCEDURES)
     .chain(files.iter().copied())
     {
         let path = dir.join(name);
-        std::fs::write(&path, text)
+        std::fs::create_dir_all(path.parent().unwrap_or(dir))
+            .and_then(|()| std::fs::write(&path, text))
             .map_err(|e| unavailable(tool, format!("cannot write {}: {e}", path.display())))?;
     }
     Ok(dir.join("install_tool.sh"))
@@ -1160,10 +1183,6 @@ mod tests {
              installer unpacks as apache-ant-<version>/"
         );
         assert!(
-            INSTALLER.contains("\"$tool\" == tlc"),
-            "the installer refuses a pin of TLC that names no commit"
-        );
-        assert!(
             pins.verus.url.contains(&pins.verus.version),
             "the Verus fetched is the release the pin names"
         );
@@ -1219,9 +1238,11 @@ mod tests {
             ),
             "the opam repository fetched is GitHub's archive of the commit the pin names"
         );
-        // The URLs tlapm's makefiles ask for: the fetcher answers a URL only
-        // where a pin names it, so these are the URLs of the pinned commit's
-        // deps/isabelle/dune.mk, deps/z3/Makefile and deps/ls4/Makefile.
+        // The URLs tlapm's makefiles ask for, the pinned commit's
+        // deps/isabelle/dune.mk, deps/z3/Makefile and deps/ls4/Makefile. The
+        // fetcher that install/tlaps.sh gives the build answers these; the
+        // stand-in build of the tests below asks the pins' own (`sources`),
+        // which holds the two to each other.
         assert_eq!(
             pins.isabelle.url,
             format!(
@@ -1255,10 +1276,6 @@ mod tests {
         assert!(
             TLAPM_SWITCH.contains("\"ocaml-base-compiler."),
             "the switch TLAPS is built in names its compiler"
-        );
-        assert!(
-            INSTALLER.contains("\"$tool\" == tlaps"),
-            "the installer refuses a pin of TLAPS without its commit"
         );
         assert!(
             pins.kani.url.ends_with(&format!(
@@ -1457,77 +1474,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_installer_writes_the_programs_the_judge_runs_and_bx_checks() {
-        for program in [
-            "verus_wrapper >\"$built/bin/verus\"",
-            "apalache_wrapper >\"$built/bin/apalache\"",
-            "storm_wrapper >\"$built/bin/storm\"",
-            "tlaps_wrapper >\"$built/bin/tlaps\"",
-            "cbmc_wrapper >\"$built/bin/cbmc\"",
-            "kani_wrapper \"$toolchain\" standalone >\"$built/bin/kani\"",
-            "kani_wrapper \"$toolchain\" cargo >\"$built/bin/cargo-kani\"",
-            "ln -s \"$HOME/.local/rust/$toolchain\" \"$built/toolchain\"",
-            "built=\"$unpacked/jdk-$version\"",
-            "tla2tools_wrapper >\"$built/bin/tla2tools\"",
-            "(cd \"$built\" && sha256sum tla2tools.jar >tla2tools.jar.sha256)",
-            "mkdir -p \"$built/modules\"",
-        ] {
-            assert!(
-                INSTALLER.contains(program),
-                "the installer writes what the judge finds: {program}"
-            );
-        }
-        for answer in [
-            "echo \"tla2tools $version\"",
-            "echo \"verus $version\"",
-            "echo \"apalache $version\"",
-            "echo \"storm $version\"",
-            "echo \"tlaps $version\"",
-            "echo \"kani $version\"",
-            "echo \"cbmc $version\"",
-        ] {
-            assert!(
-                INSTALLER.contains(answer),
-                "a wrapper answers --version with no runtime, as bx.toml's check asks: {answer}"
-            );
-        }
-        for line in [
-            "build_tla2tools \"$fetched\" \"$built/tla2tools.jar\"",
-            "build_tla2tools \"$inputs/tla2tools-source.tar.gz\" \"$inputs/tla2tools.jar\"",
-            "sh \"$ant/bin/ant\" --noconfig -noinput -nouserlib -noclasspath -q",
-            "-f customBuild.xml compile compile-test dist",
-            "sha256sum --check --status tla2tools.jar.sha256",
-        ] {
-            assert!(
-                INSTALLER.contains(line),
-                "TLC is built from its source by its own build, with the pinned Ant and JDK, \
-                 for TLC and for TLAPS's SANY, and answers its commit while its jar is the \
-                 one built: {line}"
-            );
-        }
-        assert!(INSTALLER.contains("VERUS_USE_RUSTUP=0"));
-        assert!(INSTALLER.contains("rust=\"\\$HOME/.local/rust/$toolchain\""));
-        assert!(INSTALLER.contains(
-            "LD_LIBRARY_PATH=\"\\$here/usr/lib\" exec \"\\$here/usr/bin/storm-$version\""
-        ));
-        assert!(INSTALLER.contains("/apalache-mc\" \"\\$@\""));
-        for line in [
-            "\"$opam\" switch import --switch tlapm \"$switch_export\"",
-            "dune build -p tlapm --promote-install-files=false @install",
-            "\"$opam\" exec --switch tlapm -- make -o build release RELEASE_VERSION=\"$version\"",
-            "fetcher_program >\"$fetcher/wget\"",
-            "PATH=\"$fetcher:$PATH\"",
-            "HOME=\"$home\" OPAMROOT=\"$home/.opam\"",
-        ] {
-            assert!(
-                INSTALLER.contains(line),
-                "TLAPS is built by its package's own build and its release steps, in a home \
-                 of its own, with the fetcher of pinned inputs: {line}"
-            );
-        }
-    }
-
     /// A file's URL, which curl fetches as it fetches a release's.
     #[cfg(target_os = "linux")]
     fn url_of(path: &Path) -> String {
@@ -1556,27 +1502,83 @@ mkdir -p dist
 printf 'tla2tools built in %s\n' "$HOME" >dist/tla2tools.jar
 "#;
 
+    /// Write `programs` under `root`, each its path there and its text, made a
+    /// program.
+    #[cfg(target_os = "linux")]
+    fn put_programs(root: &Path, programs: &[(&str, &str)]) {
+        for (path, text) in programs {
+            let file = root.join(path);
+            std::fs::create_dir_all(file.parent().expect("a directory")).expect("made");
+            std::fs::write(&file, text).expect("written");
+            executable(&file);
+        }
+    }
+
+    /// Pack the directory `root` of `dir` into the gzipped archive `archive`.
+    #[cfg(target_os = "linux")]
+    fn tarred(dir: &Path, root: &str, archive: &Path) {
+        let packed = Command::new("tar")
+            .arg("-czf")
+            .arg(archive)
+            .arg("-C")
+            .arg(dir)
+            .arg(root)
+            .status()
+            .expect("tar runs");
+        assert!(packed.success(), "the archive is made");
+    }
+
+    /// Pack the directory `root` of `dir` into the zip archive `archive`, each file
+    /// with its mode, as a release's is.
+    #[cfg(target_os = "linux")]
+    fn zipped(dir: &Path, root: &str, archive: &Path) {
+        let packed = Command::new("python3")
+            .current_dir(dir)
+            .args(["-I", "-m", "zipfile", "-c"])
+            .arg(archive)
+            .arg(root)
+            .status()
+            .expect("python3 runs");
+        assert!(packed.success(), "the archive is made");
+    }
+
+    /// A Debian package `dir/<name>.deb` that holds `programs`, each its path in the
+    /// package and its text, made a program.
+    #[cfg(target_os = "linux")]
+    fn deb(dir: &Path, name: &str, programs: &[(&str, &str)]) -> PathBuf {
+        let tree = dir.join(format!("{name}-package"));
+        put_programs(&tree, programs);
+        let control = tree.join("DEBIAN");
+        std::fs::create_dir_all(&control).expect("made");
+        // The mode dpkg-deb asks of it, whatever the mask of the run.
+        executable(&control);
+        std::fs::write(
+            control.join("control"),
+            format!(
+                "Package: {name}\nVersion: 0\nArchitecture: amd64\n\
+                 Maintainer: t <t@example.com>\nDescription: a stand-in\n"
+            ),
+        )
+        .expect("written");
+        let package = dir.join(format!("{name}.deb"));
+        let packed = Command::new("dpkg-deb")
+            .args(["--root-owner-group", "-b"])
+            .arg(&tree)
+            .arg(&package)
+            .output()
+            .expect("dpkg-deb runs");
+        assert!(packed.status.success(), "the package is made: {packed:?}");
+        package
+    }
+
     /// A gzipped archive `dir/<name>.tar.gz` that unpacks as `root/`, holding
     /// `programs`, each its path under `root` and its text, made a program.
     #[cfg(target_os = "linux")]
     fn tarball(dir: &Path, name: &str, root: &str, programs: &[(&str, &str)]) -> PathBuf {
         let released = dir.join(format!("{name}-released"));
-        for (path, text) in programs {
-            let file = released.join(root).join(path);
-            std::fs::create_dir_all(file.parent().expect("a directory")).expect("made");
-            std::fs::write(&file, text).expect("written");
-            executable(&file);
-        }
+        put_programs(&released.join(root), programs);
         let archive = dir.join(format!("{name}.tar.gz"));
-        let packed = Command::new("tar")
-            .arg("-czf")
-            .arg(&archive)
-            .arg("-C")
-            .arg(&released)
-            .arg(root)
-            .status()
-            .expect("tar runs");
-        assert!(packed.success(), "the archive is made");
+        tarred(&released, root, &archive);
         archive
     }
 
@@ -1890,6 +1892,243 @@ printf 'tla2tools built in %s\n' "$HOME" >dist/tla2tools.jar
         assert!(java_program(&place).is_file());
     }
 
+    /// Turns red if Verus is not put whole where the judge looks, does not answer
+    /// its version by itself, or is run on another Rust release than its pin's or
+    /// through rustup.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn verus_is_unpacked_and_run_on_the_rust_it_was_built_with() {
+        let dir = super::super::WorkDir::new("test-verus").expect("a working directory");
+        let released = dir.path().join("released");
+        put_programs(
+            &released,
+            &[(
+                "verus-x86-linux/verus",
+                "#!/bin/sh\necho \"$VERUS_USE_RUSTUP $LD_LIBRARY_PATH $*\"\n",
+            )],
+        );
+        let archive = dir.path().join("verus.zip");
+        zipped(&released, "verus-x86-linux", &archive);
+        let pin = VerusPin {
+            version: "0.0.0".to_string(),
+            toolchain: "1.0.0".to_string(),
+            url: url_of(&archive),
+            sha256: sha256_of(&archive).expect("read"),
+        };
+        let place = dir.path().join("store").join("entry");
+        assert_eq!(
+            install_verus(&pin, &place).expect("installed"),
+            Installed::Fetched(place.clone())
+        );
+        let verus = place.join("bin").join("verus");
+        assert_eq!(said(&verus, &["--version"]), "verus 0.0.0\n");
+        let rust = home().expect("a home").join(".local/rust/1.0.0");
+        assert_eq!(
+            said(&verus, &["proof.rs"]),
+            format!("0 {0}/lib --sysroot {0} proof.rs\n", rust.display())
+        );
+        assert_eq!(
+            install_verus(&pin, &place).expect("there"),
+            Installed::Present(place.clone())
+        );
+    }
+
+    /// Turns red if Apalache is put anywhere without the standard modules TLC reads
+    /// out of its jar, if its program does not answer its version by itself or runs
+    /// another than the release's launcher, or if a release whose jar lacks one of
+    /// the modules is taken.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn apalache_is_unpacked_with_the_modules_of_its_jar() {
+        let dir = super::super::WorkDir::new("test-apalache").expect("a working directory");
+        let released = |name: &str, modules: &[&str]| {
+            let dir = dir.path().join(name);
+            let held = dir.join("jar").join("tla2sany").join("StandardModules");
+            std::fs::create_dir_all(&held).expect("made");
+            for module in modules {
+                std::fs::write(held.join(format!("{module}.tla")), module).expect("written");
+            }
+            let root = "apalache-0.0.0";
+            put_programs(
+                &dir.join("released").join(root),
+                &[("bin/apalache-mc", "#!/bin/sh\necho \"apalache-mc $*\"\n")],
+            );
+            let lib = dir.join("released").join(root).join("lib");
+            std::fs::create_dir_all(&lib).expect("made");
+            zipped(&dir.join("jar"), "tla2sany", &lib.join("apalache.jar"));
+            let archive = dir.join("apalache.tgz");
+            tarred(&dir.join("released"), root, &archive);
+            ApalachePin {
+                version: "0.0.0".to_string(),
+                url: url_of(&archive),
+                sha256: sha256_of(&archive).expect("read"),
+            }
+        };
+        let store = dir.path().join("store");
+        let place = store.join("entry");
+        let pin = released("whole", &APALACHE_LIBRARY);
+        assert_eq!(
+            install_apalache(&pin, &place).expect("installed"),
+            Installed::Fetched(place.clone())
+        );
+        let modules = apalache_modules_in(&place).expect("the modules TLC reads");
+        for name in APALACHE_LIBRARY {
+            assert_eq!(
+                std::fs::read_to_string(modules.join(format!("{name}.tla"))).expect("unpacked"),
+                name
+            );
+        }
+        let apalache = place.join("bin").join("apalache");
+        assert_eq!(said(&apalache, &["--version"]), "apalache 0.0.0\n");
+        assert_eq!(
+            said(&apalache, &["check", "M.tla"]),
+            "apalache-mc check M.tla\n"
+        );
+        assert_eq!(
+            install_apalache(&pin, &place).expect("there"),
+            Installed::Present(place.clone())
+        );
+
+        let refused = store.join("refused");
+        let lacking = released("lacking", &APALACHE_LIBRARY[..1]);
+        let detail = refused_detail(
+            install_apalache(&lacking, &refused).expect_err("a jar without one of the modules"),
+        );
+        assert!(
+            detail.contains("holds no tla2sany/StandardModules/Variants.tla"),
+            "{detail}"
+        );
+        assert!(!refused.exists(), "nothing is put where the judge looks");
+    }
+
+    /// Turns red if Storm's package is not unpacked where the judge looks, or its
+    /// program does not answer its version by itself or runs without the libraries
+    /// of the package.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn storm_is_unpacked_and_run_with_the_libraries_of_its_package() {
+        let dir = super::super::WorkDir::new("test-storm").expect("a working directory");
+        let package = deb(
+            dir.path(),
+            "storm",
+            &[(
+                "usr/bin/storm-0.0.0",
+                "#!/bin/sh\necho \"$LD_LIBRARY_PATH $*\"\n",
+            )],
+        );
+        let pin = StormPin {
+            version: "0.0.0".to_string(),
+            url: url_of(&package),
+            sha256: sha256_of(&package).expect("read"),
+        };
+        let place = dir.path().join("store").join("entry");
+        assert_eq!(
+            install_storm(&pin, &place).expect("installed"),
+            Installed::Fetched(place.clone())
+        );
+        let storm = place.join("bin").join("storm");
+        assert_eq!(said(&storm, &["--version"]), "storm 0.0.0\n");
+        let whole = dunce::canonicalize(&place).expect("the place");
+        assert_eq!(
+            said(&storm, &["--jani", "m.jani"]),
+            format!("{}/bin/../usr/lib --jani m.jani\n", whole.display())
+        );
+        assert_eq!(
+            install_storm(&pin, &place).expect("there"),
+            Installed::Present(place.clone())
+        );
+    }
+
+    /// Turns red if CBMC's package is not unpacked where the judge looks, or its
+    /// program does not answer its version by itself or finds the package's other
+    /// programs after a machine's.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn cbmc_is_unpacked_and_run_with_the_programs_of_its_package() {
+        let dir = super::super::WorkDir::new("test-cbmc").expect("a working directory");
+        let package = deb(
+            dir.path(),
+            "cbmc",
+            &[("usr/bin/cbmc", "#!/bin/sh\necho \"${PATH%%:*} $*\"\n")],
+        );
+        let pin = CbmcPin {
+            version: "0.0.0".to_string(),
+            url: url_of(&package),
+            sha256: sha256_of(&package).expect("read"),
+        };
+        let place = dir.path().join("store").join("entry");
+        assert_eq!(
+            install_cbmc(&pin, &place).expect("installed"),
+            Installed::Fetched(place.clone())
+        );
+        let cbmc = place.join("bin").join("cbmc");
+        assert_eq!(said(&cbmc, &["--version"]), "cbmc 0.0.0\n");
+        let whole = dunce::canonicalize(&place).expect("the place");
+        assert_eq!(
+            said(&cbmc, &["harness.c"]),
+            format!("{}/bin/../usr/bin harness.c\n", whole.display())
+        );
+        assert_eq!(
+            install_cbmc(&pin, &place).expect("there"),
+            Installed::Present(place.clone())
+        );
+    }
+
+    /// Turns red if a build that fails does not say why, or if one that printed much
+    /// leaves only its end: the scratch its log is in is gone with the installer.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_build_that_fails_says_why_and_a_long_log_is_kept_beside_the_place() {
+        let dir = super::super::WorkDir::new("test-log").expect("a working directory");
+        let sources = tlc_sources(dir.path(), LISTING);
+        let store = dir.path().join("store");
+        let failing = |name: &str, lines: u32| {
+            let ant = tarball(
+                dir.path(),
+                name,
+                "apache-ant-0",
+                &[(
+                    "bin/ant",
+                    &format!("#!/bin/sh\nseq {lines}\necho 'BUILD FAILED' >&2\nexit 1\n"),
+                )],
+            );
+            let ant = AntPin {
+                version: "0".to_string(),
+                url: url_of(&ant),
+                sha256: sha256_of(&ant).expect("read"),
+            };
+            let build = TlcBuild {
+                ant: &ant,
+                ..sources.build()
+            };
+            let place = store.join(name);
+            let detail = refused_detail(install_tlc(&build, &place).expect_err("a failed build"));
+            assert!(!place.exists(), "nothing is put where the judge looks");
+            detail
+        };
+        let kept = store.join(format!("tlc-{}.install.log", sources.tlc.version));
+
+        let short = failing("short", 5);
+        assert!(short.contains("1\n2\n3\n4\n5\nBUILD FAILED\n"), "{short}");
+        assert!(!kept.exists(), "a short log is said whole and not kept");
+
+        let long = failing("long", 40);
+        assert!(long.contains("39\n40\nBUILD FAILED\n"), "{long}");
+        assert!(!long.contains("\n10\n"), "its end is said alone: {long}");
+        assert!(
+            long.contains(&format!("its whole log is at {}", kept.display())),
+            "{long}"
+        );
+        let log = std::fs::read_to_string(&kept).expect("the log is kept");
+        assert!(log.starts_with("1\n2\n3\n"), "{log}");
+
+        failing("short-again", 5);
+        assert!(
+            !kept.exists(),
+            "a log of a run before is no log of this one"
+        );
+    }
+
     /// Make `path` a program its owner may run.
     #[cfg(target_os = "linux")]
     fn executable(path: &Path) {
@@ -2054,8 +2293,8 @@ printf 'tla2tools built in %s\n' "$HOME" >dist/tla2tools.jar
     /// the developer's build of every target, which fails here, so a release
     /// built without `-o build` is red; it fetches each back end by wget from
     /// the URL its own makefiles ask (Isabelle into `_build_cache`, SANY from
-    /// the rolling asset), and `extra` too where it is given, and packs a tree
-    /// as tlapm's release lays it out into
+    /// the rolling asset), as a file the build may write, and `extra` too where
+    /// it is given, and packs a tree as tlapm's release lays it out into
     /// `_build/tlapm-$(RELEASE_VERSION)-<cpu>-linux-gnu.tar.gz`, with the bytes it was
     /// given (the Community Modules as `OPAM`'s `dune build` fetched them) and
     /// the home it was built in.
@@ -2067,6 +2306,7 @@ printf 'tla2tools built in %s\n' "$HOME" >dist/tla2tools.jar
             format!("wget --progress=dot:giga --directory-prefix=_build_cache {isabelle}"),
             format!("wget --progress=dot:giga {z3}"),
             format!("wget --progress=dot:giga {ls4}"),
+            format!("test -w {} -a -w {}", saved_as(z3), saved_as(ls4)),
             "wget --progress=dot:giga \
              https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar"
                 .to_string(),
@@ -2209,7 +2449,10 @@ esac
             sha256: sha256_of(&repository).expect("read"),
             version: repository_commit,
         };
-        let makefile = release_makefile(&isabelle.url, &z3.url, &ls4.url, extra);
+        // tlapm asks for each back end by the URL its own makefiles write, which
+        // is the one the tree's pin names, wherever the bytes are fetched from.
+        let asked = pinned();
+        let makefile = release_makefile(&asked.isabelle.url, &asked.z3.url, &asked.ls4.url, extra);
         let (source, commit) = source_archive(dir, "tlapm", &[("Makefile", &makefile)]);
         let tlaps = TlapsPin {
             version: format!("0.0.0+{}", &commit[..12]),
@@ -2320,8 +2563,8 @@ esac
     /// Turns red if a jobserver the installer's caller names (bx gives every
     /// unit one in `MAKEFLAGS`) reaches tlapm's build, rather than the build
     /// running its makefiles as tlapm's own build runs them: the opam of
-    /// `OPAM` refuses to run a command that sees one. The installer is run
-    /// as bx runs it, by bash beside its pins.
+    /// `OPAM` refuses to run a command that sees one. The installer is run by bash
+    /// beside its pins, in the environment of a unit.
     #[test]
     #[cfg(target_os = "linux")]
     fn a_jobserver_of_the_caller_never_reaches_the_build_of_tlapm() {
@@ -2421,7 +2664,7 @@ esac
             refused_detail(install_tlaps(&sources.build(), &place).expect_err("another commit"));
         assert!(
             detail.contains(&format!(
-                "holds the source of commit {made}, and the pin of tlaps names {}",
+                "tlapm.tar.gz holds the source of commit {made}, and its pin names {}",
                 "f".repeat(40)
             )),
             "{detail}"
@@ -2430,8 +2673,8 @@ esac
     }
 
     /// Turns red if a pin of TLAPS that names no commit, or not a commit's full
-    /// hash, is read, installed or run by the installer as bx runs it, rather
-    /// than refused by name before anything is fetched.
+    /// hash, is read, installed or taken by the installer, rather than refused by
+    /// name before anything is fetched.
     #[test]
     #[cfg(target_os = "linux")]
     fn a_pin_of_tlaps_without_its_commit_is_refused_by_name() {

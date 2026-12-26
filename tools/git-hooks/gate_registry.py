@@ -6481,7 +6481,8 @@ RUSTUP_INSTALLS = re.compile(
 
 
 def bx_tool_tables(repo_root: Path) -> dict[str, dict]:
-    """The `[platform.linux.tools.<name>]` tables of bx.toml, by name.
+    """The `[platform.linux.tools.<name>]` tables of bx.toml, by name, each
+    with its `[[platform.linux.tools.<name>.sources]]` as the list `sources`.
 
     Read by its lines, as bx's shell reads a tool table: each value on one
     line, a quoted string or an array of them (bx refuses any other spelling
@@ -6498,8 +6499,13 @@ def bx_tool_tables(repo_root: Path) -> dict[str, dict]:
             header = re.fullmatch(r"\[platform\.linux\.tools\.([A-Za-z0-9_.-]+)\]",
                                   line)
             current = tables.setdefault(header.group(1), {}) if header else None
+            source = re.fullmatch(
+                r"\[\[platform\.linux\.tools\.([A-Za-z0-9_-]+)\.sources\]\]", line)
+            if source:
+                current = {}
+                tables.setdefault(source.group(1), {}).setdefault("sources", []).append(current)
             continue
-        pair = re.fullmatch(r"([a-z_]+)\s*=\s*(.+)", line)
+        pair = re.fullmatch(r"([a-z0-9_]+)\s*=\s*(.+)", line)
         if current is None or not pair:
             continue
         key, value = pair.group(1), pair.group(2).strip()
@@ -8024,6 +8030,163 @@ def run_tool_failures(repo_root: Path, tables=None, runs=None, steps=None,
                     f"entry of the needed_by of [platform.linux.tools.{tool}], and no "
                     f"action RUN_TOOLS says starts {tool} runs it: call the step "
                     f"something else")
+    return failures
+
+
+# ── The tools the formal judges pin ───────────────────────────────
+#
+# sce-build/src/formal/toolchain.json is the one place their pins are written
+# (docs/adr/0146, D3). A build machine's store is given each tool by a table of
+# bx.toml, which says again what the pins decide: the files the tool is put
+# together from, by address and digest (its `sources`), and the words its
+# procedure is given. bx reads its declaration and no file of ours for them, so
+# the second writing is held here to the first: `install_tool.sh --declared`
+# prints what each table has to say.
+#
+# Held with them is what a tool's store entry is keyed by, its `install_inputs`:
+# its own procedure, with each file that one runs or reads beside it, and
+# nothing else. Until 2026-12-26 one script fetched and built all eight, and the
+# script and the pins were inputs of each, so a change of how a file is fetched
+# moved eight keys, TLAPS's build of tens of minutes among them. A cache a hosted
+# lane keeps a tool in is keyed the same way.
+FORMAL_INSTALLER = "sce-build/src/formal/install_tool.sh"
+FORMAL_PROCEDURES = "sce-build/src/formal/install"
+FORMAL_ARGUMENTS = "{version} {sources} {prefix} {scratch}"
+# The key of `critical` by which a release of bx that reads no `sources` refuses
+# the file, rather than build a tool without the files it is put together from.
+BX_TOOL_SOURCES = "platform.*.tools.*.sources"
+# How a procedure names a file beside it.
+FORMAL_BESIDE = re.compile(r'"\$beside/([A-Za-z0-9_./-]+)"')
+
+
+def formal_declared(repo_root: Path) -> dict[str, dict]:
+    """What the pins say of each tool of the formal judges, as
+    `install_tool.sh --declared` prints it: its `version`, its `sources` (name,
+    URL and digest of each) and the `words` its procedure is given."""
+    said = subprocess.run(["bash", FORMAL_INSTALLER, "--declared"], cwd=repo_root,
+                          check=True, capture_output=True, text=True)
+    declared: dict[str, dict] = {}
+    for line in said.stdout.splitlines():
+        tool, what, *rest = line.split(" ")
+        spec = declared.setdefault(tool, {"sources": [], "words": []})
+        if what == "source":
+            spec["sources"].append(tuple(rest))
+        elif what == "word":
+            spec["words"].extend(rest)
+        else:
+            spec[what] = " ".join(rest)
+    return declared
+
+
+def formal_procedure_files(repo_root: Path, tool: str) -> list[str]:
+    """The procedure of a tool, and each file beside it that it, or one it runs,
+    names."""
+    found: list[str] = []
+    pending = [f"{FORMAL_PROCEDURES}/{tool}.sh"]
+    while pending:
+        path = pending.pop(0)
+        if path in found:
+            continue
+        found.append(path)
+        if path.endswith(".sh"):
+            pending.extend(posixpath.normpath(f"{FORMAL_PROCEDURES}/{name}")
+                           for name in FORMAL_BESIDE.findall(script_code(repo_root / path)))
+    return found
+
+
+def formal_tool_failures(repo_root: Path, tables=None, declared=None, critical=None,
+                         workflows=None) -> list[str]:
+    """Where bx.toml, or a cache of a hosted lane, says another thing of a tool
+    of the formal judges than its pins and its procedure do, as sentences.
+
+    `tables`, `declared`, `critical` and `workflows` replace bx.toml's tool
+    tables, what the pins say, the keys bx.toml calls critical and the texts of
+    .github, so the self-test can show each drift refused.
+    """
+    tables = bx_tool_tables(repo_root) if tables is None else tables
+    declared = formal_declared(repo_root) if declared is None else declared
+    critical = bx_critical(repo_root) if critical is None else critical
+    workflows = workflow_texts(repo_root) if workflows is None else workflows
+    failures: list[str] = []
+    files = {tool: formal_procedure_files(repo_root, tool) for tool in declared}
+    # Where each tool is kept under `~/.local`: the first directory of its link.
+    places: dict[str, str] = {}
+    for tool, said in sorted(declared.items()):
+        procedure = files[tool][0]
+        named = {name: spec for name, spec in tables.items()
+                 if procedure in spec.get("install", "").split()}
+        if len(named) != 1:
+            failures.append(
+                f"{len(named)} [platform.linux.tools.*] table(s) run {procedure} "
+                f"({sorted(named)}), and one does: it is what gives a build machine "
+                f"the {tool} the formal judges pin")
+            continue
+        name, spec = next(iter(named.items()))
+        place = re.match(r"~/\.local/([^/]+)/\{version\}$", spec.get("prefix_link", ""))
+        if place:
+            places[tool] = place.group(1)
+        else:
+            failures.append(f"[platform.linux.tools.{name}] is linked at "
+                            f"{spec.get('prefix_link')!r}, and the judge looks for "
+                            f"{tool} under ~/.local by its version")
+        version = bx_tool_version(repo_root, spec)
+        if version != said["version"]:
+            failures.append(f"[platform.linux.tools.{name}] resolves to {version!r}, and "
+                            f"the pin of {tool} is {said['version']!r}")
+        install = " ".join(["bash", procedure, FORMAL_ARGUMENTS, *said["words"]])
+        if spec.get("install") != install:
+            failures.append(f"[platform.linux.tools.{name}] installs with "
+                            f"{spec.get('install')!r}, and the pins say {install!r}")
+        inputs = spec.get("install_inputs") or []
+        for path in sorted(set(files[tool]) - set(inputs)):
+            failures.append(f"[platform.linux.tools.{name}] has no install input {path}, "
+                            f"which the procedure of {tool} is or reads")
+        for path in sorted(set(inputs) - set(files[tool])):
+            failures.append(f"[platform.linux.tools.{name}] has the install input {path}, "
+                            f"which the procedure of {tool} does not read: a change of it "
+                            f"would build {tool} again on every machine for nothing")
+        sources = [tuple(source.get(key, "") for key in ("name", "url", "sha256"))
+                   for source in spec.get("sources", [])]
+        for source in sorted(set(said["sources"]) - set(sources)):
+            failures.append(f"[platform.linux.tools.{name}] has no source "
+                            f"{' '.join(source)}, which the pins give {tool}")
+        for source in sorted(set(sources) - set(said["sources"])):
+            failures.append(f"[platform.linux.tools.{name}] has the source "
+                            f"{' '.join(source)}, which the pins do not give {tool}")
+    read = {path for paths in files.values() for path in paths}
+    for path in sorted((repo_root / FORMAL_PROCEDURES).iterdir()):
+        rel = str(path.relative_to(repo_root))
+        if rel not in read:
+            failures.append(f"{rel} is a procedure of no tool the pins name, and none runs it")
+    if any("sources" in spec for spec in tables.values()) and BX_TOOL_SOURCES not in critical:
+        failures.append(f"a tool of bx.toml has sources and its `critical` does not name "
+                        f"{BX_TOOL_SOURCES!r}, so a release of bx that does not read them "
+                        f"builds the tool without them")
+
+    caches = 0
+    for rel, lines in sorted(workflows.items()):
+        for number, _action, step in workflow_steps(lines, CACHE_STEP):
+            kept = sorted(tool for tool, place in places.items()
+                          if any(path.endswith(f"/.local/{place}")
+                                 for path in step_values(step, "path")))
+            if not kept:
+                continue
+            caches += 1
+            hashed = {glob for key in step_values(step, "key")
+                      for args in HASHED_FILES.findall(key)
+                      for glob in re.findall(r"'([^']*)'", args)}
+            wanted = {VERUS_MANIFEST, *(path for tool in kept for path in files[tool])}
+            for path in sorted(wanted - hashed):
+                failures.append(f"{rel}:{number} keeps {', '.join(kept)} under a key that does "
+                                f"not hash {path}, so what was installed before it changed is "
+                                f"restored")
+            if FORMAL_INSTALLER in hashed:
+                failures.append(f"{rel}:{number} keeps {', '.join(kept)} under a key that "
+                                f"hashes {FORMAL_INSTALLER}, which puts no tool together: a "
+                                f"change of how it fetches would build each again")
+    if not caches:
+        failures.append("no cache of a tool of the formal judges was found in .github; a "
+                        "broken step parse passes by finding none")
     return failures
 
 
@@ -18167,6 +18330,78 @@ def self_test(repo_root: Path) -> int:
             failures.append(f"run-tools: the entry {entry!r} "
                             f"{'names no word' if want else 'was read as words'} of "
                             f"{line!r}, which bx reads otherwise")
+
+    # a-formal-tool-is-declared-as-its-pins-and-its-procedure-are. bx.toml says
+    # again what the pins decide of each tool ("The tools the formal judges pin"),
+    # and no reader of bx knows of the pins. The drifts show the check reads each
+    # part: a source, a word, an input too few and one too many, a table that is
+    # not there, the key that keeps an older bx away, and a cache of a hosted
+    # lane; and that a pin that moves is said of the tools that read it alone.
+    cases += 1
+    failures.extend(f"formal-tools: {f}" for f in formal_tool_failures(repo_root))
+    ft_tables = bx_tool_tables(repo_root)
+    ft_declared = formal_declared(repo_root)
+    ft_procedure = f"{FORMAL_PROCEDURES}/tlc.sh"
+
+    def ft_table(name: str, **fields) -> dict:
+        return {**ft_tables, name: {**ft_tables.get(name, {}), **fields}}
+
+    ft_verus = ft_tables.get("verus", {})
+    ft_kani = ft_tables.get("kani", {})
+    ft_tlaps = ft_tables.get("tlaps", {})
+    ft_cache = ["      - uses: actions/cache@0 # v5", "        with:",
+                "          path: ~/.cache/sce-gate-containers/x/home/.local/verus"]
+    ft_key = "          key: verus-${{ hashFiles('" + VERUS_MANIFEST + "'%s) }}"
+    for label, drift, said in (
+            ("whose Verus is fetched by another digest",
+             {"tables": ft_table("verus", sources=[
+                 {**source, "sha256": "0" * 64} for source in ft_verus.get("sources", [])])},
+             "[platform.linux.tools.verus] has no source verus.zip"),
+            ("whose Verus is fetched and has no source",
+             {"tables": ft_table("verus", sources=[])},
+             "[platform.linux.tools.verus] has no source verus.zip"),
+            ("whose Kani is told no Rust release",
+             {"tables": ft_table("kani", install=ft_kani.get("install", "").rsplit(" ", 1)[0])},
+             "[platform.linux.tools.kani] installs with"),
+            ("whose TLAPS is not keyed by the procedure that builds its SANY",
+             {"tables": ft_table("tlaps", install_inputs=[
+                 path for path in ft_tlaps.get("install_inputs", []) if path != ft_procedure])},
+             f"[platform.linux.tools.tlaps] has no install input {ft_procedure}"),
+            ("whose Verus is keyed by the pins of every tool",
+             {"tables": ft_table("verus", install_inputs=[
+                 *ft_verus.get("install_inputs", []), VERUS_MANIFEST])},
+             f"[platform.linux.tools.verus] has the install input {VERUS_MANIFEST}"),
+            ("with no table of CBMC",
+             {"tables": {name: spec for name, spec in ft_tables.items() if name != "cbmc"}},
+             f"0 [platform.linux.tools.*] table(s) run {FORMAL_PROCEDURES}/cbmc.sh"),
+            ("whose Storm resolves to another version",
+             {"tables": ft_table("storm", version="0")},
+             "[platform.linux.tools.storm] resolves to '0'"),
+            ("whose `critical` does not name the sources",
+             {"critical": [key for key in bx_critical(repo_root) if key != BX_TOOL_SOURCES]},
+             "a tool of bx.toml has sources"),
+            ("beside a cache of Verus keyed by the pins alone",
+             {"workflows": {"x.yml": [*ft_cache, ft_key % ""]}},
+             f"x.yml:1 keeps verus under a key that does not hash {FORMAL_PROCEDURES}/verus.sh"),
+            ("beside a cache of Verus keyed by the fetch",
+             {"workflows": {"x.yml": [*ft_cache, ft_key % (
+                 f", '{FORMAL_PROCEDURES}/verus.sh', '{FORMAL_INSTALLER}'")]}},
+             f"x.yml:1 keeps verus under a key that hashes {FORMAL_INSTALLER}"),
+            ("beside no cache of a tool", {"workflows": {}}, "no cache of a tool")):
+        found = formal_tool_failures(repo_root, **drift)
+        if not any(said in failure for failure in found):
+            failures.append(f"formal-tools: a bx.toml {label} was not refused so: {found}")
+    ft_moved = formal_tool_failures(repo_root, declared={
+        tool: {**spec, "sources": [(name, url, "0" * 64) if name == "jdk.tar.gz"
+                                   else (name, url, digest)
+                                   for name, url, digest in spec["sources"]]}
+        for tool, spec in ft_declared.items()})
+    ft_said = {table for failure in ft_moved
+               for table in re.findall(r"\[platform\.linux\.tools\.([^\]]+)\]", failure)}
+    if ft_said != {"jdk", "tlc", "tlaps"}:
+        failures.append(f"formal-tools: the pin of the JDK moved, and the tables said to "
+                        f"follow are {sorted(ft_said)}, not those of the JDK, of TLC, "
+                        f"which is built on it, and of TLAPS, whose SANY is TLC's")
 
     # a-formal-judge-that-judged-nothing-is-read-in-one-place. Every gate that
     # runs a judge, and the shapes the check must refuse: a judge whose status

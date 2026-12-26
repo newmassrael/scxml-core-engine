@@ -142,9 +142,9 @@ jobs:
             ~/.cache/sce-gate-containers/formal-traces/home/.local/apalache
             ~/.cache/sce-gate-containers/formal-traces/home/.local/jdk
             ~/.cache/sce-gate-containers/formal-traces/home/.local/tlc
-          # What the installer puts in a place is its own as much as the pins':
-          # the key reads both, as a build machine's `install_inputs` do.
-          key: tlc-apalache-${{ hashFiles('sce-build/src/formal/toolchain.json', 'sce-build/src/formal/install_tool.sh') }}
+          # What a procedure puts in a place is its own as much as the pins': the
+          # key reads both, as a build machine's tool store does.
+          key: tlc-apalache-${{ hashFiles('sce-build/src/formal/toolchain.json', 'sce-build/src/formal/install/java.sh', 'sce-build/src/formal/install/tlc.sh', 'sce-build/src/formal/install/source_of_commit.sh', 'sce-build/src/formal/install/apalache.sh') }}
 
       - name: Formal traces gate
         env:

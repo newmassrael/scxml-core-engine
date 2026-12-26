@@ -51,13 +51,14 @@ fn read(relative: &str) -> String {
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
 }
 
-/// One kind of what the repository holds: whose pins, by what script, where, and what
-/// the script is given.
+/// One kind of what the repository holds: whose pins, by what script, which files that
+/// script runs for one, where, and what the script is given.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Installed {
     of: Vec<String>,
     script: String,
+    runs: Vec<String>,
     place: String,
     arguments: Vec<String>,
     environment: BTreeMap<String, String>,
@@ -112,10 +113,21 @@ fn pins() -> serde_json::Value {
     serde_json::from_str(toolchain::TOOLCHAIN_JSON).expect("the pins are JSON")
 }
 
+/// The text of the procedure the judge carries under `name`, a path beside the
+/// installer.
+fn procedure(name: &str) -> &'static str {
+    toolchain::PROCEDURES
+        .iter()
+        .find(|(kept, _)| *kept == name)
+        .unwrap_or_else(|| panic!("the judge carries no {name}"))
+        .1
+}
+
 /// Turns red if the judge of seams runs a tool the repository does not hold, if it
 /// holds a tool no judgement of a seam runs, if a tool's Rust release is left out, or
 /// if anything is installed by another script than the one that installs it on a
-/// machine.
+/// machine, or if the procedure that script runs for a tool is one the rule does not
+/// name, so that a change of it leaves the repository as it was.
 #[test]
 fn the_repository_holds_each_tool_the_judge_of_seams_runs() {
     let declared = declaration();
@@ -159,7 +171,22 @@ fn the_repository_holds_each_tool_the_judge_of_seams_runs() {
         labelled(&declared.tools.script).parent(),
         "the installer reads the pins beside it"
     );
+    for tool in &declared.tools.of {
+        let runs: Vec<String> = declared
+            .tools
+            .runs
+            .iter()
+            .map(|label| filled(label, &[("tool", tool.as_str())]))
+            .collect();
+        assert_eq!(
+            runs,
+            [format!("//sce-build:src/formal/install/{tool}.sh")],
+            "the installer runs the procedure of the tool, and that one runs no other file"
+        );
+        same(&runs[0], procedure(&format!("install/{tool}.sh")));
+    }
     assert!(labelled(&declared.releases.script).is_file());
+    assert_eq!(declared.releases.runs, Vec::<String>::new());
 }
 
 /// The rule's run of the installer over a stand-in for the bundle of Kani, admitted by
@@ -203,9 +230,13 @@ fn the_judge_finds_a_tool_the_rule_installs() {
         sha256: toolchain::sha256_of(&archive).expect("read"),
     };
 
-    // The installer beside pins of its own, as the rule finds it beside the tree's.
+    // The installer and the procedures it runs beside pins of their own, as the rule
+    // finds them beside the tree's.
     let script = dir.join("installer/install_tool.sh");
     put(script.clone(), toolchain::INSTALLER);
+    for (name, text) in toolchain::PROCEDURES {
+        put(dir.join("installer").join(name), text);
+    }
     put(
         dir.join("installer/toolchain.json"),
         &format!(

@@ -29,8 +29,9 @@ send    = "tracked"
 
 # What a release of bx that does not know it must refuse instead of passing over: one that ran the
 # actions below without `products` would hand their readers nothing, and one without `bootstrap` would
-# build the generator without a tree it is compiled from, and key it without that tree (bx RFC 0105).
-critical = ["actions.*.products", "actions.*.bootstrap"]
+# build the generator without a tree it is compiled from, and key it without that tree (bx RFC 0105). One
+# without a tool's `sources` would build it without the files it is put together from (bx RFC 0102, 5.5).
+critical = ["actions.*.products", "actions.*.bootstrap", "platform.*.tools.*.sources"]
 
 # What crosses is what git tracks. `target` (a symlink into ~/.buildcache) and
 # `build` are untracked and stay home for that reason alone. `embed/` is
@@ -436,15 +437,23 @@ needed_by = ["genmc-queue"]
 
 # THE FORMAL JUDGE'S TOOLS (docs/adr/0146, D3): Verus, Apalache, the JDK TLC and Apalache run on,
 # TLC, Storm, TLAPS, Kani and CBMC, each at the release sce-build/src/formal/toolchain.json pins by version, URL and
-# sha256 (TLC and TLAPS at the commit of their source). That file is the one place the pins are written, and each table reads its version from the
-# tool's line there. The one procedure that installs them is sce-build/src/formal/install_tool.sh,
-# beside the pins: it fetches the release by curl, admits what was fetched by the pinned sha256 and
-# unpacks or builds it into {prefix}, working in {scratch}. Both files are each table's install inputs, so a
-# move of a pin or of the procedure is a new store entry. `sce-codegen formal install` carries the
-# same script and pins compiled in and runs the script the same way where no machine installed the
-# tool, so a gate finds the entry these tables link and fetches nothing. Until 2026-11-28 these
-# tables ran `formal install` through cargo, which needs the whole workspace and not the two input
-# files a tool's install is given, so the tools reached a machine only by a gate's own install.
+# sha256 (TLC and TLAPS at the commit of their source). That file is the one place a pin is decided, and each table
+# reads its version from the tool's line there. What a tool is put together from is its `sources`: the files its pins
+# name, which bx fetches once, admits by their sha256 and lays at {sources} (bx RFC 0102, 5.5), so no machine reaches
+# an address for them. The tool's own procedure, sce-build/src/formal/install/<tool>.sh, puts them together in
+# {prefix}, working in {scratch}; the words after those are further fields of the pins.
+#
+# A tool's entry is keyed by its version, that command, its procedure (`install_inputs`, with what the procedure runs
+# or reads beside it) and the name and digest of each source. So a pin that moves is a new entry of the tools that read
+# it, a procedure that changes is one of its tool, and nothing else builds a tool again. Until 2026-12-26 one script
+# fetched and built all eight and was an input of each, with the pins file beside it: a change of how it fetches moved
+# all eight keys, TLAPS's build of tens of minutes with them, and no machine could take a unit that needs one until it
+# had been built again.
+#
+# The pins, the names and the words are written here again and decided there: `sce-build/src/formal/install_tool.sh
+# --declared` prints what these tables have to say, and the self-test of tools/git-hooks/gate_registry.py refuses a
+# table that says otherwise. That script is what `sce-codegen formal install` runs where no machine installed the tool,
+# with the same pins and procedures compiled in, and a gate that finds the entry these tables link fetches nothing.
 #
 # VERUS, the checker of the host core's proofs (`scripts/gates/formal-proofs.sh`) and of the
 # specification of the body of a pure seam (`scripts/gates/formal-seams.sh`, docs/adr/0170, the
@@ -457,14 +466,19 @@ version_pattern = '^  "verus": \{"version": "([0-9a-f.]+)"'
 path = "~/.local/verus/{version}/bin/verus"
 check = "verus {version}"
 prefix_link = "~/.local/verus/{version}"
-install = "bash sce-build/src/formal/install_tool.sh verus {prefix} {scratch}"
-install_inputs = ["sce-build/src/formal/install_tool.sh", "sce-build/src/formal/toolchain.json"]
+install = "bash sce-build/src/formal/install/verus.sh {version} {sources} {prefix} {scratch} 1.99.1"
+install_inputs = ["sce-build/src/formal/install/verus.sh"]
 needed_by = ["formal-proofs", "formal-seams"]
+
+[[platform.linux.tools.verus.sources]]
+name = "verus.zip"
+url = "https://github.com/verus-lang/verus/releases/download/release/0.2026.11.02.8bf68ee/verus-0.2026.11.02.8bf68ee-x86-linux.zip"
+sha256 = "f3a0119292df8855e4435da8130bee1873b0e6a60c306accf81a08ea687bba3c"
 
 # APALACHE, the symbolic checker of level 3 (`scripts/gates/formal-models.sh`: the inductive invariants
 # of a models manifest, docs/adr/0115 D3; `scripts/gates/formal-symbolic.sh`: its symbolic runs,
 # docs/adr/0156 D17; `scripts/gates/formal-traces.sh` gives TLC its module),
-# approved by the owner on 2026-11-27. The installer takes the standard module `Apalache` out of the
+# approved by the owner on 2026-11-27. Its procedure takes the standard module `Apalache` out of the
 # release's jar into `modules/`, where TLC reads it for a model that extends it. `bin/apalache` under
 # the entry runs the release's own launcher; it answers `--version` by itself, so `check` starts no
 # JVM. The JVM it and TLC run on is the next table's, not the machine's `java` (the one `needs` names
@@ -478,9 +492,14 @@ version_pattern = '^  "apalache": \{"version": "([0-9.]+)"'
 path = "~/.local/apalache/{version}/bin/apalache"
 check = "apalache {version}"
 prefix_link = "~/.local/apalache/{version}"
-install = "bash sce-build/src/formal/install_tool.sh apalache {prefix} {scratch}"
-install_inputs = ["sce-build/src/formal/install_tool.sh", "sce-build/src/formal/toolchain.json"]
+install = "bash sce-build/src/formal/install/apalache.sh {version} {sources} {prefix} {scratch}"
+install_inputs = ["sce-build/src/formal/install/apalache.sh"]
 needed_by = ["formal-models", "formal-parse", "formal-symbolic", "formal-theorems", "formal-traces"]
+
+[[platform.linux.tools.apalache.sources]]
+name = "apalache.tgz"
+url = "https://github.com/apalache-mc/apalache/releases/download/v0.63.0/apalache-0.63.0.tgz"
+sha256 = "a756e96af249bf33cd7629667a49472cb26ac8227c48583da139b414834d59df"
 
 # THE JAVA RUNTIME TLC and Apalache run on: Eclipse Temurin's JDK for Linux on x64, the pin `java`,
 # a JDK and not a runtime alone since TLC is built from its source by its `javac` (the next table).
@@ -495,40 +514,60 @@ version_file = "sce-build/src/formal/toolchain.json"
 version_pattern = '^  "java": \{"version": "([0-9.+]+)"'
 path = "~/.local/jdk/{version}/bin/java"
 prefix_link = "~/.local/jdk/{version}"
-install = "bash sce-build/src/formal/install_tool.sh java {prefix} {scratch}"
-install_inputs = ["sce-build/src/formal/install_tool.sh", "sce-build/src/formal/toolchain.json"]
+install = "bash sce-build/src/formal/install/java.sh {version} {sources} {prefix} {scratch}"
+install_inputs = ["sce-build/src/formal/install/java.sh"]
 needed_by = ["formal-models", "formal-parse", "formal-symbolic", "formal-theorems", "formal-traces"]
+
+[[platform.linux.tools.jdk.sources]]
+name = "jdk.tar.gz"
+url = "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_x64_linux_hotspot_21.0.13.1_2.tar.gz"
+sha256 = "bb8a93f9ae6e7a693b2b721e85dbeff26ae1a77447985a8d7afcdd9c7cf6222e"
 
 # TLC, the model checker of levels 2, 4 and 5, and SANY, its parser, in one jar: the 1.8 line,
 # pinned by its source (the pin `tlc`, whose version is the full hash of one commit of
 # tlaplus/tlaplus), since TLA+ publishes no release of that line whose bytes stay: the asset of
-# v1.8.0 is replaced in place, and Maven Central holds no 1.8 release. The installer fetches
-# GitHub's archive of the commit, admits it by its digest and by the commit it records, and builds
-# it by the source tree's own build (`customBuild.xml`: compile, compile-test, dist) with the Ant
-# of the pin `ant` on the JDK of the pin `java`, each fetched into {scratch} and admitted by its
-# digest, in a home of its own; the source tree holds the libraries it compiles against, so nothing
-# else is fetched, and no package of the machine's Java or Ant is used. A jar built twice is not the
-# same bytes, so the entry holds the jar, the digest its build recorded (`tla2tools.jar.sha256`),
-# by which the judge admits it, and `bin/tla2tools`, which answers `--version` with the commit
-# only while the jar is the recorded one. The version is the commit, so a new commit is a new entry.
-# `packages` is git, which reads the commit an archive records. Needed by every gate that runs TLC
-# or SANY: the units of formal-models, formal-symbolic and formal-traces, formal-parse, and
-# formal-theorems, whose tests run SANY and TLC beside TLAPS.
+# v1.8.0 is replaced in place, and Maven Central holds no 1.8 release. Its sources are GitHub's
+# archive of the commit, the Ant of the pin `ant` and the JDK of the pin `java`. The procedure holds
+# the archive to the commit it records and builds it by the source tree's own build
+# (`customBuild.xml`: compile, compile-test, dist), with that Ant on that JDK, in a home of its own;
+# the source tree holds the libraries it compiles against, so nothing is fetched, and no package of
+# the machine's Java or Ant is used. A jar built twice is not the same bytes, so the entry holds the
+# jar, the digest its build recorded (`tla2tools.jar.sha256`), by which the judge admits it, and
+# `bin/tla2tools`, which answers `--version` with the commit only while the jar is the recorded one.
+# The version is the commit, so a new commit is a new entry. `packages` is git, which reads the
+# commit an archive records. Needed by every gate that runs TLC or SANY: the units of formal-models,
+# formal-symbolic and formal-traces, formal-parse, and formal-theorems, whose tests run SANY and TLC
+# beside TLAPS.
 [platform.linux.tools.tlc]
 version_file = "sce-build/src/formal/toolchain.json"
 version_pattern = '^  "tlc": \{"version": "([0-9a-f]{40})"'
 path = "~/.local/tlc/{version}/bin/tla2tools"
 check = "tla2tools {version}"
 prefix_link = "~/.local/tlc/{version}"
-install = "bash sce-build/src/formal/install_tool.sh tlc {prefix} {scratch}"
-install_inputs = ["sce-build/src/formal/install_tool.sh", "sce-build/src/formal/toolchain.json"]
+install = "bash sce-build/src/formal/install/tlc.sh {version} {sources} {prefix} {scratch}"
+install_inputs = ["sce-build/src/formal/install/tlc.sh", "sce-build/src/formal/install/source_of_commit.sh"]
 packages = ["git"]
 needed_by = ["formal-models", "formal-parse", "formal-symbolic", "formal-theorems", "formal-traces"]
 
+[[platform.linux.tools.tlc.sources]]
+name = "tlaplus.tar.gz"
+url = "https://github.com/tlaplus/tlaplus/archive/932d35ec2b9fdb3d3e4d0a3321689c634a1f6b43.tar.gz"
+sha256 = "d6df9bc85123d6d2a9d660e8ccdc6f6b2b95598d14721000f73bbbcf2f81750d"
+
+[[platform.linux.tools.tlc.sources]]
+name = "apache-ant.tar.gz"
+url = "https://archive.apache.org/dist/ant/binaries/apache-ant-1.10.15-bin.tar.gz"
+sha256 = "71334d7e5d98cfe53d6c429a648a5021137a967378667306c5f613dff5180506"
+
+[[platform.linux.tools.tlc.sources]]
+name = "jdk.tar.gz"
+url = "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_x64_linux_hotspot_21.0.13.1_2.tar.gz"
+sha256 = "bb8a93f9ae6e7a693b2b721e85dbeff26ae1a77447985a8d7afcdd9c7cf6222e"
+
 # STORM, the probabilistic checker of the level of quantity (`scripts/gates/formal-models.sh`: the
-# second encoding of a document's model held to its TLA+ model, docs/adr/0119 D4). The installer
-# admits the Debian package and unpacks it, never installing it. `bin/storm` under the entry runs the
-# package's program with the libraries the package holds, and answers `--version` by itself. The
+# second encoding of a document's model held to its TLA+ model, docs/adr/0119 D4). Its source is the
+# Debian package, which the procedure unpacks and never installs. `bin/storm` under the entry runs
+# the package's program with the libraries the package holds, and answers `--version` by itself. The
 # libraries it asks of the system are the packages below, as the host image names them
 # (tools/ci-images/host/Containerfile, group 4).
 [platform.linux.tools.storm]
@@ -537,40 +576,98 @@ version_pattern = '^  "storm": \{"version": "([0-9.]+)"'
 path = "~/.local/storm/{version}/bin/storm"
 check = "storm {version}"
 prefix_link = "~/.local/storm/{version}"
-install = "bash sce-build/src/formal/install_tool.sh storm {prefix} {scratch}"
-install_inputs = ["sce-build/src/formal/install_tool.sh", "sce-build/src/formal/toolchain.json"]
+install = "bash sce-build/src/formal/install/storm.sh {version} {sources} {prefix} {scratch}"
+install_inputs = ["sce-build/src/formal/install/storm.sh"]
 packages = ["libgmpxx4ldbl", "libcln6", "libginac11", "libglpk40", "libz3-4", "libarchive13t64"]
 needed_by = ["formal-models"]
 
+[[platform.linux.tools.storm.sources]]
+name = "storm.deb"
+url = "https://github.com/stormchecker/storm/releases/download/2.0.0/storm-2.0.0-debian12-amd64.deb"
+sha256 = "54d5c0b15c1ae7687897b43d118f62a3b6d7a2d1c30eec69dc760c0c37bf655a"
+
 # TLAPS, the TLA+ proof system, for the theorems of arithmetic whose size is essential (ADR 0156, D9
 # and D13; approved by the owner on 2026-11-28), pinned by its source (ADR 0179, "tlapm is pinned by
-# its source", 2026-12-02): the release 1.5.0 cannot parse the standard module `Apalache` every model
-# here extends. The installer fetches GitHub's archive of the commit the pin names, admits it by its
-# digest and by the commit it records, and builds it as tlapm's own build documents: the OCaml
-# packages of tlapm-switch.export by the pinned opam from the pinned opam repository, then `make
-# release`, which builds Isabelle's heaps and the back ends, checks the basic proofs and the
-# relocation, and packs the release unpacked into the entry. Every input is fetched by a pin of its
-# own, the back ends tlapm's makefiles fetch by a `wget` that answers from the pins alone (SANY the
-# jar built from the source of the pin `tlc`, by the procedure of the table `tlc`), and the
-# build runs in a home of its own under {scratch}. `packages` are what that build asks of the system.
-# The version names the commit, so a new commit is a new entry. `bin/tlaps` under the entry runs
-# tlapm with the back ends of its build, and answers `--version` by itself, so `check` starts no
-# Isabelle. The gate formal-theorems runs it, on the theorems of docs/formal/models.json and the
-# fixture of the judge of theorems (`scripts/gates/formal-theorems.sh`); `formal-arithmetic` names
-# the judge ADR 0156 plans, which no run's command line holds yet.
+# its source", 2026-12-02): the release 1.5.0 cannot parse the standard module `Apalache` every
+# model here extends. The procedure holds GitHub's archive of the commit to the commit it records,
+# and builds it as tlapm's own build documents: the OCaml packages of tlapm-switch.export by the
+# pinned opam from the pinned opam repository, then `make release`, which builds Isabelle's heaps
+# and the back ends, checks the basic proofs and the relocation, and packs the release unpacked into
+# the entry. Every input is a source, pinned on its own: what tlapm's makefiles fetch is given them
+# by a `wget` that answers from the sources alone, SANY as the jar built from the source of the pin
+# `tlc` by the procedure of the table `tlc`, which is why that one is an input here too, with the
+# Ant and the JDK it runs. The one thing the build still asks the network for is the source of each
+# OCaml package, which opam fetches itself by the digest the pinned opam repository gives it, so the
+# machine that builds this reaches their hosts. The build runs in a home of its own under {scratch}.
+# `packages` are what that build asks of the system. The version names the commit, so a new commit
+# is a new entry. `bin/tlaps` under the entry runs tlapm with the back ends of its build, and
+# answers `--version` by itself, so `check` starts no Isabelle. The gate formal-theorems runs it, on
+# the theorems of docs/formal/models.json and the fixture of the judge of theorems
+# (`scripts/gates/formal-theorems.sh`); `formal-arithmetic` names the judge ADR 0156 plans, which no
+# run's command line holds yet.
 [platform.linux.tools.tlaps]
 version_file = "sce-build/src/formal/toolchain.json"
 version_pattern = '^  "tlaps": \{"version": "([0-9a-z.+-]+)"'
 path = "~/.local/tlaps/{version}/bin/tlaps"
 check = "tlaps {version}"
 prefix_link = "~/.local/tlaps/{version}"
-install = "bash sce-build/src/formal/install_tool.sh tlaps {prefix} {scratch}"
-install_inputs = ["sce-build/src/formal/install_tool.sh", "sce-build/src/formal/toolchain.json", "sce-build/src/formal/tlapm-switch.export"]
+install = "bash sce-build/src/formal/install/tlaps.sh {version} {sources} {prefix} {scratch} 8759f9cb99d3b52d2ba8b7b904b9fd73438f5de0 932d35ec2b9fdb3d3e4d0a3321689c634a1f6b43 5c72e343eeec9a0b0dff77b43cdaa9653028686c"
+install_inputs = ["sce-build/src/formal/install/tlaps.sh", "sce-build/src/formal/install/tlc.sh", "sce-build/src/formal/install/source_of_commit.sh", "sce-build/src/formal/tlapm-switch.export"]
 packages = ["git", "make", "g++", "patch", "unzip", "pkg-config", "zlib1g-dev", "rsync", "gawk", "time"]
 needed_by = ["formal-arithmetic", "formal-theorems"]
 
+[[platform.linux.tools.tlaps.sources]]
+name = "tlapm.tar.gz"
+url = "https://github.com/tlaplus/tlapm/archive/8759f9cb99d3b52d2ba8b7b904b9fd73438f5de0.tar.gz"
+sha256 = "6ce0ea91cba94eeee4e16d725d965597a5febc0535dcf0b07979e6282577ca4c"
+
+[[platform.linux.tools.tlaps.sources]]
+name = "opam"
+url = "https://github.com/ocaml/opam/releases/download/2.6.1/opam-2.6.1-x86_64-linux"
+sha256 = "b533d393a6967150d6ef41cb3d71e147e93ecbabeb59e921aa412c0ae79ebe3d"
+
+[[platform.linux.tools.tlaps.sources]]
+name = "opam-repository.tar.gz"
+url = "https://github.com/ocaml/opam-repository/archive/5c72e343eeec9a0b0dff77b43cdaa9653028686c.tar.gz"
+sha256 = "13c07b775edcc5edac4587cfd5bc84e91e5bddae28f9132525572877e7f8fa22"
+
+[[platform.linux.tools.tlaps.sources]]
+name = "isabelle.tar.gz"
+url = "https://isabelle.in.tum.de/website-Isabelle2025/dist/Isabelle2025_linux.tar.gz"
+sha256 = "3d1d66de371823fe31aa8ae66638f73575bac244f00b31aee1dcb62f38147c56"
+
+[[platform.linux.tools.tlaps.sources]]
+name = "z3.zip"
+url = "https://github.com/Z3Prover/z3/releases/download/z3-5.4.1/z3-5.4.1-x64-glibc-2.39.zip"
+sha256 = "b548bac48ef2452b4e09ea2945cf4b011d5f43fcf39e4799df268ee7e0769d85"
+
+[[platform.linux.tools.tlaps.sources]]
+name = "ls4.zip"
+url = "https://github.com/quickbeam123/ls4/archive/v1.0.zip"
+sha256 = "2d3fff1637497971cf00287df1a6cbb572769a61d10a86e0d11d34d39a017b1d"
+
+[[platform.linux.tools.tlaps.sources]]
+name = "CommunityModules.jar"
+url = "https://github.com/tlaplus/CommunityModules/releases/download/202611191749/CommunityModules.jar"
+sha256 = "803b892e570a90f2402a277cbf80439bf6334b3dd1c9b51cf52220821db851be"
+
+[[platform.linux.tools.tlaps.sources]]
+name = "tlaplus.tar.gz"
+url = "https://github.com/tlaplus/tlaplus/archive/932d35ec2b9fdb3d3e4d0a3321689c634a1f6b43.tar.gz"
+sha256 = "d6df9bc85123d6d2a9d660e8ccdc6f6b2b95598d14721000f73bbbcf2f81750d"
+
+[[platform.linux.tools.tlaps.sources]]
+name = "apache-ant.tar.gz"
+url = "https://archive.apache.org/dist/ant/binaries/apache-ant-1.10.15-bin.tar.gz"
+sha256 = "71334d7e5d98cfe53d6c429a648a5021137a967378667306c5f613dff5180506"
+
+[[platform.linux.tools.tlaps.sources]]
+name = "jdk.tar.gz"
+url = "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_x64_linux_hotspot_21.0.13.1_2.tar.gz"
+sha256 = "bb8a93f9ae6e7a693b2b721e85dbeff26ae1a77447985a8d7afcdd9c7cf6222e"
+
 # KANI, the model checker of Rust, for the harnesses generated from the contracts of a Rust seam
-# (ADR 0156, D7 and D13; approved by the owner on 2026-11-28). The installer unpacks the release
+# (ADR 0156, D7 and D13; approved by the owner on 2026-11-28). Its procedure unpacks the release
 # bundle as `cargo kani setup` does, beside a link `toolchain` to the Rust release of the
 # `rust-kani` table below, and refuses a bundle built against another. `bin/kani` and
 # `bin/cargo-kani` under the entry run its driver with no rustup; `bin/kani` answers `--version` by
@@ -581,16 +678,21 @@ version_pattern = '^  "kani": \{"version": "([0-9.]+)"'
 path = "~/.local/kani/{version}/bin/kani"
 check = "kani {version}"
 prefix_link = "~/.local/kani/{version}"
-install = "bash sce-build/src/formal/install_tool.sh kani {prefix} {scratch}"
-install_inputs = ["sce-build/src/formal/install_tool.sh", "sce-build/src/formal/toolchain.json"]
+install = "bash sce-build/src/formal/install/kani.sh {version} {sources} {prefix} {scratch} nightly-2026-08-21"
+install_inputs = ["sce-build/src/formal/install/kani.sh"]
 needed_by = ["formal-seams"]
 
-# CBMC, the model checker of C, for the harnesses of C11 seams (ADR 0156, D7 and D13; approved by the
-# owner on 2026-11-28), pinned apart from the CBMC Kani's bundle carries. The installer admits the
-# release's Ubuntu 24.04 package and unpacks it, never installing it. `bin/cbmc` under the entry runs
-# the package's program with the package's other programs first on the search path, and answers
-# `--version` by itself. It preprocesses C with gcc, which its package depends on. The gate
-# `formal-seams` runs it: its judge proves by it the C11 bodies docs/formal/seams.json declares
+[[platform.linux.tools.kani.sources]]
+name = "kani.tar.gz"
+url = "https://github.com/model-checking/kani/releases/download/kani-0.68.0/kani-0.68.0-x86_64-unknown-linux-gnu.tar.gz"
+sha256 = "32e2b484d73ede0bbf64a2cf0879c4259422497d8aec4ee67d448de9ae7843d3"
+
+# CBMC, the model checker of C, for the harnesses of C11 seams (ADR 0156, D7 and D13; approved by
+# the owner on 2026-11-28), pinned apart from the CBMC Kani's bundle carries. Its source is the
+# release's Ubuntu 24.04 package, which the procedure unpacks and never installs. `bin/cbmc` under
+# the entry runs the package's program with the package's other programs first on the search path,
+# and answers `--version` by itself. It preprocesses C with gcc, which its package depends on. The
+# gate `formal-seams` runs it: its judge proves by it the C11 bodies docs/formal/seams.json declares
 # (docs/adr/0170, the amendment of order step 4).
 [platform.linux.tools.cbmc]
 version_file = "sce-build/src/formal/toolchain.json"
@@ -598,10 +700,15 @@ version_pattern = '^  "cbmc": \{"version": "([0-9.]+)"'
 path = "~/.local/cbmc/{version}/bin/cbmc"
 check = "cbmc {version}"
 prefix_link = "~/.local/cbmc/{version}"
-install = "bash sce-build/src/formal/install_tool.sh cbmc {prefix} {scratch}"
-install_inputs = ["sce-build/src/formal/install_tool.sh", "sce-build/src/formal/toolchain.json"]
+install = "bash sce-build/src/formal/install/cbmc.sh {version} {sources} {prefix} {scratch}"
+install_inputs = ["sce-build/src/formal/install/cbmc.sh"]
 packages = ["gcc"]
 needed_by = ["formal-seams"]
+
+[[platform.linux.tools.cbmc.sources]]
+name = "cbmc.deb"
+url = "https://github.com/diffblue/cbmc/releases/download/cbmc-6.11.0/ubuntu-24.04-cbmc-6.11.0-Linux.deb"
+sha256 = "b3721aa541038384d7801ea3aeabbcddc3e8845ac8f1cbff637cf8dec7481ac8"
 
 # THE RUST RELEASE VERUS RUNS ON, the one it was built with: no package's and not this tree's, read
 # from the same pins, so a move of Verus moves it with it. Verus reads its compiler libraries and

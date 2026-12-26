@@ -9,10 +9,12 @@
 # on, laid out under `.local` as an account's are under its home. It installs none of
 # them itself. Each is put there by the one installer of the formal judges
 # (sce-build/src/formal/install_tool.sh, which `sce-codegen formal install` carries),
-# which fetches what sce-build/src/formal/toolchain.json pins and admits it by the
-# digest there, and each release by the one installer of Rust
-# (scripts/install_rust.sh). The repository is the home they are given, so the link by
-# which Kani finds its Rust leads into the repository.
+# which fetches what sce-build/src/formal/toolchain.json pins, admits it by the
+# digest there and runs the tool's own procedure over it, and each release by the one
+# installer of Rust (scripts/install_rust.sh). A change of an installer, or of a
+# procedure one of them runs (`runs`), makes the repository again. The repository is
+# the home they are given, so the link by which Kani finds its Rust leads into the
+# repository.
 #
 # `sce_seam_packages` holds the archive of each package of crates.io a Cargo.lock
 # holds, admitted by the checksum the lock gives it: one file a package, as the
@@ -36,6 +38,7 @@ SEAM_TOOLS = json.decode("""
     "releases": {
         "of": ["kani", "verus"],
         "script": "//:scripts/install_rust.sh",
+        "runs": [],
         "place": "rust/{toolchain}",
         "arguments": ["{toolchain}", "{place}"],
         "environment": {"CARGO_HOME": "{scratch}/cargo", "RUSTUP_HOME": "{scratch}/rustup"}
@@ -43,6 +46,7 @@ SEAM_TOOLS = json.decode("""
     "tools": {
         "of": ["kani", "verus", "cbmc"],
         "script": "//sce-build:src/formal/install_tool.sh",
+        "runs": ["//sce-build:src/formal/install/{tool}.sh"],
         "place": "{tool}/{version}",
         "arguments": ["{tool}", "{place}", "{scratch}"],
         "environment": {"HOME": "{home}"}
@@ -79,11 +83,20 @@ def _run(rctx, what, command, environment = {}):
         ))
     return result.stdout
 
+def _watched(rctx, label):
+    """The file `label` names, whose change makes the repository again."""
+    path = rctx.path(Label(label))
+    rctx.watch(path)
+    return path
+
 def _install(rctx, kind, name, pin):
     """Runs the installer of `kind`, a kind of SEAM_TOOLS, for the pin `name`."""
     declared = SEAM_TOOLS[kind]
     values = {"tool": name}
     values.update(pin)
+    script = _watched(rctx, declared["script"])
+    for run in declared["runs"]:
+        _watched(rctx, _filled(run, values))
     place = rctx.path("%s/%s" % (SEAM_TOOLS["kept"], _filled(declared["place"], values)))
     if place.exists:
         # Two tools may run on one release.
@@ -98,7 +111,7 @@ def _install(rctx, kind, name, pin):
     _run(
         rctx,
         "installing %s of %s" % (kind, name),
-        ["bash", str(rctx.path(Label(declared["script"])))] +
+        ["bash", str(script)] +
         [_filled(argument, values) for argument in declared["arguments"]],
         {variable: _filled(value, values) for variable, value in declared["environment"].items()},
     )

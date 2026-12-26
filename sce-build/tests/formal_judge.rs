@@ -4300,6 +4300,120 @@ fn an_input_a_run_does_not_declare_is_named_and_nothing_is_judged() {
     }
 }
 
+/// docs/adr/0146, D3: `sce-codegen formal install`, by the installer, the procedures
+/// and the pins it carries, under a home that holds no tool. A build machine's tool
+/// store runs the procedures alone, so no machine of a landing walks this road. No
+/// network is asked: a `curl` before the machine's serves a stand-in for the JDK at the
+/// URL its pin names and at no other. Turns red if the stand-in, which is not the
+/// archive pinned, is admitted; if it is not put where the judge looks once a
+/// `sha256sum` before the machine's answers the digest pinned; if the procedure is not
+/// the one that unpacks it; or if a tool that is there is fetched again.
+#[test]
+#[cfg(target_os = "linux")]
+fn the_command_installs_a_tool_by_what_it_carries_and_only_the_one_pinned() {
+    let pin = sce_build::formal::toolchain::pinned().java;
+    let dir = tempfile::tempdir().expect("a directory");
+    let dir = dir.path();
+    let (home, asked) = (dir.join("home"), dir.join("asked"));
+    std::fs::create_dir_all(&home).expect("made");
+
+    let root = format!("jdk-{}", pin.version);
+    put_program(dir, &format!("released/{root}/bin/java"), "#!/bin/sh\n");
+    let archive = dir.join("released.tar.gz");
+    let packed = Command::new("tar")
+        .arg("-czf")
+        .arg(&archive)
+        .arg("-C")
+        .arg(dir.join("released"))
+        .arg(&root)
+        .status()
+        .expect("tar runs");
+    assert!(packed.success(), "the archive is made");
+    put_program(
+        dir,
+        "serves/curl",
+        &format!(
+            "#!/bin/sh\n\
+             while [ \"$#\" -gt 1 ]; do\n\
+             \x20   if [ \"$1\" = --output ]; then into=\"$2\"; fi\n\
+             \x20   shift\n\
+             done\n\
+             echo \"$1\" >>'{}'\n\
+             if [ \"$1\" != '{}' ]; then exit 22; fi\n\
+             cp '{}' \"$into\"\n",
+            asked.display(),
+            pin.url,
+            archive.display()
+        ),
+    );
+    put_program(
+        dir,
+        "admits/sha256sum",
+        &format!("#!/bin/sh\necho \"{}  $1\"\n", pin.sha256),
+    );
+
+    let of_the_machine = std::env::var_os("PATH").expect("a PATH");
+    let install = |before: &[&str]| {
+        let path = std::env::join_paths(
+            before
+                .iter()
+                .map(|name| dir.join(name))
+                .chain(std::env::split_paths(&of_the_machine)),
+        )
+        .expect("a PATH");
+        formal_with(
+            &["install", "--tool", "java"],
+            &[("HOME", home.as_path()), ("PATH", Path::new(&path))],
+        )
+    };
+    let fetches = || {
+        std::fs::read_to_string(&asked)
+            .expect("something was asked for")
+            .lines()
+            .map(str::to_string)
+            .collect::<Vec<_>>()
+    };
+    let place = home.join(".local").join("jdk").join(&pin.version);
+
+    let (status, stdout, record) = install(&["serves"]);
+    assert_eq!(status, Some(15), "{record:?}");
+    assert_eq!(stdout, "", "a failure writes nothing on stdout");
+    let record = record.expect("a diagnostic record");
+    assert_eq!(record["code"], "formal/tool-unavailable", "{record}");
+    assert!(
+        record["message"].as_str().is_some_and(|message| message
+            .contains(&format!("{} is not the java this judge pins", pin.url))
+            && message.contains(&format!("pinned {}", pin.sha256))),
+        "{record}"
+    );
+    assert!(!place.exists(), "nothing is put where the judge looks");
+    assert_eq!(fetches(), [pin.url.as_str()]);
+
+    let (status, stdout, record) = install(&["admits", "serves"]);
+    assert_eq!(status, Some(0), "{record:?}");
+    assert_eq!(
+        stdout,
+        format!(
+            "Java {} fetched, admitted, at {}\n",
+            pin.version,
+            place.display()
+        )
+    );
+    assert_eq!(
+        std::fs::read_to_string(place.join("bin/java")).expect("unpacked"),
+        "#!/bin/sh\n"
+    );
+    assert_eq!(fetches(), [pin.url.as_str(), pin.url.as_str()]);
+
+    let (status, stdout, record) = install(&["serves"]);
+    assert_eq!(status, Some(0), "{record:?}");
+    assert_eq!(
+        stdout,
+        format!("Java {} is at {}\n", pin.version, place.display())
+    );
+    assert_eq!(fetches().len(), 2, "a tool that is there is not fetched");
+}
+
 /// docs/adr/0238, order step 3, by the tools themselves: Kani, Verus and CBMC,
 /// declared by the directory they are in, the one `SCE_SEAM_TOOLS` names (the gate
 /// gives the one Bazel's repository rule makes) or the account's, and found nowhere

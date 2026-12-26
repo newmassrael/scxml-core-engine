@@ -115,7 +115,9 @@ jobs:
           path: |
             ~/.cache/sce-gate-containers/formal-proofs/home/.local/verus
             ~/.local/rust
-          key: verus-${{ hashFiles('sce-build/src/formal/toolchain.json', 'scripts/install_rust.sh') }}
+          # What a procedure puts in a place is its own as much as the pins': the
+          # key reads both, as a build machine's tool store does.
+          key: verus-${{ hashFiles('sce-build/src/formal/toolchain.json', 'sce-build/src/formal/install/verus.sh', 'scripts/install_rust.sh') }}
 
       # The release the pins name, read from them as they are compiled in.
       - name: Install the Rust release Verus runs on

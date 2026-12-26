@@ -186,7 +186,9 @@ jobs:
             ~/.cache/sce-gate-containers/formal-seams/home/.local/verus
             ~/.cache/sce-gate-containers/formal-seams/home/.local/cbmc
             ~/.local/rust
-          key: seams-tools-${{ hashFiles('sce-build/src/formal/toolchain.json', 'scripts/install_rust.sh') }}
+          # What a procedure puts in a place is its own as much as the pins': the
+          # key reads both, as a build machine's tool store does.
+          key: seams-tools-${{ hashFiles('sce-build/src/formal/toolchain.json', 'sce-build/src/formal/install/kani.sh', 'sce-build/src/formal/install/verus.sh', 'sce-build/src/formal/install/cbmc.sh', 'scripts/install_rust.sh') }}
 
       # The nightly the pins name, read from them as they are compiled in.
       - name: Install the Rust release Kani runs on

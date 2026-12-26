@@ -125,7 +125,9 @@ jobs:
             ~/.cache/sce-gate-containers/formal-parse/home/.local/apalache
             ~/.cache/sce-gate-containers/formal-parse/home/.local/jdk
             ~/.cache/sce-gate-containers/formal-parse/home/.local/tlc
-          key: tlc-apalache-parse-${{ hashFiles('sce-build/src/formal/toolchain.json', 'sce-build/src/formal/install_tool.sh') }}
+          # What a procedure puts in a place is its own as much as the pins': the
+          # key reads both, as a build machine's tool store does.
+          key: tlc-apalache-parse-${{ hashFiles('sce-build/src/formal/toolchain.json', 'sce-build/src/formal/install/java.sh', 'sce-build/src/formal/install/tlc.sh', 'sce-build/src/formal/install/source_of_commit.sh', 'sce-build/src/formal/install/apalache.sh') }}
 
       - name: Formal parse gate
         run: scripts/gate formal-parse
@@ -187,9 +189,9 @@ jobs:
             ~/.cache/sce-gate-containers/formal-models/home/.local/jdk
             ~/.cache/sce-gate-containers/formal-models/home/.local/tlc
             ~/.cache/sce-gate-containers/formal-models/home/.local/storm
-          # What the installer puts in a place is its own as much as the pins':
-          # the key reads both, as a build machine's `install_inputs` do.
-          key: tlc-apalache-storm-${{ hashFiles('sce-build/src/formal/toolchain.json', 'sce-build/src/formal/install_tool.sh') }}
+          # What a procedure puts in a place is its own as much as the pins': the
+          # key reads both, as a build machine's tool store does.
+          key: tlc-apalache-storm-${{ hashFiles('sce-build/src/formal/toolchain.json', 'sce-build/src/formal/install/java.sh', 'sce-build/src/formal/install/tlc.sh', 'sce-build/src/formal/install/source_of_commit.sh', 'sce-build/src/formal/install/apalache.sh', 'sce-build/src/formal/install/storm.sh') }}
 
       - name: Formal models gate
         env:

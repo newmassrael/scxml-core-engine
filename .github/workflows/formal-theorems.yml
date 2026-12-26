@@ -16,11 +16,11 @@ name: Formal Theorems
 # ## Why a lane of its own
 #
 # It needs the pinned TLAPS, which no other lane does, and which is built from
-# the source its pin names (sce-build/src/formal/install_tool.sh): tens of
+# the source its pin names (sce-build/src/formal/install/tlaps.sh): tens of
 # minutes of OCaml and Isabelle on a cold cache. The gate runs in the host image
 # (tools/ci-images/host, docs/adr/0145), which carries what that build asks of
 # the system, and builds TLAPS there with `sce-codegen formal install` into the
-# image's home, which is cached under a key made of the pins and the installer,
+# image's home, which is cached under a key made of the pins and the procedures,
 # and fetches the pinned Apalache, whose standard module `Variants` a model
 # over the semantics reads through `Values`. The discharges of the proved modules (docs/adr/0179, D5)
 # are cached apart, under a key that moves with what they prove, so a run
@@ -114,8 +114,8 @@ jobs:
 
       # The image's home for this gate, where its `sce-codegen formal install`
       # keeps the Java runtime, the TLC, the Apalache and the TLAPS it admitted
-      # and built. What the installer builds is its own as much as the pins':
-      # the key reads both, as a build machine's `install_inputs` do.
+      # and built. What a procedure puts in a place is its own as much as the
+      # pins': the key reads both, as a build machine's tool store does.
       - name: Restore the Java runtime, TLC, Apalache and TLAPS
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
@@ -124,7 +124,7 @@ jobs:
             ~/.cache/sce-gate-containers/formal-theorems/home/.local/tlc
             ~/.cache/sce-gate-containers/formal-theorems/home/.local/apalache
             ~/.cache/sce-gate-containers/formal-theorems/home/.local/tlaps
-          key: tlc-apalache-tlaps-${{ hashFiles('sce-build/src/formal/toolchain.json', 'sce-build/src/formal/install_tool.sh', 'sce-build/src/formal/tlapm-switch.export') }}
+          key: tlc-apalache-tlaps-${{ hashFiles('sce-build/src/formal/toolchain.json', 'sce-build/src/formal/install/java.sh', 'sce-build/src/formal/install/tlc.sh', 'sce-build/src/formal/install/source_of_commit.sh', 'sce-build/src/formal/install/apalache.sh', 'sce-build/src/formal/install/tlaps.sh', 'sce-build/src/formal/tlapm-switch.export') }}
 
       # The modules proved before (docs/adr/0179, D5), kept apart from the
       # tools: a key of the pins alone is saved once and never again, so the
