@@ -530,22 +530,12 @@ template <typename T> ::std::string sceLogName(const ::std::optional<T> &value) 
 }
 
 {# A `<foreach>` walks the list as it was when the loop began (W3C SCXML 4.6: a
-   shallow copy), so a body that appends to the list does not move it. #}
+   shallow copy), so a body that appends to the list does not move it. One whose
+   body writes no part of the list walks it where it is held, and one that names
+   the position of each element is the runtime's `ListWalk`
+   (`sce/forge/bounded.h`). #}
 template <typename C> C sceCopy(const C &list) {
     return list;
-}
-
-/// The same copy with each element's position, a `uint32` as `len` is: of the
-/// list a variable holds to its bound (`OwnedList`, docs/adr/0086, section 7.4)
-/// and of any other list alike, each read by its index.
-template <typename C> auto sceIndexed(const C &list) {
-    using Element = ::std::decay_t<decltype(list[0])>;
-    ::std::vector<::std::pair<::std::uint32_t, Element>> walked;
-    walked.reserve(list.size());
-    for (::std::uint32_t position = 0; position < list.size(); ++position) {
-        walked.emplace_back(position, list[position]);
-    }
-    return walked;
 }
 
 {% if static_type_defs %}

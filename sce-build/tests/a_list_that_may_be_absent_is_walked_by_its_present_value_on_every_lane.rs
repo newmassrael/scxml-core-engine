@@ -216,23 +216,25 @@ fn python_walks_a_copy_of_the_present_list() {
 /// operand (`CppExpr::as_operand`) since a loop's head and a member read stand beside
 /// it.
 #[test]
-fn cpp_walks_a_copy_of_the_present_list() {
+fn cpp_walks_the_present_list_where_it_is_held() {
     holds(
         "C++",
         &machine(Language::Cpp),
         &[
-            ": sceIndexed((*pendingBatchSentPayload_.spare))) {",
-            "&other : sceCopy((*pendingBatchSentPayload_.spare))) {",
-            "&each : sceCopy((*pendingNotesSentPayload_.names))) {",
-            "&tag : sceCopy((*row.maybe_tags))) {",
-            "&extra : sceCopy((*pendingNotesSentPayload_.spare_rows))) {",
-            "&word : sceCopy((*extra.maybe_tags))) {",
+            "i < (*pendingBatchSentPayload_.spare).size(); ++i) {",
+            "const auto &v = (*pendingBatchSentPayload_.spare)[i];",
+            "&other : (*pendingBatchSentPayload_.spare)) {",
+            "&each : (*pendingNotesSentPayload_.names)) {",
+            "&tag : (*row.maybe_tags)) {",
+            "&extra : (*pendingNotesSentPayload_.spare_rows)) {",
+            "&word : (*extra.maybe_tags)) {",
         ],
         &[
             "pendingBatchSentPayload_.spare.value",
             "pendingNotesSentPayload_.names.value",
             "pendingNotesSentPayload_.spare_rows.value",
-            "sceCopy(row.maybe_tags.value",
+            ": sceCopy(",
+            ": row.maybe_tags.value",
         ],
     );
 }

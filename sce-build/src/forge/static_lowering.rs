@@ -2585,7 +2585,18 @@ pub struct MapLoop {
     pub entry: MapEntry,
 }
 
-/// How a target walks a list variable where it stands
+/// What holds a list a `<foreach>` walks where it stands
+/// ([`StaticTarget::foreach_in_place`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListHolder {
+    /// A list variable of the machine.
+    Variable,
+    /// A place no list variable names (docs/adr/0086, section 6.1): the payload
+    /// of the event, the deployment, an enclosing loop's item, or a list of texts.
+    Place,
+}
+
+/// How a target walks a list where it stands
 /// ([`StaticTarget::foreach_in_place`]): the head that opens the loop, the
 /// statements that open each turn of it and bind its variables, and the head
 /// of the statement that runs a body that ends its block on every path for the
@@ -5086,17 +5097,23 @@ pub trait StaticTarget {
     fn foreach_first(&self, _list: &str, _item: &str, _index: Option<&str>) -> Option<String> {
         None
     }
-    /// The loop a `<foreach>` over the list variable at `list` lowers to when
-    /// no statement of its body, at any depth, writes any part of the list
-    /// ([`Writes::reaches`]): the body cannot change it, so the list as it was
-    /// when the loop began (§scxml-4.6) is the list as it stands, and the loop
-    /// walks it there and makes no copy of it, as a loop over a map nothing in
-    /// its body writes does (docs/adr/0108, D6 item 3). A copy is a whole list
-    /// at its bound, held in the frame of the block that walks it. `item` and
-    /// `index` come as [`Self::foreach_loop`] is handed them. `None` for a
-    /// target that walks a copy either way, which [`Self::foreach_loop`] and
-    /// [`Self::foreach_first`] give.
-    fn foreach_in_place(&self, _list: &str, _item: &str, _index: Option<&str>) -> Option<ListLoop> {
+    /// The loop a `<foreach>` over the list at `list`, which `holder` holds,
+    /// lowers to when no statement of its body, at any depth, writes any part of
+    /// the list or of what it is a part of ([`Writes::touches`]): the body cannot
+    /// change it, so the list as it was when the loop began (§scxml-4.6) is the
+    /// list as it stands, and the loop walks it there and makes no copy of it, as
+    /// a loop over a map nothing in its body writes does (docs/adr/0108, D6 item
+    /// 3). A copy is a whole list at its bound, held in the frame of the block
+    /// that walks it. `item` and `index` come as [`Self::foreach_loop`] is
+    /// handed them. `None` for a target that walks a copy of a list held so
+    /// either way, which [`Self::foreach_loop`] and [`Self::foreach_first`] give.
+    fn foreach_in_place(
+        &self,
+        _list: &str,
+        _holder: ListHolder,
+        _item: &str,
+        _index: Option<&str>,
+    ) -> Option<ListLoop> {
         None
     }
     /// Raise `error.execution` with `message` (§scxml-3.12.2), for `reason`, a
@@ -10291,8 +10308,18 @@ impl StaticTarget for RustTarget<'_> {
     // The positions are counted once, before the first turn, as nothing the
     // body does adds an element or takes one away. The first element alone is
     // bound by the same prologue, under a head that runs nothing for an empty
-    // list.
-    fn foreach_in_place(&self, list: &str, item: &str, index: Option<&str>) -> Option<ListLoop> {
+    // list. A list a place holds is walked as a copy of it.
+    fn foreach_in_place(
+        &self,
+        list: &str,
+        holder: ListHolder,
+        item: &str,
+        index: Option<&str>,
+    ) -> Option<ListLoop> {
+        match holder {
+            ListHolder::Variable => {}
+            ListHolder::Place => return None,
+        }
         let position = Self::loop_position(index.unwrap_or(item));
         let bound = match index {
             None => format!("let _ = &{item};"),
@@ -21215,9 +21242,11 @@ impl StaticTarget for CppTarget<'_> {
         format!("{target}.clear();")
     }
     // The loop walks the list as it was when it began (§scxml-4.6: a shallow
-    // copy), so a body that appends to the list does not move it. The copy is
-    // made by `sceCopy` / `sceIndexed`, declared beside the machine's types, and
-    // lives as long as the loop. The position is a `uint32`, as `len` is.
+    // copy), so a body that appends to the list does not move it. The copy
+    // lives as long as the loop: `sceCopy`, declared beside the machine's types,
+    // makes it, and where the document names the position the forge runtime's
+    // `ListWalk`, which holds it with the position the loop is at. The position
+    // is a `uint32`, as `len` is.
     fn foreach_loop(
         &self,
         list: &str,
@@ -21231,10 +21260,43 @@ impl StaticTarget for CppTarget<'_> {
             ),
             Some(index) => (
                 format!(
-                    "for ([[maybe_unused]] const auto &[{index}, {item}] : sceIndexed({list}))"
+                    "for (::SCE::Forge::ListWalk sceWalk_{item}({list}); sceWalk_{item}.more(); \
+                     sceWalk_{item}.next())"
                 ),
+                format!(
+                    "[[maybe_unused]] const auto {index} = sceWalk_{item}.position(); \
+                     [[maybe_unused]] const auto &{item} = sceWalk_{item}.element();"
+                ),
+            ),
+        })
+    }
+    // A list the body writes no part of is walked where it is held, a variable's
+    // in the machine and a place's in the payload, the deployment or the item
+    // that holds it: each is as large as its bounds (docs/adr/0086, section
+    // 16.12), and each element is read where it lies. The loop counts the
+    // position itself where the document names one. A body that ends its block on
+    // every path stays in the loop, as the templates keep it.
+    fn foreach_in_place(
+        &self,
+        list: &str,
+        _holder: ListHolder,
+        item: &str,
+        index: Option<&str>,
+    ) -> Option<ListLoop> {
+        let (head, prologue) = match index {
+            None => (
+                format!("for ([[maybe_unused]] const auto &{item} : {list})"),
                 String::new(),
             ),
+            Some(index) => (
+                format!("for (::std::uint32_t {index} = 0U; {index} < {list}.size(); ++{index})"),
+                format!("[[maybe_unused]] const auto &{item} = {list}[{index}];"),
+            ),
+        };
+        Some(ListLoop {
+            head,
+            prologue,
+            first: String::new(),
         })
     }
     // The record's code is a member of the enum generated into the embedded
@@ -36887,14 +36949,18 @@ fn lower_action(
             inner.proven = crate::forge::narrowing::loop_entry(&ctx.proven, &action.actions);
             let name = walked.name.as_str();
             let (item_ty, list_ty) = (&walked.item_ty, &walked.list_ty);
-            // A list variable no statement of the body writes is walked where it
-            // stands, by a target that walks one so, and a copy of it is made only
-            // where the body may change it (§scxml-4.6).
-            let in_place = if nested.is_none()
-                && matches!(walked.element, WalkedElement::Variable(_))
-                && !Writes::of_block(&action.actions).reaches(&list)
+            // A list no statement of the body writes, nor anything that holds it,
+            // is walked where it stands, by a target that walks one so, and a copy
+            // of it is made only where the body may change it (§scxml-4.6). The
+            // payload, the deployment and an enclosing loop's item are written by
+            // no statement.
+            let holder = match walked.element {
+                WalkedElement::Variable(_) => ListHolder::Variable,
+                WalkedElement::Place(_) => ListHolder::Place,
+            };
+            let in_place = if nested.is_none() && !Writes::of_block(&action.actions).touches(&list)
             {
-                target.foreach_in_place(name, &item_local, index_local.as_deref())
+                target.foreach_in_place(name, holder, &item_local, index_local.as_deref())
             } else {
                 None
             };

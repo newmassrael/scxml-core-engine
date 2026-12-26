@@ -557,6 +557,22 @@ void a_byte_string_that_may_be_absent_is_read_as_its_bytes() {
     CHECK(!::SCE::Forge::optionalBytes(std::nullopt).has_value(), "and none is absent");
 }
 
+// A walk that names each position goes over the list as it stood when the walk began,
+// whatever is appended to the list meanwhile.
+template <typename Storage> void a_walk_reads_the_list_as_it_stood() {
+    HeldList<Storage> list = HeldList<Storage>::literal({7});
+    int turns = 0;
+    for (::SCE::Forge::ListWalk walk(list); walk.more(); walk.next()) {
+        static_assert(std::is_same<decltype(walk.position()), std::uint32_t>::value, "a position is a uint32");
+        CHECK(walk.position() == 0U && walk.element() == 7, "each element is read with its position");
+        CHECK(list.push(static_cast<std::uint16_t>(walk.element() + 1)), "and the list grows beside the walk");
+        ++turns;
+    }
+    CHECK(turns == 1 && list.size() == 2 && list[1] == 8, "which walks no element added since it began");
+    list.clear();
+    CHECK(!::SCE::Forge::ListWalk(list).more(), "a list of none has no element to stand at");
+}
+
 // The list a callee answers is held by a local with room for it, and a callee
 // that failed hands on its failure and leaves the local as it was.
 void a_list_is_taken_whole_from_an_answer() {
@@ -710,6 +726,8 @@ int main() {
     a_held_text_is_ordered_by_its_bytes<Inline>();
     a_default_of_a_text_outlives_what_computes_it();
     a_byte_string_that_may_be_absent_is_read_as_its_bytes();
+    a_walk_reads_the_list_as_it_stood<Heap>();
+    a_walk_reads_the_list_as_it_stood<Inline>();
     a_list_is_taken_whole_from_an_answer();
     if (failures != 0) {
         std::fprintf(stderr, "%d check(s) failed\n", failures);

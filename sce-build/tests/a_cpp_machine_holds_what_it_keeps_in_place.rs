@@ -123,6 +123,16 @@ const MACHINE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
       <log label="guest" expr="guest"/>
       <log label="title" expr="title"/>
     </transition>
+    <transition event="grow" type="internal">
+      <foreach array="sizes" item="size" index="at">
+        <sce:append target="sizes" expr="size + at + 1"/>
+      </foreach>
+    </transition>
+    <transition event="double" type="internal">
+      <foreach array="sizes" item="size">
+        <sce:append target="sizes" expr="size"/>
+      </foreach>
+    </transition>
     <transition event="tell" type="internal">
       <sce:action name="tell" effect="notice">
         <sce:arg name="name" expr="known ? guest : 'none'"/>
@@ -206,6 +216,29 @@ fn every_place_of_a_machine_names_the_storage_in_it() {
         !code.contains("::SCE::Forge::Heap"),
         "a place of the machine grows, and no deployment names one:\n{code}"
     );
+}
+
+/// A `<foreach>` walks a list where the machine holds it, and a copy of it only where the
+/// body writes it. Red where `CppTarget::foreach_in_place` answers none, and
+/// where a list the body writes is walked in place.
+#[test]
+fn a_loop_copies_the_list_it_walks_only_where_its_body_writes_it() {
+    let documents = tempfile::tempdir().expect("a scratch directory");
+    let out = tempfile::tempdir().expect("a directory to generate into");
+    generate(documents.path(), out.path());
+    let code =
+        std::fs::read_to_string(out.path().join("visit_desk_sm.h")).expect("the machine's header");
+    for needle in [
+        "for (::std::uint32_t at = 0U; at < v_visits.size(); ++at) {",
+        "[[maybe_unused]] const auto &visit = v_visits[at];",
+        "for (::SCE::Forge::ListWalk sceWalk_size(v_sizes); sceWalk_size.more(); \
+         sceWalk_size.next()) {",
+        "[[maybe_unused]] const auto at = sceWalk_size.position(); \
+         [[maybe_unused]] const auto &size = sceWalk_size.element();",
+        "for ([[maybe_unused]] const auto &size : sceCopy(v_sizes)) {",
+    ] {
+        assert!(code.contains(needle), "no `{needle}`:\n{code}");
+    }
 }
 
 /// The program that is the machine's host, and asks it what it holds and where.
@@ -331,6 +364,22 @@ void compared() {
     check(machine.same() && machine.octets() == 6U, "a byte string is compared with either arm of a conditional");
 }
 
+void grown() {
+    Told host;
+    Machine machine(host);
+    starts(machine);
+    turn(machine, "grow");
+    check(machine.sizes().empty(), "a list of none is walked by no turn");
+    check(machine.raiseVisitAsked(1, "atlas", Kept{1, 2, 3}).empty(), "a visit");
+    machine.step();
+    turn(machine, "grow");
+    check(machine.sizes() == std::vector<std::uint32_t>{3, 4}, "a loop walks the list as it was when it began");
+    check(machine.refusals() == 0U, "and no element its body appends");
+    turn(machine, "double");
+    check(machine.sizes() == std::vector<std::uint32_t>{3, 4, 3} && machine.refusals() == 1U,
+          "which it appends within the bound, and the block ends at the element past it");
+}
+
 void hinted() {
     Told host;
     Machine machine(host);
@@ -375,6 +424,7 @@ void sent() {
 int main() {
     kept();
     compared();
+    grown();
     hinted();
     sent();
     return failures == 0 ? 0 : 1;

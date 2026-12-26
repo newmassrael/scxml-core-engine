@@ -309,19 +309,20 @@ fn the_inject_seam_takes_each_field_in_its_type_and_writes_it_as_its_json() {
 }
 
 /// Pinned by the loop over a list a place holds (`walked_place`,
-/// `sce-build/src/forge/static_lowering.rs`) and `CppTarget::foreach_loop`: a
-/// list the payload holds and a list an enclosing loop's item holds are each
-/// walked as the copy the loop begins with.
+/// `sce-build/src/forge/static_lowering.rs`) and `CppTarget::foreach_in_place`: a
+/// list the payload holds and a list an enclosing loop's item holds, which no
+/// statement writes, are each walked where they are held.
 #[test]
 fn the_reads_lower_at_any_depth() {
     let code = reader_machine();
     holds(
         &code,
         &[
-            ": sceIndexed(pendingBatchSentPayload_.items))",
-            "const auto &word : sceCopy(row.tags))",
-            "const auto &cells : sceCopy(pendingBatchSentPayload_.grid))",
-            "const auto &n : sceCopy(cells))",
+            "for (::std::uint32_t i = 0U; i < pendingBatchSentPayload_.items.size(); ++i) {\n",
+            "[[maybe_unused]] const auto &row = pendingBatchSentPayload_.items[i];\n",
+            "const auto &word : row.tags) {",
+            "const auto &cells : pendingBatchSentPayload_.grid) {",
+            "const auto &n : cells) {",
         ],
     );
 }

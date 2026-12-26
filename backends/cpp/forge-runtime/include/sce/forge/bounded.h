@@ -676,6 +676,43 @@ OwnedList<T, Max, Storage> widenedMap(const Bounded<L, Max, Min> &from, F &&map)
     return to;
 }
 
+/// A walk of a list as it stood when the walk began, with the position of each
+/// element, counted from zero: what a machine's `<foreach>` that names the
+/// position walks, where a statement of its body writes the list it walks. It holds its own copy of the list, in the
+/// storage the list has, so nothing the body writes moves it. A list the body writes no part of is walked where it is
+/// held, and needs none.
+template <typename L> class ListWalk {
+public:
+    /// The walk of `list` as it stands now, at its first element.
+    explicit ListWalk(const L &list) : list_(list) {}
+
+    /// Whether the walk stands at an element, and not past the last.
+    [[nodiscard]] bool more() const noexcept {
+        return position_ < list_.size();
+    }
+
+    /// Go on to the element after this one.
+    void next() noexcept {
+        ++position_;
+    }
+
+    /// How many elements come before the one it stands at.
+    [[nodiscard]] std::uint32_t position() const noexcept {
+        return position_;
+    }
+
+    /// The element it stands at, read only; there must be one (`more`).
+    [[nodiscard]] decltype(auto) element() const noexcept {
+        return list_[position_];
+    }
+
+private:
+    L list_;
+    std::uint32_t position_{0U};
+};
+
+template <typename L> ListWalk(const L &) -> ListWalk<L>;
+
 /// `value` with every text, byte string and list it holds in the storage that
 /// grows (`Heap`), each of the bounds it has: a copy of one held in place, and any
 /// other value as it is. What a machine of a test hands a message's template

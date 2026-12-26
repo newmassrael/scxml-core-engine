@@ -10246,8 +10246,9 @@ and 16.12): their elements lie in the machine itself, in the room of the bound, 
 a machine that runs allocates none of them and is as large as the bounds it
 declares. The machine alone grows a list; an append checks the room first and
 computes its value into a local, so a full list or a failed value leaves it as it
-was and ends the block, and a `<foreach>` walks a copy made when the loop began
-(`sceCopy`, `sceIndexed`). A record is a plain struct, `<Machine><Alias>Record`, whose
+was and ends the block, and a `<foreach>` walks a list where it is held, or, where
+its body writes the list, a copy made when the loop began (`sceCopy`, and the
+runtime's `ListWalk` where the document names the position). A record is a plain struct, `<Machine><Alias>Record`, whose
 fields are the schema's in the schema's order; a value is built whole by
 designated initializers, a field is assigned in place after the same
 check-then-write rule as any other target, and a record item of a `<foreach>` is
