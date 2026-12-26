@@ -284,12 +284,13 @@ sce_gate_run_suite() {
 #   sce_gate_tested [--quiet] [--cwd <dir>] [--log <file>] [--first <command>]...
 #           [--report <dir>]... -- <command...>
 #       runs the command as a gate runs a suite, its output shown as it comes
-#       (not with --quiet, for a gate that shows only what it reads out of it)
-#       and kept (in <file>, when the gate reads it afterwards), with the
-#       runner asked for the machine-readable report the reader takes
-#       (`repro.py prepare`: ctest's JUnit, go's -json, pytest's JUnit,
-#       swift's xUnit). When it fails the commands are recorded; its status is
-#       the command's. When it passes, the checks its tests gave up are counted
+#       (not with --quiet, for a gate that shows only what it reads out of it;
+#       of a red ctest run each failed test is then shown,
+#       `_sce_gate_show_failed_ctests`) and kept (in <file>, when the gate
+#       reads it afterwards), with the runner asked for the machine-readable
+#       report the reader takes (`repro.py prepare`: ctest's JUnit, go's
+#       -json, pytest's JUnit, swift's xUnit). When it fails the commands are
+#       recorded; its status is the command's. When it passes, the checks its tests gave up are counted
 #       and are a skip of the gate (`_sce_gate_count_given_up`). `--first` is
 #       what a clean checkout runs before it, and `--report` a directory a
 #       Gradle test task writes its results to.
@@ -389,6 +390,33 @@ _sce_gate_tested_show() {
     fi
 }
 
+# What a red ctest run that was not shown says of its failures, from its log
+# `$1`: for each test that did not pass, ctest's line on it, which says how it
+# ended (`***Failed`, a status other than 0; `***Exception`, the signal;
+# `***Timeout`, the clock), and all the test printed (--output-on-failure), a
+# report of ThreadSanitizer among it; then ctest's summary. Nothing of the log
+# of another runner. A gate that ran its W3C programs so named w3c_cpp_579 as
+# failed on 2026-12-26 and showed neither, and its log went with the machine.
+_sce_gate_show_failed_ctests() {
+    awk '
+        function ended() {
+            if (failed && !printed) print "    (this test printed nothing)"
+            failed = 0
+        }
+        /^ *[0-9]+\/[0-9]+ Test +#[0-9]+: / {
+            ended()
+            failed = /\*\*\*/ && !/\*\*\*Skipped/ && !/\(Disabled\)/
+            printed = 0
+            if (failed) print
+            next
+        }
+        /^ +Start +[0-9]+: / { ended(); next }
+        /^[0-9]+% tests passed, / { ended(); summary = 1 }
+        failed && /[^ \t\r]/ { printed = 1 }
+        failed || summary
+    ' "$1" >&2
+}
+
 sce_gate_tested() {
     local cwd="" log="" dir render="-" since status=0 quiet=0 word
     local -a opts=() prepared=() run=()
@@ -452,6 +480,9 @@ sce_gate_tested() {
         fi
     } || true
     if (( status != 0 )); then
+        if [[ "$quiet" == 1 ]]; then
+            _sce_gate_show_failed_ctests "$log"
+        fi
         sce_gate_repro_from "$log" --dir "$dir" --since "$since" ${opts[@]+"${opts[@]}"} -- "$@"
     else
         _sce_gate_count_given_up "$log" "$quiet"
@@ -1321,8 +1352,8 @@ _sce_gate_cache_value() {
 
 # The command a gate's tests are started under, read by the runs of this file
 # that start a tree's programs (`sce_gate_w3c_cpp_suite`). Empty, but for
-# ThreadSanitizer's programs where the machine lets `sce_gate_tsan_start` turn
-# address randomisation off.
+# ThreadSanitizer's programs, which `sce_gate_tsan_start` has started with its
+# options and, where the machine allows it, with address randomisation off.
 SCE_GATE_RUN_UNDER=()
 
 # Usage: sce_gate_tsan_start <program> <list file> [<argument>...]
@@ -1330,10 +1361,9 @@ SCE_GATE_RUN_UNDER=()
 # Hold <program> to being ThreadSanitizer's, find how this machine starts one,
 # and leave the list of the cases it holds in <list file>: the program is asked
 # for `--gtest_list_tests` with the arguments given (a `--gtest_filter`, say).
-# Exports TSAN_OPTIONS and sets SCE_GATE_RUN_UNDER for every program of the
-# tree, since the reason a program cannot start is the machine's and not the
-# program's. Ends the gate with 3 (it cannot run) when ThreadSanitizer cannot
-# start here at all.
+# Sets SCE_GATE_RUN_UNDER for every program of the tree, since the reason a
+# program cannot start is the machine's and not the program's. Ends the gate
+# with 3 (it cannot run) when ThreadSanitizer cannot start here at all.
 sce_gate_tsan_start() {
     local program="$1" list="$2"
     shift 2
@@ -1351,8 +1381,10 @@ sce_gate_tsan_start() {
 
     # halt_on_error: the first race ends the program, non-zero, with its report.
     # ignore_noninstrumented_modules: the system's libraries are not built with
-    # ThreadSanitizer, and their accesses are not the engine's.
-    export TSAN_OPTIONS="halt_on_error=1:second_deadlock_stack=1:ignore_noninstrumented_modules=1"
+    # ThreadSanitizer, and their accesses are not the engine's. A part of the
+    # command the tests are started under, so that the command a red gate ends
+    # with starts the one test that failed with them too.
+    local options="TSAN_OPTIONS=halt_on_error=1:second_deadlock_stack=1:ignore_noninstrumented_modules=1"
 
     # WHERE ThreadSanitizer CAN START. Its runtime keeps its shadow memory at
     # fixed addresses and refuses to start when the kernel has placed a mapping
@@ -1396,13 +1428,14 @@ sce_gate_tsan_start() {
             sce_gate_cannot_run "this kernel randomises mmap with $rnd_bits bits (vm.mmap_rnd_bits), more than ThreadSanitizer's runtime knows, so some of its programs would not start, and this machine will not turn address randomisation off for them (setarch -R, above). Nothing is claimed about the tree; run the gate where vm.mmap_rnd_bits is at most 28, or where setarch -R is allowed."
         fi
     fi
-    ${SCE_GATE_RUN_UNDER[@]+"${SCE_GATE_RUN_UNDER[@]}"} "$program" --gtest_list_tests "$@" >"$list" 2>&1 || {
-        cat "$list" >&2
-        sce_gate_fail "$program did not list its cases"
-    }
     if (( ${#SCE_GATE_RUN_UNDER[@]} )); then
         sce_gate_step "ThreadSanitizer's programs start with address randomisation off; the cases run under setarch -R"
     fi
+    SCE_GATE_RUN_UNDER+=(env "$options")
+    "${SCE_GATE_RUN_UNDER[@]}" "$program" --gtest_list_tests "$@" >"$list" 2>&1 || {
+        cat "$list" >&2
+        sce_gate_fail "$program did not list its cases"
+    }
 }
 
 # ── The C++ W3C programs of one tree ──────────────────────────────────
@@ -1495,8 +1528,10 @@ sce_gate_w3c_cpp_suite() {
     # Through `sce_gate_tested`, so a red run ends with the one test number to
     # rerun (its program built alone, `ctest -R '^w3c_cpp_<n>$'`).
     # Under what the gate starts its tests under (SCE_GATE_RUN_UNDER, empty
-    # but where ThreadSanitizer needs address randomisation off), which ctest
-    # and every program it starts inherit.
+    # but for ThreadSanitizer's programs), which ctest and every program it
+    # starts inherit. Of a red run each test that failed is shown there, with
+    # ctest's summary, before anything below judges the reports: a program that
+    # died wrote none, and only what it printed says of what.
     sce_gate_tested --quiet --log "$log" -- ${SCE_GATE_RUN_UNDER[@]+"${SCE_GATE_RUN_UNDER[@]}"} \
         env SPDLOG_LEVEL="${SPDLOG_LEVEL:-off}" \
         ctest --test-dir "$dir" -L w3c_cpp ${selection[@]+"${selection[@]}"} \
@@ -1520,8 +1555,9 @@ sce_gate_w3c_cpp_suite() {
         esac
     done
 
+    # Where no test failed, what ctest said last tells why the run is short.
     if (( SCE_GATE_W3C_EXECUTED != expected )); then
-        sed -n '/tests passed,/,$p' "$log" >&2
+        (( ${#failed[@]} > 0 )) || tail -n 30 "$log" >&2
         sce_gate_fail "ran $SCE_GATE_W3C_EXECUTED of the $expected test(s) of $what (full log: $log)"
     fi
 
@@ -1536,14 +1572,12 @@ sce_gate_w3c_cpp_suite() {
         --tests "$tests_file" --out "$report/w3c_test_results.xml" ${whole[@]+"${whole[@]}"})" \
         || collect_status=$?
     if (( collect_status != 0 )); then
-        sed -n '/tests passed,/,$p' "$log" >&2
         sce_gate_fail "the W3C programs of $what did not report every fixture of their test numbers once on each engine (above; full log: $log)"
     fi
     sce_gate_judge_w3c_report "$report/w3c_test_results.xml" "$log" "$w3c_status" "${cases:-0}"
 
     if grep -qx ComprehensiveInteractiveTests "$tests_file"; then
         if (( interactive_failed )); then
-            sed -n '/tests passed,/,$p' "$log" >&2
             sce_gate_fail "the interactive suite failed in $what (full log: $log)"
         fi
         local passed
@@ -1554,7 +1588,7 @@ sce_gate_w3c_cpp_suite() {
     fi
 
     if (( ${#others[@]} > 0 )) || (( status != 0 && ${#failed[@]} == 0 )); then
-        sed -n '/tests passed,/,$p' "$log" >&2
+        (( ${#failed[@]} > 0 )) || tail -n 30 "$log" >&2
         sce_gate_fail "ctest exited $status for $what${others[0]:+ (failed: ${others[*]})} (full log: $log)"
     fi
 }

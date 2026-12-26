@@ -153,7 +153,6 @@ sce_gate_tested --quiet --log "$LOG" -- ctest --test-dir "$SCE_WASM_BUILD_DIR" \
       --output-on-failure --no-tests=error -j "$(sce_build_jobs)" \
     || ctest_status=$?
 if (( ctest_status != 0 )); then
-    sed -n '/tests passed,/,$p' "$LOG" >&2
     sce_gate_fail "the ctest suite failed under Node${SHARD_PLAN:+ in shard $SCE_CPP_SUITE_WASM_SHARD} (full log: $LOG)"
 fi
 
