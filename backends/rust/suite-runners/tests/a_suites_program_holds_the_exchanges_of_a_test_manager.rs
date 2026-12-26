@@ -5,7 +5,10 @@
 //! (docs/adr/0247), and held to the exchanges written by hand under
 //! `sce-build/tests/fixtures/test_run_exchanges/`, which
 //! `sce-repository-tests/tests/a_test_run_exchange_is_held_to_its_wire_schemas.rs`
-//! describes and holds to the schemas and to one another.
+//! describes and holds to the schemas and to one another. A program with no
+//! system adapter is the suite's own runner; one with an adapter is
+//! `src/bin/scripted_adapter_runner.rs`, which does what an exchange says of its
+//! adapter, or what a live link does.
 //!
 //! What a program writes is what the exchange holds, line for line, but for what
 //! is of the program and of the day: `hello`'s `backend`, `generator` and
@@ -28,8 +31,8 @@ use serde_json::{json, Value};
 const AT_MOST: Duration = Duration::from_secs(60);
 
 /// The program of the suite `suite`, which has no system adapter.
-fn program(suite: &str) -> &'static str {
-    match suite {
+fn program_of(suite: &str) -> Command {
+    Command::new(match suite {
         "bench_suite" => env!("CARGO_BIN_EXE_bench_suite_runner"),
         "boundary_suite" => env!("CARGO_BIN_EXE_boundary_suite_runner"),
         "job_suite" => env!("CARGO_BIN_EXE_job_suite_runner"),
@@ -37,7 +40,14 @@ fn program(suite: &str) -> &'static str {
         "runtime_suite" => env!("CARGO_BIN_EXE_runtime_suite_runner"),
         "unreadable_octets_suite" => env!("CARGO_BIN_EXE_unreadable_octets_suite_runner"),
         other => panic!("no program of the suite {other} is known here"),
-    }
+    })
+}
+
+/// The program whose system adapter does what the script `script` says.
+fn scripted(script: &str) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_scripted_adapter_runner"));
+    command.env("SCE_SCRIPTED_ADAPTER", script);
+    command
 }
 
 /// A program a manager has started.
@@ -52,14 +62,19 @@ struct Started {
 }
 
 impl Started {
-    fn of(suite: &str) -> Self {
-        let mut process = Command::new(program(suite))
-            .arg("--managed")
+    /// The program of `command`, started for one exchange.
+    fn managed(mut command: Command) -> Self {
+        command.arg("--managed");
+        Started::by(command)
+    }
+
+    fn by(mut command: Command) -> Self {
+        let mut process = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .unwrap_or_else(|e| panic!("the program of {suite} starts: {e}"));
+            .unwrap_or_else(|e| panic!("{command:?} starts: {e}"));
         let mut output = BufReader::new(process.stdout.take().expect("a piped output"));
         let (says, lines) = mpsc::channel();
         std::thread::spawn(move || loop {
@@ -211,18 +226,23 @@ fn frame(exchange: &str, line: &str) -> Value {
     frame
 }
 
-/// Every exchange a suite's program writes with no system adapter, said by the
-/// program itself: what a suite takes, what it refuses, and each end a run has
-/// that a recorded trace leads to.
+/// Every exchange a suite's program writes, said by the program itself: what a
+/// suite takes, what it refuses, and each end a run has, that a recorded trace
+/// leads to or a system adapter.
 #[test]
-fn a_program_with_no_adapter_says_what_its_exchanges_say() {
+fn a_suites_program_says_what_its_exchanges_say() {
     let mut held = BTreeSet::new();
     for exchange in exchanges() {
-        if exchange.text("writer") != "suite" || exchange.text("adapter") != "none" {
-            continue;
-        }
         let name = &exchange.name;
-        let mut program = Started::of(exchange.text("suite"));
+        match exchange.text("writer") {
+            "suite" => {}
+            "stand-in" => continue,
+            other => panic!("{name}: '{other}' is no writer of an exchange"),
+        }
+        let mut program = Started::managed(match exchange.text("adapter") {
+            "none" => program_of(exchange.text("suite")),
+            _ => scripted(name),
+        });
         let lines = exchange.held_with(&mut program);
         let (status, complaints) = program.ended();
         for line in &lines {
@@ -238,7 +258,11 @@ fn a_program_with_no_adapter_says_what_its_exchanges_say() {
         let frames = |lines: &[String]| -> Vec<Value> {
             lines.iter().map(|line| frame(name, line)).collect()
         };
-        assert_eq!(frames(&lines), frames(&exchange.stdout), "{name}");
+        assert_eq!(
+            frames(&lines),
+            frames(&exchange.stdout),
+            "{name}: {complaints}"
+        );
         assert_eq!(
             status.code().map(i64::from),
             exchange.index["exit"]["status"].as_i64(),
@@ -246,9 +270,14 @@ fn a_program_with_no_adapter_says_what_its_exchanges_say() {
         );
         held.insert(exchange.name);
     }
-    // One of each kind of request, so a run of this test that found none of them
-    // is no pass.
-    for name in ["describes_the_suite", "accepts_a_campaign", "passes"] {
+    // One of each kind of request, and one with an adapter, so a run of this test
+    // that found none of them is no pass.
+    for name in [
+        "describes_the_suite",
+        "accepts_a_campaign",
+        "passes",
+        "is_stopped_by_a_request",
+    ] {
         assert!(held.contains(name), "{name} is held: {held:?}");
     }
 }
@@ -270,7 +299,7 @@ fn is_a_digest(value: &Value) -> bool {
 fn a_program_says_which_runtime_and_which_documents_it_is_of() {
     let mut of_suite = BTreeSet::new();
     for suite in ["bench_suite", "job_suite"] {
-        let mut program = Started::of(suite);
+        let mut program = Started::managed(program_of(suite));
         let line = program.line().expect("a program speaks first");
         let hello: Value = serde_json::from_str(&line).expect("a frame is JSON");
         assert_eq!(hello["kind"], "hello");
@@ -289,4 +318,135 @@ fn a_program_says_which_runtime_and_which_documents_it_is_of() {
         assert!(!complaints.is_empty(), "a person is told why");
     }
     assert_eq!(of_suite.len(), 2, "two suites are two sets of documents");
+}
+
+/// The request to run `answers_the_job` with no value given.
+const RUN: &str = "{\"parameters\":{},\"protocol\":\"sce-test-run.v1\",\"request\":\"run\",\
+                   \"test_case\":\"answers_the_job\",\"world\":[]}";
+
+/// The frames after `hello` of a run of `answers_the_job` whose adapter does
+/// what `script` says, all of them read, and what the program wrote to its
+/// standard error. Its input stays open until it has ended.
+fn ran(script: &str) -> (Vec<Value>, String) {
+    let mut program = Started::managed(scripted(script));
+    program.write(RUN);
+    let lines: Vec<String> = std::iter::from_fn(|| program.line()).collect();
+    let (status, complaints) = program.ended();
+    assert_eq!(status.code(), Some(0), "{script}: {complaints}");
+    let mut frames = lines.iter().map(|line| {
+        serde_json::from_str::<Value>(line).unwrap_or_else(|e| panic!("{script}: {e}: {line}"))
+    });
+    assert_eq!(frames.next().expect("a first frame")["kind"], "hello");
+    (frames.collect(), complaints)
+}
+
+/// The instant of each message that crossed, by the way it went.
+fn crossings<'f>(frames: &'f [Value], direction: &str) -> Vec<&'f str> {
+    frames
+        .iter()
+        .filter(|frame| frame["direction"] == direction)
+        .map(|frame| frame["crossing"]["at"].as_str().expect("an instant"))
+        .collect()
+}
+
+/// docs/adr/0247, D11: what an adapter prints, or a process it starts, reaches the
+/// standard error and leaves the stream of the frames whole; and whichever of them
+/// reads the standard input finds its end, and does not wait for a stop that is
+/// not for it.
+#[cfg(unix)]
+#[test]
+fn what_an_adapter_or_its_child_prints_is_no_part_of_the_stream() {
+    let (frames, complaints) = ran("prints_and_starts_a_child");
+    let end = frames.last().expect("a last frame");
+    assert_eq!(end["verdict"], "pass", "{end}");
+    let count = |kind: &str| frames.iter().filter(|frame| frame["kind"] == kind).count();
+    assert_eq!(end["records"], count("record").to_string());
+    assert_eq!(end["crossings"], count("crossing").to_string());
+    for printed in [
+        "the adapter prints",
+        "the adapter read 0 bytes",
+        "a child prints",
+        "a child read to the end",
+    ] {
+        assert!(complaints.contains(printed), "{printed}: {complaints}");
+    }
+}
+
+/// docs/adr/0247, D10: an input that arrives on the machine's clock while a timer
+/// runs is taken at the instant it arrived at, and not when the timer expires.
+#[test]
+fn an_input_is_taken_at_the_instant_it_arrived_at() {
+    let (frames, complaints) = ran("hears_an_answer_on_a_thread");
+    assert_eq!(frames.last().expect("a last frame")["verdict"], "pass");
+    let taken = crossings(&frames, "input");
+    let [at] = taken.as_slice() else {
+        panic!("one answer is taken: {taken:?}");
+    };
+    assert!(
+        complaints.contains(&format!("arrived at {at}\n")),
+        "taken at {at}: {complaints}"
+    );
+    // The answer took 30 ms, and the timer that ran is of a second.
+    let at: u64 = at.parse().expect("a count of microseconds");
+    assert!((30_000..1_000_000).contains(&at), "{at}");
+}
+
+/// docs/adr/0247, D6: what the system under test does to a link is its behaviour.
+/// A message to a peer that refuses the link in the middle of a run, or that has
+/// closed it, has crossed, and the test case has the verdict it comes to with no
+/// answer.
+#[test]
+fn a_message_the_peer_does_not_take_leaves_the_test_case_its_verdict() {
+    for script in [
+        "is_refused_in_the_middle_of_a_run",
+        "sends_to_a_link_its_peer_has_closed",
+    ] {
+        let (frames, complaints) = ran(script);
+        let end = frames.last().expect("a last frame");
+        assert_eq!(end["verdict"], "fail", "{script}: {end}: {complaints}");
+        assert_eq!(crossings(&frames, "output"), ["0"], "{script}");
+        assert_eq!(crossings(&frames, "input").len(), 0, "{script}");
+        assert!(
+            complaints.contains("the peer took nothing"),
+            "{script}: {complaints}"
+        );
+    }
+}
+
+/// docs/adr/0247, D6: a link that is refused before the test case has started is
+/// the test bed's: there is no test case yet that could judge it.
+#[test]
+fn a_link_refused_before_the_test_case_is_a_failure_of_the_test_system() {
+    let (frames, _) = ran("is_refused_before_the_test_case");
+    assert_eq!(frames.len(), 1, "nothing of the test case is said");
+    assert_eq!(frames[0]["outcome"], "failed");
+    assert_eq!(frames[0]["failure"]["class"], "test-link-unavailable");
+    assert_eq!(frames[0]["failure"]["system_port"], "sut");
+}
+
+/// docs/adr/0247, D5: a manager that is killed has asked for nothing, and the run
+/// it started ends all the same. The adapter of this one leaves its wait by the
+/// stop of its run alone.
+#[test]
+fn a_run_whose_manager_is_killed_ends() {
+    let program = env!("CARGO_BIN_EXE_scripted_adapter_runner");
+    let mut manager = Command::new(env!("CARGO_BIN_EXE_manager_that_is_killed"));
+    manager.args([program, RUN]);
+    manager.env("SCE_SCRIPTED_ADAPTER", "outlives_its_manager");
+    let mut manager = Started::by(manager);
+    // The last record before the run waits.
+    loop {
+        let line = manager.line().expect("the run waits and does not end");
+        if frame("outlives_its_manager", &line)["record"]["kind"] == "timer-started" {
+            break;
+        }
+    }
+    manager
+        .process
+        .kill()
+        .expect("the manager is a child of this");
+    // The program has the manager's standard error for its own, so this is the
+    // end of both.
+    let (status, complaints) = manager.ended();
+    assert!(!status.success(), "the manager was killed: {complaints}");
 }
