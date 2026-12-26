@@ -1404,8 +1404,12 @@ size_t InvokeExecutor::cancelInvokesForSession(const std::string &sessionId) {
         return 0;
     }
 
+    // Taken off the tracking before the first cancel: each one takes the id it
+    // cancelled out of what is tracked, and would move the list under this walk.
+    const std::vector<std::string> invokeIds = std::move(sessionIt->second);
+    sessionInvokes_.erase(sessionIt);
+
     size_t cancelledCount = 0;
-    const auto &invokeIds = sessionIt->second;
 
     SCE_LOG_DEBUG("InvokeExecutor: Cancelling {} invokes for session: {}", invokeIds.size(), sessionId);
 
@@ -1414,9 +1418,6 @@ size_t InvokeExecutor::cancelInvokesForSession(const std::string &sessionId) {
             cancelledCount++;
         }
     }
-
-    // Remove session tracking
-    sessionInvokes_.erase(sessionIt);
 
     SCE_LOG_INFO("InvokeExecutor: Cancelled {}/{} invokes for session: {}", cancelledCount, invokeIds.size(),
                  sessionId);
