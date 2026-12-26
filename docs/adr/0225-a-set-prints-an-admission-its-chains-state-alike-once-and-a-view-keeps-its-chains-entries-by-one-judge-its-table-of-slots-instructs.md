@@ -1254,7 +1254,27 @@ of them are the first turn a second time.
   consumer's image whose listing was read holds one chain of that shape, and nothing for it to share with.
 - **What it gives back.** By the listing 591 and 518 bytes in the two walks of that consumer, an estimate until it
   builds them. The first entry of a chain is read by the steps it was, so a frame of few entries is read in as many
-  instructions.
+  instructions. In the probe's own image at that profile the read of the message by the document's set gave back 551
+  bytes, the walk its chains share 63 and the text of the whole 6,621 (96,450 to 89,829); the plain read did not move.
+- **What stands eight bytes from its bound, and what moves it.** The read of the message by the document's own set is
+  now 1,286 bytes larger than the plain read at the consumer's profile, where the relation of the eleventh amendment
+  allows 1,294; at thumbv7em it is 584 of 976. The allowance is no figure anybody chose. It is the size of the walk out
+  of line in the same image, once for the one chain the build names, so it falls when that walk does. The 1,286 stand
+  in one function whole, the one that holds the message's sites and the loop in place (5,219 bytes to 3,933): that loop,
+  less the call the plain read makes at its site, and what a call of the one walk costs more or less than a call of the
+  other at the seven other sites. How the 1,286 divide over these has not been read.
+  - The loop and the walk are one source, so a change of the walk moves both sides, and not by as much: this amendment
+    took 551 bytes from the one and 63 from the other.
+  - A loop held twice, or one at a chain nobody named, passes the bound by hundreds of bytes. That is what the relation
+    is for, and the cause is taken away, as here.
+  - A few bytes past it can come from three things that are no loop too many: the walk became smaller by what a loop in
+    place cannot use, such as a shorter entry and exit of the function; the loop spills more registers in the large
+    function it stands in; or another release of the compiler lays either out otherwise. That a loop in place is no
+    longer than the walk is what we expect of a compiler, and no law.
+  - **Nothing here is widened.** The relation has no term for slack, and one added would hide as much of the next loop
+    held twice. Whoever meets the refusal reads first which side moved, by the reads and the walk pinned in
+    `message.budget`, and then the listing. Where the loop grew, what made it grow goes. Where only the walk shrank or
+    the compiler changed, the expectation no longer holds, and an amendment states another from the listing.
 
 No verdict moves, no byte a codec reads or writes, and no generated text.
 
