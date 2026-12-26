@@ -1824,7 +1824,7 @@ fn lower_byte_views(expr: &mut TypedExpr, ctx: &TypeCtx<'_>) {
             return;
         }
     }
-    for child in expr_children_mut(expr) {
+    for child in expr.children_mut() {
         lower_byte_views(child, ctx);
     }
 }
@@ -5438,7 +5438,8 @@ fn reject_call_argument_mismatches(
             json_object::judge_member_read(callee, args, source)?;
         }
     }
-    for (child, ctx) in expr_children(expr)
+    for (child, ctx) in expr
+        .children()
         .into_iter()
         .zip(reading::of_children(expr, ctx))
     {
@@ -5716,7 +5717,7 @@ fn reject_unserved_text_tests(expr: &TypedExpr, target: ExprTarget) -> Result<()
             .at(callee.span.clone()));
         }
     }
-    for child in expr_children(expr) {
+    for child in expr.children() {
         reject_unserved_text_tests(child, target)?;
     }
     Ok(())
@@ -5756,7 +5757,7 @@ fn reject_unserved_text_reads(expr: &TypedExpr, target: ExprTarget) -> Result<()
             .at(expr.span.clone()));
         }
     }
-    for child in expr_children(expr) {
+    for child in expr.children() {
         reject_unserved_text_reads(child, target)?;
     }
     Ok(())
@@ -12128,7 +12129,8 @@ fn reject_unknown_callees(expr: &TypedExpr, ctx: &TypeCtx<'_>) -> Result<(), Ref
             }
         }
     }
-    for (child, ctx) in expr_children(expr)
+    for (child, ctx) in expr
+        .children()
         .into_iter()
         .zip(reading::of_children(expr, ctx))
     {
@@ -12216,7 +12218,8 @@ fn reject_unknown_names(expr: &TypedExpr, ctx: &TypeCtx<'_>) -> Result<(), Refus
         }
         _ => {}
     }
-    for (child, ctx) in expr_children(expr)
+    for (child, ctx) in expr
+        .children()
         .into_iter()
         .zip(reading::of_children(expr, ctx))
     {
@@ -12688,7 +12691,7 @@ fn lower_enum_variant_refs(
             }
         }
     }
-    for child in expr_children_mut(expr) {
+    for child in expr.children_mut() {
         lower_enum_variant_refs(child, ctx, target)?;
     }
     Ok(())
@@ -12764,7 +12767,7 @@ fn lower_string_concatenation(expr: &mut TypedExpr, ctx: &TypeCtx<'_>, joins: &J
             }
         }
     }
-    for child in expr_children_mut(expr) {
+    for child in expr.children_mut() {
         lower_string_concatenation(child, ctx, joins);
     }
 }
@@ -12813,7 +12816,7 @@ fn bound_rust_normal_forms(
     source: &str,
 ) -> Result<(), Refusal> {
     let readings = reading::of_children(expr, ctx);
-    for (child, ctx) in expr_children_mut(expr).into_iter().zip(readings) {
+    for (child, ctx) in expr.children_mut().into_iter().zip(readings) {
         bound_rust_normal_forms(child, &ctx, source)?;
     }
     let ExprKind::Call { callee, args, .. } = &mut expr.kind else {
@@ -12856,7 +12859,7 @@ fn bound_rust_regexp_tests(
     source: &str,
 ) -> Result<(), Refusal> {
     let readings = reading::of_children(expr, ctx);
-    for (child, ctx) in expr_children_mut(expr).into_iter().zip(readings) {
+    for (child, ctx) in expr.children_mut().into_iter().zip(readings) {
         bound_rust_regexp_tests(child, &ctx, source)?;
     }
     let ExprKind::Call { callee, args, .. } = &mut expr.kind else {
@@ -12902,7 +12905,7 @@ fn lower_regexp_makes(
     source: &str,
 ) -> Result<(), Refusal> {
     let readings = reading::of_children(expr, ctx);
-    for (child, ctx) in expr_children_mut(expr).into_iter().zip(readings) {
+    for (child, ctx) in expr.children_mut().into_iter().zip(readings) {
         lower_regexp_makes(child, &ctx, target, source)?;
     }
     let ExprKind::Call {
@@ -13301,7 +13304,7 @@ fn round_singles_in(expr: &mut TypedExpr, expected: InferredType, callee: &str) 
             round_singles_in(alternate, real(expected), callee);
         }
         _ => {
-            for child in expr_children_mut(expr) {
+            for child in expr.children_mut() {
                 round_singles_in(child, InferredType::Unknown, callee);
             }
         }
@@ -13378,32 +13381,6 @@ fn concat_part_bound(part: &TypedExpr, ctx: &TypeCtx<'_>) -> Option<usize> {
     }
 }
 
-/// Every sub-expression of `expr`, in source order, mutably — the twin of
-/// [`expr_children`] for passes that rewrite the tree.
-fn expr_children_mut(expr: &mut TypedExpr) -> Vec<&mut TypedExpr> {
-    match &mut expr.kind {
-        ExprKind::Binary { left, right, .. } => vec![left, right],
-        ExprKind::Unary { operand, .. } => vec![operand],
-        ExprKind::Conditional {
-            condition,
-            consequent,
-            alternate,
-        } => vec![condition, consequent, alternate],
-        ExprKind::Call { callee, args, .. } => {
-            let mut v = vec![&mut **callee];
-            v.extend(args.iter_mut());
-            v
-        }
-        ExprKind::Index { object, index } => vec![object, index],
-        ExprKind::Member { object, .. } => vec![&mut **object],
-        ExprKind::BytesView { source, len } => match len {
-            Some(l) => vec![source, l],
-            None => vec![&mut **source],
-        },
-        _ => Vec::new(),
-    }
-}
-
 /// A read of another output of a transform → the call of that output's own
 /// function ([`TypeCtx::output_calls`]), a call node typed as the output was.
 ///
@@ -13443,7 +13420,7 @@ fn lower_output_reads(ast: &mut TypedExpr, ctx: &TypeCtx<'_>) {
         }
         return;
     }
-    for child in expr_children_mut(ast) {
+    for child in ast.children_mut() {
         lower_output_reads(child, ctx);
     }
 }
@@ -13482,7 +13459,7 @@ pub(crate) fn lower_previous(ast: &mut TypedExpr, ctx: &TypeCtx<'_>) {
         ast.kind = ExprKind::Ident(param.to_string());
         return;
     }
-    for child in expr_children_mut(ast) {
+    for child in ast.children_mut() {
         lower_previous(child, ctx);
     }
 }
@@ -13514,7 +13491,7 @@ fn is_bytes_eq_builtin(callee: &TypedExpr, ctx: &TypeCtx<'_>) -> bool {
 /// arguments its signature declares.
 fn lower_bytes_eq(ast: &mut TypedExpr, ctx: &TypeCtx<'_>) {
     let readings = reading::of_children(ast, ctx);
-    for (child, ctx) in expr_children_mut(ast).into_iter().zip(readings) {
+    for (child, ctx) in ast.children_mut().into_iter().zip(readings) {
         lower_bytes_eq(child, &ctx);
     }
     let ExprKind::Call { callee, args, .. } = &mut ast.kind else {
@@ -13541,7 +13518,7 @@ fn lower_bytes_eq(ast: &mut TypedExpr, ctx: &TypeCtx<'_>) {
 /// instead (`exact_integers` is how the two are told apart), and keeps refusing a
 /// constant.
 fn bytes_literals_as_text(expr: &mut TypedExpr) {
-    for child in expr_children_mut(expr) {
+    for child in expr.children_mut() {
         bytes_literals_as_text(child);
     }
     if let ExprKind::BytesLit { bytes } = &expr.kind {
@@ -13560,7 +13537,7 @@ fn bytes_literals_as_text(expr: &mut TypedExpr) {
 /// expression `<held>` is. A guard over a payload receives no failure, keeps its
 /// operand as it was, and is read as the sibling it names.
 fn views_for_bytes_equality(expr: &mut TypedExpr) {
-    for child in expr_children_mut(expr) {
+    for child in expr.children_mut() {
         views_for_bytes_equality(child);
     }
     let ExprKind::Binary {
@@ -13671,31 +13648,6 @@ fn cpp_lent_bytes(arg: &mut TypedExpr) {
         &format!("{CPP_SPAN}<const std::uint8_t>"),
         InferredType::Bytes,
     );
-}
-
-/// Every sub-expression of `expr`, in source order.
-pub(crate) fn expr_children(expr: &TypedExpr) -> Vec<&TypedExpr> {
-    match &expr.kind {
-        ExprKind::Binary { left, right, .. } => vec![left, right],
-        ExprKind::Unary { operand, .. } => vec![operand],
-        ExprKind::Conditional {
-            condition,
-            consequent,
-            alternate,
-        } => vec![condition, consequent, alternate],
-        ExprKind::Call { callee, args, .. } => {
-            let mut v = vec![&**callee];
-            v.extend(args.iter());
-            v
-        }
-        ExprKind::Index { object, index } => vec![object, index],
-        ExprKind::Member { object, .. } => vec![&**object],
-        ExprKind::BytesView { source, len } => match len {
-            Some(l) => vec![source, l],
-            None => vec![&**source],
-        },
-        _ => Vec::new(),
-    }
 }
 
 /// The C++ expression `expr` is where a value of `expected` is wanted.
@@ -21262,6 +21214,38 @@ mod tests {
             tp_with("tenth > 0.1", ExprTarget::Python, &ctx),
             "tenth > sce_algorithm.to_f32(0.1)"
         );
+    }
+
+    /// `max` is a total operation, and `+` in the body of a `may-fail`
+    /// algorithm a checked one: a comparison either holds compares singles, as
+    /// one an operator holds does.
+    #[test]
+    fn a_comparison_inside_a_total_or_a_checked_operation_compares_singles() {
+        let total = single_ctx();
+        let mut checked = single_ctx();
+        checked.receives_failures = true;
+        for (target, compared) in [
+            (ExprTarget::Python, "tenth > sce_algorithm.to_f32(0.1)"),
+            (ExprTarget::Js, "tenth > $SceStatic.Math.fround(0.1)"),
+        ] {
+            for (expr, ctx) in [
+                ("max(tenth > 0.1 ? 1 : 0, n)", &total),
+                ("n + (tenth > 0.1 ? 1 : 0)", &checked),
+            ] {
+                let text = transpile_typed(
+                    expr,
+                    target,
+                    ctx,
+                    &empty_renames(),
+                    InferredType::Int {
+                        signed: false,
+                        bits: 32,
+                    },
+                )
+                .unwrap();
+                assert!(text.contains(compared), "{target:?}: `{expr}`: {text}");
+            }
+        }
     }
 
     #[test]
