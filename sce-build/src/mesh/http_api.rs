@@ -587,7 +587,7 @@ mod tests {
     }
 
     /// The three keys every binding of the transport writes.
-    const REQUIRED: &str = "listen: 127.0.0.1:8080\npath: /api/v1\nauthenticator: bearer\n";
+    const REQUIRED: &str = "listen: 127.0.0.1:9080\npath: /api/v1\nauthenticator: bearer\n";
 
     /// Each key is read into the state, and one that is absent by its default; the limiters of a
     /// client's name are off whatever `rate:` says. Red if a key is dropped, or a default is
@@ -608,7 +608,7 @@ mod tests {
         };
         assert_eq!(
             (listen.as_str(), path.as_str()),
-            ("127.0.0.1:8080", "/api/v1")
+            ("127.0.0.1:9080", "/api/v1")
         );
         assert_eq!((max_body_bytes, answer_ms), (1_048_576, 10_000));
         assert_eq!(rate.address, HttpsRates::DEFAULT.address);
@@ -723,8 +723,8 @@ topology:
     fn a_keyed_pool_is_served_to_a_client_that_is_no_machine() {
         let served = format!(
             "{POOL}{}{}",
-            door("#requester", "127.0.0.1:8080", ""),
-            door("#other", "127.0.0.1:8081", "")
+            door("#requester", "127.0.0.1:9080", ""),
+            door("#other", "127.0.0.1:9081", "")
         );
         let cfg = parse_deploy_str(&deployment(&served, "")).expect("two doors of one pool");
         assert!(serves(&cfg.topology["cloud"].machines["steward"]));
@@ -735,9 +735,9 @@ topology:
     /// on its key at fault. Red if one of the checks of `validate_bindings` is dropped.
     #[test]
     fn a_binding_the_deployment_leaves_nothing_to_serve_is_refused() {
-        let client = door("#requester", "127.0.0.1:8080", "");
+        let client = door("#requester", "127.0.0.1:9080", "");
         let accepts = "        bindings:\n          \"#steward\": { transport: https, listen: \
-                       \"127.0.0.1:8080\", authenticator: bearer }\n";
+                       \"127.0.0.1:9080\", authenticator: bearer }\n";
         for (yaml, at, key, said) in [
             (
                 deployment(&format!("        bindings:\n{client}"), ""),
@@ -747,7 +747,7 @@ topology:
             ),
             (
                 deployment(
-                    &format!("{POOL}{}", door("#phone", "127.0.0.1:8080", "")),
+                    &format!("{POOL}{}", door("#phone", "127.0.0.1:9080", "")),
                     "",
                 ),
                 "#phone",
@@ -758,7 +758,7 @@ topology:
                 deployment(
                     &format!(
                         "{POOL}{}",
-                        door("#requester", "127.0.0.1:8080", ", receipt: durable")
+                        door("#requester", "127.0.0.1:9080", ", receipt: durable")
                     ),
                     "",
                 ),
@@ -772,7 +772,7 @@ topology:
                         "{POOL}{}",
                         door(
                             "#requester",
-                            "127.0.0.1:8080",
+                            "127.0.0.1:9080",
                             ", retry: { max_retries: 2 }"
                         )
                     ),
@@ -784,7 +784,7 @@ topology:
             ),
             (
                 deployment(
-                    &format!("{POOL}{}{client}", door("#other", "127.0.0.1:8080", "")),
+                    &format!("{POOL}{}{client}", door("#other", "127.0.0.1:9080", "")),
                     "",
                 ),
                 "#other",
@@ -824,7 +824,7 @@ topology:
     #[test]
     fn a_durable_receipt_is_refused_by_the_rule_of_its_binding() {
         let durable = ", receipt: durable";
-        let door_of = |more: &str| door("#requester", "127.0.0.1:8080", more);
+        let door_of = |more: &str| door("#requester", "127.0.0.1:9080", more);
         let phone = "          \"#phone\": { transport: wss, receipt: durable }\n";
         match parse_deploy_str(&deployment(&format!("{POOL}{}", door_of(durable)), "")) {
             Err(DeployError::InvalidHttpApiBinding { target, key, .. }) => {
@@ -854,7 +854,7 @@ topology:
         let yaml = deployment(
             &format!(
                 "{POOL}{}",
-                door("#requester", "127.0.0.1:8080", ", deadline_ms: 100")
+                door("#requester", "127.0.0.1:9080", ", deadline_ms: 100")
             ),
             "",
         );

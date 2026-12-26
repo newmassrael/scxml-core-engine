@@ -11771,7 +11771,7 @@ topology:
     fn a_stream_said_inbound_names_the_one_machine_that_says_it() {
         const SAID: &str = "streams:\n  directory:\n    schemas: [a.scxml]\n    inbound: view\n";
         const SERVED: &str = "        bindings:\n          \"#requester\": { transport: http_api, \
-                              listen: \"127.0.0.1:8080\", path: /api, authenticator: bearer }\n";
+                              listen: \"127.0.0.1:9080\", path: /api, authenticator: bearer }\n";
         let cfg = parse_deploy_str(&journaled("", SERVED, SAID)).expect("a stream the view says");
         assert_eq!(cfg.streams["directory"].inbound.as_deref(), Some("view"));
         assert_eq!(cfg.streams["directory"].pull, None);
