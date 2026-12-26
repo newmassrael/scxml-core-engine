@@ -154,11 +154,32 @@ fn expand_assigned(command: &str, assigned: &BTreeMap<String, String>) -> String
         .into_owned()
 }
 
-/// A feature list a gate script names through a variable it sets once is
-/// read through it, and a name the script gives no plain value, or two, is
-/// left for the parity test to refuse. Turns red if `expand_assigned` leaves
-/// `$features` unread, or if `assignments` reads a name given twice or a
-/// value that is itself an expansion.
+/// `script` as its commands read when it runs them: each name it gives one
+/// plain value ([`assignments`]), itself or through a library it sources as
+/// `source "$SCE_REPO_ROOT/<path>"`, written as that value. A name the script
+/// and a library give two values is left as it stands.
+fn with_names_read(script: &str) -> String {
+    let mut given = String::new();
+    for line in script.lines() {
+        let library = line
+            .trim()
+            .strip_prefix("source \"$SCE_REPO_ROOT/")
+            .and_then(|path| path.strip_suffix('"'));
+        match library {
+            Some(path) => given.push_str(&read(path)),
+            None => given.push_str(line),
+        }
+        given.push('\n');
+    }
+    expand_assigned(script, &assignments(&given))
+}
+
+/// A feature list a gate script names through a variable it sets once, or one
+/// a library it sources sets, is read through it, and a name the script gives
+/// no plain value, or two, is left for the parity test to refuse. Turns red if
+/// `expand_assigned` leaves `$features` unread, if `assignments` reads a name
+/// given twice or a value that is itself an expansion, or if
+/// `with_names_read` passes over the library.
 #[test]
 fn a_feature_list_named_through_a_variable_is_read_through_it() {
     let script = "features=cli,sce-rust-mesh/wss\n\
@@ -181,6 +202,17 @@ fn a_feature_list_named_through_a_variable_is_read_through_it() {
     assert_eq!(
         expand_assigned(&command, &assignments(script)),
         "cargo test --workspace --features \"cli,sce-rust-mesh/wss\" --target-dir ${twice} $made x"
+    );
+
+    let sourcing = "source \"$SCE_REPO_ROOT/scripts/lib/workspace_features.sh\"\n\
+                    cargo test --workspace --features \"$SCE_WORKSPACE_SUITE_FEATURES,a/$b\"\n";
+    let library = assignments(&read("scripts/lib/workspace_features.sh"));
+    assert_eq!(
+        workspace_suite_invocations(&with_names_read(sourcing)),
+        [format!(
+            "cargo test --workspace --features \"{},a/$b\"",
+            library["SCE_WORKSPACE_SUITE_FEATURES"]
+        )]
     );
 }
 
@@ -280,14 +312,15 @@ fn the_workspace_suite_runs_with_the_same_features_in_hook_and_ci() {
     let ci = read(".github/workflows/rust-workspace-tests.yml");
 
     // Each script's commands with the names it sets read: a gate may name the
-    // suite's features once and pass them to each command it runs.
+    // suite's features once, or take them from the library that does, and pass
+    // them to each command it runs. A set of the product line is a part of the
+    // suite under one feature more, and held by a test of its own.
     let mut hook_cmds: Vec<String> = Vec::new();
     for script in hook_scripts() {
-        let assigned = assignments(&script);
         hook_cmds.extend(
-            workspace_suite_invocations(&script)
-                .iter()
-                .map(|command| expand_assigned(command, &assigned)),
+            workspace_suite_invocations(&with_names_read(&script))
+                .into_iter()
+                .filter(|command| !runs_a_product_line_set(command)),
         );
     }
     let ci_cmds = workspace_suite_invocations(&ci);
@@ -1717,23 +1750,39 @@ fn workspace_lane_shards(workflow: &str) -> (usize, Vec<usize>) {
 }
 
 /// The features the gate hands the shard helper, written after `--features` on
-/// the line that runs it.
+/// each line that runs it, one list for all of them. `gate` is the script with
+/// its names read ([`with_names_read`]).
 fn shard_helper_features(gate: &str) -> String {
     let joined = gate.replace("\\\n", " ");
-    let line = joined
+    let mut lists: BTreeSet<String> = joined
         .lines()
         .filter(|l| !l.trim_start().starts_with('#'))
-        .find(|l| l.contains(SHARD_HELPER) && l.contains("--features"))
-        .unwrap_or_else(|| panic!("{WORKSPACE_GATE} runs {SHARD_HELPER} with no `--features`"));
-    let tokens: Vec<&str> = line.split_whitespace().collect();
-    let at = tokens
-        .iter()
-        .position(|t| *t == "--features")
-        .expect("the line holds `--features`");
-    tokens
-        .get(at + 1)
-        .expect("`--features` is followed by its list")
-        .to_string()
+        .filter(|l| l.contains(SHARD_HELPER))
+        .filter_map(|l| l.split_once("--features "))
+        .map(|(_, rest)| {
+            rest.split_whitespace()
+                .next()
+                .expect("`--features` is followed by its list")
+                .trim_matches('"')
+                .to_string()
+        })
+        .collect();
+    assert_eq!(
+        lists.len(),
+        1,
+        "{WORKSPACE_GATE} runs {SHARD_HELPER} with these feature lists, and the suite has one: \
+         {lists:?}"
+    );
+    lists.pop_first().expect("one list")
+}
+
+/// The crate whose machine is built under each feature set of a product line.
+const PRODUCT_LINE: &str = "sce-feature-conformance";
+
+/// Whether a command turns on a feature of [`PRODUCT_LINE`], so runs a part of
+/// the suite under a set of the product line and not the suite.
+fn runs_a_product_line_set(command: &str) -> bool {
+    command.contains(&format!("{PRODUCT_LINE}/"))
 }
 
 /// Every unit the unsharded suite runs, read from `cargo metadata` resolved with
@@ -1895,7 +1944,7 @@ fn the_workspace_lane_and_its_gate_agree_on_the_shards() {
          `SCE_WORKSPACE_SHARD` names: a shard it lists past the count is refused by the \
          helper, and one it leaves out runs in no job"
     );
-    let gate = read(WORKSPACE_GATE);
+    let gate = with_names_read(&read(WORKSPACE_GATE));
     assert!(
         gate.contains("SCE_WORKSPACE_SHARD") && gate.contains(SHARD_HELPER),
         "{WORKSPACE_GATE} no longer reads SCE_WORKSPACE_SHARD and hands it to \
@@ -1903,6 +1952,7 @@ fn the_workspace_lane_and_its_gate_agree_on_the_shards() {
     );
     let suite_features: BTreeSet<String> = workspace_suite_invocations(&gate)
         .iter()
+        .filter(|cmd| !runs_a_product_line_set(cmd))
         .filter_map(|cmd| {
             let tokens: Vec<&str> = cmd.split_whitespace().collect();
             let at = tokens.iter().position(|t| *t == "--features")?;
@@ -1929,7 +1979,7 @@ fn the_workspace_lane_and_its_gate_agree_on_the_shards() {
 #[test]
 fn every_target_the_workspace_suite_runs_is_in_exactly_one_shard() {
     let (count, _) = workspace_lane_shards(&read(WORKSPACE_LANE));
-    let features = shard_helper_features(&read(WORKSPACE_GATE));
+    let features = shard_helper_features(&with_names_read(&read(WORKSPACE_GATE)));
     let expected = units_the_whole_suite_runs(&features);
     assert!(
         expected.len() > 500,
@@ -1972,6 +2022,97 @@ fn the_workspace_gate_builds_in_the_profile_its_suite_is_built_in() {
         "{WORKSPACE_GATE} builds the workspace in another profile than its suite is built in, \
          which compiles every crate again: {apart:?}"
     );
+}
+
+/// The gate runs each feature set of the product line as a part of the
+/// workspace suite, so that cargo takes the generator's library the sweep
+/// compiled: the workspace selected, the suite's features and one of the
+/// crate's, and every test target the crate's directory holds, by name. Run
+/// with `-p` and the crate's features alone, the first set compiled that
+/// library again, 286 s of run 51775086988 of the lane.
+///
+/// The gate's own function is what runs here, with the runner of a suite
+/// printing the command it is given.
+#[test]
+fn a_product_line_set_is_run_as_a_part_of_the_workspace_suite() {
+    let gate = read(WORKSPACE_GATE);
+    let (_, rest) = gate
+        .split_once("\nproduct_line_sets() {\n")
+        .unwrap_or_else(|| panic!("{WORKSPACE_GATE} defines no `product_line_sets`"));
+    let (body, _) = rest
+        .split_once("\n}\n")
+        .expect("the function ends at a brace on a line of its own");
+    let program = format!(
+        "set -euo pipefail\n\
+         sce_gate_cannot_run() {{ echo \"$*\" >&2; exit 3; }}\n\
+         sce_gate_run_suite() {{ shift; echo \"$*\"; }}\n\
+         FAIL_FAST=()\n\
+         source scripts/lib/workspace_features.sh\n\
+         product_line_sets() {{\n{body}\n}}\n\
+         product_line_sets\n"
+    );
+    let out = std::process::Command::new("bash")
+        .args(["-c", &program])
+        .current_dir(repo_root())
+        .output()
+        .expect("bash runs the function");
+    assert!(
+        out.status.success(),
+        "`product_line_sets` failed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let ran = String::from_utf8_lossy(&out.stdout);
+    let ran: BTreeSet<&str> = ran.lines().collect();
+
+    let home = "backends/rust/feature-conformance";
+    let mut targets = BTreeSet::new();
+    for entry in fs::read_dir(repo_root().join(home).join("tests")).expect("the crate's tests") {
+        let path = entry.expect("an entry of the directory").path();
+        if path.extension().is_some_and(|x| x == "rs") || path.join("main.rs").is_file() {
+            let name = path.file_stem().and_then(|stem| stem.to_str());
+            targets.insert(name.expect("a target's name").to_string());
+        }
+    }
+    let named: String = targets.iter().map(|t| format!(" --test {t}")).collect();
+    let manifest: toml::Table = read(&format!("{home}/Cargo.toml"))
+        .parse()
+        .expect("the crate's manifest is TOML");
+    let sets = manifest["features"].as_table().expect("[features]");
+    let suite = shard_helper_features(&with_names_read(&gate));
+    let expected: BTreeSet<String> = sets
+        .keys()
+        .map(|set| format!("cargo test --workspace --features {suite},{PRODUCT_LINE}/{set}{named}"))
+        .collect();
+    assert_eq!(
+        ran,
+        expected.iter().map(String::as_str).collect::<BTreeSet<_>>(),
+        "`product_line_sets` of {WORKSPACE_GATE} does not run every test target of {home} \
+         under every feature its manifest declares, as a part of the workspace suite"
+    );
+
+    // What the commands leave out, and why only this crate is compiled again.
+    for (set, implied) in sets {
+        let others: Vec<&str> = implied
+            .as_array()
+            .expect("a feature's list")
+            .iter()
+            .filter_map(|feature| feature.as_str())
+            .filter(|feature| !sets.contains_key(*feature))
+            .collect();
+        assert!(
+            others.is_empty(),
+            "{PRODUCT_LINE}'s `{set}` turns on {others:?} of another crate, so the set compiles \
+             that crate again, and the generator's library if it links it"
+        );
+    }
+    for path in common::repository::paths_git_holds(&[&format!("{home}/src")]) {
+        let text = read(&path);
+        assert!(
+            !text.contains("#[test]") && !text.contains("```"),
+            "{path} holds a test, which `product_line_sets` of {WORKSPACE_GATE} runs under no \
+             feature set: it names the crate's integration test targets alone"
+        );
+    }
 }
 
 /// The shard helper passes its own cases: every unit in one shard, a shard

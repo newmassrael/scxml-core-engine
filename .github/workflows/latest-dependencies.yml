@@ -23,12 +23,14 @@ on:
     paths:
       - '**/Cargo.toml'
       - 'scripts/gates/latest-dependencies.sh'
+      - 'scripts/lib/workspace_features.sh'
       - '.github/workflows/latest-dependencies.yml'
   pull_request:
     branches: [ main ]
     paths:
       - '**/Cargo.toml'
       - 'scripts/gates/latest-dependencies.sh'
+      - 'scripts/lib/workspace_features.sh'
       - '.github/workflows/latest-dependencies.yml'
   # Monday 18:41 UTC (03:41 in Korea), off the hour GitHub schedules cluster on.
   schedule:

@@ -53,6 +53,8 @@
 # landing counts no skip as a pass").
 
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+# The features every command below builds the suite with.
+source "$SCE_REPO_ROOT/scripts/lib/workspace_features.sh"
 
 # Every fact a generation gives again is computed again and compared with the
 # value it kept (docs/adr/0189, D4), in every generation the suites make, by
@@ -112,11 +114,31 @@ esac
 # feature, the first set; a test cannot choose its own features, so the other
 # two are built here. `session-unicast-accept` is named alone: the manifest
 # implies the feature it requires, which is the edge of the model.
+#
+# Each set is run as a part of the sweep: the whole workspace selected, its
+# features and the set's, and the crate's test targets by name, as cargo names
+# them. With `-p` cargo leaves the other members' features out of what the
+# crate's build script links, and compiles the generator's library again for it
+# (scripts/lib/workspace_features.sh, "THE SUITE"). The set's features turn on
+# nothing of another crate, so the crate alone is compiled again. Its library
+# holds no test, which is what naming the targets leaves out; `hook_ci_parity`
+# holds that, the names and the features.
 product_line_sets() {
-    local features
+    local features named unit tests=()
+    named="$(python3 scripts/lib/workspace_shards.py --features "$SCE_WORKSPACE_SUITE_FEATURES" \
+        --package sce-feature-conformance --all)" \
+        || sce_gate_cannot_run "scripts/lib/workspace_shards.py could not name the tests of sce-feature-conformance"
+    while IFS= read -r unit; do
+        case "$unit" in
+            "test "*) tests+=(--test "${unit#test }") ;;
+        esac
+    done <<<"$named"
+    # Naming no target selects every one of the workspace.
+    (( ${#tests[@]} )) || sce_gate_cannot_run "sce-feature-conformance has no test target to run"
     for features in session-unicast session-unicast-accept; do
         sce_gate_run_suite "the feature conformance suite under $features" \
-            cargo test -p sce-feature-conformance --features "$features" ${FAIL_FAST+"${FAIL_FAST[@]}"}
+            cargo test --workspace --features "$SCE_WORKSPACE_SUITE_FEATURES,sce-feature-conformance/$features" \
+            ${FAIL_FAST+"${FAIL_FAST[@]}"} "${tests[@]}"
     done
 }
 
@@ -131,7 +153,7 @@ product_line_sets() {
 # suite, which is what a push and a developer run.
 if [[ -n "${SCE_WORKSPACE_SHARD:-}" ]]; then
     shard_units="$(python3 scripts/lib/workspace_shards.py \
-        --features cli,sce-rust-mesh/wss "$SCE_WORKSPACE_SHARD")" \
+        --features "$SCE_WORKSPACE_SUITE_FEATURES" "$SCE_WORKSPACE_SHARD")" \
         || sce_gate_cannot_run "scripts/lib/workspace_shards.py could not name shard $SCE_WORKSPACE_SHARD"
     selection=()
     core=0
@@ -151,16 +173,16 @@ if [[ -n "${SCE_WORKSPACE_SHARD:-}" ]]; then
     sce_gate_step "$told"
     if (( ${#selection[@]} )); then
         sce_gate_run_suite "the workspace suite, shard $SCE_WORKSPACE_SHARD" \
-            cargo test --workspace --features cli,sce-rust-mesh/wss ${FAIL_FAST+"${FAIL_FAST[@]}"} "${selection[@]}"
+            cargo test --workspace --features "$SCE_WORKSPACE_SUITE_FEATURES" ${FAIL_FAST+"${FAIL_FAST[@]}"} "${selection[@]}"
     fi
     if (( core )); then
         sce_gate_run_suite "the workspace doc tests" \
-            cargo test --workspace --features cli,sce-rust-mesh/wss ${FAIL_FAST+"${FAIL_FAST[@]}"} --doc
+            cargo test --workspace --features "$SCE_WORKSPACE_SUITE_FEATURES" ${FAIL_FAST+"${FAIL_FAST[@]}"} --doc
         # In the profile the unsharded sweep builds them in: a build of another
         # profile compiles the generator's library once more, for no example's
         # sake.
-        sce_gate_tested -- cargo build --profile test --workspace --features cli,sce-rust-mesh/wss --examples \
-            || sce_gate_fail "cargo build --profile test --workspace --features cli,sce-rust-mesh/wss --examples"
+        sce_gate_tested -- cargo build --profile test --workspace --features "$SCE_WORKSPACE_SUITE_FEATURES" --examples \
+            || sce_gate_fail "cargo build --profile test --workspace --features $SCE_WORKSPACE_SUITE_FEATURES --examples"
         product_line_sets
     fi
     sce_gate_judged "shard $SCE_WORKSPACE_SHARD ran and passed"
@@ -169,6 +191,6 @@ fi
 # `sce-rust-mesh/wss`: the WebSocket binding's tests open real sockets on
 # loopback, and they sit behind a non-default feature the sweep must ask for.
 sce_gate_run_suite "the workspace suite" \
-    cargo test --workspace --features cli,sce-rust-mesh/wss ${FAIL_FAST+"${FAIL_FAST[@]}"}
+    cargo test --workspace --features "$SCE_WORKSPACE_SUITE_FEATURES" ${FAIL_FAST+"${FAIL_FAST[@]}"}
 
 product_line_sets

@@ -47,23 +47,23 @@ printf -v put_back 'cp %q %q && rm -f %q' "$kept_lock" "$SCE_REPO_ROOT/Cargo.loc
 sce_gate_on_exit "$put_back"
 
 target_dir=target/latest-dependencies
-# The workspace suite's feature set (workspace-tests): the generator's
-# command line and the WebSocket binding are behind features, and a target
-# whose `required-features` are unmet is left out without a word.
-features=cli,sce-rust-mesh/wss
+# The workspace suite's feature set, as `workspace-tests` names it: the
+# generator's command line and the WebSocket binding are behind features, and a
+# target whose `required-features` are unmet is left out without a word.
+source "$SCE_REPO_ROOT/scripts/lib/workspace_features.sh"
 
 sce_gate_step "Cargo.lock moved to the newest compatible release of each dependency"
 cargo update \
     || sce_gate_cannot_run "cargo update could not resolve the newest compatible releases"
 
 sce_gate_step "every target checked against them, every rustc warning denied"
-sce_gate_tested -- cargo check --workspace --all-targets --features "$features" \
+sce_gate_tested -- cargo check --workspace --all-targets --features "$SCE_WORKSPACE_SUITE_FEATURES" \
     --target-dir "$target_dir" \
-    || sce_gate_fail "cargo check --workspace --all-targets --features $features, newest compatible dependencies"
+    || sce_gate_fail "cargo check --workspace --all-targets --features $SCE_WORKSPACE_SUITE_FEATURES, newest compatible dependencies"
 
 # The unit tests are linked, so they are built without debug information, as
 # the lane that runs the whole suite builds them (rust-workspace-tests.yml).
 export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
 
 sce_gate_run_suite "the unit tests, newest compatible dependencies" \
-    cargo test --workspace --lib --bins --features "$features" --target-dir "$target_dir"
+    cargo test --workspace --lib --bins --features "$SCE_WORKSPACE_SUITE_FEATURES" --target-dir "$target_dir"

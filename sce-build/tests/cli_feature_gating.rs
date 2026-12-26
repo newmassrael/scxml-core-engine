@@ -268,13 +268,12 @@ const TARGET_SUBCOMMANDS: &[&str] = &["cargo test", "cargo clippy", "cargo check
 /// one string here.
 ///
 /// A variable the file assigns on a line of its own (`features=cli,...`) is
-/// read with its value in every command after it, as the shell runs them:
-/// `scripts/gates/latest-dependencies.sh` names its features once and passes
-/// `--features "$features"` to the command and its failure label, and a
-/// reader that took `$features` for a feature list saw neither enable `cli`.
-/// So is one a file it sources assigns ([`sourced`]), looked for in `files`,
-/// every command file by its path: `clippy.sh` and `workspace-compiles.sh`
-/// both take their features from `scripts/lib/workspace_features.sh`.
+/// read with its value in every command after it, as the shell runs them: a
+/// reader that took `$features` for a feature list would see neither a command
+/// nor its failure label enable `cli`. So is one a file it sources assigns
+/// ([`sourced`]), looked for in `files`, every command file by its path: every
+/// gate that builds the whole workspace takes its features from
+/// `scripts/lib/workspace_features.sh`.
 fn cargo_test_commands(text: &str, files: &BTreeMap<String, String>) -> Vec<String> {
     let mut joined: Vec<String> = Vec::new();
     let mut pending = String::new();

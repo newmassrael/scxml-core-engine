@@ -1,14 +1,15 @@
 # SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 # SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 #
-# The features a check of every target of the workspace turns on, in one place.
+# The features the workspace is built with, in one place: a list for a check of
+# every target of it, and a list for a run of its tests.
 #
-# Two gates compile every target of every member: `workspace-compiles`, which
-# the landing queue judges (cargo check), and `clippy`, which hosted CI audits
-# after landing (cargo clippy). Each names this list, so what a landing finds to
-# compile is what the lint of main compiles: with two lists, a target only one
-# of them turned on would be one the other never built, and it would say so
-# nowhere.
+# THE CHECK. Two gates compile every target of every member:
+# `workspace-compiles`, which the landing queue judges (cargo check), and
+# `clippy`, which hosted CI audits after landing (cargo clippy). Each names
+# this list, so what a landing finds to compile is what the lint of main
+# compiles: with two lists, a target only one of them turned on would be one the
+# other never built, and it would say so nowhere.
 #
 # `cli` is part of the target selection, not a flavour of it.
 # `--all-targets` asks for every target the feature set ALLOWS, and cargo
@@ -35,6 +36,19 @@
 # 2026-12-04 a sweep with every feature found a `result_large_err` in the
 # cache client that had been there since the day it landed (2026-11-17).
 #
+# THE SUITE. `workspace-tests` runs the workspace's tests with a list of its
+# own, and names it in every command it runs. Cargo compiles a crate again for
+# another selection of packages or features, though its own source and features
+# are the same, since the features of what it depends on are decided by
+# everything the command selects. Until 2026-12-26 the gate ran the product
+# line's crate with `-p` and its own features alone, and that built the
+# generator's library a fifth time: 286 s of run 51775086988. So a command that
+# runs a part of the suite selects the workspace, names this list, adds to it no
+# more than features of the crate it is about, and names the test targets it is
+# about. `hook_ci_parity` holds the gate to that. `latest-dependencies` runs the
+# unit tests of the same suite.
+#
 # Sourced, not executed.
 
 SCE_WORKSPACE_FEATURES=cli,sce-rust-mesh/wss,sce-forge-conformance/alloc,sce-build/remote-cache,sce-build/ffi
+SCE_WORKSPACE_SUITE_FEATURES=cli,sce-rust-mesh/wss
