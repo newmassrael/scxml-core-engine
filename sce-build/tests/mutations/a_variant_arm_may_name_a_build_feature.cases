@@ -13,7 +13,8 @@
 # arm loses its cfg or its guard, the cfg lands on the arm every build holds,
 # the source interface names the gated arm in a build without it, a C++
 # alternative is named by an index that moves, the refusal of the tag is not
-# written, or a refusal of the attribute lets the document through. The run of
+# written, a refusal of the attribute lets the document through, or the tag of a
+# gated arm is left to a catch-all that no build hands it to. The run of
 # the Rust off-build itself is
 # `a_build_without_an_arms_feature_refuses_its_tag.cases`; the C++ builds are
 # run by the `feature_gated_arm_on` and `feature_gated_arm_off` tests of
@@ -289,6 +290,16 @@ mutation_case "the default arm may name a feature" <<'PY'
 edit("sce-build/src/forge/parser.rs",
      r'''                if let (true, Some(feature), false) = (is_default, &feature, crosses) {''',
      r'''                if let (true, Some(feature), false) = (is_default && value == u64::MAX, &feature, crosses) {''')
+PY
+
+mutation_case "a gated arm's tag is one the catch-all may reach" <<'PY'
+edit("sce-build/src/forge/parser.rs",
+     r'''            let named: Vec<u64> = arms.iter().map(|arm| arm.value).collect();''',
+     r'''            let named: Vec<u64> = arms
+                .iter()
+                .filter(|arm| arm.feature.is_none())
+                .map(|arm| arm.value)
+                .collect();''')
 PY
 
 mutation_case "the overlay may make a gated arm the default" <<'PY'
