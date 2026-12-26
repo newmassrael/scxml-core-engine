@@ -666,3 +666,89 @@ fn a_go_value_answers_the_entries_of_its_chain_wherever_it_holds_it() {
     driver.args(["run", "."]);
     assert_eq!(lines_of(driver, dir.path(), "the Go driver"), expected());
 }
+
+/// The Python reader of the frames of [`FRAMES`], but for the imports and the
+/// calls: a function over the module of a codec and its class.
+const PYTHON_READER: &str = r#"
+failed = False
+
+
+def place(entries, kept):
+    """Where the entry the value keeps stands among its entries, `-` where it keeps
+    none. The entry is the last of its identity, so none after it equals it."""
+    if kept is None:
+        return "-"
+    return str(max((i for i, entry in enumerate(entries) if entry == kept), default="no entry"))
+
+
+def read(name, module, codec, at, frame):
+    global failed
+    cursor = SceCursor(frame)
+    try:
+        value = codec.decode_admitting(cursor)
+    except ChainEntryRefused as refused:
+        print(f"{name} {at}: refused {refused.entry.entry}")
+        return
+    entries = value.chain_entries_extensions()
+    said = "".join(
+        f"{entry.header & 0x7F:02x}{'' if module.chain_shows_extensions(entry) else '!'} "
+        for entry in entries
+    )
+    said += f"marker {place(entries, value.kept_marker())} "
+    said += f"number {place(entries, value.kept_number())}"
+    print(f"{name} {at}: {said}")
+    if cursor.remaining() != 0 or value.encode_to_bytes() != frame:
+        print(f"{name} {at} encodes otherwise")
+        failed = True
+
+
+"#;
+
+/// The Python reader of each frame of [`FRAMES`] by its codec.
+fn python_driver(codecs: &[String]) -> String {
+    let mut out = String::from(
+        "import sys\n\nfrom sce_forge_runtime.codec import ChainEntryRefused, SceCursor\n\n",
+    );
+    for codec in codecs {
+        writeln!(out, "from {PYTHON_PACKAGE} import {codec}").expect("write to a string");
+    }
+    out.push_str(PYTHON_READER);
+    for (at, (codec, frame, _)) in FRAMES.iter().enumerate() {
+        let class = sce_build::filters::to_pascal_case(codec.to_string());
+        writeln!(
+            out,
+            "read(\"{codec}\", {codec}, {codec}.{class}, {at}, bytes([{}]))",
+            listed(frame)
+        )
+        .expect("write to a string");
+    }
+    out.push_str("sys.exit(1 if failed else 0)\n");
+    out
+}
+
+/// A Python value answers the entries of its chain wherever it holds it, and what
+/// it keeps equals one of them: the entry it holds as its place is made anew each
+/// time the entries are read.
+///
+/// Turns red where `chain_entries` of `python_source.rs` reads a chain a group
+/// holds by an attribute of its own, or leaves out an arm of the group that holds
+/// it.
+#[test]
+fn a_python_value_answers_the_entries_of_its_chain_wherever_it_holds_it() {
+    let Some(python) = require_or_skip("python3", "run the Python readers of a chain") else {
+        return;
+    };
+    let dir = tempfile::tempdir().expect("a scratch folder");
+    let codecs = generate(dir.path(), Language::Python);
+    let package = dir.path().join(PYTHON_PACKAGE);
+    std::fs::write(package.join("__init__.py"), "").expect("write __init__.py");
+    std::fs::write(dir.path().join("driver.py"), python_driver(&codecs)).expect("write the driver");
+    let mut driver = Command::new(python);
+    driver
+        .args(["-W", "error", "driver.py"])
+        .env("PYTHONPATH", backend("python/forge-runtime"));
+    assert_eq!(
+        lines_of(driver, dir.path(), "the Python driver"),
+        expected()
+    );
+}

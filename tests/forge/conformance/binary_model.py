@@ -2440,6 +2440,22 @@ def stated_element(codec: Codec, source: dict, f: Field):
     return source.get(f.id)
 
 
+def held_alone(codec: Codec, source: dict) -> dict:
+    """`source`, a value of `codec` as a case states it, with each element a
+    group holds beside the others by its own id, as if the value held it alone:
+    its member in the arm the value holds, `None` where that arm does not hold
+    it; and the chain whose kinds decide a group as its entries whole, a bare
+    entry's arm stating the others and its place ([`chain_of`])."""
+    alone = dict(source)
+    for group in codec.groups():
+        for m in group.members():
+            alone[m.id] = stated_element(codec, source, m)
+        if group.chain is not None:
+            values, _ = group.arms[source[group.label]["arm"]]
+            alone[group.chain.id] = chain_of(codec, group, values, alone[group.chain.id])
+    return alone
+
+
 def said_input(codec: Codec, source: dict, name: str) -> int | None:
     """The value `source` says of the flag input `name` of `codec`, or `None`
     where it says none (`SCE_FORGE.md` §4.6, docs/adr/0065 §6 R4a): a field it
@@ -2660,14 +2676,11 @@ def judge_codec(
 ) -> None:
     """Judge each chain the frame of `source` holds that states which entries it
     admits by `rules`, in the order the read reads them: the codec's own, and
-    a body's where the codec embeds one whose read judges a chain. `shown` and
-    `kept` are written of the codec's own chains, and are `None` for a body's."""
-    grouped = {m.id for g in codec.groups() for m in g.members()}
+    a body's where the codec embeds one whose read judges a chain, each wherever
+    the value holds it ([`held_alone`]). `shown` and `kept` are written of the
+    codec's own chains, and are `None` for a body's."""
+    source = held_alone(codec, source)
     for f in codec.fields:
-        if f.id in grouped and (f.mandatory is not None
-                                or (f.child is not None and reaches_admission(f.child))):
-            raise Unread(f"{codec.name}: `{f.id}` is a member of a group, whose chain the "
-                         "model does not judge yet")
         value = source.get(f.id)
         if value is None:
             # A chain the frame does not hold shows nothing and keeps nothing.
@@ -4910,6 +4923,73 @@ FIXTURES = {
         "a chain whose known identity reads its body by a codec of its own, before a push "
         "whose chain the read judges by the same set: a set the request names judges the "
         "push's chain too, and the push's own sets are not the request's.",
+    ),
+    "codec_admission_told_apart": Fixture(
+        [
+            ({"header": 0x01, "extensions.has(0x12)": {
+                "arm": 1, "extensions": None, "narrow": 7}},
+             "no chain, so no entry shown or kept"),
+            ({"header": 0x81, "extensions.has(0x12)": {
+                "arm": 1, "extensions": [ext_zint(0x01, 5, False)], "narrow": 7}},
+             "a chain without the marker, held whole: the number kept"),
+            ({"header": 0x81, "extensions.has(0x12)": {
+                "arm": 0, "extensions": {"rest": [], "place": 0}, "wide": 9}},
+             "the marker alone: the one entry, shown and kept"),
+            ({"header": 0x81, "extensions.has(0x12)": {
+                "arm": 0, "extensions": {"rest": [ext_zint(0x01, 5, False)], "place": 0},
+                "wide": 9}},
+             "the marker first: at 0, the number at 1"),
+            ({"header": 0x81, "extensions.has(0x12)": {
+                "arm": 0, "extensions": {"rest": [ext_zint(0x01, 5, True)], "place": 1},
+                "wide": 9}},
+             "the marker last: at 1, the number at 0"),
+            ({"header": 0x81, "extensions.has(0x12)": {
+                "arm": 0, "extensions": {"rest": [ext_zint(0x01, 5, True),
+                                                  ext_zint(0x01, 6, False)], "place": 1},
+                "wide": 9}},
+             "the marker between two numbers: at 1, and the last number kept, at 2"),
+            ({"header": 0x81, "extensions.has(0x12)": {
+                "arm": 0, "extensions": {"rest": [ext_unit(0x12, False)], "place": 0},
+                "wide": 9}},
+             "the marker twice: the arm places the first, and the last is kept, at 1"),
+            ({"header": 0x81, "extensions.has(0x12)": {
+                "arm": 0, "extensions": {"rest": [ext_zint(0x03, 5, True)], "place": 1},
+                "wide": 9}},
+             "a kind the chain does not know, unmarked: read past, not shown, and counted "
+             "before the marker"),
+            ({"header": 0x81, "extensions.has(0x12)": {
+                "arm": 0, "extensions": {"rest": [ext_unit(0x13, False)], "place": 0},
+                "wide": 9}},
+             "a kind the chain does not know, marked mandatory, after the marker: the "
+             "participant refuses the frame at the second entry"),
+            ({"header": 0x81, "extensions.has(0x12)": {
+                "arm": 1, "extensions": [ext_zint(0x01, 5, True), ext_unit(0x13, False)],
+                "narrow": 7}},
+             "the same in a chain without the marker"),
+        ],
+        "a chain that states which entries it admits, in the arms of the group its own entry "
+        "decides: held as the marker's place among the others, whole, or not at all, and its "
+        "entries answered alike.",
+    ),
+    "codec_admission_beside": Fixture(
+        [
+            ({"header": 0x01, "header.E": None}, "E clear: neither the chain nor the trailer"),
+            ({"header": 0x81, "header.E": {
+                "arm": 0, "extensions": [ext_zint(0x01, 5, True), ext_unit(0x12, False)],
+                "trailer": 7}},
+             "a number and the marker, each shown and kept"),
+            ({"header": 0x81, "header.E": {
+                "arm": 0, "extensions": [ext_zint(0x03, 5, True), ext_zint(0x01, 6, False)],
+                "trailer": 7}},
+             "a kind the chain does not know, unmarked, read past; then the number kept, at 1"),
+            ({"header": 0x81, "header.E": {
+                "arm": 0, "extensions": [ext_unit(0x12, True), ext_unit(0x13, False)],
+                "trailer": 7}},
+             "a kind the chain does not know, marked mandatory: the participant refuses the "
+             "frame at the second entry"),
+        ],
+        "a chain that states which entries it admits and a field, in the one arm the header's "
+        "flag decides.",
     ),
     "codec_chain_placed": Fixture(
         [

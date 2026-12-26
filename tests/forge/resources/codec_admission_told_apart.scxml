@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SCE Forge conformance: a chain that states which entries it admits
+     (docs/adr/0173 decision 5) and by whose entries the fields after it are told
+     apart (docs/adr/0065 section 6, R6).
+
+     A value holds the chain in the arm of the group its membership decides. The
+     arm with the entry 0x12 holds it as its place among the others, since its
+     identifier is all it is; the other arm holds the chain, or none where the
+     header's E is clear. A reader asks a value for the entries of its chain, the
+     ones a participant's read shows and the ones it keeps, whichever arm holds
+     them (docs/adr/0229, D4): the entry held as its place is one of them, where
+     it stands, and of two the last is kept while the first is the one placed.
+
+       byte 0  : header (kind at bits 0 to 4, E at bit 7)
+       byte 1..: extensions, present while E is set, each laid out as
+                 codec_zenoh_ext_entry says, Z set on every entry but the last;
+                 it knows 0x12 (kept in marker), marked mandatory, and 0x21
+                 (kept in number)
+       last    : wide (uint16) where the chain holds 0x12, narrow (uint8)
+                 where it does not -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_admission_told_apart">
+  <sce:import src="codec_zenoh_ext_entry.scxml" kind="codec" as="codec_zenoh_ext_entry"/>
+  <datamodel>
+    <sce:flags id="header" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="kind" bit="0" width="5"/>
+      <sce:flag name="E"    bit="7"/>
+    </sce:flags>
+    <sce:tlv-chain id="extensions" type="codec_zenoh_ext_entry" sce:byte="1"
+                   max-depth="4" sce:present-if="header.E"
+                   terminate-on="entry-flag" entry-flag-name="Z"
+                   entry-id="header" entry-id-except="header.Z"
+                   unknown-mandatory="refuse" mandatory-flag="header.M">
+      <sce:known id="0x02" mandatory="true" keep="marker"/>
+      <sce:known id="0x21" mandatory="false" keep="number"/>
+    </sce:tlv-chain>
+    <sce:field id="narrow" sce:type="uint8" sce:byte="2" sce:bit-size="8"
+               sce:present-if="!extensions.has(0x12)"/>
+    <sce:field id="wide" sce:type="uint16" sce:byte="3" sce:bit-size="16"
+               sce:present-if="extensions.has(0x12)"/>
+  </datamodel>
+</scxml>

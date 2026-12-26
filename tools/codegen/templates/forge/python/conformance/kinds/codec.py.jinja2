@@ -210,9 +210,12 @@
             "{{ f.name }} admission {{ admission_index }} by {{ v.set }}: {{ k.keep }} keeps an entry of {{ c.chain }}: {{ a.note }}",
         )
 {% else %}
+{# The kept entry is the last of its identity, so no entry after it equals it. It is compared by
+   value: an entry an arm holds as its place among the others (docs/adr/0065 §6 R6a) is made anew
+   each time the entries are read. #}
         _kept = _decoded.{{ k.symbol }}()
         self.assertEqual(
-            max((_i for _i, _e in enumerate(_entries) if _e is _kept), default=None),
+            max((_i for _i, _e in enumerate(_entries) if _e == _kept), default=None),
             {{ k.place }},
             "{{ f.name }} admission {{ admission_index }} by {{ v.set }}: {{ k.keep }} keeps another entry of {{ c.chain }}: {{ a.note }}",
         )
