@@ -72,9 +72,9 @@
     "summary": "the forge goldens are what the generator writes",
     "cache": True,
     # It reads only tracked files and the toolchains bx.toml's platform
-    # declares (cargo, g++, gcc, go, python3, java, kotlinc), and a landing
-    # runs it with SCE_REQUIRE_TOOLS, where a case missing a tool ends the
-    # gate as could not run.
+    # declares (cargo and its nightly, g++, gcc, go, python3, java, kotlinc),
+    # and a landing runs it with SCE_REQUIRE_TOOLS, where a case missing a tool
+    # ends the gate as could not run.
     "kept_only_from_a_landing": "outside a landing a case of the test whose "
                                 "compiler is missing warns and passes, so the "
                                 "pass rests on the machine's toolchains",
@@ -92,9 +92,14 @@
     "beside_others": {
         "cargo test": "the cases write into directories of their own under the "
                       "temporary one, by the process, what they compile goes to "
-                      "target/sce_rustc_check, which no other gate that runs "
-                      "beside others builds into, and the Kotlin forge runtime's "
+                      "target/sce_rustc_check and target/sce_rustc_check_next_solver, "
+                      "which no other gate that runs beside others builds into, "
+                      "and the Kotlin forge runtime's "
                       "jar goes to target/tmp/kotlin-forge-runtime, whole and "
                       "under the digest of what it is made from",
+        "sce_gate_require_rust": "it asks for the nightly at the place bx.toml "
+                                 "links it, and installs one on a hosted runner "
+                                 "alone, which is one job of one account",
+        "$bin": "the cargo of that toolchain, asked for its version",
     },
 }

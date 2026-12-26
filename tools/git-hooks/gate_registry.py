@@ -8233,6 +8233,10 @@ RUN_TOOLS: dict[str, dict[str, dict[str, str]]] = {
             "capture-cbor-pin": "`capture_swift` builds the Swift capture package "
                                 "with the toolchain the table installs",
         },
+        "rust-nightly": {
+            "regen-forge-goldens": "`forge_conformance` compiles the chain sets "
+                                   "under the nightly's next trait solver",
+        },
     },
     "commands": {"go": GO_COMMANDS},
 }

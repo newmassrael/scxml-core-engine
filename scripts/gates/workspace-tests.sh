@@ -112,6 +112,15 @@ sce_gate_http_fixture_server
 
 sce_gate_provide_mnemosyne_pin
 
+# `forge_conformance` compiles a set under the nightly the gates pin as well,
+# and finds it by its place (`pinned_nightly_bin` in the test). Asked for only
+# where that test runs: a hosted runner installs the toolchain where it is
+# asked for, which a shard without the test has no use of.
+source "$SCE_REPO_ROOT/scripts/lib/rust_toolchains.sh"
+provide_the_nightly_of_the_goldens() {
+    sce_gate_require_rust "$SCE_RUST_NIGHTLY"
+}
+
 # `SCE_GATE_NO_FAIL_FAST` is the one thing the CI lane wanted that this gate
 # did not offer, and it kept the lane restating the command instead of calling
 # it. It is a reporting choice, not a different verification: a remote run
@@ -172,9 +181,11 @@ if [[ -n "${SCE_WORKSPACE_SHARD:-}" ]]; then
         || sce_gate_cannot_run "scripts/lib/workspace_shards.py could not name shard $SCE_WORKSPACE_SHARD"
     selection=()
     core=0
+    goldens=0
     while IFS= read -r unit; do
         case "$unit" in
             core) core=1 ;;
+            "test forge_conformance") goldens=1; selection+=(--test forge_conformance) ;;
             "test "*) selection+=(--test "${unit#test }") ;;
             "") ;;
             *) sce_gate_cannot_run "scripts/lib/workspace_shards.py named a unit it does not define: $unit" ;;
@@ -186,6 +197,9 @@ if [[ -n "${SCE_WORKSPACE_SHARD:-}" ]]; then
         told="$told, and the core"
     fi
     sce_gate_step "$told"
+    if (( goldens )); then
+        provide_the_nightly_of_the_goldens
+    fi
     if (( ${#selection[@]} )); then
         sce_gate_run_suite "the workspace suite, shard $SCE_WORKSPACE_SHARD" \
             cargo test --workspace --features "$SCE_WORKSPACE_SUITE_FEATURES" ${FAIL_FAST+"${FAIL_FAST[@]}"} "${selection[@]}"
@@ -202,6 +216,8 @@ if [[ -n "${SCE_WORKSPACE_SHARD:-}" ]]; then
     fi
     sce_gate_judged "shard $SCE_WORKSPACE_SHARD ran and passed"
 fi
+
+provide_the_nightly_of_the_goldens
 
 # `sce-rust-mesh/wss`: the WebSocket binding's tests open real sockets on
 # loopback, and they sit behind a non-default feature the sweep must ask for.
