@@ -17,6 +17,7 @@
 //!   the generator's run-time files.
 //! - [`generation`]: one generator invocation as an action, looked up by the
 //!   files its last run read and run when they moved.
+//! - [`jobs`]: how many of those runs go on at once.
 //! - [`tree`]: the manifest of a generated tree, `tools/codegen/trees/<tree>.toml`.
 //! - [`materialize`]: a tree written into a directory from its actions, and
 //!   compared with a committed copy.
@@ -33,6 +34,7 @@ pub mod determinism;
 pub mod generation;
 pub mod identity;
 pub mod input_root;
+pub mod jobs;
 pub mod materialize;
 pub mod provenance;
 pub mod reapi;

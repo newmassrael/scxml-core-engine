@@ -19,6 +19,8 @@
 // with an action cache of the test's own, so that a result kept by an earlier
 // run on this machine cannot stand in for one this generator produces.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -44,6 +46,8 @@ fn materialize(tree: &str, into: &Path, cache: &Path) -> String {
         .arg(tree)
         .arg("--into")
         .arg(into)
+        .arg("--jobs")
+        .arg(common::materialized::jobs())
         .current_dir(repo_root())
         .env("SCE_ACTION_CACHE", cache)
         .output()

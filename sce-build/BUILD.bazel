@@ -119,6 +119,7 @@ rust_library(
         "clap",
         "dunce",
         "flate2",
+        "jobserver",
         "libxml",
         "minijinja",
         "minijinja-contrib",

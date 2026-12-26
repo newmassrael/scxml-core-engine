@@ -189,6 +189,13 @@ tokio = { version = "1", default-features = false, features = ["rt", "net", "tim
 tokio-stream = { version = "0.1", default-features = false, optional = true }
 http = { version = "1", optional = true }
 
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# The slots a machine gives a build, as cargo hands them to a build script and
+# GNU make to a recipe: the actions of a tree run side by side on them
+# (`action::jobs`, docs/adr/0097). The client cargo itself is one with. Absent
+# from the WASM build, which materializes nothing.
+jobserver = "0.1.34"
+
 [target.'cfg(unix)'.dependencies]
 # A judge of `formal` that a signal ends leaves no directory of a run and no
 # process of a tool behind (`formal::ending`): `signal-hook` takes the signal

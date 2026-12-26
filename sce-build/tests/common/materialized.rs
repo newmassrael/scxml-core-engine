@@ -13,14 +13,30 @@
 //!
 //! The run goes through this machine's action cache, which answers an action
 //! only for the generator whose sources the run was built from, so what is
-//! read is what this generator writes.
+//! read is what this generator writes. The actions it does not answer run side
+//! by side ([`jobs`]): a tree of three hundred documents is minutes of a
+//! suite one after another.
 
 #![allow(dead_code)]
 
 use std::collections::BTreeMap;
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Mutex, OnceLock};
+
+/// The `--jobs` a suite gives `sce-codegen materialize`, which reads it where
+/// no jobserver is named in the environment: the cores the run of the suite was
+/// granted (`BX_GRANT_CORES`), else those the machine has. A suite asks for one
+/// tree at a time, so the whole of them is that tree's.
+pub fn jobs() -> String {
+    std::env::var("BX_GRANT_CORES")
+        .ok()
+        .and_then(|granted| granted.parse::<NonZeroUsize>().ok())
+        .or_else(|| std::thread::available_parallelism().ok())
+        .unwrap_or(NonZeroUsize::MIN)
+        .to_string()
+}
 
 /// The directory `tree` was materialized into by `codegen` (the
 /// `sce-codegen` binary of the suite, `env!("CARGO_BIN_EXE_sce-codegen")`),
@@ -46,6 +62,8 @@ pub fn tree(codegen: &str, name: &str) -> PathBuf {
         .arg("--into")
         .arg(&dir)
         .arg("--replace")
+        .arg("--jobs")
+        .arg(jobs())
         .current_dir(super::repository::root())
         .output()
         .unwrap_or_else(|e| panic!("run {codegen}: {e}"));

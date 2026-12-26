@@ -44,6 +44,7 @@
 //! files judged are the ones Git tracks there.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -58,6 +59,7 @@ use super::models::Report;
 use super::seam_rule;
 use super::seams::{self, Implementation, Lane};
 use super::{FormalError, WorkDir};
+use crate::action::jobs::Jobs;
 use crate::action::{generation, materialize, store, tree as trees};
 use crate::forge::generator::SeamRustNames;
 
@@ -269,6 +271,7 @@ pub fn check(
     options: &Options<'_>,
     report: &mut Report<'_>,
 ) -> Result<(), FormalError> {
+    let jobs = Jobs::of_environment(NonZeroUsize::MIN);
     let shown = manifest_path.display().to_string();
     let declaration = |problems: Vec<String>| FormalError::Declaration {
         manifest: shown.clone(),
@@ -288,7 +291,7 @@ pub fn check(
         refusals: Vec::new(),
         judged: BTreeSet::new(),
     };
-    let generated = judging.generated(report)?;
+    let generated = judging.generated(&jobs, report)?;
     let bodies = match &manifest.seams {
         Some(seams) => judging.bodies(seams, report)?,
         None => 0,
@@ -331,7 +334,7 @@ struct Judging<'a> {
 impl Judging<'_> {
     /// Hold every committed tree the checkout declares to what the pinned
     /// generator writes of it; the count of the files that are.
-    fn generated(&mut self, report: &mut Report<'_>) -> Result<usize, FormalError> {
+    fn generated(&mut self, jobs: &Jobs, report: &mut Report<'_>) -> Result<usize, FormalError> {
         let root = self.root;
         if !root.join(trees::MANIFEST_DIRECTORY).is_dir() {
             (report.out)(&format!(
@@ -374,22 +377,23 @@ impl Judging<'_> {
                 continue;
             }
             let into = WorkDir::new("allowlist")?;
-            let made = match materialize::materialize(&generator, &store, &expanded, into.path()) {
-                Ok(made) => made,
-                Err(materialize::MaterializeError::Io(e)) => {
-                    return Err(unavailable(
-                        "a working directory",
-                        format!("tree {}: {e}", expanded.name),
-                    ))
-                }
-                Err(refused) => {
-                    self.refusals.push(format!(
-                        "tree {}: the pinned generator does not write it: {refused}",
-                        expanded.name
-                    ));
-                    continue;
-                }
-            };
+            let made =
+                match materialize::materialize(&generator, &store, jobs, &expanded, into.path()) {
+                    Ok(made) => made,
+                    Err(materialize::MaterializeError::Io(e)) => {
+                        return Err(unavailable(
+                            "a working directory",
+                            format!("tree {}: {e}", expanded.name),
+                        ))
+                    }
+                    Err(refused) => {
+                        self.refusals.push(format!(
+                            "tree {}: the pinned generator does not write it: {refused}",
+                            expanded.name
+                        ));
+                        continue;
+                    }
+                };
             let differences = materialize::compare(&expanded, root, into.path()).map_err(|e| {
                 unavailable(
                     "a working directory",

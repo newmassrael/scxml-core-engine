@@ -39,7 +39,6 @@
 //! holding.
 
 use std::borrow::Cow;
-use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::OsString;
 use std::fs;
@@ -47,6 +46,7 @@ use std::io;
 use std::path::{Component, Path, PathBuf, Prefix};
 use std::process::Command as Process;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard};
 use std::time::SystemTime;
 
 use super::identity::{GeneratorIdentity, IdentityError, RunTime};
@@ -304,7 +304,7 @@ pub struct Generator {
     root: PathBuf,
     binary: PathBuf,
     identity: GeneratorIdentity,
-    hashed: RefCell<HashMap<PathBuf, HashedFile>>,
+    hashed: Mutex<HashMap<PathBuf, HashedFile>>,
 }
 
 impl Generator {
@@ -337,7 +337,7 @@ impl Generator {
             root,
             binary: canonical(binary)?,
             identity,
-            hashed: RefCell::new(HashMap::new()),
+            hashed: Mutex::new(HashMap::new()),
         })
     }
 
@@ -747,6 +747,13 @@ impl Generator {
         Ok(reads)
     }
 
+    /// The files hashed so far. Never held over a read, so generations that run
+    /// beside one another read their files side by side; two that ask for one
+    /// file at once may both read it, and enter the same digest.
+    fn hashed(&self) -> MutexGuard<'_, HashMap<PathBuf, HashedFile>> {
+        self.hashed.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     /// The digest of the file at `relative` under the root, or `None` when it
     /// is not there. A file hashed before, with the same length and date, is
     /// not read again.
@@ -758,13 +765,13 @@ impl Generator {
             Err(e) => return Err(e.into()),
         };
         let (len, modified) = (meta.len(), meta.modified().ok());
-        if let Some(hashed) = self.hashed.borrow().get(&path) {
+        if let Some(hashed) = self.hashed().get(&path) {
             if hashed.len == len && hashed.modified == modified {
                 return Ok(Some(hashed.digest.clone()));
             }
         }
         let digest = Digest::of(&fs::read(&path)?);
-        self.hashed.borrow_mut().insert(
+        self.hashed().insert(
             path,
             HashedFile {
                 len,

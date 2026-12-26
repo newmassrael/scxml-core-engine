@@ -58,12 +58,14 @@
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::io;
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
 use sce_codegen_build::{build_variable, modules_in, nearest_directory, rerun_if_changed};
 pub use sce_codegen_build::{write_module_declarations, ModuleDeclaration};
 
 use super::generation::{GenerationError, Generator, READS_FLAG};
+use super::jobs::Jobs;
 use super::materialize::{materialize, remove_unproduced, MaterializeError};
 use super::provenance::{
     self, tree_provenance, GeneratedProvenance, GeneratorRecord, ProvenanceError, PROVENANCE_FILE,
@@ -144,8 +146,13 @@ pub fn serve_generator_runs() {
 /// the tree no longer produces is removed. Nothing is formatted but by the
 /// tree's own `[[format]]` rules. What the trees were made from is recorded
 /// beside them, in [`PROVENANCE_FILE`] of that directory.
+///
+/// The actions of a tree run side by side on the slots of the jobserver Cargo
+/// hands every build script, so they and what Cargo compiles beside this script
+/// share the machine as Cargo's own jobs do.
 pub fn materialize_trees(trees: &[&str]) -> Result<Materialized, BuildScriptError> {
     serve_generator_runs();
+    let jobs = Jobs::of_environment(NonZeroUsize::MIN);
     let manifest_dir = build_variable("CARGO_MANIFEST_DIR")?;
     let out_dir = build_variable("OUT_DIR")?;
     let root = checkout_of(&manifest_dir).ok_or(BuildScriptError::NoCheckout(manifest_dir))?;
@@ -163,7 +170,7 @@ pub fn materialize_trees(trees: &[&str]) -> Result<Materialized, BuildScriptErro
     for name in trees {
         watched.insert(root.join(MANIFEST_DIRECTORY).join(format!("{name}.toml")));
         let expanded = tree::tree(&root, name)?.expand(&root)?;
-        let report = materialize(&generator, &store, &expanded, &into)?;
+        let report = materialize(&generator, &store, &jobs, &expanded, &into)?;
         remove_unproduced(&expanded, &into, &report)?;
         made.record(tree_provenance(name, None, &report, &into)?);
         watched.extend(watched_paths(

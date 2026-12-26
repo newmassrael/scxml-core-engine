@@ -1613,6 +1613,47 @@ before. The reading adds 0.5 s to the generator's build script.
 
 *Rollback*: revert.
 
+## Amendment (2026-12-26): the actions of a tree run side by side
+
+A tree's actions ran one after another in the process that materializes it, so a build script that writes a tree of
+three hundred documents held one processor for as long as they took together, however many the build had. Measured
+2026-12-26 on a machine other builds shared, with the generator's dependencies compiled at level 1: the runs of the 155
+actions of `rust-integration` took 57 s one after another and 9.9 s eight at a time, and those of the 294 of
+`rust-static-datamodel` 150 s and 28.4 s.
+
+- **An action is still a process of its own**, looked up and keyed as before. `materialize` starts them in the order
+  of the manifest, as many at once as it has slots for (`sce-build/src/action/jobs.rs`).
+- **The slots are the build's own.** Cargo names its jobserver to every build script, GNU make to a recipe, and a
+  scheduler of builds to a run it started. Beside the slot a process holds by running, one more action runs for each
+  token taken there. A token is asked for while an action waits and given back as the action that ran on it ends, before
+  the next is started, so a compiler of the same build that waits for one comes to its turn between two actions. No
+  width is fixed when the tree begins: a machine that grants a build one processor at the start and more while it runs
+  gives them to the tree as it gives them to the compilers beside it.
+- **Where no jobserver is named**, `sce-codegen materialize --jobs <N>` runs N at a time, and one where it is not given.
+  The program does not count the machine's processors: whose they are is what its caller knows
+  (`scripts/lib/sce_build_jobs.sh`).
+- **Memory is not a bound of its own.** A generation holds less than 100 MB, and a token admits a compiler, which holds
+  more.
+- **Nothing depends on which action ended first.** Every action is obtained before any file is placed, so each reads the
+  checkout as it stood before the tree. What is placed, the provenance, the count of hits and runs and the members that
+  were declined follow the manifest. Of several refused actions the first of the manifest is named, by its own message:
+  after a refusal no further action is started, and those the manifest names before it were started before it.
+- **No action reads what its own tree writes.** A tree with one that does, or that looks for a file the tree writes, is
+  refused, naming the action, the file and the action that writes it (`MaterializeError::ReadsItself`). Run in turn,
+  it read what an earlier action had just placed where the tree was written into the checkout, and an older copy or
+  nothing anywhere else. None of the 3,023 read sets a machine of this repository had recorded names a file a tree
+  declared here writes.
+- **What holds it.** The tests of `sce-build/src/action/jobs.rs`, and in `sce-build/src/action/materialize.rs`
+  `a_tree_is_the_same_however_many_of_its_actions_run_at_once`,
+  `the_first_refused_generation_of_the_manifest_is_named` and `a_generation_that_reads_its_own_tree_is_refused`.
+
+Still one after another: the trees of one build script, the format passes, which run over what was placed, and a tree
+that is one action (`rust-w3c`).
+
+Not measured when this was written: the build scripts whole, before and after.
+
+*Rollback*: revert.
+
 ## References
 
 - `scripts/regen_all_committed_trees.sh`, `scripts/lib/sce_generated_tree.sh`, `bx.toml` `[actions.regen-*]` and

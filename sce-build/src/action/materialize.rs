@@ -11,6 +11,12 @@
 //! directories it keeps. The formatter is an action of its own, keyed on the
 //! bytes it is given, its version and its settings, so a tree whose
 //! generations all hit formats nothing either.
+//!
+//! The generations go on side by side, as many at once as [`Jobs`] says, and
+//! nothing is placed before the last of them ended: each reads the checkout as
+//! it stood before the tree, so the tree does not depend on which of them
+//! ended first. What was placed, recorded and refused follows the order of the
+//! manifest.
 
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -21,6 +27,7 @@ use std::process::Command as Process;
 
 use super::generation::{GenerationError, Generator, Produced, Provenance};
 use super::input_root::{input_root, InputFile};
+use super::jobs::Jobs;
 use super::reapi::{platform, Action, ActionResult, Command, Digest, OutputFile, Property};
 use super::store::ContentStore;
 use super::tree::{
@@ -28,7 +35,7 @@ use super::tree::{
 };
 
 /// What a materialization did.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Report {
     /// Every file written, relative to `into`.
     pub files: BTreeSet<String>,
@@ -150,6 +157,19 @@ pub enum MaterializeError {
          of no one state of the checkout; materialize it again"
     )]
     InputMoved { tree: String, path: String },
+    #[error(
+        "tree `{tree}`: `{arguments}` reads {path}, which the tree writes ({writer}), so what \
+         the tree holds would depend on what the checkout held of it before; generate from \
+         what {path} is made from"
+    )]
+    ReadsItself {
+        tree: String,
+        arguments: String,
+        path: String,
+        /// What of the tree writes `path`: an action, or the index of a
+        /// directory.
+        writer: String,
+    },
     #[error("tree `{tree}`: {detail}")]
     Invalid { tree: String, detail: String },
     #[error("tree `{tree}`: {tool} failed on {dir}:\n{stderr}")]
@@ -166,21 +186,19 @@ pub enum MaterializeError {
 /// SCE_ERROR_CONTRACT.md).
 const UNSUPPORTED_FEATURE: i32 = 7;
 
-/// Write `tree` into `into` from its actions, through `store`.
+/// Write `tree` into `into` from its actions, through `store`, as many of them
+/// at once as `jobs` says.
 pub fn materialize(
     generator: &Generator,
     store: &dyn ContentStore,
+    jobs: &Jobs,
     tree: &ExpandedTree,
     into: &Path,
 ) -> Result<Report, MaterializeError> {
     let name = || tree.name.clone();
-    let mut report = Report::default();
-    let mut placed: BTreeMap<String, (Digest, String)> = BTreeMap::new();
-    for placed_generation in &tree.generations {
-        let shown = placed_generation.generation.arguments.join(" ");
-        let (produced, mut contents) = match obtain(generator, store, &tree.name, placed_generation)
-        {
-            Ok(obtained) => obtained,
+    let mut obtained = jobs.in_order(&tree.generations, |placed_generation| {
+        match obtain(generator, store, &tree.name, placed_generation) {
+            Ok(obtained) => Ok(Some(obtained)),
             // The backend declines the member by name: it lowers some of what
             // the set holds and says which, so the member is not the tree's.
             Err(MaterializeError::Generation {
@@ -190,12 +208,18 @@ pub fn materialize(
                         ..
                     },
                 ..
-            }) if placed_generation.skip_unsupported => {
-                report.runs += 1;
-                report.declined.push(shown);
-                continue;
-            }
-            Err(error) => return Err(error),
+            }) if placed_generation.skip_unsupported => Ok(None),
+            Err(error) => Err(error),
+        }
+    })?;
+    let mut report = Report::default();
+    let mut placed: BTreeMap<String, (Digest, String)> = BTreeMap::new();
+    for (placed_generation, obtained) in tree.generations.iter().zip(&mut obtained) {
+        let shown = placed_generation.generation.arguments.join(" ");
+        let Some((produced, contents)) = obtained else {
+            report.runs += 1;
+            report.declined.push(shown);
+            continue;
         };
         match produced.provenance {
             Provenance::Hit => report.hits += 1,
@@ -282,6 +306,27 @@ pub fn materialize(
             };
             write_file(&into.join(&path), text.as_bytes(), false)?;
             report.files.insert(path);
+        }
+    }
+
+    // A generation that read a file of the tree read what the checkout held of
+    // it before, and one that looked for it and did not find it finds it the
+    // next time.
+    for (placed_generation, obtained) in tree.generations.iter().zip(&obtained) {
+        let Some((produced, _)) = obtained else {
+            continue;
+        };
+        let mut looked_for = produced.reads.iter().chain(&produced.absent);
+        if let Some(path) = looked_for.find(|path| report.files.contains(*path)) {
+            return Err(MaterializeError::ReadsItself {
+                tree: name(),
+                arguments: placed_generation.generation.arguments.join(" "),
+                path: path.clone(),
+                writer: match placed.get(path) {
+                    Some((_, by)) => format!("by `{by}`"),
+                    None => "as the index of a directory".to_string(),
+                },
+            });
         }
     }
 
@@ -986,16 +1031,14 @@ mod tests {
         : > \"$2\" || exit 1\n\
         printf generated > \"$4/a.txt\"\n";
 
-    /// [`WRITES_ONE_FILE`] as the generator of an empty checkout, and a tree
-    /// of its one generation, placed in `gen`. The directory holds the
-    /// program and the checkout.
+    /// `program`, a shell script, as the generator of an empty checkout. `dir`
+    /// holds the program and the checkout, which is `dir/checkout`.
     #[cfg(unix)]
-    fn a_tree_of_one_file(dir: &Path) -> (Generator, ExpandedTree) {
-        use crate::action::generation::{Generation, OUTPUT_PLACEHOLDER};
+    fn a_generator(dir: &Path, program: &str) -> Generator {
         use crate::action::identity::{GeneratorIdentity, RunTime};
 
         let binary = dir.join("sce-codegen");
-        crate::test_executable::install_executable(&binary, WRITES_ONE_FILE)
+        crate::test_executable::install_executable(&binary, program)
             .expect("install the stand-in generator");
         let checkout = dir.join("checkout");
         fs::create_dir(&checkout).expect("a checkout");
@@ -1005,26 +1048,52 @@ mod tests {
             rustc: "r".into(),
             os_family: "linux".into(),
         };
-        let generator = Generator::new(&checkout, &binary, "s", identity).expect("the generator");
-        let tree = ExpandedTree {
-            name: "one-file".into(),
+        Generator::new(&checkout, &binary, "s", identity).expect("the generator")
+    }
+
+    /// A tree of one generation for each of `arguments`, all placed in `gen`,
+    /// a member that is declined skipped.
+    #[cfg(unix)]
+    fn a_tree_of(name: &str, arguments: &[&[&str]]) -> ExpandedTree {
+        use crate::action::generation::Generation;
+
+        ExpandedTree {
+            name: name.into(),
             roots: vec!["gen".into()],
             except: Vec::new(),
             committed: false,
-            generations: vec![PlacedGeneration {
-                generation: Generation {
-                    arguments: vec!["probe".into(), OUTPUT_PLACEHOLDER.into()],
-                    environment: BTreeMap::new(),
-                },
-                place: "gen".into(),
-                keep: Vec::new(),
-                skip_unsupported: false,
-            }],
+            generations: arguments
+                .iter()
+                .map(|arguments| PlacedGeneration {
+                    generation: Generation {
+                        arguments: arguments.iter().map(|a| a.to_string()).collect(),
+                        environment: BTreeMap::new(),
+                    },
+                    place: "gen".into(),
+                    keep: Vec::new(),
+                    skip_unsupported: true,
+                })
+                .collect(),
             indexes: Vec::new(),
             formats: Vec::new(),
             listed: BTreeSet::new(),
-        };
-        (generator, tree)
+        }
+    }
+
+    /// [`WRITES_ONE_FILE`] as the generator of an empty checkout, and a tree
+    /// of its one generation.
+    #[cfg(unix)]
+    fn a_tree_of_one_file(dir: &Path) -> (Generator, ExpandedTree) {
+        (
+            a_generator(dir, WRITES_ONE_FILE),
+            a_tree_of("one-file", &[&["probe", "{out}"]]),
+        )
+    }
+
+    /// `count` generations at a time.
+    #[cfg(unix)]
+    fn at_once(count: usize) -> Jobs {
+        Jobs::count(std::num::NonZeroUsize::new(count).expect("a count of jobs"))
     }
 
     /// A recorded result whose blob a crash of the machine tore is a miss: the
@@ -1040,7 +1109,7 @@ mod tests {
             let store = crate::action::store::LocalStore::at(dir.path().join("cache"));
             let materialized = |into: &str| {
                 let into = dir.path().join(into);
-                let report = materialize(&generator, &store, &tree, &into)
+                let report = materialize(&generator, &store, &at_once(1), &tree, &into)
                     .unwrap_or_else(|e| panic!("torn to {torn:?}: {e}"));
                 assert_eq!(fs::read(into.join("gen/a.txt")).unwrap(), b"generated");
                 (report.hits, report.runs)
@@ -1097,7 +1166,8 @@ mod tests {
             forgotten: Digest::of(b"generated"),
         };
         for into in ["ran", "recorded"] {
-            match materialize(&generator, &store, &tree, &dir.path().join(into)) {
+            let into_dir = dir.path().join(into);
+            match materialize(&generator, &store, &at_once(1), &tree, &into_dir) {
                 Err(MaterializeError::Lost { tree, digest }) => {
                     assert_eq!(
                         (tree.as_str(), digest),
@@ -1106,6 +1176,140 @@ mod tests {
                 }
                 other => panic!("{into}: the lost blob was not named: {other:?}"),
             }
+        }
+    }
+
+    /// A stand-in generator that does what the name it is given says
+    /// (`--reads <file> probe <name> <out>`): `late` in a name takes it a while,
+    /// a `refused` one it refuses, a `declined` one it declines by the status
+    /// a backend declines a document with, and for `reads-the-tree`,
+    /// `looks-for-the-tree` and `looks-for-the-index` it says it read, or did
+    /// not find, the checkout's `gen/a.txt` or its `gen/index.txt`. Of any
+    /// other name it writes the name into `<out>/<name>.txt`.
+    #[cfg(unix)]
+    const DOES_WHAT_ITS_NAME_SAYS: &str = "#!/bin/sh\n\
+        : > \"$2\" || exit 1\n\
+        case \"$4\" in *late*) sleep 0.3 ;; esac\n\
+        case \"$4\" in\n\
+        *refused*) echo \"$4 is refused\" >&2; exit 3 ;;\n\
+        *declined*) exit 7 ;;\n\
+        reads-the-tree) echo \"$PWD/gen/a.txt\" > \"$2\" ;;\n\
+        looks-for-the-tree) echo \"?$PWD/gen/a.txt\" > \"$2\" ;;\n\
+        looks-for-the-index) echo \"?$PWD/gen/index.txt\" > \"$2\" ;;\n\
+        esac\n\
+        printf %s \"$4\" > \"$5/$4.txt\"\n";
+
+    /// A tree and what is said of it are the same however many of its actions
+    /// run at once, the one that ends last first in the manifest here, and the
+    /// actions that ran beside one another are answered by the cache after.
+    #[cfg(unix)]
+    #[test]
+    fn a_tree_is_the_same_however_many_of_its_actions_run_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let generator = a_generator(dir.path(), DOES_WHAT_ITS_NAME_SAYS);
+        let tree = a_tree_of(
+            "names",
+            &[
+                &["probe", "late-a", "{out}"],
+                &["probe", "b", "{out}"],
+                &["probe", "late-declined", "{out}"],
+                &["probe", "c", "{out}"],
+            ],
+        );
+        let made = |cache: &str, count: usize, into: &str| {
+            let store = crate::action::store::LocalStore::at(dir.path().join(cache));
+            let into = dir.path().join(into);
+            let report = materialize(&generator, &store, &at_once(count), &tree, &into).unwrap();
+            for name in ["late-a", "b", "c"] {
+                let file = into.join(format!("gen/{name}.txt"));
+                assert_eq!(fs::read_to_string(file).unwrap(), name);
+            }
+            report
+        };
+        let one = made("cache-1", 1, "one");
+        assert_eq!((one.hits, one.runs, one.files.len()), (0, 4, 3));
+        assert_eq!(one.declined, ["probe late-declined {out}"]);
+        let four = made("cache-4", 4, "four");
+        assert_eq!(four, one);
+        let again = made("cache-4", 4, "again");
+        assert_eq!((again.hits, again.runs), (3, 1));
+        assert_eq!(again.actions, one.actions);
+    }
+
+    /// The generation a tree is refused for is the first refused one of the
+    /// manifest, by its own message, also when one after it was refused first.
+    #[cfg(unix)]
+    #[test]
+    fn the_first_refused_generation_of_the_manifest_is_named() {
+        let dir = tempfile::tempdir().unwrap();
+        let generator = a_generator(dir.path(), DOES_WHAT_ITS_NAME_SAYS);
+        let store = crate::action::store::LocalStore::at(dir.path().join("cache"));
+        let tree = a_tree_of(
+            "names",
+            &[
+                &["probe", "a", "{out}"],
+                &["probe", "refused-late", "{out}"],
+                &["probe", "refused-at-once", "{out}"],
+                &["probe", "b", "{out}"],
+            ],
+        );
+        let into = dir.path().join("into");
+        for count in [1, 4] {
+            let refused =
+                materialize(&generator, &store, &at_once(count), &tree, &into).unwrap_err();
+            assert_eq!(
+                refused.to_string(),
+                "tree `names`: `sce-codegen probe refused-late {out}` exited with status 3:\n\
+                 refused-late is refused\n"
+            );
+            assert!(!into.exists(), "a refused tree was placed");
+        }
+    }
+
+    /// A tree one of whose generations reads what the tree writes, or looks for
+    /// it, is refused, by the generation, the file and what writes it: what it
+    /// holds would depend on what the checkout held.
+    #[cfg(unix)]
+    #[test]
+    fn a_generation_that_reads_its_own_tree_is_refused() {
+        use crate::action::tree::IndexRule;
+
+        for (reader, read, writer) in [
+            ("reads-the-tree", "gen/a.txt", "by `probe a {out}`"),
+            ("looks-for-the-tree", "gen/a.txt", "by `probe a {out}`"),
+            (
+                "looks-for-the-index",
+                "gen/index.txt",
+                "as the index of a directory",
+            ),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let generator = a_generator(dir.path(), DOES_WHAT_ITS_NAME_SAYS);
+            if reader == "reads-the-tree" {
+                fs::create_dir(generator.root().join("gen")).unwrap();
+                fs::write(generator.root().join("gen/a.txt"), "a before").unwrap();
+            }
+            let store = crate::action::store::LocalStore::at(dir.path().join("cache"));
+            let mut tree = a_tree_of(
+                "names",
+                &[&["probe", "a", "{out}"], &["probe", reader, "{out}"]],
+            );
+            tree.indexes.push(IndexRule {
+                directories: "gen".into(),
+                file: "index.txt".into(),
+                except: Vec::new(),
+                header: "the files of gen\n".into(),
+                entries: Vec::new(),
+            });
+            let into = dir.path().join("into");
+            let refused =
+                materialize(&generator, &store, &at_once(1), &tree, &into).expect_err(reader);
+            let message = refused.to_string();
+            let named = format!(
+                "tree `names`: `probe {reader} {{out}}` reads {read}, which the tree writes \
+                 ({writer}), so what the tree holds"
+            );
+            assert!(message.starts_with(&named), "{message}");
         }
     }
 

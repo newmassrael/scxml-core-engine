@@ -18,6 +18,8 @@
 //! section 5; `a_declared_tree_reproduces_its_committed_tree` holds that), so
 //! the sources read are the generator's whether they ran here or were kept.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -61,6 +63,8 @@ fn materialize(tree: &str, into: &Path) {
         .arg(tree)
         .arg("--into")
         .arg(into)
+        .arg("--jobs")
+        .arg(common::materialized::jobs())
         .current_dir(repo_root())
         .output()
         .expect("sce-codegen runs");

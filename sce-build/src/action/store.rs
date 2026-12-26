@@ -26,8 +26,10 @@ mod remote;
 #[cfg(feature = "remote-cache")]
 pub use remote::{RemoteStore, ENDPOINT_VARIABLE, INSTANCE_VARIABLE};
 
-/// What an action cache and its content store answer.
-pub trait ContentStore {
+/// What an action cache and its content store answer, to every action of a tree
+/// that runs beside the others (`super::jobs`): so each may be called from
+/// several threads at once, and a caller that finds an entry finds a whole one.
+pub trait ContentStore: Sync {
     /// The digests of `digests` the store does not hold.
     fn find_missing(&self, digests: &[Digest]) -> io::Result<Vec<Digest>>;
     /// The bytes `digest` names, checked against it, or `None` when the store

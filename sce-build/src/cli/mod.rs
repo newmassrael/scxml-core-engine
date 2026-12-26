@@ -5199,6 +5199,13 @@ enum Commands {
         /// file's other trees stay.
         #[arg(long, value_name = "FILE")]
         provenance: Option<PathBuf>,
+        /// How many generations run at once where no jobserver is named in the
+        /// environment (GNU make's `MAKEFLAGS`, cargo's `CARGO_MAKEFLAGS`).
+        /// Where one is, each slot it gives is one more beside this program's
+        /// own, taken as they come. The tree, and what is said of it, is the
+        /// same however many run at once.
+        #[arg(long, value_name = "N", default_value = "1")]
+        jobs: std::num::NonZeroUsize,
     },
 
     /// Run every action of each tree on this machine, from an empty cache,
@@ -5217,6 +5224,10 @@ enum Commands {
         /// which no key names.
         #[arg(long, value_name = "PATH")]
         generator: PathBuf,
+        /// How many generations run at once where no jobserver is named in the
+        /// environment, as `materialize --jobs` has it.
+        #[arg(long, value_name = "N", default_value = "1")]
+        jobs: std::num::NonZeroUsize,
     },
 
     /// SCE Protocol-Synthesis RFC §synth-5-O — resolve a mangled symbol or
@@ -6121,18 +6132,22 @@ pub fn main() {
             replace,
             script_engine,
             provenance,
+            jobs,
         } => cmd_materialize(
             &tree,
             &into,
             replace,
             script_engine.as_deref(),
             provenance.as_deref(),
+            jobs,
             error_format,
         ),
         #[cfg(feature = "remote-cache")]
-        Commands::FleetCompare { trees, generator } => {
-            cmd_fleet_compare(&trees, &generator, error_format)
-        }
+        Commands::FleetCompare {
+            trees,
+            generator,
+            jobs,
+        } => cmd_fleet_compare(&trees, &generator, jobs, error_format),
         Commands::Addr2Sce {
             sourcemap_dir,
             symbol,
@@ -18258,16 +18273,21 @@ fn cmd_verify_generator(root: Option<&str>, list_sources: bool, error_format: Er
 /// (ADR 0097), through this machine's action cache, and say on stderr how
 /// many actions the cache answered and how many ran. With `replace`, also
 /// remove the generated files under the tree's roots that it did not write.
-/// With `provenance`, record what the tree was made from in that file.
+/// With `provenance`, record what the tree was made from in that file. The
+/// actions run on the slots of the jobserver the environment names, else
+/// `jobs` at a time.
 fn cmd_materialize(
     tree: &str,
     into: &Path,
     replace: bool,
     script_engine: Option<&str>,
     provenance: Option<&Path>,
+    jobs: std::num::NonZeroUsize,
     error_format: ErrorFormat,
 ) {
+    use crate::action::jobs::Jobs;
     use crate::action::{generation, materialize, provenance as record, store, tree as trees};
+    let jobs = Jobs::of_environment(jobs);
     let fail = |detail: String| -> ! {
         error_format.emit_and_exit(
             &CliError::ScxmlGenerate {
@@ -18298,7 +18318,7 @@ fn cmd_materialize(
             None => expanded,
         })
         .unwrap_or_else(|e| fail(e.to_string()));
-    let report = materialize::materialize(&generator, &store, &expanded, into)
+    let report = materialize::materialize(&generator, &store, &jobs, &expanded, into)
         .unwrap_or_else(|e| fail(e.to_string()));
     if replace {
         let removed = materialize::remove_unproduced(&expanded, into, &report)
@@ -18332,10 +18352,17 @@ fn cmd_materialize(
 /// (ADR 0097, section 5). Prints a line per tree and each divergence, and
 /// exits 1 when an entry differs.
 #[cfg(feature = "remote-cache")]
-fn cmd_fleet_compare(trees: &[String], generator: &Path, error_format: ErrorFormat) {
+fn cmd_fleet_compare(
+    trees: &[String],
+    generator: &Path,
+    jobs: std::num::NonZeroUsize,
+    error_format: ErrorFormat,
+) {
     use crate::action::determinism::{compare, Verdict};
+    use crate::action::jobs::Jobs;
     use crate::action::store::{ContentStore, LocalStore, RemoteStore, ENDPOINT_VARIABLE};
     use crate::action::{generation, materialize, tree as manifests};
+    let jobs = Jobs::of_environment(jobs);
     let fail = |detail: String| -> ! {
         error_format.emit_and_exit(
             &CliError::ScxmlGenerate {
@@ -18371,8 +18398,9 @@ fn cmd_fleet_compare(trees: &[String], generator: &Path, error_format: ErrorForm
         let expanded = manifests::tree(&root, name)
             .and_then(|manifest| manifest.expand(&root))
             .unwrap_or_else(|e| fail(e.to_string()));
-        let report = materialize::materialize(&generator, &local, &expanded, &scratch.join("tree"))
-            .unwrap_or_else(|e| fail(e.to_string()));
+        let report =
+            materialize::materialize(&generator, &local, &jobs, &expanded, &scratch.join("tree"))
+                .unwrap_or_else(|e| fail(e.to_string()));
         let mut verdict = Verdict::default();
         for action in &report.actions {
             let here = local
