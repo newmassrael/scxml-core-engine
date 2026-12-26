@@ -55,6 +55,12 @@ static void the_last_place_and_a_byte_are_found(void) {
     expect(sce_text_find_byte(held, 'z', sizeof(held)) == NULL, "a byte the span lacks is not found");
     char copy[8];
     expect(sce_text_copy(copy, "abc") == copy && strcmp(copy, "abc") == 0, "a copy holds the text and its NUL");
+    sce_text_move(copy, copy);
+    expect(strcmp(copy, "abc") == 0, "a text moved onto itself is the text");
+    sce_text_move(copy, copy + 1);
+    expect(strcmp(copy, "bc") == 0, "a text is moved whole from within its own place");
+    sce_text_move(copy + 2, copy);
+    expect(strcmp(copy + 2, "bc") == 0, "and into a place that begins within it");
 }
 
 static void the_text_of_an_integer_is_printfs(void) {

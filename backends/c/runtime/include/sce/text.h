@@ -130,6 +130,13 @@ static inline char *sce_text_copy(char *dst, const char *src) {
     return dst;
 }
 
+/* The same where `src` may stand in `dst` itself: what a machine stores a text
+ * in a variable by, its expression evaluated once, as the argument, and measured
+ * once. */
+static inline void sce_text_move(char *dst, const char *src) {
+    memmove(dst, src, sce_text_length(src) + 1u);
+}
+
 /* The decimal digits of `value`, written backwards from `end` (one past the last
  * digit), and the place of the first. */
 static inline char *sce_text_digits_u32(uint32_t value, char *end) {

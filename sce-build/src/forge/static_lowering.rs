@@ -4639,8 +4639,8 @@ pub trait StaticTarget {
     fn fresh_send_id(&self) -> String;
     /// `target = <a fresh send id>` for the variable `target`, a string one when
     /// `is_string`, as [`Self::assign_string`] and [`Self::assign`] write it. The
-    /// id is generated once: a target whose assignment reads its value twice
-    /// (C's `memmove` and `strlen`) takes it into a local first.
+    /// id is generated once, since a target's assignment evaluates its value once
+    /// and a count taken twice would be two ids.
     fn assign_fresh_send_id(&self, target: &str, is_string: bool) -> String {
         let id = self.fresh_send_id();
         if is_string {
@@ -29708,10 +29708,19 @@ impl StaticTarget for CTarget {
             field_ref
         }
     }
-    // The text and its terminator move together into the buffer, which the value
-    // may overlap (`title = title`), and the bound was judged before this runs.
+    // The text and its terminator go into the buffer together, whose bound was
+    // judged before this runs. A join is written into the machine's buffer for
+    // joins, which is no place of a variable, and answers the length of what it
+    // wrote, by which the text is copied from there. Any other text is evaluated
+    // once and measured as it is moved, and may stand in the buffer itself
+    // (`title = title`).
     fn assign_string(&self, target: &str, value: &str) -> String {
-        format!("memmove({target}, {value}, sce_text_length({value}) + 1u);")
+        match c11_join(value) {
+            Some((buffer, handed)) => {
+                format!("memcpy({target}, {buffer}, {C11_JOIN_LENGTH}({handed}) + 1u);")
+            }
+            None => format!("sce_text_move({target}, {value});"),
+        }
     }
     // A walk makes a text the buffer of its bound, and an expression reads the
     // buffer's text.
@@ -30124,21 +30133,6 @@ impl StaticTarget for CTarget {
     // answers the buffer.
     fn fresh_send_id(&self) -> String {
         "sce_next_auto_send_id(&sm->auto_send_seq, sm->auto_send_id)".to_string()
-    }
-    // Generated once, into a local: the copy into the variable's buffer reads
-    // its value twice (`memmove` and `strlen`), and a count taken twice is two
-    // ids.
-    fn assign_fresh_send_id(&self, target: &str, is_string: bool) -> String {
-        let local = "sce_fresh_id_";
-        let store = if is_string {
-            self.assign_string(target, local)
-        } else {
-            self.assign(target, local)
-        };
-        format!(
-            "{{ const char *{local} = {}; {store} }}",
-            self.fresh_send_id()
-        )
     }
     fn assign_field(&self, target: &str, field: &str, value: &str) -> String {
         self.write_whole(&format!("{target}.{field}"), value)
@@ -32129,6 +32123,28 @@ const C11_ARGUED: &str = "argued";
 /// strings into (docs/adr/0175, D11), each join into the part of it the
 /// lowering handed it ([`crate::forge::types::JoinBuffers`]).
 const C11_JOINED: &str = "joined";
+
+/// The macro of `sce/c/forge/wire.h` a join of strings is a call of: it writes
+/// the parts into the buffer it is handed first and answers the buffer.
+pub(crate) const C11_JOIN: &str = "SCE_FORGE_CONCAT";
+
+/// The macro that joins as [`C11_JOIN`] does, handed what it is, and answers the
+/// length of the text it wrote.
+const C11_JOIN_LENGTH: &str = "SCE_FORGE_CONCAT_LENGTH";
+
+/// The buffer the join `value` writes, and all the join is handed, the buffer
+/// first, where the text `value` is a join and nothing more; `None` for any
+/// other text. An expression of a text that begins with a join is one: what C11
+/// asks of a text (its length, a comparison, a test of its start) is a call that
+/// is handed it, and a conditional begins with what it tests.
+fn c11_join(value: &str) -> Option<(&str, &str)> {
+    let handed = value
+        .strip_prefix(C11_JOIN)?
+        .strip_prefix('(')?
+        .strip_suffix(')')?;
+    let (buffer, _) = handed.split_once(", ")?;
+    Some((buffer, handed))
+}
 
 /// The part of the buffer for joins at `offset` ([`C11_JOINED`]), which the
 /// machine's code reaches through `sm`: where a join of strings is written.
@@ -43089,7 +43105,7 @@ mod tests {
         assert_eq!(
             c.assign_present_string_field("sm->policy.v_pick", "title", "text")
                 .as_deref(),
-            Some("memmove(sm->policy.v_pick.value.title.data, text, sce_text_length(text) + 1u);")
+            Some("sce_text_move(sm->policy.v_pick.value.title.data, text);")
         );
         assert_eq!(
             c.assign_present_bytes_field("sm->policy.v_pick", "frame", "v")

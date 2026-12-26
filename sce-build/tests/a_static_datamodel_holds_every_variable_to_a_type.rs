@@ -3695,6 +3695,71 @@ fn a_join_for_c_is_sized_by_a_variables_capacity_and_an_integers_width() {
     );
 }
 
+/// A text a C11 machine stores is evaluated once. A join answers the length of
+/// what it wrote, by which the text is copied out of the machine's buffer for
+/// joins, and any other text, a choice of joins and the variable's own text among
+/// them, is handed whole to the one move that measures it. Red where the store
+/// writes its value once as the source and again to measure it, which joined
+/// every text twice.
+#[test]
+fn a_text_a_c_machine_stores_is_evaluated_once() {
+    let assigned = |expr: &str| {
+        let out_dir = tempdir().expect("tempdir");
+        let (ok, out) = run(
+            &[
+                "generate",
+                "-l",
+                "c",
+                "-o",
+                out_dir.path().to_str().expect("a path"),
+            ],
+            &machine_holding(
+                r#"<data id="count" sce:type="uint32" expr="0"/>
+    <data id="ready" sce:type="bool" expr="false"/>
+    <data id="title" sce:type="string" sce:capacity="16" expr="'ab'"/>"#,
+                &format!(
+                    r#"<state id="s"><onentry><assign location="title" expr="{expr}"/></onentry></state>"#
+                ),
+            ),
+        );
+        assert!(ok, "`{expr}` has a C11 lowering:\n{out}");
+        generated_c(out_dir.path())
+    };
+    // The one line of the source that stores the text.
+    let store = |source: &str| {
+        let stores: Vec<&str> = source
+            .lines()
+            .filter(|line| line.contains("(sm->policy.v_title.data, "))
+            .map(str::trim)
+            .collect();
+        assert_eq!(stores.len(), 1, "one store:\n{source}");
+        stores[0].to_string()
+    };
+
+    let joined = store(&assigned("'n' + count"));
+    assert!(
+        joined.contains(
+            "memcpy(sm->policy.v_title.data, &sm->scratch.joined[0], \
+             SCE_FORGE_CONCAT_LENGTH(&sm->scratch.joined[0], 12, sce_forge_wire_string(\"n\"), "
+        ),
+        "{joined}"
+    );
+    assert_eq!(joined.matches("SCE_FORGE_CONCAT").count(), 1, "{joined}");
+
+    let chosen = store(&assigned("ready ? 'n' + count : 'none'"));
+    assert!(
+        chosen.contains("sce_text_move(sm->policy.v_title.data, "),
+        "{chosen}"
+    );
+    assert_eq!(chosen.matches("SCE_FORGE_CONCAT(").count(), 1, "{chosen}");
+
+    let own = store(&assigned("title"));
+    assert!(
+        own.contains("sce_text_move(sm->policy.v_title.data, sm->policy.v_title.data);"),
+        "{own}"
+    );
+}
+
 /// docs/adr/0175, D11: the argument of a host's action that joins text is
 /// written into the buffer the machine holds for joins, which its scratch holds
 /// as long as the action's join though no statement of the machine joins
@@ -4104,9 +4169,9 @@ fn a_send_idlocation_is_lowered_to_a_write_of_the_machines_own_count_and_needs_n
         ),
         (
             "c",
-            // Taken once, into a local: the copy into the variable reads its
-            // value twice, and a count taken twice is two ids.
-            "const char *sce_fresh_id_ = sce_next_auto_send_id(&sm->auto_send_seq",
+            // Taken once: the move into the variable evaluates its value once,
+            // and a count taken twice would be two ids.
+            "sce_text_move(sm->policy.v_id.data, sce_next_auto_send_id(&sm->auto_send_seq",
             "const char *_sce_send_id = sm->policy.v_id.data;",
             "_idloc_ok",
         ),

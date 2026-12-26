@@ -4,7 +4,8 @@
 // A `sce-static` machine joins strings by writing them into a buffer the
 // generator sizes from the bounds the data model declares (docs/SCE_ACCEPTED_SUBSET.md
 // §2.15): `SCE_FORGE_CONCAT` writes each part as the wire text of its value, a
-// string as itself and an integer as its decimal digits, and returns the buffer.
+// string as itself and an integer as its decimal digits, and returns the buffer;
+// `SCE_FORGE_CONCAT_LENGTH` writes the same and returns the length of the text.
 // The cases below are the ones the sizing relies on: the widest text of each
 // integer type fits the bound the generator computes, a join never ends in a
 // truncated text, and a part is read where it stands.
@@ -69,6 +70,20 @@ int main(void) {
     // reach this, and it is what keeps a miscounted bound from reading as a value.
     bad |= expect_text("a part that does not fit",
                        SCE_FORGE_CONCAT((char[4]){0}, 4, sce_forge_wire_string("ab"), sce_forge_wire_string("cd")), "");
+
+    // The length of a join is the text's, 0 where nothing was joined, and the
+    // text stands in the buffer: what a statement copies it from there by.
+    char held[8] = {0};
+    if (SCE_FORGE_CONCAT_LENGTH(held, 8, sce_forge_wire_uint(wait), sce_forge_wire_string("ms")) != 5u) {
+        (void)fprintf(stderr, "the length of a join is not its text's\n");
+        bad = 1;
+    }
+    bad |= expect_text("a join asked for its length", held, "100ms");
+    if (SCE_FORGE_CONCAT_LENGTH(held, 4, sce_forge_wire_string("ab"), sce_forge_wire_string("cd")) != 0u) {
+        (void)fprintf(stderr, "a join that does not fit has a length\n");
+        bad = 1;
+    }
+    bad |= expect_text("a join that does not fit, asked for its length", held, "");
 
     // Parts are read where they stand: an expression with a side effect is
     // evaluated once.

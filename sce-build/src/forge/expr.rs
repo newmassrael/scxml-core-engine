@@ -13160,7 +13160,7 @@ fn lower_string_concatenation(expr: &mut TypedExpr, ctx: &TypeCtx<'_>, joins: &J
                 ];
                 args.extend(parts.into_iter().map(wire_value));
                 expr.kind = ExprKind::Call {
-                    callee: Box::new(raw("SCE_FORGE_CONCAT".to_string())),
+                    callee: Box::new(raw(crate::forge::static_lowering::C11_JOIN.to_string())),
                     args,
                     params: Vec::new(),
                     fails: false,

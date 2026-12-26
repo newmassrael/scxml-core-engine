@@ -24,8 +24,8 @@ mutation_oracles backends/c/tests/unit/forge_concat_test.c
 
 mutation_case "a part that does not fit leaves the earlier parts as they are" <<'PY'
 edit("backends/c/forge-runtime/include/sce/c/forge/wire.h",
-     "        if (!sce_forge_wire_text(parts[i], buf + len, cap - len)) {\n            buf[0] = '\\0';\n            return buf;\n        }\n",
-     "        if (!sce_forge_wire_text(parts[i], buf + len, cap - len)) {\n            return buf;\n        }\n")
+     "        if (!sce_forge_wire_text(parts[i], buf + len, cap - len)) {\n            buf[0] = '\\0';\n            return 0u;\n        }\n",
+     "        if (!sce_forge_wire_text(parts[i], buf + len, cap - len)) {\n            return 0u;\n        }\n")
 PY
 
 mutation_case "each part is written over the start of the join" <<'PY'

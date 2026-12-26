@@ -1316,7 +1316,7 @@ fn c11_holds_the_optional_record_of_the_scenario_machine_in_the_runtime_struct()
             "sm->policy.v_pick.value.title.data",
             // ... and written the same way, the flag untouched.
             "sm->policy.v_pick.value.count = ",
-            "memmove(sm->policy.v_pick.value.title.data, ",
+            "sce_text_move(sm->policy.v_pick.value.title.data, ",
             // What the algorithm answers: its own optional record, written into
             // the call's storage the machine holds (docs/adr/0175, D11), never a
             // local of the adapter, and copied field by field

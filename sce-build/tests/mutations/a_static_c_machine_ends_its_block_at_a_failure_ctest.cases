@@ -218,7 +218,7 @@ PY
 
 mutation_case "a string is copied without its terminator" <<'PY'
 edit("sce-build/src/forge/static_lowering.rs",
-     "format!(\"memmove({target}, {value}, sce_text_length({value}) + 1u);\")",
+     "format!(\"sce_text_move({target}, {value});\")",
      "format!(\"memmove({target}, {value}, sce_text_length({value}));\")")
 PY
 

@@ -207,26 +207,38 @@ fn every_language_joins_a_text_a_case_or_a_map_holds() {
 }
 
 /// The buffer is of the bounds the documents state, 1 + 8 + 1 bytes and the
-/// terminator, and the machine compiles. Red with the test above.
+/// terminator, and the machine compiles. Each text is joined there once: the join
+/// whose reads cannot fail is copied by the length it came to, and the one whose
+/// read of the map may fail is moved once no failure was seen. Red with the test
+/// above.
 #[test]
 fn c11_joins_them_into_a_buffer_of_their_bounds() {
     let (dir, code) = accepted(&machine("label", JOINED, JOINED_AT_A_KEY), Language::C11);
     for join in [
-        r#"SCE_FORGE_CONCAT(&sm->scratch.joined[0], 11, sce_forge_wire_string("["), sce_forge_wire_string("#,
+        r#"SCE_FORGE_CONCAT_LENGTH(&sm->scratch.joined[0], 11, sce_forge_wire_string("["), sce_forge_wire_string("#,
         ".one.as.label.text.data)",
         "    char joined[11];",
     ] {
         assert!(code.contains(join), "no `{join}` in:\n{code}");
     }
-    let stores: Vec<&str> = code
-        .lines()
-        .filter(|line| line.contains("memmove(sm->policy.v_said.data, "))
-        .collect();
-    assert_eq!(stores.len(), 2, "one store of each text:\n{code}");
-    for store in stores {
-        assert!(
-            store.contains("SCE_FORGE_CONCAT(&sm->scratch.joined[0], 11, "),
-            "each is joined in a buffer of its bounds: {store}"
+    for (join, store) in [
+        (
+            "SCE_FORGE_CONCAT_LENGTH(&sm->scratch.joined[0], 11, ",
+            "memcpy(sm->policy.v_said.data, &sm->scratch.joined[0], ",
+        ),
+        (
+            "const char * sce_value = SCE_FORGE_CONCAT(&sm->scratch.joined[0], 11, ",
+            "sce_text_move(sm->policy.v_said.data, sce_value);",
+        ),
+    ] {
+        let stores: Vec<&str> = code.lines().filter(|line| line.contains(store)).collect();
+        let [stored] = stores.as_slice() else {
+            panic!("one `{store}`, of one text:\n{code}");
+        };
+        assert_eq!(
+            stored.matches(join).count(),
+            1,
+            "joined once, in a buffer of its bounds, by `{join}`: {stored}"
         );
     }
     compiles_as_c11(dir.path(), &code);

@@ -625,8 +625,8 @@ PY
 
 mutation_case "C generates the id of a send idlocation twice" <<'PY'
 edit("sce-build/src/forge/static_lowering.rs",
-     "        format!(\n            \"{{ const char *{local} = {}; {store} }}\",\n            self.fresh_send_id()\n        )\n",
-     "        let _ = (local, self.fresh_send_id());\n        store\n")
+     "            None => format!(\"sce_text_move({target}, {value});\"),\n",
+     "            None => format!(\"memmove({target}, {value}, sce_text_length({value}) + 1u);\"),\n")
 PY
 
 # An `<invoke idlocation>` of a child session keeps the id each start is started

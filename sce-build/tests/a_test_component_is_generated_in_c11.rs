@@ -1460,7 +1460,7 @@ fn a_redirected_part_is_stored_and_the_message_held_nowhere() {
         "const order_line_exact_value_t *sce_test_received_ = ",
     );
     for needle in [
-        "memmove(sm->policy.v_item.data, (((*sce_test_received_).sku)).data, ",
+        "sce_text_move(sm->policy.v_item.data, (((*sce_test_received_).sku)).data);",
         "sm->policy.v_count = ((*sce_test_received_).quantity);",
         "sm->policy.v_paint = ((*sce_test_received_).color);",
     ] {
@@ -1469,7 +1469,7 @@ fn a_redirected_part_is_stored_and_the_message_held_nowhere() {
     assert!(
         read < at(
             &code,
-            "memmove(sm->policy.v_item.data, (((*sce_test_received_).sku)).data, "
+            "sce_text_move(sm->policy.v_item.data, (((*sce_test_received_).sku)).data);"
         ),
         "{code}"
     );
