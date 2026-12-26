@@ -1397,10 +1397,162 @@ fn resolve_then_rename(
     if !ctx.byte_views.is_empty() {
         lower_byte_views(ast, ctx);
     }
+    // C++ gives a conditional the one type its arms share, and a text or a byte
+    // string of a statechart is of the type of its place: before rename, while
+    // each place is the path the author wrote.
+    if matches!(target, ExprTarget::Cpp) {
+        share_cpp_arm_types(ast, ctx);
+    }
     if !renames.is_empty() {
         rename_identifiers(ast, renames);
     }
     Ok(())
+}
+
+/// What an arm of a conditional of texts, or of byte strings, is in C++
+/// ([`cpp_shared_type`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CppArm {
+    /// A string literal, a `const char *` whatever it says.
+    Literal,
+    /// A `std::string` or a `std::vector` of bytes made where it is written: a
+    /// join, a default `x ?? d`, a byte string literal, and a text no string
+    /// literal holds.
+    Made,
+    /// A value in the type of what holds or answers it.
+    Held,
+}
+
+/// What `arm`, a text or a byte string, is in C++ ([`CppArm`]).
+fn cpp_arm(arm: &TypedExpr) -> CppArm {
+    match &arm.kind {
+        // The spelling [`crate::filters::cpp_text_expression`] gives it.
+        ExprKind::StringLit { value }
+            if value.len() <= crate::filters::CPP_STRING_LITERAL_MAX_BYTES
+                && !value.contains('\0') =>
+        {
+            CppArm::Literal
+        }
+        ExprKind::StringLit { .. } | ExprKind::BytesLit { .. } | ExprKind::Binary { .. } => {
+            CppArm::Made
+        }
+        ExprKind::NumberLit(_)
+        | ExprKind::BoolLit(_)
+        | ExprKind::NullLit
+        | ExprKind::Ident(_)
+        | ExprKind::Raw(_)
+        | ExprKind::Unary { .. }
+        | ExprKind::Conditional { .. }
+        | ExprKind::Member { .. }
+        | ExprKind::Index { .. }
+        | ExprKind::Call { .. }
+        | ExprKind::BytesView { .. }
+        | ExprKind::Checked { .. }
+        | ExprKind::Total { .. } => CppArm::Held,
+    }
+}
+
+/// The values the conditional `node` chooses between, those of a conditional
+/// that is an arm of it among them; `node` itself where it is none.
+fn conditional_arms(node: &TypedExpr) -> Vec<&TypedExpr> {
+    match &node.kind {
+        ExprKind::Conditional {
+            consequent,
+            alternate,
+            ..
+        } => {
+            let mut arms = conditional_arms(consequent);
+            arms.extend(conditional_arms(alternate));
+            arms
+        }
+        _ => vec![node],
+    }
+}
+
+/// The C++ type the arms of a conditional are each made, and the type an arm made
+/// so has.
+type CppShared = (&'static str, InferredType);
+
+/// Each arm of every conditional of texts or of byte strings in `node` made one
+/// C++ type, where the arms share none ([`cpp_shared_type`]).
+fn share_cpp_arm_types(node: &mut TypedExpr, ctx: &TypeCtx<'_>) {
+    let shared = cpp_shared_type(node, ctx);
+    share_cpp_arms(node, shared, ctx);
+}
+
+/// [`share_cpp_arm_types`] of `node`, a conditional whose arms are each made
+/// `shared`, or one of those arms.
+fn share_cpp_arms(node: &mut TypedExpr, shared: Option<CppShared>, ctx: &TypeCtx<'_>) {
+    if let ExprKind::Conditional {
+        condition,
+        consequent,
+        alternate,
+    } = &mut node.kind
+    {
+        share_cpp_arm_types(condition, ctx);
+        share_cpp_arms(consequent, shared, ctx);
+        share_cpp_arms(alternate, shared, ctx);
+        return;
+    }
+    for child in node.children_mut() {
+        share_cpp_arm_types(child, ctx);
+    }
+    let Some((spelled, ty)) = shared else {
+        return;
+    };
+    // `null` is made any `std::optional` there is, and a value made where it is
+    // written is of the type already, unless that is the optional one.
+    let stands = matches!(node.kind, ExprKind::NullLit)
+        || (!ty.is_optional() && cpp_arm(node) == CppArm::Made);
+    if !stands {
+        wrap_in_call(node, spelled, ty);
+    }
+}
+
+/// The type each arm of `node` is made in C++, where `node` is a conditional of a
+/// statechart whose arms are texts, or byte strings, C++ finds no common type
+/// for. A statechart holds each in a type that names the bound of its place
+/// (`OwnedText<N>`, `OwnedBytes<N>`; docs/adr/0086, section 7.4): two bounds are
+/// two types, neither of which converts to the other, and a literal converts to
+/// none of them. Each converts to the `std::string` or the `std::vector` of its
+/// elements, which every reader takes.
+///
+/// `None` where the arms are of one type as they stand: literals alone, and
+/// places declared of one type. One arm beside `null` is made an optional value
+/// where it is written ([`cpp_optional_conditional`]), and a text beside a byte
+/// string is made bytes by the place the value lands in
+/// ([`land_strings_in_bytes_slot`]).
+fn cpp_shared_type(node: &TypedExpr, ctx: &TypeCtx<'_>) -> Option<CppShared> {
+    if !ctx.texts_stand_as_bytes || !matches!(node.kind, ExprKind::Conditional { .. }) {
+        return None;
+    }
+    let (spelled, present) = match node.ty {
+        InferredType::Str => ("std::string", InferredType::Str),
+        InferredType::Bytes => ("std::vector<uint8_t>", InferredType::Bytes),
+        InferredType::Optional(OptionalElem::Str) => {
+            ("std::optional<std::string>", InferredType::Str)
+        }
+        InferredType::Optional(OptionalElem::Bytes) => {
+            ("std::optional<std::vector<uint8_t>>", InferredType::Bytes)
+        }
+        _ => return None,
+    };
+    let arms: Vec<&TypedExpr> = conditional_arms(node)
+        .into_iter()
+        .filter(|arm| !matches!(arm.kind, ExprKind::NullLit))
+        .collect();
+    if arms.len() < 2
+        || arms
+            .iter()
+            .any(|arm| arm.ty != node.ty && arm.ty != present)
+    {
+        return None;
+    }
+    let declared = |arm: &TypedExpr| Some(ctx.declared_place(&place_path(arm)?)?.ty);
+    let first = declared(arms[0]);
+    let one_place_type = first.is_some() && arms.iter().all(|arm| declared(arm) == first);
+    let literals = node.ty == present && arms.iter().all(|arm| cpp_arm(arm) == CppArm::Literal);
+    (!one_place_type && !literals).then_some((spelled, node.ty))
 }
 
 /// The callee a list the context holds in an array of its bound is wrapped in
@@ -23848,6 +24000,109 @@ mod tests {
         );
         assert_eq!(cpp("due.value", int(true, 64)), "*due");
         assert_eq!(cpp("null === null", InferredType::Bool), "true");
+    }
+
+    /// The arms of a statechart's conditional of texts or of byte strings are of
+    /// one C++ type ([`cpp_shared_type`]): each is made a `std::string` or a
+    /// `std::vector` of its elements where the places it chooses between hold
+    /// values of two bounds, or one of them is a literal or a value made where it
+    /// is written, and stands as it is where the arms are of one type already.
+    /// Red where a literal, or a text of another bound, stands beside a place.
+    #[test]
+    fn cpp_gives_the_arms_of_a_conditional_of_texts_one_type() {
+        use crate::forge::value_path::Place;
+        use crate::forge::value_type::{Bound, ValueType};
+        let text = |max| ValueType::Text {
+            max: Bound::of(max),
+        };
+        let bytes = |max| ValueType::Bytes {
+            max: Bound::of(max),
+        };
+        let maybe = |elem| ValueType::Optional {
+            elem: Box::new(elem),
+        };
+        let places = [
+            ("label", InferredType::Str, text(8)),
+            ("other", InferredType::Str, text(8)),
+            ("wide", InferredType::Str, text(16)),
+            ("frame", InferredType::Bytes, bytes(8)),
+            ("spare", InferredType::Bytes, bytes(8)),
+            ("body", InferredType::Bytes, bytes(16)),
+            (
+                "title",
+                InferredType::Optional(OptionalElem::Str),
+                maybe(text(8)),
+            ),
+        ];
+        let mut ctx = TypeCtx::new();
+        ctx.texts_stand_as_bytes = true;
+        for flag in ["flag", "deep"] {
+            ctx.insert_var(flag, InferredType::Bool);
+        }
+        for (name, ty, held) in places {
+            ctx.insert_var(name, ty);
+            ctx.insert_value(name, Place::of(held));
+        }
+        let title = InferredType::Optional(OptionalElem::Str);
+        for (written, expected, spelled) in [
+            (
+                "flag ? label : 'none'",
+                InferredType::Str,
+                "flag ? std::string(label) : std::string(\"none\")",
+            ),
+            (
+                "flag ? label : wide",
+                InferredType::Str,
+                "flag ? std::string(label) : std::string(wide)",
+            ),
+            (
+                "flag ? label : label + 'x'",
+                InferredType::Str,
+                "flag ? std::string(label) : std::string(label) + std::string(\"x\")",
+            ),
+            (
+                "flag ? label : deep ? 'x' : other",
+                InferredType::Str,
+                "flag ? std::string(label) : deep ? std::string(\"x\") : std::string(other)",
+            ),
+            (
+                "flag ? frame : body",
+                InferredType::Bytes,
+                "flag ? std::vector<uint8_t>(frame) : std::vector<uint8_t>(body)",
+            ),
+            (
+                "flag ? title : label",
+                title,
+                "flag ? std::optional<std::string>(title) : std::optional<std::string>(label)",
+            ),
+            // The arms are of one type as they stand.
+            (
+                "flag ? label : other",
+                InferredType::Str,
+                "flag ? label : other",
+            ),
+            (
+                "flag ? 'a' : 'bc'",
+                InferredType::Str,
+                "flag ? \"a\" : \"bc\"",
+            ),
+            (
+                "flag ? frame : spare",
+                InferredType::Bytes,
+                "flag ? frame : spare",
+            ),
+            ("flag ? title : null", title, "flag ? title : std::nullopt"),
+            (
+                "flag ? label : null",
+                title,
+                "flag ? std::optional<std::string>(label) : std::optional<std::string>()",
+            ),
+        ] {
+            let lowered =
+                transpile_into(written, ExprTarget::Cpp, &ctx, &empty_renames(), expected)
+                    .unwrap_or_else(|e| panic!("{written} lowers for C++: {e:?}"));
+            assert_eq!(lowered, spelled, "`{written}`");
+        }
     }
 
     #[test]
