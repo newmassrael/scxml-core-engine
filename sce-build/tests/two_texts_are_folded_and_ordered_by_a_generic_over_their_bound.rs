@@ -26,6 +26,7 @@ use sce_build::forge::instance::CanonicalArgument;
 use sce_build::forge::symbol_mangling::instance_unit_name;
 use sce_build::forge::type_param;
 use sce_build::generator::Language;
+use sce_build::toolchain;
 use sce_build::{compile_forge_file, ForgeCompileOptions};
 
 /// The bounds each document is instantiated at.
@@ -197,9 +198,10 @@ fn the_order_of_two_texts_declares_no_failure() {
 /// the lines are what the standard library of Rust says.
 #[test]
 fn every_instance_folds_and_orders_as_the_standard_library_does() {
-    if !tool_present("rustc", "--version") {
+    let Some(rustc) = toolchain::require_or_skip("rustc", "run every instance of the two texts")
+    else {
         return;
-    }
+    };
     let mut random = Random(0x5ce0_0238_a5c1_1000);
     let mut modules = String::new();
     let mut calls = Vec::new();
@@ -228,7 +230,7 @@ fn every_instance_folds_and_orders_as_the_standard_library_does() {
         ),
     )
     .expect("write the program");
-    let mut compile = Command::new("rustc");
+    let mut compile = Command::new(rustc);
     compile
         .args(["--edition", "2021", "main.rs", "-o", "probe"])
         .args(common::rust_runtime::rustc_flags(
@@ -273,20 +275,4 @@ fn run(mut command: Command, what: &str) -> String {
         String::from_utf8_lossy(&out.stderr)
     );
     String::from_utf8_lossy(&out.stdout).into_owned()
-}
-
-fn tool_present(tool: &str, flag: &str) -> bool {
-    let present = Command::new(tool)
-        .arg(flag)
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false);
-    if !present {
-        assert!(
-            std::env::var_os("SCE_REQUIRE_ALL_COMPILERS").is_none(),
-            "{tool} is required (SCE_REQUIRE_ALL_COMPILERS is set) and is absent"
-        );
-        eprintln!("not run: {tool} is not installed here");
-    }
-    present
 }
