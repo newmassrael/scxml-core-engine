@@ -17,9 +17,9 @@ use std::sync::PoisonError;
 
 use sce_rust_runtime::portable::Inline;
 use sce_rust_runtime::test::{
-    run_suite, run_suite_with_traces, CaseResult, Crossing, Features, GivenValues, Instant,
-    LogKind, Message, Recorded, RecordingAdapter, SystemAdapter, TraceMessage, TracePayload,
-    Verdict,
+    run_suite, run_suite_with_traces, CaseResult, Clock, Crossing, Features, GivenValues, Instant,
+    LogKind, Message, Recorded, RecordingAdapter, SystemAdapter, TestBed, TestCaseResult,
+    TestSystemFailure, TraceMessage, TracePayload, Verdict,
 };
 use sce_rust_scenarios::integration::static_datamodel::{
     codec_message_attr_arm, codec_message_attr_body_arm, codec_message_batch_message,
@@ -189,21 +189,48 @@ impl Sender {
 }
 
 impl SystemAdapter for Sender {
-    fn send(&mut self, system_port: &str, crossing: &Crossing, _now: Instant) {
+    fn start(&mut self) -> Result<Clock, TestSystemFailure> {
+        Ok(Clock::Virtual)
+    }
+
+    fn send(
+        &mut self,
+        system_port: &str,
+        crossing: &Crossing,
+        _now: Instant,
+    ) -> Result<(), TestSystemFailure> {
         panic!("the tester sends nothing, and sent {crossing:?} to {system_port}");
     }
 
-    fn next_input(&self) -> Option<Instant> {
-        self.input.as_ref().map(|_| 0)
+    fn next_input(
+        &mut self,
+        _until: Option<Instant>,
+    ) -> Result<Option<Instant>, TestSystemFailure> {
+        Ok(self.input.as_ref().map(|_| 0))
     }
 
-    fn take_inputs_due(&mut self, _now: Instant) -> Vec<(String, Crossing)> {
-        self.input
+    fn take_inputs_due(
+        &mut self,
+        _now: Instant,
+    ) -> Result<Vec<(String, Crossing)>, TestSystemFailure> {
+        Ok(self
+            .input
             .take()
             .map(|input| ("sut".to_string(), input))
             .into_iter()
-            .collect()
+            .collect())
     }
+
+    fn close(self: Box<Self>) -> Result<(), TestSystemFailure> {
+        Ok(())
+    }
+}
+
+/// The result of `case`, whose test case ended.
+fn ended(case: &CaseResult) -> &TestCaseResult {
+    case.end
+        .result()
+        .unwrap_or_else(|| panic!("the test case did not end: {:?}", case.end))
 }
 
 /// The suite's run, its system under test handing each case `octets`.
@@ -212,8 +239,8 @@ fn run(octets: &[u8]) -> Vec<CaseResult> {
     run_suite(
         &codec_message_suite::suite(),
         &Features::default(),
-        move |_: &str| -> Option<Box<dyn SystemAdapter>> {
-            Some(Box::new(Sender::of_octets(&octets)))
+        move |_: &TestBed| -> Result<Box<dyn SystemAdapter>, TestSystemFailure> {
+            Ok(Box::new(Sender::of_octets(&octets)))
         },
         &GivenValues::default(),
     )
@@ -248,7 +275,7 @@ fn encoded(message: &Message) -> Vec<u8> {
 fn a_frame_crosses_as_its_octets_and_its_template_matches_its_record_view() {
     let results = run(&PING);
     assert_eq!(results.len(), 1);
-    let outcome = &results[0].result;
+    let outcome = ended(&results[0]);
     assert_eq!(outcome.verdict, Verdict::Pass, "{:?}", outcome.log);
 }
 
@@ -260,7 +287,7 @@ fn a_frame_crosses_as_its_octets_and_its_template_matches_its_record_view() {
 #[test]
 fn octets_the_codec_refuses_stand_at_the_head_of_the_port() {
     let results = run(&PING[..3]);
-    let outcome = &results[0].result;
+    let outcome = ended(&results[0]);
     assert_eq!(outcome.verdict, Verdict::Error, "{:?}", outcome.log);
     let errors: Vec<&str> = outcome
         .log
@@ -281,7 +308,7 @@ fn octets_the_codec_refuses_stand_at_the_head_of_the_port() {
         "{:?}",
         outcome.log
     );
-    let log = results[0].canonical_log(&codec_message_suite::suite().name);
+    let log = outcome.canonical_log(&codec_message_suite::suite().name, &results[0].test_case);
     let detected = format!(
         "\"kind\":\"message-detected\",\"octets\":\"050101\",\"port\":\"sut\",\"type\":\"{FRAME}\"}}"
     );
@@ -353,14 +380,14 @@ fn recorded(input: Crossing) -> (Vec<CaseResult>, Recorded) {
     let results = run_suite(
         &codec_message_suite::suite(),
         &Features::default(),
-        |_: &str| -> Option<Box<dyn SystemAdapter>> {
+        |_: &TestBed| -> Result<Box<dyn SystemAdapter>, TestSystemFailure> {
             let sender = Sender {
                 input: Some(input.clone()),
             };
             let recorder =
                 RecordingAdapter::wrapping(Box::new(sender), codec_message_configuration::CODECS);
             record = Some(recorder.record());
-            Some(Box::new(recorder))
+            Ok(Box::new(recorder))
         },
         &GivenValues::default(),
     )
@@ -389,13 +416,9 @@ fn a_frame_is_recorded_as_its_octets_and_its_record_replays_to_its_run() {
     ] {
         let (results, crossed) = recorded(input);
         assert_eq!(results.len(), 1);
-        let outcome = &results[0];
-        assert_eq!(
-            outcome.result.verdict,
-            Verdict::Pass,
-            "{:?}",
-            outcome.result.log
-        );
+        let test_case = &results[0].test_case;
+        let outcome = ended(&results[0]);
+        assert_eq!(outcome.verdict, Verdict::Pass, "{:?}", outcome.log);
         assert_eq!(
             crossed.inputs,
             [TraceMessage {
@@ -407,7 +430,7 @@ fn a_frame_is_recorded_as_its_octets_and_its_record_replays_to_its_run() {
         );
         assert!(crossed.outputs.is_empty(), "{:?}", crossed.outputs);
         let suite = codec_message_suite::suite();
-        let trace = crossed.trace(&suite.name, &outcome.test_case);
+        let trace = crossed.trace(&suite.name, test_case);
         let replayed = run_suite_with_traces(
             &suite,
             &Features::default(),
@@ -416,8 +439,8 @@ fn a_frame_is_recorded_as_its_octets_and_its_record_replays_to_its_run() {
         )
         .expect("the suite declares no module parameter");
         assert_eq!(
-            replayed[0].canonical_log(&suite.name),
-            outcome.canonical_log(&suite.name),
+            ended(&replayed[0]).canonical_log(&suite.name, test_case),
+            outcome.canonical_log(&suite.name, test_case),
             "the record replays to the run it records"
         );
     }

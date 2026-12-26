@@ -20,8 +20,9 @@
 use std::sync::{Arc, Mutex};
 
 use sce_rust_runtime::test::{
-    ComponentMachine, Configuration, Crossing, Duration, Endpoint, Instant, LogKind,
-    MachineFactory, Message, ModuleParameters, SystemAdapter, TestCaseResult, TestCaseRun, Verdict,
+    Clock, ComponentMachine, Configuration, Crossing, Duration, Endpoint, Instant, LogKind,
+    MachineFactory, Message, ModuleParameters, SystemAdapter, TestCaseResult, TestCaseRun,
+    TestSystemFailure, Verdict,
 };
 use sce_rust_scenarios::integration::static_datamodel::{
     answerer_sm, asker_sm, coordinator_sm, idler_sm, job_reply, job_request, ptc_keeper_sm,
@@ -89,7 +90,16 @@ impl Responder {
 }
 
 impl SystemAdapter for Responder {
-    fn send(&mut self, system_port: &str, crossing: &Crossing, now: Instant) {
+    fn start(&mut self) -> Result<Clock, TestSystemFailure> {
+        Ok(Clock::Virtual)
+    }
+
+    fn send(
+        &mut self,
+        system_port: &str,
+        crossing: &Crossing,
+        now: Instant,
+    ) -> Result<(), TestSystemFailure> {
         let Crossing::Value(message) = crossing else {
             panic!("no codec type crosses the port sut: {crossing:?}");
         };
@@ -97,7 +107,7 @@ impl SystemAdapter for Responder {
         seen.sent
             .push((system_port.to_string(), message.event.clone()));
         let Some(request) = message.value_as::<Request>() else {
-            return;
+            return Ok(());
         };
         seen.requested.push(request.job);
         let reply = Reply {
@@ -115,18 +125,30 @@ impl SystemAdapter for Responder {
                 reply_ok::canonical,
             ),
         ));
+        Ok(())
     }
 
-    fn next_input(&self) -> Option<Instant> {
-        self.pending.first().map(|(at, _)| *at)
+    fn next_input(
+        &mut self,
+        _until: Option<Instant>,
+    ) -> Result<Option<Instant>, TestSystemFailure> {
+        Ok(self.pending.first().map(|(at, _)| *at))
     }
 
-    fn take_inputs_due(&mut self, now: Instant) -> Vec<(String, Crossing)> {
+    fn take_inputs_due(
+        &mut self,
+        now: Instant,
+    ) -> Result<Vec<(String, Crossing)>, TestSystemFailure> {
         let due = self.pending.iter().take_while(|(at, _)| *at <= now).count();
-        self.pending
+        Ok(self
+            .pending
             .drain(..due)
             .map(|(_, message)| ("sut".to_string(), Crossing::Value(message)))
-            .collect()
+            .collect())
+    }
+
+    fn close(self: Box<Self>) -> Result<(), TestSystemFailure> {
+        Ok(())
     }
 }
 
@@ -134,7 +156,16 @@ impl SystemAdapter for Responder {
 struct Silent;
 
 impl SystemAdapter for Silent {
-    fn send(&mut self, system_port: &str, crossing: &Crossing, _now: Instant) {
+    fn start(&mut self) -> Result<Clock, TestSystemFailure> {
+        Ok(Clock::Virtual)
+    }
+
+    fn send(
+        &mut self,
+        system_port: &str,
+        crossing: &Crossing,
+        _now: Instant,
+    ) -> Result<(), TestSystemFailure> {
         panic!(
             "no port is mapped, so nothing reaches the system adapter, yet {} was sent on \
              {system_port}",
@@ -142,12 +173,22 @@ impl SystemAdapter for Silent {
         );
     }
 
-    fn next_input(&self) -> Option<Instant> {
-        None
+    fn next_input(
+        &mut self,
+        _until: Option<Instant>,
+    ) -> Result<Option<Instant>, TestSystemFailure> {
+        Ok(None)
     }
 
-    fn take_inputs_due(&mut self, _now: Instant) -> Vec<(String, Crossing)> {
-        Vec::new()
+    fn take_inputs_due(
+        &mut self,
+        _now: Instant,
+    ) -> Result<Vec<(String, Crossing)>, TestSystemFailure> {
+        Ok(Vec::new())
+    }
+
+    fn close(self: Box<Self>) -> Result<(), TestSystemFailure> {
+        Ok(())
     }
 }
 
@@ -172,6 +213,7 @@ fn run(configuration: Configuration, adapter: Box<dyn SystemAdapter>) -> TestCas
         ModuleParameters::default(),
     )
     .run()
+    .expect("no call of the adapter fails")
 }
 
 /// The asker as the MTC, its port `sut` mapped to the system port `sut`.

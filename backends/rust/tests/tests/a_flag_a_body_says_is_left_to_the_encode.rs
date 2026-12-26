@@ -18,8 +18,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use sce_rust_runtime::portable::Inline;
 use sce_rust_runtime::test::{
-    run_suite, CaseResult, Crossing, Features, GivenValues, Instant, Message, SystemAdapter,
-    Verdict,
+    run_suite, Clock, Crossing, Features, GivenValues, Instant, Message, SystemAdapter, TestBed,
+    TestCaseEnd, TestCaseResult, TestSystemFailure, Verdict,
 };
 use sce_rust_scenarios::integration::static_datamodel::{
     codec_message_attr_body_arm, codec_message_choice_arm, codec_message_choice_message,
@@ -130,7 +130,16 @@ struct Echo {
 }
 
 impl SystemAdapter for Echo {
-    fn send(&mut self, system_port: &str, crossing: &Crossing, now: Instant) {
+    fn start(&mut self) -> Result<Clock, TestSystemFailure> {
+        Ok(Clock::Virtual)
+    }
+
+    fn send(
+        &mut self,
+        system_port: &str,
+        crossing: &Crossing,
+        now: Instant,
+    ) -> Result<(), TestSystemFailure> {
         assert_eq!(system_port, "sut");
         let Crossing::Octets { type_name, octets } = crossing else {
             panic!("a codec message crosses as its octets, and {crossing:?} was sent");
@@ -146,29 +155,41 @@ impl SystemAdapter for Echo {
                 octets: (self.answer)(octets.clone()),
             },
         ));
+        Ok(())
     }
 
-    fn next_input(&self) -> Option<Instant> {
-        self.back.first().map(|(at, _)| *at)
+    fn next_input(
+        &mut self,
+        _until: Option<Instant>,
+    ) -> Result<Option<Instant>, TestSystemFailure> {
+        Ok(self.back.first().map(|(at, _)| *at))
     }
 
-    fn take_inputs_due(&mut self, _now: Instant) -> Vec<(String, Crossing)> {
-        self.back
+    fn take_inputs_due(
+        &mut self,
+        _now: Instant,
+    ) -> Result<Vec<(String, Crossing)>, TestSystemFailure> {
+        Ok(self
+            .back
             .drain(..)
             .map(|(_, crossing)| ("sut".to_string(), crossing))
-            .collect()
+            .collect())
+    }
+
+    fn close(self: Box<Self>) -> Result<(), TestSystemFailure> {
+        Ok(())
     }
 }
 
 /// The suite's run against a system under test that answers by `answer`, with
 /// what it was sent.
-fn run(answer: fn(Vec<u8>) -> Vec<u8>) -> (CaseResult, Vec<(String, Vec<u8>)>) {
+fn run(answer: fn(Vec<u8>) -> Vec<u8>) -> (TestCaseResult, Vec<(String, Vec<u8>)>) {
     let sent = Sent::default();
     let mut results = run_suite(
         &codec_message_tagged_suite::suite(),
         &Features::default(),
-        |_: &str| -> Option<Box<dyn SystemAdapter>> {
-            Some(Box::new(Echo {
+        |_: &TestBed| -> Result<Box<dyn SystemAdapter>, TestSystemFailure> {
+            Ok(Box::new(Echo {
                 sent: sent.clone(),
                 answer,
                 back: Vec::new(),
@@ -179,7 +200,12 @@ fn run(answer: fn(Vec<u8>) -> Vec<u8>) -> (CaseResult, Vec<(String, Vec<u8>)>) {
     .expect("the suite declares no module parameter");
     assert_eq!(results.len(), 1, "the suite executes one case");
     let sent = sent.lock().unwrap_or_else(PoisonError::into_inner).clone();
-    (results.remove(0), sent)
+    match results.remove(0).end {
+        TestCaseEnd::Ended(result) => (result, sent),
+        end @ (TestCaseEnd::Stopped(_) | TestCaseEnd::Failed(_)) => {
+            panic!("the test case did not end: {end:?}")
+        }
+    }
 }
 
 /// The message the configuration's door decodes `octets` of the codec type
@@ -218,8 +244,8 @@ fn encoded<V: std::any::Any + Send + Sync>(
 /// matched by the same templates.
 #[test]
 fn a_value_of_each_arm_crosses_as_its_octets_and_is_matched_when_it_comes_back() {
-    let (case, sent) = run(|octets| octets);
-    assert_eq!(case.result.verdict, Verdict::Pass, "{:?}", case.result.log);
+    let (result, sent) = run(|octets| octets);
+    assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.log);
     let sent: Vec<(&str, &[u8])> = sent
         .iter()
         .map(|(type_name, octets)| (type_name.as_str(), octets.as_slice()))
@@ -242,8 +268,8 @@ fn a_value_of_each_arm_crosses_as_its_octets_and_is_matched_when_it_comes_back()
 /// holds the bits there, and the frame is told from the one that was sent.
 #[test]
 fn a_hint_of_another_encoding_is_not_the_one_that_was_sent() {
-    let (case, sent) = run(|octets| if octets == ALONE { vec![0xA2] } else { octets });
-    assert_eq!(case.result.verdict, Verdict::Fail, "{:?}", case.result.log);
+    let (result, sent) = run(|octets| if octets == ALONE { vec![0xA2] } else { octets });
+    assert_eq!(result.verdict, Verdict::Fail, "{:?}", result.log);
     assert_eq!(sent.len(), 5, "the tester ends at the hint: {sent:?}");
 }
 

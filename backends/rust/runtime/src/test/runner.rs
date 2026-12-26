@@ -22,7 +22,7 @@
 //!   each, the canonical text of the trace of what crossed the system adapter
 //!   of the run, its `outputs` given, with nothing after it (docs/adr/0102,
 //!   section 3), made where it is missing; none is written where it is not
-//!   given, nor for a test case that ended before its trace was played;
+//!   given, nor for a test case whose trace was not played;
 //! - `--world`: the features the world enables, by name, separated by commas,
 //!   each with every feature it requires; none where it is not given (ADR 0057
 //!   §2);
@@ -31,12 +31,16 @@
 //!   (docs/SCE_TEST_PROFILE.md §11.4, §11.8); repeated, one per parameter.
 //!
 //! Each test case run prints `<test case> <verdict>` on its own line. A test
-//! case whose trace is missing or refused ends with `error` and its log is
-//! written, the reason on the standard error (P13). The exit status is 0 when
-//! every selected test case ran and its log was written, whatever its
-//! verdict: the verdict is the log's. It is 2 when the command line is not
-//! one of the above, the world or a module parameter's value does not fit the
-//! suite, or a log or a record cannot be written. Everything that does not fit,
+//! case whose trace is missing or refused has no verdict: the test system
+//! failed before it started, so no line is printed for it and no log written,
+//! its reason goes to the standard error, and the next test case is run. A log
+//! or a record of it that an earlier run left in the directories is removed, so
+//! that what they hold is of this run; a trace is never removed, also where the
+//! records go to the directory of the traces. The exit status is 0 when every selected
+//! test case ran and its log was written, whatever its verdict: the verdict is
+//! the log's. It is 2 when a test case has none, the command line is not one of
+//! the above, the world or a module parameter's value does not fit the suite,
+//! or a log or a record cannot be written. Everything that does not fit,
 //! a module parameter a selected test case reads and that has no value among
 //! it, is said at once on the standard error, a line for each, and no test case
 //! is run ([`Suite::judged`]).
@@ -46,11 +50,12 @@
 //! type as the octets its codec encodes it to, and the run's sends to the
 //! system ports. Replayed, it is the same run.
 
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use super::module_parameters::GivenValues;
-use super::run::LogKind;
+use super::run::{LogKind, TestCaseEnd};
 use super::suite::{
     record_suite_with_traces, run_suite_with_traces, Features, RecordedCase, Suite,
 };
@@ -132,6 +137,75 @@ pub fn read_trace(dir: &Path, test_case: &str) -> Result<Trace, TraceRefusal> {
     Trace::parse(&text)
 }
 
+/// Writes `text` to `path`; refused, naming the file, where it cannot be done.
+fn written(path: &Path, text: String) -> Result<(), String> {
+    std::fs::write(path, text)
+        .map_err(|error| format!("{} is not written: {error}", path.display()))
+}
+
+/// Removes what an earlier run left at `path`, which may be nothing; refused,
+/// naming the file, where it cannot be done.
+fn removed(path: &Path) -> Result<(), String> {
+    match std::fs::remove_file(path) {
+        Err(error) if error.kind() != ErrorKind::NotFound => {
+            Err(format!("{} is not removed: {error}", path.display()))
+        }
+        Ok(()) | Err(_) => Ok(()),
+    }
+}
+
+/// Whether `a` and `b` are one directory, however each is written.
+fn one_directory(a: &Path, b: &Path) -> bool {
+    match (a.canonicalize(), b.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        (Err(_), _) | (_, Err(_)) => false,
+    }
+}
+
+/// Writes what the run of `ran` in the suite `suite` came to: its lines on the
+/// standard error, its files and its verdict. Whether it has a verdict, or why
+/// a file cannot be written.
+fn report(suite: &str, options: &RunnerOptions, ran: &RecordedCase) -> Result<bool, String> {
+    let RecordedCase { case, record } = ran;
+    let name = &case.test_case;
+    // What the test log leaves out because two runtimes word it each in its
+    // own way: the cause of an `error`, and why octets of the system under
+    // test could not be read (docs/SCE_TEST_PROFILE.md §12.5).
+    for line in case.end.log() {
+        if matches!(line.kind, LogKind::Error | LogKind::Unreadable) {
+            eprintln!("{name}: {}: {}", line.component, line.detail);
+        }
+    }
+    match &case.end {
+        TestCaseEnd::Ended(_) => {}
+        TestCaseEnd::Stopped(_) => eprintln!("{name}: the run was stopped"),
+        TestCaseEnd::Failed(run) => {
+            eprintln!("{name}: {}", run.failure);
+            if let Some(failure) = &run.close_failure {
+                eprintln!("{name}: as the adapter was closed: {failure}");
+            }
+        }
+    }
+    let log = options.log_dir.join(format!("{name}.log.json"));
+    match case.canonical_log(suite) {
+        Some(text) => written(&log, text)?,
+        None => removed(&log)?,
+    }
+    if let Some(dir) = &options.record_dir {
+        let path = dir.join(format!("{name}.json"));
+        match record {
+            Some(record) => written(&path, record.canonical_text())?,
+            // What stands there is the trace that was not played.
+            None if one_directory(dir, &options.trace_dir) => {}
+            None => removed(&path)?,
+        }
+    }
+    if let Some(verdict) = case.verdict() {
+        println!("{name} {}", verdict.name());
+    }
+    Ok(case.verdict().is_some())
+}
+
 /// The runner program of `suite` on the command line `args`, the program's name
 /// not among them (docs/SCE_TTCN3_LANE.md §4): see the module's documentation.
 pub fn main(suite: &Suite, args: impl IntoIterator<Item = String>) -> ExitCode {
@@ -166,36 +240,21 @@ pub fn main(suite: &Suite, args: impl IntoIterator<Item = String>) -> ExitCode {
             return ExitCode::from(2);
         }
     }
-    for RecordedCase {
-        case: result,
-        record,
-    } in &ran
-    {
-        // What the test log leaves out because two runtimes word it each in
-        // its own way: the cause of an `error`, and why octets of the system
-        // under test could not be read (docs/SCE_TEST_PROFILE.md §12.5).
-        for line in &result.result.log {
-            if matches!(line.kind, LogKind::Error | LogKind::Unreadable) {
-                eprintln!("{}: {}: {}", result.test_case, line.component, line.detail);
-            }
-        }
-        let path = options
-            .log_dir
-            .join(format!("{}.log.json", result.test_case));
-        if let Err(error) = std::fs::write(&path, result.canonical_log(&suite.name)) {
-            eprintln!("{} is not written: {error}", path.display());
-            return ExitCode::from(2);
-        }
-        if let (Some(dir), Some(record)) = (&options.record_dir, record) {
-            let path = dir.join(format!("{}.json", result.test_case));
-            if let Err(error) = std::fs::write(&path, record.canonical_text()) {
-                eprintln!("{} is not written: {error}", path.display());
+    let mut every_verdict = true;
+    for case in &ran {
+        match report(&suite.name, &options, case) {
+            Ok(verdict) => every_verdict &= verdict,
+            Err(why) => {
+                eprintln!("{why}");
                 return ExitCode::from(2);
             }
         }
-        println!("{} {}", result.test_case, result.result.verdict.name());
     }
-    ExitCode::SUCCESS
+    if every_verdict {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(2)
+    }
 }
 
 #[cfg(test)]

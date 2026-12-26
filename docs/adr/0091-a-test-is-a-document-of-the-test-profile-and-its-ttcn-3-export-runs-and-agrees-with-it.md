@@ -81,6 +81,9 @@
   it writes no `test-case-ended`, and its records are no log C3 compares.
   Amended 2026-12-26 by ADR 0102: octets the system under test sent that no codec reads are a message of the test case
   and no fault of the test system, so section 4's `error` is not set for them (`docs/SCE_TEST_PROFILE.md` §2.2).
+- Amended by: ADR 0247, D6: a failure of the test system has no verdict. Section 4 no longer sets `error` for one, and
+  the stop and the sink of the amendment of 2026-12-25 have it beside them as the third end of a run
+  (`docs/SCE_TEST_PROFILE.md` §12.4). The Rust runtime has it first.
 - Date: 2026-11-06
 - Scope:
   - a test profile of SCE documents: new forge kinds, new executable content, a verdict model, port and timer
@@ -267,10 +270,11 @@ features of a suite is itself a valid suite.
 - Each component has a local test verdict, initially `none`.
 - `setverdict` follows TTCN-3's overwriting rule: the new local verdict is the greater of the old one and the given
   value, in the order `none < pass < inconclusive < fail`.
-- `error` dominates every other value, and only the runtime sets it. It records a test-system fault: an adapter
-  failure, a codec failure of a value (octets of the system under test no codec reads are a message, amended
-  2026-12-26), a dynamic error, a component that does not terminate within its guard timer, or an equivalence or
-  codec disagreement under §6.
+- `error` dominates every other value, and only the runtime sets it. It says that the test case could not be carried
+  out as its documents say: a codec failure of a value (octets of the system under test no codec reads are a message,
+  amended 2026-12-26), a dynamic error, a component that does not terminate within its guard timer, or an equivalence
+  or codec disagreement under §6. A failure of the test system, a system adapter's among them, sets no verdict (amended
+  by ADR 0247, D6).
 - The test case verdict is the greatest over the MTC and all PTCs. The runtime computes it, not the document.
 
 ### 5. Ports, snapshots and receive

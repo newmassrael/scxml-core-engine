@@ -20,9 +20,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use sce_rust_runtime::portable::{Inline, SceBytes};
 use sce_rust_runtime::test::{
-    run_suite, run_suite_with_traces, CaseResult, Crossing, Features, GivenValues, Instant,
-    LogKind, Message, Recorded, RecordingAdapter, SystemAdapter, TraceMessage, TracePayload,
-    Verdict,
+    run_suite, run_suite_with_traces, CaseResult, Clock, Crossing, Features, GivenValues, Instant,
+    LogKind, Message, Recorded, RecordingAdapter, SystemAdapter, TestBed, TestCaseResult,
+    TestSystemFailure, TraceMessage, TracePayload, Verdict,
 };
 use sce_rust_scenarios::integration::static_datamodel::{
     octets_message_configuration, octets_message_echo_configuration, octets_message_suite,
@@ -51,24 +51,52 @@ struct Sut {
 }
 
 impl SystemAdapter for Sut {
-    fn send(&mut self, system_port: &str, crossing: &Crossing, _now: Instant) {
+    fn start(&mut self) -> Result<Clock, TestSystemFailure> {
+        Ok(Clock::Virtual)
+    }
+
+    fn send(
+        &mut self,
+        system_port: &str,
+        crossing: &Crossing,
+        _now: Instant,
+    ) -> Result<(), TestSystemFailure> {
         self.sent
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push((system_port.to_string(), crossing.clone()));
+        Ok(())
     }
 
-    fn next_input(&self) -> Option<Instant> {
-        self.input.as_ref().map(|_| 0)
+    fn next_input(
+        &mut self,
+        _until: Option<Instant>,
+    ) -> Result<Option<Instant>, TestSystemFailure> {
+        Ok(self.input.as_ref().map(|_| 0))
     }
 
-    fn take_inputs_due(&mut self, _now: Instant) -> Vec<(String, Crossing)> {
-        self.input
+    fn take_inputs_due(
+        &mut self,
+        _now: Instant,
+    ) -> Result<Vec<(String, Crossing)>, TestSystemFailure> {
+        Ok(self
+            .input
             .take()
             .map(|input| ("sut".to_string(), input))
             .into_iter()
-            .collect()
+            .collect())
     }
+
+    fn close(self: Box<Self>) -> Result<(), TestSystemFailure> {
+        Ok(())
+    }
+}
+
+/// The result of `case`, whose test case ended.
+fn ended(case: &CaseResult) -> &TestCaseResult {
+    case.end
+        .result()
+        .unwrap_or_else(|| panic!("the test case did not end: {:?}", case.end))
 }
 
 /// The result of the test case `name` among `results`, the suite's two.
@@ -87,8 +115,8 @@ fn run(name: &str, input: Option<Crossing>) -> (CaseResult, Vec<(String, Crossin
     let results = run_suite(
         &octets_message_suite::suite(),
         &Features::default(),
-        |test_case: &str| -> Option<Box<dyn SystemAdapter>> {
-            Some(Box::new(if test_case == name {
+        |bed: &TestBed| -> Result<Box<dyn SystemAdapter>, TestSystemFailure> {
+            Ok(Box::new(if bed.test_case == name {
                 Sut {
                     input: input.clone(),
                     sent: sent.clone(),
@@ -131,7 +159,7 @@ fn message_of(octets: &[u8]) -> Message {
 #[test]
 fn an_octets_message_crosses_as_the_octets_it_holds() {
     let (case, sent) = run(SENDS, None);
-    let outcome = &case.result;
+    let outcome = ended(&case);
     assert_eq!(outcome.verdict, Verdict::Pass, "{:?}", outcome.log);
     let crossed: Vec<(&str, &str, &[u8])> = sent
         .iter()
@@ -155,7 +183,7 @@ fn an_octets_message_crosses_as_the_octets_it_holds() {
 fn the_log_writes_an_octets_message_by_its_type_and_its_octets() {
     let (case, _) = run(SENDS, None);
     let suite = octets_message_suite::suite();
-    let log = case.canonical_log(&suite.name);
+    let log = ended(&case).canonical_log(&suite.name, &case.test_case);
     for port in ["sut", "aux"] {
         let sent = format!(
             "\"component\":\"mtc\",\"kind\":\"message-sent\",\"port\":\"{port}\",\"type\":\"{OCTETS}\",\"value\":\"00FF10A0\"}}"
@@ -186,7 +214,12 @@ fn a_frame_is_received_as_the_octets_it_is() {
     let suite = octets_message_suite::suite();
     for input in [frame(&PROBE), Crossing::Value(message_of(&PROBE))] {
         let (case, sent) = run(ECHOES, Some(input));
-        assert_eq!(case.result.verdict, Verdict::Pass, "{:?}", case.result.log);
+        assert_eq!(
+            ended(&case).verdict,
+            Verdict::Pass,
+            "{:?}",
+            ended(&case).log
+        );
         assert_eq!(sent.len(), 1, "{sent:?}");
         let (port, Crossing::Octets { type_name, octets }) = &sent[0] else {
             panic!("the probe is sent back as its octets: {sent:?}");
@@ -195,7 +228,7 @@ fn a_frame_is_received_as_the_octets_it_is() {
             (port.as_str(), type_name.as_str(), octets.as_slice()),
             ("sut", OCTETS, &PROBE[..])
         );
-        let log = case.canonical_log(&suite.name);
+        let log = ended(&case).canonical_log(&suite.name, &case.test_case);
         let taken = format!("\"type\":\"{OCTETS}\",\"value\":\"00FF10A0\"}}");
         assert!(
             log.matches(&taken).count() >= 2,
@@ -212,10 +245,10 @@ fn a_frame_of_other_octets_is_not_the_probe() {
     for octets in [&PROBE[..3], &[][..], &[0x5A; 16][..]] {
         let (case, sent) = run(ECHOES, Some(frame(octets)));
         assert_eq!(
-            case.result.verdict,
+            ended(&case).verdict,
             Verdict::Fail,
             "{octets:02X?}: {:?}",
-            case.result.log
+            ended(&case).log
         );
         assert!(sent.is_empty(), "{sent:?}");
     }
@@ -231,9 +264,14 @@ fn a_frame_past_the_bound_is_received_whole_and_by_no_template() {
     let long = [&PROBE[..], &[0x5A; 13][..]].concat();
     assert_eq!(long.len(), 17);
     let (case, sent) = run(ECHOES, Some(frame(&long)));
-    assert_eq!(case.result.verdict, Verdict::Fail, "{:?}", case.result.log);
+    assert_eq!(
+        ended(&case).verdict,
+        Verdict::Fail,
+        "{:?}",
+        ended(&case).log
+    );
     assert!(sent.is_empty(), "{sent:?}");
-    let log = case.canonical_log(&octets_message_suite::suite().name);
+    let log = ended(&case).canonical_log(&octets_message_suite::suite().name, &case.test_case);
     for kind in ["message-detected", "message-received"] {
         let record = format!(
             "\"kind\":\"{kind}\",\"octets\":\"00FF10A0{}\",\"port\":\"sut\",\"type\":\"{OCTETS}\"}}",
@@ -241,8 +279,7 @@ fn a_frame_past_the_bound_is_received_whole_and_by_no_template() {
         );
         assert!(log.contains(&record), "{record} in {log}");
     }
-    let lines: Vec<&str> = case
-        .result
+    let lines: Vec<&str> = ended(&case)
         .log
         .iter()
         .filter(|line| line.kind == LogKind::Unreadable)
@@ -289,9 +326,9 @@ fn a_recorded_frame_replays_to_its_run() {
     let results = run_suite(
         &suite,
         &Features::default(),
-        |test_case: &str| -> Option<Box<dyn SystemAdapter>> {
-            if test_case != ECHOES {
-                return Some(Box::new(Sut {
+        |bed: &TestBed| -> Result<Box<dyn SystemAdapter>, TestSystemFailure> {
+            if bed.test_case != ECHOES {
+                return Ok(Box::new(Sut {
                     input: None,
                     sent: Sent::default(),
                 }));
@@ -305,7 +342,7 @@ fn a_recorded_frame_replays_to_its_run() {
                 octets_message_echo_configuration::CODECS,
             );
             record = Some(recorder.record());
-            Some(Box::new(recorder))
+            Ok(Box::new(recorder))
         },
         &GivenValues::default(),
     )
@@ -346,8 +383,8 @@ fn a_recorded_frame_replays_to_its_run() {
         )
         .expect("the suite declares no module parameter");
         assert_eq!(
-            case_of(&replayed, ECHOES).canonical_log(&suite.name),
-            run.canonical_log(&suite.name),
+            ended(case_of(&replayed, ECHOES)).canonical_log(&suite.name, ECHOES),
+            ended(run).canonical_log(&suite.name, ECHOES),
             "the trace replays to the run it records"
         );
     }

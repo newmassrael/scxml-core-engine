@@ -8,8 +8,8 @@
 // generates it (`input`, over `sce_rust_runtime::test::from_canonical`); the
 // player delivers each input at its instant, in the trace's order, and the run
 // writes the one test log the trace and the document determine. A trace that
-// does not fit the configuration ends the test case with `error` before it
-// starts, naming why. A message of a codec type crosses as its octets, which
+// does not fit the configuration is a failure of the test system, which leaves
+// the test case with no verdict and no log, naming why. A message of a codec type crosses as its octets, which
 // the run decodes and encodes through the configuration's codec door, written
 // here by hand as a codec of one octet (docs/adr/0102, sections 2.2 and 2.3).
 // Octets the codec does not read stand in the queue of their port as they came,
@@ -23,10 +23,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 use sce_rust_runtime::json::Value;
 use sce_rust_runtime::test::{
     canonical, from_canonical, receives, run_suite_with_traces, CaseResult, CodecRefusal, Codecs,
-    ComponentContext, ComponentMachine, Configuration, Crossing, Endpoint, Execute, Features,
-    GivenValues, LogKind, MachineFactory, Message, MessageContent, ModuleParameters,
-    RecordingAdapter, Suite, TestCase, TestCaseRun, TestLogEvent, TestLogRecord, Trace,
-    TraceAdapter, TracePayload, TraceRefusal, Verdict,
+    ComponentContext, ComponentMachine, Configuration, Crossing, Endpoint, Execute, FailedRun,
+    FailureClass, Features, GivenValues, LogKind, MachineFactory, Message, MessageContent,
+    ModuleParameters, RecordingAdapter, RunFailure, Suite, TestCase, TestCaseEnd, TestCaseResult,
+    TestCaseRun, TestLogEvent, TestLogRecord, Trace, TraceAdapter, TracePayload, TraceRefusal,
+    Verdict,
 };
 
 /// The deadline the asker waits for its last reply within.
@@ -249,8 +250,8 @@ fn reply_at(at: &str, port: &str, n: &str) -> String {
     )
 }
 
-/// The suite's run against `trace`.
-fn replayed(trace: &str) -> Vec<CaseResult> {
+/// The suite's run of its one test case against `trace`.
+fn replayed(trace: &str) -> CaseResult {
     run_suite_with_traces(
         &suite(),
         &Features::default(),
@@ -258,6 +259,48 @@ fn replayed(trace: &str) -> Vec<CaseResult> {
         &GivenValues::default(),
     )
     .expect("nothing is asked that does not fit")
+    .remove(0)
+}
+
+/// Why `case` failed before it started, with no verdict, no record and no test
+/// log, for a trace that does not fit it.
+fn unfit(case: CaseResult) -> String {
+    assert_eq!(case.verdict(), None);
+    assert_eq!(case.canonical_log("traced_suite"), None);
+    let TestCaseEnd::Failed(run) = case.end else {
+        panic!("the test case was run: {:?}", case.end);
+    };
+    let detail = run.failure.detail.clone();
+    assert_eq!(
+        run,
+        FailedRun {
+            failed_at: 0,
+            log: Vec::new(),
+            records: Vec::new(),
+            failure: RunFailure {
+                class: FailureClass::TraceUnfit,
+                system_port: None,
+                detail: detail.clone(),
+            },
+            close_failure: None,
+        }
+    );
+    detail
+}
+
+/// The result of `case`, whose test case ended.
+fn ended(case: CaseResult) -> TestCaseResult {
+    match case.end {
+        TestCaseEnd::Ended(result) => result,
+        end @ (TestCaseEnd::Stopped(_) | TestCaseEnd::Failed(_)) => {
+            panic!("the test case did not end: {end:?}")
+        }
+    }
+}
+
+/// The test log of a run of `asks_twice`.
+fn log_of(result: &TestCaseResult) -> String {
+    result.canonical_log("traced_suite", "asks_twice")
 }
 
 /// §3.2 step 2, §3.3, §12.4, §12.5: the whole log of a replay. Time advances
@@ -268,10 +311,10 @@ fn replayed(trace: &str) -> Vec<CaseResult> {
 #[test]
 fn a_replayed_trace_writes_the_log_its_inputs_determine() {
     let trace = trace_of(&[&reply_at("300", "sut", "7"), &reply_at("300", "sut", "8")]);
-    let results = replayed(&trace);
-    assert_eq!(results.len(), 1);
+    let case = replayed(&trace);
+    assert_eq!(case.test_case, "asks_twice");
     assert_eq!(
-        results[0].canonical_log("traced_suite"),
+        log_of(&ended(case)),
         concat!(
             "{\"records\":[",
             "{\"at\":\"0\",\"kind\":\"test-case-started\"},",
@@ -314,7 +357,8 @@ fn the_clock_advances_to_the_earlier_of_the_next_input_and_the_next_expiry() {
         None,
         ModuleParameters::default(),
     )
-    .run();
+    .run()
+    .expect("a player never fails");
     assert_eq!(result.verdict, Verdict::Fail, "{:?}", result.log);
     assert_eq!(result.ended_at, DEADLINE);
     assert!(result.log.iter().all(|line| line.kind != LogKind::Receive));
@@ -326,44 +370,25 @@ fn the_clock_advances_to_the_earlier_of_the_next_input_and_the_next_expiry() {
     assert!(matches!(&sent[0].crossing, Crossing::Value(_)));
 }
 
-/// P13, docs/SCE_TTCN3_LANE.md §10.2: a trace whose value does not belong to
-/// its type is refused before the run, naming the input and the field, and the
-/// test case ends with `error` with no component created.
+/// docs/SCE_TTCN3_LANE.md §10.2, docs/SCE_TEST_PROFILE.md §12.4: a trace whose
+/// value does not belong to its type is refused before the run, naming the
+/// input and the field, and the test case has no verdict and no test log.
 #[test]
 fn a_value_that_does_not_belong_to_its_type_is_refused_by_name() {
-    let results = replayed(&trace_of(&[&reply_at("300", "sut", "seven")]));
-    assert_eq!(results.len(), 1);
-    let result = &results[0].result;
-    assert_eq!(result.verdict, Verdict::Error);
-    assert_eq!(result.log.len(), 1);
     assert_eq!(
-        result.log[0].detail,
+        unfit(replayed(&trace_of(&[&reply_at("300", "sut", "seven")]))),
         "the trace is refused: input 0, at 300: reply.n: 'seven' is not the text of an \
          integer's decimal digits"
-    );
-    assert_eq!(
-        results[0].canonical_log("traced_suite"),
-        concat!(
-            "{\"records\":[",
-            "{\"at\":\"0\",\"kind\":\"test-case-started\"},",
-            "{\"at\":\"0\",\"kind\":\"test-case-ended\",\"verdict\":\"error\"}",
-            "],\"schema\":\"sce-test-log.v1\",\"suite\":\"traced_suite\",",
-            "\"test_case\":\"asks_twice\",\"verdict\":\"error\"}",
-        )
     );
 }
 
 /// docs/SCE_TTCN3_LANE.md §10.2: an input on a port the configuration does not
 /// have, or of a type its port does not take, a field the record does not
-/// declare, a trace of another test case and a trace not given each end the
-/// test case with `error`, naming why.
+/// declare, a trace of another test case and a trace not given each leave the
+/// test case with no verdict, naming why.
 #[test]
 fn a_trace_that_does_not_fit_the_test_case_is_refused_by_name() {
-    let refused = |trace: String| {
-        let results = replayed(&trace);
-        assert_eq!(results[0].result.verdict, Verdict::Error, "{trace}");
-        results[0].result.log[0].detail.clone()
-    };
+    let refused = |trace: String| unfit(replayed(&trace));
     assert!(refused(trace_of(&[&reply_at("0", "oracle", "8")]))
         .ends_with("'oracle' is not a system port of the test case's configuration"));
     assert!(refused(trace_of(&[
@@ -385,10 +410,10 @@ fn a_trace_that_does_not_fit_the_test_case_is_refused_by_name() {
         |test_case: &str| Err(TraceRefusal::new(format!("no trace of {test_case}"))),
         &GivenValues::default(),
     )
-    .expect("nothing is asked that does not fit");
-    assert_eq!(unread[0].result.verdict, Verdict::Error);
+    .expect("nothing is asked that does not fit")
+    .remove(0);
     assert_eq!(
-        unread[0].result.log[0].detail,
+        unfit(unread),
         "the trace is refused: no trace of asks_twice"
     );
 }
@@ -398,12 +423,10 @@ fn a_trace_that_does_not_fit_the_test_case_is_refused_by_name() {
 /// run, naming its type.
 #[test]
 fn the_octets_of_an_event_schema_are_refused_by_name() {
-    let results = replayed(&trace_of(&[
-        "{\"at\":\"0\",\"octets\":\"08\",\"port\":\"sut\",\"type\":\"reply\"}",
-    ]));
-    assert_eq!(results[0].result.verdict, Verdict::Error);
     assert_eq!(
-        results[0].result.log[0].detail,
+        unfit(replayed(&trace_of(&[
+            "{\"at\":\"0\",\"octets\":\"08\",\"port\":\"sut\",\"type\":\"reply\"}",
+        ]))),
         "the trace is refused: input 0, at 0: 'reply' is no codec type, and only a message of a \
          codec type is given as its octets"
     );
@@ -460,21 +483,23 @@ fn frame_input(held: &str) -> String {
 
 /// The run of the frame suite against `trace`, its asker sending its request
 /// first and taking each frame as it comes.
-fn replayed_frames(trace: &str) -> CaseResult {
+fn replayed_frames(trace: &str) -> TestCaseResult {
     replayed_by(waits, trace)
 }
 
 /// The run of the frame suite against `trace`, its asker sending its request
 /// first and doing `on_snapshot` on each snapshot.
-fn replayed_by(on_snapshot: Step, trace: &str) -> CaseResult {
-    run_suite_with_traces(
-        &frame_suite(asks, on_snapshot),
-        &Features::default(),
-        |_: &str| Trace::parse(trace),
-        &GivenValues::default(),
+fn replayed_by(on_snapshot: Step, trace: &str) -> TestCaseResult {
+    ended(
+        run_suite_with_traces(
+            &frame_suite(asks, on_snapshot),
+            &Features::default(),
+            |_: &str| Trace::parse(trace),
+            &GivenValues::default(),
+        )
+        .expect("nothing is asked that does not fit")
+        .remove(0),
     )
-    .expect("nothing is asked that does not fit")
-    .remove(0)
 }
 
 /// docs/adr/0102, sections 2.2 and 2.4 (C-6): an input of a codec type given
@@ -484,17 +509,12 @@ fn replayed_by(on_snapshot: Step, trace: &str) -> CaseResult {
 #[test]
 fn an_octets_input_replays_to_the_log_its_value_writes() {
     let by_octets = replayed_frames(&frame_at_300("\"octets\":\"08\""));
-    assert_eq!(
-        by_octets.result.verdict,
-        Verdict::Pass,
-        "{:?}",
-        by_octets.result.log
-    );
+    assert_eq!(by_octets.verdict, Verdict::Pass, "{:?}", by_octets.log);
     let by_value = replayed_frames(&trace_of(&[
         "{\"at\":\"300\",\"port\":\"sut\",\"type\":\"frame\",\"value\":{\"n\":\"8\"}}",
     ]));
-    let log = by_octets.canonical_log("traced_suite");
-    assert_eq!(log, by_value.canonical_log("traced_suite"));
+    let log = log_of(&by_octets);
+    assert_eq!(log, log_of(&by_value));
     for kind in ["message-detected", "message-received"] {
         let record = format!(
             "{{\"at\":\"300\",\"component\":\"mtc\",\"kind\":\"{kind}\",\"port\":\"p\",\
@@ -572,14 +592,9 @@ fn octets_no_codec_reads_are_taken_by_a_receive_any() {
                 &frame_input("\"octets\":\"08\""),
             ]),
         );
-        assert_eq!(
-            case.result.verdict,
-            Verdict::Pass,
-            "{octets}: {:?}",
-            case.result.log
-        );
-        assert_eq!(case.result.ended_at, 300);
-        let log = case.canonical_log("traced_suite");
+        assert_eq!(case.verdict, Verdict::Pass, "{octets}: {:?}", case.log);
+        assert_eq!(case.ended_at, 300);
+        let log = log_of(&case);
         for kind in ["message-detected", "message-received"] {
             let record = unreadable_record(kind, octets);
             assert_eq!(log.matches(&record).count(), 1, "{record} in {log}");
@@ -589,7 +604,6 @@ fn octets_no_codec_reads_are_taken_by_a_receive_any() {
             "the reason is no part of the log: {log}"
         );
         let lines: Vec<&str> = case
-            .result
             .log
             .iter()
             .filter(|line| line.kind == LogKind::Unreadable)
@@ -599,11 +613,7 @@ fn octets_no_codec_reads_are_taken_by_a_receive_any() {
             lines,
             [format!("p octets of 'frame' that could not be read: {why}")]
         );
-        assert!(case
-            .result
-            .log
-            .iter()
-            .all(|line| line.kind != LogKind::Error));
+        assert!(case.log.iter().all(|line| line.kind != LogKind::Error));
     }
 }
 
@@ -621,14 +631,9 @@ fn a_receive_with_a_template_leaves_octets_no_codec_reads_at_the_head() {
                 &frame_input("\"octets\":\"08\""),
             ]),
         );
-        assert_eq!(
-            case.result.verdict,
-            Verdict::Fail,
-            "{octets}: {:?}",
-            case.result.log
-        );
-        assert_eq!(case.result.ended_at, DEADLINE);
-        let log = case.canonical_log("traced_suite");
+        assert_eq!(case.verdict, Verdict::Fail, "{octets}: {:?}", case.log);
+        assert_eq!(case.ended_at, DEADLINE);
+        let log = log_of(&case);
         assert!(
             log.contains(&unreadable_record("message-detected", octets)),
             "{log}"
@@ -637,7 +642,7 @@ fn a_receive_with_a_template_leaves_octets_no_codec_reads_at_the_head() {
         assert!(!log.contains("message-received"), "{log}");
     }
     let read = replayed_by(takes_any_frame, &frame_at_300("\"octets\":\"08\""));
-    assert_eq!(read.result.verdict, Verdict::Pass, "{:?}", read.result.log);
+    assert_eq!(read.verdict, Verdict::Pass, "{:?}", read.log);
 }
 
 /// docs/adr/0102, amendment of 2026-12-26: a sink of the run's records is
@@ -669,7 +674,8 @@ fn a_sink_is_handed_the_reason_and_a_record_replays_the_octets() {
             .unwrap_or_else(PoisonError::into_inner)
             .push(record.event.clone());
     }))
-    .run();
+    .run()
+    .expect("a player never fails");
     assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.log);
     let unreadable = MessageContent::Unreadable {
         octets: vec![0x08, 0x09],
@@ -695,10 +701,7 @@ fn a_sink_is_handed_the_reason_and_a_record_replays_the_octets() {
     assert_eq!(recorded.inputs, trace.inputs);
     let of_record = replayed_by(steps_over, &recorded.canonical_text());
     let of_trace = replayed_by(steps_over, &trace.canonical_text());
-    assert_eq!(
-        of_record.canonical_log("traced_suite"),
-        of_trace.canonical_log("traced_suite")
-    );
+    assert_eq!(log_of(&of_record), log_of(&of_trace));
 }
 
 /// docs/adr/0102, amendment of 2026-12-26: a machine whose branch takes a
@@ -728,18 +731,17 @@ fn an_input_value_its_codec_refuses_ends_the_test_case_with_error() {
 
 /// The run `refused` ended with `error` at 300, the error written for the MTC
 /// with no reason, its log line ending in `why`, and no message delivered.
-fn assert_refused_at_300(refused: &CaseResult, why: &str) {
-    assert_eq!(refused.result.verdict, Verdict::Error);
-    assert_eq!(refused.result.ended_at, 300);
+fn assert_refused_at_300(refused: &TestCaseResult, why: &str) {
+    assert_eq!(refused.verdict, Verdict::Error);
+    assert_eq!(refused.ended_at, 300);
     let error = refused
-        .result
         .log
         .iter()
         .find(|line| line.kind == LogKind::Error)
         .expect("the error's line");
     assert_eq!(error.component, "mtc");
     assert!(error.detail.ends_with(why), "{}", error.detail);
-    let log = refused.canonical_log("traced_suite");
+    let log = log_of(refused);
     assert!(
         log.contains(
             "{\"at\":\"300\",\"component\":\"mtc\",\"kind\":\"verdict-set\",\"verdict\":\"error\"}"
@@ -779,7 +781,8 @@ fn a_send_of_a_codec_type_crosses_as_its_octets() {
         ModuleParameters::default(),
     )
     .with_codecs(FRAMES)
-    .run();
+    .run()
+    .expect("a player never fails");
     assert_eq!(result.verdict, Verdict::Fail, "{:?}", result.log);
     let sent = sent.lock().expect("the record of what was sent");
     assert_eq!(sent.len(), 1);
@@ -791,16 +794,18 @@ fn a_send_of_a_codec_type_crosses_as_its_octets() {
         Crossing::Value(message) => panic!("a frame crossed as its value: {message:?}"),
     }
 
-    let refused = run_suite_with_traces(
-        &frame_suite(sends_three_hundred, waits),
-        &Features::default(),
-        |_: &str| Trace::parse(&trace_of(&[])),
-        &GivenValues::default(),
-    )
-    .expect("nothing is asked that does not fit")
-    .remove(0);
-    assert_eq!(refused.result.verdict, Verdict::Error);
-    let log = refused.canonical_log("traced_suite");
+    let refused = ended(
+        run_suite_with_traces(
+            &frame_suite(sends_three_hundred, waits),
+            &Features::default(),
+            |_: &str| Trace::parse(&trace_of(&[])),
+            &GivenValues::default(),
+        )
+        .expect("nothing is asked that does not fit")
+        .remove(0),
+    );
+    assert_eq!(refused.verdict, Verdict::Error);
+    let log = log_of(&refused);
     let sent_at = log
         .find(
             "\"kind\":\"message-sent\",\"port\":\"p\",\"type\":\"frame\",\"value\":{\"n\":\"300\"}",

@@ -23,9 +23,9 @@
 use std::sync::{Arc, Mutex};
 
 use sce_rust_runtime::test::{
-    canonical, run_suite, run_suite_with_traces, CaseResult, Crossing, Duration, Features,
-    GivenValues, Instant, LogKind, Message, Misfit, Refusal, SystemAdapter, Trace, ValueMisfit,
-    Verdict,
+    canonical, run_suite, run_suite_with_traces, CaseResult, Clock, Crossing, Duration, Features,
+    GivenValues, Instant, LogKind, Message, Misfit, Refusal, SystemAdapter, TestBed,
+    TestCaseResult, TestSystemFailure, Trace, ValueMisfit, Verdict,
 };
 use sce_rust_scenarios::integration::static_datamodel::{
     answers_the_job, asking_configuration, job_reply, job_request, reply_ok, runtime_suite,
@@ -54,7 +54,16 @@ struct Responder {
 }
 
 impl SystemAdapter for Responder {
-    fn send(&mut self, system_port: &str, crossing: &Crossing, now: Instant) {
+    fn start(&mut self) -> Result<Clock, TestSystemFailure> {
+        Ok(Clock::Virtual)
+    }
+
+    fn send(
+        &mut self,
+        system_port: &str,
+        crossing: &Crossing,
+        now: Instant,
+    ) -> Result<(), TestSystemFailure> {
         assert_eq!(system_port, "sut");
         let Crossing::Value(message) = crossing else {
             panic!("no codec type crosses the port sut: {crossing:?}");
@@ -81,18 +90,30 @@ impl SystemAdapter for Responder {
                 reply_ok::canonical,
             ),
         ));
+        Ok(())
     }
 
-    fn next_input(&self) -> Option<Instant> {
-        self.pending.first().map(|(at, _)| *at)
+    fn next_input(
+        &mut self,
+        _until: Option<Instant>,
+    ) -> Result<Option<Instant>, TestSystemFailure> {
+        Ok(self.pending.first().map(|(at, _)| *at))
     }
 
-    fn take_inputs_due(&mut self, now: Instant) -> Vec<(String, Crossing)> {
+    fn take_inputs_due(
+        &mut self,
+        now: Instant,
+    ) -> Result<Vec<(String, Crossing)>, TestSystemFailure> {
         let due = self.pending.iter().take_while(|(at, _)| *at <= now).count();
-        self.pending
+        Ok(self
+            .pending
             .drain(..due)
             .map(|(_, message)| ("sut".to_string(), Crossing::Value(message)))
-            .collect()
+            .collect())
+    }
+
+    fn close(self: Box<Self>) -> Result<(), TestSystemFailure> {
+        Ok(())
     }
 }
 
@@ -100,9 +121,9 @@ impl SystemAdapter for Responder {
 fn responders(
     code: u32,
     requested: &Requested,
-) -> impl FnMut(&str) -> Option<Box<dyn SystemAdapter>> + '_ {
-    move |_: &str| -> Option<Box<dyn SystemAdapter>> {
-        Some(Box::new(Responder {
+) -> impl FnMut(&TestBed) -> Result<Box<dyn SystemAdapter>, TestSystemFailure> + '_ {
+    move |_: &TestBed| -> Result<Box<dyn SystemAdapter>, TestSystemFailure> {
+        Ok(Box::new(Responder {
             code,
             requested: Arc::clone(requested),
             pending: Vec::new(),
@@ -139,8 +160,15 @@ fn names(results: &[CaseResult]) -> Vec<&str> {
         .collect()
 }
 
-fn logged(result: &CaseResult, kind: LogKind) -> bool {
-    result.result.log.iter().any(|record| record.kind == kind)
+/// The result of `case`, whose test case ended.
+fn ended(case: &CaseResult) -> &TestCaseResult {
+    case.end
+        .result()
+        .unwrap_or_else(|| panic!("the test case did not end: {:?}", case.end))
+}
+
+fn logged(case: &CaseResult, kind: LogKind) -> bool {
+    ended(case).log.iter().any(|record| record.kind == kind)
 }
 
 fn requested_jobs(requested: &Requested) -> Vec<u32> {
@@ -169,7 +197,7 @@ fn runs_every_test_case_of_a_world_with_the_verdict_it_expects() {
             "answers_before_the_guard"
         ]
     );
-    let outcome = |i: usize| &results[i].result;
+    let outcome = |i: usize| ended(&results[i]);
     assert_eq!(outcome(0).verdict, Verdict::Pass, "{:?}", outcome(0).log);
     assert_eq!(
         outcome(0).ended_at,
@@ -211,9 +239,10 @@ fn fails_a_job_the_system_under_test_answers_with_a_failure() {
     let requested = Requested::default();
     let results = run(&[], 3, &requested, &GivenValues::default());
     assert_eq!(names(&results), ["answers_the_job"]);
-    assert_eq!(results[0].result.verdict, Verdict::Fail);
+    assert_eq!(ended(&results[0]).verdict, Verdict::Fail);
     assert_eq!(
-        results[0].result.ended_at, SECOND,
+        ended(&results[0]).ended_at,
+        SECOND,
         "time advances to the timer's instant"
     );
     assert!(logged(&results[0], LogKind::Timeout));
@@ -240,7 +269,7 @@ fn a_generated_test_case_writes_its_test_log() {
     let results = run(&[], 0, &requested, &GivenValues::default());
     assert_eq!(names(&results), ["answers_the_job"]);
     assert_eq!(
-        results[0].canonical_log("runtime_suite"),
+        ended(&results[0]).canonical_log("runtime_suite", "answers_the_job"),
         ANSWERS_THE_JOB_LOG
             .strip_suffix('\n')
             .expect("the shared log ends in one newline")
@@ -384,9 +413,9 @@ fn a_recorded_trace_replays_to_the_test_log_every_runtime_writes() {
     )
     .expect("the world and the values fit the suite");
     assert_eq!(names(&results), ["answers_the_job"]);
-    assert_eq!(results[0].result.verdict, Verdict::Pass);
+    assert_eq!(ended(&results[0]).verdict, Verdict::Pass);
     assert_eq!(
-        results[0].canonical_log("runtime_suite"),
+        ended(&results[0]).canonical_log("runtime_suite", "answers_the_job"),
         ANSWERS_THE_JOB_LOG
             .strip_suffix('\n')
             .expect("the shared log ends in one newline")
@@ -408,10 +437,14 @@ fn log_dir(name: &str) -> std::path::PathBuf {
 
 /// The suite's runner program, given `args` after the directories of the
 /// traces and of the logs.
-fn run_program(logs: &std::path::Path, args: &[&str]) -> std::process::Output {
+fn run_program(
+    traces: &std::path::Path,
+    logs: &std::path::Path,
+    args: &[&str],
+) -> std::process::Output {
     std::process::Command::new(env!("CARGO_BIN_EXE_runtime_suite_runner"))
         .arg("--trace-dir")
-        .arg(traces_dir())
+        .arg(traces)
         .arg("--log-dir")
         .arg(logs)
         .args(args)
@@ -435,6 +468,7 @@ fn the_suites_runner_program_writes_the_log_of_each_trace() {
     let records = log_dir("every-record");
     let record_dir = records.to_string_lossy().into_owned();
     let output = run_program(
+        &traces_dir(),
         &logs,
         &["--world", EVERY_FEATURE, "--record-dir", &record_dir],
     );
@@ -454,7 +488,11 @@ fn the_suites_runner_program_writes_the_log_of_each_trace() {
     std::fs::remove_dir_all(&records).expect("the records are removed");
 
     let logs = log_dir("overridden");
-    let output = run_program(&logs, &["--world", "", "--module-parameter", "job=9"]);
+    let output = run_program(
+        &traces_dir(),
+        &logs,
+        &["--world", "", "--module-parameter", "job=9"],
+    );
     assert!(
         output.status.success(),
         "{}",
@@ -470,6 +508,7 @@ fn the_suites_runner_program_writes_the_log_of_each_trace() {
 
     let logs = log_dir("refused");
     let output = run_program(
+        &traces_dir(),
         &logs,
         &[
             "--world",
@@ -491,6 +530,78 @@ fn the_suites_runner_program_writes_the_log_of_each_trace() {
     );
     assert_eq!(String::from_utf8_lossy(&output.stdout), "");
     assert!(!logs.exists(), "no case ran, so no log was written");
+}
+
+/// docs/SCE_TTCN3_LANE.md §4, docs/SCE_TEST_PROFILE.md §12.4: a test case whose
+/// trace is missing and one whose trace is refused have no verdict. The runner
+/// prints no line for them and writes no log, says why on the standard error,
+/// runs the test cases after them all the same, and its exit status is 2. What
+/// an earlier run left of them in its directories is gone; the trace that was
+/// refused is not, where the records go to the directory of the traces.
+#[test]
+fn a_case_whose_trace_is_not_played_has_no_line_and_no_log() {
+    let traces = log_dir("unplayed-traces");
+    std::fs::create_dir_all(&traces).expect("the traces' directory is made");
+    for name in ["answers_the_job.json", "answers_before_the_guard.json"] {
+        std::fs::copy(traces_dir().join(name), traces.join(name)).expect("the trace is copied");
+    }
+    let refused = "{\"no\":\"trace\"}\n";
+    std::fs::write(traces.join("keeps_a_ptc.json"), refused).expect("the trace is written");
+    for records in [log_dir("unplayed-records"), traces.clone()] {
+        let logs = log_dir("unplayed");
+        for dir in [&logs, &records] {
+            std::fs::create_dir_all(dir).expect("the directory is made");
+        }
+        let left = [
+            logs.join("serves_a_ptc.log.json"),
+            logs.join("keeps_a_ptc.log.json"),
+            records.join("serves_a_ptc.json"),
+        ];
+        // In the directory of the traces a record left there is a trace.
+        let left = if records == traces { &left[..2] } else { &left };
+        for path in left {
+            std::fs::write(path, "of an earlier run").expect("the file is written");
+        }
+        let record_dir = records.to_string_lossy().into_owned();
+        let output = run_program(
+            &traces,
+            &logs,
+            &["--world", EVERY_FEATURE, "--record-dir", &record_dir],
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(2), "{stderr}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "answers_the_job pass\nanswers_before_the_guard error\n"
+        );
+        for case in ["serves_a_ptc", "keeps_a_ptc"] {
+            let why = format!("{case}: trace-unfit: the trace is refused: ");
+            assert_eq!(
+                stderr.lines().filter(|line| line.starts_with(&why)).count(),
+                1,
+                "{stderr}"
+            );
+        }
+        assert_eq!(
+            file_names(&logs),
+            [
+                "answers_before_the_guard.log.json",
+                "answers_the_job.log.json"
+            ]
+        );
+        if records == traces {
+            let kept = std::fs::read_to_string(traces.join("keeps_a_ptc.json"));
+            assert_eq!(kept.expect("the trace is still there"), refused);
+        } else {
+            assert_eq!(
+                file_names(&records),
+                ["answers_before_the_guard.json", "answers_the_job.json"]
+            );
+            std::fs::remove_dir_all(&records).expect("the records are removed");
+        }
+        std::fs::remove_dir_all(&logs).expect("the logs are removed");
+    }
+    std::fs::remove_dir_all(&traces).expect("the traces are removed");
 }
 
 /// §11.8: a world runs the test cases whose selection it satisfies, in the
@@ -520,10 +631,10 @@ fn asks_for_the_job_an_override_of_its_module_parameter_names() {
     let results = run(&[], 0, &requested, &nine);
     assert_eq!(results.len(), 1);
     assert_eq!(
-        results[0].result.verdict,
+        ended(&results[0]).verdict,
         Verdict::Pass,
         "{:?}",
-        results[0].result.log
+        ended(&results[0]).log
     );
     assert_eq!(requested_jobs(&requested), [9]);
 }

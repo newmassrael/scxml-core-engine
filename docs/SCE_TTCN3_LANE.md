@@ -17,6 +17,8 @@
   answers 1, 3, 8 and 12, §6 (C1 to C3) and §7. The ADR was amended on 2026-11-10 with the repository split and the
   licensing record of §3. ADR 0102 (2026-11-14) decides each message type's codec binding, the wire bytes of the trace
   and the recorder, which §1, §2.1, §3, §12.4 and §14 follow.
+- Amended by: ADR 0247: a test case whose trace is missing or refused has no verdict and no log (§4, §10.5), on Rust so
+  far.
 - Semantics: `docs/SCE_TEST_PROFILE.md`, cited as **TP §x**: the scheduler (TP §3), the export (TP §9), what the
   lane requires of the tool (TP §10) and the native runtime (TP §12).
 - Sources, pinned by ADR 0091 answer 2: ETSI ES 201 873-1 V4.17.1 (**-1 §x**) and -4 V4.6.1 (**-4 §x**); -5 V4.9.1,
@@ -201,17 +203,26 @@ Every backend's runner takes one command line, so the downstream's lane calls th
 |---|---|
 | `--trace-dir <dir>` | the directory of the traces, `<test case>.json` each (§10.2) |
 | `--log-dir <dir>` | the directory the logs are written to, made where it is missing: `<test case>.log.json` each, the canonical log's text with nothing after it (TP §12.5) |
-| `--record-dir <dir>` | the directory the records are written to, made where it is missing: `<test case>.json` each, the trace of what crossed the system adapter of the run, its `outputs` given, in its canonical text with nothing after it (§10.2; docs/adr/0102, section 3); none for a test case that ended before its trace was played. In place on Rust; the other six runners refuse it as no option of theirs until step 6 of docs/adr/0102 lands on each |
+| `--record-dir <dir>` | the directory the records are written to, made where it is missing: `<test case>.json` each, the trace of what crossed the system adapter of the run, its `outputs` given, in its canonical text with nothing after it (§10.2; docs/adr/0102, section 3); none for a test case whose trace was not played. In place on Rust; the other six runners refuse it as no option of theirs until step 6 of docs/adr/0102 lands on each |
 | `--world <feature>,...` | the features the world enables, by name, separated by commas, each with every feature it requires; none where it is not given (ADR 0057 §2) |
 | `--module-parameter <id>=<value>` | a module parameter's value, in place of its default where it has one, a literal of its type as the `value` of a `<sce:module-parameter>` writes one (TP §11.4, §11.8); repeated, one per parameter |
 
 The runner runs the test cases the world selects, in the suite's order, and prints `<test case> <verdict>` on a line
 for each, and nothing else on the standard output; every diagnostic of the run, the engine's log lines among them,
-goes to the standard error. A test case whose trace is missing or refused (§10.2) ends with `error` (P13) and its log
-is written, the reason on the standard error. The exit status is 0 when every selected test case ran and its log was written, whatever
+goes to the standard error. The exit status is 0 when every selected test case ran and its log was written, whatever
 its verdict, since the verdict is the log's; it is 2 when the command line is not this one, a module parameter's value
 is refused (a parameter the suite does not declare, or a literal that is no value of its type), or a log or a record
-cannot be written. The Rust runner refuses the same way everything else of the command line that does not fit the suite
+cannot be written.
+
+A test case whose trace is missing or refused (§10.2) has no verdict and no log: the test system failed before it
+started (TP §12.4). Its reason goes to the standard error, no line is printed for it, the runner goes on with the next,
+and the exit status is 2 at the end. A log or a record of it that an earlier run left in the directories is removed; a
+trace never is. C3 compares two logs, and there is one only where there was a run; a missing file is a difference no
+one can overlook, where an `error` written on one side can meet an `error` of another cause on the other and agree
+(docs/adr/0247). The Rust runner does so. On the other six such a test case ends with `error` (P13) and its log is
+written, the reason on the standard error, until each follows (docs/adr/0247, "Order").
+
+The Rust runner refuses the same way everything else of the command line that does not fit the suite
 (TP §12.4): a feature of the world the suite does not have or whose requirements the world does not have, and a module
 parameter that a test case the world selects reads, with no value given and no default. It says all of it at once, a
 line for each on the standard error, `module-parameter <id>: <reason>: <what the type takes>` or
@@ -410,16 +421,17 @@ What is in place, on Rust:
   guard (TP §3.3, §12.4); and it records what the components send to the system ports.
 - The runner. `run_suite_with_traces(suite, world, traces, given)` runs the test cases a world selects, with the values
   `given` holds for the suite's module parameters (TP §12.4), each against the trace `traces` gives for its name, and
-  returns each one's result and canonical log; a test case whose trace is not given, is of another test case, or does
-  not fit ends with `error` (P13) before it starts, naming why.
+  returns how the run of each one ended, with the canonical log of one that ended; a test case whose trace is not given,
+  is of another test case, or does not fit has no verdict: the test system failed before it started (TP §12.4), naming
+  why.
   The program of §4 is the suite unit's `main`, over `sce_rust_runtime::test::runner`.
 - The recorder. `RecordingAdapter` (`backends/rust/runtime/src/test/recorder.rs`) wraps any system adapter, the
   player or a consumer's live one, and records what crosses it as a trace of the test case (docs/adr/0102, section 3):
   each input at the instant the run takes it, the octets of a codec type (a value handed for one as the octets the
   configuration's `CODECS` encodes it to) and the value of an event schema; each send to a system port at the instant
-  it is sent, as it crossed; an input due after the test case ended is not recorded. `record_suite_with_traces` is
-  `run_suite_with_traces` with each player wrapped, which the program's `--record-dir` writes (§4). A record
-  replays to the run it records.
+  it is sent, as it crossed, once the adapter it wraps has taken it; an input due after the test case ended is not
+  recorded. `record_suite_with_traces` is `run_suite_with_traces` with each player wrapped, which the program's
+  `--record-dir` writes (§4). A record replays to the run it records.
 - The tests. The trace of `answers_the_job`, `sce-build/tests/fixtures/test_profile/runtime/traces/answers_the_job.json`,
   is the input the Rust suite runner's test adapter gives that test case, as a file; the generated `runtime_suite`
   replayed from it writes `expected_logs/answers_the_job.json` byte for byte, through `run_suite_with_traces` and

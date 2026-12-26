@@ -19,6 +19,9 @@
     `--record-dir`) and §10 (the trace's `octets` and `outputs`) with their landings;
   - the wire surfaces `sce-test-trace.v1`, `sce-test-log.v1`, `sce-ttcn3-types-manifest.v1` and
     `sce-ttcn3-witness.v1`, all `pre-release`, and their rows of `SCE_WIRE_CONTRACTS.md`.
+- Amended by: ADR 0247, D6 and D8: the recorder of section 3 keeps an output once the adapter it wraps has taken it, and
+  P13, which section 2.3 quotes, names the codec failure of a value among the dynamic errors and an adapter's failure
+  no longer. The Rust runtime has both first.
 - Scope:
   - the parser, model and checks of the profile (`sce-build/src/forge/test_profile.rs`, `test_profile_assembly.rs`,
     `test_template_check.rs`, `sce-build/src/test_component/`), `schemas/sce-forge-ext.xsd`, two new
@@ -352,7 +355,8 @@ now and by the reference positional binding once ADR 0100 lands.
 A recorder is a system adapter that wraps another and records, at the boundary of TRI, what crosses it: every input,
 as the octets received for a codec type and as the value for an event schema, at the instant the run delivered it (the
 `NOW` of TP §12.4 step 1, not the time the bytes reached a socket), and every output, as the octets the encode wrote
-for a codec type and as the value for an event schema, at the instant it was sent. It records every mapped port,
+for a codec type and as the value for an event schema, at the instant it was sent, once the adapter it wraps has taken
+it (amended by ADR 0247, D8: a message whose send failed has not crossed). It records every mapped port,
 those of the test management protocol and of any other test control among them: the replay must reproduce the run's
 inputs whole, and an indication of an upper tester steers the run as much as a frame of the implementation does. It
 writes one `sce-test-trace.v1` per test case, `inputs` and `outputs`, which either executor replays.

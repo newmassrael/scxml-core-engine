@@ -28,16 +28,19 @@
 //! the reader of its record ([`super::from_canonical`]); the octets of a codec
 //! type are decoded by the run, at the input's instant, through the
 //! configuration's codec door ([`super::Codecs`]). A trace that does not fit is
-//! refused whole before the run starts, which then ends with `error` (P13).
+//! refused whole before the run starts, which then has no verdict: the test
+//! system failed ([`super::FailureClass::TraceUnfit`]).
 
 use std::collections::VecDeque;
 use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use super::clock::Clock;
 use super::crossing::Crossing;
+use super::failure::TestSystemFailure;
 use super::from_canonical::decimal;
 use super::port::Instant;
-use super::run::SystemAdapter;
+use super::system_adapter::SystemAdapter;
 use crate::json::{self, Value};
 
 /// The name of the trace's shape, its `schema`.
@@ -455,10 +458,11 @@ pub type SystemOutputs = Arc<Mutex<Vec<SystemOutput>>>;
 /// system ports (docs/SCE_TEST_PROFILE.md §3.2 step 2), and it records what
 /// the components send to the system ports.
 ///
-/// It announces the instant of its next input ([`SystemAdapter::next_input`]),
-/// so when no branch can fire the run's clock advances to the earlier of that
-/// instant and the next timer expiry or the guard (§3.3, §12.4 step 4), and
-/// the run is the same whenever it is played.
+/// Its clock is [`Clock::Virtual`], so it waits nowhere: it announces the
+/// instant of its next input ([`SystemAdapter::next_input`]), and when no branch
+/// can fire the run's clock advances to the earlier of that instant and the
+/// next timer expiry or the guard (§3.3, §12.4 step 4). So the run is the same
+/// whenever it is played. It takes every message and fails in nothing.
 #[derive(Debug)]
 pub struct TraceAdapter {
     inputs: VecDeque<(Instant, String, Crossing)>,
@@ -500,7 +504,16 @@ impl TraceAdapter {
 }
 
 impl SystemAdapter for TraceAdapter {
-    fn send(&mut self, system_port: &str, crossing: &Crossing, now: Instant) {
+    fn start(&mut self) -> Result<Clock, TestSystemFailure> {
+        Ok(Clock::Virtual)
+    }
+
+    fn send(
+        &mut self,
+        system_port: &str,
+        crossing: &Crossing,
+        now: Instant,
+    ) -> Result<(), TestSystemFailure> {
         self.sent
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -509,20 +522,31 @@ impl SystemAdapter for TraceAdapter {
                 system_port: system_port.to_string(),
                 crossing: crossing.clone(),
             });
+        Ok(())
     }
 
-    fn next_input(&self) -> Option<Instant> {
-        self.inputs.front().map(|(at, _, _)| *at)
+    fn next_input(
+        &mut self,
+        _until: Option<Instant>,
+    ) -> Result<Option<Instant>, TestSystemFailure> {
+        Ok(self.inputs.front().map(|(at, _, _)| *at))
     }
 
-    fn take_inputs_due(&mut self, now: Instant) -> Vec<(String, Crossing)> {
+    fn take_inputs_due(
+        &mut self,
+        now: Instant,
+    ) -> Result<Vec<(String, Crossing)>, TestSystemFailure> {
         let mut due = Vec::new();
         while self.inputs.front().is_some_and(|(at, _, _)| *at <= now) {
             if let Some((_, port, crossing)) = self.inputs.pop_front() {
                 due.push((port, crossing));
             }
         }
-        due
+        Ok(due)
+    }
+
+    fn close(self: Box<Self>) -> Result<(), TestSystemFailure> {
+        Ok(())
     }
 }
 

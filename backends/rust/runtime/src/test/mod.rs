@@ -34,11 +34,18 @@
 //! the queue of their port as they came ([`Queued`]). [`run_suite_with_traces`]
 //! runs a suite so, and [`runner`] is the program of a generated suite that does.
 //!
+//! The system under test is a [`SystemAdapter`], made for the [`TestBed`] of one
+//! test case: a trace player, or an adapter of a real link, which keeps a
+//! [`RealClock`]. A call it cannot carry out it answers with a
+//! [`TestSystemFailure`], which ends the run with no verdict: it says that this
+//! test bed could not carry the test case out, and nothing of the test case
+//! (§12.4; docs/adr/0247, D6).
+//!
 //! A caller may follow a run and stop it (§12.4, §12.5): a [`RecordSink`] is
 //! handed each record of the test log as the run writes it, and a [`Stop`],
 //! raised from any thread, ends the run before its test case ends, with no
-//! verdict ([`TestCaseEnd`], [`StoppedRun`]). A system adapter that waits says
-//! with [`Stop::on_stop`] how a stop wakes it.
+//! verdict. A system adapter that waits says with [`Stop::on_stop`] how a stop
+//! wakes it. So a run has one of three ends ([`TestCaseEnd`]).
 //!
 //! What crosses the system adapter of a run is recorded by a
 //! [`RecordingAdapter`], which wraps any adapter, as a trace of the test case
@@ -51,22 +58,29 @@
 #![cfg(feature = "std")]
 
 pub mod canonical;
+mod clock;
 mod crossing;
+mod failure;
 pub mod from_canonical;
 mod module_parameters;
 mod port;
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+mod real_clock;
 mod recorder;
 mod refusal;
 mod run;
 pub mod runner;
 mod stop;
 mod suite;
+mod system_adapter;
 mod test_log;
 mod timer;
 mod trace;
 mod verdict;
 
+pub use clock::Clock;
 pub use crossing::{CodecRefusal, Codecs, Crossing, Decode, Encode};
+pub use failure::{AdapterFailure, FailureClass, RunFailure, TestSystemFailure};
 pub use module_parameters::{
     GivenValues, IntegerType, ModuleParameter, ModuleParameterType, ModuleParameterValue,
     ModuleParameters,
@@ -75,18 +89,21 @@ pub use port::{
     message_value, Duration, Instant, Message, MessageValue, Port, Queued, TestValue,
     UnreadableOctets,
 };
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+pub use real_clock::RealClock;
 pub use recorder::{Record, Recorded, RecordingAdapter};
 pub use refusal::{FeatureMisfit, Misfit, Refusal, Refusals, ValueMisfit};
 pub use run::{
-    receives, ComponentContext, ComponentMachine, Configuration, Endpoint, LogKind, LogRecord,
-    MachineFactory, RecordSink, StoppedRun, SystemAdapter, TestCaseEnd, TestCaseResult,
-    TestCaseRun, COMPONENT_INCARNATION, MTC_NAME,
+    receives, ComponentContext, ComponentMachine, Configuration, Endpoint, FailedRun, LogKind,
+    LogRecord, MachineFactory, RecordSink, StoppedRun, TestCaseEnd, TestCaseResult, TestCaseRun,
+    COMPONENT_INCARNATION, MTC_NAME,
 };
 pub use stop::{Stop, StopCallback};
 pub use suite::{
     enabled, record_suite_with_traces, run_suite, run_suite_with_traces, CaseResult, Execute,
     Feature, Features, RecordedCase, Selection, Suite, TestCase,
 };
+pub use system_adapter::{SystemAdapter, TestBed};
 pub use test_log::{
     MessageContent, TestLogEvent, TestLogRecord, TEST_LOG_SCHEMA, TEST_LOG_SCHEMA_STATUS,
 };

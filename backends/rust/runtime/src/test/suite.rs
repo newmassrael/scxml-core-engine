@@ -20,15 +20,14 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, PoisonError};
 
 use super::crossing::Codecs;
+use super::failure::{FailureClass, RunFailure, TestSystemFailure};
 use super::module_parameters::{GivenValues, ModuleParameter, ModuleParameters};
 use super::port::Duration;
 use super::recorder::RecordingAdapter;
 use super::refusal::{FeatureMisfit, Misfit, Refusal, Refusals, ValueMisfit};
-use super::run::{
-    Configuration, LogKind, LogRecord, MachineFactory, SystemAdapter, TestCaseResult, TestCaseRun,
-    MTC_NAME,
-};
-use super::test_log::{TestLogEvent, TestLogRecord};
+use super::run::{Configuration, FailedRun, MachineFactory, StoppedRun, TestCaseEnd, TestCaseRun};
+use super::stop::Stop;
+use super::system_adapter::{SystemAdapter, TestBed};
 use super::trace::{InputReader, Trace, TraceAdapter, TraceRefusal};
 use super::verdict::Verdict;
 
@@ -112,8 +111,8 @@ pub struct Suite {
 pub struct CaseResult {
     /// The test case's name.
     pub test_case: String,
-    /// Its verdict and log.
-    pub result: TestCaseResult,
+    /// How its run ended: with a verdict and a test log, or with neither.
+    pub end: TestCaseEnd,
 }
 
 impl Suite {
@@ -263,60 +262,42 @@ fn unread(id: &str, misfit: ValueMisfit, detail: String) -> Refusal {
 
 impl CaseResult {
     /// The test log of this run of the test case in the suite `suite`, in its
-    /// one canonical text ([`TestCaseResult::canonical_log`]).
-    pub fn canonical_log(&self, suite: &str) -> String {
-        self.result.canonical_log(suite, &self.test_case)
+    /// one canonical text ([`super::TestCaseResult::canonical_log`]); none of a
+    /// run that was stopped or that the test system failed in, which has no
+    /// verdict for the log to state.
+    pub fn canonical_log(&self, suite: &str) -> Option<String> {
+        self.end
+            .result()
+            .map(|result| result.canonical_log(suite, &self.test_case))
     }
-}
 
-/// P13: the test case cannot start, so it ends at once with `error`. No
-/// component was created, so the test log holds its start and its end alone.
-fn refused(test_case: &str, why: String) -> CaseResult {
-    let at = |event: TestLogEvent| TestLogRecord { at: 0, event };
-    CaseResult {
-        test_case: test_case.to_string(),
-        result: TestCaseResult {
-            verdict: Verdict::Error,
-            ended_at: 0,
-            log: vec![LogRecord {
-                at: 0,
-                component: MTC_NAME.to_string(),
-                kind: LogKind::Error,
-                detail: why,
-            }],
-            records: vec![
-                at(TestLogEvent::TestCaseStarted),
-                at(TestLogEvent::TestCaseEnded {
-                    verdict: Verdict::Error,
-                }),
-            ],
-        },
+    /// The verdict of the test case (P14), where its run has one.
+    pub fn verdict(&self) -> Option<Verdict> {
+        self.end.result().map(|result| result.verdict)
     }
 }
 
 /// Runs the test cases of `suite` that `world` selects (P11).
 ///
 /// One at a time, on the calling thread, in the suite's order, each a fresh run
-/// from `NOW = 0` with fresh entities against the adapter `adapters` builds
-/// for it, given the test case's name, so that no case sees another's trace.
-/// Each component reads the suite's module parameters, with the values
-/// `given` holds in place of their defaults.
+/// from `NOW = 0` with fresh entities against the adapter `adapters` makes for
+/// its [`TestBed`], so that no case sees another's trace. Each component reads
+/// the suite's module parameters, with the values `given` holds in place of
+/// their defaults.
 ///
 /// Before any test case runs, everything of `world` and of `given` that does
 /// not fit the suite is refused at once, a module parameter a selected test
 /// case reads and that has no value among it ([`Suite::judged`]). A test case
-/// for which `adapters` builds no adapter ends with `error` (P13) before any
-/// of its components is created.
+/// for which `adapters` answers a failure has failed before it started
+/// ([`TestCaseEnd::Failed`]), and the next is run all the same.
 pub fn run_suite(
     suite: &Suite,
     world: &Features,
-    mut adapters: impl FnMut(&str) -> Option<Box<dyn SystemAdapter>>,
+    mut adapters: impl FnMut(&TestBed) -> Result<Box<dyn SystemAdapter>, TestSystemFailure>,
     given: &GivenValues,
 ) -> Result<Vec<CaseResult>, Refusals> {
-    let ran = run_selected(suite, world, given, |test_case| {
-        adapters(&test_case.name)
-            .map(|adapter| (adapter, ()))
-            .ok_or_else(|| "no system adapter is given for the test case".to_string())
+    let ran = run_selected(suite, world, given, |_test_case, bed| {
+        Ok((adapters(bed)?, ()))
     })?;
     Ok(ran.into_iter().map(|(result, _)| result).collect())
 }
@@ -329,8 +310,9 @@ pub fn run_suite(
 ///
 /// A test case whose trace is not given, is of another suite or test case, or
 /// does not fit its configuration (a port that is no system port of it, a type
-/// its port does not take, a value that does not belong to its type) ends with
-/// `error` (P13) before any component is created, its log line naming why.
+/// its port does not take, a value that does not belong to its type) has no
+/// verdict: the test system failed before it started
+/// ([`FailureClass::TraceUnfit`]), and the failure names why.
 /// What does not fit of `world` and of `given` is refused as under
 /// [`run_suite`], before any trace is asked for.
 pub fn run_suite_with_traces(
@@ -339,7 +321,7 @@ pub fn run_suite_with_traces(
     mut traces: impl FnMut(&str) -> Result<Trace, TraceRefusal>,
     given: &GivenValues,
 ) -> Result<Vec<CaseResult>, Refusals> {
-    let ran = run_selected(suite, world, given, |test_case| {
+    let ran = run_selected(suite, world, given, |test_case, _bed| {
         let player = played(suite, test_case, &mut traces)?;
         Ok((Box::new(player) as Box<dyn SystemAdapter>, ()))
     })?;
@@ -350,11 +332,11 @@ pub fn run_suite_with_traces(
 /// (docs/adr/0102, section 3).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RecordedCase {
-    /// The test case's name, verdict and log.
+    /// The test case's name and how its run ended.
     pub case: CaseResult,
     /// What crossed its system adapter, as a trace of the test case, `inputs`
-    /// and `outputs`; none for a test case that ended before its adapter was
-    /// built, across which nothing crossed.
+    /// and `outputs`, however its run ended; none for a test case whose trace
+    /// was not played, for which nothing crossed.
     pub record: Option<Trace>,
 }
 
@@ -368,7 +350,7 @@ pub fn record_suite_with_traces(
     mut traces: impl FnMut(&str) -> Result<Trace, TraceRefusal>,
     given: &GivenValues,
 ) -> Result<Vec<RecordedCase>, Refusals> {
-    let ran = run_selected(suite, world, given, |test_case| {
+    let ran = run_selected(suite, world, given, |test_case, _bed| {
         let player = played(suite, test_case, &mut traces)?;
         let recorder = RecordingAdapter::wrapping(Box::new(player), test_case.codecs);
         let record = recorder.record();
@@ -395,56 +377,69 @@ fn played(
     suite: &Suite,
     test_case: &TestCase,
     traces: &mut impl FnMut(&str) -> Result<Trace, TraceRefusal>,
-) -> Result<TraceAdapter, String> {
-    let refused = |refusal: TraceRefusal| format!("the trace is refused: {refusal}");
+) -> Result<TraceAdapter, RunFailure> {
+    let unfit = |detail: String| RunFailure {
+        class: FailureClass::TraceUnfit,
+        system_port: None,
+        detail,
+    };
+    let refused = |refusal: TraceRefusal| unfit(format!("the trace is refused: {refusal}"));
     let trace = traces(&test_case.name).map_err(refused)?;
     if trace.suite != suite.name || trace.test_case != test_case.name {
-        return Err(format!(
+        return Err(unfit(format!(
             "the trace is of the test case '{}' of the suite '{}'",
             trace.test_case, trace.suite
-        ));
+        )));
     }
     TraceAdapter::replaying(&trace, test_case.inputs).map_err(refused)
 }
 
-/// The adapter of a test case, with what its builder keeps of it, or why it
-/// has none.
-type Adapted<S> = Result<(Box<dyn SystemAdapter>, S), String>;
+/// The adapter of a test case, with what its maker keeps of it, or why there
+/// is none.
+type Adapted<S> = Result<(Box<dyn SystemAdapter>, S), RunFailure>;
 
 /// The runner of [`run_suite`], [`run_suite_with_traces`] and
 /// [`record_suite_with_traces`]: the test cases `world` selects, each against
-/// the adapter `adapter_of` builds for it, with what the builder keeps of it,
-/// or ended with `error` for the reason it gives where it builds none.
+/// the adapter `adapter_of` makes for its test bed, with what the maker keeps of
+/// it, or failed before it started where it makes none.
 fn run_selected<S>(
     suite: &Suite,
     world: &Features,
     given: &GivenValues,
-    mut adapter_of: impl FnMut(&TestCase) -> Adapted<S>,
+    mut adapter_of: impl FnMut(&TestCase, &TestBed) -> Adapted<S>,
 ) -> Result<Vec<(CaseResult, Option<S>)>, Refusals> {
     let parameters = suite.judged(world, given)?;
     let mut results = Vec::new();
     for execute in suite.selected(world) {
         let test_case = &execute.test_case;
-        let (adapter, kept) = match adapter_of(test_case) {
-            Ok(adapted) => adapted,
-            Err(why) => {
-                results.push((refused(&test_case.name, why), None));
-                continue;
-            }
-        };
-        let run = TestCaseRun::new(
-            test_case.configuration.clone(),
-            Arc::clone(&test_case.machines),
-            adapter,
-            execute.guard,
-            parameters.clone(),
-        )
-        .with_codecs(test_case.codecs);
-        let result = CaseResult {
+        // The run's own, which its adapter has a clone of and may raise.
+        let stop = Stop::new();
+        let bed = TestBed {
             test_case: test_case.name.clone(),
-            result: run.run(),
+            stop: stop.clone(),
         };
-        results.push((result, Some(kept)));
+        let (end, kept) = match adapter_of(test_case, &bed) {
+            Ok((adapter, kept)) => {
+                let run = TestCaseRun::new(
+                    test_case.configuration.clone(),
+                    Arc::clone(&test_case.machines),
+                    adapter,
+                    execute.guard,
+                    parameters.clone(),
+                )
+                .with_codecs(test_case.codecs);
+                (run.run_unless_stopped(&stop), Some(kept))
+            }
+            // What a wait the stop ended answered is no failure, as it is none
+            // of an adapter's.
+            Err(_) if stop.is_stopped() => (TestCaseEnd::Stopped(StoppedRun::not_started()), None),
+            Err(failure) => (TestCaseEnd::Failed(FailedRun::not_started(failure)), None),
+        };
+        let case = CaseResult {
+            test_case: bed.test_case,
+            end,
+        };
+        results.push((case, kept));
     }
     Ok(results)
 }

@@ -7,6 +7,9 @@
 - Decision: `docs/adr/0091-a-test-is-a-document-of-the-test-profile-and-its-ttcn-3-export-runs-and-agrees-with-it.md`.
   Where this document and the ADR disagree, the ADR is amended or this document is wrong; neither is read as
   overriding the other.
+- Amended by: ADR 0247, as its steps land: what a map hands the system adapter (§11.3, §11.6), what a suite says of
+  itself and its values (§11.7, §11.8), and, on Rust so far, the whole values of a run, the calls of the system
+  adapter and the failure of the test system, which is no `error` (§5.2, §12.4, §12.5).
 - Migration: how a consumer moves its existing test documents onto the profile, and checks that a moved test decides
   what the old one decided, is `docs/SCE_TEST_PROFILE_MIGRATION.md` (ADR 0091 order of work step 7).
 - Sources, pinned by ADR 0091 answer 2:
@@ -336,17 +339,22 @@ component's variables (-4 §9.3.2). A `cond` may not read the received message (
 
 ### 5.2 P13 — `error`
 
-`error` is greater than every other verdict, and only the runtime sets it (-1 §24.1). The runtime sets it for:
+`error` is greater than every other verdict, and only the runtime sets it (-1 §24.1). It says that the test case could
+not be carried out as its documents say, and it is a verdict on the test case. The runtime sets it for:
 
 - a dynamic error (-4 §8.6.2 d, §9.17.3), among them the send of a template whose `<sce:replace>` replaces octets
-  past the end of its parameter's value (-1 Annex C, `replace`; §11.4);
+  past the end of its parameter's value (-1 Annex C, `replace`; §11.4), and the codec failure of a value, one the test
+  case sends or one an input hands (docs/adr/0102, section 2.3). Octets of the SUT that no codec reads are none: they
+  are a message (§2.2);
 - the guard of §4.11;
 - a test case that can never end: no branch of any component fires on a round's snapshot, and there is no instant to
   advance `NOW` to (§3.3), so every later round would be the same. -4 gives such a run no verdict, because it never
   ends; the profile ends it, and with `error`, because the document did not decide its outcome;
-- an adapter failure, and a codec failure of a value: one the test case sends, or one an input hands (ADR 0102 §2.3).
-  Octets of the SUT that no codec reads are none: they are a message (§2.2);
 - a disagreement under ADR 0091 C3, which the lane records after the run.
+
+A failure of the test system is no reason for `error`. It ends the run without a verdict (§12.4). This is so on Rust.
+On the other six runtimes a system adapter has no way to say that it failed, and a test case for which no adapter is
+given, or whose trace does not fit it, ends with `error`, until each follows (docs/adr/0247, "Order").
 
 ### 5.3 P14 — The test case verdict
 
@@ -2242,6 +2250,13 @@ A round:
 `NOW` is a signed 64-bit count of microseconds, owned by the runtime. The engine's own clock and scheduler take no
 part, because a component starts no delayed send.
 
+The adapter starts the clock of the run as the test case starts, and says what moves it. In step 4 the run tells it the
+instant of the next timer expiry or of the guard, and an adapter on a real clock waits there, and nowhere else, until
+an input arrives or that instant has come. It may answer an instant before `NOW`, of an input read late; `NOW` stays
+where it is, and the input is taken, and recorded, at it. Rust: `SystemAdapter::start`, which answers a `Clock`, and
+`SystemAdapter::next_input`, which is given that instant; `RealClock` is the clock an adapter of a real link keeps.
+The other six runtimes ask for the instant of the next input alone, until each follows (docs/adr/0247, "Order").
+
 When no component took a branch and there is no instant to advance to, the test case can never end, and the runtime
 ends it with `error` (P13). The lane's clock does the same (§10), so the two runs agree (C3).
 
@@ -2250,9 +2265,11 @@ A suite is run by a library function, with no `main` of its own (C++: `SCE::Test
 `sce_runtime.testprofile.run_suite`, C11: `sce_test_run_suite`, which hands each result to the caller's function as
 it ends rather than returning a list, in one run the caller places, Swift: `runSuite` of `SceTestProfile`): given
 the suite's tables, a world of its features and a factory of system adapters, it runs the test cases the world
-selects, one at a time on the calling thread, in the suite's order (P11), each a fresh run from `NOW = 0` against a fresh adapter,
-and returns each one's result. A test case for which no adapter is given ends with `error` (P13) before any of its
-components is created.
+selects, one at a time on the calling thread, in the suite's order (P11), each a fresh run from `NOW = 0` against a
+fresh adapter, and returns how the run of each one ended. A test case for which no adapter is given, or whose trace
+does not fit it, has no verdict: the test system failed before it started (below). This is so on Rust, where the
+factory answers the adapter or its failure. On the other six runtimes such a test case ends with `error` (P13) before
+any of its components is created.
 
 The caller may give a module parameter another value than the suite's default. A test case whose components read a
 module parameter the run has no value for is refused before any test case runs, with every other value that does not
@@ -2279,15 +2296,17 @@ at its instant (Rust: `sce_rust_runtime::test::run_suite_with_traces`). The adap
 player (Rust: `TraceAdapter`), which reads every input before the run through the reader of the test case's
 configuration, whose unit generates it (`input`, with the reader of each record a system port takes, over the walk of
 the canonical form its writer shares), delivers the inputs due at each instant in the trace's order in step 1, and
-announces the instant of its next one, which step 4 advances to when it is the least. A trace that does not fit the
-test case, an input on a port that is no system port of it, of a type its port does not take, with a value that
-does not belong to its type, or with octets of a type that is no codec type and not the octets message type, ends the test case with `error` (P13)
-before it starts; the octets of either are decoded in step 1, and the trace's outputs are not delivered.
+announces the instant of its next one, which step 4 advances to when it is the least. A trace does not fit the test
+case where it is of another one, or holds an input on a port that is no system port of it, of a type its port does not
+take, with a value that does not belong to its type, or with octets of a type that is no codec type and not the octets
+message type. The octets of either are decoded in step 1, and the trace's outputs are not delivered.
 What crosses the system adapter of a run is recorded by a recorder, an adapter that wraps any other (docs/adr/0102,
 section 3; Rust: `RecordingAdapter`, `record_suite_with_traces`): each input at the `NOW` of the step 1 that takes it,
-as the octets of a codec type or of the octets message type, a value handed for one as the octets the codec door encodes it to, or the value of an
-event schema, and each send to a system port at its `NOW`, as it crossed; its record is a trace of the test case with
-its outputs, which replays to the same run.
+as the octets of a codec type or of the octets message type, a value handed for one as the octets the codec door
+encodes it to, or the value of an event schema, and each send to a system port at its `NOW`, as it crossed. A send has
+crossed once the adapter it was handed to has taken it, so one whose send failed is no part of the record (Rust; the
+other six runtimes, whose adapters state no failure, keep each send as it is handed on). Its record is a trace of the
+test case with its outputs, which replays to the same run.
 Each generated suite is also a program that runs so and writes each test case's test log (docs/SCE_TTCN3_LANE.md §4;
 Rust: the suite unit's `main`, over `sce_rust_runtime::test::runner`). The other six runtimes follow the Rust one.
 
@@ -2300,11 +2319,13 @@ that waits for something else, a socket or a channel, is woken; an adapter takes
 (Rust: `Stop::on_stop`, whose `StopCallback` takes the call back as it is dropped; docs/adr/0247, D6). The run looks for
 it:
 
-- before it starts, where it creates no component, sends nothing and writes no record;
-- at the boundary of each round, before the first one too, once it has asked whether the test case ended: a test case
-  that ended has its verdict, however soon after its end the stop was raised;
+- before it starts, and once the adapter has started the clock, where it creates no component, sends nothing and writes
+  no record;
+- at the boundary of each round, before the first one too, once it has asked whether the test system failed and whether
+  the test case ended: a test case that ended has its verdict, however soon after its end the stop was raised;
 - each time the system adapter has answered, in steps 1 and 4, before any of the answer is used. An adapter on a real
-  clock waits there and returns early because of the stop, which it holds a clone of, so its answer does not say what
+  clock waits in step 4 and returns early because of the stop, which it holds a clone of (Rust: the `TestBed` its
+  factory is given holds the stop of the run it is made for), so its answer does not say what
   the system under test did. Taken at its word, a step 4 with no input pending would be the `error` of a test case that
   can never end, or the guard's, and a step 1 cut short would time out the timers due at an instant that has not come
   outside.
@@ -2314,6 +2335,21 @@ that ended is `TestCaseEnd::Ended`, its `TestCaseResult`) is the lines and the r
 stands at. It has no verdict, because a test case that did not end has none, and it writes no `test-case-ended`, so its
 records are no test log of §12.5, which states a verdict. Its machines are dropped as those of a test case that ended
 are, and the removal of its components writes nothing.
+
+**A failure of the test system.** The system adapter answers each of its calls with what was asked or with a failure of
+the test system: a class of a closed list, the system port it is of where it is of one, and its own words
+(docs/adr/0247, D6; Rust: a `TestSystemFailure`, whose class is an `AdapterFailure`; no other runtime has it yet). Its
+factory and its close may answer so too, and a trace to replay that is missing or does not fit is one the runtime
+states. A failure is outside the semantics of §2 to §5, as a stop is: it is no step of the test case and no dynamic
+error. The run ends at once where the adapter answered as it started the clock and in steps 1 and 4, the stop being
+looked for first; and at the next boundary of a round, before the run asks whether the test case ended, where the
+adapter was handed a message. A message whose send failed has its `message-sent` and did not cross, and no message is
+handed to the adapter after it. The adapter is closed last, once, however its run ended, and a failure of its close
+outranks a verdict and a stop. A failed run (Rust: `TestCaseEnd::Failed`, a `FailedRun`) is the lines and the records
+written so far, the `NOW` it stands at and the failure. It has no verdict and its records are no test log, where the
+failure came as the adapter closed as well, after the `test-case-ended`. What the system under test or its host does to
+a link, a close, a reset, a refusal or silence, is no failure: it reaches the test case as the input the suite declares
+for it, or as none, and a message sent to a link it has closed has crossed.
 
 ### 12.5 Verdicts, the result and the test log
 
@@ -2367,9 +2403,10 @@ two. The `message-detected` records of the inputs that one call of the adapter r
 returned, in the order it returned them. A record names a component and its port and no system port: the
 configuration's mapping gives it, and no record of a port with no mapping crossed the adapter. Ports are one-to-one
 (§11.6), so the n-th `message-detected` of a system port is the n-th input the adapter returned for it, and the n-th
-`message-sent` of a system port is the n-th message the adapter was handed for it, up to the run's first dynamic error.
-From there a count of the sends does not hold: a message its codec refuses has its `message-sent` and is not handed
-on, and its sender's macrostep runs to its end. An input that is a dynamic error itself has no record, and no input
+`message-sent` of a system port is the n-th message the adapter was handed for it, up to the run's first dynamic error
+or the first send that failed (§12.4). From there a count of the sends does not hold: a message its codec refuses has
+its `message-sent` and is not handed on, and neither is a message sent after one whose send failed, while the sender's
+macrostep runs to its end. An input that is a dynamic error itself has no record, and no input
 after it is delivered. The answer the adapter gives as a stop is raised (§12.4) has no record of any of its inputs.
 
 A kill is the one removal a document causes, and its record is the `kill` statement of E11 (§9.2) on the TTCN-3 side,
@@ -2377,8 +2414,9 @@ which E8 writes in a branch's block after the exited state's `<onexit>` and befo
 the native exit runs in; TCI names the event `tliCKill`. The removals that end a test case are no statement of the
 export: the TTCN-3 tool kills the components still present when the test case ends, and its logger writes no
 `component-killed` for them, as the native run writes none, so both sides record a kill exactly where a document's
-exit causes one. A test case that cannot start (§12.4) writes
-`test-case-started` and `test-case-ended` with `error` alone, since no component was created. The `error` of a dynamic
+exit causes one. A test case for which no adapter is given, or whose trace does not fit it, writes no test log where it
+has no verdict (§12.4); where a runtime ends it with `error`, it writes `test-case-started` and `test-case-ended` with
+`error` alone, since no component was created. The `error` of a dynamic
 error carries no reason, because its cause is the runtime's own prose, which the other side would not write alike; the
 lines of the result keep it.
 
@@ -2438,9 +2476,9 @@ each value it hands the run.
 sorted by their names as UTF-16 code units, each text escaped as ECMAScript's `JSON.stringify` escapes it, which is the
 one form every engine writes (`tests/json_text/string_escape.json`). An instant, a duration and every integer of a
 value are texts, so the log holds no number, and two logs agree exactly when their bytes do. Rust:
-`TestCaseResult::canonical_log(suite, test_case)` and `CaseResult::canonical_log(suite)`, over the scheme's writer
-`sce_rust_runtime::json::write_canonical`. C++: `TestCaseResult::canonicalLog(suite, testCase)` and
-`CaseResult::canonicalLog(suite)`, the records of `sce/include/test/TestLog.h` written at the same points of the
+`TestCaseResult::canonical_log(suite, test_case)` and `CaseResult::canonical_log(suite)`, none of a run with no
+verdict, over the scheme's writer `sce_rust_runtime::json::write_canonical`. C++:
+`TestCaseResult::canonicalLog(suite, testCase)` and `CaseResult::canonicalLog(suite)`, the records of `sce/include/test/TestLog.h` written at the same points of the
 semantics, over the scheme's writer `SCE::Saved::writeCanonical` (`sce/include/saved/SavedJson.h`). Kotlin: the same
 two functions, the records of `com.sce.runtime.test.TestLogRecord` written at the same points, over the scheme's
 writer `com.sce.runtime.Json.writeJcs`; the unit of a template over a record declares `TYPE` and `canonical`, with the
@@ -2458,8 +2496,9 @@ on `HostSendRequest.Value`). Python: the same two functions, `canonical_log`, th
 a `TestValue` on `HostSendRequest.value`, which the message holds as its `test_value`). C11:
 `sce_test_case_result_canonical_log(result, suite, test_case, buf, cap, &len)`, which writes into the caller's buffer
 or, given none, measures, called in the runner's report of each result; the records of `sce/test/test_log.h` written
-at the same points into bounded storage of the run, a record past it ending the run with `error` and refusing the log,
-over the scheme's writer `sce_jcs_t` (`sce/saved_json.h`), which sorts an object's members in the buffer as it closes;
+at the same points into bounded storage of the run, a record past it ending the run with `error` and refusing the log
+(a failure of the test system once C11 has one, §12.4), over the scheme's writer `sce_jcs_t` (`sce/saved_json.h`),
+which sorts an object's members in the buffer as it closes;
 the unit of a template over a record declares `<name>_canonical` and `<name>_record_type`, with the writers of
 `sce/test/canonical.h`, and a send lends the value with its record type (`sce_test_message_value_t`, on
 `sce_host_send_request_t::value`). Swift: `canonicalLog(suite:testCase:)` and `canonicalLog(suite:)`, the records of

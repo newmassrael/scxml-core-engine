@@ -22,8 +22,9 @@
 use std::sync::PoisonError;
 
 use sce_rust_runtime::test::{
-    run_suite, run_suite_with_traces, CaseResult, Crossing, Duration, Features, GivenValues,
-    Instant, LogKind, Recorded, RecordingAdapter, SystemAdapter, Verdict,
+    run_suite, run_suite_with_traces, CaseResult, Clock, Crossing, Duration, Features, GivenValues,
+    Instant, LogKind, Recorded, RecordingAdapter, SystemAdapter, TestBed, TestCaseResult,
+    TestSystemFailure, Verdict,
 };
 use sce_rust_scenarios::integration::static_datamodel::{
     unreadable_octets_listener_configuration, unreadable_octets_suite,
@@ -70,16 +71,32 @@ struct Stream {
 }
 
 impl SystemAdapter for Stream {
-    fn send(&mut self, system_port: &str, crossing: &Crossing, _now: Instant) {
+    fn start(&mut self) -> Result<Clock, TestSystemFailure> {
+        Ok(Clock::Virtual)
+    }
+
+    fn send(
+        &mut self,
+        system_port: &str,
+        crossing: &Crossing,
+        _now: Instant,
+    ) -> Result<(), TestSystemFailure> {
         panic!("a tester sends nothing, and sent {crossing:?} to {system_port}");
     }
 
-    fn next_input(&self) -> Option<Instant> {
-        (!self.frames.is_empty()).then_some(0)
+    fn next_input(
+        &mut self,
+        _until: Option<Instant>,
+    ) -> Result<Option<Instant>, TestSystemFailure> {
+        Ok((!self.frames.is_empty()).then_some(0))
     }
 
-    fn take_inputs_due(&mut self, _now: Instant) -> Vec<(String, Crossing)> {
-        self.frames
+    fn take_inputs_due(
+        &mut self,
+        _now: Instant,
+    ) -> Result<Vec<(String, Crossing)>, TestSystemFailure> {
+        Ok(self
+            .frames
             .drain(..)
             .map(|octets| {
                 (
@@ -90,7 +107,11 @@ impl SystemAdapter for Stream {
                     },
                 )
             })
-            .collect()
+            .collect())
+    }
+
+    fn close(self: Box<Self>) -> Result<(), TestSystemFailure> {
+        Ok(())
     }
 }
 
@@ -101,18 +122,18 @@ fn run(name: &str, frames: &[&[u8]]) -> (CaseResult, Recorded) {
     let results = run_suite(
         &unreadable_octets_suite::suite(),
         &Features::default(),
-        |test_case: &str| -> Option<Box<dyn SystemAdapter>> {
-            let handed = if test_case == name { frames } else { &[] };
+        |bed: &TestBed| -> Result<Box<dyn SystemAdapter>, TestSystemFailure> {
+            let handed = if bed.test_case == name { frames } else { &[] };
             let recorder = RecordingAdapter::wrapping(
                 Box::new(Stream {
                     frames: handed.iter().map(|frame| frame.to_vec()).collect(),
                 }),
                 unreadable_octets_listener_configuration::CODECS,
             );
-            if test_case == name {
+            if bed.test_case == name {
                 record = Some(recorder.record());
             }
-            Some(Box::new(recorder))
+            Ok(Box::new(recorder))
         },
         &GivenValues::default(),
     )
@@ -133,9 +154,16 @@ fn case_of(results: Vec<CaseResult>, name: &str) -> CaseResult {
         .unwrap_or_else(|| panic!("the suite executes {name}"))
 }
 
-/// The canonical log of `case`.
+/// The result of `case`, whose test case ended.
+fn ended(case: &CaseResult) -> &TestCaseResult {
+    case.end
+        .result()
+        .unwrap_or_else(|| panic!("the test case did not end: {:?}", case.end))
+}
+
+/// The canonical log of `case`, whose test case ended.
 fn log_of(case: &CaseResult) -> String {
-    case.canonical_log(&unreadable_octets_suite::suite().name)
+    ended(case).canonical_log(&unreadable_octets_suite::suite().name, &case.test_case)
 }
 
 /// The tail of a record of `kind` of octets `octets` that no codec read.
@@ -153,7 +181,7 @@ fn of_values(log: &str, kind: &str) -> usize {
 
 /// The lines of the run of `case` that say why octets could not be read.
 fn reasons(case: &CaseResult) -> Vec<&str> {
-    case.result
+    ended(case)
         .log
         .iter()
         .filter(|line| line.kind == LogKind::Unreadable)
@@ -169,12 +197,12 @@ fn reasons(case: &CaseResult) -> Vec<&str> {
 fn a_message_that_announces_what_it_does_not_hold_is_stepped_over() {
     let (case, _) = run(LISTENS, &[&GREETING_CUT]);
     assert_eq!(
-        case.result.verdict,
+        ended(&case).verdict,
         Verdict::Inconclusive,
         "{:?}",
-        case.result.log
+        ended(&case).log
     );
-    assert_eq!(case.result.ended_at, PATIENCE);
+    assert_eq!(ended(&case).ended_at, PATIENCE);
     let log = log_of(&case);
     for kind in ["message-detected", "message-received"] {
         let record = of_octets(kind, GREETING_CUT_HEX);
@@ -196,10 +224,10 @@ fn a_message_that_announces_what_it_does_not_hold_is_stepped_over() {
 fn a_message_of_its_head_alone_that_reads_is_a_value() {
     let (case, _) = run(LISTENS, &[&CARRY_ALONE]);
     assert_eq!(
-        case.result.verdict,
+        ended(&case).verdict,
         Verdict::Inconclusive,
         "{:?}",
-        case.result.log
+        ended(&case).log
     );
     let log = log_of(&case);
     for kind in ["message-detected", "message-received"] {
@@ -208,7 +236,12 @@ fn a_message_of_its_head_alone_that_reads_is_a_value() {
     assert!(!log.contains("\"octets\""), "{log}");
     assert!(reasons(&case).is_empty(), "{:?}", reasons(&case));
     let (read, _) = run(READS, &[&CARRY_ALONE]);
-    assert_eq!(read.result.verdict, Verdict::Pass, "{:?}", read.result.log);
+    assert_eq!(
+        ended(&read).verdict,
+        Verdict::Pass,
+        "{:?}",
+        ended(&read).log
+    );
 }
 
 /// docs/adr/0102, amendment of 2026-12-26: a carry whose entry is cut short is
@@ -217,8 +250,13 @@ fn a_message_of_its_head_alone_that_reads_is_a_value() {
 #[test]
 fn the_message_behind_octets_no_codec_reads_is_matched() {
     let (case, _) = run(LISTENS, &[&CARRY_CUT, &ALIVE]);
-    assert_eq!(case.result.verdict, Verdict::Pass, "{:?}", case.result.log);
-    assert_eq!(case.result.ended_at, 0);
+    assert_eq!(
+        ended(&case).verdict,
+        Verdict::Pass,
+        "{:?}",
+        ended(&case).log
+    );
+    assert_eq!(ended(&case).ended_at, 0);
     let log = log_of(&case);
     for kind in ["message-detected", "message-received"] {
         let octets = log
@@ -243,15 +281,25 @@ fn a_template_of_any_value_does_not_match_octets_no_codec_reads() {
         (&CARRY_CUT[..], CARRY_CUT_HEX),
     ] {
         let (case, _) = run(READS, &[octets, &ALIVE]);
-        assert_eq!(case.result.verdict, Verdict::Fail, "{:?}", case.result.log);
-        assert_eq!(case.result.ended_at, PATIENCE);
+        assert_eq!(
+            ended(&case).verdict,
+            Verdict::Fail,
+            "{:?}",
+            ended(&case).log
+        );
+        assert_eq!(ended(&case).ended_at, PATIENCE);
         let log = log_of(&case);
         assert!(log.contains(&of_octets("message-detected", hex)), "{log}");
         assert_eq!(of_values(&log, "message-detected"), 1, "{log}");
         assert!(!log.contains("message-received"), "{log}");
     }
     let (case, _) = run(READS, &[&ALIVE]);
-    assert_eq!(case.result.verdict, Verdict::Pass, "{:?}", case.result.log);
+    assert_eq!(
+        ended(&case).verdict,
+        Verdict::Pass,
+        "{:?}",
+        ended(&case).log
+    );
 }
 
 /// docs/adr/0102, section 3 and the amendment of 2026-12-26: a recorder records
@@ -261,7 +309,12 @@ fn a_template_of_any_value_does_not_match_octets_no_codec_reads() {
 fn a_record_of_octets_no_codec_reads_replays_to_its_run() {
     let suite = unreadable_octets_suite::suite();
     let (case, recorded) = run(LISTENS, &[&GREETING_CUT, &CARRY_CUT, &ALIVE]);
-    assert_eq!(case.result.verdict, Verdict::Pass, "{:?}", case.result.log);
+    assert_eq!(
+        ended(&case).verdict,
+        Verdict::Pass,
+        "{:?}",
+        ended(&case).log
+    );
     assert_eq!(recorded.inputs.len(), 3);
     let trace = recorded.trace(&suite.name, LISTENS);
     let replayed = run_suite_with_traces(

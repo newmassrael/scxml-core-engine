@@ -476,7 +476,7 @@ impl RealClock {
     /// NOW: the instant of an input that has just arrived.
     pub fn now(&self) -> Instant;
     /// How long a wait for `at` still is; nothing where it has come.
-    pub fn left_until(&self, at: Instant) -> Duration;
+    pub fn left_until(&self, at: Instant) -> std::time::Duration;
 }
 
 pub struct TestSystemFailure {

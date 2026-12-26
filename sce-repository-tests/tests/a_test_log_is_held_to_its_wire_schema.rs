@@ -16,9 +16,9 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use sce_rust_runtime::test::{
-    canonical, CodecRefusal, Codecs, ComponentContext, ComponentMachine, Configuration, Crossing,
-    Endpoint, Instant, MachineFactory, Message, ModuleParameters, SystemAdapter, TestCaseRun,
-    Verdict, TEST_LOG_SCHEMA,
+    canonical, Clock, CodecRefusal, Codecs, ComponentContext, ComponentMachine, Configuration,
+    Crossing, Endpoint, Instant, MachineFactory, Message, ModuleParameters, SystemAdapter,
+    TestCaseRun, TestSystemFailure, Verdict, TEST_LOG_SCHEMA,
 };
 
 fn schema() -> serde_json::Value {
@@ -190,17 +190,39 @@ impl Prompt {
 }
 
 impl SystemAdapter for Prompt {
-    fn send(&mut self, _system_port: &str, _crossing: &Crossing, _now: Instant) {}
-
-    fn next_input(&self) -> Option<Instant> {
-        (!self.pending.is_empty()).then_some(0)
+    fn start(&mut self) -> Result<Clock, TestSystemFailure> {
+        Ok(Clock::Virtual)
     }
 
-    fn take_inputs_due(&mut self, _now: Instant) -> Vec<(String, Crossing)> {
-        self.pending
+    fn send(
+        &mut self,
+        _system_port: &str,
+        _crossing: &Crossing,
+        _now: Instant,
+    ) -> Result<(), TestSystemFailure> {
+        Ok(())
+    }
+
+    fn next_input(
+        &mut self,
+        _until: Option<Instant>,
+    ) -> Result<Option<Instant>, TestSystemFailure> {
+        Ok((!self.pending.is_empty()).then_some(0))
+    }
+
+    fn take_inputs_due(
+        &mut self,
+        _now: Instant,
+    ) -> Result<Vec<(String, Crossing)>, TestSystemFailure> {
+        Ok(self
+            .pending
             .drain(..)
             .map(|crossing| ("sut".to_string(), crossing))
-            .collect()
+            .collect())
+    }
+
+    fn close(self: Box<Self>) -> Result<(), TestSystemFailure> {
+        Ok(())
     }
 }
 
@@ -235,6 +257,7 @@ fn written(guard: Option<i64>) -> String {
         encode: Codecs::NONE.encode,
     })
     .run()
+    .expect("no call of the adapter fails")
     .canonical_log("held_suite", "pings_the_echo")
 }
 

@@ -16,9 +16,10 @@
 //!   on it with `error`. The octets of an input are recorded before anything
 //!   reads them, so those no codec reads are recorded as any others, and the
 //!   replay meets the same refusal at the same instant.
-//! - An output is recorded at the instant it is sent, as it crossed: the
-//!   octets the door encoded a message of a codec type to, the value of one of
-//!   an event schema.
+//! - An output is recorded at the instant it is sent, as it crossed, once the
+//!   adapter the recorder wraps has taken it: the octets the door encoded a
+//!   message of a codec type to, the value of one of an event schema. One the
+//!   adapter failed to take has not crossed (docs/adr/0247, D8).
 //!
 //! An input the run never takes, one due after the test case ended, is not
 //! recorded: it never crossed. One the adapter hands the run at the instant a
@@ -27,9 +28,11 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
+use super::clock::Clock;
 use super::crossing::{Codecs, Crossing};
+use super::failure::TestSystemFailure;
 use super::port::Instant;
-use super::run::SystemAdapter;
+use super::system_adapter::SystemAdapter;
 use super::trace::{Trace, TraceMessage, TracePayload};
 
 /// What a recorder saw cross the system adapter of one run, each list in the
@@ -38,7 +41,7 @@ use super::trace::{Trace, TraceMessage, TracePayload};
 pub struct Recorded {
     /// The inputs the run took.
     pub inputs: Vec<TraceMessage>,
-    /// The outputs the run sent.
+    /// The outputs the run sent and the adapter took.
     pub outputs: Vec<TraceMessage>,
 }
 
@@ -107,23 +110,37 @@ impl RecordingAdapter {
     }
 }
 
+/// Every call is the wrapped adapter's, and so is its answer.
 impl SystemAdapter for RecordingAdapter {
-    fn send(&mut self, system_port: &str, crossing: &Crossing, now: Instant) {
+    fn start(&mut self) -> Result<Clock, TestSystemFailure> {
+        self.inner.start()
+    }
+
+    fn send(
+        &mut self,
+        system_port: &str,
+        crossing: &Crossing,
+        now: Instant,
+    ) -> Result<(), TestSystemFailure> {
+        self.inner.send(system_port, crossing, now)?;
         let sent = self.message(now, system_port, crossing);
         self.record
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .outputs
             .push(sent);
-        self.inner.send(system_port, crossing, now);
+        Ok(())
     }
 
-    fn next_input(&self) -> Option<Instant> {
-        self.inner.next_input()
+    fn next_input(&mut self, until: Option<Instant>) -> Result<Option<Instant>, TestSystemFailure> {
+        self.inner.next_input(until)
     }
 
-    fn take_inputs_due(&mut self, now: Instant) -> Vec<(String, Crossing)> {
-        let due = self.inner.take_inputs_due(now);
+    fn take_inputs_due(
+        &mut self,
+        now: Instant,
+    ) -> Result<Vec<(String, Crossing)>, TestSystemFailure> {
+        let due = self.inner.take_inputs_due(now)?;
         let taken: Vec<TraceMessage> = due
             .iter()
             .map(|(port, crossing)| self.message(now, port, crossing))
@@ -133,7 +150,11 @@ impl SystemAdapter for RecordingAdapter {
             .unwrap_or_else(PoisonError::into_inner)
             .inputs
             .extend(taken);
-        due
+        Ok(due)
+    }
+
+    fn close(self: Box<Self>) -> Result<(), TestSystemFailure> {
+        self.inner.close()
     }
 }
 
@@ -141,7 +162,7 @@ impl SystemAdapter for RecordingAdapter {
 mod tests {
     use super::*;
     use crate::json::Value;
-    use crate::test::{CodecRefusal, Message};
+    use crate::test::{AdapterFailure, CodecRefusal, Message};
 
     /// The canonical form of a count, as a test log writes an integer.
     fn count(value: &u32) -> Value {
@@ -180,34 +201,63 @@ mod tests {
     const DOOR: Codecs = Codecs { decode, encode };
 
     /// The adapter the recorder wraps: it hands the run `inputs` at their
-    /// instants and keeps what it is sent.
+    /// instants and keeps what it is sent, but for what is sent to the system
+    /// port `lost`, which it cannot take.
     struct Played {
         inputs: Vec<(Instant, String, Crossing)>,
         sent: Arc<Mutex<Vec<String>>>,
     }
 
+    fn failure(detail: &str) -> TestSystemFailure {
+        TestSystemFailure::new(AdapterFailure::AdapterFailed, detail)
+    }
+
     impl SystemAdapter for Played {
-        fn send(&mut self, system_port: &str, crossing: &Crossing, _now: Instant) {
+        fn start(&mut self) -> Result<Clock, TestSystemFailure> {
+            Ok(Clock::Virtual)
+        }
+
+        fn send(
+            &mut self,
+            system_port: &str,
+            crossing: &Crossing,
+            _now: Instant,
+        ) -> Result<(), TestSystemFailure> {
+            if system_port == "lost" {
+                return Err(failure("the link of the port is gone").on(system_port));
+            }
             self.sent
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .push(format!("{system_port} {}", crossing.type_name()));
+            Ok(())
         }
 
-        fn next_input(&self) -> Option<Instant> {
-            self.inputs.first().map(|(at, _, _)| *at)
+        fn next_input(
+            &mut self,
+            _until: Option<Instant>,
+        ) -> Result<Option<Instant>, TestSystemFailure> {
+            Ok(self.inputs.first().map(|(at, _, _)| *at))
         }
 
-        fn take_inputs_due(&mut self, now: Instant) -> Vec<(String, Crossing)> {
+        fn take_inputs_due(
+            &mut self,
+            now: Instant,
+        ) -> Result<Vec<(String, Crossing)>, TestSystemFailure> {
             let due = self
                 .inputs
                 .iter()
                 .take_while(|(at, _, _)| *at <= now)
                 .count();
-            self.inputs
+            Ok(self
+                .inputs
                 .drain(..due)
                 .map(|(_, port, crossing)| (port, crossing))
-                .collect()
+                .collect())
+        }
+
+        fn close(self: Box<Self>) -> Result<(), TestSystemFailure> {
+            Err(failure("nothing it played was kept"))
         }
     }
 
@@ -247,21 +297,28 @@ mod tests {
         };
         let mut recorder = RecordingAdapter::wrapping(Box::new(played), DOOR);
         let record = recorder.record();
-        assert_eq!(recorder.next_input(), Some(5));
-        let first = recorder.take_inputs_due(6);
-        assert_eq!(first.len(), 2, "both inputs due by 6 are handed on");
-        assert_eq!(recorder.next_input(), Some(9));
-        recorder.send(
-            "sut",
-            &Crossing::Octets {
-                type_name: "frame".to_string(),
-                octets: vec![0x01],
-            },
-            7,
+        assert_eq!(recorder.start(), Ok(Clock::Virtual));
+        assert_eq!(recorder.next_input(None), Ok(Some(5)));
+        let taken = |answer: Result<Vec<(String, Crossing)>, TestSystemFailure>| {
+            answer.map(|due| due.len())
+        };
+        assert_eq!(
+            taken(recorder.take_inputs_due(6)),
+            Ok(2),
+            "both inputs due by 6 are handed on"
         );
-        recorder.send("other", &Crossing::Value(reading(4)), 8);
-        assert_eq!(recorder.take_inputs_due(9).len(), 2);
-        assert_eq!(recorder.next_input(), None);
+        assert_eq!(recorder.next_input(None), Ok(Some(9)));
+        let one = Crossing::Octets {
+            type_name: "frame".to_string(),
+            octets: vec![0x01],
+        };
+        assert_eq!(recorder.send("sut", &one, 7), Ok(()));
+        assert_eq!(
+            recorder.send("other", &Crossing::Value(reading(4)), 8),
+            Ok(())
+        );
+        assert_eq!(taken(recorder.take_inputs_due(9)), Ok(2));
+        assert_eq!(recorder.next_input(None), Ok(None));
         assert_eq!(
             *sent.lock().unwrap_or_else(PoisonError::into_inner),
             ["sut frame", "other reading"],
@@ -293,6 +350,40 @@ mod tests {
             Trace::parse(&trace.canonical_text()),
             Ok(trace),
             "a record is a trace its reader reads back"
+        );
+    }
+
+    /// docs/adr/0247, D8: an output the wrapped adapter failed to take has not
+    /// crossed, so it is not recorded, and one it took is, whatever became of
+    /// the others. The run is answered as the adapter answered.
+    #[test]
+    fn an_output_the_adapter_did_not_take_is_not_recorded() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let played = Played {
+            inputs: Vec::new(),
+            sent: Arc::clone(&sent),
+        };
+        let mut recorder = RecordingAdapter::wrapping(Box::new(played), DOOR);
+        let record = recorder.record();
+        assert_eq!(
+            recorder.send("sut", &Crossing::Value(reading(1)), 3),
+            Ok(())
+        );
+        assert_eq!(
+            recorder.send("lost", &Crossing::Value(reading(2)), 4),
+            Err(failure("the link of the port is gone").on("lost"))
+        );
+        let recorded = record
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        assert_eq!(
+            recorded.outputs,
+            [message(3, "sut", "reading", TracePayload::Value(count(&1)))]
+        );
+        assert_eq!(
+            Box::new(recorder).close(),
+            Err(failure("nothing it played was kept"))
         );
     }
 

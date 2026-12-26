@@ -36,15 +36,24 @@
 //! before its test case ends ([`TestCaseRun::run_unless_stopped`]). Neither is
 //! part of the semantics: a run with a sink writes the log it writes without
 //! one, and a run that is not stopped is the run [`TestCaseRun::run`] makes.
+//!
+//! # The three ends of a run
+//!
+//! The test case ends, with its verdict; or the stop ends the run; or the test
+//! system fails, which the [`SystemAdapter`] says in answer to one of its calls
+//! (docs/adr/0247, D6). A run looks in one order for what ended it, so that one
+//! that could have had two ends has the first ([`TestCaseEnd`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 
 use super::crossing::{Codecs, Crossing};
+use super::failure::{RunFailure, TestSystemFailure};
 use super::module_parameters::ModuleParameters;
 use super::port::{Duration, Instant, Message, Port, Queued, UnreadableOctets};
 use super::stop::Stop;
+use super::system_adapter::SystemAdapter;
 use super::test_log::{MessageContent, TestLogEvent, TestLogRecord};
 use super::timer::{Timer, TimerStatus};
 use super::verdict::{worse, Verdict};
@@ -176,14 +185,68 @@ pub struct TestCaseResult {
     pub records: Vec<TestLogRecord>,
 }
 
-/// How a run that a stop may end came to its end
-/// ([`TestCaseRun::run_unless_stopped`]).
+/// How a run came to its end ([`TestCaseRun::run_unless_stopped`]).
+///
+/// The first cause stands. At the boundary of a round the run asks first
+/// whether the test system failed, since a test case that ended with a message
+/// its adapter could not send did not have the exchange its verdict is about;
+/// then whether the test case ended; then for the stop. When the adapter has
+/// answered, the run asks for the stop before it looks at the answer, a failure
+/// among them. The adapter is closed last, and a failure of its close outranks a
+/// verdict and a stop.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TestCaseEnd {
     /// The test case ended, with its verdict and its logs.
     Ended(TestCaseResult),
     /// The stop ended the run before the test case ended, so it has no verdict.
     Stopped(StoppedRun),
+    /// The test system failed, so the run has no verdict, whatever the test
+    /// case had come to.
+    Failed(FailedRun),
+}
+
+impl TestCaseEnd {
+    /// The result of the test case, where it ended; none of a run that was
+    /// stopped or failed.
+    pub fn result(&self) -> Option<&TestCaseResult> {
+        match self {
+            TestCaseEnd::Ended(result) => Some(result),
+            TestCaseEnd::Stopped(_) | TestCaseEnd::Failed(_) => None,
+        }
+    }
+
+    /// The lines of the run's log, however it ended.
+    pub fn log(&self) -> &[LogRecord] {
+        match self {
+            TestCaseEnd::Ended(result) => &result.log,
+            TestCaseEnd::Stopped(run) => &run.log,
+            TestCaseEnd::Failed(run) => &run.log,
+        }
+    }
+
+    /// This end, where the adapter was then closed and failed to.
+    fn failed_to_close(self, failure: RunFailure) -> Self {
+        TestCaseEnd::Failed(match self {
+            TestCaseEnd::Ended(result) => FailedRun {
+                failed_at: result.ended_at,
+                log: result.log,
+                records: result.records,
+                failure,
+                close_failure: None,
+            },
+            TestCaseEnd::Stopped(run) => FailedRun {
+                failed_at: run.stopped_at,
+                log: run.log,
+                records: run.records,
+                failure,
+                close_failure: None,
+            },
+            TestCaseEnd::Failed(run) => FailedRun {
+                close_failure: Some(failure),
+                ..run
+            },
+        })
+    }
 }
 
 /// What a stopped run had written, and where its clock stood.
@@ -195,9 +258,8 @@ pub enum TestCaseEnd {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StoppedRun {
     /// `NOW` where the run was stopped: the instant of its last round, on the
-    /// logical clock. A run stopped while its adapter waited in
-    /// [`SystemAdapter::take_inputs_due`] stands at the instant it was asked
-    /// for, which the time outside may not have reached.
+    /// logical clock; 0 where the test case never started, of which there is no
+    /// record.
     pub stopped_at: Instant,
     /// The lines of the run's log up to the stop, for a reader. The removal of
     /// the components by the stop is no step of the test case and writes none.
@@ -205,9 +267,66 @@ pub struct StoppedRun {
     /// The records of the test log up to the stop, in the order the run
     /// produced them. The last is not [`TestLogEvent::TestCaseEnded`], since
     /// the test case did not end; there is none at all where the stop was
-    /// raised before the run.
+    /// raised before the test case started.
     pub records: Vec<TestLogRecord>,
 }
+
+impl StoppedRun {
+    /// A run that was stopped before its test case started.
+    pub(super) fn not_started() -> Self {
+        StoppedRun {
+            stopped_at: 0,
+            log: Vec::new(),
+            records: Vec::new(),
+        }
+    }
+}
+
+/// What a run the test system failed in had written, where its clock stood, and
+/// the failure.
+///
+/// It holds no verdict: a failure of the test system says nothing of the test
+/// case nor of the system under test. It has no
+/// [`TestCaseResult::canonical_log`] either, whose text states one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FailedRun {
+    /// `NOW` where the run stood; 0 where the test case never started, of which
+    /// there is no record.
+    pub failed_at: Instant,
+    /// The lines of the run's log until then, for a reader.
+    pub log: Vec<LogRecord>,
+    /// The records of the test log until then, in the order the run produced
+    /// them. The last is [`TestLogEvent::TestCaseEnded`] only where the adapter
+    /// failed to close, and says the verdict the test case had come to, which
+    /// may have been drawn from what the close lost and counts for nothing.
+    pub records: Vec<TestLogRecord>,
+    /// What failed first.
+    pub failure: RunFailure,
+    /// What failed as the adapter was closed, where that did as well.
+    pub close_failure: Option<RunFailure>,
+}
+
+impl FailedRun {
+    /// A run that failed before its test case started.
+    pub(super) fn not_started(failure: RunFailure) -> Self {
+        FailedRun {
+            failed_at: 0,
+            log: Vec::new(),
+            records: Vec::new(),
+            failure,
+            close_failure: None,
+        }
+    }
+}
+
+impl fmt::Display for FailedRun {
+    /// The failure alone, which is why there is no verdict.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.failure.fmt(f)
+    }
+}
+
+impl std::error::Error for FailedRun {}
 
 /// What is handed each record of a run's test log as the run writes it
 /// ([`TestCaseRun::with_record_sink`]).
@@ -217,32 +336,6 @@ pub struct StoppedRun {
 /// [`SystemAdapter`] is. It is called on the thread that drives the run and on
 /// no other, so it need not be `Sync`.
 pub type RecordSink = Box<dyn FnMut(&TestLogRecord) + Send>;
-
-/// The SUT's side of the mapped ports (§12.2).
-///
-/// Shaped after TRI (ES 201 873-5): `send` is `triSend`, and the inputs it
-/// returns are what `triEnqueueMsg` would enqueue. A message of an event
-/// schema crosses as its value (ADR 0091 C2); one of a codec type crosses as
-/// its octets, which the run decodes and encodes with the codec door of the
-/// configuration (docs/adr/0102, section 2.2). The adapter owns the transport.
-/// The instants are the logical clock's, so a recorded trace replays to the
-/// same run (§3.1). An adapter that waits on a real clock is woken by a stop as
-/// [`TestCaseRun::run_unless_stopped`] says.
-///
-/// `Send` because the run's state, which holds it, is shared with the
-/// components' host processors (see the module's documentation).
-pub trait SystemAdapter: Send {
-    /// A component sent a message on a port mapped to `system_port`, which
-    /// crossed as `crossing`.
-    fn send(&mut self, system_port: &str, crossing: &Crossing, now: Instant);
-
-    /// The instant of the earliest input not yet taken, if any.
-    fn next_input(&self) -> Option<Instant>;
-
-    /// Every input due at or before `now`, in arrival order, each with the
-    /// system port it arrives on.
-    fn take_inputs_due(&mut self, now: Instant) -> Vec<(String, Crossing)>;
-}
 
 /// A component's machine, as the run drives it (§12.3).
 ///
@@ -295,7 +388,8 @@ type Released = Vec<Box<dyn ComponentMachine>>;
 struct RunState {
     configuration: Configuration,
     factory: MachineFactory,
-    adapter: Box<dyn SystemAdapter>,
+    /// The adapter, until the run is over and takes it to close it.
+    adapter: Option<Box<dyn SystemAdapter>>,
     codecs: Codecs,
     guard: Option<Duration>,
     module_parameters: ModuleParameters,
@@ -308,6 +402,10 @@ struct RunState {
     removed_verdict: Verdict,
     mtc_terminated: bool,
     error: bool,
+    /// What the adapter answered a call with that it could not carry out. From
+    /// then on it is asked nothing more, and the run ends at the next boundary
+    /// of a round.
+    failure: Option<TestSystemFailure>,
     result: TestCaseResult,
     sink: Option<RecordSink>,
 }
@@ -333,18 +431,26 @@ impl RunState {
     /// Step 2, the update: inputs and timer expiries due at `NOW`. Then step 3,
     /// the snapshot: every waiting component at once. Returns the components
     /// that took it, in creation order, each with its serial, or none where
-    /// `stop` was raised by the time the adapter answered.
+    /// `stop` was raised by the time the adapter answered, or the adapter
+    /// failed.
     fn update_and_snapshot(&mut self, stop: &Stop) -> Option<Vec<(String, u64)>> {
         let now = self.now;
-        let due = self.adapter.take_inputs_due(now);
-        // An adapter that waits here for `now` to come outside returns early
-        // because of the stop, and its answer then does not say what was due.
-        // Going on would time out every timer due at `now` before its time came
-        // outside, and a timeout branch could end the test case with a verdict.
-        // So the look is here, after the answer and before any of it is used.
+        let answer = self.adapter.as_mut()?.take_inputs_due(now);
+        // An adapter that a stop woke may answer anything, at once, a failure
+        // among it, and what it then hands over may be cut short. Going on
+        // would time out every timer due at `now` with an input before it left
+        // out, and a timeout branch could end the test case with a verdict. So
+        // the look is here, after the answer and before any of it is used.
         if stop.is_stopped() {
             return None;
         }
+        let due = match answer {
+            Ok(due) => due,
+            Err(failure) => {
+                self.failure = Some(failure);
+                return None;
+            }
+        };
         for (system_port, crossing) in due {
             // docs/adr/0102, section 2.3: nothing more is delivered once a
             // dynamic error ended the run.
@@ -396,11 +502,27 @@ impl RunState {
             .is_some_and(|entity| entity.serial == serial && entity.state.branch_taken)
     }
 
+    /// The instant of the next timer expiry or of the guard, whichever is
+    /// first; none where no timer runs and the test case has no guard.
+    fn until(&self) -> Option<Instant> {
+        self.entities
+            .values()
+            .filter(|entity| !entity.terminated)
+            .flat_map(|entity| entity.state.timers.values())
+            .filter_map(Timer::expiry)
+            .chain(self.guard)
+            .min()
+    }
+
     /// No branch fired: time advances to the next instant something can happen
     /// at (§3.3), or the test case can never end (P13). Where `stop` was raised
-    /// by the time the adapter answered, neither.
+    /// by the time the adapter answered, or the adapter failed, neither.
     fn advance(&mut self, stop: &Stop) {
-        let mut next = self.adapter.next_input();
+        let until = self.until();
+        let Some(adapter) = &mut self.adapter else {
+            return;
+        };
+        let answer = adapter.next_input(until);
         // An adapter that waits here for an input returns because of the stop,
         // and its "none" then does not mean that no input will come. Going on
         // would take it for a quiescent system: an error with no timer running,
@@ -410,20 +532,14 @@ impl RunState {
         if stop.is_stopped() {
             return;
         }
-        for entity in self.entities.values() {
-            if entity.terminated {
-                continue;
+        let input = match answer {
+            Ok(input) => input,
+            Err(failure) => {
+                self.failure = Some(failure);
+                return;
             }
-            for timer in entity.state.timers.values() {
-                if let Some(expiry) = timer.expiry() {
-                    next = Some(next.map_or(expiry, |earliest| earliest.min(expiry)));
-                }
-            }
-        }
-        if let Some(guard) = self.guard {
-            next = Some(next.map_or(guard, |earliest| earliest.min(guard)));
-        }
-        let Some(next) = next else {
+        };
+        let Some(next) = input.into_iter().chain(until).min() else {
             self.fail(
                 MTC_NAME,
                 "no branch can fire and no instant is pending: the test case can never end"
@@ -431,6 +547,8 @@ impl RunState {
             );
             return;
         };
+        // An input read late may have arrived before `NOW`, which does not go
+        // back (docs/adr/0247, D6).
         self.now = self.now.max(next);
         if self.guard.is_some_and(|guard| self.now >= guard) {
             self.fail(
@@ -496,18 +614,12 @@ impl RunState {
         (std::mem::take(&mut self.result), released)
     }
 
-    /// A stop ended the run before the test case ended. What the run wrote is
-    /// taken before its components are removed, because their removal here is
-    /// no step of the test case.
-    fn leave(&mut self) -> (StoppedRun, Released) {
+    /// The run ends before the test case ended: what it wrote. That is taken
+    /// before its components are removed, because their removal here is no step
+    /// of the test case.
+    fn leave(&mut self) -> (TestCaseResult, Released) {
         let written = std::mem::take(&mut self.result);
-        let released = self.release();
-        let stopped = StoppedRun {
-            stopped_at: self.now,
-            log: written.log,
-            records: written.records,
-        };
-        (stopped, released)
+        (written, self.release())
     }
 
     /// Removes every PTC still present and hands back its machine, and the
@@ -684,14 +796,28 @@ impl RunState {
                     return;
                 }
             };
-            let now = self.now;
-            self.adapter.send(&system_port, &crossing, now);
+            self.hand(&system_port, &crossing);
             return;
         }
         self.fail(
             sender,
             format!("sends on '{port}', which is neither connected nor mapped"),
         );
+    }
+
+    /// Hands the adapter a message sent to `system_port`. After a failure the
+    /// adapter is handed nothing: a system under test that got the second of two
+    /// messages and not the first would have seen an exchange no test case
+    /// describes (docs/adr/0247, D8).
+    fn hand(&mut self, system_port: &str, crossing: &Crossing) {
+        if self.failure.is_some() {
+            return;
+        }
+        let now = self.now;
+        let Some(adapter) = &mut self.adapter else {
+            return;
+        };
+        self.failure = adapter.send(system_port, crossing, now).err();
     }
 
     fn deliver_input(&mut self, system_port: &str, crossing: Crossing) {
@@ -944,8 +1070,10 @@ fn create_entity(run: &SharedRun, name: &str, component_type: &str) {
 }
 
 /// One round (§3.2, §12.4). It is cut short where `stop` is raised while the
-/// adapter is asked, which the look at the next round's boundary then sees: a
-/// raised stop stays raised.
+/// adapter is asked, or the adapter fails, which the look at the next round's
+/// boundary then sees: a raised stop stays raised, and a failure is kept. The
+/// failure of a send cuts nothing short: each component completes the macrostep
+/// it is owed.
 fn round(run: &SharedRun, stop: &Stop) {
     let Some(waiting) = lock(run, MTC_NAME).update_and_snapshot(stop) else {
         return;
@@ -973,14 +1101,20 @@ fn round(run: &SharedRun, stop: &Stop) {
         state.settle(&name, serial, machine, terminated);
     }
     let mut state = lock(run, MTC_NAME);
-    if state.ended() || any_taken {
+    if state.failure.is_some() || state.ended() || any_taken {
         return;
     }
     state.advance(stop);
 }
 
-fn ended(run: &SharedRun) -> bool {
-    lock(run, MTC_NAME).ended()
+/// What ended a run ([`TestCaseEnd`]).
+enum Cause {
+    /// The test case ended.
+    End,
+    /// The stop was raised before it did.
+    Stop,
+    /// The adapter failed.
+    Failure(TestSystemFailure),
 }
 
 /// What a component's machine reads and does through the run (§12.3).
@@ -1288,6 +1422,9 @@ impl TestCaseRun {
     /// `guard` is the test case's guard duration (P11), if it has one, and
     /// `module_parameters` the values of the module parameters the components
     /// read (§11.8): the suite's, with any the caller overrides.
+    ///
+    /// The run closes `adapter` as it ends ([`SystemAdapter::close`]). A run
+    /// that is dropped without having been run drops it.
     pub fn new(
         configuration: Configuration,
         factory: MachineFactory,
@@ -1299,7 +1436,7 @@ impl TestCaseRun {
             run: Arc::new(Mutex::new(RunState {
                 configuration,
                 factory,
-                adapter,
+                adapter: Some(adapter),
                 codecs: Codecs::NONE,
                 guard,
                 module_parameters,
@@ -1311,6 +1448,7 @@ impl TestCaseRun {
                 removed_verdict: Verdict::None,
                 mtc_terminated: false,
                 error: false,
+                failure: None,
                 result: TestCaseResult::default(),
                 sink: None,
             })),
@@ -1327,9 +1465,9 @@ impl TestCaseRun {
     }
 
     /// This run, with `sink` handed each record of its test log as the run
-    /// writes it, in the order of [`TestCaseResult::records`] or
-    /// [`StoppedRun::records`], which hold the same records as without it: the
-    /// sink is given those and no other.
+    /// writes it, in the order of [`TestCaseResult::records`],
+    /// [`StoppedRun::records`] or [`FailedRun::records`], which hold the same
+    /// records as without it: the sink is given those and no other.
     ///
     /// The sink is called on the thread that called [`TestCaseRun::run`], while
     /// the run's state is held. So it reaches nothing of the run (a call it
@@ -1355,12 +1493,15 @@ impl TestCaseRun {
     /// port of either side takes part in one connection or one mapping (§2.2,
     /// §11.6), so the n-th `MessageDetected` of a system port is the n-th message
     /// `take_inputs_due` returned for it, and up to the run's first dynamic error
-    /// the n-th `MessageSent` of a system port is the n-th `send` to it.
+    /// or the first `send` that failed the n-th `MessageSent` of a system port is
+    /// the n-th `send` to it.
     ///
     /// A dynamic error, which the log records as a verdict of
     /// [`Verdict::Error`], is where a count of the sends stops being one: a
     /// message its codec refuses has its record and is not sent, and the sender
-    /// runs its macrostep to the end all the same. An input that is an error
+    /// runs its macrostep to the end all the same. So is a `send` that failed:
+    /// its message has its record and did not cross, and those sent after it have
+    /// theirs and are not handed to the adapter. An input that is an error
     /// itself (a value its codec refuses, a system port no component port maps)
     /// has no record, and none after it is delivered. Octets no codec read are
     /// no error: they have their record, as every input the run queues has, and
@@ -1371,16 +1512,21 @@ impl TestCaseRun {
         self
     }
 
-    /// Runs the test case to its end and returns its verdict and logs.
-    pub fn run(self) -> TestCaseResult {
-        // A stop no one else holds is never raised.
-        self.drive(&Stop::new());
-        self.close(RunState::finish)
+    /// Runs the test case to its end and returns its verdict and logs, or how
+    /// the test system failed.
+    pub fn run(self) -> Result<TestCaseResult, Box<FailedRun>> {
+        match self.run_unless_stopped(&Stop::new()) {
+            TestCaseEnd::Ended(result) => Ok(result),
+            TestCaseEnd::Failed(run) => Err(Box::new(run)),
+            TestCaseEnd::Stopped(_) => unreachable!("no one else holds the stop of this run"),
+        }
     }
 
-    /// Runs the test case to its end, or until `stop` is raised.
+    /// Runs the test case to its end, or until `stop` is raised or the test
+    /// system fails, and closes the adapter ([`TestCaseEnd`]).
     ///
-    /// The stop is looked for before the run starts, where it creates no
+    /// The stop is looked for before the run starts, where it asks the adapter
+    /// nothing; once the adapter has started the clock, where the run creates no
     /// component and writes no record; at the boundary of each round, before
     /// the first one too; and each time the system adapter has answered. A
     /// component that has taken its branch completes its macrostep. A test case
@@ -1388,27 +1534,76 @@ impl TestCaseRun {
     /// the verdict it ended with.
     ///
     /// An adapter that waits, in [`SystemAdapter::next_input`] for an input or
-    /// in [`SystemAdapter::take_inputs_due`] for its instant, holds a clone of
-    /// `stop` and returns when it is raised, or the run stops only when the
-    /// wait is over. Nothing of an answer given once the stop is raised is
-    /// used, so what the adapter then answers does not matter: a stop raised
-    /// during a wait gives [`TestCaseEnd::Stopped`], and never the error or the
-    /// timeout that a wait with no input would.
+    /// before it starts the clock, holds a clone of `stop` and returns when it is
+    /// raised ([`Stop::on_stop`]), or the run stops only when the wait is over.
+    /// Nothing of an answer given once the stop is raised is used, so what the
+    /// adapter then answers does not matter: a stop raised during a wait gives
+    /// [`TestCaseEnd::Stopped`], and never the error or the timeout that a wait
+    /// with no input would, nor the failure a wait cut short may be taken for.
     pub fn run_unless_stopped(self, stop: &Stop) -> TestCaseEnd {
-        if self.drive(stop) {
-            TestCaseEnd::Ended(self.close(RunState::finish))
-        } else {
-            TestCaseEnd::Stopped(self.close(RunState::leave))
+        let cause = self.drive(stop);
+        // The machines and the sink are dropped with the lock let go, since
+        // dropping either is a call into it. The sink and the adapter are taken
+        // out first, so a machine that writes to the log or sends as it is
+        // dropped hands the one no record the result does not hold, and the
+        // other nothing once the run is over.
+        let (end, released, sink, adapter) = {
+            let mut state = lock(&self.run, MTC_NAME);
+            let at = state.now;
+            let (end, released) = match cause {
+                Cause::End => {
+                    let (result, released) = state.finish();
+                    (TestCaseEnd::Ended(result), released)
+                }
+                Cause::Stop => {
+                    let (written, released) = state.leave();
+                    let run = StoppedRun {
+                        stopped_at: at,
+                        log: written.log,
+                        records: written.records,
+                    };
+                    (TestCaseEnd::Stopped(run), released)
+                }
+                Cause::Failure(failure) => {
+                    let (written, released) = state.leave();
+                    let run = FailedRun {
+                        failed_at: at,
+                        log: written.log,
+                        records: written.records,
+                        failure: failure.into(),
+                        close_failure: None,
+                    };
+                    (TestCaseEnd::Failed(run), released)
+                }
+            };
+            (end, released, state.sink.take(), state.adapter.take())
+        };
+        drop(released);
+        drop(sink);
+        // Last, once the run is over: what the close says is of the whole run.
+        match adapter.map(|adapter| adapter.close()) {
+            Some(Err(failure)) => end.failed_to_close(failure.into()),
+            Some(Ok(())) | None => end,
         }
     }
 
-    /// Runs the test case until it ends, and answers true, or until `stop` is
-    /// raised before that, and answers false.
-    fn drive(&self, stop: &Stop) -> bool {
+    /// Runs the test case until it ends, `stop` is raised or the adapter fails,
+    /// and answers which.
+    fn drive(&self, stop: &Stop) -> Cause {
         // Before anything is done, not only before the first round: the start
         // of the MTC may already send to the system under test.
         if stop.is_stopped() {
-            return false;
+            return Cause::Stop;
+        }
+        let started = lock(&self.run, MTC_NAME)
+            .adapter
+            .as_mut()
+            .map(|adapter| adapter.start());
+        if stop.is_stopped() {
+            return Cause::Stop;
+        }
+        if let Some(Err(failure)) = started {
+            return Cause::Failure(failure);
         }
         let mtc_type = {
             let mut state = lock(&self.run, MTC_NAME);
@@ -1416,29 +1611,24 @@ impl TestCaseRun {
             state.configuration.mtc_type.clone()
         };
         create_entity(&self.run, MTC_NAME, &mtc_type);
-        // The end is asked first: a test case that ended has its verdict,
-        // however soon after it the stop was raised.
-        while !ended(&self.run) {
+        loop {
+            // In this order ([`TestCaseEnd`]): a failure outranks the end of the
+            // test case, and a test case that ended has its verdict, however
+            // soon after it the stop was raised.
+            let (failure, ended) = {
+                let mut state = lock(&self.run, MTC_NAME);
+                (state.failure.take(), state.ended())
+            };
+            if let Some(failure) = failure {
+                return Cause::Failure(failure);
+            }
+            if ended {
+                return Cause::End;
+            }
             if stop.is_stopped() {
-                return false;
+                return Cause::Stop;
             }
             round(&self.run, stop);
         }
-        true
-    }
-
-    /// What `end` makes of the run's state as it ends. The machines and the
-    /// sink are dropped with the lock let go, since dropping either is a call
-    /// into it; the sink is taken out first, so a machine that writes to the
-    /// log as it is dropped hands it no record the result does not hold.
-    fn close<T>(self, end: impl FnOnce(&mut RunState) -> (T, Released)) -> T {
-        let (closed, released, sink) = {
-            let mut state = lock(&self.run, MTC_NAME);
-            let (closed, released) = end(&mut state);
-            (closed, released, state.sink.take())
-        };
-        drop(released);
-        drop(sink);
-        closed
     }
 }

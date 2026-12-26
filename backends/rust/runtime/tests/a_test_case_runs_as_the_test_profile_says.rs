@@ -13,8 +13,9 @@
 // verdict, `NOW` and log. The cases of `the_shared_handle` hold what only the
 // Rust runtime has to: its context is a handle, which is refused re-entrant
 // use, and outlives no component it names. So do the cases of
-// `the_record_sink` and `the_stop`: what a caller sees of a run while it runs,
-// and how it ends one from outside. The case of `the_doors` reaches the
+// `the_record_sink`, `the_stop` and `the_test_system`: what a caller sees of a
+// run while it runs, how it ends one from outside, and what a run is that the
+// test system failed in. The case of `the_doors` reaches the
 // run only through the two host processors a generated component registers on
 // its engine (§12.3), written here with the bounds the engine registers them
 // under.
@@ -28,14 +29,17 @@ use std::sync::{mpsc, Arc, Mutex};
 use sce_rust_runtime::json::Value;
 use sce_rust_runtime::saved_state::SavedValue;
 use sce_rust_runtime::test::{
-    canonical, enabled, no_inputs, receives, run_suite, worse, Codecs, ComponentContext,
-    ComponentMachine, Configuration, Crossing, Duration, Endpoint, Execute, Feature, FeatureMisfit,
-    Features, GivenValues, Instant, IntegerType, LogKind, MachineFactory, Message, Misfit,
-    ModuleParameter, ModuleParameterType, ModuleParameters, Port, Queued, RecordSink, Refusal,
-    Stop, StoppedRun, Suite, SystemAdapter, TestCase, TestCaseEnd, TestCaseResult, TestCaseRun,
-    TestLogEvent, TestLogRecord, Timer, TimerStatus, UnreadableOctets, ValueMisfit, Verdict,
-    MTC_NAME,
+    canonical, enabled, no_inputs, receives, run_suite, worse, AdapterFailure, Clock, Codecs,
+    ComponentContext, ComponentMachine, Configuration, Crossing, Duration, Endpoint, Execute,
+    FailedRun, Feature, FeatureMisfit, Features, GivenValues, Instant, IntegerType, LogKind,
+    MachineFactory, Message, Misfit, ModuleParameter, ModuleParameterType, ModuleParameters, Port,
+    Queued, RecordSink, Refusal, RunFailure, Stop, StoppedRun, Suite, SystemAdapter, TestBed,
+    TestCase, TestCaseEnd, TestCaseResult, TestCaseRun, TestLogEvent, TestLogRecord,
+    TestSystemFailure, Timer, TimerStatus, UnreadableOctets, ValueMisfit, Verdict, MTC_NAME,
 };
+
+/// What a system adapter answers a call with.
+type Answer<T> = Result<T, TestSystemFailure>;
 
 const SECOND: Duration = 1_000_000;
 
@@ -147,7 +151,11 @@ impl TraceAdapter {
 }
 
 impl SystemAdapter for TraceAdapter {
-    fn send(&mut self, system_port: &str, crossing: &Crossing, now: Instant) {
+    fn start(&mut self) -> Answer<Clock> {
+        Ok(Clock::Virtual)
+    }
+
+    fn send(&mut self, system_port: &str, crossing: &Crossing, now: Instant) -> Answer<()> {
         let Crossing::Value(message) = crossing else {
             panic!("no codec type crosses this adapter: {crossing:?}");
         };
@@ -155,13 +163,14 @@ impl SystemAdapter for TraceAdapter {
             .lock()
             .unwrap()
             .push(input(now, system_port, &message.event));
+        Ok(())
     }
 
-    fn next_input(&self) -> Option<Instant> {
-        self.trace.get(self.next).map(|input| input.at)
+    fn next_input(&mut self, _until: Option<Instant>) -> Answer<Option<Instant>> {
+        Ok(self.trace.get(self.next).map(|input| input.at))
     }
 
-    fn take_inputs_due(&mut self, now: Instant) -> Vec<(String, Crossing)> {
+    fn take_inputs_due(&mut self, now: Instant) -> Answer<Vec<(String, Crossing)>> {
         let mut due = Vec::new();
         while let Some(input) = self.trace.get(self.next).filter(|input| input.at <= now) {
             due.push((
@@ -170,7 +179,11 @@ impl SystemAdapter for TraceAdapter {
             ));
             self.next += 1;
         }
-        due
+        Ok(due)
+    }
+
+    fn close(self: Box<Self>) -> Answer<()> {
+        Ok(())
     }
 }
 
@@ -309,7 +322,9 @@ fn run_with(
     guard: Option<Duration>,
     parameters: ModuleParameters,
 ) -> TestCaseResult {
-    prepared(configuration, machines, adapter, guard, parameters).run()
+    prepared(configuration, machines, adapter, guard, parameters)
+        .run()
+        .expect("no call of the adapter fails")
 }
 
 /// The run `run_with` runs, not started yet.
@@ -650,20 +665,30 @@ mod test_case_run_test {
     }
 
     impl SystemAdapter for FourInputs {
-        fn send(&mut self, _system_port: &str, _crossing: &Crossing, _now: Instant) {}
-
-        fn next_input(&self) -> Option<Instant> {
-            None
+        fn start(&mut self) -> Answer<Clock> {
+            Ok(Clock::Virtual)
         }
 
-        fn take_inputs_due(&mut self, now: Instant) -> Vec<(String, Crossing)> {
+        fn send(&mut self, _port: &str, _crossing: &Crossing, _now: Instant) -> Answer<()> {
+            Ok(())
+        }
+
+        fn next_input(&mut self, _until: Option<Instant>) -> Answer<Option<Instant>> {
+            Ok(None)
+        }
+
+        fn close(self: Box<Self>) -> Answer<()> {
+            Ok(())
+        }
+
+        fn take_inputs_due(&mut self, now: Instant) -> Answer<Vec<(String, Crossing)>> {
             if now != 0 || self.given {
-                return Vec::new();
+                return Ok(Vec::new());
             }
             self.given = true;
             let written = |written: &String| canonical::text(written);
             let number = |n: &i32| canonical::integer(*n);
-            vec![
+            Ok(vec![
                 (
                     "sut".to_string(),
                     Crossing::Value(Message::new("number", "7".to_string(), "text", written)),
@@ -680,7 +705,7 @@ mod test_case_run_test {
                     "sut".to_string(),
                     Crossing::Value(Message::new("number", 7_i32, "number", number)),
                 ),
-            ]
+            ])
         }
     }
 
@@ -813,7 +838,8 @@ mod test_case_run_test {
             None,
             ModuleParameters::default(),
         )
-        .run();
+        .run()
+        .expect("no call of the adapter fails");
         assert_eq!(result.verdict, Verdict::Error);
         assert!(logged(&result, "mtc", LogKind::Error));
         assert!(
@@ -867,10 +893,12 @@ mod test_suite_run {
 
     /// The adapters of a suite's run, each a fresh TraceAdapter, recording the
     /// test case each was built for.
-    fn tracing(built: &mut Vec<String>) -> impl FnMut(&str) -> Option<Box<dyn SystemAdapter>> + '_ {
-        move |test_case: &str| -> Option<Box<dyn SystemAdapter>> {
-            built.push(test_case.to_string());
-            Some(Box::new(TraceAdapter::default()))
+    fn tracing(
+        built: &mut Vec<String>,
+    ) -> impl FnMut(&TestBed) -> Answer<Box<dyn SystemAdapter>> + '_ {
+        move |bed: &TestBed| -> Answer<Box<dyn SystemAdapter>> {
+            built.push(bed.test_case.clone());
+            Ok(Box::new(TraceAdapter::default()))
         }
     }
 
@@ -946,9 +974,9 @@ mod test_suite_run {
         .expect("nothing is asked that does not fit");
         assert_eq!(results.len(), 2);
         assert_eq!(results[0].test_case, "first");
-        assert_eq!(results[0].result.verdict, Verdict::Pass);
+        assert_eq!(results[0].verdict(), Some(Verdict::Pass));
         assert_eq!(results[1].test_case, "third");
-        assert_eq!(results[1].result.verdict, Verdict::Inconclusive);
+        assert_eq!(results[1].verdict(), Some(Verdict::Inconclusive));
         assert_eq!(
             built,
             ids(&["first", "third"]),
@@ -986,16 +1014,15 @@ mod test_suite_run {
         )
         .expect("nothing is asked that does not fit");
         assert_eq!(results.len(), 2);
-        assert_eq!(results[0].result.verdict, Verdict::Error);
+        let ended: Vec<(Verdict, Instant)> = results
+            .iter()
+            .filter_map(|case| case.end.result())
+            .map(|result| (result.verdict, result.ended_at))
+            .collect();
         assert_eq!(
-            results[0].result.ended_at,
-            5 * SECOND,
-            "the guard ends the first"
-        );
-        assert_eq!(results[1].result.verdict, Verdict::Pass);
-        assert_eq!(
-            results[1].result.ended_at, 0,
-            "the second starts again at NOW = 0"
+            ended,
+            [(Verdict::Error, 5 * SECOND), (Verdict::Pass, 0)],
+            "the guard ends the first, and the second starts again at NOW = 0"
         );
     }
 
@@ -1046,7 +1073,7 @@ mod test_suite_run {
             let results = run_suite(&suite, &BTreeSet::new(), tracing(&mut built), &given)
                 .expect("the value is one of a uint32");
             assert_eq!(results.len(), 1);
-            assert_eq!(results[0].result.verdict, Verdict::Pass);
+            assert_eq!(results[0].verdict(), Some(Verdict::Pass));
             assert_eq!(*job.lock().unwrap(), Some(read));
         }
     }
@@ -1209,24 +1236,66 @@ mod test_suite_run {
         );
     }
 
-    /// P13: a test case the caller gives no system adapter ends with error.
+    /// §12.4, docs/adr/0247, D6: a test case for which no adapter could be made
+    /// never started: it has no verdict, no record and so no test log, which
+    /// states a verdict. It says why, and the test case after it is run. Where
+    /// the wait of the making was ended by the stop of the run, what the maker
+    /// answered is no failure, and the run was stopped.
     #[test]
-    fn a_test_case_with_no_system_adapter_is_an_error() {
+    fn a_test_case_whose_adapter_cannot_be_made_has_no_verdict() {
         let suite = Suite {
             name: "unadapted".to_string(),
             features: Vec::new(),
             module_parameters: Vec::new(),
-            executes: vec![execute(ends_with("only", "Only", Verdict::Pass), None)],
+            executes: ["unreachable", "stopped", "reached"]
+                .map(|name| execute(ends_with(name, "Only", Verdict::Pass), None))
+                .to_vec(),
         };
+        let unreachable = TestSystemFailure::new(
+            AdapterFailure::UpperTesterUnreachable,
+            "the upper tester did not answer",
+        );
         let results = run_suite(
             &suite,
             &BTreeSet::new(),
-            |_: &str| -> Option<Box<dyn SystemAdapter>> { None },
+            |bed: &TestBed| -> Answer<Box<dyn SystemAdapter>> {
+                if bed.test_case == "reached" {
+                    return Ok(Box::new(TraceAdapter::default()));
+                }
+                if bed.test_case == "stopped" {
+                    bed.stop.stop();
+                }
+                Err(unreachable.clone())
+            },
             &GivenValues::default(),
         )
         .expect("nothing is asked that does not fit");
-        assert_eq!(results.len(), 1);
-        assert_eq!(results[0].result.verdict, Verdict::Error);
+        let ends: Vec<&TestCaseEnd> = results.iter().map(|case| &case.end).collect();
+        assert_eq!(
+            ends[0],
+            &TestCaseEnd::Failed(FailedRun {
+                failed_at: 0,
+                log: Vec::new(),
+                records: Vec::new(),
+                failure: unreachable.clone().into(),
+                close_failure: None,
+            })
+        );
+        assert_eq!(
+            ends[1],
+            &TestCaseEnd::Stopped(StoppedRun {
+                stopped_at: 0,
+                log: Vec::new(),
+                records: Vec::new(),
+            })
+        );
+        let logged: Vec<bool> = results
+            .iter()
+            .map(|case| case.canonical_log(&suite.name).is_some())
+            .collect();
+        assert_eq!(logged, [false, false, true]);
+        let verdicts: Vec<Option<Verdict>> = results.iter().map(|case| case.verdict()).collect();
+        assert_eq!(verdicts, [None, None, Some(Verdict::Pass)]);
     }
 }
 
@@ -1472,7 +1541,8 @@ mod the_doors {
             None,
             ModuleParameters::default(),
         )
-        .run();
+        .run()
+        .expect("no call of the adapter fails");
         assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.log);
         let created = position(&result, "echo", LogKind::Create);
         let sent = position(&result, "mtc", LogKind::Send);
@@ -1589,14 +1659,16 @@ mod the_test_log {
         let results = run_suite(
             &suite,
             &Features::default(),
-            |_: &str| -> Option<Box<dyn SystemAdapter>> { Some(Box::new(TraceAdapter::default())) },
+            |_: &TestBed| -> Answer<Box<dyn SystemAdapter>> {
+                Ok(Box::new(TraceAdapter::default()))
+            },
             &GivenValues::default(),
         )
         .expect("nothing is asked that does not fit");
         assert_eq!(results.len(), 1);
         assert_eq!(
-            results[0].canonical_log(&suite.name),
-            concat!(
+            results[0].canonical_log(&suite.name).as_deref(),
+            Some(concat!(
                 "{\"records\":[",
                 "{\"at\":\"0\",\"kind\":\"test-case-started\"},",
                 "{\"at\":\"0\",\"component\":\"mtc\",\"kind\":\"component-created\",\"type\":\"Tester\"},",
@@ -1620,7 +1692,7 @@ mod the_test_log {
                 "{\"at\":\"10\",\"kind\":\"test-case-ended\",\"verdict\":\"pass\"}",
                 "],\"schema\":\"sce-test-log.v1\",\"suite\":\"logged_suite\",",
                 "\"test_case\":\"pings_the_echo\",\"verdict\":\"pass\"}",
-            )
+            ))
         );
     }
 
@@ -1692,37 +1764,6 @@ mod the_test_log {
             )
         );
     }
-
-    /// P13: a test case that cannot start, for want of an adapter, logs its
-    /// start and its end alone, since no component was created.
-    #[test]
-    fn a_test_case_that_cannot_start_logs_its_start_and_end() {
-        let suite = suite_of(TestCase {
-            name: "unplayed".to_string(),
-            configuration: pinging(),
-            machines: pinging_machines().factory(),
-            module_parameters: Vec::new(),
-            inputs: no_inputs,
-            codecs: Codecs::NONE,
-        });
-        let results = run_suite(
-            &suite,
-            &Features::default(),
-            |_: &str| -> Option<Box<dyn SystemAdapter>> { None },
-            &GivenValues::default(),
-        )
-        .expect("nothing is asked that does not fit");
-        assert_eq!(
-            results[0].canonical_log(&suite.name),
-            concat!(
-                "{\"records\":[",
-                "{\"at\":\"0\",\"kind\":\"test-case-started\"},",
-                "{\"at\":\"0\",\"kind\":\"test-case-ended\",\"verdict\":\"error\"}",
-                "],\"schema\":\"sce-test-log.v1\",\"suite\":\"logged_suite\",",
-                "\"test_case\":\"unplayed\",\"verdict\":\"error\"}",
-            )
-        );
-    }
 }
 
 /// The sink of the test log (docs/SCE_TEST_PROFILE.md §12.5), which a caller
@@ -1745,7 +1786,8 @@ mod the_record_sink {
             ModuleParameters::default(),
         )
         .with_record_sink(sink)
-        .run();
+        .run()
+        .expect("no call of the adapter fails");
         assert_eq!(result.verdict, Verdict::Pass);
         assert_eq!(*given.lock().unwrap(), result.records);
         assert_eq!(result, run(configuration, &machines, answers(), None));
@@ -1759,16 +1801,26 @@ mod the_record_sink {
     }
 
     impl SystemAdapter for Watching {
-        fn send(&mut self, _system_port: &str, _crossing: &Crossing, _now: Instant) {}
-
-        fn next_input(&self) -> Option<Instant> {
-            let held = kinds(&self.given.lock().unwrap());
-            self.held.lock().unwrap().extend(held);
-            None
+        fn start(&mut self) -> Answer<Clock> {
+            Ok(Clock::Virtual)
         }
 
-        fn take_inputs_due(&mut self, _now: Instant) -> Vec<(String, Crossing)> {
-            Vec::new()
+        fn send(&mut self, _port: &str, _crossing: &Crossing, _now: Instant) -> Answer<()> {
+            Ok(())
+        }
+
+        fn next_input(&mut self, _until: Option<Instant>) -> Answer<Option<Instant>> {
+            let held = kinds(&self.given.lock().unwrap());
+            self.held.lock().unwrap().extend(held);
+            Ok(None)
+        }
+
+        fn take_inputs_due(&mut self, _now: Instant) -> Answer<Vec<(String, Crossing)>> {
+            Ok(Vec::new())
+        }
+
+        fn close(self: Box<Self>) -> Answer<()> {
+            Ok(())
         }
     }
 
@@ -1791,7 +1843,8 @@ mod the_record_sink {
             ModuleParameters::default(),
         )
         .with_record_sink(sink)
-        .run();
+        .run()
+        .expect("no call of the adapter fails");
         assert_eq!(result.verdict, Verdict::Fail, "nothing answered in time");
         assert_eq!(
             *held.lock().unwrap(),
@@ -1812,25 +1865,33 @@ mod the_record_sink {
     }
 
     impl SystemAdapter for Noting {
-        fn send(&mut self, system_port: &str, crossing: &Crossing, now: Instant) {
+        fn start(&mut self) -> Answer<Clock> {
+            self.plays.start()
+        }
+
+        fn send(&mut self, system_port: &str, crossing: &Crossing, now: Instant) -> Answer<()> {
             self.notes
                 .lock()
                 .unwrap()
                 .push(format!("sent to {system_port}"));
-            self.plays.send(system_port, crossing, now);
+            self.plays.send(system_port, crossing, now)
         }
 
-        fn next_input(&self) -> Option<Instant> {
-            self.plays.next_input()
+        fn next_input(&mut self, until: Option<Instant>) -> Answer<Option<Instant>> {
+            self.plays.next_input(until)
         }
 
-        fn take_inputs_due(&mut self, now: Instant) -> Vec<(String, Crossing)> {
-            let due = self.plays.take_inputs_due(now);
+        fn take_inputs_due(&mut self, now: Instant) -> Answer<Vec<(String, Crossing)>> {
+            let due = self.plays.take_inputs_due(now)?;
             self.notes
                 .lock()
                 .unwrap()
                 .extend(due.iter().map(|(port, _)| format!("taken from {port}")));
-            due
+            Ok(due)
+        }
+
+        fn close(self: Box<Self>) -> Answer<()> {
+            Ok(())
         }
     }
 
@@ -1879,7 +1940,8 @@ mod the_record_sink {
             ModuleParameters::default(),
         )
         .with_record_sink(sink)
-        .run();
+        .run()
+        .expect("no call of the adapter fails");
         assert_eq!(
             *notes.lock().unwrap(),
             [
@@ -1915,7 +1977,8 @@ mod the_record_sink {
             ModuleParameters::default(),
         )
         .with_record_sink(sink)
-        .run();
+        .run()
+        .expect("no call of the adapter fails");
         assert_eq!(*left.lock().unwrap(), ids(&["echo", "mtc"]));
         assert_eq!(*given.lock().unwrap(), result.records);
         assert!(!logged(&result, "mtc", LogKind::Log));
@@ -1983,62 +2046,88 @@ mod the_stop {
         match end {
             TestCaseEnd::Stopped(run) => run,
             TestCaseEnd::Ended(result) => panic!("the test case ended: {result:?}"),
+            TestCaseEnd::Failed(run) => panic!("the test system failed: {run:?}"),
         }
     }
 
     /// The system under test on a real clock, which never answers: it says that
-    /// it waits for an input, waits until it is woken, and then says that none
-    /// is pending.
+    /// it waits for an input, and until when, waits until the stop wakes it, and
+    /// then says that none is pending.
     struct WaitsForAnInput {
         stop: Stop,
-        waits: mpsc::Sender<()>,
-        woken: mpsc::Receiver<()>,
+        waits: mpsc::Sender<Option<Instant>>,
     }
 
     impl SystemAdapter for WaitsForAnInput {
-        fn send(&mut self, _system_port: &str, _crossing: &Crossing, _now: Instant) {}
-
-        fn next_input(&self) -> Option<Instant> {
-            self.waits.send(()).expect("the test listens for the wait");
-            self.woken.recv().expect("the test wakes the wait");
-            None
+        fn start(&mut self) -> Answer<Clock> {
+            Ok(Clock::Real { utc_us: 0 })
         }
 
-        fn take_inputs_due(&mut self, _now: Instant) -> Vec<(String, Crossing)> {
+        fn send(&mut self, _port: &str, _crossing: &Crossing, _now: Instant) -> Answer<()> {
+            Ok(())
+        }
+
+        fn next_input(&mut self, until: Option<Instant>) -> Answer<Option<Instant>> {
+            let (wakes, woken) = mpsc::channel();
+            let _call = self.stop.on_stop(move || {
+                let _ = wakes.send(());
+            });
+            self.waits
+                .send(until)
+                .expect("the test listens for the wait");
+            woken.recv().expect("the stop wakes the wait");
+            Ok(None)
+        }
+
+        fn take_inputs_due(&mut self, _now: Instant) -> Answer<Vec<(String, Crossing)>> {
             assert!(!self.stop.is_stopped(), "the run went on after its stop");
-            Vec::new()
+            Ok(Vec::new())
+        }
+
+        fn close(self: Box<Self>) -> Answer<()> {
+            Ok(())
         }
     }
 
-    /// The system under test on a real clock that waits for the instant it is
-    /// asked for: the stop is raised while it waits for the first one past the
-    /// start, and it then hands the run `answer`.
-    struct WaitsForAnInstant {
+    /// The system under test that never answers, and whose stop is raised while
+    /// it is asked what is due at the first instant past the start: it then
+    /// hands the run `answer`.
+    struct StopsAsItIsAsked {
         stop: Stop,
         answer: Vec<(String, Crossing)>,
     }
 
-    impl SystemAdapter for WaitsForAnInstant {
-        fn send(&mut self, _system_port: &str, _crossing: &Crossing, _now: Instant) {}
-
-        fn next_input(&self) -> Option<Instant> {
-            None
+    impl SystemAdapter for StopsAsItIsAsked {
+        fn start(&mut self) -> Answer<Clock> {
+            Ok(Clock::Virtual)
         }
 
-        fn take_inputs_due(&mut self, now: Instant) -> Vec<(String, Crossing)> {
+        fn send(&mut self, _port: &str, _crossing: &Crossing, _now: Instant) -> Answer<()> {
+            Ok(())
+        }
+
+        fn next_input(&mut self, _until: Option<Instant>) -> Answer<Option<Instant>> {
+            Ok(None)
+        }
+
+        fn take_inputs_due(&mut self, now: Instant) -> Answer<Vec<(String, Crossing)>> {
             assert!(!self.stop.is_stopped(), "the run went on after its stop");
             if now == 0 {
-                return Vec::new();
+                return Ok(Vec::new());
             }
             self.stop.stop();
-            std::mem::take(&mut self.answer)
+            Ok(std::mem::take(&mut self.answer))
+        }
+
+        fn close(self: Box<Self>) -> Answer<()> {
+            Ok(())
         }
     }
 
-    /// A stop raised from another thread while the adapter waits for an input;
-    /// that thread then wakes it. The adapter's "none" is not taken for a system
-    /// that will never answer: with no timer running that is an error, and so is
-    /// the guard it would move the clock to.
+    /// A stop raised from another thread while the adapter waits for an input,
+    /// which wakes it. The adapter's "none" is not taken for a system that will
+    /// never answer: with no timer running that is an error, and so is the guard
+    /// it would move the clock to.
     #[test]
     fn a_stop_raised_from_another_thread_ends_a_wait_for_an_input() {
         for guard in [None, Some(5 * SECOND)] {
@@ -2051,11 +2140,9 @@ mod the_stop {
             );
             let stop = Stop::new();
             let (waits, waited) = mpsc::channel();
-            let (wakes, woken) = mpsc::channel();
             let adapter = WaitsForAnInput {
                 stop: stop.clone(),
                 waits,
-                woken,
             };
             let (sink, given) = keeping();
             let case = prepared(
@@ -2069,9 +2156,9 @@ mod the_stop {
             let raised = &stop;
             let end = std::thread::scope(|scope| {
                 scope.spawn(move || {
-                    waited.recv().expect("the run waits for an input");
+                    let until = waited.recv().expect("the run waits for an input");
                     raised.stop();
-                    wakes.send(()).expect("the adapter is still waiting");
+                    assert_eq!(until, guard, "the adapter is told how long to wait");
                 });
                 case.run_unless_stopped(raised)
             });
@@ -2085,16 +2172,17 @@ mod the_stop {
         }
     }
 
-    /// A stop raised inside the adapter's wait for the instant of a timer. The
-    /// timer does not time out on the early answer, which would end the test
-    /// case with `fail`, and an input the answer holds is not used either.
+    /// A stop raised before the adapter has answered what is due at the instant
+    /// of a timer. The timer does not time out on that answer, which would end
+    /// the test case with `fail`, and an input the answer holds is not used
+    /// either.
     #[test]
-    fn a_stop_raised_in_a_wait_for_an_instant_times_no_timer_out() {
+    fn a_stop_raised_as_the_inputs_due_are_asked_for_times_no_timer_out() {
         let pong = ("sut".to_string(), Crossing::Value(message("pong")));
         for answer in [Vec::new(), vec![pong]] {
             let (configuration, machines) = asks_the_sut();
             let stop = Stop::new();
-            let adapter = WaitsForAnInstant {
+            let adapter = StopsAsItIsAsked {
                 stop: stop.clone(),
                 answer,
             };
@@ -2116,7 +2204,7 @@ mod the_stop {
                     "timer-started"
                 ]
             );
-            assert_eq!(run.stopped_at, SECOND, "the instant it waited for");
+            assert_eq!(run.stopped_at, SECOND, "the instant it was asked for");
         }
     }
 
@@ -2164,7 +2252,7 @@ mod the_stop {
                 idle(),
             ),
         );
-        let adapter = WaitsForAnInstant {
+        let adapter = StopsAsItIsAsked {
             stop: stop.clone(),
             answer: Vec::new(),
         };
@@ -2250,5 +2338,434 @@ mod the_stop {
         assert_eq!(*given.lock().unwrap(), run.records);
         let lines: Vec<LogKind> = run.log.iter().map(|line| line.kind).collect();
         assert_eq!(lines, [LogKind::Start, LogKind::Create]);
+    }
+}
+
+/// The failures of the test system (docs/SCE_TEST_PROFILE.md §12.4;
+/// docs/adr/0247, D6): a call the adapter cannot carry out ends the run with no
+/// verdict, whatever the test case had come to, and the adapter is closed last,
+/// however the run ended.
+mod the_test_system {
+    use super::*;
+
+    /// The calls an adapter was asked, by name, in their order.
+    type Calls = Arc<Mutex<Vec<&'static str>>>;
+
+    /// The failure this adapter answers the call `call` with.
+    fn lost(call: &str) -> TestSystemFailure {
+        TestSystemFailure::new(
+            AdapterFailure::TestLinkUnavailable,
+            format!("the link was gone at {call}"),
+        )
+        .on("sut")
+    }
+
+    /// The system under test that plays a trace, notes each call it is asked,
+    /// and fails at those `fails` names, each a call and how many of its name
+    /// were asked before it.
+    struct Failing {
+        plays: TraceAdapter,
+        fails: Vec<(&'static str, usize)>,
+        /// Raised with each failure, as by a caller who stops the run while the
+        /// call is made.
+        raises: Option<Stop>,
+        calls: Calls,
+    }
+
+    impl Failing {
+        fn at(fails: &[(&'static str, usize)]) -> (Self, Calls) {
+            let calls = Calls::default();
+            let adapter = Failing {
+                plays: TraceAdapter::replaying(vec![input(500, "sut", "pong")]),
+                fails: fails.to_vec(),
+                raises: None,
+                calls: Arc::clone(&calls),
+            };
+            (adapter, calls)
+        }
+
+        fn called(&self, call: &'static str) -> Answer<()> {
+            let mut calls = self.calls.lock().unwrap();
+            let before = calls.iter().filter(|other| **other == call).count();
+            calls.push(call);
+            if !self.fails.contains(&(call, before)) {
+                return Ok(());
+            }
+            if let Some(stop) = &self.raises {
+                stop.stop();
+            }
+            Err(lost(call))
+        }
+    }
+
+    impl SystemAdapter for Failing {
+        fn start(&mut self) -> Answer<Clock> {
+            self.called("start")?;
+            self.plays.start()
+        }
+
+        fn send(&mut self, system_port: &str, crossing: &Crossing, now: Instant) -> Answer<()> {
+            self.called("send")?;
+            self.plays.send(system_port, crossing, now)
+        }
+
+        fn next_input(&mut self, until: Option<Instant>) -> Answer<Option<Instant>> {
+            self.called("next_input")?;
+            self.plays.next_input(until)
+        }
+
+        fn take_inputs_due(&mut self, now: Instant) -> Answer<Vec<(String, Crossing)>> {
+            self.called("take_inputs_due")?;
+            self.plays.take_inputs_due(now)
+        }
+
+        fn close(self: Box<Self>) -> Answer<()> {
+            self.called("close")
+        }
+    }
+
+    /// The run the test system failed in; the test fails where it ended
+    /// otherwise.
+    fn failed(end: TestCaseEnd) -> FailedRun {
+        match end {
+            TestCaseEnd::Failed(run) => run,
+            TestCaseEnd::Ended(result) => panic!("the test case ended: {result:?}"),
+            TestCaseEnd::Stopped(run) => panic!("the run was stopped: {run:?}"),
+        }
+    }
+
+    /// The run of an MTC that asks the system under test and passes on its
+    /// answer, which comes at 500, against `adapter`.
+    fn asking(adapter: Failing) -> TestCaseRun {
+        let (configuration, machines) = asks_the_sut();
+        prepared(
+            configuration,
+            &machines,
+            adapter,
+            None,
+            ModuleParameters::default(),
+        )
+    }
+
+    /// Each call that is asked for something fails: the run ends there, with
+    /// the records written so far, which the sink was given, and the instant it
+    /// stood at. A call is the last the adapter is asked but for its close.
+    #[test]
+    fn a_failure_ends_the_run_where_the_adapter_answered() {
+        let started: &[&str] = &[
+            "test-case-started",
+            "component-created",
+            "message-sent",
+            "timer-started",
+        ];
+        let none: &[&str] = &[];
+        for (fails, asked, records, at) in [
+            (("start", 0), 1, none, 0),
+            (("take_inputs_due", 0), 3, started, 0),
+            (("next_input", 0), 4, started, 0),
+            (("take_inputs_due", 1), 5, started, 500),
+        ] {
+            let (adapter, calls) = Failing::at(&[fails]);
+            let (sink, given) = keeping();
+            let run = failed(
+                asking(adapter)
+                    .with_record_sink(sink)
+                    .run_unless_stopped(&Stop::new()),
+            );
+            assert_eq!(run.failure, RunFailure::from(lost(fails.0)), "{fails:?}");
+            assert_eq!(run.failed_at, at, "{fails:?}");
+            assert_eq!(kinds(&run.records), records, "{fails:?}");
+            assert_eq!(*given.lock().unwrap(), run.records, "{fails:?}");
+            assert_eq!(run.close_failure, None);
+            let calls = calls.lock().unwrap();
+            assert_eq!(calls.len(), asked + 1, "{fails:?}: {calls:?}");
+            assert_eq!(calls[asked - 1..], [fails.0, "close"], "{calls:?}");
+        }
+    }
+
+    /// The run of an MTC that sends three messages as it starts, passes and
+    /// ends there, against `adapter`.
+    fn sending(adapter: Failing) -> TestCaseEnd {
+        let machines = Machines::default().with(
+            "Asker",
+            (
+                step(|context, this| {
+                    for event in ["first", "second", "third"] {
+                        context.send("p", message(event));
+                    }
+                    context.setverdict(Verdict::Pass, "");
+                    this.end();
+                }),
+                idle(),
+            ),
+        );
+        prepared(
+            mapped("Asker"),
+            &machines,
+            adapter,
+            None,
+            ModuleParameters::default(),
+        )
+        .run_unless_stopped(&Stop::new())
+    }
+
+    /// A send that fails is kept until the next boundary of a round: the
+    /// macrostep under way is completed, each message it sends has its record,
+    /// and the adapter is handed none after the one it failed to take. Its
+    /// failure then outranks the verdict the test case came to: it did not have
+    /// the exchange the verdict is about. So no `test-case-ended` is written.
+    #[test]
+    fn a_message_whose_send_failed_ends_the_run_at_the_next_boundary() {
+        for (nth, handed) in [(0, 1), (1, 2), (2, 3)] {
+            let (adapter, calls) = Failing::at(&[("send", nth)]);
+            let run = failed(sending(adapter));
+            assert_eq!(run.failure, RunFailure::from(lost("send")));
+            assert_eq!(
+                kinds(&run.records),
+                [
+                    "test-case-started",
+                    "component-created",
+                    "message-sent",
+                    "message-sent",
+                    "message-sent",
+                    "verdict-set",
+                    "component-done",
+                ]
+            );
+            let expected: Vec<&str> = std::iter::once("start")
+                .chain(std::iter::repeat_n("send", handed))
+                .chain(["close"])
+                .collect();
+            assert_eq!(*calls.lock().unwrap(), expected);
+        }
+    }
+
+    /// The adapter is closed once and last, however the run ended: where the
+    /// test case ended, and where a stop was raised before it started, which
+    /// asks the adapter nothing else.
+    #[test]
+    fn the_adapter_is_closed_last_however_the_run_ended() {
+        let (adapter, calls) = Failing::at(&[]);
+        let end = asking(adapter).run_unless_stopped(&Stop::new());
+        assert_eq!(
+            end.result().map(|result| result.verdict),
+            Some(Verdict::Pass)
+        );
+        assert_eq!(
+            *calls.lock().unwrap(),
+            [
+                "start",
+                "send",
+                "take_inputs_due",
+                "next_input",
+                "take_inputs_due",
+                "close"
+            ]
+        );
+        let (adapter, calls) = Failing::at(&[]);
+        let stop = Stop::new();
+        stop.stop();
+        let end = asking(adapter).run_unless_stopped(&stop);
+        assert!(matches!(end, TestCaseEnd::Stopped(_)), "{end:?}");
+        assert_eq!(*calls.lock().unwrap(), ["close"]);
+    }
+
+    /// A failure of the close outranks the verdict the test case came to, which
+    /// its last record alone still says; and it outranks a stop.
+    #[test]
+    fn a_failure_of_the_close_outranks_a_verdict_and_a_stop() {
+        let (adapter, _) = Failing::at(&[("close", 0)]);
+        let run = failed(asking(adapter).run_unless_stopped(&Stop::new()));
+        assert_eq!(run.failure, RunFailure::from(lost("close")));
+        assert_eq!(run.failed_at, 500);
+        assert_eq!(
+            run.records.last().map(|record| &record.event),
+            Some(&TestLogEvent::TestCaseEnded {
+                verdict: Verdict::Pass
+            })
+        );
+        assert_eq!(run.close_failure, None);
+
+        let (adapter, _) = Failing::at(&[("close", 0)]);
+        let stop = Stop::new();
+        stop.stop();
+        let run = failed(asking(adapter).run_unless_stopped(&stop));
+        assert_eq!(run.failure, RunFailure::from(lost("close")));
+        assert!(run.records.is_empty(), "{:?}", run.records);
+    }
+
+    /// Where the run had failed already, the first failure stands, and what the
+    /// close answered stands beside it.
+    #[test]
+    fn a_close_that_fails_after_a_failure_leaves_the_first() {
+        let (adapter, _) = Failing::at(&[("send", 0), ("close", 0)]);
+        let failure = asking(adapter).run().expect_err("the send fails");
+        assert_eq!(failure.failure, RunFailure::from(lost("send")));
+        assert_eq!(failure.close_failure, Some(RunFailure::from(lost("close"))));
+        assert_eq!(
+            failure.to_string(),
+            "test-link-unavailable: system port 'sut': the link was gone at send"
+        );
+    }
+
+    /// The run asks for the stop before it looks at an answer, a failure among
+    /// them: an adapter that a stop woke may answer anything. The failure of a
+    /// send came before the stop, and stands.
+    #[test]
+    fn a_stop_stands_before_the_failure_that_was_answered_with_it() {
+        for call in ["start", "next_input", "take_inputs_due"] {
+            let stop = Stop::new();
+            let (mut adapter, _) = Failing::at(&[(call, 0)]);
+            adapter.raises = Some(stop.clone());
+            let end = asking(adapter).run_unless_stopped(&stop);
+            assert!(matches!(end, TestCaseEnd::Stopped(_)), "{call}: {end:?}");
+        }
+        let stop = Stop::new();
+        let (mut adapter, _) = Failing::at(&[("send", 0)]);
+        adapter.raises = Some(stop.clone());
+        let run = failed(asking(adapter).run_unless_stopped(&stop));
+        assert_eq!(run.failure, RunFailure::from(lost("send")));
+    }
+
+    /// The system under test on a clock of its own: it notes the `until` of
+    /// each wait and answers with the next of `answers`, and hands over an input
+    /// for each instant it answered.
+    struct Answering {
+        answers: Vec<Option<Instant>>,
+        arrived: Vec<(String, Crossing)>,
+        untils: Arc<Mutex<Vec<Option<Instant>>>>,
+    }
+
+    impl SystemAdapter for Answering {
+        fn start(&mut self) -> Answer<Clock> {
+            Ok(Clock::Real { utc_us: 0 })
+        }
+
+        fn send(&mut self, _port: &str, _crossing: &Crossing, _now: Instant) -> Answer<()> {
+            Ok(())
+        }
+
+        fn next_input(&mut self, until: Option<Instant>) -> Answer<Option<Instant>> {
+            self.untils.lock().unwrap().push(until);
+            let at = self.answers.remove(0);
+            if at.is_some() {
+                self.arrived
+                    .push(("sut".to_string(), Crossing::Value(message("pong"))));
+            }
+            Ok(at)
+        }
+
+        fn take_inputs_due(&mut self, _now: Instant) -> Answer<Vec<(String, Crossing)>> {
+            Ok(std::mem::take(&mut self.arrived))
+        }
+
+        fn close(self: Box<Self>) -> Answer<()> {
+            Ok(())
+        }
+    }
+
+    /// The adapter is told the instant of the next timer expiry or of the
+    /// guard, whichever is first, and none where neither runs. Where it answers
+    /// that nothing arrived, that instant has come: the timer times out. An
+    /// input it read late, whose instant has passed, is taken at `NOW`, which
+    /// does not go back.
+    #[test]
+    fn a_wait_is_told_until_when_and_a_late_input_is_taken_at_now() {
+        let machines = Machines::default().with(
+            "Asker",
+            (
+                step(|context, _| {
+                    context.start_timer("long", 700);
+                    context.start_timer("short", 10);
+                }),
+                step(|context, this| {
+                    if context.timed_out("short") {
+                        context.timeout("short");
+                    } else if context.snapshot_present("p") {
+                        context.receive_any("p");
+                        context.setverdict(Verdict::Pass, "");
+                    } else if context.timed_out("long") {
+                        context.timeout("long");
+                        this.end();
+                    }
+                }),
+            ),
+        );
+        let configuration = Configuration {
+            timers_of_type: BTreeMap::from([("Asker".to_string(), ids(&["long", "short"]))]),
+            ..mapped("Asker")
+        };
+        for (guard, last) in [(None, 700), (Some(400), 400)] {
+            let untils = Arc::new(Mutex::new(Vec::new()));
+            let adapter = Answering {
+                answers: vec![None, Some(8), None],
+                arrived: Vec::new(),
+                untils: Arc::clone(&untils),
+            };
+            let result = run(configuration.clone(), &machines, adapter, guard);
+            assert_eq!(*untils.lock().unwrap(), [Some(10), Some(last), Some(last)]);
+            assert_eq!(result.ended_at, last);
+            let detected: Vec<Instant> = result
+                .records
+                .iter()
+                .filter(|record| record.event.kind() == "message-detected")
+                .map(|record| record.at)
+                .collect();
+            assert_eq!(detected, [10], "it arrived at 8 and is taken at NOW");
+        }
+        let untils = Arc::new(Mutex::new(Vec::new()));
+        let adapter = Answering {
+            answers: vec![None],
+            arrived: Vec::new(),
+            untils: Arc::clone(&untils),
+        };
+        let waiting = Machines::default().with("Waiter", (idle(), idle()));
+        let result = run(mapped("Waiter"), &waiting, adapter, None);
+        assert_eq!(*untils.lock().unwrap(), [None]);
+        assert_eq!(result.verdict, Verdict::Error, "nothing will come any more");
+    }
+
+    /// A machine that ends as it starts, and sends through the context it keeps
+    /// as it is dropped.
+    struct SendsAsItGoes(Option<ComponentContext>);
+
+    impl ComponentMachine for SendsAsItGoes {
+        fn start(&mut self, context: ComponentContext) {
+            self.0 = Some(context);
+        }
+
+        fn deliver_snapshot(&mut self) {}
+
+        fn terminated(&self) -> bool {
+            true
+        }
+    }
+
+    impl Drop for SendsAsItGoes {
+        fn drop(&mut self) {
+            if let Some(context) = &self.0 {
+                context.send("p", message("late"));
+            }
+        }
+    }
+
+    /// Once the run is over the adapter is closed and nothing else: what a
+    /// machine sends as it is dropped does not reach it.
+    #[test]
+    fn a_message_sent_once_the_run_is_over_reaches_no_adapter() {
+        let factory: MachineFactory = Arc::new(|_: &str| -> Option<Box<dyn ComponentMachine>> {
+            Some(Box::new(SendsAsItGoes(None)))
+        });
+        let (adapter, calls) = Failing::at(&[]);
+        TestCaseRun::new(
+            mapped("Leaver"),
+            factory,
+            Box::new(adapter),
+            None,
+            ModuleParameters::default(),
+        )
+        .run()
+        .expect("no call of the adapter fails");
+        assert_eq!(*calls.lock().unwrap(), ["start", "close"]);
     }
 }

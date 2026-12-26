@@ -412,14 +412,10 @@ fn a_trace_of_every_form_replays_to_the_values_it_holds() {
     )
     .expect("nothing is asked that does not fit");
     assert_eq!(results.len(), 1);
-    assert_eq!(
-        results[0].result.verdict,
-        Verdict::Pass,
-        "{:?}",
-        results[0].result.log
-    );
-    assert_eq!(results[0].result.ended_at, 250);
-    let log = results[0].canonical_log("forms_suite");
+    let result = results[0].end.result().expect("the trace is played");
+    assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.log);
+    assert_eq!(result.ended_at, 250);
+    let log = result.canonical_log("forms_suite", &results[0].test_case);
     for input in &trace.inputs {
         let TracePayload::Value(value) = &input.payload else {
             panic!("no input of the trace is octets");
