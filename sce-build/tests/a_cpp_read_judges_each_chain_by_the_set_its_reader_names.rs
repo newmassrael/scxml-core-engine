@@ -11,8 +11,11 @@
 //! each read answers, frame by frame, the C++ conformance harness holds against
 //! `tests/forge/conformance/binary_model.py`.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 
+use common::chain_site::number as site_number;
 use sce_build::generator::Language;
 use sce_build::ForgeCompileOptions;
 
@@ -68,13 +71,50 @@ fn cpp_rules_a_chain_by_its_identities_reserved_value_and_bodies() {
             "{0x41u, false, chain_body_extensions_41},",
             "{0x43u, true, chain_body_extensions_43},",
             "{UINT64_MAX, false, nullptr},",
-            "{\"codec_admission_push\", \"extensions\"}, known, (sizeof known / sizeof known[0]) - 1u, \
-             0u, 0x7fu, 0x10u, 0x60u, 0x60u, 1u,",
+            "{ chain_site_of_extensions, 0u, known, (sizeof known / sizeof known[0]) - 1u, \
+             0x7fu, 0x10u, 0x60u, 0x60u, 1u, };",
             "static std::optional<::SCE::Forge::CodecError> chain_body_extensions_41(::SCE::Forge::SceCursor& cursor) { \
              const auto _body = ::SCE::Generated::CodecZenohTimestampExt::CodecZenohTimestampExt::decode(cursor); \
              if (!_body.has_value()) return _body.error(); return std::nullopt; }",
             "#ifndef SCE_FEATURE_GATED_KNOWN #define SCE_FEATURE_GATED_KNOWN 1 #endif",
         ],
+    );
+}
+
+/// docs/adr/0225, D7, sixteenth amendment: the site of the chain is a constant
+/// of the struct, the first 32 bits of the SHA-256 of its two names, and one
+/// static member answers the names; no rule holds a text of them. A codec none
+/// of whose chains states its admission has neither.
+///
+/// Turns red where `site_item` of `cpp_admission.rs` writes another number or
+/// `site_name_item` leaves a chain out.
+#[test]
+fn cpp_names_the_site_of_its_chain_by_a_number_and_answers_its_names_once() {
+    let code = flat_cpp("codec_admission_push");
+    let site = format!(
+        "static constexpr ::SCE::Forge::ChainSite chain_site_of_extensions{{{:#010x}u}};",
+        site_number("codec_admission_push", "extensions")
+    );
+    assert_says(
+        &code,
+        &[
+            &site,
+            "[[nodiscard]] static std::optional<::SCE::Forge::ChainSiteName> chain_site_name( \
+             ::SCE::Forge::ChainSite site) noexcept { if (site == chain_site_of_extensions) \
+             return ::SCE::Forge::ChainSiteName{\"codec_admission_push\", \"extensions\"}; \
+             return std::nullopt; }",
+        ],
+    );
+    assert_eq!(
+        code.matches("{\"codec_admission_push\", \"extensions\"}")
+            .count(),
+        1,
+        "a rule or a set holds the names of its chain's site beside their one function:\n{code}"
+    );
+    let states_none = flat_cpp("codec_tlv_chain_basic");
+    assert!(
+        !states_none.contains("chain_site_"),
+        "a chain that states no admission has a site no read answers:\n{states_none}"
     );
 }
 
@@ -95,7 +135,7 @@ fn cpp_prints_each_set_and_the_bodies_it_reads_by_codecs_of_their_own() {
              static const ::SCE::Forge::AdmissionSet set{false, false, false, nullptr, 0u}; return set; }",
             "static const ::SCE::Forge::AdmissionSet& admission_strict() noexcept { \
              static const ::SCE::Forge::AdmissionSet set{true, true, true, nullptr, 0u}; return set; }",
-            "{{\"codec_admission_push\", \"extensions\"}, 0x43u, \"codec_admission_source_info_zid\", \
+            "{chain_site_of_extensions, 0x43u, \"codec_admission_source_info_zid\", \
              chain_body_extensions_43_by_audit},",
             "static const ::SCE::Forge::AdmissionSet set{true, false, true, bodies, sizeof bodies / sizeof bodies[0]};",
             "static std::optional<::SCE::Forge::CodecError> chain_body_extensions_43_by_audit(::SCE::Forge::SceCursor& cursor) { \

@@ -3,7 +3,8 @@
 
 //! The C++ printing of a chain that states which entries it admits and of the
 //! admission sets its document names (docs/adr/0229): members of the codec's
-//! struct for the rules of each chain, the reads of the bodies a codec reads,
+//! struct for the site of each chain, a constant (docs/adr/0225, D7, sixteenth
+//! amendment), the rules of each chain, the reads of the bodies a codec reads,
 //! the sets, the read of a participant, and the entry each kept identity names.
 //! The walk of the chain judges each entry it reads by the runtime's
 //! `::SCE::Forge::cursor_admit` (`sce/forge/codec.h`), where the read's cursor
@@ -13,6 +14,7 @@ use super::admission_plan::{
     chain_plans, set_plans, under_c_feature, ChainPlan, KnownBody, SetPlan,
 };
 use super::{c_feature_macro, codec_field_local_name, cpp_source, filters, ImportContext, LangCtx};
+use crate::forge::chain_site;
 use crate::forge::encode_plan::EncodePlan;
 use crate::forge::model::CodecModel;
 use crate::generator::Language;
@@ -27,6 +29,17 @@ fn snake(name: &str) -> String {
 pub(crate) fn rules_fn(field: &str) -> String {
     format!("chain_rules_{}", snake(field))
 }
+
+/// The constant of the site of the chain `field` (docs/adr/0225, D7, sixteenth
+/// amendment): `chain_site_of_{field}`, which no field spells as
+/// [`SITE_NAME_FN`].
+pub(crate) fn site_const(field: &str) -> String {
+    format!("chain_site_of_{}", snake(field))
+}
+
+/// The static member that answers the names the site of a chain of the codec
+/// stands for.
+pub(crate) const SITE_NAME_FN: &str = "chain_site_name";
 
 /// The static member that reads the body of an entry of the identity `id`,
 /// whole, of the chain `field` by the document's codec, and by the codec of the
@@ -78,9 +91,47 @@ fn body_read_item(name: &str, body: &KnownBody<'_>, what: &str) -> String {
     )
 }
 
-/// The rules of the chain of `plan`, a static member of the struct of
-/// `codec`.
-fn rules_item(codec: &str, plan: &ChainPlan<'_, '_>) -> String {
+/// The constant of the site of the chain of `plan`, a chain of `codec`.
+fn site_item(codec: &str, plan: &ChainPlan<'_, '_>) -> String {
+    let field = &plan.field.id;
+    format!(
+        "    /// The site of the chain `{field}`, a number of its set, by which a caller\n\
+         \x20   /// names the chain of a refused entry (docs/adr/0199, D6; docs/adr/0225,\n\
+         \x20   /// D7, sixteenth amendment).\n\
+         \x20   static constexpr ::SCE::Forge::ChainSite {name}{{{number}u}};\n",
+        name = site_const(field),
+        number = chain_site::literal(chain_site::number(codec, field)),
+    )
+}
+
+/// The static member of the struct of `codec` that answers the names the site
+/// of each of its `chains` stands for. An image that calls it nowhere holds no
+/// name.
+fn site_name_item(codec: &str, chains: &[ChainPlan<'_, '_>]) -> String {
+    let answers: String = chains
+        .iter()
+        .map(|plan| {
+            let field = &plan.field.id;
+            format!(
+                "        if (site == {site}) return ::SCE::Forge::ChainSiteName{{\"{codec}\", \"{field}\"}};\n",
+                site = site_const(field),
+            )
+        })
+        .collect();
+    format!(
+        "    /// The names the chain `site` stands for, `std::nullopt` where it is no\n\
+         \x20   /// chain of this codec (docs/adr/0225, D7, sixteenth amendment).\n\
+         \x20   [[nodiscard]] static std::optional<::SCE::Forge::ChainSiteName> {SITE_NAME_FN}(\n\
+         \x20       ::SCE::Forge::ChainSite site) noexcept {{\n\
+         {answers}\
+         \x20       return std::nullopt;\n\
+         \x20   }}\n"
+    )
+}
+
+/// The rules of the chain of `plan`, a static member of the struct of its
+/// codec.
+fn rules_item(plan: &ChainPlan<'_, '_>) -> String {
     let field = &plan.field.id;
     let known: String = plan
         .spans
@@ -115,10 +166,10 @@ fn rules_item(codec: &str, plan: &ChainPlan<'_, '_>) -> String {
          {known}            {{UINT64_MAX, false, nullptr}},\n\
          \x20       }};\n\
          \x20       static const ::SCE::Forge::ChainRules rules{{\n\
-         \x20           {{\"{codec}\", \"{field}\"}},\n\
+         \x20           {site},\n\
+         \x20           {id_shift}u,\n\
          \x20           known,\n\
          \x20           (sizeof known / sizeof known[0]) - 1u,\n\
-         \x20           {id_shift}u,\n\
          \x20           {id_mask:#x}u,\n\
          \x20           {mandatory_mask:#x}u,\n\
          \x20           {reserved_mask:#x}u,\n\
@@ -129,6 +180,7 @@ fn rules_item(codec: &str, plan: &ChainPlan<'_, '_>) -> String {
          \x20   }}\n",
         carrier = plan.spans.carrier,
         name = rules_fn(field),
+        site = site_const(field),
         id_shift = plan.spans.id_shift,
         id_mask = plan.spans.id_mask,
         mandatory_mask = plan.mandatory_mask(),
@@ -136,9 +188,9 @@ fn rules_item(codec: &str, plan: &ChainPlan<'_, '_>) -> String {
     )
 }
 
-/// The admission set `set` of the document of `codec`, a static member of its
+/// The admission set `set` of a codec's document, a static member of its
 /// struct, after the read of each body it reads by a codec of its own.
-fn set_item(codec: &str, set: &SetPlan<'_, '_>) -> String {
+fn set_item(set: &SetPlan<'_, '_>) -> String {
     let mut reads = String::new();
     let mut bodies = String::new();
     for body in &set.bodies {
@@ -153,8 +205,8 @@ fn set_item(codec: &str, set: &SetPlan<'_, '_>) -> String {
         ));
         reads.push('\n');
         bodies.push_str(&format!(
-            "            {{{{\"{codec}\", \"{chain}\"}}, {id:#x}u, \"{document}\", {name}}},\n",
-            chain = body.chain,
+            "            {{{site}, {id:#x}u, \"{document}\", {name}}},\n",
+            site = site_const(body.chain),
             id = body.body.id,
             document = body.body.codec.document_name,
         ));
@@ -198,8 +250,9 @@ fn set_item(codec: &str, set: &SetPlan<'_, '_>) -> String {
 
 /// The members of the C++ struct of `m` for the chains of `m` that state which
 /// entries they admit and the sets its document names (docs/adr/0229): the
-/// read of each body a codec of the document reads, the rules of each chain,
-/// each set, the read of a participant, and for each such chain the entries a
+/// site of each chain and the function that answers the names the sites stand
+/// for, the read of each body a codec of the document reads, the rules of each
+/// chain, each set, the read of a participant, and for each such chain the entries a
 /// value holds, whether a participant's read shows an entry, and the entry each
 /// kept identity names. `plan` is the plan `m` is printed from, which says
 /// where a value holds a chain. `params` are the parameters the decode takes
@@ -216,7 +269,10 @@ pub(super) fn members(
 ) -> String {
     let chains = chain_plans(m, imports);
     let sets = set_plans(m, imports, &chains);
-    let mut out = Vec::new();
+    let mut out: Vec<String> = chains.iter().map(|plan| site_item(&m.name, plan)).collect();
+    if !chains.is_empty() {
+        out.push(site_name_item(&m.name, &chains));
+    }
     for plan in &chains {
         for body in &plan.bodies {
             out.push(body_read_item(
@@ -225,9 +281,9 @@ pub(super) fn members(
                 &format!("the chain `{}` knows", plan.field.id),
             ));
         }
-        out.push(rules_item(&m.name, plan));
+        out.push(rules_item(plan));
     }
-    out.extend(sets.iter().map(|set| set_item(&m.name, set)));
+    out.extend(sets.iter().map(set_item));
     if !chains.is_empty() {
         out.push(format!(
             "    /// A participant's read of a frame (docs/adr/0173 decision 5, docs/adr/0229):\n\

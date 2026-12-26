@@ -399,8 +399,8 @@ this decision added is gone.
 - The lanes owe D9 as follows. A C11 `sce_forge_chain_rules_t` and the C++ rules hold their chain's site, so the
   chains of a set cannot share one until the site is handed beside the rules, as ADR 0225 D3 hands it beside a Rust
   scan table; that move comes first, then one constant per distinct admission in a module of the set's. (The site in
-  the C11 rules is a number since ADR 0225, D7, sixteenth amendment, 2026-12-26, and holds no address; it is in the
-  rules still, so both debts stand.) The Go,
+  the C11 and the C++ rules is a number since ADR 0225, D7, sixteenth amendment, 2026-12-26, and holds no address; it
+  is in the rules still, so both debts stand.) The Go,
   Kotlin, Swift and Python rules are values of their runtime's heap or module, one per chain, which cost no start-up
   relocation; sharing them is no requirement there.
 

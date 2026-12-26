@@ -4942,12 +4942,12 @@ fn admission_spelling(language: Language) -> Option<AdmissionSpelling> {
     use crate::forge::generator::{
         c11_admission_set_fn, c11_chain_entry_at_fn, c11_chain_entry_count_fn,
         c11_chain_entry_type, c11_chain_shows_fn, c11_chain_site_macro, c11_chain_site_name_fn,
-        c11_kept_fn, cpp_admission_set_fn,
-        cpp_chain_entries_fn, cpp_chain_shows_fn, cpp_kept_fn, go_admission_set_fn,
-        go_chain_entries_fn, go_chain_shows_fn, go_kept_fn, kotlin_admission_set_val,
-        kotlin_chain_entries_fn, kotlin_chain_shows_fn, kotlin_kept_fn, python_admission_set_const,
-        python_chain_entries_fn, python_chain_shows_fn, python_kept_fn, swift_admission_set_member,
-        swift_chain_entries_fn, swift_chain_shows_fn, swift_kept_fn,
+        c11_kept_fn, cpp_admission_set_fn, cpp_chain_entries_fn, cpp_chain_shows_fn,
+        cpp_chain_site_const, cpp_kept_fn, go_admission_set_fn, go_chain_entries_fn,
+        go_chain_shows_fn, go_kept_fn, kotlin_admission_set_val, kotlin_chain_entries_fn,
+        kotlin_chain_shows_fn, kotlin_kept_fn, python_admission_set_const, python_chain_entries_fn,
+        python_chain_shows_fn, python_kept_fn, swift_admission_set_member, swift_chain_entries_fn,
+        swift_chain_shows_fn, swift_kept_fn, CPP_CHAIN_SITE_NAME_FN,
     };
     match language {
         Language::C11 => Some(AdmissionSpelling {
@@ -4967,7 +4967,8 @@ fn admission_spelling(language: Language) -> Option<AdmissionSpelling> {
             }),
         }),
         // The C++ fragment names the codec's struct `AdmittedCodec`; a set is
-        // a static member of it, handed by address.
+        // a static member of it, handed by address. A refused entry's chain may
+        // be one of a codec the value embeds, so its struct is named whole.
         Language::Cpp => Some(AdmissionSpelling {
             document: "nullptr",
             set: |_, set| format!("&AdmittedCodec::{}()", cpp_admission_set_fn(set)),
@@ -4981,7 +4982,19 @@ fn admission_spelling(language: Language) -> Option<AdmissionSpelling> {
             entries: EntryReader::Together(|_, chain| cpp_chain_entries_fn(chain)),
             shows: |_, chain| cpp_chain_shows_fn(chain),
             kept: |_, keep| cpp_kept_fn(keep),
-            site: None,
+            site: Some(SiteSpelling {
+                constant: |codec, chain| {
+                    let name = crate::filters::to_pascal_case(codec.to_string());
+                    format!(
+                        "SCE::Generated::{name}::{name}::{}",
+                        cpp_chain_site_const(chain)
+                    )
+                },
+                names: |codec| {
+                    let name = crate::filters::to_pascal_case(codec.to_string());
+                    format!("SCE::Generated::{name}::{name}::{CPP_CHAIN_SITE_NAME_FN}")
+                },
+            }),
         }),
         // The Go fragment names the codec's package by the fixture's name; a
         // set and whether the read shows an entry are functions of it, the
@@ -7704,6 +7717,13 @@ mod tests {
         assert_eq!(
             by("audit")["refused"]["why_symbol"],
             "::SCE::Forge::Refusal::UnreadBody"
+        );
+        assert_eq!(
+            by("audit")["refused"]["site"],
+            serde_json::json!({
+                "constant": "SCE::Generated::CodecAdmissionPush::CodecAdmissionPush::chain_site_of_extensions",
+                "names": "SCE::Generated::CodecAdmissionPush::CodecAdmissionPush::chain_site_name",
+            })
         );
         assert_eq!(
             by("document")["chains"],

@@ -44,7 +44,8 @@ mod python_admission;
 mod swift_admission;
 pub(crate) use cpp_admission::{
     entries_fn as cpp_chain_entries_fn, kept_fn as cpp_kept_fn, set_fn as cpp_admission_set_fn,
-    shows_fn as cpp_chain_shows_fn,
+    shows_fn as cpp_chain_shows_fn, site_const as cpp_chain_site_const,
+    SITE_NAME_FN as CPP_CHAIN_SITE_NAME_FN,
 };
 pub(crate) use go_admission::{
     entries_fn as go_chain_entries_fn, kept_fn as go_kept_fn, set_fn as go_admission_set_fn,

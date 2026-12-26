@@ -226,9 +226,11 @@
    which entries they admit is stated with (docs/adr/0173 decision 5,
    docs/adr/0229), by the document's own rules (`nullptr`) and by each set the
    document names: the read refuses the entry the independent model refuses, by
-   its chain, its place, its identity, its mark and why, or reads the frame and
-   shows of each of the codec's own chains the entries the model shows, and
-   keeps in each kept identity's member the entry the model keeps there. #}
+   its chain, whose site is a constant of its codec that stands for the two
+   names (docs/adr/0225, D7, sixteenth amendment), by its place, its identity,
+   its mark and why, or reads the frame and shows of each of the codec's own
+   chains the entries the model shows, and keeps in each kept identity's member
+   the entry the model keeps there. #}
 {% for a in f.admissions %}
 {% set admission_index = loop.index0 %}
     {
@@ -240,9 +242,12 @@
             ::SCE::Forge::SceCursor admission_cursor(admission_frame.data(), admission_frame.size());
             const auto admitted = AdmittedCodec::decode_admitting(admission_cursor, {{ v.symbol }}, &refused);
 {% if v.refused %}
+            const auto refused_name = {{ v.refused.site.names }}(refused.site);
+            const auto no_chain = static_cast<::SCE::Forge::ChainSite>(static_cast<std::uint32_t>(refused.site) ^ 1u);
             CHECK(!admitted.has_value() && admitted.error() == ::SCE::Forge::CodecError::ChainEntryRefused &&
-                      refused.site.codec != nullptr && std::string_view(refused.site.codec) == "{{ v.refused.codec }}" &&
-                      std::string_view(refused.site.field) == "{{ v.refused.chain }}" && refused.entry == {{ v.refused.entry }}u &&
+                      refused.site == {{ v.refused.site.constant }} && !{{ v.refused.site.names }}(no_chain).has_value() &&
+                      refused_name.has_value() && refused_name->codec == "{{ v.refused.codec }}" &&
+                      refused_name->field == "{{ v.refused.chain }}" && refused.entry == {{ v.refused.entry }}u &&
                       refused.identity == {{ v.refused.identity }}u &&
                       refused.mandatory == {{ "true" if v.refused.mandatory else "false" }} &&
                       refused.why == {{ v.refused.why_symbol }},

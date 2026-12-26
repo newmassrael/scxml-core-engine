@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <cstring>
 #include <optional>
+#include <string_view>
 #include <type_traits>
 #include <variant>
 #include <vector>
@@ -521,16 +522,21 @@ enum class Refusal : std::uint8_t {
 /// with, `std::nullopt` where it read it, the cursor left where it stopped.
 using BodyRead = std::optional<CodecError> (*)(SceCursor &cursor);
 
-/// The chain of a codec, by the codec's name and the chain's field (D6).
-struct ChainSite {
-    const char *codec;
-    const char *field;
-};
+/// The chain an entry belongs to: the number of the chain among the chains of
+/// its document set (docs/adr/0225, D7, sixteenth amendment), which a caller
+/// compares, or matches in a `switch`, with the constant the chain's codec
+/// names it by, `chain_site_of_{field}`. It is a number of its set and of
+/// nothing else: the generator refuses a set two of whose chains are one. It
+/// holds no address, and the names it stands for are the codec's
+/// `chain_site_name`'s to say.
+enum class ChainSite : std::uint32_t {};
 
-/// Whether two sites name one chain.
-[[nodiscard]] inline bool chain_site_eq(ChainSite a, ChainSite b) noexcept {
-    return std::strcmp(a.codec, b.codec) == 0 && std::strcmp(a.field, b.field) == 0;
-}
+/// The names a chain's site stands for: the document name of the codec that
+/// declares the chain, and the id of the chain's field.
+struct ChainSiteName {
+    std::string_view codec;
+    std::string_view field;
+};
 
 /// One identity a chain knows, whole, its mark among its bits (docs/adr/0199,
 /// amendment of 2026-12-10): whether a second entry of it refuses the frame,
@@ -546,12 +552,13 @@ struct KnownIdentity {
 /// table whose every identity a build leaves out (D3) is no empty array; the
 /// range of the carrier an identity is read off, the bit that marks an entry
 /// mandatory, the reserved value where the chain reserves one (`reserved_mask`
-/// zero where it does not), and the byte a body starts at.
+/// zero where it does not), and the byte a body starts at. The shift stands
+/// beside the site, which leaves no gap before an address.
 struct ChainRules {
     ChainSite site;
+    unsigned id_shift;
     const KnownIdentity *known;
     std::size_t known_len;
-    unsigned id_shift;
     std::uint64_t id_mask;
     std::uint64_t mandatory_mask;
     std::uint64_t reserved_mask;
@@ -590,7 +597,7 @@ struct AdmissionSet {
 /// mandatory, why, and the kind its body's codec refused with where that is
 /// why.
 struct RefusedEntry {
-    ChainSite site{nullptr, nullptr};
+    ChainSite site{};
     std::size_t entry = 0;
     std::uint64_t identity = 0;
     bool mandatory = false;
@@ -670,7 +677,7 @@ struct Admission {
         } else {
             BodyRead read = rules.known[at].body;
             for (std::size_t b = 0; b < set.bodies_len; ++b) {
-                if (set.bodies[b].id == id && chain_site_eq(set.bodies[b].site, rules.site)) {
+                if (set.bodies[b].id == id && set.bodies[b].site == rules.site) {
                     read = set.bodies[b].read;
                     break;
                 }

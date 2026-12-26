@@ -1453,8 +1453,10 @@ and a hook asks it one question, which chain this is.
   site is a `uint32_t` (`sce_forge_chain_site_t`), the header of the codec names it by a macro,
   `{CODEC}_{FIELD}_SITE`, which a `switch` takes as a label, and `{codec}_chain_site_name` answers the names of the
   chains of that codec: a C11 set has no module of its own, and a header holds the few chains of one codec, so it
-  compares the site with each. C++ holds the texts in the rules as well, and takes the number by a change of its own.
-  Go, Kotlin, Python and Swift keep the two names: no loader writes their constants.
+  compares the site with each. And C++, whose rules held them too: `::SCE::Forge::ChainSite` is an enumeration over
+  `std::uint32_t`, the struct of the codec names a chain's by a constant, `chain_site_of_{field}`, and its
+  `chain_site_name` answers the names, in the way of C11. Go, Kotlin, Python and Swift keep the two names: no loader
+  writes their constants.
 
 The site was a number once before in this ADR's reasons (docs/adr/0199, D6), and refused: a small integer is not unique
 across codecs generated apart, and a digest is an identity only with a probability. Both hold, and the second is why the
