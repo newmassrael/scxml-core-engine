@@ -298,8 +298,8 @@ fn listed(said: &[Said]) -> Vec<(String, u64, Fact)> {
 /// An account is created as a client of a directory creates one, read, replaced, patched in the
 /// words of such a client, and removed; each answer is the protocol's, and the stream holds what
 /// each request changed of the person: a title is no such change. Red if an answer misses its
-/// entity tag or its location, if a text for a boolean is refused, or if a change nobody follows is
-/// said.
+/// entity tag or its location, if the instant of the last change is the one of the creation, if a
+/// text for a boolean is refused, or if a change nobody follows is said.
 #[test]
 fn an_account_is_created_read_replaced_patched_and_removed() {
     let endpoint = Endpoint::new("provisioning-account");
@@ -345,10 +345,18 @@ fn an_account_is_created_read_replaced_patched_and_removed() {
 
     ada["title"] = json!("Countess");
     ada["displayName"] = json!("Ada, Countess of Lovelace");
+    // The instants are said to the millisecond, so the write that changes one is a later one.
+    std::thread::sleep(Duration::from_millis(5));
     let replaced = endpoint.ask("PUT", &path, &ada);
     assert_eq!(replaced.status, 200, "{replaced:?}");
     assert_eq!(replaced.header("etag"), Some("W/\"2\""));
     assert_eq!(shown(&replaced), ada);
+    let later = &body_of(&replaced)["meta"];
+    assert_eq!(later["created"], meta["created"]);
+    assert!(
+        later["lastModified"].as_str() > meta["lastModified"].as_str(),
+        "{later} after {meta}"
+    );
     let read = endpoint.get(&path);
     assert_eq!(
         (read.status, &read.body, read.header("etag")),
