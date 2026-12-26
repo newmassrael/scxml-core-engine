@@ -113,6 +113,8 @@ jobs:
       uses: ./.github/actions/compile-cache
 
     - name: Build each package with its declared rust-version
+      env:
+        SCE_GATE_NO_FAIL_FAST: "1"
       run: scripts/gate rust-version
 
     # What the compile cache answered of this job, and what it could not

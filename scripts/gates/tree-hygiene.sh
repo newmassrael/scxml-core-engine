@@ -299,139 +299,146 @@ hygiene_part() {
     sce_gate_tested --log "$HYGIENE_LOG" -- "${command[@]}"
 }
 
-hygiene_part cargo test -p sce-build --features cli,ffi ${SCE_GATE_NO_FAIL_FAST:+--no-fail-fast} \
-    --test a_standard_named_in_code_is_one_sce_implements \
-    --test a_declared_attribute_must_reach_the_ir \
-    --test a_deployment_annotation_is_not_the_document \
-    --test a_line_that_opens_a_block_carries_its_word \
-    --test a_page_in_any_shape_normalises_to_the_canonical_one \
-    --test a_rendering_reads_back_as_the_same_document \
-    --test a_rendering_shows_the_literal_the_author_wrote \
-    --test an_action_uses_only_the_fields_its_tag_declares \
-    --test the_analyzer_declares_which_fields_it_writes \
-    --test transition_action_annotations \
-    --test b9_drift_detection \
-    --test a_value_written_into_a_string_literal_is_escaped \
-    --test codegen_depfile_coverage \
-    --test spec_citations_carry_no_line_numbers \
-    --test an_identifier_is_checked_against_the_grammar_w3c_gives_it \
-    --test a_name_the_generated_code_spells_is_a_code_identifier \
-    --test a_forge_document_never_declares_one_name_twice \
-    --test a_machine_whose_state_has_no_bound_is_refused \
-    --test an_sce_attribute_nothing_reads_is_refused_not_ignored \
-    --test an_scxml_attribute_outside_the_standard_is_refused \
-    --test an_scxml_child_outside_its_content_model_is_refused \
-    --test non_latin_prose_declares_why_it_is_here \
-    --test the_licence_expression_names_its_exception_as_an_addition \
-    --test ffi_header_parity \
-    --test roadmap_marker_gate \
-    --test scope_terminology \
-    --test spec_surface_registration \
-    --test workflow_trigger_coverage \
-    --test a_transitions_enabling_events_are_the_rows_its_event_enum_numbers \
-    --test the_class_walker_runs_as_the_general_interpreter_does \
-    --test the_effect_plan_does_what_the_class_walker_does \
-    --test hook_ci_parity \
-    --test the_restricted_term_gate_runs_each_pattern_once \
-    --test build_jobs_has_one_owner \
-    --test codegen_binary_resolution \
-    --test cmake_option_guard_scope \
-    --test the_conformance_cmake_route_declares_what_the_generator_plans \
-    --test no_file_keeps_a_copy_of_the_w3c_registry \
-    --test configuration_rules_cite_their_clause \
-    --test gate_registry_contract \
-    --test committed_sourcemap_drift \
-    --test diagnostic_corpus_schema \
-    --test diagnostic_fix_is_applicable \
-    --test sourced_scripts_are_tracked \
-    --test sourcemap_symbol_markers \
-    --test forge_document_name_is_the_stem \
-    --test test_result_gating \
-    --test ledger_symbol_axis_reach \
-    --test integration_stem_registration \
-    --test datamodel_read_accessor \
-    --test ecmascript_semantics \
-    --test ecmascript_acceptance_parity \
-    --test scope_obligation \
-    --test lowering_decision_ledger \
-    --test cli_expression_refusal \
-    --test cli_feature_gating \
-    --test cli_guard_emission \
-    --test cli_lint_sweep \
-    --test mutation_rounds_selection \
-    --test mutation_corpus_fits_its_lane \
-    --test mutation_round_survives_the_next_push \
-    --test ci_supersession_policy \
-    --test mesh_rpc_backend_contract \
-    --test ecma262_scoreboard_contract \
-    --test script_engine_language_parity \
-    --test the_pin_is_read_from_one_place \
-    --test every_annotated_document_is_accounted_for \
-    --test script_engine_census \
-    --test hybrid_stubs_are_written_only_by_the_generator \
-    --test a_regeneration_removes_what_it_no_longer_writes \
-    --test a_tree_that_is_not_committed_is_in_no_commit \
-    --test a_cpp_test_unit_compiles_a_bounded_number_of_machines \
-    --test a_documents_tables_are_its_tree_in_document_order \
-    --test the_cpp_rows_are_the_c11_rows \
-    --test a_workflow_names_the_image_it_runs_on \
-    --test a_pipeline_has_no_reader_that_leaves_early \
-    --test no_workflow_installs_a_package_at_job_time \
-    --test an_adr_is_titled_by_a_number_no_other_adr_has \
-    --test the_bazel_trial_declares_what_the_generator_writes \
-    --test the_generator_works_within_half_of_its_stack \
-    || sce_gate_fail "tree-wide hygiene gates"
+part_targets() {
+    hygiene_part cargo test -p sce-build --features cli,ffi ${SCE_GATE_NO_FAIL_FAST:+--no-fail-fast} \
+        --test a_standard_named_in_code_is_one_sce_implements \
+        --test a_declared_attribute_must_reach_the_ir \
+        --test a_deployment_annotation_is_not_the_document \
+        --test a_line_that_opens_a_block_carries_its_word \
+        --test a_page_in_any_shape_normalises_to_the_canonical_one \
+        --test a_rendering_reads_back_as_the_same_document \
+        --test a_rendering_shows_the_literal_the_author_wrote \
+        --test an_action_uses_only_the_fields_its_tag_declares \
+        --test the_analyzer_declares_which_fields_it_writes \
+        --test transition_action_annotations \
+        --test b9_drift_detection \
+        --test a_value_written_into_a_string_literal_is_escaped \
+        --test codegen_depfile_coverage \
+        --test spec_citations_carry_no_line_numbers \
+        --test an_identifier_is_checked_against_the_grammar_w3c_gives_it \
+        --test a_name_the_generated_code_spells_is_a_code_identifier \
+        --test a_forge_document_never_declares_one_name_twice \
+        --test a_machine_whose_state_has_no_bound_is_refused \
+        --test an_sce_attribute_nothing_reads_is_refused_not_ignored \
+        --test an_scxml_attribute_outside_the_standard_is_refused \
+        --test an_scxml_child_outside_its_content_model_is_refused \
+        --test non_latin_prose_declares_why_it_is_here \
+        --test the_licence_expression_names_its_exception_as_an_addition \
+        --test ffi_header_parity \
+        --test roadmap_marker_gate \
+        --test scope_terminology \
+        --test spec_surface_registration \
+        --test workflow_trigger_coverage \
+        --test a_transitions_enabling_events_are_the_rows_its_event_enum_numbers \
+        --test the_class_walker_runs_as_the_general_interpreter_does \
+        --test the_effect_plan_does_what_the_class_walker_does \
+        --test hook_ci_parity \
+        --test the_restricted_term_gate_runs_each_pattern_once \
+        --test build_jobs_has_one_owner \
+        --test codegen_binary_resolution \
+        --test cmake_option_guard_scope \
+        --test the_conformance_cmake_route_declares_what_the_generator_plans \
+        --test no_file_keeps_a_copy_of_the_w3c_registry \
+        --test configuration_rules_cite_their_clause \
+        --test gate_registry_contract \
+        --test committed_sourcemap_drift \
+        --test diagnostic_corpus_schema \
+        --test diagnostic_fix_is_applicable \
+        --test sourced_scripts_are_tracked \
+        --test sourcemap_symbol_markers \
+        --test forge_document_name_is_the_stem \
+        --test test_result_gating \
+        --test ledger_symbol_axis_reach \
+        --test integration_stem_registration \
+        --test datamodel_read_accessor \
+        --test ecmascript_semantics \
+        --test ecmascript_acceptance_parity \
+        --test scope_obligation \
+        --test lowering_decision_ledger \
+        --test cli_expression_refusal \
+        --test cli_feature_gating \
+        --test cli_guard_emission \
+        --test cli_lint_sweep \
+        --test mutation_rounds_selection \
+        --test mutation_corpus_fits_its_lane \
+        --test mutation_round_survives_the_next_push \
+        --test ci_supersession_policy \
+        --test mesh_rpc_backend_contract \
+        --test ecma262_scoreboard_contract \
+        --test script_engine_language_parity \
+        --test the_pin_is_read_from_one_place \
+        --test every_annotated_document_is_accounted_for \
+        --test script_engine_census \
+        --test hybrid_stubs_are_written_only_by_the_generator \
+        --test a_regeneration_removes_what_it_no_longer_writes \
+        --test a_tree_that_is_not_committed_is_in_no_commit \
+        --test a_cpp_test_unit_compiles_a_bounded_number_of_machines \
+        --test a_documents_tables_are_its_tree_in_document_order \
+        --test the_cpp_rows_are_the_c11_rows \
+        --test a_workflow_names_the_image_it_runs_on \
+        --test a_pipeline_has_no_reader_that_leaves_early \
+        --test no_workflow_installs_a_package_at_job_time \
+        --test an_adr_is_titled_by_a_number_no_other_adr_has \
+        --test the_bazel_trial_declares_what_the_generator_writes \
+        --test the_generator_works_within_half_of_its_stack \
+        || sce_gate_fail "tree-wide hygiene gates"
 
-# What this part ran, for the lane's last job to hold beside the other parts'
-# (`ctest_shards.py verify`): a target counts when cargo started its binary,
-# and one cargo never started fails the part here rather than reading as a pass.
-if [[ -n "$SHARD_PLAN" ]]; then
-    ran=0
-    missing=()
-    for unit in ${SHARD_UNITS[@]+"${SHARD_UNITS[@]}"}; do
-        if grep -qE "Running.* tests/${unit#test }(\.rs|/main\.rs) \(" "$HYGIENE_LOG"; then
-            ran=$((ran + 1))
-        else
-            missing+=("$unit")
+    # What this part ran, for the lane's last job to hold beside the other parts'
+    # (`ctest_shards.py verify`): a target counts when cargo started its binary,
+    # and one cargo never started fails the part here rather than reading as a pass.
+    if [[ -n "$SHARD_PLAN" ]]; then
+        ran=0
+        missing=()
+        for unit in ${SHARD_UNITS[@]+"${SHARD_UNITS[@]}"}; do
+            if grep -qE "Running.* tests/${unit#test }(\.rs|/main\.rs) \(" "$HYGIENE_LOG"; then
+                ran=$((ran + 1))
+            else
+                missing+=("$unit")
+            fi
+        done
+        if (( ${#missing[@]} > 0 )); then
+            sce_gate_fail "cargo started no binary for ${#missing[@]} target(s) of shard $SCE_TREE_HYGIENE_SHARD: ${missing[*]}"
         fi
-    done
-    if (( ${#missing[@]} > 0 )); then
-        sce_gate_fail "cargo started no binary for ${#missing[@]} target(s) of shard $SCE_TREE_HYGIENE_SHARD: ${missing[*]}"
+        python3 scripts/lib/ctest_shards.py report --out "$SHARD_PLAN" --executed "$ran" --disabled 0
+        sce_gate_step "shard $SCE_TREE_HYGIENE_SHARD: $ran target(s) ran and passed"
     fi
-    python3 scripts/lib/ctest_shards.py report --out "$SHARD_PLAN" --executed "$ran" --disabled 0
-    sce_gate_step "shard $SCE_TREE_HYGIENE_SHARD: $ran target(s) ran and passed"
-    if (( SHARD_INDEX != 1 )); then
-        sce_gate_judged "the checks that are no cargo target are shard 1's"
-    fi
-fi
+}
 
 # The pre-push hook exempts a bx landing queue's ref by what it holds, never by
 # its name alone (tools/git-hooks/bx-land-refs.sh): the test builds a repository
 # of each case, a commit of this repository pushed under a queue's name among them.
-bash tools/git-hooks/test-bx-land-refs.sh \
-    || sce_gate_fail "the pre-push hook's judgement of bx landing refs"
+part_bx_land_refs() {
+    bash tools/git-hooks/test-bx-land-refs.sh \
+        || sce_gate_fail "the pre-push hook's judgement of bx landing refs"
+}
 
 # An update to main is judged as a landing (`--landing`, no skip a pass), and
 # the hook hands bx's status through as it came: the landing queue's integrator
 # lands an item only on 0, so a 2 (a unit not measured) read as 0 would land it
 # unjudged (tools/git-hooks/prepush-gates.sh). The test runs the whole hook on a
 # repository it makes, with a stand-in bx and a stand-in runner.
-bash tools/git-hooks/test-prepush-gates.sh \
-    || sce_gate_fail "the pre-push hook's selection for main, or the status it hands through"
+part_prepush_gates() {
+    bash tools/git-hooks/test-prepush-gates.sh \
+        || sce_gate_fail "the pre-push hook's selection for main, or the status it hands through"
+}
 
 # A commit that moves the anchor a mutation case quotes is refused at that
 # commit, naming the casefile and the anchor (pre-commit Stage 5, the
 # `--staged` mode of scripts/gates/mutation-cases.sh). The test builds a
 # repository of a small corpus and runs the stage and the whole hook on it.
-bash tools/git-hooks/test-mutation-anchors-staged.sh \
-    || sce_gate_fail "the commit hook's refusal of a commit that moves a mutation anchor"
+part_mutation_anchors() {
+    bash tools/git-hooks/test-mutation-anchors-staged.sh \
+        || sce_gate_fail "the commit hook's refusal of a commit that moves a mutation anchor"
+}
 
 # A commit is asked the cheap text gates its submission would be, over what it
 # will hold and not over the checkout (pre-commit Stage 6, the `--staged` mode
 # of tools/git-hooks/submission_gates.py). The test commits through the real
 # hook on a repository it makes, with two gates of its own.
-bash tools/git-hooks/test-submission-gates-staged.sh \
-    || sce_gate_fail "the commit hook's asking of the gates a submission asks"
+part_submission_gates() {
+    bash tools/git-hooks/test-submission-gates-staged.sh \
+        || sce_gate_fail "the commit hook's asking of the gates a submission asks"
+}
 
 # A commit that changes what a formal check says beside anything but documents,
 # or names no reason in a bullet `- Spec: <why>`, is refused at that commit by
@@ -443,7 +450,15 @@ bash tools/git-hooks/test-submission-gates-staged.sh \
 # one and builds nothing (`sce_codegen_current`); none found is no verdict.
 # shellcheck source=scripts/lib/sce_codegen.sh
 source "$SCE_REPO_ROOT/scripts/lib/sce_codegen.sh"
-isolation_codegen="$(sce_codegen_current "$SCE_REPO_ROOT")" \
-    || sce_gate_cannot_run "the cargo test above left no sce-codegen built from these sources for the commit hook's formal isolation test"
-SCE_CODEGEN="$isolation_codegen" bash tools/git-hooks/test-formal-isolation-commit.sh \
-    || sce_gate_fail "the commit hook's refusal of a commit that changes a formal check beside code or without its reason"
+part_formal_isolation() {
+    isolation_codegen="$(sce_codegen_current "$SCE_REPO_ROOT")" \
+        || sce_gate_cannot_run "the cargo test above left no sce-codegen built from these sources for the commit hook's formal isolation test"
+    SCE_CODEGEN="$isolation_codegen" bash tools/git-hooks/test-formal-isolation-commit.sh \
+        || sce_gate_fail "the commit hook's refusal of a commit that changes a formal check beside code or without its reason"
+}
+
+sce_gate_parts targets
+if [[ -n "$SHARD_PLAN" ]] && (( SHARD_INDEX != 1 )); then
+    sce_gate_judged "the checks that are no cargo target are shard 1's"
+fi
+sce_gate_parts bx_land_refs prepush_gates mutation_anchors submission_gates formal_isolation

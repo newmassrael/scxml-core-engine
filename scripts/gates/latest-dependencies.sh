@@ -56,17 +56,22 @@ sce_gate_step "Cargo.lock moved to the newest compatible release of each depende
 cargo update \
     || sce_gate_cannot_run "cargo update could not resolve the newest compatible releases"
 
-sce_gate_step "every target checked against them, every rustc warning denied"
-sce_gate_tested -- cargo check --workspace --all-targets --features "$SCE_WORKSPACE_SUITE_FEATURES" \
-    --target-dir "$target_dir" \
-    || sce_gate_fail "cargo check --workspace --all-targets --features $SCE_WORKSPACE_SUITE_FEATURES, newest compatible dependencies"
-
-# The unit tests are linked, so they are built without debug information, as
-# the lane that runs the whole suite builds them (rust-workspace-tests.yml).
-export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
+part_check() {
+    sce_gate_step "every target checked against them, every rustc warning denied"
+    sce_gate_tested -- cargo check --workspace --all-targets --features "$SCE_WORKSPACE_SUITE_FEATURES" \
+        --target-dir "$target_dir" \
+        || sce_gate_fail "cargo check --workspace --all-targets --features $SCE_WORKSPACE_SUITE_FEATURES, newest compatible dependencies"
+}
 
 # Every failure and not the first alone, at which `cargo test` ends and says
 # nothing of the crates after it: nobody waits here for the first, and the next
 # run is a week away.
-sce_gate_run_suite "the unit tests, newest compatible dependencies" \
-    cargo test --workspace --lib --bins --no-fail-fast --features "$SCE_WORKSPACE_SUITE_FEATURES" --target-dir "$target_dir"
+part_unit_tests() {
+    # The unit tests are linked, so they are built without debug information, as
+    # the lane that runs the whole suite builds them (rust-workspace-tests.yml).
+    export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
+    sce_gate_run_suite "the unit tests, newest compatible dependencies" \
+        cargo test --workspace --lib --bins --no-fail-fast --features "$SCE_WORKSPACE_SUITE_FEATURES" --target-dir "$target_dir"
+}
+
+sce_gate_parts check unit_tests

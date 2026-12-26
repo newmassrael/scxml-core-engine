@@ -67,8 +67,9 @@ fi
 
 source "$SCE_REPO_ROOT/scripts/lib/rust_toolchains.sh"
 
-for version in $(cut -f1 <<<"$declarations" | sort -uV); do
-    packages=()
+# The packages that declare one version, checked with its release.
+check_declared() {
+    local version="$1" packages=() declared name release
     while IFS=$'\t' read -r declared name; do
         [[ "$declared" == "$version" ]] && packages+=(-p "$name")
     done <<<"$declarations"
@@ -79,4 +80,8 @@ for version in $(cut -f1 <<<"$declarations" | sort -uV); do
     RUSTFLAGS="--cap-lints warn" PATH="$SCE_GATE_RUST_BIN:$PATH" cargo check --locked --lib --bins \
         --target-dir "target/rust-version/$version" "${packages[@]}" \
         || sce_gate_fail "a package that declares rust-version $version does not build with Rust $release"
+}
+
+for version in $(cut -f1 <<<"$declarations" | sort -uV); do
+    sce_gate_part "$version" check_declared "$version"
 done

@@ -135,7 +135,7 @@ provide_the_nightly_of_the_goldens() {
 # nothing of another crate, so the crate alone is compiled again. Its library
 # holds no test, which is what naming the targets leaves out; `hook_ci_parity`
 # holds that, the names and the features.
-product_line_sets() {
+part_product_line_sets() {
     local features named unit tests=()
     named="$(python3 scripts/lib/workspace_shards.py --features "$SCE_WORKSPACE_SUITE_FEATURES" \
         --package sce-feature-conformance --all)" \
@@ -148,10 +148,35 @@ product_line_sets() {
     # Naming no target selects every one of the workspace.
     (( ${#tests[@]} )) || sce_gate_cannot_run "sce-feature-conformance has no test target to run"
     for features in session-unicast session-unicast-accept; do
-        sce_gate_run_suite "the feature conformance suite under $features" \
+        sce_gate_part "$features" \
+            sce_gate_run_suite "the feature conformance suite under $features" \
             cargo test --workspace --features "$SCE_WORKSPACE_SUITE_FEATURES,sce-feature-conformance/$features" \
             ${SCE_GATE_NO_FAIL_FAST:+--no-fail-fast} "${tests[@]}"
     done
+}
+
+# `sce-rust-mesh/wss`: the WebSocket binding's tests open real sockets on
+# loopback, and they sit behind a non-default feature the sweep must ask for.
+part_suite() {
+    sce_gate_run_suite "the workspace suite" \
+        cargo test --workspace --features "$SCE_WORKSPACE_SUITE_FEATURES" ${SCE_GATE_NO_FAIL_FAST:+--no-fail-fast}
+}
+
+# What a shard runs of the sweep, below: the targets it holds, and with the core
+# the doc tests and the examples.
+part_shard_targets() {
+    sce_gate_run_suite "the workspace suite, shard $SCE_WORKSPACE_SHARD" \
+        cargo test --workspace --features "$SCE_WORKSPACE_SUITE_FEATURES" ${SCE_GATE_NO_FAIL_FAST:+--no-fail-fast} "${selection[@]}"
+}
+part_doc_tests() {
+    sce_gate_run_suite "the workspace doc tests" \
+        cargo test --workspace --features "$SCE_WORKSPACE_SUITE_FEATURES" ${SCE_GATE_NO_FAIL_FAST:+--no-fail-fast} --doc
+}
+# In the profile the unsharded sweep builds them in: a build of another profile
+# compiles the generator's library once more, for no example's sake.
+part_examples() {
+    sce_gate_tested -- cargo build --profile test --workspace --features "$SCE_WORKSPACE_SUITE_FEATURES" --examples \
+        || sce_gate_fail "cargo build --profile test --workspace --features $SCE_WORKSPACE_SUITE_FEATURES --examples"
 }
 
 # ONE SHARD OF THE SUITE, when `SCE_WORKSPACE_SHARD=k/N` asks for one: the CI
@@ -189,27 +214,14 @@ if [[ -n "${SCE_WORKSPACE_SHARD:-}" ]]; then
         provide_the_nightly_of_the_goldens
     fi
     if (( ${#selection[@]} )); then
-        sce_gate_run_suite "the workspace suite, shard $SCE_WORKSPACE_SHARD" \
-            cargo test --workspace --features "$SCE_WORKSPACE_SUITE_FEATURES" ${SCE_GATE_NO_FAIL_FAST:+--no-fail-fast} "${selection[@]}"
+        sce_gate_parts shard_targets
     fi
     if (( core )); then
-        sce_gate_run_suite "the workspace doc tests" \
-            cargo test --workspace --features "$SCE_WORKSPACE_SUITE_FEATURES" ${SCE_GATE_NO_FAIL_FAST:+--no-fail-fast} --doc
-        # In the profile the unsharded sweep builds them in: a build of another
-        # profile compiles the generator's library once more, for no example's
-        # sake.
-        sce_gate_tested -- cargo build --profile test --workspace --features "$SCE_WORKSPACE_SUITE_FEATURES" --examples \
-            || sce_gate_fail "cargo build --profile test --workspace --features $SCE_WORKSPACE_SUITE_FEATURES --examples"
-        product_line_sets
+        sce_gate_parts doc_tests examples product_line_sets
     fi
     sce_gate_judged "shard $SCE_WORKSPACE_SHARD ran and passed"
 fi
 
 provide_the_nightly_of_the_goldens
 
-# `sce-rust-mesh/wss`: the WebSocket binding's tests open real sockets on
-# loopback, and they sit behind a non-default feature the sweep must ask for.
-sce_gate_run_suite "the workspace suite" \
-    cargo test --workspace --features "$SCE_WORKSPACE_SUITE_FEATURES" ${SCE_GATE_NO_FAIL_FAST:+--no-fail-fast}
-
-product_line_sets
+sce_gate_parts suite product_line_sets

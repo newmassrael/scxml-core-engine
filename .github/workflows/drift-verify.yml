@@ -158,6 +158,8 @@ jobs:
     # (docs/SCE_CODEGEN_DETERMINISM.md §9); the gate runs in the host image,
     # which carries it.
     - name: Verify drift suites (B9 + §5.O sourcemap)
+      env:
+        SCE_GATE_NO_FAIL_FAST: "1"
       run: scripts/gate drift-suites
 
     # What the compile cache answered of this job, and what it could not

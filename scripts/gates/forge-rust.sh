@@ -41,31 +41,38 @@ BROADCAST_HISTORIES="$SCE_REPO_ROOT/target/broadcast-histories/rust"
 rm -rf "$BROADCAST_HISTORIES"
 mkdir -p "$BROADCAST_HISTORIES"
 
-sce_gate_tested -- env SCE_QUEUE_HISTORY_DIR="$QUEUE_HISTORIES" \
-    SCE_BROADCAST_HISTORY_DIR="$BROADCAST_HISTORIES" \
-    cargo test --release -p sce-forge-conformance --features alloc ${SCE_GATE_NO_FAIL_FAST:+--no-fail-fast} \
-    || sce_gate_fail "Rust forge conformance"
+part_conformance() {
+    sce_gate_tested -- env SCE_QUEUE_HISTORY_DIR="$QUEUE_HISTORIES" \
+        SCE_BROADCAST_HISTORY_DIR="$BROADCAST_HISTORIES" \
+        cargo test --release -p sce-forge-conformance --features alloc ${SCE_GATE_NO_FAIL_FAST:+--no-fail-fast} \
+        || sce_gate_fail "Rust forge conformance"
+    sce_gate_parts queue_histories broadcast_histories
+}
 
 # Ten shapes are recorded (four Lamport capacities and six SCQ shapes). A glob
 # that matched nothing would hand the command a literal pattern and fail, but a
 # run that recorded three of ten would pass, so the count is held as well.
-shopt -s nullglob
-queue_histories=("$QUEUE_HISTORIES"/*.json)
-shopt -u nullglob
-(( ${#queue_histories[@]} >= 10 )) \
-    || sce_gate_fail "Rust queue histories: ${#queue_histories[@]} written, expected at least 10"
-"$(sce_codegen_require "$SCE_REPO_ROOT")" check-queue-history "${queue_histories[@]}" \
-    || sce_gate_fail "Rust queue histories are not linearizable"
+part_queue_histories() {
+    shopt -s nullglob
+    queue_histories=("$QUEUE_HISTORIES"/*.json)
+    shopt -u nullglob
+    (( ${#queue_histories[@]} >= 10 )) \
+        || sce_gate_fail "Rust queue histories: ${#queue_histories[@]} written, expected at least 10"
+    "$(sce_codegen_require "$SCE_REPO_ROOT")" check-queue-history "${queue_histories[@]}" \
+        || sce_gate_fail "Rust queue histories are not linearizable"
+}
 
 # Five shapes are recorded (two and four slots, readers opened at the oldest, at
 # the head and at the first entry). The count is held for the reason the queue's is.
-shopt -s nullglob
-broadcast_histories=("$BROADCAST_HISTORIES"/*.json)
-shopt -u nullglob
-(( ${#broadcast_histories[@]} >= 5 )) \
-    || sce_gate_fail "Rust broadcast-log histories: ${#broadcast_histories[@]} written, expected at least 5"
-"$(sce_codegen_require "$SCE_REPO_ROOT")" check-broadcast-history "${broadcast_histories[@]}" \
-    || sce_gate_fail "Rust broadcast-log histories are not linearizable"
+part_broadcast_histories() {
+    shopt -s nullglob
+    broadcast_histories=("$BROADCAST_HISTORIES"/*.json)
+    shopt -u nullglob
+    (( ${#broadcast_histories[@]} >= 5 )) \
+        || sce_gate_fail "Rust broadcast-log histories: ${#broadcast_histories[@]} written, expected at least 5"
+    "$(sce_codegen_require "$SCE_REPO_ROOT")" check-broadcast-history "${broadcast_histories[@]}" \
+        || sce_gate_fail "Rust broadcast-log histories are not linearizable"
+}
 
 # The queue runtime's loom models (SCE Protocol-Synthesis RFC §synth-5-P,
 # verification layer 3). They build only under `--cfg loom` and the target is
@@ -74,12 +81,14 @@ shopt -u nullglob
 # casefiles `an_spsc_queue_orders_every_slot_hand_over.cases` and
 # `an_scq_queue_orders_every_index_hand_over.cases` spell one command each,
 # and `target/loom` keeps the cfg from invalidating the release build above.
-sce_gate_tested -- cargo test --release -p sce-forge-runtime --target-dir target/loom \
-    --config 'build.rustflags=["--cfg","loom"]' ${SCE_GATE_NO_FAIL_FAST:+--no-fail-fast} \
-    --test loom_queue_spsc --test loom_queue_scq --test loom_queue_lscq \
-    --test loom_queue_lscq_race --test loom_queue_locked --test loom_queue_wait \
-    --test loom_broadcast_log --test loom_broadcast_log_narrow \
-    || sce_gate_fail "Rust forge queue and broadcast-log loom models"
+part_loom_models() {
+    sce_gate_tested -- cargo test --release -p sce-forge-runtime --target-dir target/loom \
+        --config 'build.rustflags=["--cfg","loom"]' ${SCE_GATE_NO_FAIL_FAST:+--no-fail-fast} \
+        --test loom_queue_spsc --test loom_queue_scq --test loom_queue_lscq \
+        --test loom_queue_lscq_race --test loom_queue_locked --test loom_queue_wait \
+        --test loom_broadcast_log --test loom_broadcast_log_narrow \
+        || sce_gate_fail "Rust forge queue and broadcast-log loom models"
+}
 
 # The Rust runtime's bounded inbox queue under loom (docs/adr/0147, D5): the
 # models beside the queue in `backends/rust/runtime/src/inbox/ring.rs`, built
@@ -87,10 +96,12 @@ sce_gate_tested -- cargo test --release -p sce-forge-runtime --target-dir target
 # the same target directory as the forge queues' above, and the command the
 # casefile `a_bounded_inbox_ring_orders_every_slot_hand_over_rust.cases` spells.
 # The GenMC lane reads C, so this is what checks the Rust ring's atomics.
-sce_gate_tested -- cargo test --release -p sce-rust-runtime --target-dir target/loom \
-    --config 'build.rustflags=["--cfg","loom"]' \
-    --test loom_inbox_ring \
-    || sce_gate_fail "Rust bounded inbox queue loom models"
+part_loom_inbox() {
+    sce_gate_tested -- cargo test --release -p sce-rust-runtime --target-dir target/loom \
+        --config 'build.rustflags=["--cfg","loom"]' \
+        --test loom_inbox_ring \
+        || sce_gate_fail "Rust bounded inbox queue loom models"
+}
 
 # The session pool's locks, stop flags and reader's mark under loom (docs/adr/0115,
 # D13; docs/adr/0116, D5; docs/adr/0113, D4 and D6): the models `loom_models` of
@@ -100,13 +111,15 @@ sce_gate_tested -- cargo test --release -p sce-rust-runtime --target-dir target/
 # command the casefile `a_session_pool_decides_its_stop_with_its_table_held_rust.cases`
 # spells. A name no test answers to would pass with nothing run, so each model
 # the module declares is held to have passed (scripts/lib/module_tests.sh).
-pool_loom_log="$(mktemp)"
-sce_gate_on_exit "rm -f '$pool_loom_log'"
-sce_gate_tested --log "$pool_loom_log" -- cargo test --release -p sce-rust-mesh --target-dir target/loom \
-    --config 'build.rustflags=["--cfg","loom"]' \
-    --lib pool::tests::loom_models \
-    || sce_gate_fail "Rust session pool loom models"
-sce_gate_module_tests_passed "$pool_loom_log" backends/rust/mesh/src/pool.rs pool::tests::loom_models
+part_loom_pool() {
+    pool_loom_log="$(mktemp)"
+    sce_gate_on_exit "rm -f '$pool_loom_log'"
+    sce_gate_tested --log "$pool_loom_log" -- cargo test --release -p sce-rust-mesh --target-dir target/loom \
+        --config 'build.rustflags=["--cfg","loom"]' \
+        --lib pool::tests::loom_models \
+        || sce_gate_fail "Rust session pool loom models"
+    sce_gate_module_tests_passed "$pool_loom_log" backends/rust/mesh/src/pool.rs pool::tests::loom_models
+}
 
 # The queue runtime under Miri and ThreadSanitizer (RFC §synth-5-P,
 # verification layer 5). Both need a nightly, and a floating `nightly` would
@@ -126,17 +139,25 @@ sce_gate_module_tests_passed "$pool_loom_log" backends/rust/mesh/src/pool.rs poo
 # lib.sh says why). Its `bin/` goes first on PATH for the commands below and
 # for none above, so cargo, cargo-miri and rustc are the nightly's own.
 source "$SCE_REPO_ROOT/scripts/lib/queue_sanitizer.sh"
-sce_gate_step "queue runtime under Miri and ThreadSanitizer"
-sce_gate_require_rust "$QUEUE_SANITIZER_NIGHTLY"
-NIGHTLY_PATH="$SCE_GATE_RUST_BIN:$PATH"
-sce_gate_tested -- env PATH="$NIGHTLY_PATH" cargo miri test -p sce-forge-runtime --lib queue:: \
-    || sce_gate_fail "Rust forge queue unit tests under Miri"
+part_nightly() {
+    sce_gate_step "queue runtime under Miri and ThreadSanitizer"
+    sce_gate_require_rust "$QUEUE_SANITIZER_NIGHTLY"
+    NIGHTLY_PATH="$SCE_GATE_RUST_BIN:$PATH"
+    sce_gate_parts miri_queue miri_queue_threads miri_broadcast miri_broadcast_threads \
+        miri_hooks miri_codec_lists miri_codec_table miri_list_by_value tsan_queue_threads
+}
+part_miri_queue() {
+    sce_gate_tested -- env PATH="$NIGHTLY_PATH" cargo miri test -p sce-forge-runtime --lib queue:: \
+        || sce_gate_fail "Rust forge queue unit tests under Miri"
+}
 # Several seeds, because Miri's weak-memory emulation picks which store a load
 # sees from the seed and one seed explores one choice.
-sce_gate_tested -- env MIRIFLAGS="-Zmiri-many-seeds=0..8" \
-    PATH="$NIGHTLY_PATH" cargo miri test -p sce-forge-runtime \
-    --test queue_threads \
-    || sce_gate_fail "Rust forge queue threads under Miri"
+part_miri_queue_threads() {
+    sce_gate_tested -- env MIRIFLAGS="-Zmiri-many-seeds=0..8" \
+        PATH="$NIGHTLY_PATH" cargo miri test -p sce-forge-runtime \
+        --test queue_threads \
+        || sce_gate_fail "Rust forge queue threads under Miri"
+}
 # The bounded broadcast log (ADR 0062 section 6, layer 5), under Miri alone. Every
 # access to one of its slots is an atomic one, so ThreadSanitizer has no plain
 # access to find a race on and would report nothing about a weakened order: it is
@@ -148,12 +169,16 @@ sce_gate_tested -- env MIRIFLAGS="-Zmiri-many-seeds=0..8" \
 # `broadcast_log::`: the algorithm is written once in `broadcast_log_core`, over the
 # width of the stamp, and the filter must reach its unit tests and the narrow row's
 # as well as the 64-bit alias's.
-sce_gate_tested -- env PATH="$NIGHTLY_PATH" cargo miri test -p sce-forge-runtime --lib broadcast_log \
-    || sce_gate_fail "Rust forge broadcast log unit tests under Miri"
-sce_gate_tested -- env MIRIFLAGS="-Zmiri-many-seeds=0..8" \
-    PATH="$NIGHTLY_PATH" cargo miri test -p sce-forge-runtime \
-    --test broadcast_log_threads \
-    || sce_gate_fail "Rust forge broadcast log threads under Miri"
+part_miri_broadcast() {
+    sce_gate_tested -- env PATH="$NIGHTLY_PATH" cargo miri test -p sce-forge-runtime --lib broadcast_log \
+        || sce_gate_fail "Rust forge broadcast log unit tests under Miri"
+}
+part_miri_broadcast_threads() {
+    sce_gate_tested -- env MIRIFLAGS="-Zmiri-many-seeds=0..8" \
+        PATH="$NIGHTLY_PATH" cargo miri test -p sce-forge-runtime \
+        --test broadcast_log_threads \
+        || sce_gate_fail "Rust forge broadcast log threads under Miri"
+}
 # The engine's dispatch of a policy's hooks (docs/adr/0131), under Miri with the
 # same pinned nightly. A hook is handed the policy and the engine's state, two
 # fields borrowed apart; the dispatch that handed it a `&mut` of the policy
@@ -161,9 +186,11 @@ sce_gate_tested -- env MIRIFLAGS="-Zmiri-many-seeds=0..8" \
 # the first entry of every machine, and `cargo test` passes it. Here because
 # this gate is the one that holds the nightly with Miri, and its trigger
 # (`backends/rust/**`) covers the runtime the test reads.
-sce_gate_tested -- env PATH="$NIGHTLY_PATH" cargo miri test -p sce-rust-runtime \
-    --test a_hook_borrows_the_policy_and_the_engine_state_apart \
-    || sce_gate_fail "Rust engine hook dispatch under Miri"
+part_miri_hooks() {
+    sce_gate_tested -- env PATH="$NIGHTLY_PATH" cargo miri test -p sce-rust-runtime \
+        --test a_hook_borrows_the_policy_and_the_engine_state_apart \
+        || sce_gate_fail "Rust engine hook dispatch under Miri"
+}
 # The lists a profile holds a codec's list in (the language's list, docs/adr/0180
 # D2), as the codec runtime pushes into them, removes from them and projects
 # them, under Miri with the same pinned nightly: an entry moved as its bytes is
@@ -171,9 +198,11 @@ sce_gate_tested -- env PATH="$NIGHTLY_PATH" cargo miri test -p sce-rust-runtime 
 # them, held aligned, and keeps the provenance of what it borrows, or Miri
 # reports the access. `cargo test` sees a double drop only where a test counts
 # drops, and a misaligned or provenance-less read not at all.
-sce_gate_tested -- env PATH="$NIGHTLY_PATH" cargo miri test -p sce-forge-runtime \
-    --features alloc --lib held_list:: \
-    || sce_gate_fail "Rust forge codec lists under Miri"
+part_miri_codec_lists() {
+    sce_gate_tested -- env PATH="$NIGHTLY_PATH" cargo miri test -p sce-forge-runtime \
+        --features alloc --lib held_list:: \
+        || sce_gate_fail "Rust forge codec lists under Miri"
+}
 # The interpreter over a codec's table (docs/adr/0180, D8): its unit tests,
 # over tables and `#[repr(C)]` types written by hand, read and write a value
 # through raw places at the offsets its table states. Every row form, a refusal
@@ -181,22 +210,30 @@ sce_gate_tested -- env PATH="$NIGHTLY_PATH" cargo miri test -p sce-forge-runtime
 # place over a value that owns heap storage run under Miri with the same pinned
 # nightly, which reports a place read out of bounds, uninitialised or dropped
 # twice that `cargo test` passes.
-sce_gate_tested -- env PATH="$NIGHTLY_PATH" cargo miri test -p sce-forge-runtime \
-    --features alloc --lib table:: \
-    || sce_gate_fail "Rust forge codec table interpreter under Miri"
+part_miri_codec_table() {
+    sce_gate_tested -- env PATH="$NIGHTLY_PATH" cargo miri test -p sce-forge-runtime \
+        --features alloc --lib table:: \
+        || sce_gate_fail "Rust forge codec table interpreter under Miri"
+}
 # A list taken by value, in each storage, walked from either end and dropped
 # with elements left: the inline walk reads each slot by its position past the
 # slots' address, which `cargo test` cannot see read twice, read uninitialised
 # or dropped twice where no test counts it. A codec's owned projection drops
 # such a walk when an entry's projection fails.
-sce_gate_tested -- env PATH="$NIGHTLY_PATH" cargo miri test -p sce-portable-bytes \
-    --features alloc --lib taken_by_value \
-    || sce_gate_fail "Rust bounded list taken by value under Miri"
+part_miri_list_by_value() {
+    sce_gate_tested -- env PATH="$NIGHTLY_PATH" cargo miri test -p sce-portable-bytes \
+        --features alloc --lib taken_by_value \
+        || sce_gate_fail "Rust bounded list taken by value under Miri"
+}
 # `-Zbuild-std` because ThreadSanitizer needs the standard library
 # instrumented too, or every use of a std lock or channel reads as a race. Its
 # own target directory, so the flag does not invalidate the ordinary build.
-sce_gate_tested -- env PATH="$NIGHTLY_PATH" cargo test -Zbuild-std \
-    --target x86_64-unknown-linux-gnu --target-dir target/tsan \
-    --config 'build.rustflags=["-Zsanitizer=thread"]' \
-    -p sce-forge-runtime --test queue_threads \
-    || sce_gate_fail "Rust forge queue threads under ThreadSanitizer"
+part_tsan_queue_threads() {
+    sce_gate_tested -- env PATH="$NIGHTLY_PATH" cargo test -Zbuild-std \
+        --target x86_64-unknown-linux-gnu --target-dir target/tsan \
+        --config 'build.rustflags=["-Zsanitizer=thread"]' \
+        -p sce-forge-runtime --test queue_threads \
+        || sce_gate_fail "Rust forge queue threads under ThreadSanitizer"
+}
+
+sce_gate_parts conformance loom_models loom_inbox loom_pool nightly

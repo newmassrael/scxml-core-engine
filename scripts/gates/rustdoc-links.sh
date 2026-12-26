@@ -78,32 +78,38 @@ while IFS=$'\x1f' read -r name _ _ _ private; do
     fi
 done <<<"$libraries"
 
-failed=()
-
-sce_gate_step "the workspace, its features unified"
-sce_gate_tested -- env RUSTDOCFLAGS="-D warnings" cargo doc --workspace "${exclude_args[@]}" --no-deps --lib --keep-going \
-    || failed+=("the workspace, its features unified")
-
-while IFS=$'\x1f' read -r name features defaults fewest private; do
-    private_args=()
+# One library documented alone in one profile, a part of the gate.
+# document_library <profile> <library> <1 with its private items, else 0>
+#     [cargo option that makes the profile...]
+document_library() {
+    local profile="$1" name="$2" private="$3" private_args=()
+    shift 3
     if (( private )); then
         private_args=(--document-private-items)
-        sce_gate_step "$name alone, all its features, with its private items"
-        sce_gate_tested -- env RUSTDOCFLAGS="-D warnings" cargo doc -p "$name" --no-deps --lib \
-            "${private_args[@]}" --all-features \
-            || failed+=("$name, all its features")
+    fi
+    sce_gate_step "$name alone, $profile"
+    sce_gate_tested -- env RUSTDOCFLAGS="-D warnings" cargo doc -p "$name" --no-deps --lib \
+        ${private_args[@]+"${private_args[@]}"} "$@" \
+        || sce_gate_fail "rustdoc warnings in $name, $profile"
+}
+
+part_workspace() {
+    sce_gate_step "the workspace, its features unified"
+    sce_gate_tested -- env RUSTDOCFLAGS="-D warnings" cargo doc --workspace "${exclude_args[@]}" --no-deps --lib --keep-going \
+        || sce_gate_fail "rustdoc warnings in the workspace, its features unified"
+}
+
+sce_gate_parts workspace
+while IFS=$'\x1f' read -r name features defaults fewest private; do
+    if (( private )); then
+        sce_gate_part "$name, all its features" \
+            document_library "all its features, with its private items" "$name" "$private" --all-features
     fi
     (( features > 0 )) || continue
-    sce_gate_step "$name alone, its default features"
-    sce_gate_tested -- env RUSTDOCFLAGS="-D warnings" cargo doc -p "$name" --no-deps --lib \
-        "${private_args[@]}" \
-        || failed+=("$name, its default features")
+    sce_gate_part "$name, its default features" \
+        document_library "its default features" "$name" "$private"
     [[ "$fewest" != "$defaults" ]] || continue
-    sce_gate_step "$name alone, the fewest features it builds with (${fewest:-none})"
-    sce_gate_tested -- env RUSTDOCFLAGS="-D warnings" cargo doc -p "$name" --no-deps --lib --no-default-features \
-        "${private_args[@]}" ${fewest:+--features "$fewest"} \
-        || failed+=("$name, the fewest features (${fewest:-none})")
+    sce_gate_part "$name, the fewest features it builds with" \
+        document_library "the fewest features it builds with (${fewest:-none})" "$name" "$private" \
+        --no-default-features ${fewest:+--features "$fewest"}
 done <<<"$libraries"
-
-(( ${#failed[@]} == 0 )) \
-    || sce_gate_fail "rustdoc warnings in: $(printf '%s; ' "${failed[@]}")"

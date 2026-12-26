@@ -2120,24 +2120,25 @@ fn the_workspace_gate_builds_its_generator_once_for_gradle_and_the_suite() {
 /// with `-p` and the crate's features alone, the first set compiled that
 /// library again, 286 s of run 51775086988 of the lane.
 ///
-/// The gate's own function is what runs here, with the runner of a suite
-/// printing the command it is given.
+/// The gate's own function is what runs here, with the runner of a part running
+/// what it is given and the runner of a suite printing the command.
 #[test]
 fn a_product_line_set_is_run_as_a_part_of_the_workspace_suite() {
     let gate = read(WORKSPACE_GATE);
     let (_, rest) = gate
-        .split_once("\nproduct_line_sets() {\n")
-        .unwrap_or_else(|| panic!("{WORKSPACE_GATE} defines no `product_line_sets`"));
+        .split_once("\npart_product_line_sets() {\n")
+        .unwrap_or_else(|| panic!("{WORKSPACE_GATE} defines no `part_product_line_sets`"));
     let (body, _) = rest
         .split_once("\n}\n")
         .expect("the function ends at a brace on a line of its own");
     let program = format!(
         "set -euo pipefail\n\
          sce_gate_cannot_run() {{ echo \"$*\" >&2; exit 3; }}\n\
+         sce_gate_part() {{ shift; \"$@\"; }}\n\
          sce_gate_run_suite() {{ shift; echo \"$*\"; }}\n\
          source scripts/lib/workspace_features.sh\n\
-         product_line_sets() {{\n{body}\n}}\n\
-         product_line_sets\n"
+         part_product_line_sets() {{\n{body}\n}}\n\
+         part_product_line_sets\n"
     );
     // Without the reporting switch, which the lane that runs this test sets.
     let out = std::process::Command::new("bash")
@@ -2148,7 +2149,7 @@ fn a_product_line_set_is_run_as_a_part_of_the_workspace_suite() {
         .expect("bash runs the function");
     assert!(
         out.status.success(),
-        "`product_line_sets` failed:\n{}",
+        "`part_product_line_sets` failed:\n{}",
         String::from_utf8_lossy(&out.stderr)
     );
     let ran = String::from_utf8_lossy(&out.stdout);
@@ -2176,7 +2177,7 @@ fn a_product_line_set_is_run_as_a_part_of_the_workspace_suite() {
     assert_eq!(
         ran,
         expected.iter().map(String::as_str).collect::<BTreeSet<_>>(),
-        "`product_line_sets` of {WORKSPACE_GATE} does not run every test target of {home} \
+        "`part_product_line_sets` of {WORKSPACE_GATE} does not run every test target of {home} \
          under every feature its manifest declares, as a part of the workspace suite"
     );
 
@@ -2199,8 +2200,8 @@ fn a_product_line_set_is_run_as_a_part_of_the_workspace_suite() {
         let text = read(&path);
         assert!(
             !text.contains("#[test]") && !text.contains("```"),
-            "{path} holds a test, which `product_line_sets` of {WORKSPACE_GATE} runs under no \
-             feature set: it names the crate's integration test targets alone"
+            "{path} holds a test, which `part_product_line_sets` of {WORKSPACE_GATE} runs under \
+             no feature set: it names the crate's integration test targets alone"
         );
     }
 }

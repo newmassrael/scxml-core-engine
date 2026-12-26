@@ -65,6 +65,8 @@ jobs:
     # job-level `env:` instead, so the two spellings agreed only as long
     # as nobody moved the `env:` block.
     - name: Rustdoc warnings in every library and feature profile
+      env:
+        SCE_GATE_NO_FAIL_FAST: "1"
       run: scripts/gate rustdoc-links
 
     # What the compile cache answered of this job, and what it could not

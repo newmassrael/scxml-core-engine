@@ -62,6 +62,8 @@ jobs:
 
     # Delegates to the gate runner rather than restating the commands.
     - name: Build and unit-test against the newest compatible dependencies
+      env:
+        SCE_GATE_NO_FAIL_FAST: "1"
       run: scripts/gate latest-dependencies
 
     # What the compile cache answered of this job, and what it could not

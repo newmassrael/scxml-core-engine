@@ -98,6 +98,8 @@ jobs:
       uses: ./.github/actions/compile-cache
 
     - name: Clippy generated codecs with -D warnings
+      env:
+        SCE_GATE_NO_FAIL_FAST: "1"
       run: scripts/gate codec-clippy
 
     # What the compile cache answered of this job, and what it could not

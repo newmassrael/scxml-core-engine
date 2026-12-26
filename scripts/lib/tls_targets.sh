@@ -118,37 +118,47 @@ sce_tls_targets_prepare() {
     sce_gate_require_rust_target "$target"
 }
 
-# Build the TLS crates for target `$1`, after making the host ready for it.
+# Build the TLS crates for target `$1`, after making the host ready for it. Each
+# build is a part of the gate (`sce_gate_part`), with `SCE_TLS_TARGET` the
+# target.
 sce_tls_targets_build() {
-    local target="$1"
-    sce_tls_targets_prepare "$target"
+    SCE_TLS_TARGET="$1"
+    sce_tls_targets_prepare "$SCE_TLS_TARGET"
 
-    sce_gate_step "rustls on the default provider, for $target"
-    sce_gate_tested -- cargo build --locked --target "$target" -p sce-rust-tls \
-        || sce_gate_fail "sce-rust-tls for $target"
-
-    sce_gate_step "the Mesh's TLS and its WebSocket and HTTPS bindings, for $target"
-    sce_gate_tested -- cargo build --locked --target "$target" -p sce-rust-mesh --features tls,wss,https \
-        || sce_gate_fail "sce-rust-mesh with tls, wss and https for $target"
-
-    sce_gate_step "the relay's WebSocket client, for $target"
-    sce_gate_tested -- cargo build --locked --target "$target" -p sce-rust-relay --features wss \
-        || sce_gate_fail "sce-rust-relay with wss for $target"
-
-    sce_gate_step "the server's HTTP transport, for $target"
-    sce_gate_tested -- cargo build --locked --target "$target" -p sce-rust-host-http \
-        || sce_gate_fail "sce-rust-host-http for $target"
-
-    case "$target" in
-        *-linux-android | *-apple-ios)
-            sce_gate_step "the C ABI library a device's application links, for $target"
-            sce_gate_tested -- cargo build --locked --target "$target" -p sce-rust-peer-capi \
-                || sce_gate_fail "sce-rust-peer-capi for $target"
-            ;;
-        *)
-            sce_gate_step "the relay's program, linked, for $target"
-            sce_gate_tested -- cargo build --locked --target "$target" -p sce-rust-relay-server --bin sce-relay \
-                || sce_gate_fail "sce-relay for $target"
-            ;;
+    sce_gate_parts tls mesh relay_client host_http
+    case "$SCE_TLS_TARGET" in
+        *-linux-android | *-apple-ios) sce_gate_parts peer_capi ;;
+        *) sce_gate_parts relay_program ;;
     esac
+}
+
+part_tls() {
+    sce_gate_step "rustls on the default provider, for $SCE_TLS_TARGET"
+    sce_gate_tested -- cargo build --locked --target "$SCE_TLS_TARGET" -p sce-rust-tls \
+        || sce_gate_fail "sce-rust-tls for $SCE_TLS_TARGET"
+}
+part_mesh() {
+    sce_gate_step "the Mesh's TLS and its WebSocket and HTTPS bindings, for $SCE_TLS_TARGET"
+    sce_gate_tested -- cargo build --locked --target "$SCE_TLS_TARGET" -p sce-rust-mesh --features tls,wss,https \
+        || sce_gate_fail "sce-rust-mesh with tls, wss and https for $SCE_TLS_TARGET"
+}
+part_relay_client() {
+    sce_gate_step "the relay's WebSocket client, for $SCE_TLS_TARGET"
+    sce_gate_tested -- cargo build --locked --target "$SCE_TLS_TARGET" -p sce-rust-relay --features wss \
+        || sce_gate_fail "sce-rust-relay with wss for $SCE_TLS_TARGET"
+}
+part_host_http() {
+    sce_gate_step "the server's HTTP transport, for $SCE_TLS_TARGET"
+    sce_gate_tested -- cargo build --locked --target "$SCE_TLS_TARGET" -p sce-rust-host-http \
+        || sce_gate_fail "sce-rust-host-http for $SCE_TLS_TARGET"
+}
+part_peer_capi() {
+    sce_gate_step "the C ABI library a device's application links, for $SCE_TLS_TARGET"
+    sce_gate_tested -- cargo build --locked --target "$SCE_TLS_TARGET" -p sce-rust-peer-capi \
+        || sce_gate_fail "sce-rust-peer-capi for $SCE_TLS_TARGET"
+}
+part_relay_program() {
+    sce_gate_step "the relay's program, linked, for $SCE_TLS_TARGET"
+    sce_gate_tested -- cargo build --locked --target "$SCE_TLS_TARGET" -p sce-rust-relay-server --bin sce-relay \
+        || sce_gate_fail "sce-relay for $SCE_TLS_TARGET"
 }

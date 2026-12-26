@@ -190,6 +190,7 @@ jobs:
 
       - name: Build the TLS crates for the target
         env:
+          SCE_GATE_NO_FAIL_FAST: "1"
           TARGET: ${{ matrix.target }}
         run: bash scripts/gates/tls-targets.sh "$TARGET"
 
@@ -230,6 +231,8 @@ jobs:
         uses: ./.github/actions/gate-image
 
       - name: Build the TLS crates for musl
+        env:
+          SCE_GATE_NO_FAIL_FAST: "1"
         run: scripts/gate tls-musl
 
       # What the compile cache answered of this job, and what it could not

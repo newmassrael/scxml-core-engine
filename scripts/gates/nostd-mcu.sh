@@ -28,23 +28,27 @@ sce_gate_require_rust_target thumbv7em-none-eabihf
 
 # The bare-metal profile is the runtime without its `std` feature
 # (docs/adr/0053): no features at all.
-sce_gate_step "no_std runtime build + clippy"
-sce_gate_tested -- cargo build -p sce-rust-runtime --no-default-features \
-    --target=thumbv7em-none-eabihf \
-    || sce_gate_fail "no_std runtime build"
-sce_gate_tested -- cargo clippy -p sce-rust-runtime --no-default-features \
-    --target=thumbv7em-none-eabihf -- -D warnings \
-    || sce_gate_fail "no_std runtime clippy"
+part_runtime() {
+    sce_gate_step "no_std runtime build + clippy"
+    sce_gate_tested -- cargo build -p sce-rust-runtime --no-default-features \
+        --target=thumbv7em-none-eabihf \
+        || sce_gate_fail "no_std runtime build"
+    sce_gate_tested -- cargo clippy -p sce-rust-runtime --no-default-features \
+        --target=thumbv7em-none-eabihf -- -D warnings \
+        || sce_gate_fail "no_std runtime clippy"
+}
 
 # The one JSON text writer (docs/adr/0163, D13) is `no_std` with no heap. The
 # runtime's bare-metal profile does not hold it (only `std` asks for it), so it
 # is built for the target on its own, without its `alloc` feature: a writer
 # that a device's codec or reply calls has no path into `std` or an allocator.
-sce_gate_step "no_std JSON text writer build + clippy"
-sce_gate_tested -- cargo build -p sce-json-text --target=thumbv7em-none-eabihf \
-    || sce_gate_fail "no_std JSON text writer build"
-sce_gate_tested -- cargo clippy -p sce-json-text --target=thumbv7em-none-eabihf -- -D warnings \
-    || sce_gate_fail "no_std JSON text writer clippy"
+part_json_text() {
+    sce_gate_step "no_std JSON text writer build + clippy"
+    sce_gate_tested -- cargo build -p sce-json-text --target=thumbv7em-none-eabihf \
+        || sce_gate_fail "no_std JSON text writer build"
+    sce_gate_tested -- cargo clippy -p sce-json-text --target=thumbv7em-none-eabihf -- -D warnings \
+        || sce_gate_fail "no_std JSON text writer clippy"
+}
 
 # The `std` profile with none of the features that add to it (docs/adr/0053):
 # no `http-send`, so no BasicHTTP processor, no `macrostep-diagnostics`, and
@@ -63,36 +67,45 @@ sce_gate_tested -- cargo clippy -p sce-json-text --target=thumbv7em-none-eabihf 
 # half of `the_runtime_logs_only_with_the_log_feature` without the runtime's
 # `log` feature: the `sce_log_*!` macros then write nothing and evaluate
 # none of their arguments.
-sce_gate_step "std runtime without http-send or the macrostep report: clippy + tests"
-sce_gate_tested -- cargo clippy -p sce-rust-runtime --no-default-features --features std \
-    --all-targets -- -D warnings \
-    || sce_gate_fail "std runtime without http-send, clippy"
-sce_gate_tested -- cargo test -p sce-rust-runtime --no-default-features --features std \
-    ${SCE_GATE_NO_FAIL_FAST:+--no-fail-fast} \
-    || sce_gate_fail "std runtime without http-send, tests"
+part_std_lints() {
+    sce_gate_step "std runtime without http-send or the macrostep report: clippy"
+    sce_gate_tested -- cargo clippy -p sce-rust-runtime --no-default-features --features std \
+        --all-targets -- -D warnings \
+        || sce_gate_fail "std runtime without http-send, clippy"
+}
+part_std_tests() {
+    sce_gate_step "std runtime without http-send or the macrostep report: tests"
+    sce_gate_tested -- cargo test -p sce-rust-runtime --no-default-features --features std \
+        ${SCE_GATE_NO_FAIL_FAST:+--no-fail-fast} \
+        || sce_gate_fail "std runtime without http-send, tests"
+}
 
 # The forge runtime on a target whose atomics are loads and stores alone (ARMv6-M). The queue algorithms
 # need compare-and-swap, swap or fetch-add, which that target does not have, so a queue module that needs
 # one must be absent there and not fail inside: a consumer that builds the runtime with no default features
 # for thumbv6m (a firmware codec crate) found out from its own CI, after a pin moved, that `queue::hazard`
 # was compiled on every target. thumbv7em, the target above, has the compare-and-swap and cannot show it.
-sce_gate_step "forge runtime, no read-modify-write atomics (thumbv6m)"
-sce_gate_require_rust_target thumbv6m-none-eabi
-sce_gate_tested -- cargo build -p sce-forge-runtime --no-default-features --target=thumbv6m-none-eabi \
-    || sce_gate_fail "forge runtime build for thumbv6m"
-sce_gate_tested -- cargo clippy -p sce-forge-runtime --no-default-features --target=thumbv6m-none-eabi -- -D warnings \
-    || sce_gate_fail "forge runtime clippy for thumbv6m"
+part_no_read_modify_write() {
+    sce_gate_step "forge runtime, no read-modify-write atomics (thumbv6m)"
+    sce_gate_require_rust_target thumbv6m-none-eabi
+    sce_gate_tested -- cargo build -p sce-forge-runtime --no-default-features --target=thumbv6m-none-eabi \
+        || sce_gate_fail "forge runtime build for thumbv6m"
+    sce_gate_tested -- cargo clippy -p sce-forge-runtime --no-default-features --target=thumbv6m-none-eabi -- -D warnings \
+        || sce_gate_fail "forge runtime clippy for thumbv6m"
+}
 
-sce_gate_step "allocator-free probe machine"
-"$CODEGEN" --workspace-root "$SCE_REPO_ROOT" generate \
-    -l rust --no-std --output-dir backends/rust/probes/nostd-build/src \
-    sce-build/tests/fixtures/no_std/parallel_history_probe.scxml >/dev/null 2>&1 \
-    || sce_gate_fail "no_std probe generation"
-sce_gate_tested \
-    --first "target/debug/sce-codegen --workspace-root . generate -l rust --no-std --output-dir backends/rust/probes/nostd-build/src sce-build/tests/fixtures/no_std/parallel_history_probe.scxml" \
-    -- cargo build --manifest-path backends/rust/probes/nostd-build/Cargo.toml \
-    --target=thumbv7em-none-eabihf \
-    || sce_gate_fail "no_std probe compile"
+part_allocator_free_probe() {
+    sce_gate_step "allocator-free probe machine"
+    "$CODEGEN" --workspace-root "$SCE_REPO_ROOT" generate \
+        -l rust --no-std --output-dir backends/rust/probes/nostd-build/src \
+        sce-build/tests/fixtures/no_std/parallel_history_probe.scxml >/dev/null 2>&1 \
+        || sce_gate_fail "no_std probe generation"
+    sce_gate_tested \
+        --first "target/debug/sce-codegen --workspace-root . generate -l rust --no-std --output-dir backends/rust/probes/nostd-build/src sce-build/tests/fixtures/no_std/parallel_history_probe.scxml" \
+        -- cargo build --manifest-path backends/rust/probes/nostd-build/Cargo.toml \
+        --target=thumbv7em-none-eabihf \
+        || sce_gate_fail "no_std probe compile"
+}
 
 # The native-action probe: a machine whose `<sce:action>` lowers to a
 # host call has to compile under no_std on the MCU target too. CI ran
@@ -101,22 +114,24 @@ sce_gate_tested \
 # it could not see: both sides spell the step `cargo build
 # --manifest-path ...`, and which source was generated into that crate
 # is not a token the extractor compares.
-sce_gate_step "native-action probe (no_std thumb)"
-NATIVE_ACTION_OUT="$(mktemp -d)"
-sce_gate_on_exit "rm -rf '$NATIVE_ACTION_OUT'"
-"$CODEGEN" --workspace-root "$SCE_REPO_ROOT" generate \
-    -l rust --no-std --output-dir "$NATIVE_ACTION_OUT" \
-    sce-build/tests/fixtures/event_schema/statechart_native_action.scxml >/dev/null 2>&1 \
-    || sce_gate_fail "native-action probe generation"
-cp "$NATIVE_ACTION_OUT/statechart_native_action_sm.rs" \
-    backends/rust/probes/nostd-build/src/parallel_history_probe_sm.rs \
-    || sce_gate_fail "native-action probe staging"
-sce_gate_tested \
-    --first "target/debug/sce-codegen --workspace-root . generate -l rust --no-std --output-dir target/native-action-probe sce-build/tests/fixtures/event_schema/statechart_native_action.scxml" \
-    --first "cp target/native-action-probe/statechart_native_action_sm.rs backends/rust/probes/nostd-build/src/parallel_history_probe_sm.rs" \
-    -- cargo build --manifest-path backends/rust/probes/nostd-build/Cargo.toml \
-    --target=thumbv7em-none-eabihf \
-    || sce_gate_fail "native-action probe compile"
+part_native_action_probe() {
+    sce_gate_step "native-action probe (no_std thumb)"
+    NATIVE_ACTION_OUT="$(mktemp -d)"
+    sce_gate_on_exit "rm -rf '$NATIVE_ACTION_OUT'"
+    "$CODEGEN" --workspace-root "$SCE_REPO_ROOT" generate \
+        -l rust --no-std --output-dir "$NATIVE_ACTION_OUT" \
+        sce-build/tests/fixtures/event_schema/statechart_native_action.scxml >/dev/null 2>&1 \
+        || sce_gate_fail "native-action probe generation"
+    cp "$NATIVE_ACTION_OUT/statechart_native_action_sm.rs" \
+        backends/rust/probes/nostd-build/src/parallel_history_probe_sm.rs \
+        || sce_gate_fail "native-action probe staging"
+    sce_gate_tested \
+        --first "target/debug/sce-codegen --workspace-root . generate -l rust --no-std --output-dir target/native-action-probe sce-build/tests/fixtures/event_schema/statechart_native_action.scxml" \
+        --first "cp target/native-action-probe/statechart_native_action_sm.rs backends/rust/probes/nostd-build/src/parallel_history_probe_sm.rs" \
+        -- cargo build --manifest-path backends/rust/probes/nostd-build/Cargo.toml \
+        --target=thumbv7em-none-eabihf \
+        || sce_gate_fail "native-action probe compile"
+}
 
 # The composed-payload probe: a machine that reads a payload of lists of
 # records that hold lists of texts, and takes a list whole into a variable,
@@ -126,16 +141,18 @@ sce_gate_tested \
 # allocates (docs/adr/0086, sections 7.4 and 16.3). The host tests run where an allocator is, so only this build shows that
 # the generated machine names no `Vec` and no `String`. A crate of its own, so
 # the steps that stage other machines into `nostd-build` cannot replace it.
-sce_gate_step "composed-payload probe (no_std thumb)"
-"$CODEGEN" --workspace-root "$SCE_REPO_ROOT" generate \
-    -l rust --no-std --output-dir backends/rust/probes/nostd-composed/src \
-    sce-build/tests/fixtures/static_datamodel/static_composed_payload.scxml >/dev/null 2>&1 \
-    || sce_gate_fail "composed-payload probe generation"
-sce_gate_tested \
-    --first "target/debug/sce-codegen --workspace-root . generate -l rust --no-std --output-dir backends/rust/probes/nostd-composed/src sce-build/tests/fixtures/static_datamodel/static_composed_payload.scxml" \
-    -- cargo build --manifest-path backends/rust/probes/nostd-composed/Cargo.toml \
-    --target=thumbv7em-none-eabihf \
-    || sce_gate_fail "composed-payload probe compile"
+part_composed_payload_probe() {
+    sce_gate_step "composed-payload probe (no_std thumb)"
+    "$CODEGEN" --workspace-root "$SCE_REPO_ROOT" generate \
+        -l rust --no-std --output-dir backends/rust/probes/nostd-composed/src \
+        sce-build/tests/fixtures/static_datamodel/static_composed_payload.scxml >/dev/null 2>&1 \
+        || sce_gate_fail "composed-payload probe generation"
+    sce_gate_tested \
+        --first "target/debug/sce-codegen --workspace-root . generate -l rust --no-std --output-dir backends/rust/probes/nostd-composed/src sce-build/tests/fixtures/static_datamodel/static_composed_payload.scxml" \
+        -- cargo build --manifest-path backends/rust/probes/nostd-composed/Cargo.toml \
+        --target=thumbv7em-none-eabihf \
+        || sce_gate_fail "composed-payload probe compile"
+}
 
 # The delay probe: a machine whose states keep deadlines computed by a
 # `delayexpr` (docs/adr/0134). A count joined to its unit is computed from the
@@ -144,16 +161,18 @@ sce_gate_tested \
 # build, which has no allocator, shows that. A crate of its own, as the
 # composed-payload probe's is, so the steps that stage other machines into
 # `nostd-build` cannot replace it.
-sce_gate_step "delay probe (no_std thumb)"
-"$CODEGEN" --workspace-root "$SCE_REPO_ROOT" generate \
-    -l rust --no-std --output-dir backends/rust/probes/nostd-delay/src \
-    sce-build/tests/fixtures/no_std/session_deadline_probe.scxml >/dev/null 2>&1 \
-    || sce_gate_fail "delay probe generation"
-sce_gate_tested \
-    --first "target/debug/sce-codegen --workspace-root . generate -l rust --no-std --output-dir backends/rust/probes/nostd-delay/src sce-build/tests/fixtures/no_std/session_deadline_probe.scxml" \
-    -- cargo build --manifest-path backends/rust/probes/nostd-delay/Cargo.toml \
-    --target=thumbv7em-none-eabihf \
-    || sce_gate_fail "delay probe compile"
+part_delay_probe() {
+    sce_gate_step "delay probe (no_std thumb)"
+    "$CODEGEN" --workspace-root "$SCE_REPO_ROOT" generate \
+        -l rust --no-std --output-dir backends/rust/probes/nostd-delay/src \
+        sce-build/tests/fixtures/no_std/session_deadline_probe.scxml >/dev/null 2>&1 \
+        || sce_gate_fail "delay probe generation"
+    sce_gate_tested \
+        --first "target/debug/sce-codegen --workspace-root . generate -l rust --no-std --output-dir backends/rust/probes/nostd-delay/src sce-build/tests/fixtures/no_std/session_deadline_probe.scxml" \
+        -- cargo build --manifest-path backends/rust/probes/nostd-delay/Cargo.toml \
+        --target=thumbv7em-none-eabihf \
+        || sce_gate_fail "delay probe compile"
+}
 
 # One workspace holding a bare-metal crate and an application crate, as a
 # downstream workspace does (docs/adr/0053). Cargo builds one runtime for both
@@ -168,20 +187,22 @@ sce_gate_tested \
 # heapless in sce_rust_runtime` regression), and the thumb build of that crate
 # alone is the same gate on the bare-metal side and proves no feature of the
 # application crate leaks into it.
-sce_gate_step "one workspace, an MCU crate and an AP crate (std host + MCU thumb)"
-"$CODEGEN" --workspace-root "$SCE_REPO_ROOT" generate \
-    -l rust --no-std --output-dir backends/rust/probes/portable-emit/src \
-    sce-build/tests/fixtures/no_std/portable_probe.scxml >/dev/null 2>&1 \
-    || sce_gate_fail "portability probe generation"
-sce_gate_tested \
-    --first "target/debug/sce-codegen --workspace-root . generate -l rust --no-std --output-dir backends/rust/probes/portable-emit/src sce-build/tests/fixtures/no_std/portable_probe.scxml" \
-    -- cargo check --manifest-path backends/rust/probes/feature-unification/Cargo.toml --workspace \
-    || sce_gate_fail "MCU and AP crates in one host build"
-sce_gate_tested \
-    --first "target/debug/sce-codegen --workspace-root . generate -l rust --no-std --output-dir backends/rust/probes/portable-emit/src sce-build/tests/fixtures/no_std/portable_probe.scxml" \
-    -- cargo build --manifest-path backends/rust/probes/feature-unification/Cargo.toml \
-    -p sce-feature-unification-mcu --target=thumbv7em-none-eabihf \
-    || sce_gate_fail "MCU crate alone, bare-metal runtime, thumb"
+part_one_workspace() {
+    sce_gate_step "one workspace, an MCU crate and an AP crate (std host + MCU thumb)"
+    "$CODEGEN" --workspace-root "$SCE_REPO_ROOT" generate \
+        -l rust --no-std --output-dir backends/rust/probes/portable-emit/src \
+        sce-build/tests/fixtures/no_std/portable_probe.scxml >/dev/null 2>&1 \
+        || sce_gate_fail "portability probe generation"
+    sce_gate_tested \
+        --first "target/debug/sce-codegen --workspace-root . generate -l rust --no-std --output-dir backends/rust/probes/portable-emit/src sce-build/tests/fixtures/no_std/portable_probe.scxml" \
+        -- cargo check --manifest-path backends/rust/probes/feature-unification/Cargo.toml --workspace \
+        || sce_gate_fail "MCU and AP crates in one host build"
+    sce_gate_tested \
+        --first "target/debug/sce-codegen --workspace-root . generate -l rust --no-std --output-dir backends/rust/probes/portable-emit/src sce-build/tests/fixtures/no_std/portable_probe.scxml" \
+        -- cargo build --manifest-path backends/rust/probes/feature-unification/Cargo.toml \
+        -p sce-feature-unification-mcu --target=thumbv7em-none-eabihf \
+        || sce_gate_fail "MCU crate alone, bare-metal runtime, thumb"
+}
 
 # Per-machine event-queue sizing: a `<scxml sce:capacity="2">` machine must
 # size its no_std queues to depth 2, not the crate-global depth-64 default.
@@ -189,16 +210,21 @@ sce_gate_tested \
 # `StatePolicy::EventQueue` to the bare (depth-64) form — which a plain
 # compile gate misses, since the bare form still compiles. This is the
 # downstream MCU SRAM blocker class.
-sce_gate_step "per-machine event-queue sizing"
-"$CODEGEN" --workspace-root "$SCE_REPO_ROOT" generate \
-    -l rust --no-std --output-dir backends/rust/probes/nostd-queue-size/machine/src \
-    sce-build/tests/fixtures/no_std/event_queue_capacity_probe.scxml >/dev/null 2>&1 \
-    || sce_gate_fail "queue-size probe generation"
-sce_gate_tested \
-    --first "target/debug/sce-codegen --workspace-root . generate -l rust --no-std --output-dir backends/rust/probes/nostd-queue-size/machine/src sce-build/tests/fixtures/no_std/event_queue_capacity_probe.scxml" \
-    -- cargo build --manifest-path backends/rust/probes/nostd-queue-size/Cargo.toml \
-    --target=thumbv7em-none-eabihf \
-    || sce_gate_fail "queue-size gate — const size assertion"
+generate_queue_size_probe() {
+    "$CODEGEN" --workspace-root "$SCE_REPO_ROOT" generate \
+        -l rust --no-std --output-dir backends/rust/probes/nostd-queue-size/machine/src \
+        sce-build/tests/fixtures/no_std/event_queue_capacity_probe.scxml >/dev/null 2>&1 \
+        || sce_gate_fail "queue-size probe generation"
+}
+part_queue_size() {
+    sce_gate_step "per-machine event-queue sizing"
+    generate_queue_size_probe
+    sce_gate_tested \
+        --first "target/debug/sce-codegen --workspace-root . generate -l rust --no-std --output-dir backends/rust/probes/nostd-queue-size/machine/src sce-build/tests/fixtures/no_std/event_queue_capacity_probe.scxml" \
+        -- cargo build --manifest-path backends/rust/probes/nostd-queue-size/Cargo.toml \
+        --target=thumbv7em-none-eabihf \
+        || sce_gate_fail "queue-size gate — const size assertion"
+}
 
 # What the engine COSTS an MCU image, which every step above this line is
 # blind to. They ask whether generated code compiles without an allocator; a
@@ -230,21 +256,25 @@ sce_gate_tested \
 #      (docs/adr/0066): the procedures only a `<history>` or a `<parallel>`
 #      reaches are linked when the first machine uses both, and absent from a
 #      third configuration, `plain-documents`, whose two machines use neither.
-sce_gate_step "MCU footprint budget (what a machine costs, what the core costs)"
-# Regenerated here rather than trusted: the native-action step above stages a
-# DIFFERENT machine into this same path, so whichever ran last decides what the
-# probe crate is. The instrument names `ParallelHistoryProbePolicy`, and the
-# second machine is the queue-size probe's, generated by the step above.
-"$CODEGEN" --workspace-root "$SCE_REPO_ROOT" generate \
-    -l rust --no-std --output-dir backends/rust/probes/nostd-build/src \
-    sce-build/tests/fixtures/no_std/parallel_history_probe.scxml >/dev/null 2>&1 \
-    || sce_gate_fail "footprint probe generation"
-# The first machine of the `plain-documents` configuration: neither a `<history>` nor a
-# `<parallel>` (docs/adr/0066, decision 4).
-"$CODEGEN" --workspace-root "$SCE_REPO_ROOT" generate \
-    -l rust --no-std --output-dir backends/rust/probes/nostd-footprint/plain-machine/src \
-    sce-build/tests/fixtures/no_std/plain_footprint_probe.scxml >/dev/null 2>&1 \
-    || sce_gate_fail "footprint probe generation (plain documents)"
+part_footprint() {
+    sce_gate_step "MCU footprint budget (what a machine costs, what the core costs)"
+    # Regenerated here rather than trusted: the native-action probe stages a
+    # DIFFERENT machine into this same path, so whichever ran last decides what
+    # the probe crate is. The instrument names `ParallelHistoryProbePolicy`, and
+    # the second machine is the queue-size probe's.
+    "$CODEGEN" --workspace-root "$SCE_REPO_ROOT" generate \
+        -l rust --no-std --output-dir backends/rust/probes/nostd-build/src \
+        sce-build/tests/fixtures/no_std/parallel_history_probe.scxml >/dev/null 2>&1 \
+        || sce_gate_fail "footprint probe generation"
+    generate_queue_size_probe
+    # The first machine of the `plain-documents` configuration: neither a `<history>` nor a
+    # `<parallel>` (docs/adr/0066, decision 4).
+    "$CODEGEN" --workspace-root "$SCE_REPO_ROOT" generate \
+        -l rust --no-std --output-dir backends/rust/probes/nostd-footprint/plain-machine/src \
+        sce-build/tests/fixtures/no_std/plain_footprint_probe.scxml >/dev/null 2>&1 \
+        || sce_gate_fail "footprint probe generation (plain documents)"
+    sce_gate_parts diagnostics_on diagnostics_off plain_documents compiled_documents log_seam
+}
 
 FOOTPRINT_LIB="backends/rust/probes/nostd-footprint/target/thumbv7em-none-eabihf/release/libsce_nostd_footprint_probe.a"
 FOOTPRINT_BUDGET="backends/rust/probes/nostd-footprint/footprint.budget"
@@ -524,16 +554,22 @@ sce_footprint_stack() {
 # no feature builds it (docs/adr/0053). Both builds are weighed: a feature
 # nothing builds is one that stops compiling and nobody finds out until a
 # consumer sets it.
-sce_footprint_weigh "diagnostics on" "$MACHINE_BYTES" "$CORE_BYTES" linked linked \
-    "$STACK_ROOTS" "$STACK_BYTES" --features macrostep-diagnostics
-sce_footprint_weigh "diagnostics off" "$MACHINE_BYTES_NO_DIAGNOSTICS" "$CORE_BYTES_NO_DIAGNOSTICS" \
-    linked linked "$STACK_ROOTS" "$STACK_BYTES"
+part_diagnostics_on() {
+    sce_footprint_weigh "diagnostics on" "$MACHINE_BYTES" "$CORE_BYTES" linked linked \
+        "$STACK_ROOTS" "$STACK_BYTES" --features macrostep-diagnostics
+}
+part_diagnostics_off() {
+    sce_footprint_weigh "diagnostics off" "$MACHINE_BYTES_NO_DIAGNOSTICS" "$CORE_BYTES_NO_DIAGNOSTICS" \
+        linked linked "$STACK_ROOTS" "$STACK_BYTES"
+}
 # A program none of whose documents has a `<history>` or a `<parallel>`, built as a bare-metal
 # crate that asks for no feature builds it: the shape of a consumer whose machines are flat or
 # nested compound states, which pays for neither feature (docs/adr/0066, decision 4), and, as both
 # its documents fix their microsteps' sets, for no general walk (docs/adr/0125).
-sce_footprint_weigh "plain documents" "$MACHINE_BYTES_PLAIN" "$CORE_BYTES_PLAIN" absent absent \
-    "$STACK_ROOTS_PLAIN" "$STACK_BYTES_PLAIN" --features plain-documents
+part_plain_documents() {
+    sce_footprint_weigh "plain documents" "$MACHINE_BYTES_PLAIN" "$CORE_BYTES_PLAIN" absent absent \
+        "$STACK_ROOTS_PLAIN" "$STACK_BYTES_PLAIN" --features plain-documents
+}
 
 # A program whose documents are of the compiled class (docs/adr/0159), weighed in its two forms on the
 # same documents and the same calls: each machine as `Engine` over its tables, then each as its own
@@ -544,14 +580,6 @@ sce_footprint_weigh "plain documents" "$MACHINE_BYTES_PLAIN" "$CORE_BYTES_PLAIN"
 # it) and the compiled form must link nothing of it, and the compiled form may cost no more than the
 # tables form on any of the three: printing a machine as its body is taken where it is no worse on
 # every axis the probe weighs.
-"$CODEGEN" --workspace-root "$SCE_REPO_ROOT" generate \
-    -l rust --no-std --output-dir backends/rust/probes/nostd-footprint/compiled-machine/src \
-    tests/integration/static_class/reactive_session.scxml >/dev/null 2>&1 \
-    || sce_gate_fail "footprint probe generation (compiled documents)"
-"$CODEGEN" --workspace-root "$SCE_REPO_ROOT" generate \
-    -l rust --no-std --output-dir backends/rust/probes/nostd-footprint/compiled-second/src \
-    sce-build/tests/fixtures/no_std/compiled_link_probe.scxml >/dev/null 2>&1 \
-    || sce_gate_fail "footprint probe generation (compiled documents, second machine)"
 
 # One form of the compiled documents: its images of one and two machines (the second enabled by the
 # feature it is given), whether it links the engine as the form says, and its stack. Prints `one machine` and `one more` for the comparison.
@@ -596,23 +624,34 @@ sce_footprint_form() {
     printf '%d %d\n' "$one" "$machine"
 }
 
-read -r tables_one tables_machine < <(
-    sce_footprint_form "compiled documents, tables" "$IMAGE_BYTES_COMPILED_TABLES" \
-        "$MACHINE_BYTES_COMPILED_TABLES" linked "$STACK_ROOTS_COMPILED_TABLES" \
-        "$STACK_BYTES_COMPILED_TABLES" compiled-second-machine --features compiled-documents
-) || sce_gate_fail "MCU compiled documents, tables form"
-read -r compiled_one compiled_machine < <(
-    sce_footprint_form "compiled documents, bodies" "$IMAGE_BYTES_COMPILED_FORM" \
-        "$MACHINE_BYTES_COMPILED_FORM" absent "$STACK_ROOTS_COMPILED_FORM" \
-        "$STACK_BYTES_COMPILED_FORM" compiled-second-machine --features compiled-form
-) || sce_gate_fail "MCU compiled documents, compiled form"
-[[ "$tables_one$compiled_one" =~ ^[0-9]+$ ]] || sce_gate_fail "MCU compiled documents gave no figure"
-(( STACK_BYTES_COMPILED_FORM <= STACK_BYTES_COMPILED_TABLES )) \
-    || sce_gate_fail "MCU compiled form pinned at a deeper stack than the tables form"
-(( compiled_one <= tables_one && compiled_machine <= tables_machine )) \
-    || sce_gate_fail "MCU compiled form larger than the tables form (one machine $compiled_one against $tables_one, one more $compiled_machine against $tables_machine)"
-printf '  [nostd-mcu] compiled documents:        bodies save %d byte(s) of one machine, %d of each machine more\n' \
-    "$(( tables_one - compiled_one ))" "$(( tables_machine - compiled_machine ))"
+part_compiled_documents() {
+    "$CODEGEN" --workspace-root "$SCE_REPO_ROOT" generate \
+        -l rust --no-std --output-dir backends/rust/probes/nostd-footprint/compiled-machine/src \
+        tests/integration/static_class/reactive_session.scxml >/dev/null 2>&1 \
+        || sce_gate_fail "footprint probe generation (compiled documents)"
+    "$CODEGEN" --workspace-root "$SCE_REPO_ROOT" generate \
+        -l rust --no-std --output-dir backends/rust/probes/nostd-footprint/compiled-second/src \
+        sce-build/tests/fixtures/no_std/compiled_link_probe.scxml >/dev/null 2>&1 \
+        || sce_gate_fail "footprint probe generation (compiled documents, second machine)"
+
+    read -r tables_one tables_machine < <(
+        sce_footprint_form "compiled documents, tables" "$IMAGE_BYTES_COMPILED_TABLES" \
+            "$MACHINE_BYTES_COMPILED_TABLES" linked "$STACK_ROOTS_COMPILED_TABLES" \
+            "$STACK_BYTES_COMPILED_TABLES" compiled-second-machine --features compiled-documents
+    ) || sce_gate_fail "MCU compiled documents, tables form"
+    read -r compiled_one compiled_machine < <(
+        sce_footprint_form "compiled documents, bodies" "$IMAGE_BYTES_COMPILED_FORM" \
+            "$MACHINE_BYTES_COMPILED_FORM" absent "$STACK_ROOTS_COMPILED_FORM" \
+            "$STACK_BYTES_COMPILED_FORM" compiled-second-machine --features compiled-form
+    ) || sce_gate_fail "MCU compiled documents, compiled form"
+    [[ "$tables_one$compiled_one" =~ ^[0-9]+$ ]] || sce_gate_fail "MCU compiled documents gave no figure"
+    (( STACK_BYTES_COMPILED_FORM <= STACK_BYTES_COMPILED_TABLES )) \
+        || sce_gate_fail "MCU compiled form pinned at a deeper stack than the tables form"
+    (( compiled_one <= tables_one && compiled_machine <= tables_machine )) \
+        || sce_gate_fail "MCU compiled form larger than the tables form (one machine $compiled_one against $tables_one, one more $compiled_machine against $tables_machine)"
+    printf '  [nostd-mcu] compiled documents:        bodies save %d byte(s) of one machine, %d of each machine more\n' \
+        "$(( tables_one - compiled_one ))" "$(( tables_machine - compiled_machine ))"
+}
 
 # The runtime's log records (docs/adr/0244): a record is an event's number, its
 # level and its values, handed to a sink, and only the runtime's `log` feature
@@ -624,7 +663,6 @@ printf '  [nostd-mcu] compiled documents:        bodies save %d byte(s) of one m
 # control: it installs a logger, without which the facade's level stays `Off`
 # and the optimiser drops every record, and it must hold every template and link
 # formatting, or the reading finds nothing anywhere and proves nothing.
-sce_gate_step "log seam (no template and no formatting without the log feature)"
 LOG_CATALOG="backends/rust/runtime/sce-runtime.log-catalog.json"
 # How many of the catalog's templates the image holds, and of how many.
 sce_log_templates_held() {
@@ -673,19 +711,22 @@ sce_log_image() {
         "$label:" "$bytes" "$held" "$total" "$formatting" >&2
     echo "$bytes $held $total $formatting"
 }
-read -r plain_bytes plain_held log_total plain_fmt < <(sce_log_image "no sink") \
-    || sce_gate_fail "log seam, no sink"
-read -r sink_bytes sink_held _ sink_fmt < <(sce_log_image "a sink" --features log-sink) \
-    || sce_gate_fail "log seam, a sink"
-read -r _ facade_held _ facade_fmt < <(sce_log_image "log" --features log-facade) \
-    || sce_gate_fail "log seam, log"
-(( log_total > 0 && facade_held == log_total && facade_fmt > 0 )) \
-    || sce_gate_fail "log seam: the image with \`log\` holds $facade_held of $log_total templates and $facade_fmt core::fmt symbols; the reading is blind"
-(( plain_held == 0 && plain_fmt == 0 )) \
-    || sce_gate_fail "log seam: the image with no sink holds $plain_held template(s) and $plain_fmt core::fmt symbol(s) (nm -C --defined-only $FOOTPRINT_LIB names them)"
-(( sink_held == 0 && sink_fmt == 0 )) \
-    || sce_gate_fail "log seam: the image with a sink holds $sink_held template(s) and $sink_fmt core::fmt symbol(s); a record reaches it as text"
-printf '  [nostd-mcu] log seam: a sink costs %d byte(s)\n' "$(( sink_bytes - plain_bytes ))"
+part_log_seam() {
+    sce_gate_step "log seam (no template and no formatting without the log feature)"
+    read -r plain_bytes plain_held log_total plain_fmt < <(sce_log_image "no sink") \
+        || sce_gate_fail "log seam, no sink"
+    read -r sink_bytes sink_held _ sink_fmt < <(sce_log_image "a sink" --features log-sink) \
+        || sce_gate_fail "log seam, a sink"
+    read -r _ facade_held _ facade_fmt < <(sce_log_image "log" --features log-facade) \
+        || sce_gate_fail "log seam, log"
+    (( log_total > 0 && facade_held == log_total && facade_fmt > 0 )) \
+        || sce_gate_fail "log seam: the image with \`log\` holds $facade_held of $log_total templates and $facade_fmt core::fmt symbols; the reading is blind"
+    (( plain_held == 0 && plain_fmt == 0 )) \
+        || sce_gate_fail "log seam: the image with no sink holds $plain_held template(s) and $plain_fmt core::fmt symbol(s) (nm -C --defined-only $FOOTPRINT_LIB names them)"
+    (( sink_held == 0 && sink_fmt == 0 )) \
+        || sce_gate_fail "log seam: the image with a sink holds $sink_held template(s) and $sink_fmt core::fmt symbol(s); a record reaches it as text"
+    printf '  [nostd-mcu] log seam: a sink costs %d byte(s)\n' "$(( sink_bytes - plain_bytes ))"
+}
 
 # The frame of a codec's lent decode on the target, which the engine's stack
 # above does not reach: a bare-metal client measured a put's `decode_into` at
@@ -706,12 +747,20 @@ printf '  [nostd-mcu] log seam: a sink costs %d byte(s)\n' "$(( sink_bytes - pla
 # with a build's lists, against the figures of the probe's `message.budget`
 # (docs/adr/0225, D7, eleventh amendment). The same script with `--at <rev>`
 # records the frames of an earlier commit's goldens.
-sce_gate_step "codec frames, projections and a message's weight (no whole inline list in a frame, no bounds check in an owned projection, no loop of a chain its build does not name)"
-scripts/codec_frame_probe.sh \
-    || sce_gate_fail "a codec decode's or encode's frame holds a whole inline list, an owned projection reaches a bounds check, or a message of many chains weighs other than its budget"
+part_codec_frames() {
+    sce_gate_step "codec frames, projections and a message's weight (no whole inline list in a frame, no bounds check in an owned projection, no loop of a chain its build does not name)"
+    scripts/codec_frame_probe.sh \
+        || sce_gate_fail "a codec decode's or encode's frame holds a whole inline list, an owned projection reaches a bounds check, or a message of many chains weighs other than its budget"
+}
 
 # The stack tool's own cases: a trait object's call is followed into every
 # implementation it may reach, which is what the stack above rests on, and a
 # refused callee is found below a root, a panic entry point among them.
-python3 -m unittest discover -s tools/mcu_stack/tests -q \
-    || sce_gate_fail "worst-case stack tool cases"
+part_stack_tool() {
+    python3 -m unittest discover -s tools/mcu_stack/tests -q \
+        || sce_gate_fail "worst-case stack tool cases"
+}
+
+sce_gate_parts runtime json_text std_lints std_tests no_read_modify_write \
+    allocator_free_probe native_action_probe composed_payload_probe delay_probe \
+    one_workspace queue_size footprint codec_frames stack_tool
