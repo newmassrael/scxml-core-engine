@@ -2008,7 +2008,7 @@ mod tests {
     fn the_names_the_build_wrote_are_those_the_templates_hold() {
         use crate::template_names::{self, Sources, TemplateNames};
 
-        let workspace = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let workspace = std::path::Path::new(crate::PACKAGE_DIR).join("..");
         let source = |path: &str| {
             std::fs::read_to_string(workspace.join(path)).unwrap_or_else(|e| panic!("{path}: {e}"))
         };
