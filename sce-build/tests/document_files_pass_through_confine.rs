@@ -606,7 +606,7 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
         "src/cli/mod.rs",
         Why::Output,
         &[
-            ("try_emit_generated", 1),
+            ("write_to_disk", 1),
             ("remove_generated", 2),
             ("read_generated", 1),
             ("finish_generated_output", 1),
