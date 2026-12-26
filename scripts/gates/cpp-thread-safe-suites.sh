@@ -79,13 +79,13 @@ PROGRAM="$BUILD_DIR/tests/integration_tests"
 # this machine starts no ThreadSanitizer program at all.
 sce_gate_tsan_start "$PROGRAM" "$SCRATCH/list.txt" --gtest_filter="$INTEGRATION_FILTER"
 
-# Fourteen cases are what the filter selected when it was written (one of
+# Fifteen cases are what the filter selected when it was written (two of
 # ARunIsReadWhileAnotherThreadDrivesIt, two of EventSchedulingTest, nine of
 # HttpEventTargetTest, two of SCXMLEventTest); a shorter list is a case renamed
 # out of the filter.
 listed="$(grep -c '^  [A-Za-z_]' "$SCRATCH/list.txt" || true)"
-(( ${listed:-0} >= 14 )) \
-    || sce_gate_fail "$PROGRAM lists ${listed:-0} case(s) for $INTEGRATION_FILTER, where fourteen were written"
+(( ${listed:-0} >= 15 )) \
+    || sce_gate_fail "$PROGRAM lists ${listed:-0} case(s) for $INTEGRATION_FILTER, where fifteen were written"
 
 sce_gate_step "running $listed integration case(s) under ThreadSanitizer"
 LOG="$SCRATCH/integration.log"

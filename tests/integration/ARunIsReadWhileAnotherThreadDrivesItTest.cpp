@@ -148,4 +148,102 @@ TEST_F(ARunIsReadWhileAnotherThreadDrivesIt, TheEndOfARunIsReadWholeAsSoonAsItIs
     }
 }
 
+// One run of some two hundred macrosteps, every one of them on the scheduler's
+// thread, while the host's thread reads all that a drive records. Each reading is
+// one the document can give, the counts never go back, and once the run has ended
+// they are the run's own.
+TEST_F(ARunIsReadWhileAnotherThreadDrivesIt, WhatADriveRecordsIsReadAsACopy) {
+    constexpr int TURNS = 100;
+    // Out of the state that counts and back, for each turn, and to the end.
+    constexpr int TRANSITIONS = 2 * TURNS + 1;
+    const std::string counting = "the_state_that_counts_its_turns";
+    const std::string waiting = "the_state_that_waits_for_a_turn";
+    const std::string ended = "the_run_has_taken_all_its_turns";
+    auto sm = prepare(R"scxml(<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript"
+       initial="the_state_that_counts_its_turns" name="a_record_is_read_from_another_thread">
+  <datamodel>
+    <data id="taken" expr="0"/>
+  </datamodel>
+  <state id="the_state_that_counts_its_turns">
+    <onentry>
+      <send event="due" delay="1ms">
+        <param name="from" expr="'the state that counts its turns'"/>
+      </send>
+    </onentry>
+    <transition event="due" cond="taken &lt; )scxml" +
+                      std::to_string(TURNS) + R"scxml(" target="the_state_that_waits_for_a_turn">
+      <assign location="taken" expr="taken + 1"/>
+    </transition>
+    <transition event="due" target="the_run_has_taken_all_its_turns"/>
+  </state>
+  <state id="the_state_that_waits_for_a_turn">
+    <onentry>
+      <send event="due" delay="1ms">
+        <param name="from" expr="'the state that waits for a turn'"/>
+      </send>
+    </onentry>
+    <transition event="due" target="the_state_that_counts_its_turns"/>
+  </state>
+  <final id="the_run_has_taken_all_its_turns"/>
+</scxml>)scxml");
+
+    // The first reading that no moment of this run has, or empty.
+    std::string wrong;
+    int events = 0;
+    int transitions = 0;
+    const auto read = [&] {
+        const std::string source = sm->getLastTransitionSource();
+        if (!source.empty() && source != counting && source != waiting) {
+            wrong = "getLastTransitionSource() answered '" + source + "'";
+        }
+        const std::string target = sm->getLastTransitionTarget();
+        if (!target.empty() && target != counting && target != waiting && target != ended) {
+            wrong = "getLastTransitionTarget() answered '" + target + "'";
+        }
+        const int index = sm->getLastTransitionIndex();
+        if (index < -1 || index > 1) {
+            wrong = "getLastTransitionIndex() answered " + std::to_string(index);
+        }
+        for (const std::vector<TransitionDescriptorString> &described :
+             {sm->getLastEnabledTransitions(), sm->getLastOptimalTransitions()}) {
+            for (const TransitionDescriptorString &transition : described) {
+                if ((transition.source != counting && transition.source != waiting) || transition.event != "due") {
+                    wrong = "a transition of the last selection is '" + transition.source + "' by '" +
+                            transition.event + "'";
+                }
+            }
+        }
+        (void)sm->getCurrentEventData();
+        const StateMachine::Statistics statistics = sm->getStatistics();
+        if (statistics.totalEvents < events || statistics.totalTransitions < transitions) {
+            wrong = "getStatistics() went back to " + std::to_string(statistics.totalEvents) + " event(s) and " +
+                    std::to_string(statistics.totalTransitions) + " transition(s)";
+        }
+        events = statistics.totalEvents;
+        transitions = statistics.totalTransitions;
+        if (!statistics.currentState.empty() && statistics.currentState != counting &&
+            statistics.currentState != waiting && statistics.currentState != ended) {
+            wrong = "getStatistics() says the machine is in '" + statistics.currentState + "'";
+        }
+    };
+
+    ASSERT_TRUE(sm->start());
+    ASSERT_TRUE(askUntil([&] {
+        read();
+        return !wrong.empty() || sm->isInFinalState();
+    })) << "the run did not end after "
+        << events << " event(s)";
+    EXPECT_EQ(wrong, "");
+
+    read();
+    EXPECT_EQ(wrong, "");
+    EXPECT_EQ(events, TRANSITIONS);
+    EXPECT_EQ(transitions, TRANSITIONS);
+    EXPECT_EQ(sm->getStatistics().failedTransitions, 0);
+    EXPECT_EQ(sm->getLastTransitionSource(), counting);
+    EXPECT_EQ(sm->getLastTransitionTarget(), ended);
+    EXPECT_EQ(sm->getLastTransitionIndex(), 1);
+}
+
 }  // namespace SCE::Tests

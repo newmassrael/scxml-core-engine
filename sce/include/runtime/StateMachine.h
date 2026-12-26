@@ -96,7 +96,11 @@ struct InterpreterPolicy {
  * machine is and where its run ended are read from any thread too:
  * `getCurrentState`, `getActiveStates`, `isStateActive`, `isRunning`,
  * `isInFinalState` and `terminalState` each answer a value of their own, taken
- * under the lock the drive writes it under (`isRunning` is atomic). The end of a
+ * under the lock the drive writes it under (`isRunning` is atomic). So is what the
+ * drives recorded: `getStatistics`, `getLastTransitionSource`,
+ * `getLastTransitionTarget`, `getLastTransitionIndex`, `getLastEnabledTransitions`,
+ * `getLastOptimalTransitions` and `getCurrentEventData`. Two calls may be answered
+ * of two microsteps; one call is answered of one. The end of a
  * run is published whole and before the machine says it has stopped: a host that
  * reads `isInFinalState()` true, or `isRunning()` false of a run that ended in a
  * top-level `<final>`, reads in `terminalState()` the final of that same end, for
@@ -504,6 +508,11 @@ public:
 
     /**
      * @brief Get state machine statistics
+     *
+     * A copy, safe to ask for while another thread drives the machine: what the
+     * drives count here is of one moment of the run, each count with the name
+     * beside it. The raiser's count of refused errors and the events refused after
+     * the end are read each under a lock of its own.
      */
     struct Statistics {
         int totalTransitions = 0;
@@ -1157,6 +1166,14 @@ private:
     /// `hierarchyManagerMutex_`: the scheduler's thread enters the final of a run
     /// that a delayed send ends, while the host asks where the run ended.
     std::optional<std::string> terminalState_;
+
+    /// Guards what a drive records for a host to read, which a host may do while
+    /// the scheduler's thread drives: the last transitions, the counts of
+    /// `getStatistics` and the names beside them, `stats_` and the data of the
+    /// current event. Held for the access alone: what is recorded is made before
+    /// it is taken, no other lock of this machine is taken under it, and nothing is
+    /// called back.
+    mutable std::mutex recordMutex_;
 
     // Last executed transition tracking (for interactive visualizer)
     std::string lastTransitionSource_{};
