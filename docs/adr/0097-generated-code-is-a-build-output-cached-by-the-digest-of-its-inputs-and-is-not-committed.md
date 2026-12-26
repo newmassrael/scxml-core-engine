@@ -1559,7 +1559,7 @@ declares 1 GiB there, `formal-isolation` asks for its image's build).
 
 ## Amendment (2026-12-26): a blob is stored without waiting for the disk
 
-The build script of `sce-rust-scenarios` runs 450 generations into an empty cache. Measured 2026-12-26 on a shared
+The build script of `sce-rust-tests` runs 450 generations into an empty cache. Measured 2026-12-26 on a shared
 machine, with the generator's dependencies compiled at level 1, writing its three trees took 347 s, and 130 s of them
 went to recording what the runs wrote, with 4 s of processor time: the store forced each file to the disk before it gave
 the file its name, one after another. An action stores a blob for each file it wrote and each directory of its input
@@ -1577,7 +1577,8 @@ root, beside its command and its read set.
   `a_write_replaces_a_torn_blob_no_read_has_met` in `sce-build/src/action/store.rs`,
   `a_result_whose_blob_is_torn_is_produced_again` in `sce-build/src/action/materialize.rs`.
 
-Not measured when this was written: what recording takes without the wait.
+Measured with both amendments of this day, the three trees one action after another on a shared machine of 8 processors
+with the dependencies at level 0: recording took 28 s, and 118 s on that machine before them.
 
 *Rollback*: revert.
 
@@ -1605,7 +1606,10 @@ to encode the values it writes.
   `a_character_nothing_opens_with_is_passed_over_and_no_other` in `sce-build/src/template_lexing.rs` compare the one
   reading with the two passes and the skip with a reading of every character, over every template.
 
-Not measured when this was written: what a generation takes with it, and what the reading adds to building the generator.
+Measured on a shared machine of 8 processors, the three trees of `sce-rust-tests` one action after another into an empty
+cache, with the dependencies at level 0: 132 s, and 505 s before this amendment and the one above it. A generation of
+`rust-integration` took 153 ms of processor time and 784 ms before, one of `rust-static-datamodel` 201 ms and 759 ms
+before. The reading adds 0.5 s to the generator's build script.
 
 *Rollback*: revert.
 
