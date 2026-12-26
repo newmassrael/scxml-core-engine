@@ -69,38 +69,49 @@ CODEGEN="$(sce_gate_codegen)" \
 
 WORK="$(mktemp -d)"
 sce_gate_on_exit "rm -rf '$WORK'"
-# The root CMakeLists refuses a binary directory not named `build` or `build_*`.
-BUILD_DIR="$WORK/build_install_consumer"
 
-GENERATOR=()
-command -v ninja >/dev/null 2>&1 && GENERATOR=(-G Ninja)
+part_installed_tree() {
+    # The root CMakeLists refuses a binary directory not named `build` or `build_*`.
+    BUILD_DIR="$WORK/build_install_consumer"
 
-sce_gate_step "configuring $BUILD_DIR (no tests, no examples, mesh at its default)"
-if ! cmake -S . -B "$BUILD_DIR" ${GENERATOR+"${GENERATOR[@]}"} \
-        -DCMAKE_BUILD_TYPE=Release \
-        -DBUILD_TESTS=OFF -DBUILD_EXAMPLES=OFF \
-        -DSCE_CODEGEN="$CODEGEN" \
-        -Wno-dev >"$WORK/configure.log" 2>&1; then
-    tail -60 "$WORK/configure.log" >&2
-    sce_gate_fail "configure"
-fi
+    GENERATOR=()
+    command -v ninja >/dev/null 2>&1 && GENERATOR=(-G Ninja)
 
-sce_gate_step "building what the install ships"
-sce_gate_build "$BUILD_DIR" \
-    || sce_gate_fail "build of the installable targets"
+    sce_gate_step "configuring $BUILD_DIR (no tests, no examples, mesh at its default)"
+    if ! cmake -S . -B "$BUILD_DIR" ${GENERATOR+"${GENERATOR[@]}"} \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_TESTS=OFF -DBUILD_EXAMPLES=OFF \
+            -DSCE_CODEGEN="$CODEGEN" \
+            -Wno-dev >"$WORK/configure.log" 2>&1; then
+        tail -60 "$WORK/configure.log" >&2
+        sce_gate_fail "configure"
+    fi
 
-sce_gate_step "installing to a scratch prefix and building the consumer probes against it"
-bash tests/install_tree_consumer/run.sh "$SCE_REPO_ROOT" "$BUILD_DIR" \
-    || sce_gate_fail "an installed SCE does not serve its consumer (the failing probe and its output are above)"
+    sce_gate_step "building what the install ships"
+    sce_gate_build "$BUILD_DIR" \
+        || sce_gate_fail "build of the installable targets"
 
-sce_gate_step "configuring, building and running a project that adds SCE with add_subdirectory"
-bash tests/subproject_consumer/run.sh "$SCE_REPO_ROOT" "$CODEGEN" \
-    || sce_gate_fail "SCE does not serve a project that builds it as a subproject (the failing step and its output are above)"
+    sce_gate_step "installing to a scratch prefix and building the consumer probes against it"
+    bash tests/install_tree_consumer/run.sh "$SCE_REPO_ROOT" "$BUILD_DIR" \
+        || sce_gate_fail "an installed SCE does not serve its consumer (the failing probe and its output are above)"
+}
 
-sce_gate_step "building and testing a crate whose build script generates through sce-codegen-build"
-bash tests/codegen_build_consumer/run.sh "$CODEGEN" "$WORK/codegen_build_consumer" \
-    || sce_gate_fail "a crate's build script does not generate through sce-codegen-build (the failing step and its output are above)"
+part_subproject() {
+    sce_gate_step "configuring, building and running a project that adds SCE with add_subdirectory"
+    bash tests/subproject_consumer/run.sh "$SCE_REPO_ROOT" "$CODEGEN" \
+        || sce_gate_fail "SCE does not serve a project that builds it as a subproject (the failing step and its output are above)"
+}
 
-sce_gate_step "building and testing a crate whose statechart calls a seam of its own through sce-codegen-build"
-bash tests/seam_consumer/run.sh "$CODEGEN" "$WORK/seam_consumer" \
-    || sce_gate_fail "a crate's statechart does not run through the seam it generates (the failing step and its output are above)"
+part_codegen_build() {
+    sce_gate_step "building and testing a crate whose build script generates through sce-codegen-build"
+    bash tests/codegen_build_consumer/run.sh "$CODEGEN" "$WORK/codegen_build_consumer" \
+        || sce_gate_fail "a crate's build script does not generate through sce-codegen-build (the failing step and its output are above)"
+}
+
+part_seam() {
+    sce_gate_step "building and testing a crate whose statechart calls a seam of its own through sce-codegen-build"
+    bash tests/seam_consumer/run.sh "$CODEGEN" "$WORK/seam_consumer" \
+        || sce_gate_fail "a crate's statechart does not run through the seam it generates (the failing step and its output are above)"
+}
+
+sce_gate_parts installed_tree subproject codegen_build seam

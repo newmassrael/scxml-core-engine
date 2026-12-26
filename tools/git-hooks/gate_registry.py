@@ -10108,7 +10108,7 @@ OPTION_GUARDED_TESTS: dict[str, tuple[tuple[str, str, str], ...]] = {
     # script the option registers, without ctest.
     "SCE_BUILD_INSTALL_CONSUMER_TEST": (
         ("install-consumer", "scripts/gates/install-consumer.sh",
-         r"^bash tests/install_tree_consumer/run\.sh "),),
+         r"^\s*bash tests/install_tree_consumer/run\.sh "),),
 }
 
 # The options whose tests no gate runs, each with why none can.

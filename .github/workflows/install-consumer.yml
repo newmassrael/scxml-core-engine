@@ -310,6 +310,8 @@ jobs:
       # has one spelling here and for a developer. The runner builds
       # `sce-codegen` first, through its `codegen-build` gate.
       - name: Build generated C++ against an installed SCE
+        env:
+          SCE_GATE_NO_FAIL_FAST: "1"
         run: scripts/gate install-consumer
 
       # What the compile cache answered of this job, and what it could not

@@ -67,41 +67,47 @@ sce_gate_step "sce-codegen, the generator the C++ build runs"
 cargo build --bin sce-codegen --features cli -p sce-build ||
     sce_gate_fail "sce-codegen did not build"
 
-# The tree registers the one family of tests this lane builds and runs
-# (SCE_TEST_FAMILIES, cmake/SCETestFamilies.cmake): the configure of the whole
-# test tree declared 1221 generations, each planned by the generator, for one
-# program, and was 489 s of the lane (job 138963137937).
-sce_gate_step "configure $BUILD_DIR: Visual Studio 2022, x64, the vcpkg toolchain for $TRIPLET"
-cmake -S . -B "$BUILD_DIR" -G "Visual Studio 17 2022" -A x64 \
-    -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" \
-    -DVCPKG_TARGET_TRIPLET="$TRIPLET" \
-    -DSCE_HOST_COSE=ON \
-    -DSCE_FORMAT_GENERATED=OFF \
-    -DSCE_TEST_FAMILIES=standard_host \
-    -DBUILD_EXAMPLES=OFF ||
-    sce_gate_fail "the configure with MSVC failed"
+part_standard_host() {
+    # The tree registers the one family of tests this lane builds and runs
+    # (SCE_TEST_FAMILIES, cmake/SCETestFamilies.cmake): the configure of the whole
+    # test tree declared 1221 generations, each planned by the generator, for one
+    # program, and was 489 s of the lane (job 138963137937).
+    sce_gate_step "configure $BUILD_DIR: Visual Studio 2022, x64, the vcpkg toolchain for $TRIPLET"
+    cmake -S . -B "$BUILD_DIR" -G "Visual Studio 17 2022" -A x64 \
+        -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" \
+        -DVCPKG_TARGET_TRIPLET="$TRIPLET" \
+        -DSCE_HOST_COSE=ON \
+        -DSCE_FORMAT_GENERATED=OFF \
+        -DSCE_TEST_FAMILIES=standard_host \
+        -DBUILD_EXAMPLES=OFF ||
+        sce_gate_fail "the configure with MSVC failed"
 
-sce_gate_step "build standard_host_scenario_test ($CONFIG)"
-sce_gate_build "$BUILD_DIR" --config "$CONFIG" --target standard_host_scenario_test ||
-    sce_gate_fail "standard_host_scenario_test did not build with MSVC"
+    sce_gate_step "build standard_host_scenario_test ($CONFIG)"
+    sce_gate_build "$BUILD_DIR" --config "$CONFIG" --target standard_host_scenario_test ||
+        sce_gate_fail "standard_host_scenario_test did not build with MSVC"
 
-sce_gate_step "run standard_host_scenario"
-# Every test of the tree requires the fixture `sce_built`, whose setup
-# (`sce_build_is_current`) builds every target of the tree before any test
-# runs. This lane holds the targets ADR 0107 D11 names and builds exactly the
-# one it runs, above; the rest of the tree (the vendored Lua and QuickJS
-# under the project's warning policy, the POSIX-only Mesh transports) is not
-# built on Windows yet, so the setup is excluded rather than left to fail on
-# what this lane does not hold.
-sce_gate_tested -- ctest --test-dir "$BUILD_DIR" -C "$CONFIG" -R '^standard_host_scenario$' \
-    --fixture-exclude-setup sce_built --output-on-failure --no-tests=error ||
-    sce_gate_fail "standard_host_scenario failed under MSVC"
+    sce_gate_step "run standard_host_scenario"
+    # Every test of the tree requires the fixture `sce_built`, whose setup
+    # (`sce_build_is_current`) builds every target of the tree before any test
+    # runs. This lane holds the targets ADR 0107 D11 names and builds exactly the
+    # one it runs, above; the rest of the tree (the vendored Lua and QuickJS
+    # under the project's warning policy, the POSIX-only Mesh transports) is not
+    # built on Windows yet, so the setup is excluded rather than left to fail on
+    # what this lane does not hold.
+    sce_gate_tested -- ctest --test-dir "$BUILD_DIR" -C "$CONFIG" -R '^standard_host_scenario$' \
+        --fixture-exclude-setup sce_built --output-on-failure --no-tests=error ||
+        sce_gate_fail "standard_host_scenario failed under MSVC"
+}
 
-sce_gate_step "Bazel consumers through both channels, the COSE probe on vcpkg's libsodium"
-bazel_rc=0
-SCE_BAZEL_SODIUM_PREFIX="$VCPKG_PREFIX" bash scripts/smoke_bazel_consumer.sh || bazel_rc=$?
-case "$bazel_rc" in
-    0) ;;
-    3) sce_gate_cannot_run "the Bazel smoke found no bazel to run" ;;
-    *) sce_gate_fail "the Bazel consumer smoke failed with MSVC" ;;
-esac
+part_bazel_consumers() {
+    sce_gate_step "Bazel consumers through both channels, the COSE probe on vcpkg's libsodium"
+    bazel_rc=0
+    SCE_BAZEL_SODIUM_PREFIX="$VCPKG_PREFIX" bash scripts/smoke_bazel_consumer.sh || bazel_rc=$?
+    case "$bazel_rc" in
+        0) ;;
+        3) sce_gate_cannot_run "the Bazel smoke found no bazel to run" ;;
+        *) sce_gate_fail "the Bazel consumer smoke failed with MSVC" ;;
+    esac
+}
+
+sce_gate_parts standard_host bazel_consumers

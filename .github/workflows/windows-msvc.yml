@@ -223,6 +223,8 @@ jobs:
           key: ${{ steps.third-party-restore.outputs.cache-primary-key }}
 
       - name: Build and run the C++ host with MSVC, through CMake and Bazel
+        env:
+          SCE_GATE_NO_FAIL_FAST: "1"
         run: bash scripts/gates/windows-msvc.sh
 
       # What the compile cache answered of this job, and what it could not

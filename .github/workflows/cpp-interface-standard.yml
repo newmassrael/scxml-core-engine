@@ -350,6 +350,7 @@ jobs:
       # inside builds `sce-codegen` first, through its `codegen-build` gate.
       - name: Compile this shard of the interface at C++17 and C++20
         env:
+          SCE_GATE_NO_FAIL_FAST: "1"
           SCE_INTERFACE_STANDARD_SHARD: ${{ matrix.shard }}/6
         run: scripts/gate cpp-interface-standard
 

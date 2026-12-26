@@ -19,8 +19,8 @@
 # -Werror where that is empty. This gate builds the test once and runs it once
 # per toolchain, each named by those three variables. The toolchains are the
 # host image's (tools/ci-images/host/Containerfile): GCC 8.3 under GCC_8_ROOT,
-# g++-9, and clang-19 with libc++-19. A toolchain that fails does not stop the
-# others, and the gate names every one that failed.
+# g++-9, and clang-19 with libc++-19. Each is a part of the gate
+# (`sce_gate_part`), so the lane hears of every one that fails.
 
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
@@ -40,21 +40,19 @@ sce_gate_step "building $TEST"
 sce_gate_tested -- cargo test -p sce-build --features cli --test "$TEST" --no-run \
     || sce_gate_fail "building $TEST"
 
-FAILED=()
-
 # toolchain <label> <C++ compiler> <C compiler> <C++ flags, empty for the test's own>
 toolchain() {
     local label="$1" cxx="$2" cc="$3" flags="$4"
     sce_gate_step "$label: $("$cxx" --version | sed -n 1p)"
     sce_gate_tested -- env SCE_TOOL_GXX="$cxx" SCE_TOOL_GCC="$cc" SCE_CXXFLAGS="$flags" \
         cargo test -p sce-build --features cli --test "$TEST" \
-        || FAILED+=("$label")
+        || sce_gate_fail "a generated C++ link machine does not hold on $label"
 }
 
-toolchain "GCC 8.3" "${GCC_8_ROOT}/bin/g++" "${GCC_8_ROOT}/bin/gcc" ""
-toolchain "GCC 9" "$(command -v g++-9)" "$(command -v gcc-9)" ""
-toolchain "clang 19 with libc++" "$(command -v clang++-19)" "$(command -v clang-19)" \
+sce_gate_part gcc_8 \
+    toolchain "GCC 8.3" "${GCC_8_ROOT}/bin/g++" "${GCC_8_ROOT}/bin/gcc" ""
+sce_gate_part gcc_9 \
+    toolchain "GCC 9" "$(command -v g++-9)" "$(command -v gcc-9)" ""
+sce_gate_part clang_19_libcxx \
+    toolchain "clang 19 with libc++" "$(command -v clang++-19)" "$(command -v clang-19)" \
     "-std=c++17 -stdlib=libc++ -Wall -Wextra -Wpedantic -Werror"
-
-(( ${#FAILED[@]} == 0 )) \
-    || sce_gate_fail "a generated C++ link machine does not hold on: ${FAILED[*]}"

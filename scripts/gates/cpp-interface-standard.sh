@@ -52,9 +52,12 @@ sce_gate_step "the measuring tool's own cases"
 python3 -m unittest discover -s tools/interface-standard/tests -q \
     || sce_gate_fail "the interface-standard tool failed its own cases, so its verdict cannot be read"
 
-sce_gate_step "no standard-selecting guard in the public headers and the C++ templates"
-python3 "$TOOL" guards \
-    || sce_gate_fail "the interface selects a definition by language standard (ADR 0059, section 3); the directives are listed above"
+no_guard_selects_a_standard() {
+    sce_gate_step "no standard-selecting guard in the public headers and the C++ templates"
+    python3 "$TOOL" guards \
+        || sce_gate_fail "the interface selects a definition by language standard (ADR 0059, section 3); the directives are listed above"
+}
+sce_gate_part guards no_guard_selects_a_standard
 
 # Generation-only needs the build graph's list of outputs, which Ninja answers
 # directly. Falling back to building the whole tree is the thing this gate is

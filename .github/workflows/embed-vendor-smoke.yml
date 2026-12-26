@@ -189,6 +189,7 @@ jobs:
     # separate job below, and this one was a plain restatement.
     - name: Verify embed manifest, payload and consumer smoke
       env:
+        SCE_GATE_NO_FAIL_FAST: "1"
         SCE_EMBED_VENDOR_SHARD: ${{ matrix.shard }}/3
       run: scripts/gate embed-vendor
 

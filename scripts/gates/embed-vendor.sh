@@ -49,14 +49,21 @@ part_lag() {
 }
 
 part_consumers() {
+    sce_gate_part cmake_consumer cmake_consumer
+    sce_gate_part bazel_consumers bazel_consumers
+}
+
+cmake_consumer() {
     sce_gate_step "consumer build over a freshly packaged tree"
     bash scripts/smoke_embed_consumer.sh \
         || sce_gate_fail "embed consumer smoke build"
+}
 
-    # The Bazel channels: the same freshly packaged tree as a Bzlmod module, and the
-    # checkout through scripts/sce_repo.bzl, both at the pinned Bazel. Bazel 9
-    # removed the native C++ rules, so a BUILD file that does not load them from
-    # rules_cc fails here and not in a consumer's build.
+# The Bazel channels: the same freshly packaged tree as a Bzlmod module, and the
+# checkout through scripts/sce_repo.bzl, both at the pinned Bazel. Bazel 9
+# removed the native C++ rules, so a BUILD file that does not load them from
+# rules_cc fails here and not in a consumer's build.
+bazel_consumers() {
     sce_gate_step "Bazel consumers through both channels, the COSE probe on the image's libsodium"
     # The checkout channel's COSE probe (@sce//:sce_host_cose) is built on the
     # libsodium the image installs (libsodium-dev, tools/ci-images/host/
@@ -106,6 +113,4 @@ if [[ -n "${SCE_EMBED_VENDOR_SHARD:-}" ]]; then
     sce_gate_step "shard $shard of $count: ${PARTS[*]}"
 fi
 
-for part in "${PARTS[@]}"; do
-    "part_$part"
-done
+sce_gate_parts "${PARTS[@]}"
