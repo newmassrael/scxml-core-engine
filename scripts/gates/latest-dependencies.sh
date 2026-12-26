@@ -65,5 +65,8 @@ sce_gate_tested -- cargo check --workspace --all-targets --features "$SCE_WORKSP
 # the lane that runs the whole suite builds them (rust-workspace-tests.yml).
 export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
 
+# Every failure and not the first alone, at which `cargo test` ends and says
+# nothing of the crates after it: nobody waits here for the first, and the next
+# run is a week away.
 sce_gate_run_suite "the unit tests, newest compatible dependencies" \
-    cargo test --workspace --lib --bins --features "$SCE_WORKSPACE_SUITE_FEATURES" --target-dir "$target_dir"
+    cargo test --workspace --lib --bins --no-fail-fast --features "$SCE_WORKSPACE_SUITE_FEATURES" --target-dir "$target_dir"
