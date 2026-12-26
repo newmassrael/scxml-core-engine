@@ -279,11 +279,12 @@ pub(super) fn shows(n: u32) -> Vec<String> {
     vec![alloc::format!(r#"{{"shown":{n}}}"#)]
 }
 
-/// How many writes `store` took of the board of `r1`, and the number its last one shows.
-pub(super) fn kept(store: &MemoryStore) -> (u64, u32) {
+/// How many checkpoints `store` kept of the board of `r1`, the one session here, and the number
+/// its last one shows.
+pub(super) fn kept(store: &Counting) -> (u64, u32) {
     let loaded = checkpoint::load(store, "r1").expect("read").expect("saved");
     let shown = shown_of(&loaded.checkpoint.state).expect("a board");
-    (loaded.version, shown)
+    (store.puts.load(Ordering::SeqCst), shown)
 }
 
 /// What the session of `r1` said into the journal of `store`.
@@ -303,8 +304,8 @@ fn said(store: &MemoryStore) -> Vec<String> {
 /// lost with the process.
 #[test]
 fn a_request_that_changed_nothing_is_answered_without_a_write() {
-    let (store, clock) = (MemoryStore::new(), Clock::new());
-    let (pool, wire) = boards("p1", Arc::new(store.clone()), &clock);
+    let (store, clock) = (Counting::over(Arc::new(MemoryStore::new())), Clock::new());
+    let (pool, wire) = boards("p1", store.clone(), &clock);
     assert_eq!(ask(&pool, &wire, r#","show":1"#, 1), shows(1));
     assert_eq!(kept(&store), (1, 1));
     assert_eq!(ask(&pool, &wire, "", 2), shows(1));
@@ -342,23 +343,23 @@ fn an_answer_to_a_client_of_the_door_is_in_no_checkpoint() {
 /// was answered decides alone.
 #[test]
 fn a_change_undone_after_a_save_that_failed_is_written() {
-    let clock = Clock::new();
-    let store = Arc::new(Flaky::default());
-    let (pool, wire) = boards("p1", Arc::clone(&store) as Arc<dyn SessionStore>, &clock);
+    let (store, clock) = (Arc::new(Flaky::default()), Clock::new());
+    let counted = Counting::over(store.clone());
+    let (pool, wire) = boards("p1", counted.clone(), &clock);
     assert_eq!(ask(&pool, &wire, r#","show":1"#, 1), shows(1));
     store.failing.store(true, Ordering::SeqCst);
     assert_eq!(ask(&pool, &wire, r#","show":2"#, 2), Vec::<String>::new());
     assert_eq!(ask(&pool, &wire, r#","show":1"#, 3), Vec::<String>::new());
-    assert_eq!(kept(&store.inner), (1, 1));
+    assert_eq!(kept(&counted), (1, 1));
     store.failing.store(false, Ordering::SeqCst);
     assert_eq!(
         ask(&pool, &wire, "", 4),
         [shows(2), shows(1), shows(1)].concat(),
         "each is answered once the session is saved"
     );
-    assert_eq!(kept(&store.inner), (2, 1));
+    assert_eq!(kept(&counted), (2, 1));
     assert_eq!(ask(&pool, &wire, "", 5), shows(1));
-    assert_eq!(kept(&store.inner), (2, 1));
+    assert_eq!(kept(&counted), (2, 1));
 }
 
 /// A fact is owed to the journal though the state is as it was, and still is when the run that
@@ -366,12 +367,12 @@ fn a_change_undone_after_a_save_that_failed_is_written() {
 /// client would be answered that a fact was said that nobody will read.
 #[test]
 fn a_fact_is_written_whatever_the_state_says() {
-    let clock = Clock::new();
-    let store = Arc::new(Flaky::default());
-    let (pool, wire) = boards("p1", Arc::clone(&store) as Arc<dyn SessionStore>, &clock);
+    let (store, clock) = (Arc::new(Flaky::default()), Clock::new());
+    let counted = Counting::over(store.clone());
+    let (pool, wire) = boards("p1", counted.clone(), &clock);
     assert_eq!(ask(&pool, &wire, r#","show":1"#, 1), shows(1));
     assert_eq!(ask(&pool, &wire, r#","say":"first""#, 2), shows(1));
-    assert_eq!(kept(&store.inner), (2, 1));
+    assert_eq!(kept(&counted), (2, 1));
     store.failing.store(true, Ordering::SeqCst);
     assert_eq!(
         ask(&pool, &wire, r#","say":"second""#, 3),
@@ -379,9 +380,9 @@ fn a_fact_is_written_whatever_the_state_says() {
     );
     store.failing.store(false, Ordering::SeqCst);
     assert_eq!(ask(&pool, &wire, "", 4), [shows(1), shows(1)].concat());
-    assert_eq!(kept(&store.inner), (3, 1));
+    assert_eq!(kept(&counted), (3, 1));
     assert_eq!(ask(&pool, &wire, "", 5), shows(1));
-    assert_eq!(kept(&store.inner), (3, 1));
+    assert_eq!(kept(&counted), (3, 1));
     assert_eq!(said(&store.inner), ["first", "second"]);
 }
 
@@ -391,12 +392,12 @@ fn a_fact_is_written_whatever_the_state_says() {
 /// what the client sent would be taken for news after a restart.
 #[test]
 fn what_passes_between_the_session_and_another_peer_is_written() {
-    let (store, clock) = (MemoryStore::new(), Clock::new());
-    let (pool, wire) = boards("p1", Arc::new(store.clone()), &clock);
+    let (store, clock) = (Counting::over(Arc::new(MemoryStore::new())), Clock::new());
+    let (pool, wire) = boards("p1", store.clone(), &clock);
     assert_eq!(ask(&pool, &wire, r#","show":1"#, 1), shows(1));
     assert_eq!(ask(&pool, &wire, r#","tell":true"#, 2), shows(1));
     assert_eq!(kept(&store), (2, 1));
-    let loaded = checkpoint::load(&store, "r1")
+    let loaded = checkpoint::load(&*store, "r1")
         .expect("read")
         .expect("saved");
     assert_eq!(
@@ -420,11 +421,11 @@ fn what_passes_between_the_session_and_another_peer_is_written() {
 /// write kept, or if no run after one is ever answered without a write.
 #[test]
 fn the_first_run_after_a_restore_is_written() {
-    let (store, clock) = (MemoryStore::new(), Clock::new());
-    let (pool, wire) = boards("p1", Arc::new(store.clone()), &clock);
+    let (store, clock) = (Counting::over(Arc::new(MemoryStore::new())), Clock::new());
+    let (pool, wire) = boards("p1", store.clone(), &clock);
     assert_eq!(ask(&pool, &wire, r#","show":1"#, 1), shows(1));
     clock.advance(LEASE_TTL_MS + 1);
-    let (taker, taken) = boards("p2", Arc::new(store.clone()), &clock);
+    let (taker, taken) = boards("p2", store.clone(), &clock);
     assert_eq!(ask(&taker, &taken, "", 2), shows(1));
     assert_eq!(kept(&store), (2, 1));
     assert_eq!(ask(&taker, &taken, "", 3), shows(1));
@@ -439,17 +440,18 @@ fn the_first_run_after_a_restore_is_written() {
 fn an_answer_is_written_where_the_lease_may_have_run_out() {
     let clock = Clock::new();
     let store = Timed::on(&clock);
-    let (pool, wire) = boards("p1", Arc::clone(&store) as Arc<dyn SessionStore>, &clock);
+    let counted = Counting::over(store.clone());
+    let (pool, wire) = boards("p1", counted.clone(), &clock);
     assert_eq!(ask(&pool, &wire, r#","show":1"#, 1), shows(1));
     clock.advance(3_000);
     store.commit_ms.store(2_000, Ordering::SeqCst);
     assert!(pool.renew_leases().is_empty());
     clock.advance(6_999);
     assert_eq!(ask(&pool, &wire, "", 2), shows(1));
-    assert_eq!(kept(&store.inner), (1, 1), "within nine tenths of the term");
+    assert_eq!(kept(&counted), (1, 1), "within nine tenths of the term");
     clock.advance(1);
     assert_eq!(ask(&pool, &wire, "", 3), shows(1));
-    assert_eq!(kept(&store.inner), (2, 1), "past them");
+    assert_eq!(kept(&counted), (2, 1), "past them");
     assert!(pool.take_errors().is_empty(), "the lease was still held");
 }
 
@@ -459,11 +461,11 @@ fn an_answer_is_written_where_the_lease_may_have_run_out() {
 /// is the board's no more.
 #[test]
 fn a_process_whose_key_was_taken_over_answers_nothing_it_remembers() {
-    let (store, clock) = (MemoryStore::new(), Clock::new());
-    let (pool, wire) = boards("p1", Arc::new(store.clone()), &clock);
+    let (store, clock) = (Counting::over(Arc::new(MemoryStore::new())), Clock::new());
+    let (pool, wire) = boards("p1", store.clone(), &clock);
     assert_eq!(ask(&pool, &wire, r#","show":1"#, 1), shows(1));
     clock.advance(LEASE_TTL_MS + 1);
-    let (taker, taken) = boards("p2", Arc::new(store.clone()), &clock);
+    let (taker, taken) = boards("p2", store.clone(), &clock);
     assert_eq!(ask(&taker, &taken, r#","show":2"#, 2), shows(2));
     assert_eq!(put(&pool, "", 3), Fate::Lost, "the door answers 503");
     assert_eq!(answers(&wire), Vec::<String>::new());
@@ -484,8 +486,8 @@ fn a_wall_clock_that_was_set_lengthens_no_answer_from_memory() {
         (T0 - 60_000, 9_000, "set back, and the term has run"),
         (T0 + 9_000, 1, "set forward, to where another reads the end"),
     ] {
-        let (store, clock) = (MemoryStore::new(), Clock::new());
-        let (pool, wire) = boards("p1", Arc::new(store.clone()), &clock);
+        let (store, clock) = (Counting::over(Arc::new(MemoryStore::new())), Clock::new());
+        let (pool, wire) = boards("p1", store.clone(), &clock);
         assert_eq!(ask(&pool, &wire, r#","show":1"#, 1), shows(1));
         assert_eq!(ask(&pool, &wire, "", 2), shows(1));
         assert_eq!(kept(&store), (1, 1));
