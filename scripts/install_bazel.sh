@@ -78,7 +78,8 @@ fi
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-curl --proto =https --tlsv1.2 -fsSL \
+# `--retry` alone gives up on a connection the host resets.
+curl --proto =https --tlsv1.2 -fsSL --retry 3 --retry-all-errors \
     "https://github.com/bazelbuild/bazel/releases/download/$version/$file" -o "$work/bazel"
 if ! printf '%s  %s\n' "$sum" "$work/bazel" | sha256sum --check --status; then
     echo "install_bazel: $file does not have the recorded SHA-256 $sum" >&2

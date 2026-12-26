@@ -2581,6 +2581,126 @@ def image_fetch_failures(text: str, context: dict[str, str] | None = None) -> li
     return failures
 
 
+# A fetch in the text of an installer: `curl` and its arguments, to the end of
+# the command. The scripts share no file that fetches for them: it would be an
+# install input of each, by which bx keys the tool it keeps, so a change of it
+# would build every one of the tools again. So each writes its own fetch, and
+# what every one of them needs is held here. A tool whose files bx fetches itself
+# (`sources`, "The tools the formal judges pin") writes none for a machine.
+INSTALLER_FETCH = re.compile(r"(?<![\w-])curl\s+-[^|;&\n]*")
+
+
+def installer_texts(repo_root: Path) -> dict[str, str]:
+    """Every text that installs a tool of the build, without its comments, by
+    what it is: the scripts, the installer the generator carries, and the
+    commands of bx.toml's tool tables."""
+    scripts = [*sorted((repo_root / "scripts").glob("install_*.sh")),
+               repo_root / "sce-build/src/formal/install_tool.sh"]
+    texts = {str(path.relative_to(repo_root)): script_code(path) for path in scripts}
+    texts.update((f"[platform.linux.tools.{name}] of bx.toml", spec.get("install", ""))
+                 for name, spec in sorted(bx_tool_tables(repo_root).items()))
+    return texts
+
+
+def installer_fetch_failures(texts: dict[str, str]) -> list[str]:
+    """What `an-installer-fetches-again-when-a-connection-is-reset` refuses in
+    `texts`: a fetch curl makes once, or makes again only after the failures
+    `--retry` alone calls passing, which a connection the host resets is not
+    (curl's status 56; `--retry-all-errors`, curl 7.71)."""
+    return [f"{where} fetches with `{' '.join(fetch.split())}`, which a connection the "
+            f"host resets ends: give it `--retry 3 --retry-all-errors`"
+            for where, text in sorted(texts.items())
+            for fetch in INSTALLER_FETCH.findall(text.replace("\\\n", " "))
+            if not re.search(r"--retry\s+[1-9]", fetch) or "--retry-all-errors" not in fetch]
+
+
+def installer_after_a_reset(text: str, name: str, release: str, args, place: str,
+                            program: str) -> str | None:
+    """What goes wrong when an installer of one release binary has the
+    connection of its first fetch reset, or None when it installs the binary
+    all the same.
+
+    `text` is the script, run as it stands with `args` but for two things. The
+    digests it pins are that of the binary served here, a shell program that
+    names `release` as cosign and as Bazel do. And the `curl` first on PATH
+    hands the real one the script's own arguments with https://github.com
+    written as the server here, which speaks no TLS. The server answers the
+    first request with the head and half of the binary and closes the
+    connection with the request unread, which Linux sends as a reset (RFC
+    1122, section 4.2.2.13), and the second whole."""
+    import socket
+    import tempfile
+    import threading
+
+    curl = shutil.which("curl")
+    if curl is None:
+        return "there is no curl on PATH, which every installer needs"
+    binary = (f"#!/bin/sh\ncase \"$1\" in\n"
+              f"    version) echo 'GitVersion:    v{release}' ;;\n"
+              f"    --version) echo 'bazel {release}' ;;\nesac\n").encode() + b"#" * 65536
+    text, pinned = re.subn(r"\b[0-9a-f]{64}\b", hashlib.sha256(binary).hexdigest(), text)
+    if not pinned:
+        return "it pins no SHA-256"
+    head = (f"HTTP/1.1 200 OK\r\nContent-Length: {len(binary)}\r\n"
+            f"Connection: close\r\n\r\n").encode()
+    asked = []
+
+    def answer(host):
+        # The socket shut down below ends an `accept` nobody will meet.
+        with contextlib.suppress(OSError):
+            cut, _ = host.accept()
+            with cut:
+                asked.append(cut.recv(1, socket.MSG_PEEK))
+                cut.sendall(head + binary[:len(binary) // 2])
+            whole, _ = host.accept()
+            with whole:
+                request = b""
+                while b"\r\n\r\n" not in request:
+                    request += whole.recv(4096) or b"\r\n\r\n"
+                asked.append(request)
+                whole.sendall(head + binary)
+
+    with tempfile.TemporaryDirectory() as scratch, \
+            socket.create_server(("127.0.0.1", 0)) as host:
+        held = Path(scratch)
+        stub = held / "bin" / "curl"
+        stub.parent.mkdir()
+        stub.write_text(
+            "#!/bin/bash\n"
+            "args=()\n"
+            "for arg in \"$@\"; do\n"
+            "    case \"$arg\" in\n"
+            f"        https://github.com/*) arg=\"http://127.0.0.1:{host.getsockname()[1]}/"
+            "${arg#https://github.com/}\" ;;\n"
+            "        =https) arg='=http' ;;\n"
+            "    esac\n"
+            "    args+=(\"$arg\")\n"
+            "done\n"
+            f"exec {curl} \"${{args[@]}}\"\n", encoding="utf-8")
+        stub.chmod(0o755)
+        script = held / name
+        script.write_text(text, encoding="utf-8")
+        server = threading.Thread(target=answer, args=(host,), daemon=True)
+        server.start()
+        done = subprocess.run(
+            ["bash", str(script), *args], capture_output=True, text=True, timeout=120,
+            check=False,
+            env={**os.environ, "PATH": f"{stub.parent}:{os.environ.get('PATH', '')}",
+                 "HOME": str(held), place: str(held / "root"), "no_proxy": "*"})
+        with contextlib.suppress(OSError):
+            host.shutdown(socket.SHUT_RDWR)
+        server.join(timeout=30)
+        put = held / "root" / "bin" / program
+        if done.returncode != 0:
+            return (f"it ended {done.returncode} after {len(asked)} request(s): "
+                    f"{done.stderr.strip()}")
+        if len(asked) != 2:
+            return f"it made {len(asked)} request(s), so no connection of it was reset"
+        if not put.is_file() or put.read_bytes() != binary:
+            return "what it installed is not the binary it was served"
+    return None
+
+
 def image_wheel_failures(requirements: str, wheels: str) -> list[str]:
     """What `a-gate-image-fetches-only-what-it-names-by-digest` refuses of an
     image's Python environment: a wheel the requirements name by a digest that
@@ -12929,6 +13049,50 @@ def self_test(repo_root: Path) -> int:
             got = gi_fetch_run(cache, origin, secret, command)
             if got != want:
                 failures.append(f"image-fetch-run: {label}: got {got!r}, not {want!r}")
+
+    # an-installer-fetches-again-when-a-connection-is-reset. A host that resets
+    # a connection ended an installation on 2026-12-26, and with it a hosted job
+    # that had not begun its work: curl's `--retry` alone does not count a reset
+    # as passing. Every fetch an installer makes is read, and the two installers
+    # of one release binary are run, with the real curl, against a server that
+    # resets the first connection; without the flag each has to fail, or the
+    # server reset nothing.
+    cases += 1
+    in_installers = installer_texts(repo_root)
+    failures.extend(f"installer-fetch: {f}" for f in installer_fetch_failures(in_installers))
+    if sum(len(INSTALLER_FETCH.findall(text.replace("\\\n", " ")))
+           for text in in_installers.values()) < 10:
+        failures.append("installer-fetch: fewer than ten fetches were read of the "
+                        "installers; the reader is broken")
+    for label, fetch, refused in (
+            ("one try", 'curl -fsSL -o "$a" "$b"', True),
+            ("`--retry` alone", "curl -fsSL --retry 3 \\\n    -o a b", True),
+            ("every error of no retry", "curl --retry-all-errors -o a b", True),
+            ("every error", "curl -fsSL --retry 3 \\\n    --retry-all-errors -o a b || die", False),
+            ("a program that is looked for", "for tool in curl tar; do", False)):
+        if bool(installer_fetch_failures({"probe": fetch})) != refused:
+            failures.append(f"installer-fetch: a fetch with {label} was "
+                            f"{'taken' if refused else 'refused'}")
+    # The two scripts know Linux alone, and so does the reset.
+    for script, place, program in (
+            (gate_image.COSIGN_INSTALL, "COSIGN_ROOT", "cosign"),
+            ("scripts/install_bazel.sh", "BAZEL_ROOT", "bazel")) \
+            if sys.platform.startswith("linux") else ():
+        spec = next((spec for spec in bx_tool_tables(repo_root).values()
+                     if script in spec.get("install", "")), {})
+        release = bx_tool_version(repo_root, spec)
+        text = (repo_root / script).read_text(encoding="utf-8")
+        given = (release,) if spec.get("install", "").endswith("{version}") else ()
+        wrong = installer_after_a_reset(text, Path(script).name, release, given, place,
+                                        program)
+        if wrong is not None:
+            failures.append(f"installer-fetch: {script}, its first connection reset: "
+                            f"{wrong}")
+        once = text.replace(" --retry-all-errors", "")
+        if once == text or installer_after_a_reset(once, Path(script).name, release, given,
+                                                   place, program) is None:
+            failures.append(f"installer-fetch: {script} without --retry-all-errors "
+                            f"installed over a reset, so the case above shows nothing")
 
     # the-runner-builds-only-by-the-recipe-and-pushes-nothing. Every build of
     # a gate image is the recipe's (`BUILD_RECIPE`): the builder publishes

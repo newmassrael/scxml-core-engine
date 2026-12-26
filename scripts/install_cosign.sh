@@ -69,7 +69,8 @@ fi
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-curl --proto =https --tlsv1.2 -fsSL --retry 3 \
+# `--retry` alone gives up on a connection the host resets.
+curl --proto =https --tlsv1.2 -fsSL --retry 3 --retry-all-errors \
     "https://github.com/sigstore/cosign/releases/download/v$COSIGN_VERSION/$file" -o "$work/cosign"
 if ! printf '%s  %s\n' "$sum" "$work/cosign" | sha256sum --check --status; then
     echo "install_cosign: $file does not have the recorded SHA-256 $sum" >&2
