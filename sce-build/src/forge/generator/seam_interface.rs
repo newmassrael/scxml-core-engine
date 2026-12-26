@@ -1749,12 +1749,12 @@ fn item(doc: Vec<String>, decl: String) -> serde_json::Value {
 /// inputs than this, the receiver counted.
 const CLIPPY_ARGUMENT_THRESHOLD: usize = 7;
 
-/// The attributes of a Rust function of the unit that takes `arity` inputs,
-/// the receiver counted. Each parameter is one the document declares, spelled
-/// as the document spells it, so a signature past clippy's threshold is the
-/// document's and the lint is allowed on it, as on every generated function
-/// past it.
-fn rust_fn_attrs(arity: usize) -> Vec<String> {
+/// The attributes of a generated Rust function that takes `arity` inputs, the
+/// receiver counted. Each parameter is one the document declares, spelled as
+/// the document spells it, or what a chain it declares is walked by, so a
+/// signature past clippy's threshold is the document's and the lint is allowed
+/// on it, as on every generated function past it.
+pub(super) fn rust_fn_attrs(arity: usize) -> Vec<String> {
     if arity > CLIPPY_ARGUMENT_THRESHOLD {
         vec!["#[allow(clippy::too_many_arguments)]".to_string()]
     } else {

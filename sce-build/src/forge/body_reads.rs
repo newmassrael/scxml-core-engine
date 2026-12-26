@@ -709,6 +709,13 @@ impl BodyReadSites {
         self.view_reads.group(codec)
     }
 
+    /// Whether the views of the set read alike with `codec` each hand their
+    /// one read the keep of the walk of the chain `chain` of it
+    /// ([`SetViewReads::hands_the_keep_of`]).
+    pub(crate) fn hands_the_keep_of(&self, codec: &str, chain: &str) -> bool {
+        self.view_reads.hands_the_keep_of(codec, chain)
+    }
+
     /// [`Self::count`] of the codecs `documents` hold and every codec they
     /// import, each document read once however many import it, its fragments
     /// expanded from `include_dirs` as its generation expands them. `views` says

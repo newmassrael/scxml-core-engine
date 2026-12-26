@@ -1153,7 +1153,11 @@ impl{{ view_lifetime }} Default for {{ struct_name }}View{{ view_lifetime }} {
     Amendment of 2026-12-22: a view that keeps an entry of a chain in a field of
     its own (`view_kept`, docs/adr/0180, D6) holds a body of an entry for each,
     no value of a few words, and is read by its read into place too, the walk
-    keeping each entry in its field where the place stands. #}
+    keeping each entry in its field where the place stands. It is read so by the
+    one body of its shape as well where it hands that body the keep of the chain
+    (`view_shape.in_place`, docs/adr/0225, D4, amendment of 2026-12-26): what
+    it keeps the walk keeps in its place, and what the body answers is stored
+    there. #}
 {% set view_holds_ns = namespace(holds=(has_variant and not has_no_fields)) %}
 {% for field in wire_fields %}
 {% if field.view_embed_in_place_stmt is defined %}
@@ -1163,7 +1167,8 @@ impl{{ view_lifetime }} Default for {{ struct_name }}View{{ view_lifetime }} {
 {% if view_kept %}
 {% set view_holds_ns.holds = true %}
 {% endif %}
-{% set view_read_in_place = view_holds_ns.holds and not view_table_route and not (view_shape is defined) %}
+{% set view_shape_in_place = view_shape is defined and view_shape.in_place %}
+{% set view_read_in_place = view_shape_in_place or (view_holds_ns.holds and not view_table_route and not (view_shape is defined)) %}
 #[allow(dead_code)]
 impl{{ view_lifetime }} {{ struct_name }}View{{ view_lifetime }} {
     /// A view with every field at its own type's [`Default`]: the destination
@@ -1275,7 +1280,7 @@ impl{{ view_lifetime }} {{ struct_name }}View{{ view_lifetime }} {
 {% endif %}
 
 {% for form in read_forms %}
-{% if not form and view_shape is defined and view_body_hooked %}
+{% if not form and view_shape is defined and view_body_hooked and not view_shape_in_place %}
 {# docs/adr/0225, D4 and D6: the views of the set read alike with this one read
    by one body, a type of the set's module of shared bodies that names nothing
    of this module, which each view calls, handed the site of each of its
@@ -1289,10 +1294,20 @@ impl{{ view_lifetime }} {{ struct_name }}View{{ view_lifetime }} {
     /// The read is the one body of the views of its set read alike with it, in
     /// the set's module of shared bodies (docs/adr/0225, D4 and D6), handed
     /// this view's sites; it answers the fields it read, which this view holds.
+{% if view_shape.asked %}
+    /// Other views of the shape keep an entry of a chain, so each hands the body
+    /// a keep of its own, and this one's keeps nothing (docs/adr/0225, D4,
+    /// amendment of 2026-12-26).
+{% endif %}
     #[inline(always)]
     pub fn read_with{{ view_hook_generics }}(cursor: &mut SceReader<{{ view_hook_cursor_lifetime }}>{{ params_after_first_arg }}{{ dispatch_tag_param_decl }}, _hook: &mut H) -> Self {
-        let {{ view_shape.path }} { {% for field in fields %}{{ field.id }}, {% endfor %}{% for kept in view_kept %}{{ kept.id }}, {% endfor %}} =
-            {{ view_shape.path }}::read_with(cursor{{ decode_forward_args_with_comma }}{% for s in view_shape.sites %}, {{ s.value }}{% endfor %}, _hook);
+{% for field in fields %}
+{% if field.view_tlv_chain_handed_keep is defined %}
+        {{ field.view_tlv_chain_handed_keep }}
+{% endif %}
+{% endfor %}
+        let {{ view_shape.path }} { {% for field in fields %}{{ field.id }}, {% endfor %}{% for kept in view_shape.kept %}{{ kept.id }}, {% endfor %}} =
+            {{ view_shape.path }}::read_with(cursor{{ decode_forward_args_with_comma }}{% for a in view_shape.arguments %}, {{ a.value }}{% endfor %}, _hook);
         Self { {% for field in fields %}{{ field.id }}, {% endfor %}{% for kept in view_kept %}{{ kept.id }}, {% endfor %}}
     }
 {% elif not form and not view_body_hooked %}
@@ -1379,7 +1394,20 @@ impl{{ view_lifetime }} {{ struct_name }}View{{ view_lifetime }} {
         Self::read_into_with(cursor, _out{{ decode_forward_args_with_comma }}, &mut ());
     }
 
-{% if view_read_in_place %}
+{% if view_shape_in_place %}
+    /// [`Self::read_with`] into `_out`, the place the caller names
+    /// (docs/adr/0227): the read is the one body of the views of its set read
+    /// alike with it, in the set's module of shared bodies (docs/adr/0225, D4
+    /// and D6), handed this view's sites. Each entry the view keeps of a chain
+    /// is kept by the walk in its field of `_out`, made none first, by the
+    /// keep this view makes and hands the body (docs/adr/0225, D4, amendment
+    /// of 2026-12-26), and each field the body answers is stored there once.
+    /// On a refusal `_out` holds what the reads made of the frame and is not
+    /// to be read.
+{% if view_read_attr %}
+    {{ view_read_attr }}
+{% endif %}
+{% elif view_read_in_place %}
     /// [`Self::read_with`] into `_out`, the place the caller names
     /// (docs/adr/0227): each field is written there once and each body the
     /// view holds, an arm of its variant or an embedded body, is read where it
@@ -1422,7 +1450,24 @@ impl{{ view_lifetime }} {{ struct_name }}View{{ view_lifetime }} {
     #[inline(always)]
 {% endif %}
     pub fn read_into_with{{ view_hook_generics }}(cursor: &mut SceReader<{{ view_hook_cursor_lifetime }}>, _out: &mut Self{{ params_after_first_arg }}{{ dispatch_tag_param_decl }}, _hook: &mut H) {
-{% if view_read_in_place %}
+{% if view_shape_in_place %}
+{% for field in fields %}
+{% if field.view_tlv_chain_handed_keep is defined %}
+{% if field.view_tlv_chain_kept_slots_in_place is defined %}
+        {{ field.view_tlv_chain_kept_slots_in_place }}
+{% endif %}
+        {{ field.view_tlv_chain_handed_keep }}
+{% endif %}
+{% endfor %}
+        let {{ view_shape.path }} { {% for field in fields %}{{ field.id }}, {% endfor %}{% for kept in view_shape.kept %}{{ kept.id }}, {% endfor %}} =
+            {{ view_shape.path }}::read_with(cursor{{ decode_forward_args_with_comma }}{% for a in view_shape.arguments %}, {{ a.value }}{% endfor %}, _hook);
+{% for field in fields %}
+        _out.{{ field.id }} = {{ field.id }};
+{% endfor %}
+{% for kept in view_shape.kept %}
+        _out.{{ kept.id }} = {{ kept.id }};
+{% endfor %}
+{% elif view_read_in_place %}
 {% with view_decode = true, view_in_place = true, site_suffix = "" %}
 {% include '_macros/forge_rust_codec_decode_body.jinja2' %}
 {% endwith %}

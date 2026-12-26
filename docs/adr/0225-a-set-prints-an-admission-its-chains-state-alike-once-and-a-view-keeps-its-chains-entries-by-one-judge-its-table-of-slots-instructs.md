@@ -54,6 +54,9 @@
 - Amended: 2026-12-26 (D7, fourteenth amendment: a walk that is refused leaves its chain without judging how it ended,
   so no turn of its loop reads what the turn before it declared, the second state for which a compiler held the loop
   twice; and the frame probe holds the walks of its set to five by type, where three was the compiler's fold).
+- Amended: 2026-12-26 (D4 and D6: arms that know other identities are read by one body; what a chain knows and what a
+  view keeps of it are handed to the shape's read, and a read that names a codec some builds leave out is shared by
+  none, at a downstream consumer's request for one read of its undeclarations alike).
 - Amended by: docs/adr/0229 (2026-12-14): a backend other than Rust prints each set and each chain's rules as
   constants of the codec's own header.
 - Amends: docs/adr/0180, D6 (how a printed view keeps an entry of its chain); docs/adr/0173, decision 5 (where a
@@ -297,6 +300,58 @@ shown to the hook at its own arm's site and kept in its own arm's view. A read o
 did and the call it made, unless the compiler held the arm's own read in place in its one caller: such a read gains
 one call and its return, which a body two arms or more read holds out of line (docs/adr/0137).
 
+Amendment of 2026-12-26, at a downstream consumer's request: the read of its declaration was one body of 3,947 bytes,
+some 2,650 of them the arms of nine kinds, and none of its nine arms read by a body of a shape, though the
+undeclarations of a subscriber, a queryable and a token differ in the rule of their chain's site and in the name of
+their view alone, and that of a key expression in keeping nothing besides. Three conditions kept them apart, each
+written for a walk that was held in the body itself, and each stale since D7 hands the walk the rule of its site and a
+keep:
+
+- **An admission set the document states** (docs/adr/0199, S3) refused the codec a shape. A set is a value of the
+  codec's own module (`ADMISSION_STRICT`) its reader is handed; no read of a view names one.
+- **A body the chain reads by a codec its document names** refused it (`reads_a_body_of`), and so did an admission no
+  other chain of the set states. Both are in the type of the rule the view hands its read (`ChainSiteRule<A>`), which
+  the read need not know: it is generic over the admission it is handed.
+- **The identities the chain knows** were in the key of the shape, though they are in that rule as well. What a view
+  keeps of them is not: the read of a view that keeps held the slots, and named the codec a kept body is read by.
+
+So a chain hands its read what it knows, where nothing in the read asks for one identity by itself: the chain states an
+admission, its entry takes no input of its caller, no gate of the codec asks for a kind of entry
+(`extensions.has(…)`, which the walk notes by the rank of an identity), and the view does not hold the chain's first
+entry apart. Of such a chain the key of a shape leaves out the identities, and an import a codec names for the bodies
+of such identities alone; and the key of every codec leaves out its admission sets. A codec whose read, told so, still
+names a codec some builds of the set leave out has no key.
+
+- **What is handed.** The one body is generic over the admission of each such chain (`A0: Admits`), is handed the rule
+  of the site as it was, and, where a codec of the group keeps an entry or a body of the chain, the keep of the walk
+  beside it (`_keep_<chain>: &mut Kept<…>`). Each arm holds its slots in its own `read_with`, or in the place its view
+  is read into, makes the keep over them and hands it, one that keeps nothing a keep of no slots; the answer of the
+  read holds no field for them. Where no codec of the group keeps, the read makes the keep of nothing itself, and its
+  signature is the one it had. `SetViewReads::hands_the_keep_of` answers which it is for the group, so the read of each
+  arm names one signature.
+- **A view that is read into a place** is read so by the shape's body too: the slots are the fields of the place, so a
+  body the walk reads where its view is kept (D7, eleventh amendment) is read there still.
+- **One instance.** The admission is a type, so an image holds the one body once for each type of it a caller hands.
+  The tables of a set are one type and its bodies another (`SetBodies`, D7, tenth amendment), so the arms whose bodies
+  the set reads hand rules of one type and are read by one instance. An arm that keeps a body whose codec some builds
+  leave out names the set's bodies in the builds that have it and a type of its own module in the others (docs/adr/0180,
+  D6, amendment of 2026-12-25): there it has an instance of its own, where it had a body of its own. An arm whose chain
+  its build names to be walked in place leaves its shape for its own body, as before (D7, eleventh amendment).
+- **A chain that is always there** keeps its identities in the key: its view holds the first entry apart
+  (`NonEmptyListView`, D7, thirteenth amendment), as a local of the read, and the keep that holds it is made there.
+- **A codec some builds leave out** (D6) is named by no shared read: the module of shared bodies is compiled in every
+  build. Before this amendment a group whose codecs a feature gates together would have printed a read the module does
+  not compile without it, which no set had met. A codec whose read names, once what it hands is left out, a codec that
+  is not in every build of the set (`module_gates`) shares none; the codec of a kept body, which the read no longer
+  names, may be gated.
+
+The heads of a set (D5) refuse a codec that states an admission set too. That condition is as stale as the first above
+and is left as it is: a head is written into every write of a hot body, so sharing one there is a call where there is
+none now, and it is not what was asked.
+
+What a read answers does not move, as above. An arm that hands a keep makes it where its read made it, and the one
+body reads it through a pointer as the walk does.
+
 ### D5. The heads of a set written alike are written by one body
 
 Amendment of 2026-12-13, at the same consumer's request, measuring the write side: the envelopes of one wire form
@@ -374,8 +429,9 @@ names bare (the runtime's, and each imported codec's view), which the module kee
 
 The shared module reads the codecs the bodies read (the entry codec of a chain, a wire expression), which every
 codec of the group imports. A consumer declares the module under no codec's feature, and compiles beside it the
-codecs those bodies read wherever it compiles the module; a codec it gates is never one of them unless every codec
-of a group is gated with it. A set one of whose codecs bears the module's name shares no body (`names_the_module`).
+codecs those bodies read wherever it compiles the module; a codec the set's own documents gate by a feature is never
+one of them (D4, amendment of 2026-12-26), and one the consumer gates itself is not unless every codec of a group is
+gated with it. A set one of whose codecs bears the module's name shares no body (`names_the_module`).
 
 The shared admissions that read no body (D1) stay in the entry codec's module: every chain that names one imports
 that module already, so no gate of a codec that names them separates them from it. A shared rule (D3, amendment of
@@ -1291,6 +1347,13 @@ No verdict moves, no byte a codec reads or writes, and no generated text.
   2026-12-20).** Rejected: held in each it is a copy per arm, which saves nothing, and called it adds a call where a
   hot body holds its arm in place today.
 
+- **Print the one body once for each set of identities, or keep what a view keeps in the body's answer (D4, amendment of
+  2026-12-26).** Rejected: the first is the state that was measured; the second makes the body's type hold the union
+  of what its arms keep, so it names every codec one of them reads a body by, whatever build has it, and each arm
+  moves what the walk could have written into its view.
+- **Cut the arms of a shape into the one body by the tag of the dispatcher (D4, amendment of 2026-12-26).** Rejected:
+  the views of the arms are types of their own a consumer names, and the sites the hook is shown name each codec.
+
 - **Merge equal `static`s after generation, by the linker or a pass over the generated text.** Rejected: a Rust
   `static` has an address of its own and is never merged by the toolchain, and a text pass would decide a fact of
   the set after the generation that owns it.
@@ -1383,7 +1446,17 @@ No verdict moves, no byte a codec reads or writes, and no generated text.
   builds of its cold codecs, and a frame of each, read through the dispatcher, keeps the entry and shows it at that
   arm's own site.
 - `sce-build/src/forge/shared_view_reads.rs`, `tests` (D4, amendment of 2026-12-20): the arms of the tree's
-  declaration dispatcher are grouped by what they read.
+  declaration dispatcher are grouped by what they read; (amendment of 2026-12-26) codecs that differ in the identities
+  their chain knows, in what they keep of it, in the codec a body of it is read by and in their admission sets are one
+  shape, each handing its keep where one of them keeps, and the identities stay in the key where a gate asks for a
+  kind of entry and where a chain is always there.
+- `sce-build/tests/arms_that_know_other_identities_are_read_by_one_body.rs` (D4, amendment of 2026-12-26): nine arms
+  of a declaration, each with two admission sets, four undeclarations of which three keep a body and one knows no
+  identity, and three declarations of which one knows an identity, compiled under a feature; the module of shared
+  bodies holds two reads, in a build with no hot root, one whose hot root is the declaration and one that keeps its
+  cold codecs printed; the count of shared reads is stated for each lane; the set compiles, every warning denied, with
+  the feature and without it, and shares no read that names a codec the feature gates; and each arm's frames are
+  judged by its own identities, shown at its own site and kept in its own view.
 
 - `backends/rust/forge-runtime/src/chain.rs`, `tests`: the keep keeps the last entry of each named identity in
   its slot and nothing of another; it keeps by the identity whole, its mandatory mark among its bits; two keeps with
@@ -1592,6 +1665,10 @@ No verdict moves, no byte a codec reads or writes, and no generated text.
 - A generated Rust tree whose set holds two views or more of one shape that reach no chain, two hot bodies or more of
   one shape, or two codecs or more of one shape that its build lists as tables and no table states, moves (D4,
   amendment of 2026-12-20): the module of shared bodies gains the one body and each such view reads by it.
+- A generated Rust tree whose set holds two printed views or more that are one shape but for what their chains know and
+  keep, or but for the admission sets their documents state, moves (D4, amendment of 2026-12-26): the module of shared
+  bodies gains the one body and each such view reads by it. A set that shares a read that names a codec one of its
+  documents gates by a feature loses that read.
 
 - A generated tree whose set holds two chains or more of one admission over one entry codec moves: the entry's
   module gains the shared admission and each such chain loses its own. No golden of the tree holds such a set.

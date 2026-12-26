@@ -19992,11 +19992,7 @@ fn render_codec(
                             let admitted = admission.as_ref().map(|(name, _)| name.clone());
                             let admit = admission
                                 .filter(|_| !kept.is_empty() || !ranked.is_empty());
-                            let entry_view = format!(
-                                "{}::{}",
-                                entry_import.module,
-                                rust_view::view_type(imports, alias, &entry_import.type_name)
-                            );
+                            let entry_view = rust_view::entry_view(entry_import, imports);
                             let notes = rust_view::ChainNotes {
                                 local: rust_view::chain_notes_local(&f.id),
                                 kinds: kinds
@@ -20044,6 +20040,7 @@ fn render_codec(
                                     Ok(_) => rust_view::ScanBy::Table(&site_rule),
                                     Err(_) => rust_view::ScanBy::Rule(&chain_rule),
                                 },
+                                keep: rust_view::KeepBy::Read,
                                 notes,
                             };
                             let view_stmt = rust_view::tlv_chain_decode_stmt(&view_list, &view_chain);
@@ -20073,16 +20070,37 @@ fn render_codec(
                             // Only a chain scanned by its table has one, which
                             // every view of the shape names alike, its rule's
                             // places in the set's tables.
-                            // A chain whose bodies a type of its own module reads
-                            // holds its site's rule at that type, which no body of
-                            // the set names alike.
+                            // Where a view of the shape keeps an entry of the
+                            // chain, each hands the body the keep it makes over
+                            // the places of its own, and the body takes the rule at
+                            // whatever admission the site states (amendment of
+                            // 2026-12-26). Elsewhere the body makes the keep and
+                            // names the admission's type, which a chain whose
+                            // bodies a type of its own module reads holds as no
+                            // other view does.
+                            let handed =
+                                view_shared && options.body_reads.hands_the_keep_of(&m.name, &f.id);
                             if view_shared
                                 && named.is_some()
-                                && !bodies.is_some_and(rust_view::ChainBodiesPlan::reads_by_its_own)
+                                && (handed
+                                    || !bodies
+                                        .is_some_and(rust_view::ChainBodiesPlan::reads_by_its_own))
                             {
                                 let param = rust_view::chain_site_rule_param(&f.id);
+                                let keep = rust_view::chain_keep_param(&f.id);
+                                if handed {
+                                    obj.insert(
+                                        "view_tlv_chain_handed_keep".into(),
+                                        rust_view::handed_keep(&f.id, &view_chain.notes).into(),
+                                    );
+                                }
                                 let shaped = rust_view::ViewChain {
                                     by: rust_view::ScanBy::Table(&param),
+                                    keep: if handed {
+                                        rust_view::KeepBy::Caller(&keep)
+                                    } else {
+                                        rust_view::KeepBy::Read
+                                    },
                                     ..view_chain
                                 };
                                 let stmt = rust_view::tlv_chain_decode_stmt(&view_list, &shaped);
@@ -23425,14 +23443,32 @@ fn render_codec(
         // each of its chains, and whose read asks its hook for the bounds of
         // the view's hook trait, which names no item of the view's module.
         // Each fact read here is of the model, the imports and the set, so
-        // every view of the shape reads it alike.
+        // every view of the shape reads it alike. A chain whose keep each view
+        // hands the body asks the hook for what the bodies of its admission do,
+        // which the body states of the admission it is handed (amendment of
+        // 2026-12-26), so the bounds of the hook name none of its bodies. A
+        // codec read only in a build with a feature leaves the hook no such
+        // bounds where the read hands it its hook, and is no matter of the body
+        // where it reads a known identity's body, which the rule the body is
+        // handed names.
+        let hands_the_keep_of =
+            |f: &CodecField| view_shared && options.body_reads.hands_the_keep_of(&m.name, &f.id);
         let hook_lifetime = if codec_self_view_borrowed(m, imports) {
             "'a"
         } else {
             "'f"
         };
-        let neutral_hook = if view_shared && import_cfgs.is_empty() {
-            rust_view::hook_bounds(m, imports, (&import_cfgs, &chain_bodies), hook_lifetime)
+        let neutral_hook = if view_shared {
+            let named_bodies: Vec<rust_view::ChainBodiesPlan> = chain_bodies
+                .iter()
+                .filter(|plan| {
+                    !m.fields
+                        .iter()
+                        .any(|f| f.id == plan.field && hands_the_keep_of(f))
+                })
+                .cloned()
+                .collect();
+            rust_view::hook_bounds(m, imports, (&import_cfgs, &named_bodies), hook_lifetime)
         } else {
             None
         };
@@ -23457,13 +23493,31 @@ fn render_codec(
             // (docs/adr/0195; docs/adr/0225, D4, amendment of 2026-12-20). A
             // codec that is its own view prints no read of a view to share.
             if !view_table_route && m.has_own_view() && chains_shaped && !grouped {
-                let sites: Vec<serde_json::Value> = m
+                // Each argument the body is handed after the frame's reader and
+                // the caller's flags: the rule of each chain's site and, where
+                // the views hand it, the chain's keep; and the fields of this
+                // view a keep it hands is made over, which the body answers
+                // none of.
+                let mut arguments: Vec<serde_json::Value> = Vec::new();
+                let mut generics: Vec<String> = Vec::new();
+                let mut asked: Vec<String> = Vec::new();
+                let mut kept_here: Vec<String> = Vec::new();
+                for (at, f) in m
                     .fields
                     .iter()
                     .filter(|f| matches!(f.bit_size, BitSize::TlvChain { .. }))
-                    .map(|f| {
-                        serde_json::json!({
-                            "param": rust_view::chain_site_rule_param(&f.id),
+                    .enumerate()
+                {
+                    let param = rust_view::chain_site_rule_param(&f.id);
+                    let value = rust_view::chain_site_rule_name(&m.name, &f.id);
+                    let entry = f
+                        .tlv_chain_body_alias
+                        .as_deref()
+                        .and_then(|alias| imports.iter().find(|i| i.alias == alias))
+                        .filter(|_| hands_the_keep_of(f));
+                    let Some(entry) = entry else {
+                        arguments.push(serde_json::json!({
+                            "param": param,
                             "ty": rust_view::chain_site_rule_ty(
                                 matches!(
                                     f.bit_size,
@@ -23473,25 +23527,70 @@ fn render_codec(
                                 &tables_path,
                                 options.inline_decode.walks_in_place(&m.name, &f.id),
                             ),
-                            "value": rust_view::chain_site_rule_name(&m.name, &f.id),
-                        })
+                            "value": value,
+                        }));
+                        continue;
+                    };
+                    let handed = rust_view::handed_chain(
+                        at,
+                        &rust_view::entry_view(entry, imports),
+                        hook_lifetime,
+                    );
+                    generics.push(handed.generic);
+                    asked.push(handed.bound);
+                    arguments.push(serde_json::json!({
+                        "param": param,
+                        "ty": handed.rule,
+                        "value": value,
+                    }));
+                    let keep = rust_view::chain_keep_param(&f.id);
+                    arguments.push(serde_json::json!({
+                        "param": keep,
+                        "ty": handed.keep,
+                        "value": format!("&mut {keep}"),
+                    }));
+                    kept_here.extend(
+                        rust_view::kept_fields(f, every_import)
+                            .into_iter()
+                            .map(|kept| kept.id),
+                    );
+                }
+                generics.insert(
+                    0,
+                    if bounds.is_empty() {
+                        "H".to_string()
+                    } else {
+                        format!("H: {}", bounds.join(" + "))
+                    },
+                );
+                if hook_lifetime == "'f" {
+                    generics.insert(0, hook_lifetime.to_string());
+                }
+                let answered: Vec<serde_json::Value> = ctx
+                    .get("view_kept")
+                    .and_then(serde_json::Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter(|kept| {
+                        !kept
+                            .get("id")
+                            .and_then(serde_json::Value::as_str)
+                            .is_some_and(|id| kept_here.iter().any(|here| here == id))
                     })
+                    .cloned()
                     .collect();
-                let hook = if bounds.is_empty() {
-                    "H".to_string()
-                } else {
-                    format!("H: {}", bounds.join(" + "))
-                };
-                let generics = if hook_lifetime == "'a" {
-                    format!("<{hook}>")
-                } else {
-                    format!("<'f, {hook}>")
-                };
+                // The reader and the hook, what the caller hands the view and
+                // what the view hands the body.
+                let arity = 2 + m.flag_inputs.len() + usize::from(has_caller_tag) + arguments.len();
                 ctx.insert(
                     "view_shape".into(),
                     serde_json::json!({
-                        "generics": generics,
-                        "sites": sites,
+                        "attrs": seam_interface::rust_fn_attrs(arity),
+                        "generics": format!("<{}>", generics.join(", ")),
+                        "asked": asked.join(", "),
+                        "arguments": arguments,
+                        "kept": answered,
+                        "in_place": !kept_here.is_empty(),
                     }),
                 );
             }
@@ -35534,7 +35633,7 @@ fn present_if_test_literal_encode(
 
 /// The identifiers some `<chain_id>.has(…)` clause of this codec looks for,
 /// ascending and without repeats — one boolean local per identifier.
-fn chain_has_values(fields: &[CodecField], chain_id: &str) -> Vec<u64> {
+pub(crate) fn chain_has_values(fields: &[CodecField], chain_id: &str) -> Vec<u64> {
     let mut values = Vec::new();
     for p in fields
         .iter()

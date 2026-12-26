@@ -113,7 +113,8 @@ fn names_of(
 }
 
 /// The names a codec mentions in some build of it, the aliases of the imports
-/// it uses among them.
+/// it uses among them: every arm of its variant, every body of an identity its
+/// chains know, and every body an admission set of its document reads.
 pub(crate) fn codec_names(m: &CodecModel) -> BTreeSet<String> {
     let mut names = Names(BTreeSet::new(), None);
     names.codec(m, Arms::All);

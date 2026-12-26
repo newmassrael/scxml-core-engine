@@ -104,11 +104,13 @@
     statement read it into, a field that may be absent held as the runtime's
     `Maybe` of it (docs/adr/0180, D2), or the expression a group is built by,
     and each entry it keeps of a chain, the local the chain's scan kept it in
-    (`view_kept`, `view_tlv_chain_kept_slots`, docs/adr/0180, D6). A group's
+    (`kept_entries`, the view's `view_kept`, `view_tlv_chain_kept_slots`,
+    docs/adr/0180, D6; for the one body of a shape, those no view of it keeps by
+    a keep it hands the body, docs/adr/0225, D4, amendment of 2026-12-26). A group's
     construction holds what the gates the reads found say of its elements, which
     a frame the reader refused need not, so a refused frame is the view's
     default; the verdict is the reader's. #}
-{% macro view_literal(fields, with_body) %}
+{% macro view_literal(fields, kept_entries, with_body) %}
 {% set grouped = namespace(any=false) %}
 {% for field in fields %}{% if field.view_assign_expr is defined or field.assign_expr is defined %}{% set grouped.any = true %}{% endif %}{% endfor %}
 {% if grouped.any %}
@@ -128,7 +130,7 @@
             {{ field.id }},
 {% endif %}
 {% endfor %}
-{% for kept in view_kept %}
+{% for kept in kept_entries %}
             {{ kept.id }}: _kept_{{ kept.id }},
 {% endfor %}
 {% if with_body %}
@@ -235,7 +237,7 @@
 {% if field.is_repeat %}
         {{ field.view_repeat_decode_stmt if view_decode else field.repeat_decode_stmt }}
 {% elif field.is_tlv_chain %}
-{% if view_decode and field.view_tlv_chain_kept_slots is defined %}
+{% if view_decode and field.view_tlv_chain_kept_slots is defined and not (shaped_read and field.view_tlv_chain_handed_keep is defined) %}
         {{ field.view_tlv_chain_kept_slots_in_place if view_in_place else field.view_tlv_chain_kept_slots }}
 {% endif %}
         {{ (field.view_tlv_chain_decode_stmt_shaped if shaped_read else field.view_tlv_chain_decode_stmt) if view_decode else field.tlv_chain_decode_stmt }}
@@ -453,7 +455,7 @@
             }
 {% endif %}
         };
-{{ view_literal(fields, true) }}
+{{ view_literal(fields, view_kept, true) }}
 {% else %}
         // Dispatch on the tag field; each arm reads its body codec from the
         // reader where `_out.body` holds it, so no arm body is returned up
@@ -565,7 +567,7 @@
 {% if field.is_repeat %}
         {{ field.view_repeat_decode_stmt if view_decode else field.repeat_decode_stmt }}
 {% elif field.is_tlv_chain %}
-{% if view_decode and field.view_tlv_chain_kept_slots is defined %}
+{% if view_decode and field.view_tlv_chain_kept_slots is defined and not (shaped_read and field.view_tlv_chain_handed_keep is defined) %}
         {{ field.view_tlv_chain_kept_slots_in_place if view_in_place else field.view_tlv_chain_kept_slots }}
 {% endif %}
         {{ (field.view_tlv_chain_decode_stmt_shaped if shaped_read else field.view_tlv_chain_decode_stmt) if view_decode else field.tlv_chain_decode_stmt }}
@@ -595,7 +597,7 @@
 {{ view_store(fields) }}
 {% elif view_decode %}
 {# A view builds the chain of a membership over its bytes (docs/adr/0065 §6 R6a). #}
-{{ view_literal(fields, false) }}
+{{ view_literal(fields, view_kept, false) }}
 {% else %}
 {{ eager_store(fields) }}
 {% endif %}

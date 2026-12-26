@@ -14,6 +14,14 @@
 //! build that keeps its symbols apart, so a set of such codecs held one copy of
 //! the read per codec.
 //!
+//! What a chain knows of its entries' identities tells no two reads apart
+//! either, where the walk is handed it (docs/adr/0225, D4, amendment of
+//! 2026-12-26): the identities, their repeat, their mark and the codecs their
+//! bodies are read by are places of the rule of the chain's site, which the
+//! view hands the read, and the entries and the bodies a view keeps are kept
+//! where the keep it hands says. The sets a reader may judge a frame by are
+//! `static`s of the codec's module, which no read names.
+//!
 //! The shape is a fact of the set, counted once beside the bodies it reads
 //! twice (docs/adr/0137): each codec's model and imports, less what no read
 //! reads, is its key, and the codecs of one key are a group. Each codec of a
@@ -28,9 +36,82 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::forge::body_reads::SetCodec;
-use crate::forge::model::{BitSize, CodecModel, ForgeImport, SceType};
+use crate::forge::import_use::codec_names;
+use crate::forge::model::{BitSize, CodecField, CodecModel, ForgeImport, SceType};
 use crate::forge::shared_admissions::SetAdmissions;
+use crate::forge::shared_chain_bodies::{module_gates, BuildGate};
 use crate::forge::shared_scans::SetScans;
+
+/// Whether the walk of the chain `field` of `codec`, over the entry codec
+/// `entry`, is told the identities the chain knows by what the view hands it
+/// alone (docs/adr/0225, D4, amendment of 2026-12-26): by the rule of the
+/// chain's site, which holds the chain's admission and the runs of its view's
+/// slots as places of the set's tables, and by a keep that holds the places the
+/// view keeps entries and bodies in and nothing of the read's own. The read
+/// then holds nothing of those identities, so two views that know and keep
+/// others are read by one body.
+///
+/// A keep holds something of the read's own where the walk starts with an
+/// input the read has read (`<sce:flag-inputs>` of the entry), where a gate of
+/// the codec asks for a kind of entry, which the walk notes in it by the rank
+/// of an identity the chain knows, and where the view holds the chain's first
+/// entry apart, which the walk moves to a local of the read. Such a chain
+/// tells its known identities to its read, and they stay in its shape.
+fn hands_its_identities(codec: &CodecModel, field: &CodecField, entry: &CodecModel) -> bool {
+    matches!(
+        &field.bit_size,
+        BitSize::TlvChain {
+            admission: Some(_),
+            ..
+        }
+    ) && entry.flag_inputs.is_empty()
+        && crate::forge::generator::chain_has_values(&codec.fields, &field.id).is_empty()
+        && !crate::forge::codec_totality::held_by_its_first_entry(field)
+}
+
+/// Whether the view of the codec keeps an entry of the chain `field`, or its
+/// body, in a field of its own (`<sce:known keep>`, docs/adr/0180, D6).
+fn keeps_of(field: &CodecField) -> bool {
+    matches!(
+        &field.bit_size,
+        BitSize::TlvChain { admission: Some(admission), .. }
+            if admission.known.iter().any(|known| known.keep.is_some())
+    )
+}
+
+/// The codec `codec` and its imports `decls` as the read of its view reads
+/// them: less the admission sets its document states, by one of which a reader
+/// judges a frame and which no read names, less the identities each chain of
+/// `handed` knows ([`hands_its_identities`]), and less the imports that name
+/// a codec for the bodies of either alone.
+fn as_its_read_is_told(
+    codec: &CodecModel,
+    decls: &[ForgeImport],
+    handed: &BTreeSet<&str>,
+) -> (CodecModel, Vec<ForgeImport>) {
+    let mut told = codec.clone();
+    told.admission_sets.clear();
+    for field in &mut told.fields {
+        if !handed.contains(field.id.as_str()) {
+            continue;
+        }
+        if let BitSize::TlvChain {
+            admission: Some(admission),
+            ..
+        } = &mut field.bit_size
+        {
+            admission.known.clear();
+        }
+    }
+    let named = codec_names(codec);
+    let still = codec_names(&told);
+    let imports = decls
+        .iter()
+        .filter(|import| still.contains(&import.alias) || !named.contains(&import.alias))
+        .cloned()
+        .collect();
+    (told, imports)
+}
 
 /// The key of the shape of `codec`, whose imports are `imports` and whose
 /// codec imports name the codecs `resolved` by alias: the model and the
@@ -119,23 +200,35 @@ pub(crate) fn shape_value(
 }
 
 /// The groups of the codecs of a set that are read alike, by the digest of
-/// their shape's key, each of two codecs or more (docs/adr/0225, D4).
+/// their shape's key, each of two codecs or more (docs/adr/0225, D4), and the
+/// chains whose keep each view of a group hands its read.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct SetViewReads {
     groups: BTreeMap<String, BTreeSet<String>>,
+    /// The chains, each by its codec and its field, that some view of the
+    /// codec's group keeps an entry or a body of and that hand their read
+    /// the identities they know ([`hands_its_identities`]).
+    keeps_handed: BTreeSet<(String, String)>,
 }
 
 impl SetViewReads {
     /// The groups of `set`: each codec generated with its view whose shape has
     /// a key ([`shape_key`]) and each of whose chains is scanned by a table
-    /// its set shares (`scans`, docs/adr/0225 D3) and judged by an admission
-    /// its set shares (`admissions`, D1) or by none, and none of whose known
-    /// identities' bodies a codec reads (D7, amendment of 2026-12-20), so its
-    /// read names no table, no admission and no bodies of its own; a key two
-    /// codecs or more have is a group. A set a codec of
-    /// which bears the name of the module of shared bodies
-    /// ([`crate::forge::shared_bodies::MODULE`]) has no room for that module
-    /// beside its codecs, and shares no read.
+    /// its set shares (`scans`, docs/adr/0225 D3) and tells its read nothing of
+    /// its own: a chain that hands its read the identities it knows
+    /// ([`hands_its_identities`]) names its admission and its bodies in the
+    /// rule its view hands, and any other is judged by an admission its set
+    /// shares (`admissions`, D1) or by none, and none of its known identities'
+    /// bodies is read by a codec (D7, amendment of 2026-12-20). A key two
+    /// codecs or more have is a group.
+    ///
+    /// The one read names the codecs the views read besides, the entry of a
+    /// chain and an embedded body, in the module of shared bodies, which every
+    /// build compiles (D6): a codec whose view reads by one that the set's
+    /// documents compile in some builds alone ([`module_gates`]) reads by its
+    /// own body. A set a codec of which bears the name of that module
+    /// ([`crate::forge::shared_bodies::MODULE`]) has no room for it beside its
+    /// codecs, and shares no read.
     pub(crate) fn count(
         set: &[SetCodec<'_>],
         scans: &SetScans,
@@ -144,8 +237,13 @@ impl SetViewReads {
         if crate::forge::shared_bodies::names_the_module(set) {
             return Self::default();
         }
+        let gates = module_gates(set);
         let mut by_key: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        // The chains of each codec that hand their read the identities they
+        // know, and whether its view keeps an entry or a body of each.
+        let mut handed_by: BTreeMap<&str, BTreeMap<&str, bool>> = BTreeMap::new();
         for member in set.iter().filter(|member| member.views) {
+            let mut handed: BTreeMap<&str, bool> = BTreeMap::new();
             let chains_shared = member.codec.fields.iter().all(|field| {
                 if !matches!(field.bit_size, BitSize::TlvChain { .. }) {
                     return true;
@@ -156,19 +254,37 @@ impl SetViewReads {
                 else {
                     return false;
                 };
-                crate::forge::generator::chain_shared_scan(
+                let scanned = crate::forge::generator::chain_shared_scan(
                     field,
                     &entry.codec.fields,
                     entry.codec.flag_inputs.len(),
                 )
-                .is_some_and(|scan| scans.shares(&scan))
+                .is_some_and(|scan| scans.shares(&scan));
+                if hands_its_identities(member.codec, field, entry.codec) {
+                    handed.insert(&field.id, keeps_of(field));
+                    return scanned;
+                }
+                scanned
                     && admissions.shares_the_chain_s(&member.codec.name, field, entry.codec)
                     && !member.codec.reads_a_body_of(&field.id)
             });
             if !chains_shared {
                 continue;
             }
-            if let Some(key) = shape_key(member.codec, member.import_decls, member.imports) {
+            let (told, decls) = as_its_read_is_told(
+                member.codec,
+                member.import_decls,
+                &handed.keys().copied().collect(),
+            );
+            let in_every_build = decls
+                .iter()
+                .filter_map(|import| gates.get(member.imports.get(&import.alias)?))
+                .all(BuildGate::is_every);
+            if !in_every_build {
+                continue;
+            }
+            if let Some(key) = shape_key(&told, &decls, member.imports) {
+                handed_by.insert(&member.codec.name, handed);
                 by_key
                     .entry(crate::forge::shared_bodies::digest(&key))
                     .or_default()
@@ -176,7 +292,38 @@ impl SetViewReads {
             }
         }
         by_key.retain(|_, members| members.len() >= 2);
-        Self { groups: by_key }
+        // The views of a group hand their read a chain's keep where one of
+        // them keeps something of the chain, so the read of each names one
+        // signature; where none does, the read makes the keep itself.
+        let keeps_handed = by_key
+            .values()
+            .flat_map(|members| {
+                let kept: BTreeSet<&str> = members
+                    .iter()
+                    .filter_map(|name| handed_by.get(name.as_str()))
+                    .flatten()
+                    .filter_map(|(chain, keeps)| keeps.then_some(*chain))
+                    .collect();
+                members.iter().flat_map(move |name| {
+                    kept.clone()
+                        .into_iter()
+                        .map(move |chain| (name.clone(), chain.to_string()))
+                })
+            })
+            .collect();
+        Self {
+            groups: by_key,
+            keeps_handed,
+        }
+    }
+
+    /// Whether each view read alike with `codec` hands their one read the keep
+    /// of the walk of the chain `chain` (docs/adr/0225, D4, amendment of
+    /// 2026-12-26): one of them keeps an entry or a body of it, and which is
+    /// each view's own.
+    pub(crate) fn hands_the_keep_of(&self, codec: &str, chain: &str) -> bool {
+        self.keeps_handed
+            .contains(&(codec.to_string(), chain.to_string()))
     }
 
     /// The codecs of the set read alike with `codec`, itself among them, in
@@ -252,6 +399,139 @@ mod tests {
             "codec_zenoh_decl_queryable",
             "codec_zenoh_decl_kexpr",
             "codec_zenoh_undecl_kexpr",
+        ] {
+            assert_eq!(group(alone), None, "{alone} shares a shape");
+        }
+    }
+
+    /// The sites of a set of the tree's entry codec `codec_walks_entry` and the
+    /// codecs `chains`, each by its name, what its document states before its
+    /// fields, the gate of its chain, the identities its chain knows and what
+    /// it holds after the chain.
+    fn sites_of(
+        chains: &[(&str, &str, &str, &str, &str)],
+    ) -> crate::forge::body_reads::BodyReadSites {
+        let resources = std::path::Path::new(crate::PACKAGE_DIR).join("../tests/forge/resources");
+        let dir = tempfile::tempdir().expect("a scratch folder");
+        for name in [
+            "codec_walks_entry",
+            "codec_walks_unit",
+            "codec_walks_count",
+            "codec_walks_run",
+            "codec_walks_origin",
+        ] {
+            let file = format!("{name}.scxml");
+            std::fs::copy(resources.join(&file), dir.path().join(&file))
+                .unwrap_or_else(|e| panic!("{name} is a fixture of the tree: {e}"));
+        }
+        let paths: Vec<String> = chains
+            .iter()
+            .map(|(name, before, gate, known, after)| {
+                let text = format!(
+                    r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="{name}">
+  <sce:import src="codec_walks_entry.scxml" kind="codec" as="codec_walks_entry"/>
+  {before}
+  <datamodel>
+    <sce:flags id="header" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="Z" bit="7"/>
+    </sce:flags>
+    <sce:tlv-chain id="extensions" type="codec_walks_entry" sce:byte="1" {gate}
+                   max-depth="4" terminate-on="entry-flag" entry-flag-name="Z"
+                   entry-id="header" entry-id-except="header.Z"
+                   unknown-mandatory="refuse" mandatory-flag="header.M">{known}</sce:tlv-chain>
+    {after}
+  </datamodel>
+</scxml>"#
+                );
+                let path = dir.path().join(format!("{name}.scxml"));
+                std::fs::write(&path, text).unwrap_or_else(|e| panic!("write {name}: {e}"));
+                path.display().to_string()
+            })
+            .collect();
+        crate::forge::body_reads::BodyReadSites::of_documents(&paths, &[], |_| true)
+    }
+
+    /// The identities a chain knows, what its view keeps of them, the codec
+    /// their bodies are read by, imported for them alone, and the admission
+    /// sets of its document tell no two reads apart where the walk is handed
+    /// them: four codecs that differ in nothing else are one shape, each of
+    /// which hands its read the keep of the chain, since one of them keeps a
+    /// body; two whose chains know one identity each and keep none are one
+    /// shape besides, whose read makes the keep itself. Where the walk is told
+    /// of an identity by what the read holds, they are a part of the shape: a
+    /// gate that asks for a kind of entry, which the walk notes by the rank of
+    /// the identity, and a chain that is always there, whose first entry the
+    /// view holds apart (docs/adr/0225, D4, amendment of 2026-12-26).
+    ///
+    /// Turns red where `as_its_read_is_told` leaves any of them in the key,
+    /// where `hands_its_identities` answers for a chain a gate asks a kind of
+    /// or whose first entry the view holds, or where
+    /// `SetViewReads::hands_the_keep_of` answers for a codec by its own chain
+    /// alone.
+    #[test]
+    fn what_a_walk_is_handed_of_its_chain_is_no_part_of_a_shape() {
+        const GATED: &str = r#"sce:present-if="header.Z""#;
+        const ORIGIN: &str =
+            r#"<sce:import src="codec_walks_origin.scxml" kind="codec" as="origin"/>"#;
+        const KEEPS: &str =
+            r#"<sce:known id="0x4F" mandatory="true" keep="origin_of" body="origin"/>"#;
+        const COUNT: &str = r#"<sce:known id="0x21" mandatory="false"/>"#;
+        const TWO: &str =
+            r#"<sce:known id="0x21" mandatory="false"/><sce:known id="0x22" mandatory="false"/>"#;
+        const TRAILER: &str =
+            r#"<sce:field id="trailer" sce:type="uint8" sce:byte="2" sce:bit-size="8"/>"#;
+        const ASKED: &str = r#"<sce:field id="trailer" sce:type="uint8" sce:byte="2" sce:bit-size="8"
+               sce:present-if="extensions.has(0x21)"/>"#;
+        let sites = sites_of(&[
+            ("codec_knows_none", "", GATED, "", ""),
+            (
+                "codec_knows_none_by_a_set",
+                r#"<sce:admission-set name="lenient" unknown-mandatory="read-past"/>"#,
+                GATED,
+                "",
+                "",
+            ),
+            ("codec_knows_one", "", GATED, COUNT, ""),
+            ("codec_keeps_one", ORIGIN, GATED, KEEPS, ""),
+            ("codec_trailed_one", "", GATED, COUNT, TRAILER),
+            ("codec_trailed_two", "", GATED, TWO, TRAILER),
+            ("codec_asked_one", "", GATED, COUNT, ASKED),
+            ("codec_asked_two", "", GATED, TWO, ASKED),
+            ("codec_always_one", "", "", COUNT, TRAILER),
+            ("codec_always_two", "", "", TWO, TRAILER),
+        ]);
+        let group = |name: &str| {
+            sites
+                .view_shape_group(name)
+                .map(|members| members.iter().map(String::as_str).collect::<Vec<_>>())
+        };
+        let handed = [
+            "codec_keeps_one",
+            "codec_knows_none",
+            "codec_knows_none_by_a_set",
+            "codec_knows_one",
+        ];
+        for name in handed {
+            assert_eq!(group(name), Some(handed.to_vec()), "{name}");
+            assert!(
+                sites.hands_the_keep_of(name, "extensions"),
+                "{name} does not hand the keep one of its shape keeps by"
+            );
+        }
+        let made = ["codec_trailed_one", "codec_trailed_two"];
+        for name in made {
+            assert_eq!(group(name), Some(made.to_vec()), "{name}");
+            assert!(
+                !sites.hands_the_keep_of(name, "extensions"),
+                "{name} hands a keep none of its shape keeps by"
+            );
+        }
+        for alone in [
+            "codec_asked_one",
+            "codec_asked_two",
+            "codec_always_one",
+            "codec_always_two",
         ] {
             assert_eq!(group(alone), None, "{alone} shares a shape");
         }

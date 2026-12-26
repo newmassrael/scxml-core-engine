@@ -559,6 +559,14 @@ pub fn list_least(field: &CodecField) -> u64 {
     }
 }
 
+/// Whether a Rust view holds the list `field` as its first entry and the list
+/// after it (docs/adr/0180, D6): an always-present list of one entry or more
+/// ([`list_least`]), since a view needs a default and a list of one entry or
+/// more has none. The scan of such a list keeps the first entry it reads.
+pub(crate) fn held_by_its_first_entry(field: &CodecField) -> bool {
+    field.present_if.is_none() && list_least(field) > 0
+}
+
 /// The width in bits of an unsigned integer type, or `None` for another type.
 fn unsigned_bits(ty: &SceType) -> Option<u32> {
     Some(match ty {

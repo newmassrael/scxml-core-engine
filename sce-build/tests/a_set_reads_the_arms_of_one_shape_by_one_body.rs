@@ -390,8 +390,10 @@ fn holds_its_chains_loop(code: &str) -> bool {
 
 /// In every build, the three undeclarations of one shape read by one body of
 /// the module of shared bodies, each handing it the rule of its own chain's
-/// site; the body walks the chain and keeps the key expression's entry, and no
-/// arm walks it in the body of its entry points. In the build whose hot root
+/// site and the keep of its walk; the body walks the chain, each arm keeps the
+/// key expression's entry in its own place by that keep, so the body holds none
+/// and names no field of an arm's, and no arm walks the chain in the body of
+/// its entry points. In the build whose hot root
 /// is the dispatcher, each arm still holds its own form held in place, which
 /// walks by the entry's one walk and holds no loop: naming a codec hot holds
 /// none of its chains' (docs/adr/0225, D7, eleventh amendment). The key
@@ -399,8 +401,9 @@ fn holds_its_chains_loop(code: &str) -> bool {
 ///
 /// Turns red where `rust_view_shared` of `generator.rs` refuses a hot body, or
 /// a codec the build lists as a table whose forms no table states (`own.table`
-/// in place of the form it is read by), or where it holds the loop of a chain
-/// at a hot site no build names.
+/// in place of the form it is read by), where it holds the loop of a chain
+/// at a hot site no build names, or where `SetViewReads::hands_the_keep_of`
+/// answers for no chain, so the body makes the keep of an arm's own entry.
 #[test]
 fn the_arms_of_one_shape_share_one_body_in_every_build() {
     for (build, options) in builds() {
@@ -422,20 +425,27 @@ fn the_arms_of_one_shape_share_one_body_in_every_build() {
         assert!(
             module.contains(
                 "ChainHook::walk::<super::codec_zenoh_ext_entry::CodecZenohExtEntryWalk, _,"
-            ) && module.contains("_rule_extensions: ::sce_forge_runtime::codec::ChainSiteRule<")
-                && module.contains("keyexpr")
+            ) && module.contains("_rule_extensions: ::sce_forge_runtime::codec::ChainSiteRule<A0>")
+                && module.contains("_keep_extensions: &mut ::sce_forge_runtime::codec::Kept<")
+                && !module.contains("keyexpr")
                 && !module.contains("HeldWalk"),
-            "the module's read does not walk the chain by the rule it is handed and keep its \
-             entry, by the entry's entry points ({build}):\n{module}"
+            "the module's read does not walk the chain by the rule and the keep it is handed, \
+             by the entry's entry points ({build}):\n{module}"
         );
         for name in SHAPED_ARMS {
             let code = flat(set.code(name));
             let site = format!("{}_EXTENSIONS_SITE_RULE", name.to_ascii_uppercase());
             assert!(
                 code.contains(&format!(
-                    "super::shared_bodies::{body}::read_with(cursor, z, {site}, _hook)"
+                    "super::shared_bodies::{body}::read_with(cursor, z, {site}, \
+                     &mut _keep_extensions, _hook)"
                 )),
                 "{name} does not read by the body of its shape with the rule of its own site \
+                 and its own keep ({build}):\n{code}"
+            );
+            assert!(
+                code.contains("[&mut _out.keyexpr]"),
+                "{name} does not keep the key expression's entry in its own place \
                  ({build}):\n{code}"
             );
             assert_eq!(

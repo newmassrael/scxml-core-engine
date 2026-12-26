@@ -34,6 +34,16 @@ pub(super) fn view_type(imports: &[ImportContext], alias: &str, type_name: &str)
     )
 }
 
+/// The view of the entry codec `entry` of a chain, an import of `imports`, by
+/// the path of its unit's module, with the `<'a>` it carries.
+pub(super) fn entry_view(entry: &ImportContext, imports: &[ImportContext]) -> String {
+    format!(
+        "{}::{}",
+        entry.module,
+        view_type(imports, &entry.alias, &entry.type_name)
+    )
+}
+
 /// `<'a>` for a view that carries the lifetime, otherwise nothing.
 pub(super) fn view_lifetime(borrowed: bool) -> &'static str {
     if borrowed {
@@ -87,7 +97,7 @@ pub(super) fn list_type(
 ) -> String {
     let bounds = super::rust_list_bound_args(field, fields);
     let gated = field.present_if.is_some();
-    let list = if !gated && crate::forge::codec_totality::list_least(field) > 0 {
+    let list = if crate::forge::codec_totality::held_by_its_first_entry(field) {
         format!("Bounded<{RUNTIME_CODEC}::NonEmptyListView<'a, {walk}, {inputs}>, {bounds}>")
     } else {
         format!("Bounded<ListView<'a, {walk}, {inputs}>, {bounds}>")
@@ -219,10 +229,11 @@ fn hook_reach<'i>(m: &CodecModel, imports: &'i [ImportContext], lifetime: &str) 
 /// (docs/adr/0225, D6), and the hook of the bodies of the entry codec of each
 /// of `bodies`, the chains of `m` that state an admission, which the walk of
 /// every such chain over that entry asks for (docs/adr/0225, D7, amendment of
-/// 2026-12-20). `None` where a codec the read hands its hook to is read only
-/// in a build with a feature (`import_cfgs`), which the trait asks for
-/// through a trait of `m`'s own module, or where a chain reads its bodies by
-/// a type of `m`'s own module.
+/// 2026-12-20), less those whose keep the views hand the read, which asks for
+/// their bodies by the admission it is handed ([`handed_chain`]). `None` where
+/// a codec the read hands its hook to is read only in a build with a feature
+/// (`import_cfgs`), which the trait asks for through a trait of `m`'s own
+/// module, or where a chain reads its bodies by a type of `m`'s own module.
 pub(super) fn hook_bounds(
     m: &CodecModel,
     imports: &[ImportContext],
@@ -1087,7 +1098,7 @@ impl ViewList<'_> {
     /// always-present list of one entry or more (`list_type`), whose scan
     /// keeps the first entry it reads ([`Self::build`]).
     fn headed(&self) -> bool {
-        self.field.present_if.is_none() && crate::forge::codec_totality::list_least(self.field) > 0
+        crate::forge::codec_totality::held_by_its_first_entry(self.field)
     }
 
     /// What the scan of a list held as its first entry and the list after it
@@ -1423,8 +1434,24 @@ pub(super) struct ViewChain<'a> {
     pub walk: &'a str,
     /// How the scan reads the chain's rule.
     pub by: ScanBy<'a>,
+    /// Who makes the keep the walk is handed.
+    pub keep: KeepBy<'a>,
     /// What the scan notes of each entry it counts beside the count.
     pub notes: ChainNotes<'a>,
+}
+
+/// Who makes the keep a view's walk of a chain is handed (`Kept`,
+/// docs/adr/0225, D7).
+#[derive(Debug, Clone, Copy)]
+pub(super) enum KeepBy<'a> {
+    /// The read that walks the chain, of what its view keeps and notes.
+    Read,
+    /// The view that calls the one read of its shape, which names the keep by
+    /// this parameter ([`chain_keep_param`]): the views of the shape keep of
+    /// the chain what each of them names, so each makes the keep over the
+    /// places of its own ([`handed_keep`]; docs/adr/0225, D4, amendment of
+    /// 2026-12-26).
+    Caller(&'a str),
 }
 
 /// What a view's scan of a chain notes of the entries it counts, beside the
@@ -1784,6 +1811,15 @@ impl ChainNotes<'_> {
             keep.push_str(&format!(".noting(&mut {NOTED_KINDS})"));
         }
         keep
+    }
+
+    /// The entry's view as an expression names it: its lifetime the frame's,
+    /// left to the compiler.
+    fn entry_of_a_frame(&self) -> String {
+        match self.entry.strip_suffix("<'a>") {
+            Some(view) => format!("{view}<'_>"),
+            None => self.entry.to_string(),
+        }
     }
 
     /// The entries the view keeps of the chain ([`KeptField::body`] none), in
@@ -2289,6 +2325,60 @@ pub(super) fn chain_site_rule_name(codec: &str, field: &str) -> String {
 /// [`chain_site_rule_name`] for.
 pub(super) fn chain_site_rule_param(field: &str) -> String {
     format!("_rule_{}", filters::to_snake_case(field.to_string()))
+}
+
+/// The parameter the one body of the views a set reads alike is handed the
+/// keep of the walk of the chain field `field` by ([`KeepBy::Caller`]), and the
+/// local a view that calls it makes that keep in ([`handed_keep`]):
+/// `_keep_{field}`.
+pub(super) fn chain_keep_param(field: &str) -> String {
+    format!("_keep_{}", filters::to_snake_case(field.to_string()))
+}
+
+/// The parameters the one body of the views a set reads alike is handed for a
+/// chain whose keep each view makes ([`KeepBy::Caller`]; docs/adr/0225, D4,
+/// amendment of 2026-12-26), as its signature states them.
+pub(super) struct HandedChain {
+    /// The type parameter of the admission of the chain's site, with its bound.
+    /// The admission is a type of the body's and not one it names, since the
+    /// type that reads the bodies of the chain of a view that keeps one may be
+    /// of that view's own module ([`gated_keeps_item`]).
+    pub generic: String,
+    /// What the bodies of that admission are asked for: to be read for the
+    /// hook of the read.
+    pub bound: String,
+    /// The type of the rule of the chain's site.
+    pub rule: String,
+    /// The type of the keep: of the entry `entry` with no input, which judges
+    /// nothing and holds no first entry apart, and keeps bodies as the bodies of
+    /// the admission state it (`KeepsOf`).
+    pub keep: String,
+}
+
+/// The parameters of the `at`th chain of a shape whose keep each view hands,
+/// its entries of the view `entry` and its frame of the lifetime `lifetime`.
+pub(super) fn handed_chain(at: usize, entry: &str, lifetime: &str) -> HandedChain {
+    HandedChain {
+        generic: format!("A{at}: {RUNTIME_CODEC}::Admits"),
+        bound: format!("A{at}::Bodies: {RUNTIME_CODEC}::ChainBodiesShown<{lifetime}, H>"),
+        rule: format!("{RUNTIME_CODEC}::ChainSiteRule<A{at}>"),
+        keep: format!(
+            "&mut {RUNTIME_CODEC}::Kept<'_, {entry}, 0, (), {RUNTIME_CODEC}::NoFirst, {RUNTIME_CODEC}::KeepsOf<'_, {lifetime}, A{at}>>"
+        ),
+    }
+}
+
+/// The statement by which a view makes the keep it hands the one body of its
+/// shape for the walk of the chain `field` ([`KeepBy::Caller`]): what
+/// `notes` says its view keeps of the chain, in the places made before it
+/// ([`ChainNotes::kept_slots`]), and nothing where the view keeps nothing.
+pub(super) fn handed_keep(field: &str, notes: &ChainNotes) -> String {
+    format!(
+        "let mut {local}: {RUNTIME_CODEC}::Kept<'_, {entry}, 0, _, _, _> = {RUNTIME_CODEC}::Kept::new([]){kept};",
+        local = chain_keep_param(field),
+        entry = notes.entry_of_a_frame(),
+        kept = notes.keep(),
+    )
 }
 
 /// The type of the rule of the site of a chain (docs/adr/0225, D7, fifth
@@ -3708,7 +3798,12 @@ pub(super) fn tlv_chain_decode_stmt(list: &ViewList, chain: &ViewChain) -> Strin
     use crate::generator::Language;
     let field = list.field;
     let id = list.id();
-    let ViewChain { walk, by, notes } = chain;
+    let ViewChain {
+        walk,
+        by,
+        keep,
+        notes,
+    } = chain;
     let value = list.value();
     let inputs = list.inputs.len();
     let headed = list.headed();
@@ -3720,26 +3815,39 @@ pub(super) fn tlv_chain_decode_stmt(list: &ViewList, chain: &ViewChain) -> Strin
     // (seventh amendment), which its builders choose and the binding leaves
     // to them.
     let heading = if headed { ".heading(&mut _first)" } else { "" };
-    // The entry's view as an expression names it: its lifetime the frame's,
-    // left to the compiler.
-    let entry = match notes.entry.strip_suffix("<'a>") {
-        Some(view) => format!("{view}<'_>"),
-        None => notes.entry.to_string(),
-    };
     // docs/adr/0225, D7, amendment of 2026-12-25: what the keep keeps bodies
     // in is the type the chain's bodies state for every chain of the set,
     // whether this view keeps one or not, which the walk it is handed to names.
-    let keep = format!(
-        "let mut _keep: {RUNTIME_CODEC}::Kept<'_, {entry}, {inputs}, _, _, _> = {RUNTIME_CODEC}::Kept::new([{args}]){kept}{heading}{judging};\n            ",
-        args = list.start_args(),
-        kept = notes.keep(),
-    );
+    let (keep, kept) = match *keep {
+        KeepBy::Read => (
+            format!(
+                "let mut _keep: {RUNTIME_CODEC}::Kept<'_, {entry}, {inputs}, _, _, _> = {RUNTIME_CODEC}::Kept::new([{args}]){kept}{heading}{judging};\n            ",
+                entry = notes.entry_of_a_frame(),
+                args = list.start_args(),
+                kept = notes.keep(),
+            ),
+            "&mut _keep",
+        ),
+        // The read is handed a keep only of a chain whose walk starts with no
+        // input, judges nothing by it, notes no kind in it and holds no first
+        // entry in it (`SetViewReads::hands_the_keep_of`), so it makes nothing.
+        KeepBy::Caller(param) => {
+            debug_assert!(
+                inputs == 0 && !headed && judging.is_empty() && notes.kinds.is_empty(),
+                "the keep of the chain `{}` holds more than the places its view keeps in",
+                field.id
+            );
+            (String::new(), param)
+        }
+    };
     let call = match *by {
         ScanBy::Table(rule) => format!(
-            "{RUNTIME_CODEC}::ChainHook::walk::<{walk}, _, {inputs}>(_hook, cursor, {rule}, &mut _keep)"
+            "{RUNTIME_CODEC}::ChainHook::walk::<{walk}, _, {inputs}>(_hook, cursor, {rule}, {kept})"
         ),
         ScanBy::Rule(rule) => {
-            format!("{RUNTIME_CODEC}::walk_chain::<{walk}, {rule}, _, {inputs}>(cursor, _hook, &mut _keep)")
+            format!(
+                "{RUNTIME_CODEC}::walk_chain::<{walk}, {rule}, _, {inputs}>(cursor, _hook, {kept})"
+            )
         }
     };
     // The keep notes, for a list held as its first entry and the list after
