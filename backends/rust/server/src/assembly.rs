@@ -18,8 +18,8 @@ use sce_rust_crypto::keyring::Purpose;
 use sce_rust_crypto::Zeroizing;
 use sce_rust_host_features::destination::{AllowedDestination, DestinationPolicy, IpNetwork};
 use sce_rust_host_features::{
-    CoseKeys, ExchangePolicy, NamedBounds, ReferenceHost, SeamCallThreads, Shared, StreamPolicy,
-    SystemClock, Tenure, TrustedKey,
+    CoseKeys, ExchangePolicy, NamedBounds, OutboundCredential, ReferenceHost, SeamCallThreads,
+    Shared, StreamPolicy, SystemClock, Tenure, TrustedKey,
 };
 use sce_rust_host_http::{NetworkSettings, NetworkTransport};
 use sce_rust_mesh::health::Health;
@@ -44,6 +44,7 @@ use tokio::net::TcpListener;
 
 use crate::clock::ServerClock;
 use crate::configuration::{Configuration, ListenerConfiguration, SecretSource, KEY_BYTES};
+use crate::credentials;
 use crate::declaration::{Accepts, Declaration, Destination, Destinations, KeyPinning, Listener};
 use crate::exchange::{Exchange, Hosts};
 use crate::exit::{self, Refusal};
@@ -128,6 +129,8 @@ pub struct Assembly {
     directory: PathBuf,
     pub(crate) clock: ServerClock,
     stores: Stores,
+    /// What the hosts present to the servers their exchanges reach, its secrets in the store.
+    credentials: Vec<OutboundCredential>,
     pub(crate) exposition: Option<Arc<OpenMetrics>>,
     metrics: Arc<dyn Metrics>,
     queues: Arc<Queues>,
@@ -159,6 +162,12 @@ impl Assembly {
             wrapping,
             clock.wall_ms(),
         )?;
+        let credentials = credentials::provisioned(
+            declared,
+            &configuration,
+            &*stores.of(""),
+            &mut SystemClock::new(),
+        )?;
         let exposition = configuration
             .metrics
             .is_some()
@@ -173,6 +182,7 @@ impl Assembly {
             directory: directory.to_path_buf(),
             clock,
             stores,
+            credentials,
             exposition,
             queues: Queues::observed(Arc::clone(&metrics)),
             metrics,
@@ -666,6 +676,7 @@ impl Assembly {
         host.set_credentials(store.clone());
         host.set_exchange_store(store.clone());
         host.set_outbound_credential_store(store.clone());
+        host.set_outbound_credentials(self.credentials.iter().cloned());
         host.set_audit_store(store.clone());
         host.set_audit_streams(
             self.declared

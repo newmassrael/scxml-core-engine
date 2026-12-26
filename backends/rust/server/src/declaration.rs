@@ -36,6 +36,8 @@ pub struct Declaration {
     /// `exchanges:`: what the servers a machine's keyed requests reach are held to; `None` when no
     /// machine makes one (`sce-host-http-exchange`).
     pub exchanges: Option<Exchanges>,
+    /// `credentials:`: what those requests may present to the servers they reach.
+    pub credentials: &'static [Credential],
     /// `audit:`: the streams of the audit log the machines append to.
     pub audit: &'static [AuditStream],
     /// Whether a machine signs, verifies, seals, opens or tags under a key the configuration may
@@ -109,6 +111,45 @@ pub struct Exchanges {
     pub idempotency_window_ms: u64,
     /// `jitter_pct`: how far each wait before another attempt is spread either way.
     pub jitter_pct: u8,
+}
+
+/// A credential the requests of the machines present (docs/adr/0150, D5), by the name a request
+/// names it by. Its secret is none of the deployment's: the configuration says where it is kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Credential {
+    pub name: &'static str,
+    /// `kind`, with what the deployment states of it.
+    pub kind: Presented,
+    /// `origins`: the servers it is presented to, each `https://<host>[:<port>]`, and no other.
+    pub origins: &'static [&'static str],
+}
+
+/// The kinds of credential (docs/adr/0150, D5), each with what of it is no secret.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Presented {
+    /// `bearer`: a static token.
+    Bearer,
+    /// `basic`: the user, whose password is the secret.
+    Basic { user: &'static str },
+    /// `header`: the field, whose value is the secret.
+    Header { field: &'static str },
+    /// `oauth2-client-credentials`: an access token the client's own secret obtains.
+    ClientCredentials {
+        endpoint: TokenEndpoint,
+        scope: Option<&'static str>,
+        resource: Option<&'static str>,
+    },
+    /// `oauth2-refresh`: an access token a refresh token obtains, the client's secret beside it.
+    Refresh { endpoint: TokenEndpoint },
+}
+
+/// The token endpoint of a credential the server obtains an access token for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TokenEndpoint {
+    pub url: &'static str,
+    pub client_id: &'static str,
+    /// The access token is obtained again once less than this many seconds of it remain.
+    pub refresh_before_s: u32,
 }
 
 /// What the server keeps of one stream of its audit log.

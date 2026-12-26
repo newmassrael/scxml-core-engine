@@ -17,10 +17,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use sce_rust_host_features::{
-    provision_credential, ClockSource, CredentialKind, ExchangePolicy, ExchangeStore, HttpRequest,
-    HttpResponse, Invocation, MemoryStore, OutboundCredential, OutboundCredentialStore, Outcome,
-    Params, Reading, ReferenceHost, ScriptedClock, Secret, TokenEndpoint, Transport,
-    TransportFailure, Zone, CLAIM_MS, HTTP_EXCHANGE,
+    keep_credential_provisioned, provision_credential, ClockSource, CredentialKind, ExchangePolicy,
+    ExchangeStore, HttpRequest, HttpResponse, Invocation, MemoryStore, OutboundCredential,
+    OutboundCredentialStore, Outcome, Params, Reading, ReferenceHost, ScriptedClock, Secret,
+    TokenEndpoint, Transport, TransportFailure, Zone, CLAIM_MS, HTTP_EXCHANGE,
 };
 use sce_rust_session_store::{OutboundWrite, OutboundWritten, SqliteStore};
 use serde_json::{json, Value};
@@ -584,6 +584,138 @@ fn a_claim_left_by_a_stopped_process_lapses() {
         "the claim was waited out and taken over"
     );
     assert_eq!(world.token().len(), 1);
+}
+
+/// docs/adr/0150, D5: a server that starts again on the configuration it had
+/// writes nothing: the access token stays, and the next refresh redeems the
+/// token the endpoint rotated the given one to. Another secret of the client
+/// alone keeps that token too, and another refresh token replaces it. Red if a
+/// start wrote the given refresh token again: `r1` is spent, and redeeming it
+/// ends the grant.
+#[test]
+fn a_start_takes_back_nothing_a_refresh_obtained() {
+    let world = World::new();
+    let start = |secret: &str, refresh: &str| {
+        keep_credential_provisioned(
+            &*world.credentials,
+            &mut Arc::clone(&world.clock),
+            "refresh",
+            &Secret::new(secret),
+            Some(&Secret::new(refresh)),
+        )
+        .expect("a start")
+    };
+    let mut host = world.host();
+    let mut exchanged = |n: u64| {
+        let answered =
+            done(host.start(HTTP_EXCHANGE, &invocation(n), &exchange(ORDERS, "refresh")));
+        assert_eq!(answered["error"], "");
+    };
+    assert!(
+        start("client-secret-0001", "r1"),
+        "the row an operator provisioned says not what a configuration gave"
+    );
+    assert!(!start("client-secret-0001", "r1"));
+    exchanged(1);
+    assert!(!start("client-secret-0001", "r1"));
+    exchanged(2);
+    assert_eq!(world.token().len(), 1, "the access token is kept");
+    world.advance(3_600_000);
+    assert!(!start("client-secret-0001", "r1"));
+    exchanged(3);
+    assert!(start("client-secret-0002", "r1"));
+    exchanged(4);
+    assert!(start("client-secret-0002", "given-again"));
+    exchanged(5);
+    let token = world.token();
+    let redeemed: Vec<&str> = token
+        .iter()
+        .filter_map(|request| request.body.rsplit_once('=').map(|(_, token)| token))
+        .collect();
+    assert_eq!(redeemed, ["r1", "r2", "r3", "given-again"]);
+    assert_eq!(authorization(&token[0]), authorization(&token[1]));
+    assert_ne!(
+        authorization(&token[1]),
+        authorization(&token[2]),
+        "the client proves itself by the secret given last"
+    );
+    assert_eq!(authorization(&token[2]), authorization(&token[3]));
+}
+
+/// docs/adr/0150, D5: a start that brings another secret of the client while
+/// another process redeems the refresh token waits for the token the endpoint
+/// answers. Red if it wrote over the claim: the process that redeemed `r1`
+/// would find its write refused, `r2` would be kept nowhere, and `r1` be
+/// redeemed again.
+#[test]
+fn a_start_waits_for_the_refresh_of_another_process() {
+    let world = World::new();
+    let first = Secret::new("client-secret-0001");
+    let given = Secret::new("r1");
+    let mut clock = WaitsInRealTime(Arc::clone(&world.clock));
+    let mut start = |secret: &Secret| {
+        keep_credential_provisioned(
+            &*world.credentials,
+            &mut clock,
+            "refresh",
+            secret,
+            Some(&given),
+        )
+        .expect("a start")
+    };
+    assert!(start(&first));
+    let (told, at_the_endpoint) = mpsc::channel();
+    world.servers.lock().expect("the servers").slow = Some((Duration::from_millis(200), told));
+    let mut refreshing = world.host();
+    let refreshing = std::thread::spawn(move || {
+        done(refreshing.start(HTTP_EXCHANGE, &invocation(1), &exchange(ORDERS, "refresh")))
+    });
+    at_the_endpoint
+        .recv()
+        .expect("the refresh reaches the token endpoint under its claim");
+    assert!(start(&Secret::new("client-secret-0002")));
+    assert_eq!(refreshing.join().expect("the refresh")["error"], "");
+    world.servers.lock().expect("the servers").slow = None;
+    let answered = done(world.host().start(
+        HTTP_EXCHANGE,
+        &invocation(2),
+        &exchange(ORDERS, "refresh"),
+    ));
+    assert_eq!(answered["error"], "");
+    let token = world.token();
+    assert_eq!(token.len(), 2);
+    assert_eq!(token[1].body, "grant_type=refresh_token&refresh_token=r2");
+}
+
+/// docs/adr/0150, D5: a secret with no refresh token is the one the
+/// configuration gives from the start that brings it on. Red if a start left
+/// the old one in the store.
+#[test]
+fn a_start_brings_the_secret_the_configuration_gives() {
+    let world = World::new();
+    let start = |secret: &str| {
+        keep_credential_provisioned(
+            &*world.credentials,
+            &mut Arc::clone(&world.clock),
+            "static",
+            &Secret::new(secret),
+            None,
+        )
+        .expect("a start")
+    };
+    assert!(!start("static-token-0001"), "the one it holds");
+    assert!(start("static-token-0002"));
+    assert!(!start("static-token-0002"));
+    let answered = done(world.host().start(
+        HTTP_EXCHANGE,
+        &invocation(1),
+        &exchange(ORDERS, "static"),
+    ));
+    assert_eq!(answered["error"], "");
+    assert_eq!(
+        authorization(&world.api()[0]).as_deref(),
+        Some("Bearer static-token-0002")
+    );
 }
 
 /// docs/adr/0150, D5, and RFC 6750 section 3.1: a `401` whose challenge says

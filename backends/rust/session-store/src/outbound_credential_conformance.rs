@@ -11,6 +11,9 @@
 //!
 //! * [`a_provisioned_credential_is_read_back`]: a provisioning writes the secrets, no access
 //!   token and no claim, at a generation above every one the store gave, whatever the row held.
+//! * [`a_first_provisioning_is_made_only_where_none_is`]: a provisioning of a name the store
+//!   holds none of writes it, and one of a name it holds leaves the row as it is, whichever
+//!   handle wrote it.
 //! * [`a_write_is_made_only_over_the_generation_it_read`]: a conditional write is made over the
 //!   generation it names, moves it on, and keeps the secrets it is not given; one over another
 //!   generation answers the row as it is, and one of no row answers so.
@@ -116,6 +119,60 @@ pub fn a_provisioned_credential_is_read_back(harness: &impl OutboundCredentialHa
         "a provisioning leaves no access token and no claim"
     );
     assert_eq!(row(&store, "other"), None);
+}
+
+/// A provisioning of a name the store holds none of writes it, and one of a name it holds leaves the
+/// row as it is: what a process that starts over the store another refreshed the credential in is
+/// answered, with the token that refresh obtained left where it is.
+pub fn a_first_provisioning_is_made_only_where_none_is(harness: &impl OutboundCredentialHarness) {
+    let first = harness.handle();
+    let second = harness.handle();
+    let provisioned = first
+        .provision_outbound_first("api", b"refresh token")
+        .expect("a provisioning of a name nobody holds")
+        .expect("the store held none");
+    let read = row(&second, "api").expect("the row the other handle reads");
+    assert_eq!(read.secrets, b"refresh token");
+    assert_eq!(
+        (read.generation, read.expires_ms, read.claimed_until_ms),
+        (provisioned, 0, 0)
+    );
+    let refreshed = written(
+        first
+            .write_outbound(
+                "api",
+                provisioned,
+                &OutboundWrite {
+                    secrets: Some(b"rotated".to_vec()),
+                    expires_ms: 9_000,
+                    claimed_until_ms: 0,
+                },
+            )
+            .expect("the write of a refresh"),
+    );
+    assert_eq!(
+        second
+            .provision_outbound_first("api", b"refresh token")
+            .expect("a provisioning of a name it holds"),
+        None
+    );
+    assert_eq!(
+        row(&first, "api"),
+        Some(OutboundCredentialRow {
+            name: "api".to_string(),
+            secrets: b"rotated".to_vec(),
+            expires_ms: 9_000,
+            claimed_until_ms: 0,
+            generation: refreshed,
+        }),
+        "the row is left as the refresh wrote it"
+    );
+    assert!(first.remove_outbound("api").expect("a removal"));
+    let again = second
+        .provision_outbound_first("api", b"another")
+        .expect("a provisioning after the removal")
+        .expect("the store holds none");
+    assert!(again > refreshed, "a generation is never given twice");
 }
 
 /// A conditional write is made over the generation it names and moves it on, keeping the secrets

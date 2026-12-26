@@ -20,6 +20,7 @@
 //!         key_pins: first_use                         # a binding is under the `key` authenticator
 //!         destinations: [{ url: "https://api.example" }]        # or `public_internet`
 //!         exchanges: { idempotency_window_ms: 86400000, jitter_pct: 20 }
+//!         credentials: { api: { kind: bearer, origins: ["https://api.example"] } }
 //!         audit: { access: { checkpoint_every: 100, retain_days: 365, personal: pseudonymised } }
 //!         seams: { tracker: { body: "my_parts::Pull", world: "my_parts::Source" } }
 //!         seam_threads: 4                             # a call of a seam waits
@@ -90,6 +91,11 @@ pub struct ServerProgramConfig {
     /// when a machine starts `sce-host-http-exchange`.
     #[serde(default)]
     pub exchanges: Option<ExchangesConfig>,
+    /// What those exchanges present to the servers they reach, by the name a request names it by
+    /// (docs/adr/0150, D5). A secret of one is no key of a deployment: the configuration says where
+    /// it is kept.
+    #[serde(default)]
+    pub credentials: BTreeMap<String, CredentialConfig>,
     /// The streams of the audit log (docs/adr/0109, D14). Written exactly when a machine appends.
     #[serde(default)]
     pub audit: Option<BTreeMap<String, AuditStreamConfig>>,
@@ -139,6 +145,56 @@ pub enum KeyPins {
 pub struct ExchangesConfig {
     pub idempotency_window_ms: u64,
     pub jitter_pct: u8,
+}
+
+/// One credential of `credentials:`: its kind, the servers it is presented to, and what its kind
+/// asks the deployment for beside its secret.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CredentialConfig {
+    pub kind: CredentialKind,
+    /// `https://<host>[:<port>]` of each server it is presented to: it is sent to no other.
+    pub origins: Vec<String>,
+    /// Of `basic`: the user, whose password is the secret.
+    #[serde(default)]
+    pub user: Option<String>,
+    /// Of `header`: the field, whose value is the secret.
+    #[serde(default)]
+    pub field: Option<String>,
+    /// Of the two kinds that obtain an access token.
+    #[serde(default)]
+    pub endpoint: Option<TokenEndpointConfig>,
+    /// Of `oauth2-client-credentials`, where the endpoint asks for one.
+    #[serde(default)]
+    pub scope: Option<String>,
+    /// Of `oauth2-client-credentials`: the resource the token is for (RFC 8707).
+    #[serde(default)]
+    pub resource: Option<String>,
+}
+
+/// The kinds of credential, a closed set (docs/adr/0150, D5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub enum CredentialKind {
+    #[serde(rename = "bearer")]
+    Bearer,
+    #[serde(rename = "basic")]
+    Basic,
+    #[serde(rename = "header")]
+    Header,
+    #[serde(rename = "oauth2-client-credentials")]
+    ClientCredentials,
+    #[serde(rename = "oauth2-refresh")]
+    Refresh,
+}
+
+/// The token endpoint of a credential (RFC 6749, section 3.2).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TokenEndpointConfig {
+    pub url: String,
+    pub client_id: String,
+    /// The access token is obtained again once less than this many seconds of it remain.
+    pub refresh_before_s: u32,
 }
 
 /// One stream of `audit:`.
@@ -223,18 +279,31 @@ impl<'de> Deserialize<'de> for Destinations {
     }
 }
 
-impl DestinationConfig {
-    /// The scheme, the host and the port `url` names, or why it names none.
-    fn origin(&self) -> Result<(&'static str, &str, u16), String> {
-        let (scheme, rest, default_port) = if let Some(rest) = self.url.strip_prefix("https://") {
+/// A server a request goes to: its scheme, its host and its port (RFC 6454).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Origin<'a> {
+    scheme: &'static str,
+    host: &'a str,
+    port: u16,
+}
+
+impl<'a> Origin<'a> {
+    /// The origin `url` is, with no path, or why it is none. A user's part of one may hold a
+    /// password, so a refusal of it does not repeat the text.
+    fn of(url: &'a str) -> Result<Self, String> {
+        if url.contains('@') {
+            return Err(
+                "a URL of it holds a user (`user@host`), and a server is named by a scheme, a host \
+                 and a port"
+                    .to_string(),
+            );
+        }
+        let (scheme, rest, default_port) = if let Some(rest) = url.strip_prefix("https://") {
             ("https", rest, 443)
-        } else if let Some(rest) = self.url.strip_prefix("http://") {
+        } else if let Some(rest) = url.strip_prefix("http://") {
             ("http", rest, 80)
         } else {
-            return Err(format!(
-                "'{}' begins with neither https:// nor http://",
-                self.url
-            ));
+            return Err(format!("'{url}' begins with neither https:// nor http://"));
         };
         // An address of IPv6 is written in brackets (RFC 3986, section 3.2.2), and a colon after
         // them, or the one colon of any other host, begins the port.
@@ -249,18 +318,210 @@ impl DestinationConfig {
         match port {
             Some(port)
                 if !host.is_empty()
-                    && !host.contains(['/', '?', '#', '@'])
+                    && !host.contains(['/', '?', '#'])
                     && !host.contains(char::is_whitespace) =>
             {
-                Ok((scheme, host, port))
+                Ok(Self { scheme, host, port })
             }
             _ => Err(format!(
-                "'{}' is not a scheme, a host and a port: a path, a query or a user is no part of \
-                 a destination",
-                self.url
+                "'{url}' is not a scheme, a host and a port: a path or a query is no part of a \
+                 server's name"
             )),
         }
     }
+
+    /// The host as two are compared: an address by its value, a name in lower case and without a
+    /// final dot (`sce_rust_host_features::destination`).
+    fn compared(host: &str) -> String {
+        match host.parse::<std::net::IpAddr>() {
+            Ok(address) => address.to_string(),
+            Err(_) => host.strip_suffix('.').unwrap_or(host).to_ascii_lowercase(),
+        }
+    }
+}
+
+impl DestinationConfig {
+    /// Whether a request to `to` goes to this destination.
+    fn admits(&self, to: Origin<'_>) -> bool {
+        let Ok(own) = Origin::of(&self.url) else {
+            return false;
+        };
+        let host = Origin::compared(to.host);
+        let named = match own.host.strip_prefix("*.") {
+            Some(parent) => host
+                .strip_suffix(&Origin::compared(parent))
+                .and_then(|label| label.strip_suffix('.'))
+                .is_some_and(|label| !label.is_empty()),
+            None => host == Origin::compared(own.host),
+        };
+        named && own.scheme == to.scheme && own.port == to.port
+    }
+}
+
+impl Destinations {
+    /// Whether a request to `to` may go out by them. Which addresses a name of the public internet
+    /// resolves to is judged when the request is made.
+    fn admit(&self, to: Origin<'_>) -> bool {
+        match self {
+            Destinations::PublicInternet => to.scheme == "https",
+            Destinations::Only(listed) => listed.iter().any(|destination| destination.admits(to)),
+        }
+    }
+}
+
+/// The longest name of a credential: the bound of an exchange's `credential`
+/// (docs/SCE_HOST_FEATURES.md, section 5).
+const CREDENTIAL_NAME_MAX: usize = 64;
+
+/// The header fields no credential writes by its own: the host writes the first for the kinds that
+/// present one there (docs/adr/0150, D5).
+const FIELDS_OF_THE_HOST: [&str; 3] = ["authorization", "proxy-authorization", "cookie"];
+
+/// What a credential is, as the root states it: its kind with what the kind asks the deployment
+/// for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(tag = "form")]
+enum CredentialForm<'a> {
+    Bearer,
+    Basic {
+        user: &'a str,
+    },
+    Header {
+        field: &'a str,
+    },
+    ClientCredentials {
+        endpoint: &'a TokenEndpointConfig,
+        scope: Option<&'a str>,
+        resource: Option<&'a str>,
+    },
+    Refresh {
+        endpoint: &'a TokenEndpointConfig,
+    },
+}
+
+impl CredentialConfig {
+    /// What it is, or the key it leaves out or writes for nothing, or states what no request
+    /// carries, and why.
+    fn form(&self) -> Result<CredentialForm<'_>, (&'static str, String)> {
+        let (word, reads): (&str, &[&str]) = match self.kind {
+            CredentialKind::Bearer => ("bearer", &[]),
+            CredentialKind::Basic => ("basic", &["user"]),
+            CredentialKind::Header => ("header", &["field"]),
+            CredentialKind::ClientCredentials => (
+                "oauth2-client-credentials",
+                &["endpoint", "scope", "resource"],
+            ),
+            CredentialKind::Refresh => ("oauth2-refresh", &["endpoint"]),
+        };
+        for (key, written) in [
+            ("user", self.user.is_some()),
+            ("field", self.field.is_some()),
+            ("endpoint", self.endpoint.is_some()),
+            ("scope", self.scope.is_some()),
+            ("resource", self.resource.is_some()),
+        ] {
+            if written && !reads.contains(&key) {
+                return Err((key, format!("a `{word}` credential reads none")));
+            }
+        }
+        let left_out = |key: &'static str| {
+            let reason = format!("a `{word}` credential states it, and it has no default");
+            move || (key, reason)
+        };
+        let printed = |text: &str| !text.is_empty() && !text.contains(char::is_control);
+        Ok(match self.kind {
+            CredentialKind::Bearer => CredentialForm::Bearer,
+            CredentialKind::Basic => {
+                let user = self.user.as_deref().ok_or_else(left_out("user"))?;
+                // RFC 7617, section 2.
+                if !printed(user) || user.contains(':') {
+                    return Err((
+                        "user",
+                        format!("'{user}' is no user: it is not empty, and holds no colon"),
+                    ));
+                }
+                CredentialForm::Basic { user }
+            }
+            CredentialKind::Header => {
+                let field = self.field.as_deref().ok_or_else(left_out("field"))?;
+                if !is_field_name(field) {
+                    return Err((
+                        "field",
+                        format!("'{field}' is no name of a header field (`X-Api-Key`)"),
+                    ));
+                }
+                if FIELDS_OF_THE_HOST
+                    .iter()
+                    .any(|own| field.eq_ignore_ascii_case(own))
+                {
+                    return Err((
+                        "field",
+                        format!("the host writes `{field}` itself, by another kind of credential"),
+                    ));
+                }
+                CredentialForm::Header { field }
+            }
+            CredentialKind::ClientCredentials => {
+                for (key, text) in [("scope", &self.scope), ("resource", &self.resource)] {
+                    if text.as_deref().is_some_and(|text| !printed(text)) {
+                        return Err((key, "it is empty, and is left out for none".to_string()));
+                    }
+                }
+                // RFC 8707, section 2.
+                if self
+                    .resource
+                    .as_deref()
+                    .is_some_and(|uri| uri.contains('#'))
+                {
+                    return Err((
+                        "resource",
+                        "a resource is a URI with no fragment (`#`)".to_string(),
+                    ));
+                }
+                CredentialForm::ClientCredentials {
+                    endpoint: self.endpoint.as_ref().ok_or_else(left_out("endpoint"))?,
+                    scope: self.scope.as_deref(),
+                    resource: self.resource.as_deref(),
+                }
+            }
+            CredentialKind::Refresh => CredentialForm::Refresh {
+                endpoint: self.endpoint.as_ref().ok_or_else(left_out("endpoint"))?,
+            },
+        })
+    }
+}
+
+impl TokenEndpointConfig {
+    /// The server it is on, or the key of it that is none of a token endpoint and why.
+    fn origin(&self) -> Result<Origin<'_>, (&'static str, String)> {
+        let url = |reason: String| ("url", reason);
+        // RFC 6749, section 3.2: over TLS, and with no fragment.
+        let Some(rest) = self.url.strip_prefix("https://") else {
+            return Err(url(
+                "it does not begin with https://, and a client's secret is sent to it".to_string(),
+            ));
+        };
+        if rest.contains('#') {
+            return Err(url("a token endpoint has no fragment (`#`)".to_string()));
+        }
+        let path = rest.find(['/', '?']).unwrap_or(rest.len());
+        let origin = Origin::of(&self.url[..self.url.len() - rest.len() + path]).map_err(url)?;
+        if self.client_id.is_empty() || self.client_id.contains(char::is_control) {
+            return Err((
+                "client_id",
+                "it is empty, and the endpoint knows the client by it".to_string(),
+            ));
+        }
+        Ok(origin)
+    }
+}
+
+/// Whether `text` is the name of a header field, a token of RFC 9110, section 5.6.2.
+fn is_field_name(text: &str) -> bool {
+    !text.is_empty()
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&byte))
 }
 
 /// Whether `block` is a CIDR block.
@@ -688,7 +949,7 @@ fn validate_parts(at: &Place<'_>, server: &ServerProgramConfig) -> Result<(), De
         }
         for destination in listed {
             let refuse = |reason: String| at.refuse(&["destinations"], reason);
-            destination.origin().map_err(refuse)?;
+            Origin::of(&destination.url).map_err(refuse)?;
             if let Some(block) = destination.reaching.iter().find(|block| !is_network(block)) {
                 return Err(refuse(format!(
                     "'{block}', which '{}' reaches, is no network of an address and a prefix \
@@ -697,6 +958,9 @@ fn validate_parts(at: &Place<'_>, server: &ServerProgramConfig) -> Result<(), De
                 )));
             }
         }
+    }
+    for (name, credential) in &server.credentials {
+        validate_credential(at, server, name, credential)?;
     }
     if let Some(streams) = &server.audit {
         if streams.is_empty() {
@@ -720,6 +984,69 @@ fn validate_parts(at: &Place<'_>, server: &ServerProgramConfig) -> Result<(), De
                 ));
             }
         }
+    }
+    Ok(())
+}
+
+/// Refuse a credential no request could present: what its kind asks for and it leaves out, a server
+/// it names that no destination lets a request reach.
+fn validate_credential(
+    at: &Place<'_>,
+    server: &ServerProgramConfig,
+    name: &str,
+    credential: &CredentialConfig,
+) -> Result<(), DeployError> {
+    if name.is_empty() || name.len() > CREDENTIAL_NAME_MAX {
+        return Err(at.refuse(
+            &["credentials", name],
+            format!("a request names a credential in 1 to {CREDENTIAL_NAME_MAX} bytes"),
+        ));
+    }
+    let form = credential
+        .form()
+        .map_err(|(key, reason)| at.refuse(&["credentials", name, key], reason))?;
+    // The destinations are judged beside the documents that ask for them where they are left out.
+    let reached = |to: Origin<'_>| {
+        server
+            .destinations
+            .as_ref()
+            .is_none_or(|destinations| destinations.admit(to))
+    };
+    if credential.origins.is_empty() {
+        return Err(at.refuse(
+            &["credentials", name, "origins"],
+            "it lists no server, and a credential is presented to the ones it names alone",
+        ));
+    }
+    for url in &credential.origins {
+        let refuse = |reason: String| at.refuse(&["credentials", name, "origins"], reason);
+        let origin = Origin::of(url).map_err(refuse)?;
+        if origin.host.contains('*') {
+            return Err(refuse(format!(
+                "'{url}' names many servers, and a credential is presented to each by its name"
+            )));
+        }
+        if !reached(origin) {
+            return Err(refuse(format!(
+                "'{url}' is none of the server's `destinations:`, so no request reaches it"
+            )));
+        }
+    }
+    let endpoint = match form {
+        CredentialForm::ClientCredentials { endpoint, .. }
+        | CredentialForm::Refresh { endpoint } => endpoint,
+        CredentialForm::Bearer | CredentialForm::Basic { .. } | CredentialForm::Header { .. } => {
+            return Ok(())
+        }
+    };
+    let origin = endpoint
+        .origin()
+        .map_err(|(key, reason)| at.refuse(&["credentials", name, "endpoint", key], reason))?;
+    if !reached(origin) {
+        return Err(at.refuse(
+            &["credentials", name, "endpoint", "url"],
+            "its server is none of the server's `destinations:`, so no access token is obtained",
+        ));
     }
     Ok(())
 }
@@ -930,6 +1257,14 @@ struct DestinationContext<'a> {
 }
 
 #[derive(Debug, Serialize)]
+struct CredentialContext<'a> {
+    name: &'a str,
+    #[serde(flatten)]
+    form: CredentialForm<'a>,
+    origins: &'a [String],
+}
+
+#[derive(Debug, Serialize)]
 struct SeamContext<'a> {
     name: &'a str,
     /// The binding of the root its world is held in.
@@ -1116,6 +1451,15 @@ impl<'a> Declared<'a> {
         ] {
             written_exactly_when(&at, key, written, needed.as_deref(), idle)?;
         }
+        // A server may make exchanges and present nothing; one that makes none presents nothing.
+        let credential = self.server.credentials.keys().next();
+        if let Some(name) = credential.filter(|_| self.server.exchanges.is_none()) {
+            return Err(at.refuse(
+                &["credentials", name],
+                "no machine of the server starts `sce-host-http-exchange`, and none of its \
+                 `seams` writes `exchanges: true`, so nothing presents it",
+            ));
+        }
         for part in parts {
             for seam in &part.seams {
                 if !self.server.seams.contains_key(&seam.name) {
@@ -1226,13 +1570,16 @@ impl<'a> Declared<'a> {
                 listed
                     .iter()
                     .map(|destination| {
-                        let (scheme, host, port) = destination
-                            .origin()
+                        let origin = Origin::of(&destination.url)
                             .expect("validated where the deployment was read");
                         DestinationContext {
-                            scheme: if scheme == "https" { "Https" } else { "Http" },
-                            host,
-                            port,
+                            scheme: if origin.scheme == "https" {
+                                "Https"
+                            } else {
+                                "Http"
+                            },
+                            host: origin.host,
+                            port: origin.port,
                             reaching: &destination.reaching,
                         }
                     })
@@ -1240,6 +1587,18 @@ impl<'a> Declared<'a> {
             ),
             _ => None,
         };
+        let credentials: Vec<CredentialContext<'_>> = self
+            .server
+            .credentials
+            .iter()
+            .map(|(name, credential)| CredentialContext {
+                name,
+                form: credential
+                    .form()
+                    .expect("validated where the deployment was read"),
+                origins: &credential.origins,
+            })
+            .collect();
         let audit: Vec<_> = self
             .server
             .audit
@@ -1330,6 +1689,7 @@ impl<'a> Declared<'a> {
                     "idempotency_window_ms": exchanges.idempotency_window_ms,
                     "jitter_pct": exchanges.jitter_pct,
                 })),
+                credentials => credentials,
                 audit => audit,
                 seams => seams,
                 seam_threads => self.server.seam_threads,
@@ -1467,6 +1827,29 @@ fn config_schema(
             }),
             &[],
         );
+    }
+    if !server.credentials.is_empty() {
+        let names: Vec<&str> = server.credentials.keys().map(String::as_str).collect();
+        let each: serde_json::Map<String, serde_json::Value> = server
+            .credentials
+            .iter()
+            .map(|(name, credential)| {
+                let secrets: &[&str] = match credential.kind {
+                    CredentialKind::Refresh => &["secret", "refresh_token"],
+                    CredentialKind::Bearer
+                    | CredentialKind::Basic
+                    | CredentialKind::Header
+                    | CredentialKind::ClientCredentials => &["secret"],
+                };
+                let placed: serde_json::Map<String, serde_json::Value> = secrets
+                    .iter()
+                    .map(|secret| ((*secret).to_string(), reference("secret")))
+                    .collect();
+                (name.clone(), object(placed.into(), secrets))
+            })
+            .collect();
+        properties["credentials"] = object(each.into(), &names);
+        required.push("credentials");
     }
     if !server.seams.is_empty() {
         let each: serde_json::Map<String, serde_json::Value> = server
@@ -1846,26 +2229,14 @@ topology:
     /// address of IPv6 without its brackets. Red if a part of it is read otherwise.
     #[test]
     fn a_destination_is_an_origin() {
-        let origin = |url: &str| {
-            DestinationConfig {
-                url: url.to_string(),
-                reaching: Vec::new(),
-            }
-            .origin()
-            .map(|(scheme, host, port)| (scheme, host.to_string(), port))
-        };
-        for (url, read) in [
+        for (url, (scheme, host, port)) in [
             ("https://api.example", ("https", "api.example", 443)),
             ("http://127.0.0.1:9090", ("http", "127.0.0.1", 9090)),
             ("https://*.example:8443", ("https", "*.example", 8443)),
             ("https://[2001:db8::1]:8443", ("https", "2001:db8::1", 8443)),
             ("http://[::1]", ("http", "::1", 80)),
         ] {
-            assert_eq!(
-                origin(url),
-                Ok((read.0, read.1.to_string(), read.2)),
-                "{url}"
-            );
+            assert_eq!(Origin::of(url), Ok(Origin { scheme, host, port }), "{url}");
         }
         for url in [
             "api.example",
@@ -1875,7 +2246,7 @@ topology:
             "https://api.example?q",
             "https://user@api.example",
         ] {
-            assert!(origin(url).is_err(), "{url}");
+            assert!(Origin::of(url).is_err(), "{url}");
         }
     }
 
@@ -1990,6 +2361,221 @@ topology:
             root.contains("site.world::<parts::Source>(\"tracker\")?"),
             "{root}"
         );
+    }
+
+    /// What the deployment states of a credential is refused on the key it breaks: a kind without
+    /// what it reads or with what it does not, a server no destination lets a request reach, and a
+    /// URL that holds a user, whose text, which may hold a password, is not repeated. Red if one is
+    /// taken: each request that names the credential would fail once the server runs.
+    #[test]
+    fn a_credential_is_refused_on_the_key_it_breaks() {
+        let credential = |stated: &str| {
+            deployment(&format!(
+                "{SERVER}        destinations: [{{ url: \"https://*.example.com\" }}, \
+                 {{ url: \"https://auth.example:8443\" }}]
+        exchanges: {{ idempotency_window_ms: 1000, jitter_pct: 0 }}
+        credentials: {{ api: {{ {stated} }} }}
+"
+            ))
+        };
+        let origins = r#"origins: ["https://API.example.com."]"#;
+        let endpoint = r#"endpoint: { url: "https://auth.example:8443/token?a=1", client_id: desk, refresh_before_s: 60 }"#;
+        for taken in [
+            format!("kind: bearer, {origins}"),
+            format!("kind: basic, user: desk, {origins}"),
+            format!("kind: header, field: X-Api-Key, {origins}"),
+            format!("kind: oauth2-client-credentials, {endpoint}, scope: items, {origins}"),
+            format!("kind: oauth2-refresh, {endpoint}, {origins}"),
+        ] {
+            parse_deploy_str(&credential(&taken)).expect(&taken);
+        }
+        let refresh_at = |url: &str| {
+            format!(
+                "kind: oauth2-refresh, {origins}, endpoint: {{ url: \"{url}\", client_id: desk, \
+                 refresh_before_s: 60 }}"
+            )
+        };
+        for (stated, keys, says) in [
+            (
+                format!("kind: bearer, user: desk, {origins}"),
+                &["user"][..],
+                "reads none",
+            ),
+            (
+                format!("kind: basic, {origins}"),
+                &["user"][..],
+                "no default",
+            ),
+            (
+                format!("kind: basic, user: \"a:b\", {origins}"),
+                &["user"][..],
+                "no colon",
+            ),
+            (
+                format!("kind: header, {origins}"),
+                &["field"][..],
+                "no default",
+            ),
+            (
+                format!("kind: header, field: X Api, {origins}"),
+                &["field"][..],
+                "no name",
+            ),
+            (
+                format!("kind: header, field: Cookie, {origins}"),
+                &["field"][..],
+                "the host writes",
+            ),
+            (
+                format!("kind: oauth2-refresh, {origins}"),
+                &["endpoint"][..],
+                "no default",
+            ),
+            (
+                format!("kind: oauth2-refresh, scope: items, {endpoint}, {origins}"),
+                &["scope"][..],
+                "reads none",
+            ),
+            (
+                format!(
+                    "kind: oauth2-client-credentials, resource: \"https://a.example/#b\", \
+                     {endpoint}, {origins}"
+                ),
+                &["resource"][..],
+                "no fragment",
+            ),
+            (
+                refresh_at("http://auth.example:8443/token"),
+                &["endpoint", "url"][..],
+                "https://",
+            ),
+            (
+                refresh_at("https://auth.example/token"),
+                &["endpoint", "url"][..],
+                "`destinations:`",
+            ),
+            (
+                refresh_at("https://desk:hunter2@auth.example:8443/token"),
+                &["endpoint", "url"][..],
+                "holds a user",
+            ),
+            (
+                "kind: bearer, origins: []".to_string(),
+                &["origins"][..],
+                "no server",
+            ),
+            (
+                r#"kind: bearer, origins: ["https://example.com"]"#.to_string(),
+                &["origins"][..],
+                "`destinations:`",
+            ),
+            (
+                r#"kind: bearer, origins: ["https://api.example.com:444"]"#.to_string(),
+                &["origins"][..],
+                "`destinations:`",
+            ),
+            (
+                r#"kind: bearer, origins: ["http://api.example.com"]"#.to_string(),
+                &["origins"][..],
+                "`destinations:`",
+            ),
+            (
+                r#"kind: bearer, origins: ["https://api.example.com/items"]"#.to_string(),
+                &["origins"][..],
+                "a path",
+            ),
+            (
+                r#"kind: bearer, origins: ["https://*.example.com"]"#.to_string(),
+                &["origins"][..],
+                "many servers",
+            ),
+            (
+                r#"kind: bearer, origins: ["https://desk:hunter2@api.example.com"]"#.to_string(),
+                &["origins"][..],
+                "holds a user",
+            ),
+        ] {
+            let refused = refusal(&credential(&stated));
+            assert_eq!(refused.keys[..2], ["credentials", "api"], "{stated}");
+            assert_eq!(refused.keys[2..], *keys, "{stated}");
+            assert!(
+                refused.reason.contains(says),
+                "{stated}: {}",
+                refused.reason
+            );
+            assert!(!refused.reason.contains("hunter2"), "{}", refused.reason);
+        }
+        // A secret is no key of a credential, and what is refused does not repeat it.
+        for key in ["secret", "token", "password"] {
+            let written = credential(&format!("kind: bearer, {key}: hunter2, {origins}"));
+            let refused = parse_deploy_str(&written).expect_err("no key of a credential");
+            assert!(!refused.to_string().contains("hunter2"), "{refused}");
+        }
+    }
+
+    /// The root states each credential as the deployment does, and the configuration asks where its
+    /// secrets are kept: one for each, and a refresh token for the kind that redeems one. Red if the
+    /// configuration may leave one out, or states where the secret of a kind that has none is.
+    #[test]
+    fn a_servers_credentials_ask_where_their_secrets_are_kept() {
+        let entry = format!(
+            "{SERVER}        destinations: public_internet
+        exchanges: {{ idempotency_window_ms: 1000, jitter_pct: 0 }}
+        credentials:
+          board: {{ kind: header, field: X-Api-Key, origins: [\"https://board.example\"] }}
+          tracker:
+            kind: oauth2-refresh
+            origins: [\"https://tracker.example\", \"https://tracker.example:8443\"]
+            endpoint: {{ url: \"https://auth.example/token\", client_id: desk, refresh_before_s: 60 }}
+"
+        );
+        let exchanging = [
+            part("orders", &["sce-host-http-exchange"]),
+            part("stock", &[]),
+        ];
+        let output = generated(&entry, &exchanging).expect("a server that presents credentials");
+        let root = &output.files[0].1;
+        for line in [
+            "name: \"board\",\n            kind: sce_rust_server::declaration::Presented::Header {\n",
+            "field: \"X-Api-Key\",",
+            "kind: sce_rust_server::declaration::Presented::Refresh {\n",
+            "url: \"https://auth.example/token\",",
+            "client_id: \"desk\",",
+            "refresh_before_s: 60,",
+            "origins: &[\"https://tracker.example\", \"https://tracker.example:8443\"],",
+        ] {
+            assert!(root.contains(line), "{line} in {root}");
+        }
+        let schema: serde_json::Value = serde_json::from_str(&output.files[1].1).expect("JSON");
+        assert!(schema["required"]
+            .as_array()
+            .expect("a list")
+            .contains(&serde_json::json!("credentials")));
+        let asked = &schema["properties"]["credentials"];
+        assert_eq!(asked["required"], serde_json::json!(["board", "tracker"]));
+        assert_eq!(
+            asked["properties"]["board"]["required"],
+            serde_json::json!(["secret"])
+        );
+        assert_eq!(
+            asked["properties"]["tracker"]["required"],
+            serde_json::json!(["secret", "refresh_token"])
+        );
+        assert_eq!(
+            asked["properties"]["tracker"]["properties"]["refresh_token"],
+            serde_json::json!({ "$ref": "#/$defs/secret" })
+        );
+
+        // A server that makes no exchange presents nothing.
+        let quiet = [part("orders", &[]), part("stock", &[])];
+        let alone = format!(
+            "{SERVER}        credentials: {{ board: {{ kind: bearer, origins: \
+             [\"https://board.example\"] }} }}\n"
+        );
+        assert_eq!(refused_of(&alone, &quiet).keys, ["credentials", "board"]);
+        let output = generated(SERVER, &quiet).expect("a server of no request");
+        assert!(output.files[0].1.contains("credentials: &[\n    ],"));
+        assert!(!output.files[1].1.contains("credentials"));
     }
 
     /// The world of a seam is given the exchange exactly where its entry writes `exchanges: true`

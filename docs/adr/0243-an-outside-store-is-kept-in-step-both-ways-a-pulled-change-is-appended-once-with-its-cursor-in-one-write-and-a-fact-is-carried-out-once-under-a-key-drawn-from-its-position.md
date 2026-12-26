@@ -983,6 +983,16 @@ engine, `sce-rust-mesh`'s pool, `sce-rust-session-store`'s `exchanges` and its l
    session's saved state holds the call as running, so a restart starts it again, and its operation's `within` counts
    from its start, so one that waited longer ends with `error.seam.timeout` and is never made. A deployment whose calls
    wait raises `seam_threads`.
+5. **A generated server presents the credentials its deployment names** (ADR 0150, D5). An outside store asks who calls
+   it, and a generated server had no way to answer. `servers.<name>.credentials.<name>` states the kind, the servers it
+   is presented to and what its kind asks beside its secret; the configuration's `credentials.<name>` says where the
+   secret is kept, a file or a variable, and neither file has a place for the secret itself. The build refuses a
+   credential no request could present: one of a server that makes no exchange, and one presented to a server, or
+   obtained at a token endpoint, that no entry of `destinations:` reaches. Tests:
+   `a_credential_is_refused_on_the_key_it_breaks`, `a_servers_credentials_ask_where_their_secrets_are_kept`,
+   `a_credential_names_where_its_secrets_are_and_never_holds_one`, `a_start_gives_the_store_what_the_files_hold`,
+   `a_secret_no_request_carries_is_refused_and_not_repeated`, `a_start_takes_back_nothing_a_refresh_obtained`,
+   `a_refresh_that_fails_is_logged_by_the_credentials_name`.
 
 **Step 8, the documents** (held by `every_document_a_record_amends_says_it_is_amended`,
 `each_record_adr_0243_amends_says_what_of_it_moved` and

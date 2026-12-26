@@ -43,7 +43,9 @@
   store, refuses a document's credential headers and leaves a server's `Set-Cookie` out of the result;
   `credential_refused` and `credential_unavailable` join the exchange's and the metrics' failure codes; see
   "Amendment, 2026-12-22, step 6". A kept request deleted by the write that keeps its invocation's end (2026-12-27),
-  on Rust, whose session store alone keeps one; see "Amendment, 2026-12-27". Steps 7 to 9 are not built.
+  on Rust, whose session store alone keeps one; see "Amendment, 2026-12-27". The credentials of a generated server
+  (2026-12-27): its deployment states them and each start provisions them from the places its configuration names
+  (D5, "A start takes no rotation back"; ADR 0243, step 7). Steps 7 to 9 are not built.
 - Amended by: ADR 0243 (accepted 2026-12-21, step 6 of its order of work), D6: an exchange a call of a seam makes for
   the entry of a journal (`sce:for`) is identified by the entry, the array `["fact", store identity, position, machine,
   seam, operation]`, in place of the identity of its invocation, and its `Idempotency-Key` is drawn from that array.
@@ -504,6 +506,13 @@ A new operation beside `sce-host-http-fetch`, which keeps its contract on every 
   refused `invalid_grant`, and the credential fails `credential_unavailable` until the operator provisions it again.
   The token endpoint's answer cannot be made part of the store's transaction; a metric and the runbook say what the
   operator does.
+- **A start takes no rotation back** (2026-12-27). A server that provisions from the place its configuration names does
+  so at every start, and the refresh token there is spent once the endpoint rotated it: writing it again would lose the
+  live one and have the next refresh present the spent one, which RFC 9700 section 4.14.2 answers by revoking the grant.
+  So the store keeps, beside the refresh token a credential came to, the one it was given, and a start on the same one
+  writes nothing (`keep_credential_provisioned`). Another refresh token replaces the row; another secret alone keeps the
+  refresh token and waits for a refresh another process has claimed, whose answer it would lose. Of two processes that
+  start at once over a store that holds no such credential one writes it (`provision_outbound_first`).
 - A token endpoint that answers `invalid_grant`, or no answer, fails `credential_unavailable`.
 - **Where a secret is.** In the host's outbound credential store (a contract of `sce-rust-session-store`,
   `SqliteStore` in a layout assigned as D8 says, sealed at rest under `Sealed`) and in the host's memory while it is

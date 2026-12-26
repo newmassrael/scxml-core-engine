@@ -149,8 +149,6 @@ Not built, and a server must not count on them:
   that posts notifications or has a model generate, for which the reference host has no adapter; one that runs a script
   engine, samples an input at each turn, calls a function of its host outside a seam, or reads the person an instance
   acts for or a value its opener gives. A program written by hand can serve these.
-- A credential a generated server presents to another (ADR 0150, D5): no key of the deployment and no member of the
-  configuration puts one in the store, so an exchange that names one is answered `credential_refused`.
 - A store on media several machines share, and an exchange routed to the process that holds its key's lease (ADR
   0109, D18): its direction is decided and it is built only once a deployment measures one active process with a
   standby as not enough (section 6).
@@ -511,6 +509,7 @@ topology:
         key_pins: first_use                         # or `registered`; section 5
         destinations: [{ url: "https://api.example" }]        # or `public_internet`
         exchanges: { idempotency_window_ms: 86400000, jitter_pct: 20 }
+        credentials: { api: { kind: bearer, origins: ["https://api.example"] } }
         audit: { access: { checkpoint_every: 100, retain_days: 365, personal: pseudonymised } }
         seams: { tracker: { body: "my_parts::Pull", world: "my_parts::Source" } }
         seam_threads: 4
@@ -532,6 +531,7 @@ machines ask for it, so a key that does nothing is refused as one left out is:
 | `key_pins` | a binding is under `authenticator: key` | `first_use`: a name is pinned to the key of its first exchange; `registered`: only a key the configuration registers for the name is taken |
 | `destinations` | a machine starts `sce-host-http-fetch` or `sce-host-http-exchange`, or a seam's entry writes `exchanges: true` | where its requests may go: `public_internet`, or a list, each `{ url, reaching }`, `url` a scheme, a host (`*.` before a name for every name below it) and a port, `reaching` the special-purpose networks it may resolve to |
 | `exchanges` | a machine starts `sce-host-http-exchange`, or a seam's entry writes `exchanges: true` | how long the servers it reaches keep an idempotency key, and the spread of its waits between attempts, in a hundred |
+| `credentials` | as wished, where `exchanges` is written | by the name a request's `credential` gives, what an exchange presents to the servers of `origins` (below); a secret has no key here |
 | `audit` | a machine starts `sce-host-audit-append` | the streams the audit log keeps: a signed checkpoint every so many entries (0 only at a stop), the days an entry is kept, and whether a value marked personal is written as its keyed digest or in the clear |
 | `seams` | a machine imports a seam | for each seam document by its name, the Rust types of the body and of the world below it, as paths from the root; the body starts at its `Default`, and the world is opened from the configuration (`sce_rust_server::SeamWorld`). `exchanges: true` beside them gives the world the outbound exchange (below) |
 | `seam_threads` | a call of a seam waits | how many such calls run at once; one more waits, in the order the calls were started, and within its operation's deadline |
@@ -545,6 +545,21 @@ answered as one a document starts. An operation that does not wait has no identi
 is refused for a seam no machine calls such an operation of. A type of the other trait does not compile, and the
 compiler names the key. The server makes `seam_threads` reference hosts for each machine whose worlds make exchanges, at
 its start, so each call that runs has its own and a slow server holds up no other call.
+
+**A credential** (ADR 0150, D5) states a `kind`, the `origins` it is presented to (each a scheme, a host and a port that
+an entry of `destinations` reaches), and what its kind asks:
+
+| `kind` | Beside `origins` | Its secret |
+|---|---|---|
+| `bearer` | nothing | the token |
+| `basic` | `user` | the password |
+| `header` | `field`, the header field that carries it | the field's value |
+| `oauth2-client-credentials` | `endpoint`; `scope` and `resource` as wished | the client's secret |
+| `oauth2-refresh` | `endpoint` | the client's secret; and the first refresh token |
+
+`endpoint` is `{ url, client_id, refresh_before_s }`: the token endpoint, over `https` at a server `destinations` reaches,
+the client it knows, and how long before its end an access token is obtained again. Where a secret is kept is the
+configuration's (section 2.7): no key of deploy.yaml holds one, and one written there is refused.
 
 A machine is served by one server, a server's machines are of one device, and processes of one server share its store
 (section 6). A server takes a machine's peers over `https`, another system's client over `http_api` (SCE_MESH.md
@@ -590,6 +605,7 @@ program reads it once at its start, from the JSON file its one argument names:
 | `listeners.<listen>` | for each address of the bindings, by its `listen` | `address`, taken in its place; `certificate`, `chain` and `key`; under `mtls`, `client_authorities` and `certificates`, the SHA-256 thumbprint each client's certificate has; under `key_pins: registered`, `registered_keys`, each client's Ed25519 public key; and the settings of section 2.1. For an address of `http_api`, `tokens` beside `address` and `certificate`: where each token its client is taken with is kept, at least one; and `max_requests`, the most requests in flight at once, with the settings of section 2.1 that bound connections and time |
 | `metrics.address` | as wished | where the metrics and the health checks are read (section 10) |
 | `keys` | as wished, when a binding names `sign` or a machine signs, verifies, seals, opens, tags or derives | the keys the documents name by id: `signing`, `symmetric` and `mac`, each where a secret is kept, and `trust`, each set a list of `id` and `public_key` |
+| `credentials.<name>` | for each credential of the deployment | `secret`, and for `oauth2-refresh` `refresh_token`: where each is kept |
 | `seams.<name>` | as wished, for each seam | what its world is opened from, as the world reads it; `null` where it is left out |
 
 - **No secret is in the file.** A member that needs one says where it is: `{"file": <path>}`, a file its owner alone may
@@ -597,6 +613,11 @@ program reads it once at its start, from the JSON file its one argument names:
 - **A token of an `http_api` address** is the text of its file or variable without the white space around it, printed ASCII
   characters without a space. Several stand at once, and a request is taken with any of them: to change one, add the new
   one, start the server again, give the client the new one, and take the old one out.
+- **A credential presented to another server** is the text of its file or variable without the white space around it. Each
+  start writes it into the store where the configuration changed it, so to change one, give the new one and start the
+  server again. A refresh token is spent once the endpoint answered with another, which the store keeps: a start on the
+  same file leaves that one, and a start on another refresh token takes the new one. After `credential_unavailable`,
+  which a revoked grant gives, obtain a refresh token, put it in the file and start the server again.
 - **A path** that is not absolute is taken from the directory of the file.
 - **What it may hold is closed.** The schema and the program follow one declaration: a member it asks for and the file
   leaves out is refused, and so is one nobody reads, by its JSON pointer. Check a file against

@@ -17,7 +17,10 @@
 //!   moved and waits for the token the first writes, so a rotating refresh token is redeemed once
 //!   across the processes that share the store.
 //! - **The operator provisions** ([`OutboundCredentialStore::provision_outbound`]): a row written
-//!   whatever it held, its access token gone and no refresh claimed.
+//!   whatever it held, its access token gone and no refresh claimed. A process that provisions at its
+//!   start writes only the name the store holds none of
+//!   ([`OutboundCredentialStore::provision_outbound_first`]), and changes a row it read by a
+//!   conditional write, so it takes nothing back that another process of the store wrote.
 
 use core::fmt;
 
@@ -92,6 +95,12 @@ pub trait OutboundCredentialStore: Send + Sync {
     /// Write the credential `name` as the operator provisions it, with `secrets`, whatever the row
     /// held: no access token, no claim, and the next generation, which is answered.
     fn provision_outbound(&self, name: &str, secrets: &[u8]) -> Result<u64, Failure>;
+
+    /// [`Self::provision_outbound`] only where the store holds no credential `name`: the generation
+    /// of the row written, or `None` for a name the store holds, whose row is left as it is. One
+    /// transaction decides, so of two processes that start at once one provisions, and the other
+    /// writes over nothing the first obtained by it since.
+    fn provision_outbound_first(&self, name: &str, secrets: &[u8]) -> Result<Option<u64>, Failure>;
 
     /// The row of the credential `name`, or `None` for a name the store holds none of.
     fn outbound_credential(&self, name: &str) -> Result<Option<OutboundCredentialRow>, Failure>;

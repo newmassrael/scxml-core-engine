@@ -25,6 +25,12 @@
 //!   one whose write is refused reads the token the winner wrote. A claim
 //!   lapses after [`CLAIM_MS`], so a process that stopped while it held one
 //!   holds no credential up for longer.
+//! - **A start takes no refresh back.** The operator provisions a credential
+//!   ([`provision_credential`]), or a server does at each start from the place
+//!   its configuration names ([`keep_credential_provisioned`]). The refresh
+//!   token there is spent once the endpoint rotated it, so the store keeps
+//!   which one was given beside the one it came to, and a start whose
+//!   configuration gives the same writes nothing.
 
 use core::fmt;
 
@@ -37,6 +43,7 @@ use sce_rust_session_store::{
 use serde_json::Value;
 use zeroize::{Zeroize, Zeroizing};
 
+use crate::clock::ClockSource;
 use crate::http::{is_token, HttpRequest, HttpResponse};
 use crate::{ReferenceHost, Transport};
 
@@ -72,6 +79,11 @@ pub const CLAIM_MS: u64 = 60_000;
 /// How long a refresh that finds the row claimed waits before it reads it
 /// again.
 const POLL_MS: u64 = 50;
+
+/// How often the row of a credential is read before it is given up on. Each
+/// round reads it once; a round that waits waits [`POLL_MS`], and no claim
+/// outlasts [`CLAIM_MS`], so these rounds see every claim lapse.
+const ROUNDS: u64 = CLAIM_MS / POLL_MS + 2;
 
 /// A secret of an outbound credential, in the host's memory: its `Debug`
 /// writes `sce-secret`, and its bytes are wiped when it is dropped.
@@ -305,19 +317,26 @@ struct Held {
     provisioned: Secret,
     refresh: Option<Secret>,
     access: Option<Secret>,
+    /// The refresh token a configuration gave, which `refresh` was until the
+    /// endpoint rotated it; none for a credential no configuration keeps
+    /// provisioned ([`keep_credential_provisioned`]).
+    given: Option<Secret>,
 }
 
 impl Held {
-    /// The bytes the store keeps: each of the three a byte that says whether
-    /// it is there and, when it is, its length as four bytes, most significant
-    /// first, and its bytes.
+    /// The bytes the store keeps: each of the first three a byte that says
+    /// whether it is there and, when it is, its length as four bytes, most
+    /// significant first, and its bytes; then the fourth, written alike, only
+    /// where it is there, so that a credential no configuration keeps is
+    /// written as it was before there was one.
     fn encoded(&self) -> Zeroizing<Vec<u8>> {
         let mut bytes = Zeroizing::new(Vec::new());
-        for secret in [
+        let first = [
             Some(&self.provisioned),
             self.refresh.as_ref(),
             self.access.as_ref(),
-        ] {
+        ];
+        for secret in first.into_iter().chain(self.given.as_ref().map(Some)) {
             match secret {
                 None => bytes.push(0),
                 Some(secret) => {
@@ -335,32 +354,40 @@ impl Held {
     /// What `bytes` keep, `None` for bytes that keep none.
     fn decoded(bytes: &[u8]) -> Option<Self> {
         let mut rest = bytes;
-        let mut next = || -> Option<Option<Secret>> {
-            let (present, after) = rest.split_first()?;
-            rest = after;
-            match present {
-                0 => Some(None),
-                1 => {
-                    let (length, after) = rest.split_first_chunk::<4>()?;
-                    let length = usize::try_from(u32::from_be_bytes(*length)).ok()?;
-                    if after.len() < length {
-                        return None;
-                    }
-                    let (secret, after) = after.split_at(length);
-                    rest = after;
-                    Some(Some(Secret::new(secret)))
-                }
-                _ => None,
-            }
+        let provisioned = Self::next(&mut rest)??;
+        let refresh = Self::next(&mut rest)?;
+        let access = Self::next(&mut rest)?;
+        let given = if rest.is_empty() {
+            None
+        } else {
+            Some(Self::next(&mut rest)??)
         };
-        let provisioned = next()??;
-        let refresh = next()?;
-        let access = next()?;
         rest.is_empty().then_some(Self {
             provisioned,
             refresh,
             access,
+            given,
         })
+    }
+
+    /// The secret `rest` begins with, or that it is not there, taken off it;
+    /// `None` for bytes that say neither.
+    fn next(rest: &mut &[u8]) -> Option<Option<Secret>> {
+        let (present, after) = rest.split_first()?;
+        match present {
+            0 => {
+                *rest = after;
+                Some(None)
+            }
+            1 => {
+                let (length, after) = after.split_first_chunk::<4>()?;
+                let length = usize::try_from(u32::from_be_bytes(*length)).ok()?;
+                let (secret, after) = after.split_at_checked(length)?;
+                *rest = after;
+                Some(Some(Secret::new(secret)))
+            }
+            _ => None,
+        }
     }
 }
 
@@ -380,8 +407,109 @@ pub fn provision_credential(
         provisioned: secret.clone(),
         refresh: refresh_token.cloned(),
         access: None,
+        given: None,
     };
     store.provision_outbound(name, &held.encoded())
+}
+
+/// Hold the credential `name` in `store` to the `secret` and the
+/// `refresh_token` a configuration gives it, as
+/// [`provision_credential`] takes them: what a server does at each of its
+/// starts. Whether it wrote.
+///
+/// Only what the configuration changed since is written. The same secret and
+/// the same refresh token leave the row as it is, with the access token it
+/// holds and the refresh token the endpoint rotated the given one to: the
+/// given one is spent, and putting it back would end the grant (RFC 9700
+/// section 4.14.2). Another refresh token replaces the one the row came to,
+/// and another secret alone keeps it. A refresh another process has claimed is
+/// waited for where its refresh token is kept, by `clock`, since a write over
+/// it would lose the token it is answered.
+///
+/// A row that does not say which refresh token it was given, written by
+/// [`provision_credential`], is replaced.
+///
+/// # Errors
+///
+/// The store's failure, or one of kind
+/// [`FailureKind::Away`](sce_rust_session_store::FailureKind::Away) where
+/// other processes held the row for longer than a claim lasts.
+pub fn keep_credential_provisioned(
+    store: &dyn OutboundCredentialStore,
+    clock: &mut dyn ClockSource,
+    name: &str,
+    secret: &Secret,
+    refresh_token: Option<&Secret>,
+) -> Result<bool, Failure> {
+    let same = |held: Option<&Secret>, given: Option<&Secret>| match (held, given) {
+        (Some(held), Some(given)) => held.same(given),
+        (None, None) => true,
+        (Some(_), None) | (None, Some(_)) => false,
+    };
+    // As many rounds as see every claim lapse (`access_token`).
+    for _ in 0..ROUNDS {
+        let Some(mut row) = store.outbound_credential(name)? else {
+            let first = Held {
+                provisioned: secret.clone(),
+                refresh: refresh_token.cloned(),
+                access: None,
+                given: refresh_token.cloned(),
+            };
+            if store
+                .provision_outbound_first(name, &first.encoded())?
+                .is_some()
+            {
+                return Ok(true);
+            }
+            // Another process of the store provisioned it since it was read.
+            continue;
+        };
+        let held = Held::decoded(&row.secrets);
+        row.secrets.zeroize();
+        // The refresh token the row came to, where it came from the given one.
+        let kept = held.as_ref().filter(|held| {
+            same(held.given.as_ref(), refresh_token)
+                && held.refresh.is_some() == refresh_token.is_some()
+        });
+        if kept.is_some_and(|held| held.provisioned.same(secret)) {
+            return Ok(false);
+        }
+        let now_ms = clock
+            .read()
+            .and_then(|reading| u64::try_from(reading.utc_ms).ok())
+            .unwrap_or(0);
+        if kept.is_some() && row.claimed_until_ms > now_ms {
+            clock.sleep(POLL_MS);
+            continue;
+        }
+        let next = Held {
+            provisioned: secret.clone(),
+            refresh: match kept {
+                Some(held) => held.refresh.clone(),
+                None => refresh_token.cloned(),
+            },
+            access: None,
+            given: refresh_token.cloned(),
+        };
+        let mut write = OutboundWrite {
+            secrets: Some(next.encoded().to_vec()),
+            expires_ms: 0,
+            claimed_until_ms: 0,
+        };
+        let written = store.write_outbound(name, row.generation, &write);
+        if let Some(secrets) = write.secrets.as_mut() {
+            secrets.zeroize();
+        }
+        match written? {
+            OutboundWritten::Written { .. } => return Ok(true),
+            // Another process wrote or removed the row since it was read.
+            OutboundWritten::Moved(_) | OutboundWritten::Gone => {}
+        }
+    }
+    Err(Failure::new(format!(
+        "the credential {name} was held by the refreshes of other processes for longer than a \
+         claim lasts"
+    )))
 }
 
 /// Whether the host presents the credential `name` to `url`: `Ok` for no
@@ -506,10 +634,7 @@ fn access_token<T: Transport>(
 ) -> Result<Secret, &'static str> {
     let name = credential.name.as_str();
     let early_ms = u64::from(endpoint.refresh_before_s).saturating_mul(1_000);
-    // Each round reads the row once; a round that waits waits `POLL_MS`, and
-    // no claim outlasts `CLAIM_MS`, so these rounds see every claim lapse.
-    let rounds = CLAIM_MS / POLL_MS + 2;
-    for _ in 0..rounds {
+    for _ in 0..ROUNDS {
         let Some(reading) = host.clock.read() else {
             return Err(CREDENTIAL_UNAVAILABLE);
         };
@@ -664,6 +789,7 @@ fn redeem<T: Transport>(
         provisioned: held.provisioned,
         refresh: token.refresh.or(held.refresh),
         access: Some(token.access.clone()),
+        given: held.given,
     };
     let mut write = OutboundWrite {
         secrets: Some(kept.encoded().to_vec()),
@@ -836,11 +962,27 @@ mod tests {
             provisioned: Secret::new(b"client secret".to_vec()),
             refresh: None,
             access: Some(Secret::new(b"access".to_vec())),
+            given: None,
         };
-        let read = Held::decoded(&held.encoded()).expect("the kept bytes");
+        let bytes = held.encoded();
+        let read = Held::decoded(&bytes).expect("the kept bytes");
         assert_eq!(read.provisioned.expose(), b"client secret");
         assert!(read.refresh.is_none());
         assert_eq!(read.access.expect("an access token").expose(), b"access");
+        assert!(read.given.is_none());
+        let kept = Held {
+            given: Some(Secret::new(b"r1".to_vec())),
+            ..Held::decoded(&bytes).expect("the kept bytes")
+        };
+        let longer = kept.encoded();
+        assert_eq!(
+            longer[..bytes.len()],
+            bytes[..],
+            "the first three as before"
+        );
+        let read = Held::decoded(&longer).expect("the kept bytes");
+        assert_eq!(read.given.expect("the given token").expose(), b"r1");
+        assert!(Held::decoded(&[&longer[..], &[0]].concat()).is_none());
         assert!(Held::decoded(&[1, 0, 0, 0, 9, b'x']).is_none());
         assert!(Held::decoded(&[0, 0, 0]).is_none(), "no provisioned secret");
         assert!(Held::decoded(&[]).is_none());

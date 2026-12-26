@@ -2470,11 +2470,14 @@ one server), `lease: { ttl_ms, renew_every_ms }`, `store` (`clear` or
 `sealed`) and `stop_within_ms`, always; and `read_every_ms`, `key_pins`
 (`first_use` or `registered`), `destinations` (`public_internet`, or a list of
 `{ url, reaching }`), `exchanges: { idempotency_window_ms, jitter_pct }`,
+`credentials` (by name `{ kind, origins }` with what the kind asks: `user`,
+`field`, `endpoint: { url, client_id, refresh_before_s }`, `scope`, `resource`),
 `audit` (per stream `{ checkpoint_every, retain_days, personal }`), `seams`
 (per seam document `{ body, world }`, two paths of Rust types, and `exchanges:
 true` where the world makes outbound exchanges for calls that wait,
 docs/adr/0243, step 7) and
-`seam_threads`, each exactly when a machine of the server asks for it. None has
+`seam_threads`, each exactly when a machine of the server asks for it, but
+`credentials`, which a server that makes exchanges may write. None has
 a default. docs/SCE_SERVER_DEPLOY.md section 2.6 says what each one means and
 when it is written. What the deployment alone decides is refused when it is
 read, naming the key (`mesh/deploy-invalid-server`): a value outside its range,
@@ -2483,7 +2486,9 @@ device, names no `source:` or is served twice, a binding a generated server
 does not take (it accepts `https` and takes `store`, and dials nothing), an
 address two machines are bound on or whose bindings differ in what one address
 keeps, a peer that proves its name by `install` to one machine and by `key` to
-another, of which one server keeps one pin, and `read_every_ms` or `key_pins`
+another, of which one server keeps one pin, a credential without what its kind
+asks or with what it does not read, or presented to a server or obtained at a
+token endpoint that `destinations` does not reach, and `read_every_ms` or `key_pins`
 left out where they are read or written where nothing reads them. The device,
 the machines and the peer tables
 are generated as they are without the key: only

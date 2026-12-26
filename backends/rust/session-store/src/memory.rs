@@ -244,6 +244,23 @@ impl Records {
         self.last
     }
 
+    /// Write the credential `name` with `secrets`, whatever its row held, no access token and no
+    /// claim: the generation it is written at.
+    fn provision(&mut self, name: &str, secrets: &[u8]) -> u64 {
+        let generation = self.next_number();
+        self.outbound.insert(
+            name.to_string(),
+            OutboundCredentialRow {
+                name: name.to_string(),
+                secrets: secrets.to_vec(),
+                expires_ms: 0,
+                claimed_until_ms: 0,
+                generation,
+            },
+        );
+        generation
+    }
+
     /// Move the end of the lease of `fence` on `session` to `ttl_ms` past `now_ms`, unless it is no
     /// longer the one held or it ran out.
     fn renew(
@@ -1798,19 +1815,15 @@ impl ExchangeStore for MemoryStore {
 /// not take a generation it had.
 impl OutboundCredentialStore for MemoryStore {
     fn provision_outbound(&self, name: &str, secrets: &[u8]) -> Result<u64, Failure> {
+        Ok(self.records().provision(name, secrets))
+    }
+
+    fn provision_outbound_first(&self, name: &str, secrets: &[u8]) -> Result<Option<u64>, Failure> {
         let mut records = self.records();
-        let generation = records.next_number();
-        records.outbound.insert(
-            name.to_string(),
-            OutboundCredentialRow {
-                name: name.to_string(),
-                secrets: secrets.to_vec(),
-                expires_ms: 0,
-                claimed_until_ms: 0,
-                generation,
-            },
-        );
-        Ok(generation)
+        if records.outbound.contains_key(name) {
+            return Ok(None);
+        }
+        Ok(Some(records.provision(name, secrets)))
     }
 
     fn outbound_credential(&self, name: &str) -> Result<Option<OutboundCredentialRow>, Failure> {

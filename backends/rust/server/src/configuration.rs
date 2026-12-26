@@ -27,7 +27,7 @@ use sce_rust_mesh::https::server::ServerSettings;
 use sce_rust_mesh::peers::HttpsAuthenticator;
 use sce_rust_runtime::json::{self, Value};
 
-use crate::declaration::{Accepts, Declaration, KeyPinning, Listener};
+use crate::declaration::{Accepts, Declaration, KeyPinning, Listener, Presented};
 
 /// The bytes of a key, of a certificate's thumbprint and of a public key alike.
 pub const KEY_BYTES: usize = 32;
@@ -50,6 +50,8 @@ pub struct Configuration {
     pub metrics: Option<String>,
     /// `keys`: the keys the machines' documents name.
     pub keys: KeysConfiguration,
+    /// `credentials`: where the secrets of each credential of the declaration are kept.
+    pub credentials: BTreeMap<String, CredentialConfiguration>,
     /// `seams`: what each seam's world is opened from.
     pub seams: BTreeMap<String, Value>,
 }
@@ -152,6 +154,17 @@ pub enum SecretSource {
     File(PathBuf),
     /// `{"variable": <name>}`: an environment variable of the process.
     Variable(String),
+}
+
+/// Where the secrets of a credential the server presents to others are kept (docs/adr/0150, D5).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CredentialConfiguration {
+    /// `secret`: the token, the password, the field's value or the client's secret, by the
+    /// credential's kind.
+    pub secret: SecretSource,
+    /// `refresh_token`: the refresh token an `oauth2-refresh` credential is first redeemed with,
+    /// given for that kind alone.
+    pub refresh_token: Option<SecretSource>,
 }
 
 /// The keys the machines' documents name, each by its id, beside those the key ring makes.
@@ -391,6 +404,29 @@ impl Configuration {
             Some(at) => keys_of(&at, directory)?,
             None => KeysConfiguration::default(),
         };
+        let mut credentials = BTreeMap::new();
+        if !declared.credentials.is_empty() {
+            let mut stated = root.require("credentials")?.members()?;
+            for credential in declared.credentials {
+                let mut members = stated.require(credential.name)?.members()?;
+                let refreshes = match credential.kind {
+                    Presented::Refresh { .. } => true,
+                    Presented::Bearer
+                    | Presented::Basic { .. }
+                    | Presented::Header { .. }
+                    | Presented::ClientCredentials { .. } => false,
+                };
+                let kept = CredentialConfiguration {
+                    secret: members.require("secret")?.secret(directory)?,
+                    refresh_token: refreshes
+                        .then(|| members.require("refresh_token")?.secret(directory))
+                        .transpose()?,
+                };
+                members.end()?;
+                credentials.insert(credential.name.to_string(), kept);
+            }
+            stated.end()?;
+        }
         let mut seams = BTreeMap::new();
         if !declared.seams.is_empty() {
             if let Some(at) = root.take("seams") {
@@ -411,6 +447,7 @@ impl Configuration {
             listeners,
             metrics,
             keys,
+            credentials,
             seams,
         })
     }
@@ -579,6 +616,7 @@ fn keys_of(at: &At<'_>, directory: &Path) -> Result<KeysConfiguration, Configura
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::declaration::{Credential, TokenEndpoint};
 
     const PLAIN: Declaration = Declaration {
         name: "desk",
@@ -597,6 +635,7 @@ mod tests {
         }],
         destinations: None,
         exchanges: None,
+        credentials: &[],
         audit: &[],
         keys: false,
         seams: &[],
@@ -665,6 +704,7 @@ mod tests {
                 "/key_encryption_key",
             ),
             (r#""keys": {}"#, "/keys"),
+            (r#""credentials": {}"#, "/credentials"),
             (r#""seams": {}"#, "/seams"),
         ] {
             let text = format!(
@@ -865,6 +905,99 @@ mod tests {
         ] {
             assert_eq!(refused(&https.replace("MEMBER", member), &PLAIN).0, pointer);
         }
+    }
+
+    /// The secrets of a credential are named by where they are kept, a refresh token for the kind
+    /// that redeems one and no other. Red if one may be written as its value, or if the refusal of
+    /// such a file repeats it: what a start refuses is written where the process logs.
+    #[test]
+    fn a_credential_names_where_its_secrets_are_and_never_holds_one() {
+        const CREDENTIALS: &[Credential] = &[
+            Credential {
+                name: "board",
+                kind: Presented::Bearer,
+                origins: &["https://board.example"],
+            },
+            Credential {
+                name: "tracker",
+                kind: Presented::Refresh {
+                    endpoint: TokenEndpoint {
+                        url: "https://auth.example/token",
+                        client_id: "desk",
+                        refresh_before_s: 60,
+                    },
+                },
+                origins: &["https://tracker.example"],
+            },
+        ];
+        let presenting = Declaration {
+            listeners: &[],
+            credentials: CREDENTIALS,
+            ..PLAIN
+        };
+        let text = |board: &str, tracker: &str| {
+            format!(
+                r#"{{"owner": "a", "store": "s",
+                     "credentials": {{"board": {board}, "tracker": {tracker}}}}}"#
+            )
+        };
+        let bearer = r#"{"secret": {"file": "board.token"}}"#;
+        let refresh = r#"{"secret": {"variable": "CLIENT"}, "refresh_token": {"file": "grant"}}"#;
+        let configuration = read(&text(bearer, refresh), &presenting).expect("a configuration");
+        assert_eq!(
+            configuration.credentials["board"],
+            CredentialConfiguration {
+                secret: SecretSource::File(PathBuf::from("/etc/desk/board.token")),
+                refresh_token: None,
+            }
+        );
+        assert_eq!(
+            configuration.credentials["tracker"],
+            CredentialConfiguration {
+                secret: SecretSource::Variable("CLIENT".to_string()),
+                refresh_token: Some(SecretSource::File(PathBuf::from("/etc/desk/grant"))),
+            }
+        );
+
+        let (board, tracker) = ("/credentials/board", "/credentials/tracker");
+        for (board_given, tracker_given, pointer) in [
+            (r#""hunter2""#, refresh, board.to_string()),
+            (
+                r#"{"secret": "hunter2"}"#,
+                refresh,
+                format!("{board}/secret"),
+            ),
+            (
+                r#"{"secret": {"value": "hunter2"}}"#,
+                refresh,
+                format!("{board}/secret"),
+            ),
+            (
+                r#"{"secret": {"file": "f"}, "token": "hunter2"}"#,
+                refresh,
+                format!("{board}/token"),
+            ),
+            (
+                r#"{"secret": {"file": "f"}, "refresh_token": {"file": "g"}}"#,
+                refresh,
+                format!("{board}/refresh_token"),
+            ),
+            (bearer, bearer, tracker.to_string()),
+            (
+                bearer,
+                r#"{"secret": {"file": "f"}, "refresh_token": "hunter2"}"#,
+                format!("{tracker}/refresh_token"),
+            ),
+        ] {
+            let given = text(board_given, tracker_given);
+            let (at, reason) = refused(&given, &presenting);
+            assert_eq!(at, pointer, "{given}");
+            assert!(!reason.contains("hunter2"), "{reason}");
+        }
+        assert_eq!(
+            refused(r#"{"owner": "a", "store": "s"}"#, &presenting).0,
+            ""
+        );
     }
 
     /// The keys a document names: a trust set's signers in their order, and each secret key by

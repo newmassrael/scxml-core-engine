@@ -13,6 +13,7 @@ macro_rules! kit {
             $made,
             [
                 a_provisioned_credential_is_read_back,
+                a_first_provisioning_is_made_only_where_none_is,
                 a_write_is_made_only_over_the_generation_it_read,
                 of_two_writes_over_one_generation_one_is_made,
                 a_credential_removed_and_provisioned_again_takes_a_new_generation,

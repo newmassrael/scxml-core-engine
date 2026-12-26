@@ -558,6 +558,14 @@ transient outcome is sent again. It is served on Rust (section 7).
   wrote. A claim lapses after 60 seconds, so a process that stopped while it
   held one holds the credential up no longer; a wait for it ends at the
   invocation's deadline.
+- **The start of a server.** `keep_credential_provisioned` holds the store to
+  the secrets a server's configuration gives, at every start: it writes a
+  credential the store has none of, or whose secret or refresh token is
+  another than the one it was given, and nothing else, so a refresh token the
+  endpoint rotated since is not put back to the spent one. One of two
+  processes that start at once writes, and a start that changes the secret
+  alone waits for a refresh another process holds. `provision_credential`
+  writes whatever the store holds, for an operator's own program.
 - **What a document does not write or read.** Its header lines write no
   `Authorization`, `Proxy-Authorization` or `Cookie`, nor the field of the
   `header` credential its request names; the result leaves out `Set-Cookie`,
@@ -1009,7 +1017,8 @@ These are not built, and nothing here stands in for them:
     `serve_under` with the `Tenure` the pool holds it in; `set_outbound_credentials` the
     credentials its exchanges present and `set_outbound_credential_store` the
     store of their secrets, in memory until given, which the operator
-    provisions (`provision_credential`, section 5). A
+    provisions (`provision_credential`, or `keep_credential_provisioned` at
+    each start, section 5). A
     server's transport is `NetworkTransport` of `sce-rust-host-http`, built
     with a destination policy (section 5). The audit log's passes are the
     program's to call: `audit_retain` on its schedule and `audit_stop` at the

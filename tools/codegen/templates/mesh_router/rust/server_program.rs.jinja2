@@ -5,6 +5,17 @@
 {%- macro number(value) -%}
 {%- if value is none %}None{% else %}Some({{ value }}){% endif %}
 {%- endmacro %}
+{#- A text or none, and the token endpoint of a credential, as the declaration's types write them. -#}
+{%- macro text(value) -%}
+{%- if value is none %}None{% else %}Some("{{ value | escape_rust }}"){% endif %}
+{%- endmacro %}
+{%- macro token_endpoint(endpoint) -%}
+sce_rust_server::declaration::TokenEndpoint {
+                    url: "{{ endpoint.url | escape_rust }}",
+                    client_id: "{{ endpoint.client_id | escape_rust }}",
+                    refresh_before_s: {{ endpoint.refresh_before_s }},
+                }
+{%- endmacro %}
 {#- The composition root of one server program of a deployment (docs/adr/0238, D1), written by
     `mesh::server_program`: a `main` that states what deploy.yaml declares of the server and names
     the generated machines, the bodies of their seams and the worlds below them. It holds no part
@@ -82,6 +93,35 @@ pub static DECLARED: Declaration = Declaration {
         jitter_pct: {{ exchanges.jitter_pct }},
     }),
 {%- endif %}
+    credentials: &[
+{%- for credential in credentials %}
+        sce_rust_server::declaration::Credential {
+            name: "{{ credential.name | escape_rust }}",
+{%- if credential.form == "Bearer" %}
+            kind: sce_rust_server::declaration::Presented::Bearer,
+{%- elif credential.form == "Basic" %}
+            kind: sce_rust_server::declaration::Presented::Basic {
+                user: "{{ credential.user | escape_rust }}",
+            },
+{%- elif credential.form == "Header" %}
+            kind: sce_rust_server::declaration::Presented::Header {
+                field: "{{ credential.field | escape_rust }}",
+            },
+{%- elif credential.form == "ClientCredentials" %}
+            kind: sce_rust_server::declaration::Presented::ClientCredentials {
+                endpoint: {{ token_endpoint(credential.endpoint) }},
+                scope: {{ text(credential.scope) }},
+                resource: {{ text(credential.resource) }},
+            },
+{%- else %}
+            kind: sce_rust_server::declaration::Presented::Refresh {
+                endpoint: {{ token_endpoint(credential.endpoint) }},
+            },
+{%- endif %}
+            origins: &[{% for origin in credential.origins %}"{{ origin | escape_rust }}"{% if not loop.last %}, {% endif %}{% endfor %}],
+        },
+{%- endfor %}
+    ],
     audit: &[
 {%- for stream in audit %}
         sce_rust_server::declaration::AuditStream {

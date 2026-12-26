@@ -72,8 +72,8 @@ pub use model::{
     ScriptedProvider, ANSWER_MAX_BYTES, TEMPERATURE_MAX_MILLI,
 };
 pub use outbound::{
-    provision_credential, CredentialKind, OutboundCredential, Secret, TokenEndpoint, CLAIM_MS,
-    CREDENTIAL_NAME_MAX,
+    keep_credential_provisioned, provision_credential, CredentialKind, OutboundCredential, Secret,
+    TokenEndpoint, CLAIM_MS, CREDENTIAL_NAME_MAX,
 };
 pub use sce_rust_crypto::audit::{AuditError, Verdict as AuditVerdict};
 pub use sce_rust_crypto::keyring::KeyError;
@@ -685,7 +685,8 @@ impl<T: Transport> ReferenceHost<T> {
     /// Present `credentials` to the servers of `sce-host-http-exchange` from
     /// here on, each by its name, in place of those configured before
     /// (docs/adr/0150, D5). Their secrets are in the outbound credential store
-    /// ([`Self::set_outbound_credential_store`], [`provision_credential`]).
+    /// ([`Self::set_outbound_credential_store`], [`provision_credential`],
+    /// [`keep_credential_provisioned`]).
     pub fn set_outbound_credentials(
         &mut self,
         credentials: impl IntoIterator<Item = OutboundCredential>,

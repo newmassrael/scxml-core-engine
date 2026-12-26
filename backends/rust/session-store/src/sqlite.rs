@@ -2697,16 +2697,20 @@ impl OutboundCredentialStore for SqliteStore {
     fn provision_outbound(&self, name: &str, secrets: &[u8]) -> Result<u64, Failure> {
         let mut connection = self.writing()?;
         let transaction = begin(&mut connection)?;
-        let generation = next_number(&transaction)?;
-        transaction
-            .prepare_cached(
-                "INSERT OR REPLACE INTO outbound_credentials \
-                 (name, secrets, expires_ms, claimed_until_ms, generation) \
-                 VALUES (?1, ?2, 0, 0, ?3)",
-            )?
-            .execute((name, secrets, generation))?;
+        let generation = provision(&transaction, name, secrets)?;
         transaction.commit()?;
         Ok(generation)
+    }
+
+    fn provision_outbound_first(&self, name: &str, secrets: &[u8]) -> Result<Option<u64>, Failure> {
+        let mut connection = self.writing()?;
+        let transaction = begin(&mut connection)?;
+        if outbound_credential_of(&transaction, name)?.is_some() {
+            return Ok(None);
+        }
+        let generation = provision(&transaction, name, secrets)?;
+        transaction.commit()?;
+        Ok(Some(generation))
     }
 
     fn outbound_credential(&self, name: &str) -> Result<Option<OutboundCredentialRow>, Failure> {
@@ -2802,6 +2806,20 @@ fn outbound_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<OutboundCredentialR
         claimed_until_ms: row.get(3)?,
         generation: row.get(4)?,
     })
+}
+
+/// Write the credential `name` with `secrets` in `connection`, whatever its row held, no access token
+/// and no claim: the generation it is written at.
+fn provision(connection: &Connection, name: &str, secrets: &[u8]) -> Result<u64, Failure> {
+    let generation = next_number(connection)?;
+    connection
+        .prepare_cached(
+            "INSERT OR REPLACE INTO outbound_credentials \
+             (name, secrets, expires_ms, claimed_until_ms, generation) \
+             VALUES (?1, ?2, 0, 0, ?3)",
+        )?
+        .execute((name, secrets, generation))?;
+    Ok(generation)
 }
 
 /// The row of the credential `name` in `connection`, if it holds one.

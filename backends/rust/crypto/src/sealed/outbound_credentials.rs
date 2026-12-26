@@ -173,6 +173,12 @@ impl<S: OutboundCredentialStore> OutboundCredentialStore for Sealed<S> {
         self.inner.provision_outbound(&entry, &sealed)
     }
 
+    fn provision_outbound_first(&self, name: &str, secrets: &[u8]) -> Result<Option<u64>, Failure> {
+        let entry = self.digest_of(name);
+        let sealed = self.seal_secrets(name, &entry, secrets)?;
+        self.inner.provision_outbound_first(&entry, &sealed)
+    }
+
     fn outbound_credential(&self, name: &str) -> Result<Option<OutboundCredentialRow>, Failure> {
         let entry = self.digest_of(name);
         self.inner

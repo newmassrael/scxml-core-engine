@@ -25,6 +25,7 @@
 mod assembly;
 mod clock;
 pub mod configuration;
+mod credentials;
 pub mod declaration;
 mod exchange;
 pub mod exit;

@@ -1,0 +1,46 @@
+# Mutation cases for the credentials a server provisions at each start
+# (docs/adr/0150, D5 "A start takes no rotation back"; docs/SCE_HOST_FEATURES.md
+# section 5).
+#
+# Run with
+# `scripts/mutate sce-build/tests/mutations/a_start_takes_back_nothing_a_refresh_obtained_rust.cases`.
+#
+# The oracle starts a server over a store whose refresh token a scripted token
+# endpoint rotates, and reads the refresh token each redemption presents. The
+# first case writes at every start, so a start puts the spent refresh token back.
+# The second forgets the given token at a refresh, which has the same end one
+# start later. The third puts the given token back where only the secret changed.
+# The fourth writes over the claim of a refresh in flight.
+#
+# Anchors are literal slices of the source; an edit that moves one is
+# reported INCONCLUSIVE with the anchor quoted, never as a pass.
+
+mutation_tests -p sce-rust-host-features --test exchange_credentials
+mutation_targets backends/rust/host-features/src/outbound.rs
+mutation_oracles backends/rust/host-features/tests/exchange_credentials.rs
+
+mutation_case "every start writes" <<'PY'
+edit("backends/rust/host-features/src/outbound.rs",
+     r'''if kept.is_some_and(|held| held.provisioned.same(secret)) {''',
+     r'''if kept.is_some_and(|held| !held.provisioned.same(secret)) {''')
+PY
+
+mutation_case "a refresh forgets which token was given" <<'PY'
+edit("backends/rust/host-features/src/outbound.rs",
+     r'''        given: held.given,''',
+     r'''        given: None,''')
+PY
+
+mutation_case "another secret puts the given refresh token back" <<'PY'
+edit("backends/rust/host-features/src/outbound.rs",
+     r'''                Some(held) => held.refresh.clone(),
+                None => refresh_token.cloned(),''',
+     r'''                Some(_) => refresh_token.cloned(),
+                None => refresh_token.cloned(),''')
+PY
+
+mutation_case "a start writes over the claim of a refresh" <<'PY'
+edit("backends/rust/host-features/src/outbound.rs",
+     r'''if kept.is_some() && row.claimed_until_ms > now_ms {''',
+     r'''if kept.is_none() && row.claimed_until_ms > now_ms {''')
+PY
