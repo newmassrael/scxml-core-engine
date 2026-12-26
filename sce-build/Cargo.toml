@@ -2827,6 +2827,14 @@ name = "a_list_holds_a_record_that_holds_a_list"
 path = "tests/a_list_holds_a_record_that_holds_a_list.rs"
 required-features = ["cli"]
 
+# A text and a list a union's case or a map holds are read by the bounds their documents
+# state (docs/adr/0092, section 6.1; docs/adr/0108, D3) on every lane. It runs `sce-codegen`,
+# so it carries the `cli` gate.
+[[test]]
+name = "a_text_and_a_list_of_a_proven_case_are_read_by_their_bounds"
+path = "tests/a_text_and_a_list_of_a_proven_case_are_read_by_their_bounds.rs"
+required-features = ["cli"]
+
 # Spawns `sce-codegen check` and `generate` on a statechart variable an open value bounds
 # (docs/adr/0206), so it carries the `cli` gate.
 [[test]]
