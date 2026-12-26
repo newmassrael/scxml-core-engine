@@ -279,6 +279,10 @@ fn shape(ty: &BuildType, scope: &TypeScope) -> Shape {
         // which the encoder maps once its CBOR lands; no type of this test
         // holds one.
         BuildType::Decimal(_) => panic!("the encoder holds no decimal yet"),
+        // A journal holds a JSON object of no schema as a CBOR text
+        // (docs/adr/0163, "Amendment (2026-12-25)"); this encoder signs none,
+        // and no type of this test holds one.
+        BuildType::JsonObject(_) => panic!("the encoder holds no JSON object yet"),
         // No type of this test holds a tree of a member of an inductive
         // document, whose sizes are the build's (docs/adr/0164, D4).
         BuildType::Inductive { .. } => panic!("the encoder holds no tree yet"),
