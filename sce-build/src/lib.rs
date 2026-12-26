@@ -16635,6 +16635,7 @@ mod tests {
             request: None,
             result: "probe_result",
             served_by: &[HostLane::Generated(generator::Language::Rust)],
+            by_key_ring: false,
         }];
         let model = parser::SCXMLParser::new()
             .parse_string(

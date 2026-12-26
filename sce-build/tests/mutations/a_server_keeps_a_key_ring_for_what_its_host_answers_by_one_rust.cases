@@ -1,0 +1,36 @@
+# Mutation cases for the key ring of a generated server (docs/adr/0238, D1;
+# docs/SCE_SERVER_DEPLOY.md section 2.7): a server whose machine asks its host
+# for an operation the host answers by a key of its key ring keeps that ring
+# over its store, whatever form the store takes.
+#
+# Run with
+# `scripts/mutate sce-build/tests/mutations/a_server_keeps_a_key_ring_for_what_its_host_answers_by_one_rust.cases`.
+#
+# The oracle generates the server of a machine for each such operation and
+# reads whether its program keeps a ring. The first case is the program as it
+# was: a ring for a sealed store and for a machine that signs, and none for one
+# that sends a keyed exchange or issues an access token, whose key then ended
+# with the process that drew it. The second takes one operation's mark out of
+# the table the generator reads.
+#
+# Anchors are literal slices of the source; an edit that moves one is
+# reported INCONCLUSIVE with the anchor quoted, never as a pass.
+
+mutation_tests -p sce-gen-core --lib mesh::server_program
+mutation_targets sce-build/src/mesh/server_program.rs
+mutation_targets sce-build/src/forge/standard_host.rs
+mutation_oracles sce-build/src/mesh/server_program.rs
+
+mutation_case "a server keeps a ring only to seal and to sign" <<'PY'
+edit("sce-build/src/mesh/server_program.rs",
+     r'''signed || by_key_ring,''',
+     r'''signed || (signed && by_key_ring),''')
+PY
+
+mutation_case "the table marks no key ring for an exchange" <<'PY'
+edit("sce-build/src/forge/standard_host.rs",
+     r'''        served_by: HTTP_EXCHANGE_REFERENCE_HOSTS,
+        by_key_ring: true,''',
+     r'''        served_by: HTTP_EXCHANGE_REFERENCE_HOSTS,
+        by_key_ring: false,''')
+PY

@@ -97,6 +97,14 @@ pub struct StandardHostType {
     /// change that lands its reference host's support for the operation and
     /// its driver's scenarios.
     pub served_by: &'static [HostLane],
+    /// Whether the host answers the operation by a key its key ring draws and
+    /// keeps (docs/SCE_HOST_FEATURES.md, section 13): one it generates,
+    /// derives, imports or retires, one it signs the audit log by, or one it
+    /// makes an access token or an idempotency key by. A server gives its
+    /// host a key ring over its store for any such operation, since a key
+    /// kept in memory ends with the process that drew it, and the next one
+    /// would answer the same operation by another.
+    pub by_key_ring: bool,
 }
 
 /// The lanes whose reference host serves every operation of the clock, the
@@ -181,192 +189,224 @@ pub const TYPES: &[StandardHostType] = &[
         request: None,
         result: "clock_now_result",
         served_by: EVERY_REFERENCE_HOST,
+        by_key_ring: false,
     },
     StandardHostType {
         invoke_type: "sce-host-clock-zone",
         request: None,
         result: "clock_zone_result",
         served_by: EVERY_REFERENCE_HOST,
+        by_key_ring: false,
     },
     StandardHostType {
         invoke_type: "sce-host-kv-get",
         request: Some("kv_get_request"),
         result: "kv_get_result",
         served_by: EVERY_REFERENCE_HOST,
+        by_key_ring: false,
     },
     StandardHostType {
         invoke_type: "sce-host-kv-put",
         request: Some("kv_put_request"),
         result: "kv_put_result",
         served_by: EVERY_REFERENCE_HOST,
+        by_key_ring: false,
     },
     StandardHostType {
         invoke_type: "sce-host-kv-put-if",
         request: Some("kv_put_if_request"),
         result: "kv_put_if_result",
         served_by: EVERY_REFERENCE_HOST,
+        by_key_ring: false,
     },
     StandardHostType {
         invoke_type: "sce-host-kv-delete",
         request: Some("kv_delete_request"),
         result: "kv_delete_result",
         served_by: EVERY_REFERENCE_HOST,
+        by_key_ring: false,
     },
     StandardHostType {
         invoke_type: "sce-host-kv-next-key",
         request: Some("kv_next_key_request"),
         result: "kv_next_key_result",
         served_by: EVERY_REFERENCE_HOST,
+        by_key_ring: false,
     },
     StandardHostType {
         invoke_type: "sce-host-notify-permission",
         request: None,
         result: "notify_permission_result",
         served_by: EVERY_REFERENCE_HOST,
+        by_key_ring: false,
     },
     StandardHostType {
         invoke_type: "sce-host-notify-request-permission",
         request: None,
         result: "notify_permission_result",
         served_by: EVERY_REFERENCE_HOST,
+        by_key_ring: false,
     },
     StandardHostType {
         invoke_type: "sce-host-notify-post",
         request: Some("notify_post_request"),
         result: "notify_post_result",
         served_by: EVERY_REFERENCE_HOST,
+        by_key_ring: false,
     },
     StandardHostType {
         invoke_type: "sce-host-notify-cancel",
         request: Some("notify_cancel_request"),
         result: "notify_cancel_result",
         served_by: EVERY_REFERENCE_HOST,
+        by_key_ring: false,
     },
     StandardHostType {
         invoke_type: "sce-host-http-fetch",
         request: Some("http_fetch_request"),
         result: "http_fetch_result",
         served_by: EVERY_REFERENCE_HOST,
+        by_key_ring: false,
     },
     StandardHostType {
         invoke_type: crate::forge::model_answer::MODEL_GENERATE,
         request: Some("model_generate_request"),
         result: "model_generate_result",
         served_by: EVERY_REFERENCE_HOST,
+        by_key_ring: false,
     },
     StandardHostType {
         invoke_type: "sce-host-cose-sign1",
         request: Some("cose_sign1_request"),
         result: "cose_sign1_result",
         served_by: COSE_REFERENCE_HOSTS,
+        by_key_ring: false,
     },
     StandardHostType {
         invoke_type: "sce-host-cose-verify1",
         request: Some("cose_verify1_request"),
         result: "cose_verify1_result",
         served_by: COSE_REFERENCE_HOSTS,
+        by_key_ring: false,
     },
     StandardHostType {
         invoke_type: "sce-host-cose-encrypt0",
         request: Some("cose_encrypt0_request"),
         result: "cose_encrypt0_result",
         served_by: COSE_REFERENCE_HOSTS,
+        by_key_ring: false,
     },
     StandardHostType {
         invoke_type: "sce-host-cose-decrypt0",
         request: Some("cose_decrypt0_request"),
         result: "cose_decrypt0_result",
         served_by: COSE_REFERENCE_HOSTS,
+        by_key_ring: false,
     },
     StandardHostType {
         invoke_type: "sce-host-key-derive",
         request: Some("key_derive_request"),
         result: "key_derive_result",
         served_by: COSE_REFERENCE_HOSTS,
+        by_key_ring: true,
     },
     StandardHostType {
         invoke_type: "sce-host-random-bytes",
         request: Some("random_bytes_request"),
         result: "random_bytes_result",
         served_by: COSE_REFERENCE_HOSTS,
+        by_key_ring: false,
     },
     StandardHostType {
         invoke_type: "sce-host-mac",
         request: Some("mac_request"),
         result: "mac_result",
         served_by: COSE_REFERENCE_HOSTS,
+        by_key_ring: false,
     },
     StandardHostType {
         invoke_type: "sce-host-mac-verify",
         request: Some("mac_verify_request"),
         result: "mac_verify_result",
         served_by: COSE_REFERENCE_HOSTS,
+        by_key_ring: false,
     },
     StandardHostType {
         invoke_type: "sce-host-key-generate",
         request: Some("key_generate_request"),
         result: "key_generate_result",
         served_by: COSE_REFERENCE_HOSTS,
+        by_key_ring: true,
     },
     StandardHostType {
         invoke_type: "sce-host-key-public",
         request: Some("key_public_request"),
         result: "key_public_result",
         served_by: COSE_REFERENCE_HOSTS,
+        by_key_ring: true,
     },
     StandardHostType {
         invoke_type: "sce-host-key-retire",
         request: Some("key_retire_request"),
         result: "key_retire_result",
         served_by: COSE_REFERENCE_HOSTS,
+        by_key_ring: true,
     },
     StandardHostType {
         invoke_type: "sce-host-credential-issue",
         request: Some("credential_issue_request"),
         result: "credential_issue_result",
         served_by: COSE_REFERENCE_HOSTS,
+        by_key_ring: true,
     },
     StandardHostType {
         invoke_type: "sce-host-credential-revoke",
         request: Some("credential_revoke_request"),
         result: "credential_revoke_result",
         served_by: COSE_REFERENCE_HOSTS,
+        by_key_ring: false,
     },
     StandardHostType {
         invoke_type: crate::forge::audit_entry::AUDIT_APPEND,
         request: Some("audit_append_request"),
         result: "audit_append_result",
         served_by: COSE_REFERENCE_HOSTS,
+        by_key_ring: true,
     },
     StandardHostType {
         invoke_type: crate::forge::journal::JOURNAL_READ,
         request: Some("journal_read_request"),
         result: "journal_read_result",
         served_by: crate::forge::journal::JOURNAL_LANES,
+        by_key_ring: false,
     },
     StandardHostType {
         invoke_type: "sce-host-password-hash",
         request: Some("password_hash_request"),
         result: "password_hash_result",
         served_by: PASSWORD_REFERENCE_HOSTS,
+        by_key_ring: false,
     },
     StandardHostType {
         invoke_type: "sce-host-password-verify",
         request: Some("password_verify_request"),
         result: "password_verify_result",
         served_by: PASSWORD_REFERENCE_HOSTS,
+        by_key_ring: false,
     },
     StandardHostType {
         invoke_type: "sce-host-key-import",
         request: Some("key_import_request"),
         result: "key_import_result",
         served_by: KEY_IMPORT_REFERENCE_HOSTS,
+        by_key_ring: true,
     },
     StandardHostType {
         invoke_type: "sce-host-http-exchange",
         request: Some("http_exchange_request"),
         result: "http_exchange_result",
         served_by: HTTP_EXCHANGE_REFERENCE_HOSTS,
+        by_key_ring: true,
     },
 ];
 
@@ -1000,6 +1040,7 @@ mod tests {
             HostLane::Generated(Language::Rust),
             HostLane::Generated(Language::Cpp),
         ],
+        by_key_ring: false,
     }];
 
     /// The lanes of [`PARTLY_SERVED`]'s operation and of signing and sealing.

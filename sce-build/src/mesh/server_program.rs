@@ -874,15 +874,6 @@ const KEYED: [&str; 7] = [
     "sce-host-mac",
     "sce-host-mac-verify",
 ];
-/// The operations over the key ring the store keeps.
-const RINGED: [&str; 6] = [
-    "sce-host-key-derive",
-    "sce-host-key-generate",
-    "sce-host-key-import",
-    "sce-host-key-public",
-    "sce-host-key-retire",
-    crate::forge::audit_entry::AUDIT_APPEND,
-];
 
 /// A server of a deployment, found by its name.
 #[derive(Debug, Clone, Copy)]
@@ -1176,8 +1167,14 @@ impl<'a> Declared<'a> {
                 .any(|part| operations.iter().any(|operation| part.starts(operation)))
         };
         let signed = doors.values().any(|door| door.sign().is_some());
+        let by_key_ring = parts
+            .iter()
+            .flat_map(|part| &part.operations)
+            .any(|operation| {
+                standard_host::lookup(operation).is_some_and(|standard| standard.by_key_ring)
+            });
         let asked = Asked {
-            keyring: self.server.store == StoreForm::Sealed || signed || uses(&RINGED),
+            keyring: self.server.store == StoreForm::Sealed || signed || by_key_ring,
             keys: signed || uses(&KEYED),
         };
         let listeners: Vec<ListenerContext<'_>> = doors
@@ -1994,6 +1991,55 @@ topology:
             root.contains(&format!("SCE-MAP: deploy.yaml:{line} ")),
             "{root}"
         );
+    }
+
+    /// A server over a store in the clear is given a key-encryption key by its configuration where a
+    /// machine of it starts an operation its host answers by its key ring, and holds none where none
+    /// does. Red if an exchange, which draws the idempotency key of a request by it, or a token's
+    /// issue is left out: the host would keep the ring in memory, and the process started after it
+    /// send a kept request again under another key, which the other server applies a second time.
+    #[test]
+    fn a_server_holds_a_key_ring_for_each_operation_its_host_answers_by_one() {
+        let ringed = [
+            crate::forge::audit_entry::AUDIT_APPEND,
+            "sce-host-credential-issue",
+            "sce-host-http-exchange",
+            "sce-host-key-derive",
+            "sce-host-key-generate",
+            "sce-host-key-import",
+            "sce-host-key-public",
+            "sce-host-key-retire",
+        ];
+        for standard in standard_host::TYPES {
+            let operation = standard.invoke_type;
+            let mut server = SERVER.to_string();
+            if REQUESTS.contains(&operation) {
+                server += "        destinations: public_internet\n";
+            }
+            if REQUESTS[1..].contains(&operation) {
+                server += "        exchanges: { idempotency_window_ms: 1000, jitter_pct: 0 }\n";
+            }
+            if operation == crate::forge::audit_entry::AUDIT_APPEND {
+                server += "        audit: { access: { checkpoint_every: 0, retain_days: 1, personal: clear } }\n";
+            }
+            let parts = [part("orders", &[]), part("stock", &[operation])];
+            let output = generated(&server, &parts).expect("a server as it is written");
+            let holds = ringed.contains(&operation);
+            assert!(
+                output.files[0].1.contains(&format!("keyring: {holds},")),
+                "{operation}: {}",
+                output.files[0].1
+            );
+            let schema: serde_json::Value = serde_json::from_str(&output.files[1].1).expect("JSON");
+            assert_eq!(
+                schema["required"]
+                    .as_array()
+                    .expect("a list")
+                    .contains(&serde_json::json!("key_encryption_key")),
+                holds,
+                "{operation}"
+            );
+        }
     }
 
     /// A limit the build gives moves the bound the root serves the operations at. Red if the root
