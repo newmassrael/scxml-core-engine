@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0102, C-2: the configuration whose codec door the values of the
+     numerical reference cross. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-configuration" name="codec_reference_configuration">
+  <sce:import kind="test-component" src="codec_reference_tester.scxml" as="Tester"/>
+  <sce:import kind="test-port-type" src="codec_reference_port.scxml" as="ReferencePort"/>
+  <sce:mtc type="Tester"/>
+  <sce:system-port id="sut" type="ReferencePort"/>
+  <sce:map component="mtc" port="sut" system-port="sut"/>
+</scxml>

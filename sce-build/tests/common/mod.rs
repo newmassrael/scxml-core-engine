@@ -23,6 +23,7 @@ pub mod hostile_document;
 pub mod integration_channels;
 pub mod journal_machine;
 pub mod materialized;
+pub mod message_codec;
 pub mod name_oracle;
 pub mod native_oracle;
 pub mod profile_suite;

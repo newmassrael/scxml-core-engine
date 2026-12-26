@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0102, C-2: the component a configuration needs, on the port type of
+     the reference's codecs. It passes without a message. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-component" name="codec_reference_tester"
+       datamodel="sce-static" initial="passing">
+  <sce:import kind="test-port-type" src="codec_reference_port.scxml" as="ReferencePort"/>
+  <sce:test-port id="sut" type="ReferencePort"/>
+  <state id="passing">
+    <transition target="passed">
+      <sce:setverdict value="pass"/>
+    </transition>
+  </state>
+  <final id="passed"/>
+</scxml>

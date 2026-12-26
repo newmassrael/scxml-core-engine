@@ -23,18 +23,16 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::common::message_codec::{parsed, reference_cases, view_of, view_type};
 use sce_build::forge::codegen_matrix::CODEC_MESSAGE_BACKENDS;
 use sce_build::forge::diagnostic::{DiagnosticCode, ToDiagnostics};
 use sce_build::forge::error::{ForgeError, Located};
-use sce_build::forge::model::{ParsedForge, SceType};
-use sce_build::forge::parser::parse_forge_with_imports;
-use sce_build::forge::record_view::{message_view, MessageView};
-use sce_build::forge::value_type::{ScopedRecord, TypeOf, TypeScope, ValueType};
+use sce_build::forge::record_view::MessageView;
+use sce_build::forge::value_type::ScopedRecord;
 use sce_build::forge::{test_profile_assembly, test_template_check};
 use sce_build::generator::Language;
 use sce_build::ttcn3_export::trace_check;
-use sce_build::{DocumentLabel, ForgeCompileOptions};
-use serde_json::Value;
+use sce_build::ForgeCompileOptions;
 
 fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -62,39 +60,12 @@ fn read(path: &Path) -> String {
     std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
-/// `text`, labelled `name`, parsed as the forge document it is.
-fn parsed(text: &str, name: &str) -> ParsedForge {
-    parse_forge_with_imports(
-        text,
-        DocumentLabel {
-            identifier: name.strip_suffix(".scxml").unwrap_or(name),
-            diagnostic_label: name,
-        },
-    )
-    .unwrap_or_else(|e| panic!("{name} parses: {e:?}"))
-    .unwrap_or_else(|| panic!("{name} is a forge document"))
-}
-
 /// The fixture `name` held to the rules its imports decide
 /// ([`test_profile_assembly::check`]); its refusals carry its path.
 fn check(name: &str) -> Result<(), Located<ForgeError>> {
     let path = fixtures().join(name);
     let label = path.to_str().expect("a UTF-8 path").to_string();
     test_profile_assembly::check(&parsed(&read(&path), name), &fixtures(), &label)
-}
-
-/// The record view of the codec `src` of `dir`, as a port type that names it
-/// as its message type imports it.
-fn view_of(dir: &Path, src: &str) -> Result<MessageView, ForgeError> {
-    let text = format!(
-        r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
-       version="1.0" sce:kind="test-port-type" name="probe_port">
-  <sce:import kind="codec" src="{src}" as="Message"/>
-  <sce:message type="Message" direction="in"/>
-</scxml>"#
-    );
-    let probe = parsed(&text, "probe_port.scxml");
-    message_view(dir, &probe.imports[0])
 }
 
 /// Each field of `record` as `<id>: <type>`, the type as the grammar spells it.
@@ -1570,158 +1541,34 @@ fn a_tester_that_reads_a_codec_message_is_generated_in_rust() {
 
 // ── C-2: the record view is the oracle's value ──────────────────
 
-/// `value`, a decoded value of the numerical reference, as the canonical form of
-/// a value of `ty`, read in `scope` (docs/SCE_TEST_PROFILE.md §12.5): an
-/// integer as its digits, an enum's number as its variant's name, a byte
-/// string as upper-case hex, an absent field left out, and the `value` or
-/// `values` of a line record under the id of the property it is the value of. A key of a
-/// decoded record the view does not hold fails the test.
-fn canonical(ty: &ValueType, value: &Value, scope: &TypeScope) -> Value {
-    match ty {
-        TypeOf::Scalar(SceType::Bool) => value.clone(),
-        TypeOf::Scalar(SceType::Enum(reference)) => {
-            let declared = &scope.enums[&reference.alias];
-            match value {
-                Value::Number(number) => {
-                    let number = i128::from(number.as_i64().expect("an enum's number"));
-                    let variant = declared
-                        .variants
-                        .iter()
-                        .find(|variant| variant.value == number)
-                        .unwrap_or_else(|| panic!("{number} names no variant of {declared:?}"));
-                    Value::String(variant.name.clone())
-                }
-                other => other.clone(),
-            }
-        }
-        TypeOf::Scalar(_) => match value {
-            Value::Number(number) => Value::String(number.to_string()),
-            other => other.clone(),
-        },
-        TypeOf::Text { .. } => value.clone(),
-        TypeOf::Bytes { .. } => {
-            let octets = value
-                .as_array()
-                .expect("a byte string is decoded as its octets");
-            Value::String(
-                octets
-                    .iter()
-                    .map(|octet| format!("{:02X}", octet.as_u64().expect("an octet")))
-                    .collect(),
-            )
-        }
-        TypeOf::Optional { elem } => match value {
-            Value::Null => Value::Null,
-            held => canonical(elem, held, scope),
-        },
-        TypeOf::List { elem, .. } => Value::Array(
-            value
-                .as_array()
-                .unwrap_or_else(|| panic!("a list ({ty}) is decoded as an array: {value}"))
-                .iter()
-                .map(|element| canonical(elem, element, scope))
-                .collect(),
-        ),
-        TypeOf::Record { alias } => {
-            let record = &scope.records[alias];
-            let decoded = value.as_object().expect("a record is decoded as an object");
-            let last = record.fields.last().map(|(id, _)| id.as_str());
-            let line = alias.ends_with("_line");
-            let mut object = serde_json::Map::new();
-            let mut read: Vec<&str> = Vec::new();
-            for (id, field) in &record.fields {
-                let key = match ["value", "values"]
-                    .iter()
-                    .find(|key| decoded.contains_key(**key))
-                {
-                    Some(key) if line && Some(id.as_str()) == last && !decoded.contains_key(id) => {
-                        *key
-                    }
-                    _ => id.as_str(),
-                };
-                read.push(key);
-                let held = decoded.get(key).unwrap_or(&Value::Null);
-                match field {
-                    TypeOf::Optional { elem } if !held.is_null() => {
-                        object.insert(id.clone(), canonical(elem, held, &record.scope));
-                    }
-                    TypeOf::Optional { .. } => {}
-                    other => {
-                        object.insert(id.clone(), canonical(other, held, &record.scope));
-                    }
-                }
-            }
-            for key in decoded.keys() {
-                assert!(
-                    read.contains(&key.as_str()),
-                    "the view '{alias}' holds no field for the decoded '{key}'"
-                );
-            }
-            Value::Object(object)
-        }
-        TypeOf::Union { alias } => {
-            let union = &scope.unions[alias];
-            let (variant, case) = value
-                .as_object()
-                .and_then(|object| object.iter().next())
-                .expect("a union is decoded as an object of its case");
-            let record = union
-                .cases
-                .iter()
-                .find(|c| c.variant.name == *variant)
-                .and_then(|c| c.record.clone());
-            let held = match record {
-                Some(record) => canonical(&TypeOf::Record { alias: record }, case, &union.scope),
-                None => Value::Object(serde_json::Map::new()),
-            };
-            let mut object = serde_json::Map::new();
-            object.insert(variant.clone(), held);
-            Value::Object(object)
-        }
-        other => panic!("the view holds no {other} in the fixtures"),
-    }
-}
-
 /// docs/adr/0102, C-2: every decoded case of the content-line and CBOR codecs
 /// of the numerical reference, converted to the record view, is a value of the
 /// view: the reader of the canonical form a trace's input is read by reads it,
 /// every bound and every enum held. The cases are the independent models'
 /// (`tests/forge/conformance/content_line_model.py` and the CBOR catalog), so
-/// the view is held to them and not to itself. `codec_cbor_composed` is not
-/// among them: a float has no type of the profile (docs/SCE_TEST_PROFILE.md
+/// the view is held to them and not to itself. The composed entries of a CBOR
+/// codec are held by the two codecs of the records signed by name
+/// (`codec_cbor_payload_record`), a nested record, a list, a union and optional
+/// fields among them. `codec_cbor_composed` is not among them: a float has no type of the profile (docs/SCE_TEST_PROFILE.md
 /// §8.1), so its view has no canonical form.
 #[test]
 fn the_record_view_is_the_value_the_reference_decodes() {
-    let reference: Value = serde_json::from_str(&read(
-        &repo().join("tests/forge/conformance/numerical_reference.json"),
-    ))
-    .expect("the numerical reference is JSON");
     let mut read_cases = 0;
-    for name in [
-        "codec_content_line_event",
-        "codec_content_line_records",
-        "codec_content_line_required_lists",
-        "codec_content_line_enums",
-        "codec_cbor_map",
+    for (dir, name) in [
+        (resources(), "codec_content_line_event"),
+        (resources(), "codec_content_line_records"),
+        (resources(), "codec_content_line_required_lists"),
+        (resources(), "codec_content_line_enums"),
+        (resources(), "codec_cbor_map"),
+        (composed(), "codec_cbor_payload_note"),
+        (composed(), "codec_cbor_payload_leaves"),
     ] {
-        let view = view_of(&resources(), &format!("{name}.scxml")).expect("a view");
-        let mut scope = TypeScope::default();
-        scope
-            .records
-            .insert("Message".to_string(), view.record.clone());
-        let ty = TypeOf::Record {
-            alias: "Message".to_string(),
-        };
-        let cases = reference["codecs"][name]["cases"]
-            .as_array()
-            .unwrap_or_else(|| panic!("{name} has cases"));
-        for (index, case) in cases.iter().enumerate() {
-            let Some(decoded) = case.get("decoded") else {
-                continue;
-            };
-            let text = canonical(&ty, decoded, &scope).to_string();
+        let view = view_of(&dir, &format!("{name}.scxml")).expect("a view");
+        let (ty, scope) = view_type(&view.record);
+        for case in reference_cases(&repo(), name, &view.record) {
+            let text = case.value.to_string();
             if let Err(why) = trace_check::read_canonical(&text, &ty, &scope) {
-                panic!("{name} case {index}: {text} is no value of the view: {why}");
+                panic!("{}: {text} is no value of the view: {why}", case.label);
             }
             read_cases += 1;
         }

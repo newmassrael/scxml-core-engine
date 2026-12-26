@@ -249,7 +249,9 @@ keep = ["*.rs"]
 # tests/a_flag_a_body_says_is_left_to_the_encode.rs runs, whose messages read a
 # body by bits of their own header (docs/adr/0102, amendment of 2026-12-25); the
 # suite tests/a_cbor_message_crosses_its_door.rs runs, whose messages are CBOR
-# codecs (docs/adr/0102, amendment of 2026-12-27);
+# codecs, and the configuration whose codec door
+# tests/a_codec_message_is_the_value_the_reference_decodes.rs hands the values of
+# the numerical reference (docs/adr/0102, amendment of 2026-12-27);
 # the suite
 # tests/an_octets_message_crosses_as_written.rs runs, whose system ports carry
 # the octets message type (docs/adr/0102, amendment of 2026-12-23); and the
@@ -286,6 +288,7 @@ arguments = [
     "sce-build/tests/fixtures/test_profile/codec_message/codec_message_suite.scxml",
     "sce-build/tests/fixtures/test_profile/codec_message/codec_message_tagged_suite.scxml",
     "sce-build/tests/fixtures/test_profile/cbor_message/cbor_message_suite.scxml",
+    "sce-build/tests/fixtures/test_profile/codec_reference/codec_reference_configuration.scxml",
     "sce-build/tests/fixtures/test_profile/octets_message/octets_message_suite.scxml",
     "sce-build/tests/fixtures/test_profile/unreadable_octets/unreadable_octets_suite.scxml",
     "sce-build/tests/fixtures/test_profile/bench/bench_suite.scxml",
