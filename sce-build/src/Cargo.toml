@@ -1,15 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 # SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 #
-# sce-gen-core — the generator but its command line and its judges
-# (docs/adr/0245).
+# sce-gen-core — what the rest of the generator stands on (docs/adr/0245).
 #
 # The readers, the checks, the lowerings and the printers of every language,
-# the diagrams and the TTCN-3 export. The package `sce-build`, whose manifest
-# stands one directory above, is the command line, the action store and the name
-# a consumer takes all of this by: it re-exports what this crate offers and
-# forwards its features. The formal judges are `sce-gen-formal`
-# (../crates/formal), which stands on this crate. Nothing but the packages of the
+# and the diagrams. The package `sce-build`, whose manifest stands one directory
+# above, is the command line, the action store and the name a consumer takes all
+# of this by: it re-exports what this crate offers and forwards its features. The
+# formal judges are `sce-gen-formal` and the TTCN-3 export is `sce-gen-ttcn3`
+# (../crates), which stand on this crate. Nothing but the packages of the
 # generator depends on this one, and it carries no published version.
 #
 # This manifest stands beside `lib.rs` and not above a `src`, so that no file
@@ -41,18 +40,6 @@ path = "lib.rs"
 [dependencies]
 # XML parsing — read-only DOM, zero-copy, fast
 roxmltree = "0.20"
-# The one Appendix D core every Rust machine runs on (docs/adr/0064). The
-# TTCN-3 export asks it which states a branch of a test component exits and
-# enters, rather than computing them a second time
-# (`ttcn3_export::macrostep`, docs/SCE_TEST_PROFILE.md §9.5). The check of a
-# recorded input trace against its suite (`ttcn3_export::trace_check`,
-# docs/SCE_TTCN3_LANE.md §10.2) reads the trace with the runtime's own reader
-# of it and of each form of its values (`sce_rust_runtime::test`), so the
-# check and a replay refuse one trace alike; that module is the `std` profile's,
-# and `std` is the one feature asked for. Not the defaults: the BasicHTTP
-# processor and the macrostep report are nothing this crate reads. No cycle
-# forms, since the runtime depends on nothing of this crate.
-sce-rust-runtime = { path = "../../backends/rust/runtime", default-features = false, features = ["std"] }
 # The JSON text every engine writes and reads (docs/adr/0163, D13): the build reads the depth a
 # runtime reads one to from it (`MAX_DEPTH`, docs/adr/0087) and refuses a type whose value stands
 # past it (`forge::json_depth`). A leaf that depends on nothing, so the number needs no runtime.
@@ -165,6 +152,11 @@ xsd = ["libxml"]
 swift-reader = ["tree-sitter", "tree-sitter-swift"]
 
 [dev-dependencies]
+# The core every Rust machine runs on, which the unit tests hold the generator's own
+# answers to: what the runtime matches, folds and writes. Dev-only, since a line of the
+# library that named it would compile this crate again for each change of the runtime
+# (docs/adr/0245, D5). No cycle forms, since the runtime depends on nothing of this crate.
+sce-rust-runtime = { path = "../../backends/rust/runtime", default-features = false, features = ["std"] }
 # JSON Schema derivation for the conformance manifest. Dev-only so release
 # builds and downstream consumers don't pick up the extra dependency — the
 # schema is a CI drift guard, not runtime data. The `drift_guard` test in

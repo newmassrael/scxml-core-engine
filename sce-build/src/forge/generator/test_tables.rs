@@ -400,7 +400,7 @@ pub(super) fn trace_records<'a>(
 /// test port type the configuration imports under an alias: the generators
 /// read it from the import enrichment ([`trace_records`]), and the check of a
 /// trace against its suite from the documents the suite reaches
-/// (`crate::ttcn3_export::trace_check`), so both read one table.
+/// (`sce_gen_ttcn3::ttcn3_export::trace_check`), so both read one table.
 ///
 /// Two records of one name are refused by name, as the types module of the
 /// export would hold them under one name, and so is a record of the name of

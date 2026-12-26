@@ -514,7 +514,7 @@ mod tests {
     use crate::ttcn3_export::execution::{ControlView, ExecuteView, TestCaseView};
     use crate::ttcn3_export::types::{Codec, TypeDef, TypeExpr, MANIFEST_VERSION};
 
-    const SCHEMA: &str = include_str!("../../../schemas/sce-ttcn3-witness.v1.schema.json");
+    const SCHEMA: &str = include_str!("../../../../../schemas/sce-ttcn3-witness.v1.schema.json");
 
     #[test]
     fn schema_file_declares_status() {

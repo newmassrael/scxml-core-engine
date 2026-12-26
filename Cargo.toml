@@ -28,6 +28,7 @@ members = [
     "sce-build",
     "sce-build/src",
     "sce-build/crates/formal",
+    "sce-build/crates/ttcn3",
     # The build-script client of the sce-codegen program (docs/adr/0111, D6): a consumer's
     # build.rs runs the generator's command line through it, and links nothing of sce-build.
     "sce-codegen-build",
@@ -182,6 +183,9 @@ debug = false
 debug = false
 
 [profile.dev.package.sce-gen-formal]
+debug = false
+
+[profile.dev.package.sce-gen-ttcn3]
 debug = false
 
 # The scenario replay's machines are compiled as the wasm32 lane compiles them,

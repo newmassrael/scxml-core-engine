@@ -4034,6 +4034,7 @@ dependencies = [
  "sce-codegen-build",
  "sce-gen-core",
  "sce-gen-formal",
+ "sce-gen-ttcn3",
  "sce-rust-lua",
  "sce-rust-regexp",
  "sce-rust-runtime",
@@ -4177,6 +4178,17 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.18",
  "toml",
+]
+
+[[package]]
+name = "sce-gen-ttcn3"
+version = "0.1.0"
+dependencies = [
+ "minijinja",
+ "sce-gen-core",
+ "sce-rust-runtime",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

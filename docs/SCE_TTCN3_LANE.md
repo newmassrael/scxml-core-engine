@@ -333,7 +333,7 @@ The reader refuses a text that is not JSON, not of the shape, out of the order o
 canonical spelling; whether each input fits the test case, the other refusals of §10.2, is read by the test case's
 configuration as the trace is played (§10.5). SCE's check of a trace against a suite without running it is in place
 as a command of `sce-codegen` (design choice: `sce-codegen check-trace <suite> <trace>`, §4), in
-`sce-build/src/ttcn3_export/trace_check.rs`. It reads the suite as `export-ttcn3` reads it, and the trace with the Rust
+`sce-build/crates/ttcn3/src/ttcn3_export/trace_check.rs`. It reads the suite as `export-ttcn3` reads it, and the trace with the Rust
 reader, `Trace::parse`, so a text that is no trace is refused in that reader's words and nothing else of it is read
 (`test-profile/trace-text`). It then reports every other refusal of §10.2: a trace of another suite, or of a test case
 the suite does not run (`test-profile/trace-test-case`); an input on a port that is no system port of the test case's

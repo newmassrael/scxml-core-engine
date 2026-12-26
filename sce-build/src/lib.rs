@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2025 newmassrael
 //
-// sce-gen-core — the generator but its command line (docs/adr/0245).
+// sce-gen-core — what the rest of the generator stands on (docs/adr/0245).
 //
 // Everything between a document and the files generated of it: the readers,
-// the checks, the lowerings, the printers of every language, the diagrams and
-// the TTCN-3 export. The library `sce-build` (its root is
-// `crates/facade/lib.rs`) re-exports all of it beside the command line, the
-// action store and the formal judges (`crates/formal`), and is what a consumer
-// names: `sce_build::compile_scxml` is this crate's `compile_scxml`.
+// the checks, the lowerings, the printers of every language and the diagrams.
+// The library `sce-build` (its root is `crates/facade/lib.rs`) re-exports all
+// of it beside the command line, the action store and the crates that stand on
+// this one (`crates/formal`, `crates/ttcn3`), and is what a consumer names:
+// `sce_build::compile_scxml` is this crate's `compile_scxml`.
 
 // This is an internal crate of the generator, and its documentation is built with
 // `--document-private-items`: a link to a private item is navigation its
@@ -526,10 +526,6 @@ pub mod transition_records;
 // The transition table, which is also the trace table —
 // Requirement-closure RFC ②.
 pub mod transition_table;
-// The TTCN-3 export of a test suite (docs/adr/0091, docs/SCE_TEST_PROFILE.md
-// §9.5): a translation of the documents of the test profile into TTCN-3
-// modules, which is not a backend.
-pub mod ttcn3_export;
 // The statements of a generated source that follow a statement which ended
 // their list — what a compiler reports as unreachable code — read the same
 // way for every language SCE emits. The crate compiles it only for its own

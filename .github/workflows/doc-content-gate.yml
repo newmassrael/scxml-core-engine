@@ -274,7 +274,7 @@ jobs:
 
     # Delegates to the gate runner rather than restating the command, so
     # the scope has one spelling for both callers.
-    - name: cargo test -p sce-gen-core -p sce-gen-formal -p sce-build --features cli --lib
+    - name: cargo test -p sce-gen-core -p sce-gen-formal -p sce-gen-ttcn3 -p sce-build --features cli --lib
       env:
         SCE_DOC_CONTENT_SHARD: ${{ matrix.shard }}/3
       run: scripts/gate doc-content

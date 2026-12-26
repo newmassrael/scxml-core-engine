@@ -49,7 +49,7 @@ pub(super) const BEHAVIOUR_MODULE: &str = "ttcn3/behaviour_module.ttcn.jinja2";
 pub(super) fn environment() -> Result<Environment<'static>, ForgeError> {
     let mut env = crate::generator::new_env();
     env.add_filter("ttcn3_charstring", crate::filters::ttcn3_charstring);
-    for &(name, content) in crate::template_registry::EMBEDDED_TEMPLATES {
+    for (name, content) in crate::template_registry::scope_of("") {
         if !name.starts_with(DIRECTORY) {
             continue;
         }

@@ -470,18 +470,6 @@ modules = [
     "diagram",
 ]
 
-# A document as a TTCN-3 suite.
-[[crate]]
-name = "ttcn3"
-step = 10
-closed = true
-package = "sce-gen-ttcn3"
-at = "sce-build/crates/ttcn3"
-sources = "src"
-modules = [
-    "ttcn3_export",
-]
-
 # One generation, from a document and its options to the files, in whichever language.
 [[crate]]
 name = "emit"
@@ -513,10 +501,6 @@ name = "sce_json_text"
 
 [[linked]]
 name = "sce_rust_regexp"
-
-[[linked]]
-name = "sce_rust_runtime"
-by = ["ttcn3"]
 
 [[linked]]
 name = "sce_tensor_graph_reference"

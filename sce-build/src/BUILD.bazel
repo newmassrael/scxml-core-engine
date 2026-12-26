@@ -103,13 +103,13 @@ rust_library(
     visibility = [
         "//sce-build:__pkg__",
         "//sce-build/crates/formal:__pkg__",
+        "//sce-build/crates/ttcn3:__pkg__",
     ],
     deps = [
         ":build_script",
         "//backends/rust/decimal:sce_decimal",
         "//backends/rust/json-text:sce_json_text",
         "//backends/rust/regexp:sce_rust_regexp",
-        "//backends/rust/runtime:sce_rust_runtime",
         "//backends/rust/tensor-graph-reference:sce_tensor_graph_reference",
         "//backends/rust/view-reference:sce_view_reference",
     ] + crate_deps([

@@ -662,7 +662,7 @@ computes; the first asks of such an entry only that it name a construct of the d
 
 ### 9.5 The exporter
 
-The export is the translation `T` of §9.1, written by `sce-build/src/ttcn3_export` and run by
+The export is the translation `T` of §9.1, written by `sce-build/crates/ttcn3/src/ttcn3_export` and run by
 `sce-codegen export-ttcn3`. It is not a backend: it is in no `Language`, it holds no W3C obligation, and it reads
 the documents of the profile alone (ADR 0091 §8).
 

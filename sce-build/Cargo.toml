@@ -32,14 +32,16 @@ description = "SCXML code generator for sce-rust-runtime (build.rs helper)"
 document-private-items = true
 
 [dependencies]
-# The generator but its command line and its judges (docs/adr/0245): the readers, the checks, the
-# lowerings, the printers, the diagrams and the TTCN-3 export. This library re-exports what it
-# offers, so a path `sce_build::a::b` names what it always named. Its features are forwarded to it
-# by the table below, and its defaults with them, so a consumer that takes this package with
-# `default-features = false` takes the core without them too.
+# What the rest of the generator stands on (docs/adr/0245): the readers, the checks, the lowerings,
+# the printers and the diagrams. This library re-exports what it offers, so a path `sce_build::a::b`
+# names what it always named. Its features are forwarded to it by the table below, and its defaults
+# with them, so a consumer that takes this package with `default-features = false` takes the core
+# without them too.
 sce-gen-core = { path = "src", default-features = false }
 # The formal judges, given on as `sce_build::formal` in the same way.
 sce-gen-formal = { path = "crates/formal", default-features = false }
+# The TTCN-3 export of a test suite, given on as `sce_build::ttcn3_export`.
+sce-gen-ttcn3 = { path = "crates/ttcn3", default-features = false }
 # Serialization of what the commands and the action store write
 serde = { version = "1", features = ["derive"] }
 # `float_roundtrip` as the core asks for it, whose manifest says why.
@@ -121,11 +123,17 @@ sha2 = { workspace = true }
 # point; a build that opts out says so at runtime rather than reporting the same
 # success as a validating one.
 #
-# The defaults of the core and of the judges are named beside this package's own,
+# The defaults of the generator's other crates are named beside this package's own,
 # although they are the same two, so that a build of any of the packages with its
-# defaults compiles one core and one crate of judges: cargo tells a crate built
-# with a feature `default` from one without it.
-default = ["xsd", "swift-reader", "sce-gen-core/default", "sce-gen-formal/default"]
+# defaults compiles each of them once: cargo tells a crate built with a feature
+# `default` from one without it.
+default = [
+    "xsd",
+    "swift-reader",
+    "sce-gen-core/default",
+    "sce-gen-formal/default",
+    "sce-gen-ttcn3/default",
+]
 xsd = ["sce-gen-core/xsd"]
 cli = ["clap", "object", "sce-codegen-build", "sce-gen-formal/cli"]
 # The Swift output for every build of a product line (ADR 0057 §10).

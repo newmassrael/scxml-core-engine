@@ -382,7 +382,10 @@ What a person writes in each commit:
   and not with the crate, which carries them by `checkout_file!`: a build machine keys a tool it built by the path and
   the text of its procedure, so in a crate each move of that crate would build all eight again on every machine, TLAPS
   for over an hour. The registry's self-test refuses a procedure that names a place under `sce-build`.
-- **6b, 6c**: a manifest, a root of a few lines, a `BUILD.bazel`, the profile table, and the same two lines.
+- **6b, 6c**: a manifest, a root of a few lines, a `BUILD.bazel`, the profile table, and the same two lines. With 6b
+  the runtime becomes a development dependency of the core, whose unit tests alone name it, and its entry leaves
+  `layers.toml`: a line of the core's library that names the runtime is refused by the gate from then on, whichever
+  crate it stands in.
 - The bindings, through Mnemosyne's primitives. The crate that is cut leaves `layers.toml`, since cargo refuses a back
   reference between packages by itself. The lock file of the workspace gains the package.
 

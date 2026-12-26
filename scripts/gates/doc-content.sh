@@ -26,7 +26,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 # The generator's packages with unit tests. A part runs them in one command, so
 # no two of them have a test of one name (workspace_shards.py refuses that).
-LIBRARIES=(-p sce-gen-core -p sce-gen-formal -p sce-build)
+LIBRARIES=(-p sce-gen-core -p sce-gen-formal -p sce-gen-ttcn3 -p sce-build)
 
 # ONE PART OF THE SUITE, when `SCE_DOC_CONTENT_SHARD=k/N` asks for one: the CI
 # lane runs the library's tests as N jobs (doc-content-gate.yml, ADR 0120 D3).

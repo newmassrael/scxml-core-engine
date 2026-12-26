@@ -32,7 +32,8 @@ pub fn manifest_text(module: &TypesModule) -> Result<String, serde_json::Error> 
 mod tests {
     use super::*;
 
-    const SCHEMA: &str = include_str!("../../../schemas/sce-ttcn3-types-manifest.v1.schema.json");
+    const SCHEMA: &str =
+        include_str!("../../../../../schemas/sce-ttcn3-types-manifest.v1.schema.json");
 
     #[test]
     fn schema_file_declares_status() {
