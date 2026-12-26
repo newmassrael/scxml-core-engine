@@ -6,7 +6,7 @@
 // W3C SCXML C.2 (test509): event-only POST shape identical to test201;
 // verifies that the BasicHTTP processor uses HTTP POST method (server's
 // request-method check) and that the access URI receives messages back. Same
-// code path as test201 — single arm in `state_machine.c.jinja2` covers both
+// code path as test201 — single arm in `action_macros.jinja2` covers both
 // fixtures.
 
 #include <stdio.h>

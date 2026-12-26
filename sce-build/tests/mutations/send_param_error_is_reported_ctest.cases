@@ -33,7 +33,7 @@
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_ctest --test-dir build -R '^(IntegrationTests|c11_integration_send_param_payload)$'
-mutation_targets sce/src/runtime/ActionExecutorImpl.cpp tools/codegen/templates/actions/send.jinja2 tools/codegen/templates/c/state_machine.c.jinja2
+mutation_targets sce/src/runtime/ActionExecutorImpl.cpp tools/codegen/templates/actions/send.jinja2 tools/codegen/templates/c/action_macros.jinja2
 mutation_oracles tests/integration/SendParamPayloadTest.cpp tests/integration/SendParamPayloadAotTest.cpp backends/c/tests/integration/test_send_param_payload.c
 
 # ── C++ Interpreter: the report ────────────────────────────────────
@@ -121,7 +121,7 @@ PY
 # ── C11: the report ────────────────────────────────────────────────
 
 mutation_case "the c11 template drops the failed param without reporting it" <<'PY'
-edit("tools/codegen/templates/c/state_machine.c.jinja2",
+edit("tools/codegen/templates/c/action_macros.jinja2",
      """                    {{ csym_prefix }}{{ machine }}_raise_platform_error(
                         sm, {{ csym_prefix | upper }}{{ machine | upper }}_EVENT_ERROR_EXECUTION, ERROR_REASON_EXPRESSION_FAILED,
                         {{ reason("param_expr_failed", "<send>", param.name) }});""",
@@ -135,7 +135,7 @@ PY
 # stays quiet and `failBrokenParamDelivered` is the only witness.
 
 mutation_case "the c11 template carries the failed param under its name" <<'PY'
-edit("tools/codegen/templates/c/state_machine.c.jinja2",
+edit("tools/codegen/templates/c/action_macros.jinja2",
      """                        {{ reason("param_expr_failed", "<send>", param.name) }});
                     _param_failed = true;""",
      """                        {{ reason("param_expr_failed", "<send>", param.name) }});
@@ -153,7 +153,7 @@ PY
 # phase before it.
 
 mutation_case "the c11 template gathers without starting the send's pair list" <<'PY'
-edit("tools/codegen/templates/c/state_machine.c.jinja2",
+edit("tools/codegen/templates/c/action_macros.jinja2",
      """                (void)luaL_dostring(sm->L, "_sce_send_pairs = {}");""",
      """                (void)0;""")
 PY

@@ -23,7 +23,7 @@
 # arm and the too-large-entry arm are mutated here.
 
 mutation_ctest --test-dir build -R '^(c11_integration_host_processor|c11_unit_host_answer_heap)$'
-mutation_targets tools/codegen/templates/c/state_machine.c.jinja2 \
+mutation_targets tools/codegen/templates/c/state_machine.c.jinja2 tools/codegen/templates/c/action_macros.jinja2 \
     tools/codegen/templates/c/param_macros.jinja2 \
     backends/c/runtime/include/sce/host_processor.h
 # The one authored file in the integration test: everything else that target
@@ -48,7 +48,7 @@ mutation_oracles backends/c/tests/integration/test_host_processor.c backends/c/t
 # helper under `model.has_delayed_host_send`, and a fixture on that branch
 # would fail to link rather than fail its assertions.
 mutation_case "the template emits no host dispatch" <<'PY'
-edit("tools/codegen/templates/c/state_machine.c.jinja2",
+edit("tools/codegen/templates/c/action_macros.jinja2",
      "{% elif action.send_type_host_served %}\n            /* §scxml-6.2.5:",
      "{% elif false and action.send_type_host_served %}\n            /* §scxml-6.2.5:")
 PY

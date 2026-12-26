@@ -21,17 +21,17 @@
 # anchor quoted, never as a pass.
 
 mutation_ctest --test-dir build -R '^c11_integration_static_send_http$'
-mutation_targets tools/codegen/templates/c/state_machine.c.jinja2
+mutation_targets tools/codegen/templates/c/action_macros.jinja2
 mutation_oracles backends/c/tests/integration/test_static_send_http.c sce-build/tests/fixtures/static_datamodel/static_send_http.scxml
 
 mutation_case "a pair's text is written empty" <<'PY'
-edit("tools/codegen/templates/c/state_machine.c.jinja2",
+edit("tools/codegen/templates/c/action_macros.jinja2",
      "                                _host_params[_host_param_count].value = SCE_SCRATCH_BUF(pairs[{{ loop.index0 }}]);",
      "                                _host_params[_host_param_count].value = \"\";")
 PY
 
 mutation_case "the request is handed no pairs at all" <<'PY'
-edit("tools/codegen/templates/c/state_machine.c.jinja2",
+edit("tools/codegen/templates/c/action_macros.jinja2",
      "                _host_req.params = _host_params;\n                _host_req.param_count = _host_param_count;",
      "                _host_req.params = _host_params;\n                _host_req.param_count = 0;")
 PY

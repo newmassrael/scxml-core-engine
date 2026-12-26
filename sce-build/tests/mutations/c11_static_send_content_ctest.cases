@@ -24,11 +24,11 @@
 # INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_ctest --test-dir build -R '^c11_integration_static_host_send$'
-mutation_targets tools/codegen/templates/c/state_machine.c.jinja2
+mutation_targets tools/codegen/templates/c/action_macros.jinja2
 mutation_oracles backends/c/tests/integration/test_static_host_send.c
 
 mutation_case "the literal content is not copied into the event's data" <<'PY'
-edit("tools/codegen/templates/c/state_machine.c.jinja2",
+edit("tools/codegen/templates/c/action_macros.jinja2",
      "                    _ed = _lit;\n                }\n{% elif action.contentexpr %}",
      "                    (void)_lit;\n                    _ed = \"\";\n                }\n{% elif action.contentexpr %}")
 PY

@@ -1,0 +1,1993 @@
+{# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial #}
+{# SPDX-FileCopyrightText: Copyright (c) 2025 newmassrael #}
+
+{# How the C11 statechart writes executable content: `emit_action`, which
+   `state_machine.c.jinja2` and `compiled_machine.c.jinja2` write every element of
+   a block with, and the macros it writes a `<send>`, a `<log>` and the rest
+   with. #}
+
+{%- import 'c/scriptengine.jinja2' as se %}
+{%- import 'c/param_macros.jinja2' as param_macros %}
+
+{# §scxml-4.7: the label a `<log>` hands the log seam (`_sce_log_write`,
+   sce/log.h), as its two arguments: the text and its length, or `NULL, 0u`
+   for a `<log>` that names none. #}
+{% macro log_label(action) -%}
+{% if action.label %}{{ action.label | c_text_expr }}, sce_text_length({{ action.label | c_text_expr }}){% else %}NULL, 0u{% endif %}
+{%- endmacro %}
+
+{# W3C SCXML 5.10 + 6.2 — build a `<send>`'s payload as JSON in `_ed`, the
+   text the event's `data[]` carries to `set_current_event`.
+
+   Every same-machine and child→parent send takes this one path — `<param>`
+   children and a `namelist` here, `<content>` in `send_content_json` below —
+   so the payload rides ON the event it belongs to. It used to be staged in
+   the Lua global `_pending_donedata`, which the next dequeue promoted onto
+   `_event.data`: whichever event was dequeued next took it, so an unrelated
+   data-less event raised before the send's own arrival carried the send's
+   payload and the send arrived with none. The event record is the only
+   carrier that cannot be taken by another event, and the only one an
+   embedder, a child session and a saved state can all read.
+
+   The pairs are gathered in the sending machine's engine and serialised
+   there: `_scxml_params` owns the repeated-name rule (W3C test178), and
+   `JSON.stringify` gives every value its own type — the string-valued
+   `_sce_event_data_json` this replaced delivered `aParam=1` as `"1"`.
+   Names cross as Lua string literals (`escape_lua | escape_c`, once per
+   boundary), never in field position, because a `<param name>` is an
+   arbitrary string.
+
+   All-literal params finish at codegen time, because a machine whose every
+   expression folds may carry no script engine at all (`sm->L` does not
+   exist on the `send_param_payload` synth-invoke emitter).
+
+   A payload that does not fit `data[]` is not truncated: truncated JSON
+   does not parse, so it would arrive as some other value. It raises
+   error.execution and the message is not delivered — an argument this
+   platform cannot marshal is one it cannot send (W3C SCXML 6.2) — and the
+   block stops (W3C SCXML 4.9), which is the `return`.
+
+   A `<param>` that cannot be read is reported and its pair left out, and the
+   message still goes (W3C SCXML 5.7.1); it sets the `_param_failed` its
+   `<send>` declared, which ends the block once the message has gone (W3C
+   SCXML 4.9). A namelist entry that cannot be read is an argument of the
+   `<send>` itself, so the message is discarded (W3C SCXML 6.2) and the
+   block stops.
+
+   `csym_prefix` and `machine` are parameters rather than globals because a
+   macro body does not see the render context. #}
+{# Copy the Lua string on top of `sm->L`'s stack into the scratch's payload,
+   which `_ed` then views, or refuse it whole. Pops it either way. #}
+{% macro send_payload_take(csym_prefix, machine, what) %}
+                {
+                    size_t _jl = 0;
+                    const char *_j = lua_tolstring(sm->L, -1, &_jl);
+                    if (_j == NULL) {
+                        lua_pop(sm->L, 1);
+                        {{ csym_prefix }}{{ machine }}_raise_platform_error(
+                            sm, {{ csym_prefix | upper }}{{ machine | upper }}_EVENT_ERROR_EXECUTION, ERROR_REASON_CAPACITY_EXCEEDED,
+                            {{ reason("send_part_past_slot", what) }});
+                        return;
+                    }
+                    if (!SCE_SCRATCH_RESERVE(payload, _jl + 1u)) {
+                        lua_pop(sm->L, 1);
+                        SCE_SCRATCH_REFUSE({{ reason("send_part_past_slot", what) }});
+                        return;
+                    }
+                    memcpy(SCE_SCRATCH_BUF(payload), _j, _jl + 1u);
+                    _ed = SCE_SCRATCH_BUF(payload);
+                    lua_pop(sm->L, 1);
+                }
+{% endmacro %}
+{# Evaluate a `<send>`'s namelist and `<param>`s once, in document order, into
+   the pairs `_sce_send_pairs` of `sm->L`, each a name and its value: what the
+   JSON payload is serialised from, and what a request that carries its pairs
+   as text reads them from. `JSON._carried_out` fails the evaluation of a value
+   that nests past what any receiver reads (docs/adr/0246, D2): this lane writes
+   its values as text inside the engine, so the bound stands in the chunk. #}
+{% macro send_pairs_gather(params, namelist, csym_prefix, machine) %}
+                (void)luaL_dostring(sm->L, "_sce_send_pairs = {}");
+{% for var_name in (namelist or '').split() %}
+                /* W3C SCXML 6.2 + C.1 (test553): an undeclared name is an
+                   argument of the <send> that cannot be evaluated — the
+                   message is discarded and the block stops. */
+                if (luaL_dostring(sm->L,
+                    "if not _scxml_declared['{{ var_name | escape_lua | escape_c }}'] and "
+                      "_G['{{ var_name | escape_lua | escape_c }}'] == nil then "
+                      "_sce_engine.error('namelist variable not declared') end; "
+                    "_sce_engine.table.insert(_sce_send_pairs, {'{{ var_name | escape_lua | escape_c }}', "
+                    "_sce_engine.JSON._carried_out(({{ var_name }}))})") != 0) {
+                    lua_pop(sm->L, 1);
+                    {{ csym_prefix }}{{ machine }}_raise_platform_error(
+                        sm, {{ csym_prefix | upper }}{{ machine | upper }}_EVENT_ERROR_EXECUTION, ERROR_REASON_LOCATION_INVALID,
+                        {{ reason("send_namelist_unreadable", var_name) }});
+                    return;
+                }
+{% endfor %}
+{% for param in params %}
+{% if param.is_static_literal %}
+                (void)luaL_dostring(sm->L,
+                    "_sce_engine.table.insert(_sce_send_pairs, {\"{{ param.name | escape_lua | escape_c }}\", \"{{ param.static_value | escape_lua | escape_c }}\"})");
+{% elif not (param.expr or param.location) %}
+                /* W3C SCXML 5.7.1: an empty location names no location in the
+                   data model — reported, and the pair left out. */
+                {{ csym_prefix }}{{ machine }}_raise_platform_error(
+                    sm, {{ csym_prefix | upper }}{{ machine | upper }}_EVENT_ERROR_EXECUTION, ERROR_REASON_LOCATION_INVALID,
+                    {{ reason("param_names_no_location", "<send>", param.name) }});
+                _param_failed = true;
+{% else %}
+                if (luaL_dostring(sm->L,
+                    "_sce_engine.table.insert(_sce_send_pairs, {\"{{ param.name | escape_lua | escape_c }}\", "
+                    "_sce_engine.JSON._carried_out(({{ (param.expr if param.expr else param.location) | to_lua_expr | escape_c }}))})") != 0) {
+                    lua_pop(sm->L, 1);
+                    /* W3C SCXML 5.7.1: report the failure and ignore the name
+                       and value. */
+                    {{ csym_prefix }}{{ machine }}_raise_platform_error(
+                        sm, {{ csym_prefix | upper }}{{ machine | upper }}_EVENT_ERROR_EXECUTION, ERROR_REASON_EXPRESSION_FAILED,
+                        {{ reason("param_expr_failed", "<send>", param.name) }});
+                    _param_failed = true;
+                }
+{% endif %}
+{% endfor %}
+{% endmacro %}
+{# `keep_pairs`: leave the evaluated pairs in `_sce_send_pairs` after the JSON
+   is taken, for the host-served arm, which reads its text params from the
+   same evaluation rather than evaluating each `<param>` a second time. It
+   clears them itself. #}
+{# `host_texts`: the send is one a host serves, whose request carries the same
+   pairs as text. The caller has declared `_host_params` and `_host_param_count`,
+   and each pair that crosses is written as text too, into its own row of the
+   scratch's pairs (docs/adr/0086, section 8.5 (d)), from the one value that is
+   written into the JSON. #}
+{# `json`: false for a send whose request carries its pairs as text and nothing
+   else — a BasicHTTP POST, whose form is the pairs (§scxml-C-2) — which is
+   handed no payload, so none is built and no `_ed` is declared. The pairs are
+   still evaluated here, once: under `sce-static` each is written as text only
+   (the caller passes `host_texts`), a composed value's text, its JSON, alone
+   in the pair's own row, and a text that does not fit its row is not cut: the
+   message is not sent (W3C SCXML 6.2) and the block stops. With a script
+   engine they are left in `_sce_send_pairs` for the caller to read, as
+   `keep_pairs` leaves them, and a literal-only send evaluates nothing, since
+   its texts are the literals. #}
+{% macro send_payload_json(params, namelist, csym_prefix, machine, keep_pairs=false, host_texts=false, json=true) %}
+{% if json %}
+                /* docs/adr/0086, sections 8.5 (d) and 8.6 (d): the payload is
+                   written into the machine's own scratch, never a stack's, and
+                   `_ed` views it once it is written. */
+                const char *_ed = "";
+{% endif %}
+{% if static_datamodel %}
+                /* SCE Accepted Subset §2.15 + §scxml-6.2: under `sce-static` each
+                   `<param>`'s value is native code (`Param::native_value`) read
+                   from the machine's own fields when the `<send>` runs, and the
+                   pairs are written, with no script engine, as the JSON object
+                   of the event's data or, for a request that carries them as
+                   text only, as that text. A pair whose value failed to compute
+                   refuses the event whole (docs/adr/0167, D1): error.execution,
+                   nothing delivered, and the `return` ends the block (4.9). A
+                   pair whose location is empty or names no declared variable
+                   is refused by the build, so none reaches here. */
+                {
+{% if json %}
+                    sce_forge_wire_t sce_wire_;
+                    sce_forge_wire_begin(&sce_wire_, SCE_SCRATCH_BUF(payload), SCE_SCRATCH_CAP(payload));
+                    _ed = SCE_SCRATCH_BUF(payload);
+{% endif %}
+{# Ascending by the name's UTF-8 bytes, as on every engine (ARCHITECTURE.md,
+   "JSON Object Key Order"): a pair left out leaves the order of the others as
+   it was, so the names are sorted here, once, and not at run time. #}
+{% for param in params | sort(attribute='name', case_sensitive=true) %}
+{% if param.is_static_literal %}
+                    {
+                        /* A host keeps a pointer to the text until it is called:
+                           an array of static storage, of any length. */
+                        static const char sce_param_text_[] = {{ param.static_value | c_char_array_init }};
+{% if json %}
+                        sce_forge_wire_pair(&sce_wire_, "\"{{ param.name | escape_json_string | escape_c }}\"",
+                                            sce_forge_wire_string(sce_param_text_));
+{% endif %}
+{% if host_texts %}
+                        _host_params[_host_param_count].name = "{{ param.name | escape_c }}";
+                        _host_params[_host_param_count].value = sce_param_text_;
+                        _host_param_count++;
+{% endif %}
+                    }
+{% elif param.native_writes and not json %}
+                    {
+                        /* §scxml-C-2: a request that carries its pairs as text
+                           only is handed no payload, so a composed value's text,
+                           its JSON, is written alone into the pair's own row by
+                           the statements the walk over its type spells
+                           (`Param::native_writes`). A part past a bound, or a
+                           value past the row, is no text, and the message is not
+                           sent. */
+                        sce_forge_wire_t sce_wire_value_;
+                        sce_forge_wire_begin_value(&sce_wire_value_, SCE_SCRATCH_BUF(pairs[{{ loop.index0 }}]),
+                                                   SCE_SCRATCH_CAP(pairs[{{ loop.index0 }}]));
+                        sce_forge_wire_t *const sce_wire = &sce_wire_value_;
+{{ param.native_value }}
+                        if (!sce_forge_wire_end_value(sce_wire)) {
+                            {{ csym_prefix }}{{ machine }}_raise_platform_error(
+                                sm, {{ csym_prefix | upper }}{{ machine | upper }}_EVENT_ERROR_EXECUTION, ERROR_REASON_PARAM_UNFIT,
+                                {{ reason("send_param_past_request", param.name) }});
+                            return;
+                        }
+                        _host_params[_host_param_count].name = "{{ param.name | escape_c }}";
+                        _host_params[_host_param_count].value = SCE_SCRATCH_BUF(pairs[{{ loop.index0 }}]);
+                        _host_param_count++;
+                    }
+{% elif param.native_writes %}
+                    {
+                        /* docs/adr/0086, section 5.3: a composed value, written part
+                           by part where its pair stands by the statements the walk
+                           over its type spells (`Param::native_writes`). The build
+                           proved it fits the field, so nothing of it fails; a part
+                           past a bound refuses the whole payload, never cuts it. */
+                        sce_forge_wire_t *const sce_wire = &sce_wire_;
+                        sce_forge_wire_pair_key(sce_wire, "\"{{ param.name | escape_json_string | escape_c }}\"");
+{% if host_texts %}
+                        /* A send a host serves carries the pair as text too: the
+                           JSON of the value, read back from the payload it was
+                           written into, so it is written once. A value refused as
+                           it was written is no text, and the payload's end refuses
+                           the send. */
+                        const size_t sce_value_at = sce_forge_wire_mark(sce_wire);
+{% endif %}
+{{ param.native_value }}
+{% if host_texts %}
+                        if (sce_forge_wire_copy_since(sce_wire, sce_value_at,
+                                SCE_SCRATCH_BUF(pairs[{{ loop.index0 }}]), SCE_SCRATCH_CAP(pairs[{{ loop.index0 }}]))) {
+                            _host_params[_host_param_count].name = "{{ param.name | escape_c }}";
+                            _host_params[_host_param_count].value = SCE_SCRATCH_BUF(pairs[{{ loop.index0 }}]);
+                            _host_param_count++;
+                        }
+{% endif %}
+                    }
+{% elif param.native_value %}
+                    {
+                        sce_forge_algorithm_failure_t sce_failure_ = {0};
+                        const sce_forge_wire_value_t sce_value = {{ param.native_value }};
+                        if (!sce_failure_.failed) {
+{% if json %}
+                            sce_forge_wire_pair(&sce_wire_, "\"{{ param.name | escape_json_string | escape_c }}\"", sce_value);
+{% endif %}
+{% if host_texts %}
+                            if (sce_forge_wire_text(sce_value, SCE_SCRATCH_BUF(pairs[{{ loop.index0 }}]),
+                                                    SCE_SCRATCH_CAP(pairs[{{ loop.index0 }}]))) {
+                                _host_params[_host_param_count].name = "{{ param.name | escape_c }}";
+                                _host_params[_host_param_count].value = SCE_SCRATCH_BUF(pairs[{{ loop.index0 }}]);
+                                _host_param_count++;
+{% if json %}
+                            }
+{% else %}
+                            } else {
+                                /* §scxml-C-2: the text is all the request carries of
+                                   the pair, and a text that does not fit its row is
+                                   not cut: the message is not sent. */
+                                {{ csym_prefix }}{{ machine }}_raise_platform_error(
+                                    sm, {{ csym_prefix | upper }}{{ machine | upper }}_EVENT_ERROR_EXECUTION, ERROR_REASON_PARAM_UNFIT,
+                                    {{ reason("send_param_past_request", param.name) }});
+                                return;
+                            }
+{% endif %}
+{% endif %}
+                        } else {
+                            /* docs/adr/0167, D1: a value that cannot be computed
+                               refuses the event whole. */
+                            {{ csym_prefix }}{{ machine }}_raise_platform_error(
+                                sm, {{ csym_prefix | upper }}{{ machine | upper }}_EVENT_ERROR_EXECUTION, ERROR_REASON_EXPRESSION_FAILED,
+                                {{ reason("param_failed", "<send>", param.name) }});
+                            return;
+                        }
+                    }
+{% else %}
+                    {{ csym_prefix }}{{ machine }}_raise_platform_error(
+                        sm, {{ csym_prefix | upper }}{{ machine | upper }}_EVENT_ERROR_EXECUTION, ERROR_REASON_LOCATION_INVALID,
+                        {{ reason("param_names_no_location", "<send>", param.name) }});
+                    _param_failed = true;
+{% endif %}
+{% endfor %}
+{% if json %}
+                    if (!sce_forge_wire_end(&sce_wire_)) {
+                        {{ csym_prefix }}{{ machine }}_raise_platform_error(
+                            sm, {{ csym_prefix | upper }}{{ machine | upper }}_EVENT_ERROR_EXECUTION, ERROR_REASON_CAPACITY_EXCEEDED,
+                            {{ reason("send_payload_past_slot") }});
+                        return;
+                    }
+{% endif %}
+                }
+{% elif not json %}
+{% if namelist or params | rejectattr("is_static_literal") | list | length > 0 %}
+                /* §scxml-C-2: the request carries the pairs as text and no
+                   payload, so they are evaluated and left for the caller to
+                   read, and no JSON is serialised from them. */
+{{ send_pairs_gather(params, namelist, csym_prefix, machine) }}
+{% endif %}
+{% elif not namelist and params | rejectattr("is_static_literal") | list | length == 0 %}
+                /* W3C SCXML 6.2: every value is a literal, so the payload —
+                   the JSON the arm below serialises to (W3C SCXML B.2.9) —
+                   is finished at codegen time, and `_ed` views it where it
+                   stands, in static storage, which every receiver copies. */
+                {
+                    static const char _lit[] = {{ params | static_params_json | c_char_array_init }};
+{% if not model.needs_script_engine %}
+                    _Static_assert(sizeof(_lit) <= {{ data_slot.name }},
+                                   "<send>'s literal payload does not fit {{ data_slot.name }}");
+{% endif %}
+                    _ed = _lit;
+                }
+{% else %}
+{{ send_pairs_gather(params, namelist, csym_prefix, machine) }}
+{# W3C SCXML B.2.9: the pairs leave the data model as JSON, which keeps each
+   value's type for the receiver to reconstruct it. When `JSON.stringify`
+   fails, the message is not sent and error.execution says why. #}
+                if (luaL_dostring(sm->L,
+{% if keep_pairs %}
+                    "return _sce_engine.JSON.stringify(_scxml_params(_sce_engine.table.unpack(_sce_send_pairs)))") != 0) {
+{% else %}
+                    "local _p = _sce_send_pairs; _sce_send_pairs = nil; "
+                    "return _sce_engine.JSON.stringify(_scxml_params(_sce_engine.table.unpack(_p)))") != 0) {
+{% endif %}
+                    lua_pop(sm->L, 1);
+                    {{ csym_prefix }}{{ machine }}_raise_platform_error(
+                        sm, {{ csym_prefix | upper }}{{ machine | upper }}_EVENT_ERROR_EXECUTION, ERROR_REASON_PARAM_UNFIT,
+                        {{ reason("send_payload_unserialised") }});
+                    return;
+                }
+{{ send_payload_take(csym_prefix, machine, "payload") }}
+{% endif %}
+{% endmacro %}
+{# W3C SCXML 5.6 — the data a `<send>`'s `<content>` holds, passed on as the
+   message's payload: as JSON in `_ed` (W3C SCXML 5.10 + B.2), by the
+   same rules as `send_payload_json` above. Inline text takes the reading its
+   data model gives it at build time (`inline_content_reading`, the one answer
+   every backend and the script-engine analysis read): only an expression of
+   the document is evaluated here, by the engine the analysis counted it for;
+   a literal is the JSON it denotes and other text the string it spells, both
+   finished at build time; text whose first character is `<` crosses as the
+   XML it is, because `set_current_event` builds the DOM from exactly that
+   (W3C test561).
+   `<content expr>` is evaluated here. One that fails costs what W3C SCXML
+   5.6.2 says: error.execution, and the empty string as the content's value —
+   so the message still goes, carrying the JSON `""` — and, like a failing
+   `<param>`, the error ends the block once it has (4.9), which is the
+   `_param_failed` the end of the element reads.
+
+   Under `datamodel="sce-static"` (`Action::native_content`) there is no engine
+   to ask: the text is the value, finished at build time as the JSON string it
+   spells, or the XML as written (SCE Accepted Subset §2.15), so a
+   `<content>123</content>` is the string `"123"` on every backend. #}
+{# §scxml-5.6.2 under `datamodel="sce-static"`: the `<content expr>` of a `<send>`
+   is one value lowered to native code (`Action::native_content_value`), read
+   from the machine's own fields once, and written from that one reading to
+   whichever of the scratch's two roles the caller asks for: with `json`, the
+   payload, the JSON text of the event's data, which `_ed` then views; with
+   `text_view`, the content, the text a host takes as the request's `content`,
+   which the `const char *` the caller declared under that name then views. One
+   that failed is the evaluation that failed, which costs what §scxml-5.6.2
+   says: error.execution, and the empty string as the content's value, so the
+   message still goes and the error ends the block once it has (4.9) — the
+   `_param_failed` the end of the element reads. A value that does not fit a
+   buffer is not truncated: the message is not sent. #}
+{% macro send_native_content(action, csym_prefix, machine, json, text_view) %}
+                {
+{% if action.native_content_value_fails %}
+                    sce_forge_algorithm_failure_t sce_failure_ = {0};
+{% endif %}
+                    sce_forge_wire_value_t sce_value = {{ action.native_content_value }};
+{% if action.native_content_value_fails %}
+                    if (sce_failure_.failed) {
+                        {{ csym_prefix }}{{ machine }}_raise_platform_error(
+                            sm, {{ csym_prefix | upper }}{{ machine | upper }}_EVENT_ERROR_EXECUTION, ERROR_REASON_EXPRESSION_FAILED,
+                            {{ reason("send_content_expr_failed") }});
+                        sce_value = sce_forge_wire_string("");
+                        _param_failed = true;
+                    }
+{% endif %}
+{% if json %}
+                    if (!sce_forge_wire_json(sce_value, SCE_SCRATCH_BUF(payload), SCE_SCRATCH_CAP(payload))) {
+                        {{ csym_prefix }}{{ machine }}_raise_platform_error(
+                            sm, {{ csym_prefix | upper }}{{ machine | upper }}_EVENT_ERROR_EXECUTION, ERROR_REASON_CAPACITY_EXCEEDED,
+                            {{ reason("send_content_expr_past_slot") }});
+                        return;
+                    }
+                    _ed = SCE_SCRATCH_BUF(payload);
+{% endif %}
+{% if text_view %}
+                    if (!sce_forge_wire_text(sce_value, SCE_SCRATCH_BUF(content), SCE_SCRATCH_CAP(content))) {
+                        {{ csym_prefix }}{{ machine }}_raise_platform_error(
+                            sm, {{ csym_prefix | upper }}{{ machine | upper }}_EVENT_ERROR_EXECUTION, ERROR_REASON_PARAM_UNFIT,
+                            {{ reason("send_content_expr_past_request") }});
+                        return;
+                    }
+                    {{ text_view }} = SCE_SCRATCH_BUF(content);
+{% endif %}
+                }
+{% endmacro %}
+{% macro send_content_json(action, csym_prefix, machine, host_text=false) %}
+{% set content_reading = action.content | inline_content_reading(model.datamodel) %}
+                /* docs/adr/0086, sections 8.5 (d) and 8.6 (d): the content is
+                   written into the machine's own scratch, or is a literal in
+                   static storage, and `_ed` views it. */
+                const char *_ed = "";
+{% if action.native_content_value %}
+{% if host_text %}
+                const char *_host_content = "";
+{% endif %}
+{{ send_native_content(action, csym_prefix, machine, true, '_host_content' if host_text else none) }}
+{% elif action.native_content %}
+                {
+                    static const char _lit[] = {{ action.native_content | c_char_array_init }};
+{% if not model.needs_script_engine %}
+                    _Static_assert(sizeof(_lit) <= {{ data_slot.name }},
+                                   "<send>'s literal <content> does not fit {{ data_slot.name }}");
+{% endif %}
+                    _ed = _lit;
+                }
+{% elif action.contentexpr %}
+                if (luaL_dostring(sm->L,
+                    "return _sce_engine.JSON.stringify(_sce_engine.JSON._carried_out(({{ action.contentexpr | to_lua_expr | escape_c }})))") != 0) {
+                    lua_pop(sm->L, 1);
+                    {{ csym_prefix }}{{ machine }}_raise_platform_error(
+                        sm, {{ csym_prefix | upper }}{{ machine | upper }}_EVENT_ERROR_EXECUTION, ERROR_REASON_EXPRESSION_FAILED,
+                        {{ reason("send_content_expr_failed") }});
+                    _ed = "\"\"";
+                    _param_failed = true;
+                } else {
+{{ send_payload_take(csym_prefix, machine, "<content>") }}
+                }
+{% elif content_reading.kind != 'expression' %}
+                {
+                    static const char _lit[] = {{ content_reading.wire | c_char_array_init }};
+{% if not model.needs_script_engine %}
+                    _Static_assert(sizeof(_lit) <= {{ data_slot.name }},
+                                   "<send>'s literal <content> does not fit {{ data_slot.name }}");
+{% endif %}
+                    _ed = _lit;
+                }
+{% else %}
+                if (luaL_dostring(sm->L,
+                    "return _sce_engine.JSON.stringify(_sce_engine.JSON._carried_out(({{ action.content | to_lua_data_content | escape_c }})))") != 0) {
+                    lua_pop(sm->L, 1);
+                    {{ csym_prefix }}{{ machine }}_raise_platform_error(
+                        sm, {{ csym_prefix | upper }}{{ machine | upper }}_EVENT_ERROR_EXECUTION, ERROR_REASON_EXPRESSION_FAILED,
+                        {{ reason("send_content_failed") }});
+                    _ed = "";
+                } else {
+{{ send_payload_take(csym_prefix, machine, "<content>") }}
+                }
+{% endif %}
+{% endmacro %}
+
+{# The recursive action emitter. Mirrors the C++ tree's
+   `actions/<type>.jinja2` include dispatch but inlines every variant in
+   one macro. The
+   macro is recursive: <if>'s then_actions / elseif.actions / else_actions
+   call back into emit_action, so nested <if>/<assign>/<raise> chains
+   render in one pass.
+
+   `bool _if_pass`/`_elif_pass` are intentionally declared inside per-block
+   `{ }` scopes so nested <if> chains shadow rather than collide; -Wshadow
+   is not enabled in the C11 conformance target so the shadow stays warn-free.
+   The caller (execute_entry_actions / execute_exit_actions) supplies the
+   surrounding `case` block — we never emit `case`/`break` ourselves.
+
+   `in_foreach` (default false) marks a <foreach> body: an element there
+   that raises an error `return`s, which ends the loop and the block that
+   contains it (W3C SCXML 4.6) — every block is its own C function.
+   <if>/<elseif>/<else> propagate their caller's `in_foreach` verbatim, so an
+   <assign> nested inside an <if> nested inside a <foreach> body still
+   reaches that exit.
+   <foreach>'s own sub-action recursion forces `in_foreach=true` and raises
+   `foreach_depth`, which names the lua global each depth caches its
+   collection in — so a nested <foreach> walks its own array and leaves its
+   enclosing one's intact. #}
+{# The C expression of the id a `<send>` is known by — to `<cancel>`, to
+   `idlocation`, and to the error a failed send raises (W3C SCXML 5.10.1): the
+   literal the build knows or, under `datamodel="sce-static"` with an
+   `idlocation`, `_sce_send_id`, the local the send starts by taking from the
+   variable the machine has just written the id it generated to
+   (`Action::native_idlocation`, `Action::native_sendid`). The local is declared
+   where the element begins (`emit_action`), so every route below reads it. #}
+{% macro send_id_c_expr(action) -%}
+{%- if action.native_idlocation or (action.idlocation and not action.id) -%}_sce_send_id{%- else -%}"{{ action.auto_send_id | default('', true) | escape_c }}"{%- endif -%}
+{%- endmacro %}
+{# The id a delivered event carries, as a C expression: only one the author
+   could know — one written as `id`, or one `idlocation` handed over — and
+   nothing (so false) for any other. #}
+{% macro send_meta_id_c_expr(action) -%}
+{%- if action.native_idlocation or (action.idlocation and not action.id) -%}_sce_send_id{%- elif action.id -%}"{{ action.id | escape_c }}"{%- endif -%}
+{%- endmacro %}
+{#- §scxml-6.2.5 host-served send: the one hand-off every host-served `<send>`
+    takes, whether its type named a host processor or its evaluated target
+    named a Mesh peer (SCE_MESH.md §mesh-19). `processor_type` is the C string
+    literal the request carries. `resolved_target` names a buffer that already
+    holds the evaluated `targetexpr` — the dynamic Mesh branch evaluates it to
+    decide that this is a Mesh send at all, and evaluating it twice would run
+    the expression's side effects twice. `resolved_event` and `resolved_delay`
+    name the buffer and the millisecond count the same evaluation already
+    left, for the same reason.
+
+    `basic_http` is the one processor the machine performs ITSELF (§scxml-C-2):
+    the immediate act is the machine's own HTTP client rather than a
+    registered handler, and the request's body is the `<content>` text —
+    `content_buf` names the buffer a `<content expr>` was already evaluated
+    into, so the expression runs once — not the JSON a host is handed. -#}
+{% macro host_send_arm(action, processor_type, resolved_target=none, resolved_event=none, resolved_delay=none, basic_http=false, content_buf=none) %}
+            {
+{% if action.native_event and not resolved_event %}
+                /* The event's name is a string the machine computed from its own
+                   fields (`Action::native_event`); one that failed, or is empty,
+                   names no event. */
+                const char *_host_event = "";
+                {
+                    sce_forge_algorithm_failure_t sce_failure_ = {0};
+                    _host_event = {{ action.native_event }};
+                    if (sce_failure_.failed) {
+                        _host_event = "";
+                    }
+                }
+{% elif action.eventexpr and not resolved_event %}
+                char _host_event[SCE_MAX_ID_LEN];
+                bool _host_event_ok = false;
+{{ se.lua_eval_to_string(action.eventexpr, '_host_event', 'sizeof(_host_event)', '_host_event_ok') }}
+                (void)_host_event_ok;
+{% endif %}
+{% if action.targetexpr and not resolved_target %}
+                char _host_target[SCE_MAX_URI_LEN];
+                bool _host_target_ok = false;
+{{ se.lua_eval_to_string(action.targetexpr, '_host_target', 'sizeof(_host_target)', '_host_target_ok') }}
+                (void)_host_target_ok;
+{% endif %}
+{# W3C SCXML 5.10: the payload a local delivery of this send would carry,
+   evaluated once. `_ed` is that payload's text, which the host receives as
+   the request's event data; the host's text params are the same evaluation's
+   pairs, read in document order with repeats kept, so no `<param>` is
+   evaluated twice. A literal-only payload is finished at codegen time and its
+   pairs are the literals themselves, so nothing is evaluated at all.
+
+   A BasicHTTP request is handed no payload: its POST is a form of the pairs
+   (§scxml-C-2), so `_perform_basic_http` reads the text params and never the
+   event data, and the payload macro evaluates the pairs without building the
+   JSON (`json`). #}
+{% set host_pair_cap = (action.params | default([]) | length) + ((action.namelist or '').split() | length) %}
+{% set host_literal_only = not action.namelist and (action.params | rejectattr("is_static_literal") | list | length == 0) %}
+{% if (action.params or action.namelist) and static_datamodel %}
+                /* SCE Accepted Subset §2.15: under `sce-static` each pair is a
+                   typed value of the machine's own fields, which crosses as the
+                   text the host's `params` carry and, unless the request is a
+                   BasicHTTP form, as a pair of the JSON `event_data` too —
+                   written from the one value by the payload macro, with no
+                   script engine to read them back from. */
+                sce_host_send_param_t _host_params[{{ host_pair_cap }}];
+                int _host_param_count = 0;
+{{ send_payload_json(action.params, action.namelist, csym_prefix, model.name, true, true, not basic_http) }}
+{% elif action.params or action.namelist %}
+{{ send_payload_json(action.params, action.namelist, csym_prefix, model.name, true, false, not basic_http) }}
+                sce_host_send_param_t _host_params[{{ host_pair_cap }}];
+                int _host_param_count = 0;
+{% if host_literal_only %}
+{{ param_macros.collect_host_params_into(action.params, model, csym_prefix, '_host_params', '_host_param_count', '_host_param', '<send>', '                ', '_param_failed') -}}
+{% else %}
+                char _host_param_names[{{ host_pair_cap }}][SCE_MAX_ID_LEN];
+                /* docs/adr/0086, sections 8.5 (d) and 8.6 (d): each pair's text
+                   is written whole into a row of the scratch's pairs, which
+                   grows in the engine's heap to hold it. One the heap cannot
+                   hold is an argument this platform cannot marshal, so the
+                   message is not sent (W3C SCXML 6.2) and the block stops. */
+                if (luaL_dostring(sm->L,
+{{ se.lua_wire_string_fn() }}
+                    "local o = {} "
+                    "for _, p in _sce_engine.ipairs(_sce_send_pairs or {}) do o[#o + 1] = p[1]; o[#o + 1] = _w(p[2]) end "
+                    "_sce_send_pairs = nil "
+                    "return o") == 0) {
+                    const lua_Integer _host_pairs = (lua_Integer)lua_rawlen(sm->L, -1) / 2;
+                    for (lua_Integer _hp = 0; _hp < _host_pairs && _host_param_count < {{ host_pair_cap }}; ++_hp) {
+                        lua_rawgeti(sm->L, -1, 2 * _hp + 1);
+                        sce_copy_bounded_id(_host_param_names[_host_param_count], lua_tostring(sm->L, -1));
+                        lua_pop(sm->L, 1);
+                        lua_rawgeti(sm->L, -1, 2 * _hp + 2);
+                        size_t _host_value_len = 0u;
+                        const char *_host_value = lua_tolstring(sm->L, -1, &_host_value_len);
+                        if (_host_value == NULL) {
+                            _host_value = "";
+                            _host_value_len = 0u;
+                        }
+                        if (!SCE_SCRATCH_RESERVE(pairs[_host_param_count], _host_value_len + 1u)) {
+                            lua_pop(sm->L, 2);
+                            SCE_SCRATCH_REFUSE({{ reason("send_part_past_slot", "<param>") }});
+                            return;
+                        }
+                        memcpy(SCE_SCRATCH_BUF(pairs[_host_param_count]), _host_value, _host_value_len);
+                        SCE_SCRATCH_BUF(pairs[_host_param_count])[_host_value_len] = '\0';
+                        lua_pop(sm->L, 1);
+                        _host_params[_host_param_count].name = _host_param_names[_host_param_count];
+                        _host_params[_host_param_count].value = SCE_SCRATCH_BUF(pairs[_host_param_count]);
+                        _host_param_count++;
+                    }
+                }
+                lua_pop(sm->L, 1);
+{% endif %}
+{% elif (action.content or action.contentexpr or action.native_content_value) and not basic_http %}
+{{ send_content_json(action, csym_prefix, model.name, true) }}
+{% endif %}
+{% if not content_buf and not (action.native_content_value and not basic_http) %}
+                /* The request keeps a pointer to the inline `<content>` until
+                   the host is called: an array of static storage, of any
+                   length. */
+                static const char _host_req_content[] = {{ action.content | default('', true) | c_char_array_init }};
+{% endif %}
+                sce_host_send_request_t _host_req;
+                _host_req.processor_type = {{ processor_type }};
+                _host_req.event_name = {% if resolved_event %}{{ resolved_event }}{% elif action.eventexpr %}_host_event{% else %}"{{ action.event | default('', true) | escape_c }}"{% endif %};
+                _host_req.target = {% if resolved_target %}{{ resolved_target }}{% elif action.targetexpr %}_host_target{% else %}"{{ action.target | default('', true) | escape_c }}"{% endif %};
+                _host_req.content = {% if content_buf %}{{ content_buf }}{% elif action.native_content_value and not basic_http %}_host_content{% else %}_host_req_content{% endif %};
+                _host_req.send_id = {% if action.id %}"{{ action.id | escape_c }}"{% else %}{{ send_id_c_expr(action) }}{% endif %};
+{% if action.params or action.namelist %}
+                _host_req.params = _host_params;
+                _host_req.param_count = _host_param_count;
+{% else %}
+                _host_req.params = NULL;
+                _host_req.param_count = 0;
+{% endif %}
+{% if basic_http %}
+                /* A POST's body is its form or its `<content>` text, built
+                   from the pairs and `content` above — not a payload. */
+                _host_req.event_data = "";
+{% elif action.params or action.namelist or action.content or action.contentexpr or action.native_content_value %}
+                _host_req.event_data = _ed;
+{% else %}
+                _host_req.event_data = "";
+{% endif %}
+                /* SCE_MESH.md §mesh-10.7: the invokeid of the event being
+                   processed now, carried back out as a W3C child's send to
+                   its parent carries it (§scxml-6.4.1). */
+                _host_req.invoke_id = sm->current_event_invoke_id;
+{% if action.native_message %}
+                /* docs/SCE_TEST_PROFILE.md §12.3: a test component's message is
+                   the value of its specific template, held in this block and lent
+                   to the test-port processor as a value and never as an encoding
+                   (docs/adr/0091, C2), which the run copies before it returns. */
+                {{ action.native_message }}
+{% else %}
+                /* Only a test-port send carries a value (docs/SCE_TEST_PROFILE.md
+                   §12.3); this one's data is `event_data`. */
+                _host_req.value = sce_host_value_none();
+{% endif %}
+{% set host_delay_us = action.delay_us if (action.delay_us is defined and action.delay_us is not none and action.delay_us > 0) else 0 %}
+{% set host_perform = csym_prefix ~ model.name ~ ('_perform_basic_http' if basic_http else '_perform_host_send') %}
+{% if action.delayexpr or host_delay_us > 0 %}
+                /* W3C SCXML 6.2.4: a `delay` is a property of the SEND, not
+                   of the processor it named, so this waits exactly as an
+                   ordinary send does. Decided here rather than in the delay
+                   arms below, because this arm claims every host-served send
+                   before they are reached — which is how `delay` came to be
+                   discarded on every backend at once.
+                   W3C SCXML 6.3: it lands in the delayed-send queue under
+                   this send's id, so a `<cancel>` reaches it and the host
+                   never sees the act. */
+{% if resolved_delay %}
+                const uint64_t _host_delay_us = {{ resolved_delay }};
+{% elif action.native_delay_us %}
+                /* docs/adr/0134: the wait is the microseconds the machine
+                   computed from its own fields (`Action::native_delay_us`), an
+                   integer joined to its unit from the integer, any other delay
+                   its text read by the same duration reader, in the clock's
+                   microseconds; an operation that fails, or a value that is
+                   not a CSS2 time, is the W3C SCXML 6.2 argument error. */
+                uint64_t _host_delay_us = 0u;
+                {
+                    sce_forge_algorithm_failure_t sce_failure_ = {0};
+                    const sce_delay_t _host_delay = {{ action.native_delay_us }};
+                    if (sce_failure_.failed || !_host_delay.is_time) {
+                        {{ csym_prefix }}{{ model.name }}_raise_platform_error_with_send_id(
+                            sm, {{ csym_prefix | upper }}{{ model.name | upper }}_EVENT_ERROR_EXECUTION, sce_failure_.failed ? ERROR_REASON_EXPRESSION_FAILED : ERROR_REASON_SEND_DELAY_INVALID,
+                            sce_failure_.failed ? {{ reason("send_delayexpr_unevaluated") }}
+                                                : {{ reason("send_delayexpr_not_time") }},
+                            _host_req.send_id);
+                        return;
+                    }
+                    _host_delay_us = _host_delay.us;
+                }
+{% elif action.delayexpr %}
+                /* The wait is read by the one duration reader every engine
+                   shares (ARCHITECTURE.md, "Durations"); an expression that
+                   fails, or a value that is not a CSS2 time, is the W3C
+                   SCXML 6.2 argument error and nothing is scheduled. */
+                uint64_t _host_delay_us;
+                bool _host_delay_evaluated;
+                bool _host_delay_is_time;
+{{ se.lua_eval_delayexpr(action.delayexpr, '_host_delay_us', '_host_delay_evaluated', '_host_delay_is_time') }}
+                if (!_host_delay_evaluated || !_host_delay_is_time) {
+                    {{ csym_prefix }}{{ model.name }}_raise_platform_error_with_send_id(
+                        sm, {{ csym_prefix | upper }}{{ model.name | upper }}_EVENT_ERROR_EXECUTION, _host_delay_evaluated ? ERROR_REASON_SEND_DELAY_INVALID : ERROR_REASON_EXPRESSION_FAILED,
+                        _host_delay_evaluated ? {{ reason("send_delayexpr_not_time") }}
+                                              : {{ reason("send_delayexpr_unevaluated") }},
+                        _host_req.send_id);
+                    return;
+                }
+{% else %}
+                const uint64_t _host_delay_us = (uint64_t){{ host_delay_us }}u;
+{% endif %}
+{% if resolved_delay or action.delayexpr %}
+                /* W3C SCXML 6.2.4: a wait that came out zero is no deferral.
+                   A literal `0s` is finished at codegen time and never reaches
+                   here; one an expression computed is the same wait and is
+                   performed at the same instant, before this call returns. */
+                if (_host_delay_us == 0u) {
+                    {{ host_perform }}(sm, &_host_req);
+                } else {
+                    scheduled_push_host(sm, sce_clock_deadline(sched_now_us(sm), _host_delay_us),
+                                        _host_req.send_id, &_host_req);
+                }
+{% else %}
+                scheduled_push_host(sm, sce_clock_deadline(sched_now_us(sm), _host_delay_us),
+                                    _host_req.send_id, &_host_req);
+{% endif %}
+{% else %}
+                {{ host_perform }}(sm, &_host_req);
+{% endif %}
+            }
+{%- endmacro %}
+{#- W3C SCXML 5.7.1 + 4.9: a `<param>` that cannot be read is reported and its
+    pair left out, and the message still goes; the error ends the block once
+    it has. A failing `<content expr>` costs the same (5.6.2). The flag is
+    declared where a payload is read — any `<param>`, a literal included,
+    since some readers evaluate a literal through Lua too — and read once the
+    message has gone. -#}
+{% macro send_param_failed_open(action) %}
+{% if action.params or action.contentexpr or action.native_content_value %}
+            bool _param_failed = false;
+{% endif %}
+{%- endmacro %}
+{% macro send_param_failed_close(action) %}
+{% if action.params or action.contentexpr or action.native_content_value %}
+            if (_param_failed) {
+                return;
+            }
+{% endif %}
+{%- endmacro %}
+{#- W3C SCXML 6.2: a `<send>` the host does not serve, composed from the four
+    parts every other backend composes it from, each decided once — the
+    element's own arguments, the refusals a build-time value decides, the
+    payload, and the delivery. It used to be one arm per combination of
+    attributes, so a combination nobody had enumerated — a `<content expr>`
+    sent to a child, an unsupported type carrying a payload — fell to a
+    catch-all that refused a well-formed document, and each arm restated the
+    payload and the delivery its neighbours had. What still reaches the
+    catch-all is a delivery this backend has no route for, which it says
+    rather than guesses at.
+
+    `action.auto_send_id` is the id the send is known by — to `<cancel>`, to
+    `idlocation`, and to the error a failed send raises (W3C SCXML 5.10.1). The
+    delivered event carries a send id only when the author could know it: one
+    written as `id`, or one `idlocation` handed over. Both are C expressions
+    (`send_id_c_expr`, `send_meta_id_c_expr`): a literal, or the local that holds
+    the id a `sce-static` machine generated. -#}
+{% macro send_lowered(action, in_foreach, flow=none) %}
+{% set P = csym_prefix ~ model.name %}
+{% set PU = csym_prefix | upper ~ model.name | upper %}
+{% set send_id_c = send_id_c_expr(action) %}
+{% set meta_send_id = send_meta_id_c_expr(action) %}
+{% set is_http = action.send_type == 'http://www.w3.org/TR/scxml/#BasicHTTPEventProcessor' %}
+{% set static_target = action.target if (action.target and not action.targetexpr) else '' %}
+{% set child_ns = namespace(invoke=none) %}
+{% for invoke_info in model.invokes | scxml_family %}
+{% if static_target == '#_' ~ invoke_info.invoke_id %}
+{% set child_ns.invoke = invoke_info %}
+{% endif %}
+{% endfor %}
+{% set names_no_invocation = static_target.startswith('#_') and static_target not in ['#_parent', '#_internal'] and not static_target.startswith('#_scxml_') and not child_ns.invoke %}
+{% set has_delay = action.delay or action.delayexpr %}
+{% set has_payload = action.params or action.namelist or action.content or action.contentexpr or action.native_content_value %}
+{% set has_event = action.event or action.eventexpr %}
+{% set event_name_c = '_send_evt_name' if action.eventexpr else '"' ~ (action.event | default('', true) | escape_c) ~ '"' %}
+{# Where the event goes, decided at build time. `dynamic` is a `targetexpr`
+   the delivery resolves once it is evaluated. #}
+{% if is_http and (action.targetexpr or static_target.startswith('http://') or static_target.startswith('https://')) %}
+{% set route = 'http' %}
+{% elif action.targetexpr %}
+{% set route = 'dynamic' %}
+{% elif not static_target %}
+{% set route = 'self' %}
+{% elif static_target == '#_internal' %}
+{% set route = 'internal' %}
+{% elif static_target == '#_parent' %}
+{% set route = 'parent' %}
+{% elif static_target.startswith('#_scxml_') or static_target.startswith('sce://scxml/') %}
+{# §scxml-C-1: a written target that names a session by its id, read by
+   `sce_classify_send_target` as the same value computed is, so it shares the
+   `dynamic` delivery (docs/adr/0214, the amendment of 2026-12-09). #}
+{% set route = 'session' %}
+{% elif child_ns.invoke %}
+{% set route = 'child' %}
+{% else %}
+{% set route = 'none' %}
+{% endif %}
+{% set refused_at_build = action.send_type_unsupported or action.target_unsupported or (is_http and not action.target and not action.targetexpr) or names_no_invocation %}
+{# The deliveries this backend has no route for. A delay is honoured on
+   every route the scheduled queue carries — this session's queues, the
+   parent, an invoked child, and a BasicHTTP post, whose request waits in the
+   entry a host-served send's does (§scxml-6.2.4) — but a BasicHTTP send takes
+   no evaluated event name. A scheduled entry holds the payload of a delayed
+   send in its `data[]`, which a machine has when it runs a script engine or
+   when the analyzer found a delayed payload in its document
+   (`has_delayed_send_payload`); a BasicHTTP request carries its pairs in the
+   host-send fields instead, and needs no `data[]`. #}
+{% set no_route = (not refused_at_build) and (
+      route == 'none'
+      or (not has_event and route != 'http')
+      or (route == 'http' and (action.eventexpr or in_foreach))) %}
+{% if no_route %}
+            /* W3C SCXML 6.2: a delivery this backend has no route for. Said
+               at run time rather than refused at build time, so a document
+               the author can fix at the SCXML layer never blocks the build,
+               and never guessed at: an event delivered somewhere its target
+               did not name is a silent misdelivery. */
+            {{ P }}_raise_platform_error_with_send_id(
+                sm, {{ PU }}_EVENT_ERROR_EXECUTION, ERROR_REASON_SEND_TARGET_INVALID,
+                {{ reason("send_attributes_unemitted") }},
+                {{ send_id_c }});
+            return;
+{# This arm and each build-time refusal below end the block unconditionally:
+   the list emits nothing after this element (`flow`, `emit_action`). #}
+{% if flow is not none %}
+{% set flow.ended = true %}
+{% endif %}
+{% else %}
+{% if has_delay and has_payload and route != 'http' and not refused_at_build and not (model.needs_script_engine or model.has_delayed_send_payload) %}
+#error "SCE codegen drift: a delayed <send> carries a payload, yet this machine's scheduled entry has no `data[]` to hold it. analyzer::analyze_action must set has_delayed_send_payload for every delayed send with a <param>, namelist or <content>."
+{% endif %}
+{# ── The element's own arguments, evaluated once ── W3C SCXML 6.2: "The
+   Processor MUST evaluate all arguments to <send> when the <send> element is
+   evaluated", and "if the evaluation of <send>'s arguments produces an error,
+   the Processor MUST discard the message without attempting to deliver it":
+   one error.execution carrying the send id, and — the error having been
+   raised while the element was processed — the block ends (W3C SCXML 4.9).
+   The id goes to `idlocation` first, so it is there even when a later
+   argument fails (test 183, 332). #}
+{% if action.idlocation and not action.native_idlocation %}
+            {
+                bool _idloc_ok = false;
+{{ se.lua_store_id_in_location(action.idlocation, send_id_c, '_idloc_ok') }}
+                if (!_idloc_ok) {
+                    {{ P }}_raise_platform_error_with_send_id(
+                        sm, {{ PU }}_EVENT_ERROR_EXECUTION, ERROR_REASON_LOCATION_INVALID,
+                        {{ reason("send_idlocation_failed", action.idlocation) }},
+                        {{ send_id_c }});
+                    return;
+                }
+            }
+{% endif %}
+{% if action.typeexpr %}
+            {
+                /* W3C SCXML 6.2 (test174): a type the platform does not
+                   support is the same error as one that cannot be
+                   evaluated. */
+                char _send_type_buf[256];
+                bool _send_type_ok;
+{{ se.lua_eval_to_string(action.typeexpr, '_send_type_buf', '256', '_send_type_ok') }}
+                if (!_send_type_ok) {
+                    {{ P }}_raise_platform_error_with_send_id(
+                        sm, {{ PU }}_EVENT_ERROR_EXECUTION, ERROR_REASON_EXPRESSION_FAILED,
+                        {{ reason("send_typeexpr_unevaluated") }},
+                        {{ send_id_c }});
+                    return;
+                }
+                /* docs/adr/0090, section 4: an alias `_ioprocessors` files a
+                   processor under (`scxml`, `basichttp`) names that processor,
+                   read as its type URI by the one resolver the runtime holds;
+                   the event's origintype is the URI either way. */
+                const char *_send_type = sce_canonical_processor_type(_send_type_buf);
+{% if is_http %}
+                if (sce_text_compare(_send_type, SCE_BASIC_HTTP_EVENT_PROCESSOR_TYPE) != 0) {
+{% else %}
+                if (_send_type[0] != '\0'
+                    && sce_text_compare(_send_type, SCE_SCXML_EVENT_PROCESSOR_TYPE) != 0) {
+{% endif %}
+                    {{ P }}_raise_platform_error_with_send_id(
+                        sm, {{ PU }}_EVENT_ERROR_EXECUTION, ERROR_REASON_SEND_TYPE_UNSUPPORTED,
+                        {{ reason("send_typeexpr_unsupported") }},
+                        {{ send_id_c }});
+                    return;
+                }
+            }
+{% endif %}
+{% if action.native_event %}
+            /* The event's name is a string the machine computed from its own
+               fields (`Action::native_event`), no script engine asked. A name
+               that evaluates to nothing names no event, and an operation that
+               failed cannot be evaluated: either is the argument error. */
+            const char *_send_evt_name = "";
+            {
+                sce_forge_algorithm_failure_t sce_failure_ = {0};
+                _send_evt_name = {{ action.native_event }};
+                if (sce_failure_.failed) {
+                    _send_evt_name = "";
+                }
+            }
+            if (_send_evt_name[0] == '\0') {
+                {{ P }}_raise_platform_error_with_send_id(
+                    sm, {{ PU }}_EVENT_ERROR_EXECUTION, ERROR_REASON_EXPRESSION_FAILED,
+                    {{ reason("send_eventexpr_unevaluated") }},
+                    {{ send_id_c }});
+                return;
+            }
+{% elif action.eventexpr %}
+            /* W3C SCXML 6.2 (test172): an event name that evaluates to nothing
+               names no event — the same failure as one that does not
+               evaluate. */
+            char _send_evt_name[SCE_MAX_ID_LEN];
+            bool _send_evt_ok;
+{{ se.lua_eval_to_string(action.eventexpr, '_send_evt_name', 'sizeof(_send_evt_name)', '_send_evt_ok') }}
+            if (!_send_evt_ok || _send_evt_name[0] == '\0') {
+                {{ P }}_raise_platform_error_with_send_id(
+                    sm, {{ PU }}_EVENT_ERROR_EXECUTION, ERROR_REASON_EXPRESSION_FAILED,
+                    {{ reason("send_eventexpr_unevaluated") }},
+                    {{ send_id_c }});
+                return;
+            }
+{% endif %}
+{% if action.native_target %}
+            /* docs/adr/0005, decision 3: the target is a string the machine
+               computed from its own fields (`Action::native_target`), no script
+               engine asked, and the send goes only by a route the document
+               declared as `sce:targets`. A value in none of them names no route
+               this send may take — the buffer stays empty, which the table
+               `sce_classify_send_target` reads as an address nobody answers at,
+               error.communication (W3C SCXML C.1) — and an operation that
+               failed cannot be evaluated, the argument error. */
+            char _send_target_buf[SCE_MAX_URI_LEN];
+            _send_target_buf[0] = '\0';
+            {
+                sce_forge_algorithm_failure_t sce_failure_ = {0};
+                const char *_send_route = {{ action.native_target }};
+                if (sce_failure_.failed) {
+                    {{ P }}_raise_platform_error_with_send_id(
+                        sm, {{ PU }}_EVENT_ERROR_EXECUTION, ERROR_REASON_EXPRESSION_FAILED,
+                        {{ reason("send_targetexpr_unevaluated") }},
+                        {{ send_id_c }});
+                    return;
+                }
+                if ({% for entry in action.targets %}sce_text_compare(_send_route, "{{ entry | escape_c }}") == 0{% if not loop.last %} || {% endif %}{% endfor %}) {
+                    sce_copy_bounded_n(_send_target_buf, _send_route, sizeof(_send_target_buf));
+                }
+            }
+{% elif action.targetexpr %}
+            /* W3C SCXML 6.2 (test173): the target is computed now. A resolved
+               target can be an `_ioprocessors` location, so the buffer is
+               sized as a URI — at 64 bytes a session address was truncated
+               mid-string and matched nothing. */
+            char _send_target_buf[SCE_MAX_URI_LEN];
+            bool _send_target_ok;
+{{ se.lua_eval_to_string(action.targetexpr, '_send_target_buf', 'SCE_MAX_URI_LEN', '_send_target_ok') }}
+            if (!_send_target_ok) {
+                {{ P }}_raise_platform_error_with_send_id(
+                    sm, {{ PU }}_EVENT_ERROR_EXECUTION, ERROR_REASON_EXPRESSION_FAILED,
+                    {{ reason("send_targetexpr_failed") }},
+                    {{ send_id_c }});
+                return;
+            }
+{% if route == 'http' %}
+            /* A BasicHTTP send is the one route the table `sce_classify_send_target`
+               does not serve: it holds an http(s) URL to be no target of this
+               processor. Every other route is classified by that table below, so
+               a value it refuses (`!`, or one that names nothing) is refused there
+               once, by the same rule, and is not spelled a second time here. */
+            if (_send_target_buf[0] == '!') {
+                /* W3C SCXML 6.2 (test 159, 194): a target this processor
+                   cannot address is refused as a static one is. */
+                {{ P }}_raise_platform_error_with_send_id(
+                    sm, {{ PU }}_EVENT_ERROR_EXECUTION, ERROR_REASON_SEND_TARGET_INVALID,
+                    {{ reason("send_targetexpr_unaddressable") }},
+                    {{ send_id_c }});
+                return;
+            }
+            if (sce_send_target_names_nothing(_send_target_buf)) {
+                /* W3C SCXML C.1 (test496/test521): a target that names
+                   nothing is not reachable — error.communication, nothing
+                   delivered, the block ended. */
+                {{ P }}_raise_platform_error_with_send_id(
+                    sm, {{ PU }}_EVENT_ERROR_COMMUNICATION, ERROR_REASON_TARGET_UNREACHABLE,
+                    {{ reason("send_targetexpr_empty") }},
+                    {{ send_id_c }});
+                return;
+            }
+            if (sce_text_compare_n(_send_target_buf, "http://", 7) != 0 &&
+                sce_text_compare_n(_send_target_buf, "https://", 8) != 0) {
+                /* W3C SCXML C.2: BasicHTTP resolved a target that is not an
+                   http(s) URL (`SendHelper::isHttpTarget`). */
+                {{ P }}_raise_platform_error_with_send_id(
+                    sm, {{ PU }}_EVENT_ERROR_COMMUNICATION, ERROR_REASON_HTTP_TARGET_INVALID,
+                    {{ reason("send_http_target_not_url") }},
+                    {{ send_id_c }});
+                return;
+            }
+{% endif %}
+{% endif %}
+{% if action.native_delay_us %}
+            /* docs/adr/0134: the wait is the microseconds the machine computed
+               from its own fields (`Action::native_delay_us`), an integer joined
+               to its unit from the integer, any other delay its text read by the
+               same duration reader, in the clock's microseconds; an operation
+               that fails, and a value that is not a CSS2 time, are both the
+               argument error: nothing is scheduled under some default wait. */
+            uint64_t _send_delay_us = 0u;
+            {
+                sce_forge_algorithm_failure_t sce_failure_ = {0};
+                const sce_delay_t _send_delay = {{ action.native_delay_us }};
+                if (sce_failure_.failed || !_send_delay.is_time) {
+                    {{ P }}_raise_platform_error_with_send_id(
+                        sm, {{ PU }}_EVENT_ERROR_EXECUTION, sce_failure_.failed ? ERROR_REASON_EXPRESSION_FAILED : ERROR_REASON_SEND_DELAY_INVALID,
+                        sce_failure_.failed ? {{ reason("send_delayexpr_unevaluated") }}
+                                            : {{ reason("send_delayexpr_not_time") }},
+                        {{ send_id_c }});
+                    return;
+                }
+                _send_delay_us = _send_delay.us;
+            }
+{% elif action.delayexpr %}
+            /* W3C SCXML 6.2 (test175): the wait is named by an expression
+               evaluated now and read by the one duration reader every engine
+               shares (ARCHITECTURE.md, "Durations"). An expression that
+               fails, and a value that is not a CSS2 time, are both the
+               argument error: nothing is scheduled under some default wait. */
+            uint64_t _send_delay_us;
+            bool _send_delay_evaluated;
+            bool _send_delay_is_time;
+{{ se.lua_eval_delayexpr(action.delayexpr, '_send_delay_us', '_send_delay_evaluated', '_send_delay_is_time') }}
+            if (!_send_delay_evaluated || !_send_delay_is_time) {
+                {{ P }}_raise_platform_error_with_send_id(
+                    sm, {{ PU }}_EVENT_ERROR_EXECUTION, _send_delay_evaluated ? ERROR_REASON_SEND_DELAY_INVALID : ERROR_REASON_EXPRESSION_FAILED,
+                    _send_delay_evaluated ? {{ reason("send_delayexpr_not_time") }}
+                                          : {{ reason("send_delayexpr_unevaluated") }},
+                    {{ send_id_c }});
+                return;
+            }
+{% endif %}
+{# The wait in the clock's microseconds, the delay's own count: the clock
+   counts what a delay is read to, so no rounding stands between them
+   (ARCHITECTURE.md, "Durations"; docs/adr/0134). #}
+{% set delay_c = '_send_delay_us' if action.delayexpr else '((uint64_t)' ~ (action.delay_us | default(0, true)) ~ 'u)' %}
+{# ── The refusals a build-time value decides ── W3C SCXML 6.2: a type or a
+   target the processor cannot use is one of the element's own arguments, so
+   it is refused before the payload is read — one error, nothing delivered,
+   the block ended. Refused after the payload, a failing <param> or
+   <content expr> raised its own error first and the element cost two. #}
+{% if action.send_type_unsupported %}
+            /* W3C SCXML 6.2 (test199): the accepted set is decided once, in
+               `host_processor_analyzer::is_supported_send_type`, and read
+               here. */
+            {{ P }}_raise_platform_error_with_send_id(
+                sm, {{ PU }}_EVENT_ERROR_EXECUTION, ERROR_REASON_SEND_TYPE_UNSUPPORTED,
+                {{ reason("send_type_unsupported", action.send_type) }},
+                {{ send_id_c }});
+            return;
+{% if flow is not none %}
+{% set flow.ended = true %}
+{% endif %}
+{% elif action.target_unsupported %}
+            /* W3C SCXML 6.2.4 (test159, 194, 332): a target this processor
+               cannot address — `Action::target_unsupported`, decided once at
+               build time — the send id riding on the error. */
+            {{ P }}_raise_platform_error_with_send_id(
+                sm, {{ PU }}_EVENT_ERROR_EXECUTION, ERROR_REASON_SEND_TARGET_INVALID,
+                {{ reason("send_target_unaddressable", action.target) }},
+                {{ send_id_c }});
+            return;
+{% if flow is not none %}
+{% set flow.ended = true %}
+{% endif %}
+{% elif is_http and not action.target and not action.targetexpr %}
+            /* W3C SCXML C.2 (test577): BasicHTTP names no target to post to. */
+            {{ P }}_raise_platform_error_with_send_id(
+                sm, {{ PU }}_EVENT_ERROR_COMMUNICATION, ERROR_REASON_HTTP_TARGET_INVALID,
+                {{ reason("send_http_target_absent") }},
+                {{ send_id_c }});
+            return;
+{% if flow is not none %}
+{% set flow.ended = true %}
+{% endif %}
+{% elif names_no_invocation %}
+            /* W3C SCXML C.1 + 6.4: no invocation of this document is called
+               "{{ static_target[2:] }}", so the target reaches
+               nobody: error.communication, nothing delivered, the block
+               ended. */
+            {{ P }}_raise_platform_error_with_send_id(
+                sm, {{ PU }}_EVENT_ERROR_COMMUNICATION, ERROR_REASON_TARGET_UNREACHABLE,
+                {{ reason("send_target_no_invocation", static_target) }},
+                {{ send_id_c }});
+            return;
+{% if flow is not none %}
+{% set flow.ended = true %}
+{% endif %}
+{% else %}
+{{ send_param_failed_open(action) }}
+{% if route == 'http' %}
+{# W3C SCXML C.2 + 6.2.4: a BasicHTTP send is one more act the machine hands
+   a request to — the arguments `send_lowered` evaluated above (the target in
+   `_send_target_buf`, the wait in `delay_c`) and the pairs and text the arm
+   below reads. Immediate, the request goes straight to the machine's own
+   HTTP client; delayed, it waits in the queue every delayed send waits in
+   and the deadline hands it there, so the POST is built and made in ONE
+   place whichever way it arrives. The body is the form the `<param>`s and
+   namelist name, or the `<content>` text — a `<content expr>` is evaluated
+   here, once, only when no form is being built, as the body has always
+   followed. #}
+{% if action.native_content_value and not (action.event or action.params or action.namelist) %}
+            /* W3C SCXML C.2 + 5.10: the `<content expr>` body, a value of the
+               machine's own fields (`Action::native_content_value`), shipped as
+               text/plain. */
+            /* docs/adr/0086, section 8.5 (d): written into the machine's own
+               scratch, which `_http_content` then views. */
+            const char *_http_content = "";
+{{ send_native_content(action, csym_prefix, model.name, false, '_http_content') }}
+{% elif action.contentexpr and not (action.event or action.params or action.namelist) %}
+            /* W3C SCXML C.2 + 5.10: dynamic `<content expr=...>` body,
+               shipped as text/plain. An expression that fails raises
+               error.execution and ends the block (W3C SCXML 5.10). */
+            char _http_content[1024];
+            bool _http_content_ok = false;
+{{ se.lua_eval_to_string(action.contentexpr, "_http_content", "1024", "_http_content_ok") }}
+            if (!_http_content_ok) {
+                {{ P }}_raise_platform_error_with_send_id(
+                    sm, {{ PU }}_EVENT_ERROR_EXECUTION, ERROR_REASON_EXPRESSION_FAILED,
+                    {{ reason("send_contentexpr_failed") }},
+                    {{ send_id_c }});
+                return;
+            }
+{% endif %}
+{{ host_send_arm(action, '"http://www.w3.org/TR/scxml/#BasicHTTPEventProcessor"',
+                 resolved_target=('_send_target_buf' if action.targetexpr else none),
+                 resolved_delay=(delay_c if has_delay else none),
+                 basic_http=true,
+                 content_buf=('_http_content' if ((action.contentexpr or action.native_content_value) and not (action.event or action.params or action.namelist)) else none)) }}
+{% else %}
+{% set dynamic_mesh = route == 'dynamic' and 'sce:mesh' in (model.host_processor_types or []) and not action.typeexpr %}
+{% if dynamic_mesh %}
+            if (sce_is_mesh_target(_send_target_buf)) {
+                /* SCE_MESH.md §mesh-19: the evaluated target names a Mesh
+                   peer, so the send goes to the host's Mesh router as a
+                   literal `#peer` does — the build could not lower it,
+                   because the peer is only named now. The arguments already
+                   evaluated are handed over rather than read again. A
+                   `typeexpr` makes the processor a run-time choice, which
+                   `may_name_a_mesh_peer` excludes on every backend. */
+{{ host_send_arm(action, 'SCE_MESH_PROCESSOR_TYPE', '_send_target_buf', '_send_evt_name' if action.eventexpr else none, delay_c if has_delay else none) }}
+            } else
+{% endif %}
+            {
+{# ── The payload ── W3C SCXML 5.10: evaluated once, into `_ed`, which every
+   delivery below reads. #}
+{% if action.params or action.namelist %}
+{{ send_payload_json(action.params, action.namelist, csym_prefix, model.name) }}
+{% elif action.content or action.contentexpr or action.native_content_value %}
+{{ send_content_json(action, csym_prefix, model.name) }}
+{% endif %}
+{# ── The delivery ── #}
+{% if route == 'parent' and has_delay %}
+                /* W3C SCXML 6.2 + 6.4 (test187): delayed to the parent. It
+                   waits in this child's own queue, so a session that
+                   terminates first drops it — the entry the parent's queue
+                   would otherwise hold past the child's end. The payload
+                   rides on the entry, as it would on the send made now. */
+                scheduled_push_routed(sm, sce_clock_deadline(sched_now_us(sm), {{ delay_c }}),
+                                      {{ PU }}_SCHED_ROUTE_PARENT, {{ PU }}_EVENT_NONE,
+                                      {{ event_name_c }}, NULL, {{ send_id_c }}{{ scheduled_payload_arg(has_payload) }});
+{% elif route == 'parent' %}
+                /* W3C SCXML 6.4 (test191, 233, 338): to the invoking parent,
+                   carrying the payload; the parent's shim names this child's
+                   invoke id on the event, and writes its origin from this
+                   session's id (docs/adr/0090, section 2). */
+                if (sm->parent_dispatch != NULL) {
+                    sm->parent_dispatch(sm->parent_sm, {{ event_name_c }}, sm->invoke_id, sm->session_id, {% if has_payload %}_ed{% else %}NULL{% endif %});
+                } else if (sm->parent_sm == NULL) {
+                    /* W3C SCXML C.1: started by its host through `_init`,
+                       not by an `<invoke>`, so `#_parent` reaches nobody:
+                       error.communication, nothing delivered, the block
+                       ended (4.9). A parent that cancelled this session
+                       cleared only `parent_dispatch` (test252), and that
+                       send is dropped, not reported. */
+                    {{ P }}_raise_platform_error_with_send_id(
+                        sm, {{ PU }}_EVENT_ERROR_COMMUNICATION, ERROR_REASON_TARGET_UNREACHABLE,
+                        {{ reason("send_parent_absent") }},
+                        {{ send_id_c }});
+                    return;
+                }
+{% elif route == 'child' and has_delay %}
+                /* W3C SCXML 6.2.4 + 6.4: delayed to an invoked child. Whether
+                   it is still running is judged when the entry comes due; if
+                   not, this session hears error.communication then (C.1). */
+                scheduled_push_routed(sm, sce_clock_deadline(sched_now_us(sm), {{ delay_c }}),
+                                      {{ PU }}_SCHED_ROUTE_INVOCATION, {{ PU }}_EVENT_NONE,
+                                      {{ event_name_c }}, "{{ child_ns.invoke.invoke_id | escape_c }}",
+                                      {{ send_id_c }}{{ scheduled_payload_arg(has_payload) }});
+{% elif route == 'child' %}
+{{ send_to_child(action, child_ns.invoke, event_name_c, meta_send_id, has_payload) }}
+{% elif route == 'internal' and has_delay %}
+                /* W3C SCXML 6.2.4 + C.1: delayed to `#_internal` — the event
+                   joins this session's internal queue when due; the delay
+                   does not make it an external event. */
+{{ send_schedule_here(action, PU ~ '_SCHED_ROUTE_INTERNAL', delay_c, send_id_c, has_payload) }}
+{% elif route == 'internal' %}
+                /* W3C SCXML C.1 (test189): `#_internal` is this session's
+                   internal queue, and the event carries its payload there as
+                   an external send does. */
+{{ send_raise_here(action, P ~ '_raise', meta_send_id, has_payload) }}
+{% elif route == 'dynamic' or route == 'session' %}
+{# The value routed: the one a `targetexpr` evaluated to, or the written target
+   that names a session, and the words a refusal of it is said in. #}
+{% set target_c = '_send_target_buf' if route == 'dynamic' else '"' ~ (static_target | escape_c) ~ '"' %}
+{% set unreachable_reason = reason("send_targetexpr_unreachable") if route == 'dynamic' else reason("send_target_unreachable", static_target) %}
+                /* W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is
+                   routed as the same value written in `target` is, at once or
+                   after the delay, by the table `sce_classify_send_target`
+                   holds (C++ `SendHelper::classifyTarget`). A written target
+                   that names a session by its id (`#_scxml_<id>`, the bare
+                   prefix naming this session, test 190, or a published
+                   location) is routed by it too, so it reaches this session,
+                   the parent or a running child as the value computed does. A
+                   session or an invocation that is not running now is
+                   reported now. */
+                {
+                    const char *_send_target_id = NULL;
+                    char _send_target_session[SCE_MAX_SESSION_ID_LEN];
+                    sce_send_target_kind_t _send_target_kind = sce_classify_send_target(
+                        {{ target_c }}, sm->session_id, _send_target_session, sizeof(_send_target_session),
+                        &_send_target_id);
+{% if model.may_address_parent %}
+                    /* §scxml-C-1: the location the session that invoked this
+                       one publishes is a target, as `#_parent` is: the address a
+                       reply to an event the parent sent goes to (docs/adr/0090). */
+                    if (_send_target_kind == SCE_SEND_TARGET_SESSION && sm->parent_session_id != NULL &&
+                        sce_text_compare(_send_target_id, sm->parent_session_id) == 0) {
+                        _send_target_kind = SCE_SEND_TARGET_PARENT;
+                    }
+{% endif %}
+                    switch (_send_target_kind) {
+                    case SCE_SEND_TARGET_INTERNAL:
+{% if has_delay %}
+{{ send_schedule_here(action, PU ~ '_SCHED_ROUTE_INTERNAL', delay_c, send_id_c, has_payload) }}
+{% else %}
+{{ send_raise_here(action, P ~ '_raise', meta_send_id, has_payload) }}
+{% endif %}
+                        break;
+                    case SCE_SEND_TARGET_SELF:
+{% if has_delay %}
+{{ send_schedule_here(action, PU ~ '_SCHED_ROUTE_EXTERNAL', delay_c, send_id_c, has_payload) }}
+{% else %}
+{{ send_raise_here(action, P ~ '_raise_external', meta_send_id, has_payload) }}
+{% endif %}
+                        break;
+{% if model.may_address_parent %}
+                    case SCE_SEND_TARGET_PARENT:
+                        /* W3C SCXML C.1: a session nothing invoked has no
+                           parent to reach, delayed or not — reported when the
+                           send is made, as a session target is. The rule is
+                           the literal `#_parent` arm's: no parent at all
+                           (`parent_sm` NULL) is reported; a parent that
+                           cancelled this session cleared only the dispatch
+                           pointer (test252), and that send is dropped. */
+                        if (sm->parent_dispatch == NULL) {
+                            if (sm->parent_sm == NULL) {
+                                {{ P }}_raise_platform_error_with_send_id(
+                                    sm, {{ PU }}_EVENT_ERROR_COMMUNICATION, ERROR_REASON_TARGET_UNREACHABLE,
+                                    {{ reason("send_targetexpr_parent_absent") if route == 'dynamic' else unreachable_reason }},
+                                    {{ send_id_c }});
+                                return;
+                            }
+                            break;
+                        }
+{% if has_delay %}
+                        scheduled_push_routed(sm, sce_clock_deadline(sched_now_us(sm), {{ delay_c }}),
+                                              {{ PU }}_SCHED_ROUTE_PARENT, {{ PU }}_EVENT_NONE,
+                                              {{ event_name_c }}, NULL, {{ send_id_c }}{{ scheduled_payload_arg(has_payload) }});
+{% else %}
+                        sm->parent_dispatch(sm->parent_sm, {{ event_name_c }}, sm->invoke_id, sm->session_id, {% if has_payload %}_ed{% else %}NULL{% endif %});
+{% endif %}
+                        break;
+{% endif %}
+{% if model.invokes | scxml_family | list %}
+                    case SCE_SEND_TARGET_INVOCATION:
+                    case SCE_SEND_TARGET_SESSION: {
+                        /* W3C SCXML 6.4 + C.1: `#_<invokeid>` names the invocation,
+                           reached while it runs; a session — its `#_scxml_<id>` or
+                           its published location — names the invocation whose
+                           child it is. The two are kept apart: an invoke id is
+                           no session id, so `#_scxml_<invokeid>` reaches no one. */
+                        const char *_send_invoke = NULL;
+                        if (_send_target_id != NULL) {
+                            if (_send_target_kind == SCE_SEND_TARGET_INVOCATION) {
+                                _send_invoke = invocation_is_running(sm, _send_target_id) ? _send_target_id : NULL;
+                            } else {
+                                _send_invoke = invocation_of_session(sm, _send_target_id);
+                            }
+                        }
+                        if (_send_invoke != NULL) {
+{% if has_delay %}
+                            scheduled_push_routed(sm, sce_clock_deadline(sched_now_us(sm), {{ delay_c }}),
+                                                  {{ PU }}_SCHED_ROUTE_INVOCATION, {{ PU }}_EVENT_NONE,
+                                                  {{ event_name_c }}, _send_invoke,
+                                                  {{ send_id_c }}{{ scheduled_payload_arg(has_payload) }});
+{% else %}
+                            sce_forwarded_event_t _send_fwd;
+                            memset(&_send_fwd, 0, sizeof(_send_fwd));
+                            sce_copy_bounded_id(_send_fwd.name, {{ event_name_c }});
+{% if has_payload %}
+                            _send_fwd.data = _ed;
+{% endif %}
+{% if meta_send_id %}
+                            sce_copy_bounded_id(_send_fwd.send_id, {{ meta_send_id }});
+{% endif %}
+                            sce_event_stamp_session(&_send_fwd.origin, &_send_fwd.from_session, sm->session_id);
+                            (void)deliver_to_invocation(sm, _send_invoke, &_send_fwd);
+{% endif %}
+                            break;
+                        }
+                        {{ P }}_raise_platform_error_with_send_id(
+                            sm, {{ PU }}_EVENT_ERROR_COMMUNICATION, ERROR_REASON_TARGET_UNREACHABLE,
+                            {{ unreachable_reason }},
+                            {{ send_id_c }});
+                        return;
+                    }
+{% endif %}
+                    case SCE_SEND_TARGET_UNREACHABLE:
+{% if not model.may_address_parent %}
+                    case SCE_SEND_TARGET_PARENT:
+{% endif %}
+{% if not (model.invokes | scxml_family | list) %}
+                    case SCE_SEND_TARGET_INVOCATION:
+                    case SCE_SEND_TARGET_SESSION:
+{% endif %}
+                        (void)_send_target_id;
+                        {{ P }}_raise_platform_error_with_send_id(
+                            sm, {{ PU }}_EVENT_ERROR_COMMUNICATION, ERROR_REASON_TARGET_UNREACHABLE,
+                            {{ unreachable_reason }},
+                            {{ send_id_c }});
+                        return;
+                    default:
+                        /* SCE_SEND_TARGET_UNSUPPORTED, and a Mesh peer this
+                           machine has no router for. */
+                        {{ P }}_raise_platform_error_with_send_id(
+                            sm, {{ PU }}_EVENT_ERROR_EXECUTION, ERROR_REASON_SEND_TARGET_INVALID,
+                            {{ reason("send_targetexpr_not_target") if route == 'dynamic' else reason("send_target_unaddressable", static_target) }},
+                            {{ send_id_c }});
+                        return;
+                    }
+                }
+{% elif has_delay %}
+                /* W3C SCXML 6.2: delayed to this session. The payload is
+                   stored on the entry as the JSON its event will carry, so
+                   `_tick` raises the event with it and nothing can take it in
+                   between. */
+{{ send_schedule_here(action, PU ~ '_SCHED_ROUTE_EXTERNAL', delay_c, send_id_c, has_payload) }}
+{% else %}
+                /* W3C SCXML 6.2 (test189): a send with no target — or one
+                   naming this session — goes on this session's external
+                   queue. */
+{{ send_raise_here(action, P ~ '_raise_external', meta_send_id, has_payload) }}
+{% endif %}
+            }
+{% endif %}{# the BasicHTTP post, or every other delivery #}
+{{ send_param_failed_close(action) }}
+{% endif %}{# the build-time refusals #}
+{% endif %}{# a delivery with no route #}
+{%- endmacro %}
+{#- §scxml-5.10: the payload argument a scheduled entry takes — `_ed`
+    when the send carries one; present only on a machine whose entries hold a
+    payload: one with a script engine, or one whose document sends a delayed
+    payload of its own (`has_delayed_send_payload`). -#}
+{% macro scheduled_payload_arg(has_payload) -%}
+{%- if model.needs_script_engine or model.has_delayed_send_payload %}, {% if has_payload %}_ed{% else %}NULL{% endif %}{% endif -%}
+{%- endmacro %}
+{#- W3C SCXML 6.2.4: schedule the event into one of this session's own
+    queues — `route_c` names which — carrying the payload `_ed` holds. An
+    evaluated event name no transition of this document can match is
+    scheduled nowhere, as the immediate `send_raise_here` delivers it
+    nowhere. -#}
+{% macro send_schedule_here(action, route_c, delay_c, send_id_c, has_payload) %}
+{% set P = csym_prefix ~ model.name %}
+{% set PU = csym_prefix | upper ~ model.name | upper %}
+                {
+{% if action.eventexpr %}
+                    /* W3C SCXML 3.12.1 + 5.10: the event the document's names
+                       resolve the computed name to, and the name it is told it
+                       arrived under when its member is not called that. */
+                    {{ P }}_event_t _send_delayed = {{ PU }}_EVENT_NONE;
+                    char _send_arrival[SCE_MAX_ID_LEN];
+                    if ({{ P }}_arrive(_send_evt_name, sce_text_length(_send_evt_name), &_send_delayed, _send_arrival)) {
+                        scheduled_push_routed(sm, sce_clock_deadline(sched_now_us(sm), {{ delay_c }}), {{ route_c }},
+                                              _send_delayed, _send_arrival[0] != '\0' ? _send_evt_name : NULL, NULL,
+                                              {{ send_id_c }}{{ scheduled_payload_arg(has_payload) }});
+                    }
+{% else %}
+                    scheduled_push_routed(sm, sce_clock_deadline(sched_now_us(sm), {{ delay_c }}), {{ route_c }},
+                                          {{ PU }}_EVENT_{{ action.event | to_c11_upper_ident }}, NULL, NULL,
+                                          {{ send_id_c }}{{ scheduled_payload_arg(has_payload) }});
+{% endif %}
+                }
+{%- endmacro %}
+{#- W3C SCXML 6.2 / C.1: deliver the event into one of this session's own
+    queues through `raise_fn`, carrying the payload `_ed` holds. An evaluated
+    event name no transition of this document can match is delivered
+    nowhere, as on every other generated backend. -#}
+{% macro send_raise_here(action, raise_fn, meta_send_id, has_payload) %}
+                {
+                    {{ csym_prefix }}{{ model.name }}_event_with_meta_t _send_evt;
+                    memset(&_send_evt, 0, sizeof(_send_evt));
+{% if action.eventexpr %}
+                    /* W3C SCXML 3.12.1 + 5.10: the event the document's names
+                       resolve the computed name to; `_send_evt.name` is left
+                       holding the whole name when its member is not called that. */
+                    const bool _send_evt_matched = {{ csym_prefix }}{{ model.name }}_arrive(
+                        _send_evt_name, sce_text_length(_send_evt_name), &_send_evt.event, _send_evt.name);
+{% else %}
+                    _send_evt.event = {{ csym_prefix | upper }}{{ model.name | upper }}_EVENT_{{ action.event | to_c11_upper_ident }};
+{% endif %}
+{% if meta_send_id %}
+                    /* W3C SCXML 5.10.1 (test351, 183): the id the author
+                       could know rides on the event. */
+                    sce_copy_bounded_id(_send_evt.send_id, {{ meta_send_id }});
+{% endif %}
+{% if has_payload %}
+                    /* A view of the payload, which the queue copies. */
+                    _send_evt.data = _ed;
+{% endif %}
+{% if raise_fn == csym_prefix ~ model.name ~ '_raise_external' %}
+                    /* docs/adr/0090, section 2: the SCXML processor writes the
+                       pair of this session, the sender, where it builds the
+                       event. One on the internal queue is an internal event,
+                       whose origin it leaves blank (§scxml-5.10.1). */
+                    sce_event_stamp_session(&_send_evt.origin, &_send_evt.from_session, sm->session_id);
+{% endif %}
+{% if action.eventexpr %}
+                    if (_send_evt_matched) {
+                        {{ raise_fn }}(sm, &_send_evt);
+                    }
+{% else %}
+                    {{ raise_fn }}(sm, &_send_evt);
+{% endif %}
+                }
+{%- endmacro %}
+{#- W3C SCXML 6.4: deliver the event to the invocation `invoke_info` names,
+    carrying the payload, through the child's forwarded-event door — the one
+    that takes `_event` fields — rather than the by-name one, which takes a
+    name alone and so dropped every payload a parent sent. The slot it lands
+    in is found by `deliver_to_invocation`, the door a delayed send's due
+    entry uses too. With `report_missing`, an invocation that is not running
+    is not there to reach (W3C SCXML C.1): error.communication and the block
+    ends. -#}
+{% macro send_to_child(action, invoke_info, event_name_c, meta_send_id, has_payload, report_missing=true) %}
+                {
+                    sce_forwarded_event_t _send_fwd;
+                    memset(&_send_fwd, 0, sizeof(_send_fwd));
+                    sce_copy_bounded_id(_send_fwd.name, {{ event_name_c }});
+{% if has_payload %}
+                    /* A view of the payload, which the child copies. */
+                    _send_fwd.data = _ed;
+{% endif %}
+{% if meta_send_id %}
+                    sce_copy_bounded_id(_send_fwd.send_id, {{ meta_send_id }});
+{% endif %}
+                    /* docs/adr/0090, section 2: the child reads this session's
+                       pair as the event's origin. */
+                    sce_event_stamp_session(&_send_fwd.origin, &_send_fwd.from_session, sm->session_id);
+{% if report_missing %}
+                    if (!deliver_to_invocation(sm, "{{ invoke_info.invoke_id | escape_c }}", &_send_fwd)) {
+                        {{ csym_prefix }}{{ model.name }}_raise_platform_error_with_send_id(
+                            sm, {{ csym_prefix | upper }}{{ model.name | upper }}_EVENT_ERROR_COMMUNICATION, ERROR_REASON_TARGET_UNREACHABLE,
+                            {{ reason("send_target_invocation_stopped", action.target) }},
+                            {{ send_id_c_expr(action) }});
+                        return;
+                    }
+{% else %}
+                    (void)deliver_to_invocation(sm, "{{ invoke_info.invoke_id | escape_c }}", &_send_fwd);
+{% endif %}
+                }
+{%- endmacro %}
+{# `flow` is what the list the action is emitted into knows about its own end:
+   a `namespace(ended=false)` the caller binds, one per list — a block, a
+   branch of an <if>, a <foreach> body. An element the build has already
+   decided will raise — a `<send>` whose type, target or delay is refused, an
+   `<assign>` to a read-only location — ends the block with a `return` that no
+   condition guards, and sets `flow.ended` where it writes it. Nothing after
+   it can run (W3C SCXML 4.9: the error ends the block), so the caller emits
+   nothing more into the list — not the next element, and not the `break`
+   that closes a `case`. A macro does not see its caller's names, so the
+   namespace is passed in; `none` is a list that tracks nothing. The Go
+   templates follow the same rule (go/entry_exit_actions.go.jinja2). #}
+{% macro emit_action(action, in_foreach=false, foreach_depth=0, flow=none) %}
+{% if action.native_code %}
+        /* SCE Accepted Subset §2.15: <{{ action.type }}> lowered at build time; one that can fail ends its block itself. */
+        {{ action.native_code | to_in_predicate_c11(csym_prefix ~ model.name, model.history_states | list) }}
+{% elif action.type == 'raise' %}
+        {
+            /* W3C SCXML 4.2: <raise event="{{ action.event }}">, onto the
+               internal queue, processed after this block completes. */
+            {{ csym_prefix }}{{ model.name }}_event_with_meta_t evt;
+            memset(&evt, 0, sizeof(evt));
+            evt.event = {{ csym_prefix | upper }}{{ model.name | upper }}_EVENT_{{ action.event | to_c11_upper_ident }};
+            {{ csym_prefix }}{{ model.name }}_raise(sm, &evt);
+        }
+{% elif action.type == 'assign' %}
+        {
+            /* W3C SCXML 5.4: <assign location="{{ action.location }}" expr="{{ action.expr }}"> */
+{# The read-only set is decided once for every backend (`read_only_location`,
+   filters::READ_ONLY_LOCATIONS). #}
+{% if action.location is read_only_location %}
+            /* W3C SCXML 5.10: assignment to read-only system variable
+               '{{ action.location }}' is illegal — raise error.execution
+               and skip the lua chunk entirely so the system variable's
+               binding remains unchanged for the rest of the session.
+               The reserved list covers all four W3C 5.10 system vars:
+               `_sessionid` / `_name` / `_ioprocessors` are seeded once
+               in scriptengine.jinja2's lua_establish_session; `_event` is
+               re-bound by `set_current_event` on every dequeue and is
+               never user-writable. cpp `LuaEngine::setupSystemVariables`
+               + the protected-assign rejection path mirror this set.
+               The EVENT_ERROR_EXECUTION enum value is always present
+               whenever this path runs because <assign> sets
+               needs_script_engine, which injects "error.execution" into
+               model.events via analyzer.rs. */
+            {{ csym_prefix }}{{ model.name }}_raise_platform_error(
+                sm, {{ csym_prefix | upper }}{{ model.name | upper }}_EVENT_ERROR_EXECUTION, ERROR_REASON_LOCATION_INVALID,
+                {{ reason("assign_location_illegal", action.location) }});
+            return;  /* W3C 4.9: the error ends the block (and any <foreach> in it) */
+{% if flow is not none %}
+{% set flow.ended = true %}
+{% endif %}
+{% elif (not action.expr) and action.content %}
+            /* W3C SCXML 5.4.2: `<assign location="{{ action.location }}">` with
+               in-line children. The children "provide an in-line specification
+               of the legal data value ... to be inserted into the data model at
+               the specified location" — the same reading `<data>` content gets,
+               so `to_lua_assign_content` makes it, once, for every backend.
+               This line used to quote the text unconditionally, which was right
+               for the serialised XML of test530 and wrong for everything else:
+               `<assign location="v">21</assign>` reached the datamodel as the
+               string "21" and a `cond="v == 21"` guarding it was false. */
+            if (luaL_dostring(sm->L,
+                "{{ action.location | to_lua_location | escape_c }} = ({{ action.content | to_lua_assign_content | escape_c }})") != 0) {
+                lua_pop(sm->L, 1);
+                {{ csym_prefix }}{{ model.name }}_raise_platform_error(
+                    sm, {{ csym_prefix | upper }}{{ model.name | upper }}_EVENT_ERROR_EXECUTION, ERROR_REASON_ASSIGNMENT_FAILED,
+                    {{ reason("assign_failed", action.location) }});
+                return;  /* W3C 4.9: the error ends the block (and any <foreach> in it) */
+            }
+{% else %}
+{{ se.lua_assign(action.location, action.expr) }}
+{% endif %}
+        }
+{% elif action.type == 'foreach' and action.native_loop %}
+        /* W3C SCXML 4.6: <foreach array="{{ action.array }}" item="{{ action.item }}"{% if action.index %} index="{{ action.index }}"{% endif %}>, a native loop over a copy of a sce-static list. A body element that raised its own error leaves the block from inside the loop, which ends the block that holds the <foreach> (§scxml-4.9). */
+        {{ action.native_loop }} {
+            {{ action.native_loop_prologue }}
+{# The body is a list of its own (`flow`): an element in it that ends the
+   block unconditionally ends what the body emits, and not the list the
+   <foreach> is in — the loop may run no times. #}
+{% set body_flow = namespace(ended=false) %}
+{% for sub in action.actions %}
+{% if not body_flow.ended %}
+            {{ emit_action(sub, true, foreach_depth + 1, body_flow) }}
+{% endif %}
+{% endfor %}
+        }
+{% elif action.type == 'foreach' %}
+        {
+            /* W3C SCXML 4.6: <foreach array="{{ action.array }}" item="{{ action.item }}"{% if action.index %} index="{{ action.index }}"{% endif %}> */
+{% if not action.array or not action.item %}
+            /* W3C SCXML 4.6: missing required `array` or `item` attribute — raise
+               error.execution and skip the body entirely (the body's executable
+               content must NEVER run on an ill-formed foreach). Detected at
+               codegen time because the parser preserves empty attributes verbatim
+               (`unwrap_or("")` in parser.rs); runtime non-table check on a valid
+               array expression that evaluates to a non-list is a separate path
+               that lands with the first fixture forcing it. The
+               EVENT_ERROR_EXECUTION enum value is always present whenever this
+               emit path runs because <foreach> sets needs_script_engine, which
+               injects "error.execution" into model.events via analyzer.rs's
+               apply_script_engine_implications. */
+            {{ csym_prefix }}{{ model.name }}_raise_platform_error(
+                sm, {{ csym_prefix | upper }}{{ model.name | upper }}_EVENT_ERROR_EXECUTION, ERROR_REASON_FOREACH_INVALID,
+                {{ reason("foreach_attribute_missing") }});
+{% elif action.actions and action.actions | length > 0 %}
+{# W3C SCXML 4.6: each nesting depth caches its collection under its own
+   Lua global, so an inner <foreach> neither overwrites nor clears the
+   array its enclosing one is still walking. #}
+{% set foreach_slot = '_sce_foreach_arr' ~ foreach_depth %}
+{{ se.lua_foreach_body_prologue(action.array, action.item, action.index, foreach_slot) }}
+            if (_sce_n < 0) {
+                /* W3C SCXML 4.6 + 5.4 (test457): `array` must satisfy
+                   `instanceof Array` (or be a table per cpp's empty-table
+                   fallback) — non-table values raise error.execution and
+                   stop subsequent actions in the enclosing entry/exit
+                   block (W3C 5.10). Mirrors cpp `ForeachHelper.h:158-195`
+                   `evaluateForeachArray` returning nullopt → caller raise.
+                   The `return;` terminates only the surrounding entry/exit
+                   block helper (axis I separation), so the next block
+                   still runs. */
+                {{ csym_prefix }}{{ model.name }}_raise_platform_error(
+                    sm, {{ csym_prefix | upper }}{{ model.name | upper }}_EVENT_ERROR_EXECUTION, ERROR_REASON_FOREACH_INVALID,
+                    {{ reason("foreach_not_array", action.array) }});
+                return;
+            }
+            for (int _i = 0; _i < _sce_n; ++_i) {
+{{ se.lua_foreach_body_iter(action.item, action.index, foreach_slot) }}
+                {% set body_flow = namespace(ended=false) %}
+                {% for sub in action.actions %}
+                {% if not body_flow.ended %}
+                {{ emit_action(sub, true, foreach_depth + 1, body_flow) }}
+                {% endif %}
+                {% endfor %}
+            }
+{{ se.lua_foreach_body_epilogue(foreach_slot) }}
+{% else %}
+{{ se.lua_foreach_no_body(action.array, action.item, action.index) }}
+{% endif %}
+        }
+{% elif action.type == 'send' %}
+        {
+            /* W3C SCXML 6.2: <send{% if action.event %} event="{{ action.event }}"{% endif %}{% if action.eventexpr %} eventexpr="{{ action.eventexpr }}"{% endif %}{% if action.target %} target="{{ action.target }}"{% endif %}{% if action.delay %} delay="{{ action.delay }}"{% endif %}> */
+            /* sce-scratch-activity: send */
+{% if action.native_idlocation %}
+            /* W3C SCXML 6.2.4: under `datamodel="sce-static"` the machine
+               generates the id and writes it to the variable `idlocation`
+               names before it reads any other argument
+               (`Action::native_idlocation`); that variable is then the id the
+               send is known by (`Action::native_sendid`), which every route
+               below reads as `_sce_send_id`. */
+            {{ action.native_idlocation }}
+            const char *_sce_send_id = {{ action.native_sendid }};
+            (void)_sce_send_id;
+{% elif action.idlocation and not action.id %}
+            /* W3C SCXML 6.2.4: the id the document is handed is generated now,
+               one per execution of the element, from the machine's own count. */
+            const char *_sce_send_id = sce_next_auto_send_id(&sm->auto_send_seq, sm->auto_send_id);
+            (void)_sce_send_id;
+{% endif %}
+{% if action.delay_invalid and not action.delayexpr %}
+            /* W3C SCXML 6.2: the written delay is not a CSS2 time
+               (ARCHITECTURE.md, "Durations"; the build decided it once). It
+               is known before anything is evaluated, so the send ends here
+               with the argument error, as it does on every engine. */
+            {{ csym_prefix }}{{ model.name }}_raise_platform_error_with_send_id(
+                sm, {{ csym_prefix | upper }}{{ model.name | upper }}_EVENT_ERROR_EXECUTION, ERROR_REASON_SEND_DELAY_INVALID,
+                {{ reason("send_delay_not_time") }},
+                {{ send_id_c_expr(action) }});
+            return;
+{% if flow is not none %}
+{% set flow.ended = true %}
+{% endif %}
+{% elif action.send_type_host_served %}
+            /* §scxml-6.2.5: "{{ action.send_type }}" is served by the HOST,
+               which declared it to this build. Dispatch rather than refuse.
+
+               One arm for every dimension, unlike its siblings below. Those
+               are narrow because the ENGINE has to interpret what the send
+               said — a target to route by, a delay to schedule, a payload to
+               shape for a queue. A host-served processor owns delivery, so
+               none of that is this engine's to interpret: every field
+               crosses as the text the author wrote and the handler decides
+               what it means. Splitting it per dimension would be six copies
+               of one hand-off.
+
+               Placed first in the chain for the reason the cpp and rust
+               templates place it first: the type decides the destination,
+               and falling through would ALSO enqueue the event locally, so
+               the document would see the act twice. */
+{{ send_param_failed_open(action) }}
+{{ host_send_arm(action, '"' ~ (action.send_type | escape_c) ~ '"') }}
+{{ send_param_failed_close(action) }}
+{% else %}
+{# Every other delivery, the BasicHTTP post included: it is one more act
+   `send_lowered` hands a request to, and the machine's own HTTP client makes
+   it (`_perform_basic_http`). #}
+{{ send_lowered(action, in_foreach, flow) }}
+{% endif %}
+        }
+{% elif action.type == 'if' %}
+{% set if_can_fail = (model.needs_script_engine and (not action.is_pure_in_predicate or (action.elseif_branches | rejectattr("is_pure_in_predicate") | list | length > 0))) or action.native_cond_fails or (action.elseif_branches | selectattr("native_cond_fails") | list | length > 0) %}
+{# Each branch is a list of its own (`flow`, `emit_action`). When the <if> has
+   an <else> and every branch ends the block unconditionally, whichever branch
+   the selection reaches ends it — a cond that failed only moves the selection
+   on — so the chain is itself the end of the block: the check of
+   `_if_cond_failed` that would follow it, and every element after the <if>,
+   could never run. `if_flow.ends` records it, and the chain is rendered first
+   (`if_chain`) so that the flag, which the conds write and nothing then
+   reads, is read once where it is declared: GCC and Clang report a variable
+   that is only ever set. #}
+{% set if_flow = namespace(ends=true) %}
+{% if not action.else_actions %}
+{% set if_flow.ends = false %}
+{% endif %}
+{% set then_flow = namespace(ended=false) %}
+{% set if_chain %}
+{% if action.native_cond %}
+            /* SCE Accepted Subset §2.15: the cond was lowered at build time. One
+               that can fail is the head of this `if`: it evaluates the cond, and
+               a cond that could not be evaluated is false with
+               `_if_cond_failed` set. */
+{% if action.native_cond_fails %}
+            {{ action.native_cond | to_in_predicate_c11(csym_prefix ~ model.name, model.history_states | list) }} {
+{% else %}
+            if ({{ action.native_cond | to_in_predicate_c11(csym_prefix ~ model.name, model.history_states | list) }}) {
+{% endif %}
+                {% for sub in action.then_actions %}
+                {% if not then_flow.ended %}
+                {{ emit_action(sub, in_foreach, foreach_depth, then_flow) }}
+                {% endif %}
+                {% endfor %}
+            }
+{% elif action.is_pure_in_predicate %}
+            /* W3C 5.9.2 pure In() predicate — native C lower via
+               `to_in_predicate_c11` (mirrors transition cond's pure-In branch).
+               Avoids both the dead `sm->L` reference (when the fixture is
+               otherwise lua-free) and a phantom lua trampoline (jinja2-inline). */
+            if ({{ action.cond | to_in_predicate_c11(csym_prefix ~ model.name, model.history_states | list) }}) {
+                {% for sub in action.then_actions %}
+                {% if not then_flow.ended %}
+                {{ emit_action(sub, in_foreach, foreach_depth, then_flow) }}
+                {% endif %}
+                {% endfor %}
+            }
+{% elif model.needs_script_engine %}
+            bool _if_pass;
+{{ se.lua_eval_guard(action.cond, '_if_pass', '_if_cond_failed', 'an <if>') }}
+            if (_if_pass) {
+                {% for sub in action.then_actions %}
+                {% if not then_flow.ended %}
+                {{ emit_action(sub, in_foreach, foreach_depth, then_flow) }}
+                {% endif %}
+                {% endfor %}
+            }
+{% else %}
+            /* W3C SCXML 4.3: decided at build time — this machine carries no
+               script engine, so the guard cannot be evaluated at run time and
+               does not need to be. The Lua arm below used to run here too,
+               emitting a state reference the header never declares. */
+            if ({{ 'true' if action.cond_constant else 'false' }}) {
+                {% for sub in action.then_actions %}
+                {% if not then_flow.ended %}
+                {{ emit_action(sub, in_foreach, foreach_depth, then_flow) }}
+                {% endif %}
+                {% endfor %}
+            }
+{% endif %}
+{% if not then_flow.ended %}
+{% set if_flow.ends = false %}
+{% endif %}
+{% for elif in action.elseif_branches %}
+{% set elif_flow = namespace(ended=false) %}
+            else {
+                /* W3C SCXML 4.3: <elseif cond="{{ elif.cond }}"> */
+{% if elif.native_cond %}
+{% if elif.native_cond_fails %}
+                {{ elif.native_cond | to_in_predicate_c11(csym_prefix ~ model.name, model.history_states | list) }} {
+{% else %}
+                if ({{ elif.native_cond | to_in_predicate_c11(csym_prefix ~ model.name, model.history_states | list) }}) {
+{% endif %}
+                    {% for sub in elif.actions %}
+                    {% if not elif_flow.ended %}
+                    {{ emit_action(sub, in_foreach, foreach_depth, elif_flow) }}
+                    {% endif %}
+                    {% endfor %}
+                }
+{% elif elif.is_pure_in_predicate %}
+                if ({{ elif.cond | to_in_predicate_c11(csym_prefix ~ model.name, model.history_states | list) }}) {
+                    {% for sub in elif.actions %}
+                    {% if not elif_flow.ended %}
+                    {{ emit_action(sub, in_foreach, foreach_depth, elif_flow) }}
+                    {% endif %}
+                    {% endfor %}
+                }
+{% elif model.needs_script_engine %}
+                bool _elif_pass;
+{{ se.lua_eval_guard(elif.cond, '_elif_pass', '_if_cond_failed', 'an <elseif>') }}
+                if (_elif_pass) {
+                    {% for sub in elif.actions %}
+                    {% if not elif_flow.ended %}
+                    {{ emit_action(sub, in_foreach, foreach_depth, elif_flow) }}
+                    {% endif %}
+                    {% endfor %}
+                }
+{% else %}
+                /* W3C SCXML 4.3: decided at build time — see the `<if>` arm. */
+                if ({{ 'true' if elif.cond_constant else 'false' }}) {
+                    {% for sub in elif.actions %}
+                    {% if not elif_flow.ended %}
+                    {{ emit_action(sub, in_foreach, foreach_depth, elif_flow) }}
+                    {% endif %}
+                    {% endfor %}
+                }
+{% endif %}
+{% if not elif_flow.ended %}
+{% set if_flow.ends = false %}
+{% endif %}
+{% endfor %}
+{% if action.else_actions %}
+{% set else_flow = namespace(ended=false) %}
+            else {
+                /* W3C SCXML 4.3: <else> */
+                {% for sub in action.else_actions %}
+                {% if not else_flow.ended %}
+                {{ emit_action(sub, in_foreach, foreach_depth, else_flow) }}
+                {% endif %}
+                {% endfor %}
+            }
+{% if not else_flow.ended %}
+{% set if_flow.ends = false %}
+{% endif %}
+{% endif %}
+{% for elif in action.elseif_branches %}
+            }
+{% endfor %}
+{% endset %}
+        {
+            /* W3C SCXML 4.3: <if cond="{{ action.cond }}"> */
+{% if if_can_fail %}
+            /* W3C SCXML 5.9.1 + 4.9: a cond that cannot be evaluated is false,
+               so the selection goes on; the <if> then ends its block, as any
+               element that raised does — every block is its own C function. */
+            bool _if_cond_failed = false;
+{% if if_flow.ends %}
+            (void)_if_cond_failed;  /* every branch ends the block, so no check reads it */
+{% endif %}
+{% endif %}
+{{ if_chain }}{% if if_can_fail and not if_flow.ends %}
+            if (_if_cond_failed) {
+                return;
+            }
+{% endif %}
+        }
+{% if if_flow.ends and flow is not none %}
+{% set flow.ended = true %}
+{% endif %}
+{% elif action.type == 'log' %}
+        /* W3C SCXML 4.7: <log{% if action.label %} label="{{ action.label }}"{% endif %}{% if action.expr %} expr="{{ action.expr }}"{% endif %}>
+           Logging is observable side-effect only — the W3C spec mandates no
+           statechart effect, just developer-facing output. Mirrors cpp
+           `actions/log.jinja2`: success path hands the evaluated expression
+           to the log seam (`_sce_log_write`, sce/log.h, the C11 equivalent of
+           cpp's `SCE_LOG_INFO`); evaluation failure writes an error line so
+           a fixture's log output remains diagnosable. `_event.raw` and
+           `_event.invokeid` route through the same Lua eval path — the
+           `set_current_event` helper binds both fields onto `_event` from
+           the dequeued event's record, so the script engine sees them like
+           any other `_event` member. */
+{% if action.expr %}
+{% if model.needs_script_engine %}
+        {
+            char _log_buf[256];
+            bool _log_ok;
+{{ se.lua_eval_to_string(action.expr, '_log_buf', '256', '_log_ok') }}
+            if (_log_ok) {
+                _sce_log_write(SCE_LOG_INFO, {{ log_label(action) }}, _log_buf, sce_text_length(_log_buf));
+            } else {
+                /* W3C SCXML 5.9: an expression that fails raises
+                   error.execution, and (W3C SCXML 4.9) the error ends the
+                   block — every block is its own C function. */
+                _sce_log_write(SCE_LOG_ERROR, "Failed to evaluate log expression",
+                               sizeof("Failed to evaluate log expression") - 1u, {{ action.expr | c_text_expr }},
+                               sce_text_length({{ action.expr | c_text_expr }}));
+                {{ csym_prefix }}{{ model.name }}_raise_platform_error(
+                    sm, {{ csym_prefix | upper }}{{ model.name | upper }}_EVENT_ERROR_EXECUTION, ERROR_REASON_EXPRESSION_FAILED,
+                    {{ reason("log_expr_failed") }});
+                return;
+            }
+        }
+{% else %}
+        /* No-datamodel fixtures cannot reference variables, so the expr is
+           necessarily a literal (string / numeric / constant arithmetic).
+           Mirrors cpp `actions/log.jinja2:19-21`'s no-script-engine path —
+           single-quote → double-quote substitution turns SCXML's JS-style
+           `'hello'` into a valid C string literal, then hands it to the log
+           seam. Spec-mirror parity per `feedback_spec_mirror_parity.md`: emit
+           the cpp shape 1:1 even without a current corpus fixture forcing
+           the path, so the first MCU/null-datamodel consumer sees aligned
+           behaviour with cpp. */
+        _sce_log_write(SCE_LOG_INFO, {{ log_label(action) }}, {{ action.expr | replace("'", '"') }},
+                       sce_text_length({{ action.expr | replace("'", '"') }}));
+{% endif %}
+{% elif action.label %}
+        _sce_log_write(SCE_LOG_INFO, {{ log_label(action) }}, NULL, 0u);
+{% endif %}
+{% elif action.type == 'cancel' %}
+        /* W3C SCXML 6.3: <cancel{% if action.sendid %} sendid="{{ action.sendid }}"{% endif %}{% if action.sendidexpr %} sendidexpr="{{ action.sendidexpr }}"{% endif %}>
+           remove every entry from the scheduled queue whose send_id matches
+           the cancel target. cpp `actions/cancel.jinja2` calls
+           `engine.cancelEvent(...)` which routes through PullScheduler;
+           C11 inlines a stack-buffer compaction in `scheduled_cancel` per
+           Static `sendid` ships as a literal string at codegen time;
+           dynamic `sendidexpr` evaluates the expression via
+           `lua_eval_to_string` (consumer-agnostic to-string helper) and
+           passes the resulting buffer to the same helper, mirroring cpp's
+           script-engine path (`scriptEngine.evaluateExpression` +
+           `ScriptResultUtils::resultToString`). No else arm — the
+           SCXML parser (sce-build/src/parser.rs cancel branch, wire
+           `validation/require-either`) hard-rejects the empty-shape
+           `<cancel/>` (no sendid, no sendidexpr) per W3C 6.3, so the
+           codegen never sees that shape. Mirrors cpp/rust/go/kotlin
+           `cancel.jinja2`. */
+{% if action.sendid %}
+        scheduled_cancel(sm, "{{ action.sendid | escape_c }}");
+{% elif action.native_sendid %}
+        {
+            /* `datamodel="sce-static"`: the id is a string the machine computed
+               from its own fields (`Action::native_sendid`), no script engine
+               asked. An id no send holds cancels nothing; an operation that
+               failed cannot be evaluated, which raises error.execution and ends
+               the block. */
+            sce_forge_algorithm_failure_t sce_failure_ = {0};
+            const char *_cancel_id = {{ action.native_sendid }};
+            if (sce_failure_.failed) {
+                {{ csym_prefix }}{{ model.name }}_raise_platform_error(
+                    sm, {{ csym_prefix | upper }}{{ model.name | upper }}_EVENT_ERROR_EXECUTION, ERROR_REASON_EXPRESSION_FAILED,
+                    {{ reason("cancel_sendidexpr_failed") }});
+                return;
+            }
+            scheduled_cancel(sm, _cancel_id);
+        }
+{% elif action.sendidexpr %}
+        {
+            char _cancel_buf[64];
+            bool _cancel_ok;
+{{ se.lua_eval_to_string(action.sendidexpr, '_cancel_buf', '64', '_cancel_ok') }}
+            if (_cancel_ok) {
+                scheduled_cancel(sm, _cancel_buf);
+            } else {
+                /* W3C SCXML 5.9: a sendidexpr that fails raises
+                   error.execution, and (W3C SCXML 4.9) the error ends the
+                   block. */
+                {{ csym_prefix }}{{ model.name }}_raise_platform_error(
+                    sm, {{ csym_prefix | upper }}{{ model.name | upper }}_EVENT_ERROR_EXECUTION, ERROR_REASON_EXPRESSION_FAILED,
+                    {{ reason("cancel_sendidexpr_failed") }});
+                return;
+            }
+        }
+{% endif %}
+{% elif action.type == 'script' %}
+        {
+            /* W3C SCXML 5.8: inline <script> as executable content runs each
+               time its containing onentry/onexit/transition body fires.
+               Distinct from the load-time top-level <script> (handled in
+               scriptengine.jinja2 lua_declare_datamodel's global_scripts loop) —
+               this branch lifts the per-action body for <onentry>/<onexit>/
+               <transition> sites. Mirrors cpp `actions/script.jinja2`
+               lines 8-23 (non-cpp/non-kt path): the script body routes
+               through `to_lua_script` (compound assignment / increment /
+               array-literal / function-syntax transforms — distinct from
+               `to_lua_expr` because a script body is a chunk, not an
+               expression) and lands in a luaL_dostring chunk. Chunk
+               failure raises error.execution per W3C 5.10, mirroring the
+               cpp `engine.raise(EventWithMetadata(Event::Error_execution,
+               errorMsg))` shape. The is_cpp_function / is_kt_function
+               dispatch in cpp's parser path is not applicable to C11
+               (the parser-side native code transform skips C11 — there
+               is no C11-equivalent code-injection variant), so this
+               branch only handles the lua-eval shape; src= attribute on inline
+               <script> is rejected at parser time (parse_global_scripts
+               handles top-level src; inline `<script src="...">` is
+               outside W3C 5.8's scope per the corpus). */
+            if (luaL_dostring(sm->L,
+                {{ action.content | to_lua_script | c_text_expr }}) != 0) {
+                lua_pop(sm->L, 1);
+                {{ csym_prefix }}{{ model.name }}_raise_platform_error(
+                    sm, {{ csym_prefix | upper }}{{ model.name | upper }}_EVENT_ERROR_EXECUTION, ERROR_REASON_SCRIPT_FAILED,
+                    {{ reason("script_failed") }});
+                return;  /* W3C 4.9: the error ends the block (and any <foreach> in it) */
+            }
+        }
+{% elif action.type == 'native_action' %}
+{# W3C SCXML G.7: <sce:action> native host dispatch. The call site (including
+   the `sm->event_data.tag` check when the action reads a typed field) is
+   lowered ahead of the template by `forge::native_action::render` and stored
+   on `action.native_action_rendered`, so this branch only emits it. No Lua
+   state is touched — this is the one action that runs on a machine with no
+   `lua_State` at all, which is the point of the construct on an MCU. A call
+   refused — an argument that failed, a payload the delivery did not carry —
+   raises error.execution and `return`s, which ends the block (W3C SCXML 4.9,
+   docs/adr/0167, D4): the exit is written in the call site itself. #}
+        /* W3C SCXML G.7: <sce:action name="{{ action.native_action_name }}"> */
+        {{ action.native_action_rendered | to_in_predicate_c11(csym_prefix ~ model.name, model.history_states | list) }}
+{% endif %}
+{% endmacro %}

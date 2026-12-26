@@ -10,7 +10,7 @@
 // assignment (1), not the earlier `<assign>` value (2). The guarded
 // transition `cond="Var1 == 1"` then matches.
 //
-// C11 lifts the inline-script branch in `state_machine.c.jinja2::emit_action`
+// C11 lifts the inline-script branch in `action_macros.jinja2::emit_action`
 // — `to_lua_script` over the body, then `luaL_dostring` inside the
 // per-block helper. The block ordering is the same as the cpp
 // reference (parse_executable_content preserves doc-order in

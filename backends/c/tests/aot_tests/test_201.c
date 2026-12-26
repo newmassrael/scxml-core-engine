@@ -7,7 +7,7 @@
 // target="http://localhost:8080/test" event="event1"/>` event-only POST. The
 // standalone Node server (`tests/w3c/standalone_http_server.js`) JSON-echoes
 // the request as `{"event":"event1","data":...}`; the BasicHTTP+target arm in
-// `state_machine.c.jinja2` builds a form-encoded body
+// `action_macros.jinja2` builds a form-encoded body
 // (`_scxmleventname=event1`), calls `sce_test_http_post` synchronously,
 // parses the response via `sce_test_http_parse_response`, dispatches the
 // echoed event name through the codegen-emitted `_event_from_name` switch,

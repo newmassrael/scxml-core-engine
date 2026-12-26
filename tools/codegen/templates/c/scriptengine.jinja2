@@ -275,7 +275,7 @@
 
            §scxml-5.10, §scxml-B-2-8: "any attempt to change the value of a
            system variable" fails, whichever way it is made. The assign guard
-           in `state_machine.c.jinja2`'s emit_action refuses an `<assign>` to
+           in `action_macros.jinja2`'s emit_action refuses an `<assign>` to
            the whole variable before any Lua runs, and the Lua state refuses
            everything else — `_sessionid = 'x'` in a `<script>`, a write into
            `_event` or an `_ioprocessors` entry — because each of the four is
@@ -592,7 +592,7 @@
    mandates that an unsuccessful <assign> raise this event so the
    surrounding state's `transition event="error.execution"` can fire.
    The raise emit shape is identical to the <raise> action emit in
-   `state_machine.c.jinja2::emit_action`; `_err_evt` is declared inside
+   `action_macros.jinja2::emit_action`; `_err_evt` is declared inside
    the inner if-block scope so concurrent <assign>s in the same onentry
    block do not collide. The EVENT_ERROR_EXECUTION enum value is always
    present whenever this path runs — `analyzer.rs::apply_script_engine_implications`

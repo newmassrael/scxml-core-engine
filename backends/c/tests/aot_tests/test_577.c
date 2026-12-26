@@ -12,7 +12,7 @@
 // collapses the check to a codegen-time decision per T3 inline lock-in — the
 // literal `send_type` and the absence of `target`/`targetexpr` are both
 // decidable at codegen time, so the new BasicHTTP-no-target arm in
-// `state_machine.c.jinja2` emits `error.communication` raise + return
+// `action_macros.jinja2` emits `error.communication` raise + return
 // directly (mirrors the test159 invalid-target arm). The W3C 5.10 mandate to
 // halt subsequent executable content is satisfied by the `return` from the
 // enclosing `execute_entry_actions`. test577's preceding `<send

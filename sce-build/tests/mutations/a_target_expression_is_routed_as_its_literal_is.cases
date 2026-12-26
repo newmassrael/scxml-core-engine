@@ -16,7 +16,7 @@
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_ctest --test-dir build -R '^(IntegrationTests|c11_integration_a_target_expression_is_routed_as_its_literal_is)$'
-mutation_targets sce/include/common/SendHelper.h sce/include/static/StaticExecutionEngine.h tools/codegen/templates/c/state_machine.c.jinja2
+mutation_targets sce/include/common/SendHelper.h sce/include/static/StaticExecutionEngine.h tools/codegen/templates/c/action_macros.jinja2
 mutation_oracles tests/integration/ATargetExpressionIsRoutedAsItsLiteralIsTest.cpp tests/integration/ATargetExpressionIsRoutedAsItsLiteralIsAotTest.cpp backends/c/tests/integration/test_a_target_expression_is_routed_as_its_literal_is.c
 
 # ── The table: a value no processor addresses is accepted ──────────
@@ -65,7 +65,7 @@ PY
 # would send both down another path; killing this one is the defect the case
 # names — the orphan's send waits instead of failing.
 mutation_case "C11 schedules a #_parent send from a session nothing invoked" <<'PY'
-edit("tools/codegen/templates/c/state_machine.c.jinja2",
+edit("tools/codegen/templates/c/action_macros.jinja2",
      "                            if (sm->parent_sm == NULL) {\n                                {{ P }}_raise_platform_error_with_send_id(\n                                    sm, {{ PU }}_EVENT_ERROR_COMMUNICATION, ERROR_REASON_TARGET_UNREACHABLE,\n                                    {{ reason(\"send_targetexpr_parent_absent\") if route == 'dynamic' else unreachable_reason }},",
      "                            if (false) {\n                                {{ P }}_raise_platform_error_with_send_id(\n                                    sm, {{ PU }}_EVENT_ERROR_COMMUNICATION, ERROR_REASON_TARGET_UNREACHABLE,\n                                    {{ reason(\"send_targetexpr_parent_absent\") if route == 'dynamic' else unreachable_reason }},")
 PY
@@ -73,7 +73,7 @@ PY
 # ── C11: an invocation target is reported unreachable ──────────────
 
 mutation_case "C11 finds no running invocation for #_<invokeid>" <<'PY'
-edit("tools/codegen/templates/c/state_machine.c.jinja2",
+edit("tools/codegen/templates/c/action_macros.jinja2",
      "                                _send_invoke = invocation_is_running(sm, _send_target_id) ? _send_target_id : NULL;",
      "                                _send_invoke = invocation_of_session(sm, _send_target_id);")
 PY

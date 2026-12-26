@@ -17,7 +17,7 @@
 
 mutation_tests -p sce-build --features cli --test a_send_idlocation_hands_a_distinct_id_for_each_execution
 mutation_targets sce-build/tests/a_send_idlocation_hands_a_distinct_id_for_each_execution.rs
-mutation_runtime_targets sce-build/src/analyzer.rs tools/codegen/templates/rust/actions/send.rs.jinja2 tools/codegen/templates/go/actions/send.go.jinja2 tools/codegen/templates/kotlin/actions/send.kt.jinja2 tools/codegen/templates/c/state_machine.c.jinja2
+mutation_runtime_targets sce-build/src/analyzer.rs tools/codegen/templates/rust/actions/send.rs.jinja2 tools/codegen/templates/go/actions/send.go.jinja2 tools/codegen/templates/kotlin/actions/send.kt.jinja2 tools/codegen/templates/c/action_macros.jinja2
 
 mutation_case "a machine that hands out ids is not told to carry a count" <<'PY'
 edit("sce-build/src/analyzer.rs",
@@ -44,7 +44,7 @@ edit("tools/codegen/templates/kotlin/actions/send.kt.jinja2",
 PY
 
 mutation_case "C hands the send the build's id and not the one it drew" <<'PY'
-edit("tools/codegen/templates/c/state_machine.c.jinja2",
+edit("tools/codegen/templates/c/action_macros.jinja2",
      "{%- if action.native_idlocation or (action.idlocation and not action.id) -%}_sce_send_id{%- else -%}\"{{ action.auto_send_id | default('', true) | escape_c }}\"{%- endif -%}",
      "{%- if action.native_idlocation -%}_sce_send_id{%- else -%}\"{{ action.auto_send_id | default('', true) | escape_c }}\"{%- endif -%}")
 PY

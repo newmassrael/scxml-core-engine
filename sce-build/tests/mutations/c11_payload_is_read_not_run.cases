@@ -24,7 +24,7 @@
 # so the template is what the built binaries carry.
 
 mutation_ctest --test-dir build -R '^c11_integration_(event_data_arrives_as_sent|send_param_payload)$'
-mutation_targets tools/codegen/templates/c/state_machine.c.jinja2
+mutation_targets tools/codegen/templates/c/state_machine.c.jinja2 tools/codegen/templates/c/action_macros.jinja2
 # The authored files in those tests; everything else they compile is generated
 # at CMake time, so the assertions every case below reds live here.
 mutation_oracles backends/c/tests/integration/test_event_data_arrives_as_sent.c backends/c/tests/integration/test_send_param_payload.c
@@ -51,7 +51,7 @@ PY
 # serialised once by `send_payload_json`; the defect this case restores is
 # the same one — Lua source on the wire where JSON belongs — at that site.
 mutation_case "the c11 sender ships Lua source as the wire again" <<'PY'
-edit("tools/codegen/templates/c/state_machine.c.jinja2",
+edit("tools/codegen/templates/c/action_macros.jinja2",
      '''                    "return _sce_engine.JSON.stringify(_scxml_params(_sce_engine.table.unpack(_p)))") != 0) {''',
      '''                    "local _t = {}; for _, p in ipairs(_p) do _t[#_t + 1] = string.format('[%q] = %q', p[1], tostring(p[2])) end; "
                     "return '{' .. table.concat(_t, ', ') .. '}'") != 0) {''')

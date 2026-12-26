@@ -19,7 +19,7 @@
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_ctest --test-dir build -R '^(IntegrationTests|c11_integration_a_send_reaches_only_what_its_target_names)$'
-mutation_targets sce/include/static/StaticExecutionEngine.h sce/src/runtime/ActionExecutorImpl.cpp sce/src/events/InvokeEventTarget.cpp sce/src/events/ParentEventTarget.cpp tools/codegen/templates/actions/send.jinja2 tools/codegen/templates/c/state_machine.c.jinja2
+mutation_targets sce/include/static/StaticExecutionEngine.h sce/src/runtime/ActionExecutorImpl.cpp sce/src/events/InvokeEventTarget.cpp sce/src/events/ParentEventTarget.cpp tools/codegen/templates/actions/send.jinja2 tools/codegen/templates/c/action_macros.jinja2
 mutation_oracles tests/integration/ASendReachesOnlyWhatItsTargetNamesTest.cpp tests/integration/ASendReachesOnlyWhatItsTargetNamesAotTest.cpp backends/c/tests/integration/test_a_send_reaches_only_what_its_target_names.c
 
 # ── Interpreter: `<content>` does not cross a session boundary ─────
@@ -93,7 +93,7 @@ PY
 # computed and then not sent.
 
 mutation_case "C11 sends an invoked child no payload" <<'PY'
-edit("tools/codegen/templates/c/state_machine.c.jinja2",
+edit("tools/codegen/templates/c/action_macros.jinja2",
      "{% if has_payload %}\n                    /* A view of the payload, which the child copies. */\n                    _send_fwd.data = _ed;\n",
      "{% if has_payload %}\n                    (void)_ed;\n")
 PY
@@ -107,7 +107,7 @@ PY
 # 2026-11-24). Both go, and the `<assign>` after `#_nobody` is emitted and runs.
 
 mutation_case "C11 runs the rest of the block after a target naming no invocation" <<'PY'
-edit("tools/codegen/templates/c/state_machine.c.jinja2",
+edit("tools/codegen/templates/c/action_macros.jinja2",
      """                {{ reason("send_target_no_invocation", static_target) }},
                 {{ send_id_c }});
             return;
@@ -121,7 +121,7 @@ PY
 # ── C11: the bare `#_scxml_` has no route ──────────────────────────
 
 mutation_case "C11 has no route for a target naming this session" <<'PY'
-edit("tools/codegen/templates/c/state_machine.c.jinja2",
+edit("tools/codegen/templates/c/action_macros.jinja2",
      "{% set route = 'session' %}",
      "{% set route = 'none' %}")
 PY

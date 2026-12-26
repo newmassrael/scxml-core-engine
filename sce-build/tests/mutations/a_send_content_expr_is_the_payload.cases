@@ -17,7 +17,7 @@
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_ctest --test-dir build -R '^(IntegrationTests|c11_integration_a_send_content_expr_is_the_payload)$'
-mutation_targets sce/src/runtime/ActionExecutorImpl.cpp tools/codegen/templates/actions/send.jinja2 tools/codegen/templates/c/state_machine.c.jinja2
+mutation_targets sce/src/runtime/ActionExecutorImpl.cpp tools/codegen/templates/actions/send.jinja2 tools/codegen/templates/c/action_macros.jinja2
 mutation_oracles tests/integration/ASendContentExprIsThePayloadTest.cpp tests/integration/ASendContentExprIsThePayloadAotTest.cpp backends/c/tests/integration/test_a_send_content_expr_is_the_payload.c
 
 # ── Interpreter: the expression is parsed and never read ───────────
@@ -48,13 +48,13 @@ PY
 # ── C11: a failure delivers no data, and the block runs on ─────────
 
 mutation_case "C11 delivers no data for a failing content expr" <<'PY'
-edit("tools/codegen/templates/c/state_machine.c.jinja2",
+edit("tools/codegen/templates/c/action_macros.jinja2",
      """                    _ed = "\\"\\"";""",
      """                    _ed = "";""")
 PY
 
 mutation_case "C11 runs the rest of the block after a failing content expr" <<'PY'
-edit("tools/codegen/templates/c/state_machine.c.jinja2",
+edit("tools/codegen/templates/c/action_macros.jinja2",
      """                    _ed = "\\"\\"";
                     _param_failed = true;""",
      """                    _ed = "\\"\\"";""")

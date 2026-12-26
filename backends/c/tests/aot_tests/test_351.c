@@ -5,7 +5,7 @@
 //
 // W3C SCXML 5.10.1 (test351): the `<send>` static `id="..."` attribute MUST
 // be propagated as `_event.sendid` to the receiver. The bare-external arm at
-// state_machine.c.jinja2:334 now emits a strncpy when `action.id` is
+// action_macros.jinja2 now emits a strncpy when `action.id` is
 // non-empty, mirroring cpp `EventWithMetadata` constructor sendId carry —
 // when the author omitted `id`, the zero-initialised `send_id` field stays
 // empty and `_event.sendid` reads as nil/undefined per the same spec clause's

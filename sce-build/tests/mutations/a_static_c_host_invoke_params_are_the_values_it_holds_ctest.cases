@@ -33,7 +33,7 @@
 # INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_ctest --test-dir build -R '^c11_integration_static_host_(invoke|send)$'
-mutation_targets tools/codegen/templates/c/invoke_methods.jinja2 tools/codegen/templates/c/state_machine.c.jinja2 backends/c/forge-runtime/include/sce/c/forge/wire.h
+mutation_targets tools/codegen/templates/c/invoke_methods.jinja2 tools/codegen/templates/c/action_macros.jinja2 backends/c/forge-runtime/include/sce/c/forge/wire.h
 mutation_oracles backends/c/tests/integration/test_static_host_invoke.c backends/c/tests/integration/test_static_host_send.c backends/c/tests/integration_resources/static_host_invoke_overflow/static_host_invoke_overflow.scxml sce-build/tests/fixtures/host_processor/statechart_static_host_invoke.scxml sce-build/tests/fixtures/host_processor/statechart_static_delayed_host_send.scxml
 
 # ── The request carries the value twice ────────────────────────────
@@ -80,7 +80,7 @@ edit("tools/codegen/templates/c/invoke_methods.jinja2",
 PY
 
 mutation_case "a send's event data comes in the order the document declared" <<'PY'
-edit("tools/codegen/templates/c/state_machine.c.jinja2",
+edit("tools/codegen/templates/c/action_macros.jinja2",
      "{% for param in params | sort(attribute='name', case_sensitive=true) %}",
      "{% for param in params %}")
 PY
@@ -90,7 +90,7 @@ PY
 # The text buffer stays passed to the writer, whose result is then discarded: with the
 # block dropped whole, the value written would be unused.
 mutation_case "a send's param reaches the host as the event data alone" <<'PY'
-edit("tools/codegen/templates/c/state_machine.c.jinja2",
+edit("tools/codegen/templates/c/action_macros.jinja2",
      "                                                    SCE_SCRATCH_CAP(pairs[{{ loop.index0 }}]))) {",
      "                                                    SCE_SCRATCH_CAP(pairs[{{ loop.index0 }}])) && false) {")
 PY

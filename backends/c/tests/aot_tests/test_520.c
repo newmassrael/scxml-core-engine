@@ -6,7 +6,7 @@
 // W3C SCXML C.2 (test520): `<send target="..." type="BasicHTTP"><content>this
 // is some content</content></send>` — content-only POST (text/plain). No
 // event/params/namelist → the `{% elif action.content %}` branch in
-// `state_machine.c.jinja2` emits the literal as a static C-string into the
+// `action_macros.jinja2` emits the literal as a static C-string into the
 // body buffer with `_http_content_type = "text/plain"`. The standalone
 // server's content-type-fallback returns event="HTTP.POST" (the HTTP method
 // name) per its `event1` / `HTTP.POST` default ladder.

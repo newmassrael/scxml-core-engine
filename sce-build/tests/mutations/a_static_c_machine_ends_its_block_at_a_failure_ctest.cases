@@ -29,7 +29,7 @@
 # INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_ctest --test-dir build -R '^c11_integration_static_(scalars|host_call)$'
-mutation_targets tools/codegen/templates/c/state_machine.c.jinja2 sce-build/src/forge/static_lowering.rs backends/c/forge-runtime/include/sce/c/forge/wire.h
+mutation_targets tools/codegen/templates/c/state_machine.c.jinja2 tools/codegen/templates/c/action_macros.jinja2 sce-build/src/forge/static_lowering.rs backends/c/forge-runtime/include/sce/c/forge/wire.h
 mutation_targets sce-build/crates/emit/src/forge/generator.rs tools/codegen/templates/c/guard_macros.jinja2
 mutation_oracles backends/c/tests/integration/test_static_scalars.c backends/c/tests/integration/static_scenario.h backends/c/tests/integration/test_static_host_call.c
 mutation_oracles sce-build/tests/fixtures/static_datamodel/scenarios/static_foreach.json backends/c/tests/integration_resources/static_payload_other_event/static_payload_other_event.scxml
@@ -53,7 +53,7 @@ PY
 # ── An <if> whose cond failed ends its block ───────────────────────
 
 mutation_case "a block goes on after an <if> whose cond failed" <<'PY'
-edit("tools/codegen/templates/c/state_machine.c.jinja2",
+edit("tools/codegen/templates/c/action_macros.jinja2",
      "            if (_if_cond_failed) {\n                return;\n            }",
      "            if (false && _if_cond_failed) {\n                return;\n            }")
 PY
@@ -69,7 +69,7 @@ PY
 # ── A lowered statement runs ───────────────────────────────────────
 
 mutation_case "a lowered statement is not placed" <<'PY'
-edit("tools/codegen/templates/c/state_machine.c.jinja2",
+edit("tools/codegen/templates/c/action_macros.jinja2",
      "        {{ action.native_code | to_in_predicate_c11(csym_prefix ~ model.name, model.history_states | list) }}\n{% elif action.type == 'raise' %}",
      "        /* dropped */\n{% elif action.type == 'raise' %}")
 PY
@@ -167,7 +167,7 @@ PY
 # and its body is never entered: replacing the head left the prologue naming
 # what nothing declared (measured 2026-11-24, `sce_list_1_` undeclared).
 mutation_case "a native loop's head is never entered" <<'PY'
-edit("tools/codegen/templates/c/state_machine.c.jinja2",
+edit("tools/codegen/templates/c/action_macros.jinja2",
      "        {{ action.native_loop }} {\n            {{ action.native_loop_prologue }}",
      "        {{ action.native_loop }} if (false) {\n            {{ action.native_loop_prologue }}")
 PY
@@ -252,7 +252,7 @@ PY
 # written anyway sends the message, which the receiver takes with no refusal.
 
 mutation_case "a send param whose value failed is written anyway" <<'PY'
-edit("tools/codegen/templates/c/state_machine.c.jinja2",
+edit("tools/codegen/templates/c/action_macros.jinja2",
      "                        if (!sce_failure_.failed) {\n{% if json %}\n                            sce_forge_wire_pair(&sce_wire_,",
      "                        if (!sce_failure_.failed || true) {\n{% if json %}\n                            sce_forge_wire_pair(&sce_wire_,")
 PY

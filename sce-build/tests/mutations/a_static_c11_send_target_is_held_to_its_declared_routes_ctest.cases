@@ -24,17 +24,17 @@
 # with the anchor quoted, never as a pass.
 
 mutation_ctest --test-dir build -R '^c11_integration_static_scalars$'
-mutation_targets tools/codegen/templates/c/state_machine.c.jinja2
+mutation_targets tools/codegen/templates/c/action_macros.jinja2
 mutation_oracles backends/c/tests/integration/test_static_scalars.c sce-build/tests/fixtures/static_datamodel/static_send_target.scxml sce-build/tests/fixtures/static_datamodel/scenarios/static_send_target.json
 
 mutation_case "a value that is none of the declared routes is let through" <<'PY'
-edit("tools/codegen/templates/c/state_machine.c.jinja2",
+edit("tools/codegen/templates/c/action_macros.jinja2",
      "                if ({% for entry in action.targets %}sce_text_compare(_send_route, \"",
      "                if (1 || {% for entry in action.targets %}sce_text_compare(_send_route, \"")
 PY
 
 mutation_case "a value that is none of the declared routes is taken for this session's queue" <<'PY'
-edit("tools/codegen/templates/c/state_machine.c.jinja2",
+edit("tools/codegen/templates/c/action_macros.jinja2",
      "            _send_target_buf[0] = '\\0';\n            {\n                sce_forge_algorithm_failure_t sce_failure_ = {0};\n                const char *_send_route = {{ action.native_target }};",
      "            (void)snprintf(_send_target_buf, sizeof(_send_target_buf), \"%s\", \"#_internal\");\n            {\n                sce_forge_algorithm_failure_t sce_failure_ = {0};\n                const char *_send_route = {{ action.native_target }};")
 PY

@@ -24,7 +24,7 @@
 # INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_ctest --test-dir build -R '^c11_integration_delayed_host_send$'
-mutation_targets tools/codegen/templates/c/state_machine.c.jinja2 tools/codegen/templates/c/main_event_loop.jinja2 tools/codegen/templates/c/loop_hooks.jinja2
+mutation_targets tools/codegen/templates/c/action_macros.jinja2 tools/codegen/templates/c/main_event_loop.jinja2 tools/codegen/templates/c/loop_hooks.jinja2
 mutation_oracles backends/c/tests/integration/test_delayed_host_send.c
 
 # ── The wait: a literal delay is performed at the instant the block runs ──
@@ -35,7 +35,7 @@ mutation_oracles backends/c/tests/integration/test_delayed_host_send.c
 # can run.
 
 mutation_case "C11 performs a host-served send with a literal delay at once" <<'PY'
-edit("tools/codegen/templates/c/state_machine.c.jinja2",
+edit("tools/codegen/templates/c/action_macros.jinja2",
      "{% else %}\n                scheduled_push_host(sm, sce_clock_deadline(sched_now_us(sm), _host_delay_us),\n                                    _host_req.send_id, &_host_req);\n{% endif %}",
      "{% else %}\n                (void)_host_delay_us;\n                {{ host_perform }}(sm, &_host_req);\n{% endif %}")
 PY
@@ -49,7 +49,7 @@ PY
 # point of the act.
 
 mutation_case "C11 queues a literal-delay host-served send under an empty send id" <<'PY'
-edit("tools/codegen/templates/c/state_machine.c.jinja2",
+edit("tools/codegen/templates/c/action_macros.jinja2",
      "{% else %}\n                scheduled_push_host(sm, sce_clock_deadline(sched_now_us(sm), _host_delay_us),\n                                    _host_req.send_id, &_host_req);\n{% endif %}",
      "{% else %}\n                scheduled_push_host(sm, sce_clock_deadline(sched_now_us(sm), _host_delay_us),\n                                    \"\", &_host_req);\n{% endif %}")
 PY

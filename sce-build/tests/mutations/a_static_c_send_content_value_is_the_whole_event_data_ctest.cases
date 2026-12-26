@@ -30,13 +30,13 @@
 # INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_ctest --test-dir build -R '^c11_integration_static_host_params$'
-mutation_targets tools/codegen/templates/c/state_machine.c.jinja2 backends/c/forge-runtime/include/sce/c/forge/wire.h
+mutation_targets tools/codegen/templates/c/action_macros.jinja2 backends/c/forge-runtime/include/sce/c/forge/wire.h
 mutation_oracles backends/c/tests/integration/test_static_host_params.c sce-build/tests/fixtures/host_processor/statechart_static_host_params.scxml
 
 # ── A value that cannot be computed is the empty string ────────────
 
 mutation_case "a content value that failed is the zero of its type, not the empty string" <<'PY'
-edit("tools/codegen/templates/c/state_machine.c.jinja2",
+edit("tools/codegen/templates/c/action_macros.jinja2",
      "                        sce_value = sce_forge_wire_string(\"\");\n                        _param_failed = true;",
      "                        sce_value = sce_forge_wire_int(0);\n                        _param_failed = true;")
 PY
@@ -44,7 +44,7 @@ PY
 # ── ... and reported ───────────────────────────────────────────────
 
 mutation_case "a content value that failed is replaced by the empty string without a word" <<'PY'
-edit("tools/codegen/templates/c/state_machine.c.jinja2",
+edit("tools/codegen/templates/c/action_macros.jinja2",
      "                        {{ csym_prefix }}{{ machine }}_raise_platform_error(\n                            sm, {{ csym_prefix | upper }}{{ machine | upper }}_EVENT_ERROR_EXECUTION, ERROR_REASON_EXPRESSION_FAILED,\n                            {{ reason(\"send_content_expr_failed\") }});\n                        sce_value = sce_forge_wire_string(\"\");",
      "                        sce_value = sce_forge_wire_string(\"\");")
 PY
@@ -52,7 +52,7 @@ PY
 # ── ... and ends the block it is in ────────────────────────────────
 
 mutation_case "the error of a content value does not end its block" <<'PY'
-edit("tools/codegen/templates/c/state_machine.c.jinja2",
+edit("tools/codegen/templates/c/action_macros.jinja2",
      "                        sce_value = sce_forge_wire_string(\"\");\n                        _param_failed = true;",
      "                        sce_value = sce_forge_wire_string(\"\");")
 PY
@@ -60,13 +60,13 @@ PY
 # ── The one value is two renderings ────────────────────────────────
 
 mutation_case "a host is handed the JSON of the value as its content" <<'PY'
-edit("tools/codegen/templates/c/state_machine.c.jinja2",
+edit("tools/codegen/templates/c/action_macros.jinja2",
      "{% elif action.native_content_value and not basic_http %}_host_content{% else %}",
      "{% elif action.native_content_value and not basic_http %}_ed{% else %}")
 PY
 
 mutation_case "the event's data is the text of the value, not its JSON" <<'PY'
-edit("tools/codegen/templates/c/state_machine.c.jinja2",
+edit("tools/codegen/templates/c/action_macros.jinja2",
      "                    if (!sce_forge_wire_json(sce_value, SCE_SCRATCH_BUF(payload), SCE_SCRATCH_CAP(payload))) {",
      "                    if (!sce_forge_wire_text(sce_value, SCE_SCRATCH_BUF(payload), SCE_SCRATCH_CAP(payload))) {")
 PY

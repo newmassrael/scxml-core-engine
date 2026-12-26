@@ -17,13 +17,13 @@
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_ctest --test-dir build -R '^c11_integration_a_delayed_http_send_is_posted_when_due$'
-mutation_targets tools/codegen/templates/c/state_machine.c.jinja2 tools/codegen/templates/c/main_event_loop.jinja2 tools/codegen/templates/c/loop_hooks.jinja2
+mutation_targets tools/codegen/templates/c/state_machine.c.jinja2 tools/codegen/templates/c/action_macros.jinja2 tools/codegen/templates/c/main_event_loop.jinja2 tools/codegen/templates/c/loop_hooks.jinja2
 mutation_oracles backends/c/tests/integration/test_a_delayed_http_send_is_posted_when_due.c
 
 # ── The wait: the send site POSTs at once ──────────────────────────
 
 mutation_case "C11 POSTs a delayed BasicHTTP send at once" <<'PY'
-edit("tools/codegen/templates/c/state_machine.c.jinja2",
+edit("tools/codegen/templates/c/action_macros.jinja2",
      "{% if action.delayexpr or host_delay_us > 0 %}\n                /* W3C SCXML 6.2.4: a `delay` is a property of the SEND, not",
      "{% if false %}\n                /* W3C SCXML 6.2.4: a `delay` is a property of the SEND, not")
 PY
@@ -33,7 +33,7 @@ PY
 # A literal `0s` is finished at codegen time and never reaches the check;
 # `zeroexpr` is the fixture's send that does.
 mutation_case "C11 queues a BasicHTTP send whose delayexpr came out zero instead of POSTing it at once" <<'PY'
-edit("tools/codegen/templates/c/state_machine.c.jinja2",
+edit("tools/codegen/templates/c/action_macros.jinja2",
      "                if (_host_delay_us == 0u) {\n                    {{ host_perform }}(sm, &_host_req);",
      "                if (false) {\n                    {{ host_perform }}(sm, &_host_req);")
 PY
@@ -78,7 +78,7 @@ PY
 # casefile: a mutation of it leaves every binary identical. It is held by
 # `host_processor_delayed_dispatch_c11.cases`, whose fixture does reach it.
 mutation_case "C11 queues a delayed BasicHTTP send under an empty send id" <<'PY'
-edit("tools/codegen/templates/c/state_machine.c.jinja2",
+edit("tools/codegen/templates/c/action_macros.jinja2",
      "                } else {\n                    scheduled_push_host(sm, sce_clock_deadline(sched_now_us(sm), _host_delay_us),\n                                        _host_req.send_id, &_host_req);",
      "                } else {\n                    scheduled_push_host(sm, sce_clock_deadline(sched_now_us(sm), _host_delay_us),\n                                        \"\", &_host_req);")
 PY

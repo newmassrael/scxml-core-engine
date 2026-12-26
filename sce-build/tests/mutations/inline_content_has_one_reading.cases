@@ -21,7 +21,7 @@
 
 mutation_tests -p sce-build --features cli --test inline_content_has_one_reading
 mutation_targets sce-build/tests/inline_content_has_one_reading.rs sce-build/src/parser.rs sce-build/crates/emit/src/filters.rs
-mutation_runtime_targets tools/codegen/templates/rust/actions/send.rs.jinja2 tools/codegen/templates/go/actions/send.go.jinja2 tools/codegen/templates/c/scriptengine.jinja2 tools/codegen/templates/python/actions/send.py.jinja2 tools/codegen/templates/python/scriptengine_helpers.py.jinja2 tools/codegen/templates/rust/actions/assign.rs.jinja2 tools/codegen/templates/go/actions/assign.go.jinja2 tools/codegen/templates/c/state_machine.c.jinja2 tools/codegen/templates/python/actions/assign.py.jinja2 tools/codegen/templates/actions/assign.jinja2 tools/codegen/templates/kotlin/actions/assign.kt.jinja2 tools/codegen/templates/actions/send.jinja2 tools/codegen/templates/kotlin/actions/send.kt.jinja2
+mutation_runtime_targets tools/codegen/templates/rust/actions/send.rs.jinja2 tools/codegen/templates/go/actions/send.go.jinja2 tools/codegen/templates/c/scriptengine.jinja2 tools/codegen/templates/python/actions/send.py.jinja2 tools/codegen/templates/python/scriptengine_helpers.py.jinja2 tools/codegen/templates/rust/actions/assign.rs.jinja2 tools/codegen/templates/go/actions/assign.go.jinja2 tools/codegen/templates/c/action_macros.jinja2 tools/codegen/templates/python/actions/assign.py.jinja2 tools/codegen/templates/actions/assign.jinja2 tools/codegen/templates/kotlin/actions/assign.kt.jinja2 tools/codegen/templates/actions/send.jinja2 tools/codegen/templates/kotlin/actions/send.kt.jinja2
 
 # ⚠ Re-aimed 2026-08-17: the payload these two sites write is now JSON
 # (§scxml-B-2-9), so the authored text is evaluated at send time and the
@@ -64,7 +64,7 @@ PY
 # `send_content_json` (state_machine.c.jinja2). The search this case
 # restores is the same one, in the new site.
 mutation_case "c11 searches for the reading at run time again" <<'PY'
-edit("tools/codegen/templates/c/state_machine.c.jinja2",
+edit("tools/codegen/templates/c/action_macros.jinja2",
      '''                    "return _sce_engine.JSON.stringify(_sce_engine.JSON._carried_out(({{ action.content | to_lua_data_content | escape_c }})))") != 0) {''',
      '''                    "local _c = [[{{ action.content | escape_c }}]]; "
                     "local _fn = load('return (' .. _c .. ')'); "
@@ -202,7 +202,7 @@ edit("tools/codegen/templates/go/actions/assign.go.jinja2",
 PY
 
 mutation_case "c11 quotes an assign's inline text again" <<'PY'
-edit("tools/codegen/templates/c/state_machine.c.jinja2",
+edit("tools/codegen/templates/c/action_macros.jinja2",
      '''"{{ action.location | to_lua_location | escape_c }} = ({{ action.content | to_lua_assign_content | escape_c }})"''',
      '''"{{ action.location | to_lua_location | escape_c }} = '{{ action.content | escape_c }}'"''')
 PY

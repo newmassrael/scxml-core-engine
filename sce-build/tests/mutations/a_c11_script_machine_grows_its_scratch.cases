@@ -22,7 +22,7 @@
 # test spawns.
 
 mutation_tests -p sce-build --features cli --test a_c11_machine_sizes_its_event_data_slot
-mutation_targets sce-build/src/forge/c11_scratch.rs tools/codegen/templates/c/state_machine.c.jinja2 tools/codegen/templates/c/invoke_methods.jinja2
+mutation_targets sce-build/src/forge/c11_scratch.rs tools/codegen/templates/c/state_machine.c.jinja2 tools/codegen/templates/c/action_macros.jinja2 tools/codegen/templates/c/invoke_methods.jinja2
 
 mutation_case "a script machine's payload stays a slot" <<'PY'
 edit("sce-build/src/forge/c11_scratch.rs",
@@ -37,7 +37,7 @@ edit("tools/codegen/templates/c/state_machine.c.jinja2",
 PY
 
 mutation_case "a send's payload is held to the buffer's size" <<'PY'
-edit("tools/codegen/templates/c/state_machine.c.jinja2",
+edit("tools/codegen/templates/c/action_macros.jinja2",
      "                    if (!SCE_SCRATCH_RESERVE(payload, _jl + 1u)) {\n",
      "                    if (_jl >= SCE_SCRATCH_CAP(payload)) {\n")
 PY
