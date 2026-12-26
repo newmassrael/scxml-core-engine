@@ -829,7 +829,7 @@ fn reading_machine(bound: u32, read: &str) -> String {
 
 /// What `generate -l <language>` writes for the statechart `text` beside the
 /// algorithm, under the limits `given`, every file of it in one text.
-fn generated_machine(text: &str, language: &str, given: &[&str]) -> String {
+fn generated_machine(text: &str, language: Language, given: &[&str]) -> String {
     let (dir, path) = documents(&algorithm(8, ROOM), text);
     let out = tempdir().expect("tempdir");
     let mut args: Vec<&str> = Vec::new();
@@ -840,14 +840,14 @@ fn generated_machine(text: &str, language: &str, given: &[&str]) -> String {
     args.extend([
         "generate",
         "-l",
-        language,
+        language.canonical_name(),
         "--go-module-prefix",
         "example.test/generated",
         "-o",
         out.path().to_str().expect("utf-8"),
     ]);
     let (ok, written) = codegen(&args, &path);
-    assert!(ok, "{language} {given:?}:\n{written}");
+    assert!(ok, "{language:?} {given:?}:\n{written}");
     let mut text = String::new();
     let mut pending = vec![out.path().to_path_buf()];
     while let Some(dir) = pending.pop() {
@@ -872,56 +872,31 @@ fn generated_machine(text: &str, language: &str, given: &[&str]) -> String {
 fn a_statechart_reads_a_bound_by_its_name_and_a_host_reads_its_constant() {
     let (ok, out) = check(&reading_machine(8, "room"), &algorithm(8, ROOM), &[]);
     assert!(ok, "a read of a bound the statechart names:\n{out}");
-    for (language, written, moved) in [
-        (
-            "rust",
-            "pub const ROOM: u32 = 8;",
-            "pub const ROOM: u32 = 9;",
-        ),
-        (
-            "kotlin",
-            "const val ROOM: UInt = 8u",
-            "const val ROOM: UInt = 9u",
-        ),
-        (
-            "cpp",
-            "static constexpr std::uint32_t ROOM = 8;",
-            "static constexpr std::uint32_t ROOM = 9;",
-        ),
-        (
-            "go",
-            "const ProbeLimitRoom uint32 = 8",
-            "const ProbeLimitRoom uint32 = 9",
-        ),
-        ("python", "ROOM: int = 8", "ROOM: int = 9"),
-        (
-            "c",
-            "#define PROBE_LIMIT_ROOM UINT32_C(8)",
-            "#define PROBE_LIMIT_ROOM UINT32_C(9)",
-        ),
-    ] {
+    for &language in Language::ALL {
+        let written = limit_constant(language, "room", 8);
+        let moved = limit_constant(language, "room", 9);
         let as_written = generated_machine(&reading_machine(8, "room"), language, &[]);
         assert!(
-            as_written.contains(written) && !as_written.contains("_x.limits"),
-            "{language}: the machine declares `{written}` and reads the number:\n{as_written}"
+            as_written.contains(&written) && !as_written.contains("_x.limits"),
+            "{language:?}: the machine declares `{written}` and reads the number:\n{as_written}"
         );
         let built = generated_machine(&reading_machine(8, "room"), language, &["room=9"]);
         assert!(
-            built.contains(moved),
-            "{language}: `--limit room=9` moves the constant to `{moved}`:\n{built}"
+            built.contains(&moved),
+            "{language:?}: `--limit room=9` moves the constant to `{moved}`:\n{built}"
         );
     }
     // docs/adr/0150, D1: a machine that fetches over HTTP declares the five
     // bounds its records name and the two of the transport its host reads, on
     // every backend, and `--limit` moves the one it names.
-    for language in ["rust", "kotlin", "cpp", "go", "python", "c", "swift"] {
+    for &language in Language::ALL {
         let as_written = generated_machine(FETCHING, language, &[]);
         let built = generated_machine(FETCHING, language, &["http_response_body=65536"]);
         for (name, number) in HTTP_BOUNDS {
             let written = limit_constant(language, name, number);
             assert!(
                 as_written.contains(&written),
-                "{language}: the machine declares `{written}`:\n{as_written}"
+                "{language:?}: the machine declares `{written}`:\n{as_written}"
             );
             let moved = if name == "http_response_body" {
                 limit_constant(language, name, 65536)
@@ -930,7 +905,7 @@ fn a_statechart_reads_a_bound_by_its_name_and_a_host_reads_its_constant() {
             };
             assert!(
                 built.contains(&moved),
-                "{language}: `--limit http_response_body=65536` declares `{moved}`:\n{built}"
+                "{language:?}: `--limit http_response_body=65536` declares `{moved}`:\n{built}"
             );
         }
     }
@@ -976,13 +951,13 @@ const FETCHING: &str = r##"<?xml version="1.0"?>
 
 /// The declaration of the bound `name` at `number` that `language` writes
 /// for the machine `probe` ([`a_statechart_reads_a_bound_by_its_name_and_a_host_reads_its_constant`]).
-fn limit_constant(language: &str, name: &str, number: u32) -> String {
+fn limit_constant(language: Language, name: &str, number: u32) -> String {
     let upper = name.to_uppercase();
     match language {
-        "rust" => format!("pub const {upper}: u32 = {number};"),
-        "kotlin" => format!("const val {upper}: UInt = {number}u"),
-        "cpp" => format!("static constexpr std::uint32_t {upper} = {number};"),
-        "go" => {
+        Language::Rust => format!("pub const {upper}: u32 = {number};"),
+        Language::Kotlin => format!("const val {upper}: UInt = {number}u"),
+        Language::Cpp => format!("static constexpr std::uint32_t {upper} = {number};"),
+        Language::Go => {
             let pascal: String = name
                 .split('_')
                 .map(|word| {
@@ -995,10 +970,9 @@ fn limit_constant(language: &str, name: &str, number: u32) -> String {
                 .collect();
             format!("const ProbeLimit{pascal} uint32 = {number}")
         }
-        "python" => format!("{upper}: int = {number}"),
-        "c" => format!("#define PROBE_LIMIT_{upper} UINT32_C({number})"),
-        "swift" => format!("public static let {upper}: UInt32 = {number}"),
-        other => panic!("{other} is no backend of this test"),
+        Language::Python => format!("{upper}: int = {number}"),
+        Language::C11 => format!("#define PROBE_LIMIT_{upper} UINT32_C({number})"),
+        Language::Swift => format!("public static let {upper}: UInt32 = {number}"),
     }
 }
 

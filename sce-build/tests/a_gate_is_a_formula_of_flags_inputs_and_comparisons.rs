@@ -371,21 +371,18 @@ fn every_backend_refuses_a_formula_by_name() {
         r#"    <sce:flag-input name="urgent" width="1"/>"#,
         &gated("x", 1, "head.A && head.B"),
     );
-    for language in [
-        Language::Rust,
-        Language::Cpp,
-        Language::C11,
-        Language::Go,
-        Language::Kotlin,
-        Language::Python,
-        Language::Swift,
-    ] {
+    for &language in Language::ALL {
         let options = match language {
             Language::Go => ForgeCompileOptions {
                 go_module_prefix: Some("example.com/generated".to_string()),
                 ..ForgeCompileOptions::default()
             },
-            _ => ForgeCompileOptions::default(),
+            Language::Rust
+            | Language::Cpp
+            | Language::Kotlin
+            | Language::Python
+            | Language::C11
+            | Language::Swift => ForgeCompileOptions::default(),
         };
         let err = sce_build::compile_forge_with_imports(
             &text,

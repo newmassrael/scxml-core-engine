@@ -31774,7 +31774,13 @@ fn build_flag_ctx(
                 Language::Cpp if carrier.int_bit_width() == Some(64) => {
                     format!("0x{shifted_mask:0carrier_hex_digits$X}ull")
                 }
-                _ => format!("0x{shifted_mask:0carrier_hex_digits$X}"),
+                Language::Rust
+                | Language::Cpp
+                | Language::Kotlin
+                | Language::Go
+                | Language::Python
+                | Language::C11 => format!("0x{shifted_mask:0carrier_hex_digits$X}"),
+                Language::Swift => no_swift_emitter("build_flag_ctx"),
             };
             // Result-type natural width: the smallest unsigned int
             // type that holds `width` bits.
@@ -31797,7 +31803,13 @@ fn build_flag_ctx(
                 Language::Kotlin if matches!(carrier, SceType::Uint32 | SceType::Uint64) => {
                     kotlin_long_literal(value_mask_unshifted, value_hex_digits)
                 }
-                _ => format!("0x{value_mask_unshifted:0value_hex_digits$X}"),
+                Language::Rust
+                | Language::Cpp
+                | Language::Kotlin
+                | Language::Go
+                | Language::Python
+                | Language::C11 => format!("0x{value_mask_unshifted:0value_hex_digits$X}"),
+                Language::Swift => no_swift_emitter("build_flag_ctx"),
             };
             let name_acc = flag_getter_name(&f.name, lang);
             let name_set = match lang {

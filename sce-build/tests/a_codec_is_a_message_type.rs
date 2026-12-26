@@ -23,6 +23,7 @@
 
 use std::path::{Path, PathBuf};
 
+use sce_build::forge::codegen_matrix::CODEC_MESSAGE_BACKENDS;
 use sce_build::forge::diagnostic::{DiagnosticCode, ToDiagnostics};
 use sce_build::forge::error::{ForgeError, Located};
 use sce_build::forge::model::{ParsedForge, SceType};
@@ -1284,14 +1285,15 @@ fn a_configuration_of_the_octets_message_type_is_generated_or_refused_by_name() 
     assert!(!text.contains("fn decode_octets_16("), "{text}");
     assert!(!text.contains("fn read_octets_16("), "{text}");
 
-    for language in [
-        Language::C11,
-        Language::Cpp,
-        Language::Go,
-        Language::Kotlin,
-        Language::Python,
-        Language::Swift,
-    ] {
+    assert_eq!(
+        CODEC_MESSAGE_BACKENDS,
+        [Language::Rust],
+        "a backend that joins the registry is held above, as Rust is"
+    );
+    for &language in Language::ALL
+        .iter()
+        .filter(|language| !CODEC_MESSAGE_BACKENDS.contains(language))
+    {
         for name in [both, sent] {
             let (code, text) = configuration_text(&dir, name, language)
                 .expect_err("a configuration of the octets message type is refused");

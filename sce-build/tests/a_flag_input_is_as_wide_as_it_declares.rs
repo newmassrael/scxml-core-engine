@@ -76,7 +76,12 @@ fn options(language: Language) -> ForgeCompileOptions {
             go_module_prefix: Some("example.com/generated".to_string()),
             ..ForgeCompileOptions::default()
         },
-        _ => ForgeCompileOptions::default(),
+        Language::Rust
+        | Language::Cpp
+        | Language::Kotlin
+        | Language::Python
+        | Language::C11
+        | Language::Swift => ForgeCompileOptions::default(),
     }
 }
 
@@ -93,16 +98,6 @@ fn refused(text: &str, name: &str, language: Language, base: &Path) -> Located<F
     .err()
     .unwrap_or_else(|| panic!("{language:?} must refuse {name}"))
 }
-
-const LANGUAGES: [Language; 7] = [
-    Language::Rust,
-    Language::Cpp,
-    Language::C11,
-    Language::Go,
-    Language::Kotlin,
-    Language::Python,
-    Language::Swift,
-];
 
 /// Every width from 1 to 64 is read as declared.
 #[test]
@@ -151,7 +146,7 @@ fn a_wide_input_is_read_only_through_a_comparison() {
 #[test]
 fn every_backend_refuses_a_wide_input_by_name() {
     let base = Path::new(env!("CARGO_MANIFEST_DIR"));
-    for language in LANGUAGES {
+    for &language in Language::ALL {
         let message = refused(&child(2), "child", language, base).to_string();
         assert!(
             message.contains("the flag input 'enc' is 2 bits wide")
@@ -181,7 +176,7 @@ fn parent(source: &str) -> String {
 fn a_parent_binds_a_wide_input_to_a_flag_of_its_width() {
     let dir = tempfile::tempdir().expect("tempdir");
     std::fs::write(dir.path().join("child.scxml"), child(2)).expect("write the child");
-    for language in LANGUAGES {
+    for &language in Language::ALL {
         let message = refused(&parent("head.enc"), "parent", language, dir.path()).to_string();
         assert!(
             message.contains("the codec `child` it imports is one the")
