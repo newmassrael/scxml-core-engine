@@ -773,6 +773,10 @@ documents that it sends.
         first saw that lease, at the price of a term of silence for the first request of each key after a failure; it is
         not built.
       - A case holds it: the lease lapses between the last renewal and the answer, and the run is written and fenced.
+      - A proof holds the numbers (`pool/slot.rs`, docs/formal/proofs.json): what a process answers from its memory is
+        of a lease no other process can have taken whose clock reads no more than a tenth of the term ahead; and by the
+        monotonic clock the term has not run since the store was asked. A comparison that lets the tenth itself through
+        breaks it, and so does a term counted from an answer about a lease given up before.
     - What it saves is the write. Until the tables are kept by their rows the checkpoint compared is still the whole
       state, made and digested in memory.
 
