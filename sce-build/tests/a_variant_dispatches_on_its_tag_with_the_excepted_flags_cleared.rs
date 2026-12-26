@@ -281,14 +281,52 @@ fn the_covered_flags_are_the_arms_and_the_excepted_flag_keeps_its_role() {
     );
     let totality = codec_totality::analyse(&model, &mut codec_totality::Resolved(&[]));
     assert!(totality.refuses(RefusalKind::PresentIfMismatch, "opt"));
-
-    // The same gate on a variant without tag-except derives nothing new: the
-    // tag is the whole header, and M is a flag of it the gate derives.
-    let plain = parse(&entry(r#"tag="header""#, FLAGS, ARMS, gated)).expect("parses");
-    let roles = codec_roles::classify(&plain, &[]);
-    assert!(roles.checks.iter().all(|check| check.field != "opt"));
 }
 
+/// A tag that leaves no flag out covers every flag of its field, each the
+/// arm's as the field is, and a gate on one is held to the arm as above.
+///
+/// Turns red where `classify_with` asks a tag that leaves flags out alone which
+/// flags it covers.
+#[test]
+fn every_flag_of_a_whole_tag_is_the_arms() {
+    let gated = r#"<sce:field id="opt" sce:type="uint32" sce:byte="1" sce:bit-size="vle" sce:present-if="header.M"/>"#;
+    let model = parse(&entry(r#"tag="header""#, FLAGS, ARMS, gated)).expect("the entry parses");
+    let roles = codec_roles::classify(&model, &[]);
+    let flag = |flag: &str| ElementId::Flag {
+        field: "header".to_string(),
+        flag: flag.to_string(),
+    };
+    for id in [
+        ElementId::Field("header".to_string()),
+        flag("ext_id"),
+        flag("M"),
+        flag("enc"),
+        flag("Z"),
+    ] {
+        assert_eq!(
+            roles
+                .derived()
+                .find(|(derived, _)| **derived == id)
+                .map(|(_, by)| by.to_vec()),
+            Some(vec![Derivation::VariantTag {
+                default_arm_presents: true
+            }]),
+            "{id}"
+        );
+    }
+    assert!(roles.ambiguous().is_empty(), "{:?}", roles.ambiguous());
+    assert!(
+        roles.checks.iter().any(|check| check.field == "opt"),
+        "{:?}",
+        roles.checks
+    );
+    let totality = codec_totality::analyse(&model, &mut codec_totality::Resolved(&[]));
+    assert!(totality.refuses(RefusalKind::PresentIfMismatch, "opt"));
+}
+
+/// Turns red where `validate_cross_codec_chain_end_outside_entry_tag` asks a
+/// tag that leaves flags out alone, or a tag that covers the flag by its field.
 #[test]
 fn a_chain_does_not_end_on_a_flag_its_entry_tag_covers() {
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -310,11 +348,6 @@ fn a_chain_does_not_end_on_a_flag_its_entry_tag_covers() {
     for name in ["qos", "timestamp", "node_id", "unknown_body"] {
         std::fs::write(dir.join(format!("{name}.scxml")), leaf(name)).expect("write leaf");
     }
-    std::fs::write(
-        dir.join("push_ext_entry.scxml"),
-        entry(TAG, FLAGS, ARMS, ""),
-    )
-    .expect("write entry");
     let message = |flag: &str| {
         format!(
             r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
@@ -328,7 +361,13 @@ fn a_chain_does_not_end_on_a_flag_its_entry_tag_covers() {
 </scxml>"#
         )
     };
-    let compile = |flag: &str| {
+    // The entry's tag, and the flag the chain ends on.
+    let compile = |tag: &str, flag: &str| {
+        std::fs::write(
+            dir.join("push_ext_entry.scxml"),
+            entry(tag, FLAGS, ARMS, ""),
+        )
+        .expect("write entry");
         sce_build::compile_forge_with_imports(
             &message(flag),
             sce_build::DocumentLabel::symmetric("push_message"),
@@ -337,27 +376,36 @@ fn a_chain_does_not_end_on_a_flag_its_entry_tag_covers() {
             &sce_build::ForgeCompileOptions::default(),
         )
     };
-    match compile("M") {
-        Err(located) => match located.error {
-            ForgeError::Validation(boxed) => match *boxed {
-                ValidationError::CodecConstraintOnDerivedElement {
-                    codec,
-                    element,
-                    derived_by,
-                    ..
-                } => {
-                    assert_eq!(codec, "push_message");
-                    assert_eq!(element, "the flag 'header.M' of 'push_ext_entry'");
-                    assert_eq!(derived_by, "the tag of the variant of 'push_ext_entry'");
-                }
+    // A tag that is the header whole covers Z too.
+    let whole = r#"tag="header""#;
+    for (tag, flag) in [(TAG, "M"), (whole, "M"), (whole, "Z")] {
+        match compile(tag, flag) {
+            Err(located) => match located.error {
+                ForgeError::Validation(boxed) => match *boxed {
+                    ValidationError::CodecConstraintOnDerivedElement {
+                        codec,
+                        element,
+                        derived_by,
+                        ..
+                    } => {
+                        assert_eq!(codec, "push_message");
+                        assert_eq!(
+                            element,
+                            format!("the flag 'header.{flag}' of 'push_ext_entry'")
+                        );
+                        assert_eq!(derived_by, "the tag of the variant of 'push_ext_entry'");
+                    }
+                    other => {
+                        panic!("expected codec/constraint-on-derived-element, got {other:?}")
+                    }
+                },
                 other => panic!("expected codec/constraint-on-derived-element, got {other:?}"),
             },
-            other => panic!("expected codec/constraint-on-derived-element, got {other:?}"),
-        },
-        Ok(_) => panic!("a chain that ends on a covered flag must be refused"),
+            Ok(_) => panic!("a chain that ends on a covered flag must be refused"),
+        }
     }
     // Ending on the flag the tag leaves out is the shape the record states.
-    if let Err(located) = compile("Z") {
+    if let Err(located) = compile(TAG, "Z") {
         assert!(
             !matches!(
                 &located.error,

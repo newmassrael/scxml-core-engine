@@ -199,9 +199,9 @@ fn the_flag_a_variant_is_tagged_by_dispatches_no_body() {
     );
 }
 
-/// A codec that embeds the body `head.pick` dispatches, and whose variant is
-/// tagged by the header less the flags `except`.
-fn tagged_by_a_header(except: &str) -> String {
+/// A codec that embeds the body `head.pick` dispatches, and whose variant has
+/// the tag `tag`, the attributes that say it.
+fn tagged_by_a_header(tag: &str) -> String {
     codec(
         true,
         &format!(
@@ -211,7 +211,7 @@ fn tagged_by_a_header(except: &str) -> String {
       <sce:flag name="Z" bit="7"/>
     </sce:flags>
     <sce:embed id="held" type="by_kind" sce:byte="1"/>
-    <sce:variant tag="head" tag-except="{except}">
+    <sce:variant {tag}>
       <sce:arm value="0x1" type="one" default="true"/>
       <sce:default type="one"/>
     </sce:variant>"#
@@ -229,14 +229,77 @@ fn a_flag_the_tag_covers_dispatches_no_embedded_body() {
     is_refused_twice_and_written_once(
         "covered",
         [
-            &tagged_by_a_header("head.Z"),
-            &tagged_by_a_header("head.Z head.pick"),
+            &tagged_by_a_header(r#"tag="head" tag-except="head.Z""#),
+            &tagged_by_a_header(r#"tag="head" tag-except="head.Z head.pick""#),
         ],
         [
             "the flag 'head.pick'",
             "the dispatch of 'held' (<sce:variant-dispatch>)",
             "the tag of the codec's variant",
             r#"<sce:flag name="pick""#,
+        ],
+    );
+}
+
+/// A tag that is the whole header covers every flag of it, as one that leaves
+/// flags out covers the rest.
+///
+/// Turns red where `classify_with` derives the header of such a tag and none of
+/// its flags.
+#[test]
+fn a_flag_of_a_whole_tag_dispatches_no_embedded_body() {
+    is_refused_twice_and_written_once(
+        "whole_tag",
+        [
+            &tagged_by_a_header(r#"tag="head""#),
+            &tagged_by_a_header(r#"tag="head" tag-except="head.pick""#),
+        ],
+        [
+            "the flag 'head.pick'",
+            "the dispatch of 'held' (<sce:variant-dispatch>)",
+            "the tag of the codec's variant",
+            r#"<sce:flag name="pick""#,
+        ],
+    );
+}
+
+/// A codec of a byte string whose length is the flag `head.len`, and whose
+/// variant has the tag `tag`, the attributes that say it.
+fn measured_in_a_header(tag: &str) -> String {
+    codec(
+        false,
+        &format!(
+            r#"<sce:flags id="head" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="kind" bit="0" width="4"/>
+      <sce:flag name="len" bit="4" width="4"/>
+    </sce:flags>
+    <sce:field id="data" sce:type="bytes" sce:byte="1" sce:bit-size="length-ref"
+               sce:length-field="head.len" sce:max-size="8"/>
+    <sce:variant {tag}>
+      <sce:arm value="0x1" type="one" default="true"/>
+      <sce:default type="one"/>
+    </sce:variant>"#
+        ),
+    )
+}
+
+/// The length of a byte string goes into no flag of a whole tag: the arm says
+/// every bit of it.
+///
+/// Turns red with the test above.
+#[test]
+fn a_flag_of_a_whole_tag_is_no_length() {
+    is_refused_twice_and_written_once(
+        "length_in_the_tag",
+        [
+            &measured_in_a_header(r#"tag="head""#),
+            &measured_in_a_header(r#"tag="head" tag-except="head.len""#),
+        ],
+        [
+            "the flag 'head.len'",
+            "the tag of the codec's variant",
+            "the length of 'data' (sce:length-field)",
+            r#"<sce:flag name="len""#,
         ],
     );
 }

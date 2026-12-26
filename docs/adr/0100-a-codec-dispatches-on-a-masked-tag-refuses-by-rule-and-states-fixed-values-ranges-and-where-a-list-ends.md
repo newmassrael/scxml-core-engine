@@ -188,6 +188,13 @@ own flag layout and are resolved by the same function that resolves `entry-id-ex
 
 A variant without `tag-except` dispatches on its whole field, as today.
 
+Amendment of 2026-12-26: such a tag covers every flag of its field, and each has the role of a covered flag above. The
+roles had derived the field from the arm and left its flags to the value, which presents none of the field: a gate on
+one derived it a second time, into a carrier no value holds. So a one-flag gate on one is a check of the gate against
+the tag, an input a held codec says of one is held to the tag, and a dispatch of an embedded body, a length, a count
+and the end of a chain on one are `codec/constraint-on-derived-element`. Its `value=` stays as it was: the encode never
+wrote it, and a document that states one is not refused.
+
 #### 1.2 A dispatch on an import holds wherever the import is used
 
 `<sce:variant-dispatch flag="carrier.flag"/>` on an `<sce:import>` applies to every use of that import in the importing

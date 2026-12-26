@@ -2639,9 +2639,13 @@ pub(super) fn context(
             "carrier": carrier.id,
         }));
     }
-    // A carrier as the encode writes it: the local its flags are folded into, else the source's.
+    // A carrier as the encode writes it: the number derived for it whole so far (a length, a count,
+    // the tag of the arm, a fixed value), the local its flags are folded into, else the source's.
+    let derived_whole = derived_fields.clone();
     let carrier_read = |f: &CodecField| {
-        if folded.contains(&f.id) {
+        if derived_whole.contains(&f.id) {
+            derived_local(&ElementId::Field(f.id.clone()))
+        } else if folded.contains(&f.id) {
             folded_carrier(&f.id)
         } else {
             format!("{SOURCE}.{}", f.id)

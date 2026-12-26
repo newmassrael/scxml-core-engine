@@ -1268,6 +1268,9 @@ fn derivations<'m>(
     imports: &[ImportContext],
 ) -> Vec<Derived<'m>> {
     let field = |id: &str| model.fields.iter().find(|f| f.id == id);
+    // The tag a variant reads off a whole field, no flag left out: the field
+    // takes it, and every flag of the field with it.
+    let whole_tag = TagPartition::of(model).filter(|tag| !tag.is_masked());
     let mut out = Vec::new();
     for (element, by) in roles.derived() {
         for derivation in by {
@@ -1332,7 +1335,10 @@ fn derivations<'m>(
                         .collect(),
                 ),
                 Derivation::BoundInput { binders } => measured(bound_input(model, binders, arms)),
-                Derivation::VariantTag { .. } => Derive::VariantTag,
+                Derivation::VariantTag { .. } => match (element, &whole_tag) {
+                    (ElementId::Flag { field, .. }, Some(tag)) if *field == tag.field => continue,
+                    _ => Derive::VariantTag,
+                },
                 Derivation::ParentTag { .. } => match parent_tag(model, imports, element) {
                     Some(tag) => Derive::ParentTag(tag),
                     // A carrier the codec does not hold has no bits to fill.

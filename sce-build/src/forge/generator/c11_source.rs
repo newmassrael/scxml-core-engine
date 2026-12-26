@@ -803,16 +803,11 @@ fn positional_forms(plan: &EncodePlan<'_>, imports: &[ImportContext]) -> Vec<Str
     }
     // The encode refuses what the derivations above refuse, and what a body
     // it holds refuses, which a count of its writes finds first; a gate it
-    // cannot derive is held to the element it gates, tested on the carriers
-    // as the encode writes them and on the inputs, and an input a held codec
-    // says to what the encode hands it, a bit of a carrier or an input.
+    // cannot derive is held to the element it gates, read alone or bound off
+    // the arm of its group, tested on the carriers as the encode writes them
+    // and on the inputs, and an input a held codec says to what the encode
+    // hands it, a bit of a carrier or an input.
     for field in &plan.gate_checks {
-        if element_of(plan, &field.id).is_none() {
-            forms.push(format!(
-                "field '{}': a gate held to a field the value does not present alone",
-                field.id
-            ));
-        }
         forms.extend(gate_form(plan, field));
     }
     for check in &plan.input_checks {
@@ -993,6 +988,22 @@ pub(super) fn derived_field(plan: &EncodePlan<'_>, id: &str) -> bool {
     read_apart(plan).contains(id) && element_of(plan, id).is_none()
 }
 
+/// Where the decode of `plan` reads the number `id` it has read off the frame
+/// ([`Derived::decoded`]), for a caller that holds the plan alone.
+fn decoded_number(plan: &EncodePlan<'_>, id: &str) -> String {
+    read_off(&read_apart(plan), id)
+}
+
+/// The local the decode read the number `id` into where `apart`, what it reads
+/// into locals of its own, holds it, and the member of the value elsewhere.
+fn read_off(apart: &BTreeSet<String>, id: &str) -> String {
+    if apart.contains(id) {
+        derived_local(id)
+    } else {
+        format!("out->{}", filters::to_snake_case(id.to_string()))
+    }
+}
+
 /// The fields of `plan` the value holds no member of its own for, which the
 /// decode reads into a local of its own ([`derived_local`]): what the encode
 /// derives whole, and each member of a group, which the value holds in the
@@ -1042,15 +1053,11 @@ impl Derived {
         self.apart.contains(id)
     }
 
-    /// Where the decode reads the number `id` it has read off the frame: its
-    /// own local where the value holds no member of it, and that member
-    /// elsewhere.
+    /// Where the decode reads the number `id` it has read off the frame: a
+    /// length, a count, a tag or the carrier of a flag a gate, a dispatch or a
+    /// bind names.
     pub(crate) fn decoded(&self, id: &str) -> String {
-        if self.contains(id) {
-            derived_local(id)
-        } else {
-            format!("out->{}", filters::to_snake_case(id.to_string()))
-        }
+        read_off(&self.apart, id)
     }
 
     /// Where `id` is a byte string, a text, a body or a list a group holds,
@@ -1691,8 +1698,8 @@ fn decoded(plan: &EncodePlan<'_>, l: &LangCtx, snake: &str) -> String {
                         .map(|d| d.bit)
                         .expect("the parser found the flag a bind names");
                     format!(
-                        "((((uint64_t)out->{} >> {bit}) & 1u) != 0)",
-                        l.codec_field_id(carrier)
+                        "((((uint64_t){} >> {bit}) & 1u) != 0)",
+                        decoded_number(plan, carrier)
                     )
                 }
                 InputValue::Input { name } => format!("({} != 0)", input_name(name)),

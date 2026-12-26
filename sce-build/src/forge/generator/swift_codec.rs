@@ -1443,6 +1443,7 @@ pub(super) fn render(
             imports.iter().find(|import| import.alias == alias),
             m,
             Language::Swift,
+            &c11_source::Derived::default(),
         );
         (args.decode_arg, args.encode_arg)
     };
@@ -1566,6 +1567,7 @@ pub(super) fn render(
                         imports.iter().find(|import| import.alias == alias),
                         m,
                         Language::Swift,
+                        &c11_source::Derived::default(),
                         |input| ChainEntryBinds::local_of(f, input),
                     );
                     (args.decode_arg, args.encode_arg)

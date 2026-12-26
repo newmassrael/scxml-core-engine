@@ -96,8 +96,8 @@ and a gate of one flag; a number that is the length of a byte string and the cou
 for what the two say and no rule that chooses between them, so `sce-codegen` refuses the document for every language,
 `codec/constraint-on-derived-element`, naming the element and both declarations. The check asks the roles once, before
 any language plans an encode, so a printer of a plan meets no such element. An input a held codec says of a flag that
-another declaration derives stays a check of §3 and no second derivation, as does a gate on a flag inside a tag that
-leaves flags out.
+another declaration derives stays a check of §3 and no second derivation, as does a gate on a flag inside a tag read
+off a whole field.
 
 *Amended in step 2: a length or count of gated content.* A length or count whose content is gated by `present-if` is
 derived while the content is present and **stated by the source while it is absent**: the accessor is an `Option<T>`,

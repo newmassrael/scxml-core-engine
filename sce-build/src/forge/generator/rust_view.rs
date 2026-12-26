@@ -600,9 +600,15 @@ pub(super) fn shared_entry_walk<'i>(
         &f.bit_size,
         BitSize::TlvChain { entry_binds, .. } if !entry_binds.is_empty()
     );
-    let inputs = list_entry_thread_args(f, Some(imp), m, crate::generator::Language::Rust)
-        .inputs
-        .len();
+    let inputs = list_entry_thread_args(
+        f,
+        Some(imp),
+        m,
+        crate::generator::Language::Rust,
+        &c11_source::Derived::default(),
+    )
+    .inputs
+    .len();
     (!carries && !imp.codec_variant_is_caller_tag && imp.codec_flag_inputs.len() == inputs)
         .then_some(imp)
 }
@@ -1312,7 +1318,12 @@ pub(super) fn repeat_decode_stmt(list: &ViewList) -> String {
             )
         }
         Some(pred) if matches!(count_ref, CountRef::UntilUnmatched) => {
-            let test = present_if_test_literal(list.fields, pred, crate::generator::Language::Rust);
+            let test = present_if_test_literal(
+                list.fields,
+                pred,
+                crate::generator::Language::Rust,
+                &c11_source::Derived::default(),
+            );
             let scan = scan_unmatched("            ");
             format!(
                 "if {test} {{\n            \
@@ -1353,7 +1364,12 @@ pub(super) fn repeat_decode_stmt(list: &ViewList) -> String {
             )
         }
         Some(pred) => {
-            let test = present_if_test_literal(list.fields, pred, crate::generator::Language::Rust);
+            let test = present_if_test_literal(
+                list.fields,
+                pred,
+                crate::generator::Language::Rust,
+                &c11_source::Derived::default(),
+            );
             let (open, count_decl, head) = match count_ref {
                 CountRef::LengthField(len_field) => {
                     let gated = sibling_field_gated(list.fields, len_field.as_str());
@@ -3759,7 +3775,12 @@ pub(super) fn tlv_chain_decode_stmt(list: &ViewList, chain: &ViewChain) -> Strin
     match &field.present_if {
         None => format!("{{\n            {scan}\n        }}"),
         Some(pred) => {
-            let test = present_if_test_literal(list.fields, pred, Language::Rust);
+            let test = present_if_test_literal(
+                list.fields,
+                pred,
+                Language::Rust,
+                &c11_source::Derived::default(),
+            );
             format!(
                 "if {test} {{\n            {scan}\n        }} else {{\n            \
                      _out.{id} = None;\n        \

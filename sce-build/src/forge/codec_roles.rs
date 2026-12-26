@@ -17,7 +17,8 @@
 //! - a field named by `sce:length-from` on an embedded body is that body's
 //!   encoded length ([`Derivation::EncodedLengthOf`]);
 //! - the tag of an own-field `<sce:variant>` is the active arm's
-//!   ([`Derivation::VariantTag`]);
+//!   ([`Derivation::VariantTag`]), and so is each flag of the field that the
+//!   tag covers: a gate on one is a [`Check`] of the field against the tag;
 //! - the bit-range of a carrier named by `<sce:variant-dispatch flag=>` on an
 //!   import is filled from the embedded variant's active arm
 //!   ([`Derivation::ParentTag`]);
@@ -128,7 +129,9 @@ pub enum Derivation {
     EncodedLengthOf { bodies: Vec<String> },
     /// The tag of the active arm. `default_arm_presents` is true where the
     /// codec has a `<sce:default>` arm: that arm keeps the tag it could not
-    /// name, so the arm presents it.
+    /// name, so the arm presents it. A tag read off a whole field derives the
+    /// field and each flag of it, and one that leaves flags out
+    /// (`tag-except`, docs/adr/0100 §1.1) the flags it covers.
     VariantTag { default_arm_presents: bool },
     /// The bit-range filled from the active arm of the variants embedded as
     /// `embeds`, which the import declares with `<sce:variant-dispatch>`: an
@@ -1052,10 +1055,17 @@ pub struct CodecRoles {
 
 impl CodecRoles {
     /// The gates a source is held to: the checks, less those on an input the
-    /// value says, which the encode derives instead. Every check holds for an
-    /// encode that is handed its inputs, as another backend's is.
+    /// value says, which the encode derives instead, and those of a field no
+    /// value presents: a length or a count is there exactly where what it
+    /// measures is, which its gate, one of the same meaning, is held to. Every
+    /// check holds for an encode that is handed its inputs, as another
+    /// backend's is.
     pub fn source_checks(&self) -> impl Iterator<Item = &Check> {
         self.checks.iter().filter(|check| {
+            let field = ElementId::Field(check.field.clone());
+            if matches!(self.role_of(&field), Some(Role::Derived(_))) {
+                return false;
+            }
             check
                 .input
                 .as_ref()
@@ -1161,8 +1171,8 @@ impl CodecRoles {
             .filter(|(_, by)| by.iter().any(|d| matches!(d, Derivation::Fixed { .. })))
             .filter_map(|(id, by)| {
                 // What derives the element itself, or, of a flag, the carrier
-                // it is a flag of whole: a tag that is the whole carrier
-                // covers every flag of it.
+                // it is a flag of whole: a length or a count the carrier is.
+                // Each flag of a tag has the tag itself.
                 let whole = match id {
                     ElementId::Flag { field, .. } => {
                         match self.role_of(&ElementId::Field(field.clone())) {
@@ -1336,9 +1346,10 @@ pub fn classify_with(model: &CodecModel, inputs: &mut dyn InputImports) -> Codec
         CodecEncoding::Grammar => return flat(model, std::iter::empty()),
     }
 
-    // The tag of a variant on a whole field that leaves flags out
-    // (`tag-except`, docs/adr/0100 §1.1), whose covered flags are the arm's.
-    let masked_tag = TagPartition::of(model).filter(TagPartition::is_masked);
+    // The tag of a variant read off a whole field, whose flags it covers are the
+    // arm's: each of them, or those it does not leave out (`tag-except`,
+    // docs/adr/0100 §1.1).
+    let field_tag = TagPartition::of(model);
 
     for field in &model.fields {
         rows.push(Row {
@@ -1371,10 +1382,10 @@ pub fn classify_with(model: &CodecModel, inputs: &mut dyn InputImports) -> Codec
                     .find(|c| c.id == test.field_id)
                     .and_then(|c| c.flags.iter().find(|d| d.name == test.flag_name));
                 let one_bit = gated_flag.is_none_or(|d| d.width == 1);
-                // A flag inside a tag that leaves flags out is the arm's
+                // A flag inside a tag read off its field is the arm's
                 // (docs/adr/0100 §1.1): a gate on it is a check of the gate
                 // against the tag, not a second derivation of the flag.
-                let in_tag = masked_tag.as_ref().is_some_and(|tag| {
+                let in_tag = field_tag.as_ref().is_some_and(|tag| {
                     tag.field == test.field_id && gated_flag.is_some_and(|d| tag.covers(d))
                 });
                 test.scope == PresentIfScope::Local && one_bit && !in_tag
@@ -1468,7 +1479,8 @@ pub fn classify_with(model: &CodecModel, inputs: &mut dyn InputImports) -> Codec
         // A tag that leaves flags out is not the whole field: the field is
         // presented, the flags the tag covers are derived below and the ones it
         // leaves out keep their roles (docs/adr/0100 §1.1).
-        if variant.peek_byte.is_none() && masked_tag.is_none() {
+        let leaves_flags_out = field_tag.as_ref().is_some_and(TagPartition::is_masked);
+        if variant.peek_byte.is_none() && !leaves_flags_out {
             if let Some(tag) = &variant.tag_field {
                 let id = match &variant.tag_flag {
                     Some(flag) => ElementId::Flag {
@@ -1485,10 +1497,10 @@ pub fn classify_with(model: &CodecModel, inputs: &mut dyn InputImports) -> Codec
                 );
             }
         }
-        // A tag that leaves flags out derives the flags it covers from the
-        // arm, each as the tag; the flags it leaves out keep their roles
+        // A tag read off its field derives the flags it covers from the arm,
+        // each as the tag; the flags it leaves out keep their roles
         // (docs/adr/0100 §1.1).
-        if let Some(tag) = &masked_tag {
+        if let Some(tag) = &field_tag {
             let carrier = model.fields.iter().find(|f| f.id == tag.field);
             for flag in carrier.map(|c| tag.covered(c)).unwrap_or_default() {
                 derive(

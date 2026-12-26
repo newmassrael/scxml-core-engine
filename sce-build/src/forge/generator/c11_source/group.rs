@@ -1678,8 +1678,8 @@ impl<'g> Group<'g> {
                             .map(|d| d.bit)
                             .expect("the parser found the flag a gate reads");
                         format!(
-                            "((((uint64_t)out->{} >> {bit}) & 1u) {compare} 0)",
-                            filters::to_snake_case(carrier.clone())
+                            "((((uint64_t){} >> {bit}) & 1u) {compare} 0)",
+                            super::decoded_number(plan, carrier)
                         )
                     }
                     GateVar::Input(name) => format!("({} {compare} 0)", input_name(name)),

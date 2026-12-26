@@ -16320,7 +16320,7 @@ fn rust_group_storage(
                     })
                     .expect("a group's gate is read by a gate of its elements");
                 let holds = PresentIfPredicate::Atom(atom.clone());
-                present_if_test_literal(&m.fields, &holds, l.lang)
+                present_if_test_literal(&m.fields, &holds, l.lang, &c11_source::Derived::default())
             })
             .collect();
         // The chain of the memberships, decoded whole into its local, as `arm`
@@ -17336,7 +17336,7 @@ fn rust_group_in_place(ctx: &GroupDecode<'_>) -> Option<GroupInPlace> {
                         });
                     format!(
                         "if {} {{\n                {present_select}\n            }} else {{\n                {absent_store}\n                (true, false)\n            }}",
-                        present_if_test_literal(&m.fields, pred, l.lang)
+                        present_if_test_literal(&m.fields, pred, l.lang, &c11_source::Derived::default())
                     )
                 }
             };
@@ -19471,6 +19471,7 @@ fn render_codec(
                             imports.iter().find(|i| i.alias == alias),
                             m,
                             lang,
+                            &c11_derived_numbers,
                         );
                         let law_start = matches!(lang, crate::generator::Language::Rust)
                             .then(|| rust_law_start(&roles, f, &repeat_thread.inputs))
@@ -19694,6 +19695,7 @@ fn render_codec(
                             imports.iter().find(|i| i.alias == alias),
                             m,
                             lang,
+                            &c11_derived_numbers,
                         );
                         let law_start = matches!(lang, crate::generator::Language::Rust)
                             .then(|| rust_law_start(&roles, f, &entry_thread.inputs))
@@ -21931,7 +21933,8 @@ fn render_codec(
                 // carrier (or passes through the parent's own input by
                 // name for chain-forwarder shape) and threads the typed
                 // positional args to the arm's `decode`/`encode` call.
-                let arm_flag_bind_args = embed_flag_bind_thread_args(Some(arm_import), m, lang);
+                let arm_flag_bind_args =
+                    embed_flag_bind_thread_args(Some(arm_import), m, lang, &c11_derived_numbers);
                 let (
                     body_decode_args_after_cursor,
                     body_encode_args_first,
@@ -22136,7 +22139,7 @@ fn render_codec(
                 // RFC flag inversion — per-arm flag-bind threading
                 // for default arm. Same shape as enumerated arms.
                 let default_flag_bind_args =
-                    embed_flag_bind_thread_args(Some(default_import), m, lang);
+                    embed_flag_bind_thread_args(Some(default_import), m, lang, &c11_derived_numbers);
                 let (
                     body_decode_args_after_cursor,
                     body_encode_args_first,
@@ -24043,6 +24046,7 @@ fn chain_plan_of<'i>(
         Some(entry_import),
         m,
         crate::generator::Language::Rust,
+        &c11_source::Derived::default(),
     )
     .inputs
     .len();
@@ -24159,10 +24163,10 @@ fn resolve_variant_arm_body_type(
 
 /// docs/adr/0100 §1.1: a chain that ends on a flag of its entry codec
 /// (`terminate-on="entry-flag"`, `entry-flag-name`) that the entry codec's
-/// variant tag covers, a tag that leaves flags out with `tag-except`, is
-/// refused: the arm the entry holds derives that flag, and the chain would set
-/// it again, so an entry's identity would change with its place in the chain.
-/// The flag the chain ends on is one the tag leaves out.
+/// variant tag covers is refused: the arm the entry holds derives that flag,
+/// and the chain would set it again, so an entry's identity would change with
+/// its place in the chain. The flag the chain ends on is one the tag leaves out
+/// with `tag-except`; a tag without it covers every flag of its field.
 pub(crate) fn validate_cross_codec_chain_end_outside_entry_tag(
     parent: &CodecModel,
     imports: &[ImportContext],
@@ -24184,11 +24188,7 @@ pub(crate) fn validate_cross_codec_chain_end_outside_entry_tag(
         else {
             continue;
         };
-        let Some(partition) = entry
-            .codec_tag_partition
-            .as_ref()
-            .filter(|partition| partition.is_masked())
-        else {
+        let Some(partition) = &entry.codec_tag_partition else {
             continue;
         };
         let covered = entry
@@ -27803,7 +27803,7 @@ fn embed_streaming_decode_stmt(ctx: EmbedDecode<'_>) -> String {
     let test_lit = field
         .present_if
         .as_ref()
-        .map(|p| present_if_test_literal(fields, p, lang));
+        .map(|p| present_if_test_literal(fields, p, lang, derived));
 
     // Per-language sibling read for `embed_length_from`. The sibling
     // is a prior integer field; its host-language name follows each
@@ -28379,7 +28379,7 @@ fn embed_parent_flags_thread_args(
     // `<sce:flag-bind>` directives, extract each bound source's bit
     // value from the parent's carrier (or pass through the parent's
     // own flag-input by name for chain-forwarder shape).
-    let flag_bind_args = embed_flag_bind_thread_args(imp, parent, lang);
+    let flag_bind_args = embed_flag_bind_thread_args(imp, parent, lang, derived);
 
     // Concat order matches the callee signature emitted by the codec
     // template: `decode(cursor{{ params_after_first_arg }}{{ dispatch_tag_param_decl }})`
@@ -28417,7 +28417,8 @@ fn embed_parent_flags_thread_args(
 ///     `(carrier_value >> bit) & mask` from the parent's local
 ///     `<sce:flags id="<carrier>">` field. Decode-site reads the
 ///     just-decoded local (Rust/Cpp/Kotlin: bare name; Go: PascalCase
-///     local; C11: `out-><snake>`; Python: snake_case local). Encode-
+///     local; C11: `out-><snake>`, or the decode's own local of a carrier
+///     the value holds no member of, `derived`; Python: snake_case local). Encode-
 ///     site reads through the struct receiver (Rust: `self.<id>`;
 ///     Cpp: bare `<id>` — the encode body already exposes carrier as a
 ///     local in the existing pattern; Kotlin: `this.<id>`; Go:
@@ -28432,8 +28433,9 @@ fn embed_flag_bind_thread_args(
     imp: Option<&ImportContext>,
     parent: &CodecModel,
     lang: crate::generator::Language,
+    derived: &c11_source::Derived,
 ) -> EmbedThreadArgs {
-    embed_flag_bind_thread_args_supplying(imp, parent, lang, |_| None)
+    embed_flag_bind_thread_args_supplying(imp, parent, lang, derived, |_| None)
 }
 
 /// What list field `f` of `parent` hands each entry it reads, the entry being
@@ -28446,8 +28448,9 @@ fn list_entry_thread_args(
     imp: Option<&ImportContext>,
     parent: &CodecModel,
     lang: crate::generator::Language,
+    derived: &c11_source::Derived,
 ) -> EmbedThreadArgs {
-    embed_flag_bind_thread_args_supplying(imp, parent, lang, |input| {
+    embed_flag_bind_thread_args_supplying(imp, parent, lang, derived, |input| {
         ChainEntryBinds::local_of(f, input)
     })
 }
@@ -28461,6 +28464,7 @@ fn embed_flag_bind_thread_args_supplying(
     imp: Option<&ImportContext>,
     parent: &CodecModel,
     lang: crate::generator::Language,
+    derived: &c11_source::Derived,
     supplied: impl Fn(&str) -> Option<String>,
 ) -> EmbedThreadArgs {
     use crate::generator::Language;
@@ -28605,7 +28609,10 @@ fn embed_flag_bind_thread_args_supplying(
                     Language::C11 => {
                         let snake = filters::to_snake_case(carrier.clone());
                         (
-                            format!(", (uint8_t)((out->{snake} >> {bit}) & 0x{mask:X})"),
+                            format!(
+                                ", (uint8_t)(({} >> {bit}) & 0x{mask:X})",
+                                derived.decoded(carrier)
+                            ),
                             format!(", (uint8_t)((self->{snake} >> {bit}) & 0x{mask:X})"),
                         )
                     }
@@ -29021,7 +29028,7 @@ fn repeat_streaming_decode_stmt_gated(ctx: RepeatDecodeGated<'_>) -> String {
     let refill = rust_refill(law_start);
     let id_owned = codec_field_decode_local(&field.id, lang);
     let id = id_owned.as_str();
-    let test = present_if_test_literal(fields, pred, lang);
+    let test = present_if_test_literal(fields, pred, lang, derived);
 
     // The count source is either co-gated with this repeat (an Option /
     // nullable / pointer that must be unwrapped in the True arm) or
@@ -30876,7 +30883,7 @@ fn tlv_chain_streaming_decode_stmt_gated(ctx: TlvChainDecodeGated<'_>) -> String
         .present_if
         .as_ref()
         .expect("tlv_chain_streaming_decode_stmt_gated: caller guarantees present_if is Some");
-    let test = present_if_test_literal(fields, pred, lang);
+    let test = present_if_test_literal(fields, pred, lang, derived);
 
     // Entry-flag termination accessor (per-language casing).
     let entry_flag_acc = match terminate_on {
@@ -32260,7 +32267,7 @@ fn present_if_decode_fixed(
              }};"
         ),
         (Language::Rust, Some(p)) => {
-            let test = present_if_test_literal(fields, p, lang);
+            let test = present_if_test_literal(fields, p, lang, derived);
             format!(
                 "let {id} = if {test} {{\n            \
                      let raw = {take};\n            \
@@ -32284,7 +32291,7 @@ fn present_if_decode_fixed(
         }
         (Language::Cpp, Some(p)) => {
             let ty = l.type_name(&field.sce_type);
-            let test = present_if_test_literal(fields, p, lang);
+            let test = present_if_test_literal(fields, p, lang, derived);
             format!(
                 "std::optional<{ty}> {id};\n        \
                  if ({test}) {{\n            \
@@ -32313,7 +32320,7 @@ fn present_if_decode_fixed(
              }}"
         ),
         (Language::Kotlin, Some(p)) => {
-            let test = present_if_test_literal(fields, p, lang);
+            let test = present_if_test_literal(fields, p, lang, derived);
             format!(
                 "val {id} = if ({test}) {{\n                \
                      val raw = cursor.peekSlice({n}) ?: {KOTLIN_NEED_MORE_BYTES}\n                \
@@ -32353,7 +32360,7 @@ fn present_if_decode_fixed(
         (Language::Go, Some(p)) => {
             let ty = l.type_name(&field.sce_type);
             let go_id = filters::to_pascal_case(id.to_string());
-            let test = present_if_test_literal(fields, p, lang);
+            let test = present_if_test_literal(fields, p, lang, derived);
             let held = go_optional(&ty);
             format!(
                 "var {go_id} {held}\n\t\
@@ -32407,7 +32414,7 @@ fn present_if_decode_fixed(
         // leaves it out, as the encode writes it only beside its content
         // (docs/adr/0081 §3), and the local a later field reads it off.
         (Language::C11, Some(p)) if derived.contains(&field.id) => {
-            let test = present_if_test_literal(fields, p, lang);
+            let test = present_if_test_literal(fields, p, lang, derived);
             let c_ty = l.type_name(&field.sce_type);
             let local = c11_source::derived_local(&field.id);
             format!(
@@ -32422,7 +32429,7 @@ fn present_if_decode_fixed(
         }
         (Language::C11, Some(p)) => {
             let id_snake = filters::to_snake_case(id.to_string());
-            let test = present_if_test_literal(fields, p, lang);
+            let test = present_if_test_literal(fields, p, lang, derived);
             let c_ty = l.type_name(&field.sce_type);
             // The member is the optional value of its type: present under
             // the gate, with the value read off the wire, and the absent
@@ -32460,7 +32467,7 @@ fn present_if_decode_fixed(
         }
         (Language::Python, Some(p)) => {
             let py_id = id;
-            let test = present_if_test_literal(fields, p, lang);
+            let test = present_if_test_literal(fields, p, lang, derived);
             format!(
                 "if {test}:\n            \
                      raw = cursor.peek_slice({n})\n            \
@@ -32523,7 +32530,7 @@ fn present_if_decode_tail(
              }};"
         ),
         (Language::Rust, Some(p)) if text => {
-            let test = present_if_test_literal(fields, p, lang);
+            let test = present_if_test_literal(fields, p, lang, derived);
             format!(
                 "let {id} = if {test} {{\n            \
                      let _n = cursor.remaining();\n            {guard}\
@@ -32541,7 +32548,7 @@ fn present_if_decode_tail(
              }};"
         ),
         (Language::Rust, Some(p)) => {
-            let test = present_if_test_literal(fields, p, lang);
+            let test = present_if_test_literal(fields, p, lang, derived);
             format!(
                 "let {id} = if {test} {{\n            \
                      let _n = cursor.remaining();\n            {guard}\
@@ -32562,7 +32569,7 @@ fn present_if_decode_tail(
              }}"
         ),
         (Language::Cpp, Some(p)) => {
-            let test = present_if_test_literal(fields, p, lang);
+            let test = present_if_test_literal(fields, p, lang, derived);
             format!(
                 "std::optional<std::vector<uint8_t>> {id};\n        \
                  if ({test}) {{\n            \
@@ -32588,7 +32595,7 @@ fn present_if_decode_tail(
              }}"
         ),
         (Language::Kotlin, Some(p)) => {
-            let test = present_if_test_literal(fields, p, lang);
+            let test = present_if_test_literal(fields, p, lang, derived);
             format!(
                 "val {id} = if ({test}) {{\n                \
                      val _n = cursor.remaining()\n                {guard}\
@@ -32624,7 +32631,7 @@ fn present_if_decode_tail(
         }
         (Language::Go, Some(p)) => {
             let go_id = filters::to_pascal_case(id.to_string());
-            let test = present_if_test_literal(fields, p, lang);
+            let test = present_if_test_literal(fields, p, lang, derived);
             let held = go_optional("[]byte");
             format!(
                 "var {go_id} {held}\n\t\
@@ -32679,7 +32686,7 @@ fn present_if_decode_tail(
                 "raw",
                 "        ",
             );
-            let test = present_if_test_literal(fields, p, lang);
+            let test = present_if_test_literal(fields, p, lang, derived);
             format!(
                 "if ({test}) {{\n        \
                      size_t _n = sce_forge_cursor_remaining(cursor);\n        \
@@ -32703,7 +32710,7 @@ fn present_if_decode_tail(
                 "raw",
                 "        ",
             );
-            let test = present_if_test_literal(fields, p, lang);
+            let test = present_if_test_literal(fields, p, lang, derived);
             let none = c11_gated_bytes_optional(field, fields).none();
             format!(
                 "if ({test}) {{\n        \
@@ -32733,7 +32740,7 @@ fn present_if_decode_tail(
         }
         (Language::Python, Some(p)) => {
             let py_id = id;
-            let test = present_if_test_literal(fields, p, lang);
+            let test = present_if_test_literal(fields, p, lang, derived);
             format!(
                 "if {test}:\n            \
                      _n = cursor.remaining()\n            {guard}\
@@ -32841,7 +32848,7 @@ fn present_if_decode_length_ref(
             )
         }
         (Language::Rust, Some(p)) => {
-            let test = present_if_test_literal(fields, p, lang);
+            let test = present_if_test_literal(fields, p, lang, derived);
             let head = rust_gated_head(&test, sibling_gated.then_some(len_field), "_len");
             format!(
                 "let {id} = {head} {{\n            \
@@ -32863,7 +32870,7 @@ fn present_if_decode_length_ref(
              }}"
         ),
         (Language::Cpp, Some(p)) => {
-            let test = present_if_test_literal(fields, p, lang);
+            let test = present_if_test_literal(fields, p, lang, derived);
             format!(
                 "std::optional<std::vector<uint8_t>> {id};\n        \
                  if ({test}) {{\n            \
@@ -32885,7 +32892,7 @@ fn present_if_decode_length_ref(
              }}"
         ),
         (Language::Kotlin, Some(p)) => {
-            let test = present_if_test_literal(fields, p, lang);
+            let test = present_if_test_literal(fields, p, lang, derived);
             format!(
                 "val {id} = if ({test}) {{\n                \
                      {count}\n                \
@@ -32917,7 +32924,7 @@ fn present_if_decode_length_ref(
         }
         (Language::Go, Some(p)) => {
             let go_id = filters::to_pascal_case(id.to_string());
-            let test = present_if_test_literal(fields, p, lang);
+            let test = present_if_test_literal(fields, p, lang, derived);
             let held = go_optional("[]byte");
             format!(
                 "var {go_id} {held}\n\t\
@@ -32952,7 +32959,7 @@ fn present_if_decode_length_ref(
         // (docs/adr/0065 §6 R4).
         (Language::C11, Some(p)) if derived.held_at(&field.id).is_some() => {
             let place = derived.held_at(&field.id).unwrap_or_default();
-            let test = present_if_test_literal(fields, p, lang);
+            let test = present_if_test_literal(fields, p, lang, derived);
             let hold = c11_hold(&format!("{place}->data"), &format!("{place}->len"));
             format!(
                 "if ({test}) {{\n        \
@@ -32969,7 +32976,7 @@ fn present_if_decode_length_ref(
         // member of its own, read where the bytes are.
         (Language::C11, Some(p)) => {
             let id_snake = filters::to_snake_case(id.to_string());
-            let test = present_if_test_literal(fields, p, lang);
+            let test = present_if_test_literal(fields, p, lang, derived);
             let none = c11_gated_bytes_optional(field, fields).none();
             let hold = c11_hold(
                 &format!("out->{id_snake}.value.data"),
@@ -33000,7 +33007,7 @@ fn present_if_decode_length_ref(
         }
         (Language::Python, Some(p)) => {
             let py_id = id;
-            let test = present_if_test_literal(fields, p, lang);
+            let test = present_if_test_literal(fields, p, lang, derived);
             format!(
                 "if {test}:\n            \
                      {count}\n            \
@@ -33068,7 +33075,7 @@ fn present_if_decode_string_length_ref(
             )
         }
         (Language::Rust, Some(p)) => {
-            let test = present_if_test_literal(fields, p, lang);
+            let test = present_if_test_literal(fields, p, lang, derived);
             let head = rust_gated_head(&test, sibling_gated.then_some(len_field), "_len");
             format!(
                 "let {id} = {head} {{\n            \
@@ -33094,7 +33101,7 @@ fn present_if_decode_string_length_ref(
             )
         }
         (Language::Cpp, Some(p)) => {
-            let test = present_if_test_literal(fields, p, lang);
+            let test = present_if_test_literal(fields, p, lang, derived);
             format!(
                 "std::optional<std::string> {id};\n        \
                  if ({test}) {{\n            \
@@ -33128,7 +33135,7 @@ fn present_if_decode_string_length_ref(
             )
         }
         (Language::Kotlin, Some(p)) => {
-            let test = present_if_test_literal(fields, p, lang);
+            let test = present_if_test_literal(fields, p, lang, derived);
             format!(
                 "val {id} = if ({test}) {{\n                \
                      {count}\n                \
@@ -33166,7 +33173,7 @@ fn present_if_decode_string_length_ref(
         }
         (Language::Go, Some(p)) => {
             let go_id = filters::to_pascal_case(id.to_string());
-            let test = present_if_test_literal(fields, p, lang);
+            let test = present_if_test_literal(fields, p, lang, derived);
             format!(
                 "var {go_id} {held}\n\t\
                  if {test} {{\n\t\t\
@@ -33200,7 +33207,7 @@ fn present_if_decode_string_length_ref(
         }
         (Language::Python, Some(p)) => {
             let py_id = id;
-            let test = present_if_test_literal(fields, p, lang);
+            let test = present_if_test_literal(fields, p, lang, derived);
             format!(
                 "if {test}:\n            \
                      {count}\n            \
@@ -33261,7 +33268,7 @@ fn present_if_decode_string_length_ref(
                 "raw",
                 "        ",
             );
-            let test = present_if_test_literal(fields, p, lang);
+            let test = present_if_test_literal(fields, p, lang, derived);
             format!(
                 "if ({test}) {{\n        \
                      {count}\n        \
@@ -33286,7 +33293,7 @@ fn present_if_decode_string_length_ref(
                 "raw",
                 "        ",
             );
-            let test = present_if_test_literal(fields, p, lang);
+            let test = present_if_test_literal(fields, p, lang, derived);
             let none = c11_gated_bytes_optional(field, fields).none();
             format!(
                 "if ({test}) {{\n        \
@@ -34172,7 +34179,7 @@ fn present_if_decode_varint(
         return varint_decode_stmt(&local_id, varint, lang, site);
     }
     let p = field.present_if.as_ref().expect("guarded by branch above");
-    let test = present_if_test_literal(fields, p, lang);
+    let test = present_if_test_literal(fields, p, lang, derived);
     let body_id = "_v".to_string();
     let inner = varint_decode_stmt(&body_id, varint, lang, site);
     match lang {
@@ -35233,12 +35240,16 @@ enum PresentIfSite {
 /// tighter than `==`/`!=` in every backend, and `==`/`!=` binds tighter than
 /// `||`/`or`, so the unparen'd shape parses exactly as written. Outer
 /// negation `!(a || b)` defers to a future RFC stage.
+///
+/// `derived` is what a C11 decode reads into locals of its own, a carrier the
+/// encode derives among it ([`c11_source::Derived`]).
 fn present_if_test_literal(
     fields: &[CodecField],
     pred: &PresentIfPredicate,
     lang: crate::generator::Language,
+    derived: &c11_source::Derived,
 ) -> String {
-    present_if_test_literal_at(fields, pred, lang, PresentIfSite::Decode)
+    present_if_test_literal_at(fields, pred, lang, PresentIfSite::Decode, derived)
 }
 
 /// [`present_if_test_literal`] at either site: the clauses of the gate, each
@@ -35251,6 +35262,7 @@ fn present_if_test_literal_at(
     pred: &PresentIfPredicate,
     lang: crate::generator::Language,
     site: PresentIfSite,
+    derived: &c11_source::Derived,
 ) -> String {
     use crate::generator::Language;
     let join = match lang {
@@ -35261,7 +35273,7 @@ fn present_if_test_literal_at(
     pred.clauses()
         .expect(GATE_FORMULA_IS_REFUSED)
         .into_iter()
-        .map(|clause| present_if_test_literal_clause(fields, clause, lang, site))
+        .map(|clause| present_if_test_literal_clause(fields, clause, lang, site, derived))
         .collect::<Vec<_>>()
         .join(join)
 }
@@ -35289,6 +35301,7 @@ fn present_if_test_literal_clause(
     pred: PresentIfLiteral<'_>,
     lang: crate::generator::Language,
     site: PresentIfSite,
+    derived: &c11_source::Derived,
 ) -> String {
     use crate::generator::Language;
     if pred.scope == PresentIfScope::Chain {
@@ -35372,22 +35385,22 @@ fn present_if_test_literal_clause(
             format!("({go_id} & 0x{mask:0width$X}) {op} 0", width = hex_digits)
         }
         // C11: present-if has no nullable wrapper, so both decode and
-        // encode test the carrier bit directly on the struct member.
-        // The decode site reads through `out->`, the encode site through
-        // `self->`. For Input scope the predicate reads through the
+        // encode test the carrier bit where the carrier is held.
+        // The decode site reads the member of `out`, or its own local where
+        // the value holds no member of the carrier, and the encode site the
+        // member of `self`. For Input scope the predicate reads through the
         // function parameter directly — bare snake_case identifier, no
         // struct prefix.
         Language::C11 => {
             let c_id = filters::to_snake_case(id.to_string());
-            let local_prefix = match site {
-                PresentIfSite::Decode => "out->",
-                PresentIfSite::Encode => "self->",
-            };
             match carrier {
-                PresentIfCarrier::Local(_) => format!(
-                    "({local_prefix}{c_id} & 0x{mask:0width$X}) {op} 0",
-                    width = hex_digits
-                ),
+                PresentIfCarrier::Local(_) => {
+                    let held = match site {
+                        PresentIfSite::Decode => derived.decoded(id),
+                        PresentIfSite::Encode => format!("self->{c_id}"),
+                    };
+                    format!("({held} & 0x{mask:0width$X}) {op} 0", width = hex_digits)
+                }
                 // Flag inversion: flag-input is a function parameter
                 // (`uint8_t has_suffix` declared by `flag_input_params_decl`).
                 // Bare snake_case identifier — no struct prefix on either
@@ -35458,7 +35471,9 @@ fn present_if_test_literal_encode(
     pred: &PresentIfPredicate,
     lang: crate::generator::Language,
 ) -> String {
-    present_if_test_literal_at(fields, pred, lang, PresentIfSite::Encode)
+    // The value a codec left to the template's encode holds has every field.
+    let every_field = c11_source::Derived::default();
+    present_if_test_literal_at(fields, pred, lang, PresentIfSite::Encode, &every_field)
 }
 
 // ── Chain-membership predicates: `<chain>.has(<value>)` ───────────────────
