@@ -1,4 +1,4 @@
-// SCE-MAP: codec_variant_dispatch_at_arm:10 :: _forge_body
+// SCE-MAP: codec_variant_dispatch_at_arm:13 :: _forge_body
 
 // SCE Forge: Auto-generated from Extended SCXML (sce:kind="codec")
 // Runtime: none
@@ -139,12 +139,17 @@ data class CodecVariantDispatchAtArm(
     }
 
     /// Heap-backed convenience facade. Runs `encode` over a
-    /// `MutableListSink` and returns the freshly-encoded ByteArray.
-    /// Callers targeting zero-alloc hot paths should call `encode`
-    /// directly against a caller-owned sink (e.g. `ByteArraySink`).
-    fun encodeToByteArray(): ByteArray {
+    /// `MutableListSink` and returns the freshly-encoded ByteArray, or
+    /// `null` when `encode` refuses the value before its first byte: a
+    /// gated field and the `sce:present-if` that gates it contradict each
+    /// other (`CodecError.PresentIfMismatch`), or a byte string, text or
+    /// list lies outside its bound (`CodecError.LengthOutOfRange`,
+    /// `CodecError.TooManyElements`). Callers that need the reason, and
+    /// zero-alloc hot paths, call `encode` directly against a caller-owned
+    /// sink (e.g. `ByteArraySink`).
+    fun encodeToByteArray(): ByteArray? {
         val _list = mutableListOf<Byte>()
-        encode(MutableListSink(_list))
+        if (encode(MutableListSink(_list)) != null) return null
         return _list.toByteArray()
     }
 
@@ -152,8 +157,10 @@ data class CodecVariantDispatchAtArm(
         /// Write any source of [CodecVariantDispatchAtArm] into `w`: each element read once off
         /// `src` and written where the codec's encode plan lays it out
         /// (docs/adr/0081). A chain that holds it
-        /// sets the flag its entries end on by `overrides`, in place of the value's. It refuses no value: it answers `null`, or
-        /// [CodecError.BufferOverflow] from a bounded sink with no room left.
+        /// sets the flag its entries end on by `overrides`, in place of the value's. It answers
+        /// [CodecError.LengthOutOfRange] for a value no frame carries,
+        /// before it writes a byte to `w`; otherwise `null`, or [CodecError.BufferOverflow]
+        /// from a bounded sink with no room left.
         fun encodeSource(src: CodecVariantDispatchAtArmSource, w: SceSink, overrides: CodecVariantDispatchAtArmOverrides? = null): CodecError? {
             val _e_header = src.header
             val _r_body = src.body
@@ -168,19 +175,22 @@ data class CodecVariantDispatchAtArm(
                     is CodecVariantTagExceptByEncVariant.CodecVariantTagExceptUnit -> 0x0uL
                     is CodecVariantTagExceptByEncVariant.CodecVariantTagExceptQos -> 0x1uL
                     is CodecVariantTagExceptByEncVariant.CodecVariantTagExceptTimestamp -> 0x2uL
-                    is CodecVariantTagExceptByEncVariant.Default -> _v.tag.wide and 0x3uL
+                    is CodecVariantTagExceptByEncVariant.Default -> _v.tag.wide
                 }
                 is CodecVariantDispatchAtArmVariant.Default -> _p_header_enc = _p_header_enc or when (val _v = _b.body.body) {
                     is CodecVariantTagExceptByEncVariant.CodecVariantTagExceptUnit -> 0x0uL
                     is CodecVariantTagExceptByEncVariant.CodecVariantTagExceptQos -> 0x1uL
                     is CodecVariantTagExceptByEncVariant.CodecVariantTagExceptTimestamp -> 0x2uL
-                    is CodecVariantTagExceptByEncVariant.Default -> _v.tag.wide and 0x3uL
+                    is CodecVariantTagExceptByEncVariant.Default -> _v.tag.wide
                 }
                 else -> {}
             }
             var _u_header = _e_header.toUInt()
             _u_header = (_u_header and 0x7u.inv()) or ((_t_body and 0x7uL).toUInt() shl 0)
             if (_r_body is CodecVariantDispatchAtArmVariant.CodecVariantTagExceptByEnc || _r_body is CodecVariantDispatchAtArmVariant.Default) {
+                if (_p_header_enc > 0x3uL) {
+                    return CodecError.LengthOutOfRange
+                }
                 _u_header = (_u_header and 0x30u.inv()) or ((_p_header_enc and 0x3uL).toUInt() shl 4)
             }
             overrides?.header_more?.let { _u_header = (_u_header and 0x80u.inv()) or (if (it) 0x80u else 0x0u) }

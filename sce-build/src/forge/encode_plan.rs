@@ -197,9 +197,18 @@ pub struct ArmDispatch<'m> {
     /// 2026-12-15), whose value holds the tag its frame named: the flag's bits
     /// of the arm the body holds, as of any other.
     pub crosses: bool,
+    /// Whether the body may hold a tag past the flag's bits
+    /// ([`codec_roles::TagPastFlag`]).
+    pub past_flag: bool,
 }
 
 impl ArmDispatch<'_> {
+    /// The bits a derived flag takes of the tag the body holds
+    /// ([`held_mask`]).
+    pub fn held_mask(&self) -> Option<u64> {
+        held_mask(flag_bits(0, self.flag.width), self.past_flag)
+    }
+
     /// The arm of the body a tag's bits `value` choose: its import alias, or
     /// `None` where no arm names it and the body's `<sce:default>` takes it.
     pub fn body_arm(&self, value: u64) -> Option<&str> {
@@ -618,6 +627,25 @@ pub struct TagTerm<'m> {
     /// Whether a build of the body crosses an arm (docs/adr/0072, amendment of
     /// 2026-12-15), which fills the bits with the tag it holds, masked.
     pub crosses: bool,
+    /// Whether the body may hold a tag past the bits
+    /// ([`codec_roles::TagPastFlag`]).
+    pub past_flag: bool,
+}
+
+impl TagTerm<'_> {
+    /// The bits taken of the tag the body holds ([`held_mask`]).
+    pub fn held_mask(&self) -> Option<u64> {
+        held_mask(self.mask, self.past_flag)
+    }
+}
+
+/// The bits `mask` a flag takes of the tag a body's arm holds, or `None` where
+/// that tag goes whole into the number the encode tests: where it may be past
+/// the flag, the encode refuses it at the flag
+/// ([`RefusalKind::LengthOutOfRange`]), and a mask would hide what it is
+/// refused for and write it as another arm's tag (docs/adr/0100 §1.2).
+fn held_mask(mask: u64, past_flag: bool) -> Option<u64> {
+    (!past_flag).then_some(mask)
 }
 
 /// One arm of an embedded variant and the bits it fills.
@@ -968,7 +996,7 @@ impl<'m> EncodePlan<'m> {
         let program = program(model, &roles, imports);
         let value_checks = value_checks(model, &totality, &program, imports);
         let tag = TagPartition::of(model);
-        let arm_dispatches = arm_dispatches(model, tag.as_ref(), imports);
+        let arm_dispatches = arm_dispatches(model, tag.as_ref(), &roles, imports);
         let end_checks = codec_end::end_checks(model, &mut codec_totality::Resolved(imports));
         let mut last_reads = codec_end::last_reads(model, &mut codec_totality::Resolved(imports));
         // docs/adr/0100 §1.2: a known arm whose body's tag is its own holds the
@@ -1339,7 +1367,7 @@ fn derivations<'m>(
                     (ElementId::Flag { field, .. }, Some(tag)) if *field == tag.field => continue,
                     _ => Derive::VariantTag,
                 },
-                Derivation::ParentTag { .. } => match parent_tag(model, imports, element) {
+                Derivation::ParentTag { .. } => match parent_tag(model, roles, imports, element) {
                     Some(tag) => Derive::ParentTag(tag),
                     // A carrier the codec does not hold has no bits to fill.
                     None => continue,
@@ -1448,6 +1476,7 @@ fn bound_input<'m>(
 fn arm_dispatches<'m>(
     model: &'m CodecModel,
     tag: Option<&TagPartition>,
+    roles: &CodecRoles,
     imports: &[ImportContext],
 ) -> Vec<ArmDispatch<'m>> {
     let uses = body_uses(model, &|alias| {
@@ -1479,6 +1508,7 @@ fn arm_dispatches<'m>(
                 })
                 .collect();
             Some(ArmDispatch {
+                past_flag: past_flag(roles, &u.site),
                 site: u.site,
                 codec: u.alias,
                 carrier,
@@ -1522,10 +1552,18 @@ fn known_inner(
         .map(|i| i.alias.clone())
 }
 
+/// Whether the body held at `site` may hold a tag past the bits of the flag its
+/// arm fills ([`codec_roles::TagPastFlag`]): never where the flag is the tag's
+/// own, inside it, which the roles hold no such body of.
+fn past_flag(roles: &CodecRoles, site: &UseSite) -> bool {
+    roles.tags_past_flag.iter().any(|tag| tag.site == *site)
+}
+
 /// The bits of the carrier flag `element` that the arms of embedded variants
 /// fill, or `None` where the codec holds no such carrier.
 fn parent_tag<'m>(
     model: &'m CodecModel,
+    roles: &CodecRoles,
     imports: &[ImportContext],
     element: &ElementId,
 ) -> Option<ParentTag<'m>> {
@@ -1557,6 +1595,7 @@ fn parent_tag<'m>(
                         feature: arm.feature.clone(),
                     })
                     .collect(),
+                past_flag: past_flag(roles, &d.site),
                 // A catch-all arm presents the tag it could not name, and that
                 // is what the carrier holds.
                 catch_all: import.codec_variant_has_catch_all,

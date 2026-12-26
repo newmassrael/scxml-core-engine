@@ -355,7 +355,8 @@ fn exhaustiveness_is_a_partition_into_arms_rules_and_the_default() {
 #[test]
 fn a_rule_on_a_callers_tag_lies_inside_the_flag_it_is_dispatched_on() {
     let parent = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
-       sce:kind="codec" sce:default-endian="little" name="refusing_parent">
+       sce:kind="codec" sce:encode-may-fail="true" sce:default-endian="little"
+       name="refusing_parent">
   <sce:import src="codec_variant_tag_except_qos.scxml" kind="codec" as="codec_variant_tag_except_qos"/>
   <sce:import src="codec_variant_refuse_by_enc.scxml" kind="codec" as="codec_variant_refuse_by_enc">
     <sce:variant-dispatch flag="header.enc"/>

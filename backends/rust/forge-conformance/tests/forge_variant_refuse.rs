@@ -220,7 +220,8 @@ fn where_the_feature_is_off_the_default_arm_keeps_the_tag() {
         }
         other => panic!("the kind 8 must reach the default arm; got {other:?}"),
     }
-    assert_eq!(decoded.encode_to_vec(), KIND_8.to_vec());
+    // The encode refuses a tag of the kind 3's body past `enc`, so it answers.
+    assert_eq!(decoded.encode_to_vec(), Ok(KIND_8.to_vec()));
     assert!(CodecVariantRefuseUnknownTag::new(0x8).is_some());
 }
 

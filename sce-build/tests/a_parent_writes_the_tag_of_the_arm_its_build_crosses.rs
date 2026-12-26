@@ -19,6 +19,11 @@
 //! codecs with the feature on and with it off, and write every frame back as it
 //! was read. C++ and Swift refuse a codec that crosses by name, and Go, Kotlin
 //! and Python read every arm in every build.
+//!
+//! The body's catch-all holds any tag of the byte its caller hands it, read or
+//! crossed, and a parent whose flag lies beside its own tag refuses one past the
+//! flag's two bits in both builds (docs/adr/0100 §1.2), which it states
+//! (`sce:encode-may-fail`).
 
 mod common;
 
@@ -91,6 +96,15 @@ fn codec(name: &str, imports: &str, body: &str) -> String {
     )
 }
 
+/// `parent`, stating that its encode refuses a value: a tag of its body past the
+/// two bits of the flag beside its own tag.
+fn stating_its_refusal(parent: String) -> String {
+    parent.replace(
+        r#"sce:kind="codec""#,
+        r#"sce:kind="codec" sce:encode-may-fail="true""#,
+    )
+}
+
 /// The documents, each after those it imports: a body of one byte and one of
 /// two, the variant of them whose tag its caller hands it, whose arm 0x01 and
 /// catch-all are under the feature `far-arm` and crossed without it, and the
@@ -135,7 +149,7 @@ fn documents() -> Vec<(&'static str, String)> {
         ),
         (
             "kept_embed",
-            codec(
+            stating_its_refusal(codec(
                 "kept_embed",
                 BODY,
                 &format!(
@@ -143,11 +157,11 @@ fn documents() -> Vec<(&'static str, String)> {
     <sce:embed id="held" type="kept_body" sce:byte="1"/>"#,
                     head(r#"<sce:flag name="id" bit="0" width="5"/>"#)
                 ),
-            ),
+            )),
         ),
         (
             "kept_arm",
-            codec(
+            stating_its_refusal(codec(
                 "kept_arm",
                 &format!("{NEAR}\n  {BODY}"),
                 &format!(
@@ -159,7 +173,7 @@ fn documents() -> Vec<(&'static str, String)> {
     </sce:variant>"#,
                     head(r#"<sce:flag name="sel" bit="0" width="2"/>"#)
                 ),
-            ),
+            )),
         ),
         (
             "kept_pair",
@@ -266,14 +280,10 @@ fn run(mut command: Command, dir: &Path, what: &str) {
 #[test]
 fn each_c_parent_reads_the_tag_a_crossed_arm_holds() {
     let files = generated(Language::C11, "h");
-    // Beside the flag a parent takes the bits of the tag, and in the pair,
-    // whose tag names the arm, the whole of it. The two arms of `kept_arm`
-    // that hold the body each read it.
-    for (name, reads, taken) in [
-        ("kept_embed", 1, " & 0x3ull"),
-        ("kept_arm", 2, " & 0x3ull"),
-        ("kept_pair", 1, ""),
-    ] {
+    // Each parent takes the whole tag: into the flag beside its own, whose
+    // two bits the encode then holds it to, and in the pair, whose tag names the
+    // arm. The two arms of `kept_arm` that hold the body each read it.
+    for (name, reads) in [("kept_embed", 1), ("kept_arm", 2), ("kept_pair", 1)] {
         let code = files
             .iter()
             .find(|(_, file, _)| *file == format!("{name}.h"))
@@ -281,7 +291,7 @@ fn each_c_parent_reads_the_tag_a_crossed_arm_holds() {
             .unwrap_or_else(|| panic!("{name} generates {name}.h"));
         let crossed = code
             .lines()
-            .filter(|line| line.contains(&format!("|= (uint64_t)_v.arm.crossed.tag{taken};")))
+            .filter(|line| line.contains("|= (uint64_t)_v.arm.crossed.tag;"))
             .count();
         assert_eq!(crossed, reads, "{name} reads a crossed arm's tag:\n{code}");
         let lines: Vec<&str> = code.lines().map(str::trim).collect();
@@ -290,7 +300,7 @@ fn each_c_parent_reads_the_tag_a_crossed_arm_holds() {
             .filter(|read| {
                 read[0] == "#if SCE_FEATURE_FAR_ARM"
                     && read[1] == "case KEPT_BODY_BODY_KIND_DEFAULT:"
-                    && read[2].contains(&format!("|= (uint64_t)_v.default_tag{taken};"))
+                    && read[2].contains("|= (uint64_t)_v.default_tag;")
             })
             .count();
         assert_eq!(guarded, reads, "{name} guards the catch-all's:\n{code}");

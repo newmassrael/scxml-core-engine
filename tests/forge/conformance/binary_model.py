@@ -157,9 +157,13 @@ What the model reads so far, and refuses by name past it:
   holds (a known arm's the document's, the default arm's the one it keeps).
   A parent that embeds such a variant names the flag of its own carrier that
   holds the tag (`<sce:variant-dispatch flag="c.f">` on the import): the
-  encode derives the flag from the arm the body holds, the tag masked to the
-  flag's bits, the value's own where a gate leaves the body out, and the
-  decode hands the body what it read there. The import's dispatch holds
+  encode derives the flag from the arm the body holds, the value's own where a
+  gate leaves the body out, and the decode hands the body what it read there.
+  The default arm of the body holds any tag of a byte that no arm names, and
+  the encode refuses one past the flag's bits ([`EncodeRefused`],
+  `length-out-of-range`), as the bits it would leave are another arm's: a
+  document that dispatches such a body on a flag of fewer than eight bits
+  states `sce:encode-may-fail`. The import's dispatch holds
   wherever the import is used, an arm and the default arm as an embed
   (docs/adr/0100 §1.2): where the flag lies outside the variant's own tag it
   is derived from the body's arm as an embed's is, and the value's own where
@@ -219,7 +223,8 @@ contradicts, a flag bound to an input the body says in some of its values
 only that disagrees with what the body says (R4e), two things the value says
 of one number that disagree (two
 byte strings of one length, or a length the value states beside content
-that says another), a codec it holds refusing, or a
+that says another), a codec it holds refusing, the tag a body's default arm
+holds past the flag its importer dispatches it on, or a
 derived number past the field that carries it where no type of the value
 bounds it. It raises [`EncodeRefused`] there, naming the refusal. A value no
 type of the interface holds (a byte string past its bound, two lists of one
@@ -3303,8 +3308,8 @@ def encode(codec: Codec, source: dict, inputs: dict | None = None) -> bytes:
             else:
                 arm_dispatched[(d_carrier, d_name)] = body_tag
     # The flag that holds the tag of a body whose caller hands it is the tag of
-    # the arm the body holds, masked to the flag's bits; where a gate leaves the
-    # body out, nothing derives it.
+    # the arm the body holds; where a gate leaves the body out, nothing derives
+    # it.
     dispatched = {
         key: value_tag(body.child, source[body.id])
         for key, body in codec.dispatched().items()
@@ -3333,7 +3338,16 @@ def encode(codec: Codec, source: dict, inputs: dict | None = None) -> bytes:
             if forced_tag == (f.id, flag.name):
                 value = (value & ~mask) | (tag << flag.bit)
             elif (f.id, flag.name) in dispatched:
-                value = (value & ~mask) | ((dispatched[(f.id, flag.name)] << flag.bit) & mask)
+                # A named arm's tag is one the flag has, and a default arm holds
+                # any tag of the byte its caller hands it: one past the flag's
+                # bits is in no frame, as the bits it would leave are the tag of
+                # another arm (docs/adr/0100 §1.2).
+                held_tag = dispatched[(f.id, flag.name)]
+                if held_tag >> flag.width:
+                    raise EncodeRefused(LENGTH_OUT_OF_RANGE, f"{codec.name}: the tag "
+                                        f"{held_tag:#x} the body holds is past the "
+                                        f"{flag.width} bits of `{f.id}.{flag.name}`")
+                value = (value & ~mask) | (held_tag << flag.bit)
             elif (f.id, flag.name) in forced:
                 value = (value & ~mask) | (mask if forced[(f.id, flag.name)] else 0)
             elif (f.id, flag.name) in bound:
@@ -6260,7 +6274,23 @@ FIXTURES = {
         "a dispatch outside the variant's tag at an arm and at the default arm (docs/adr/0100 "
         "§1.2): where the value holds either, enc is derived from the arm its body holds, as "
         "an embed's is, and the decode hands the body what it read; where the value holds "
-        "the arm 0x1, enc is the value's own.",
+        "the arm 0x1, enc is the value's own. The body's default arm holds any tag of a byte "
+        "past its arms, and the encode refuses one enc has no bits for.",
+        refused=[
+            ({"header": 0x02, "body": {"arm": TE_BY_ENC,
+                                       "body": {"body": {"tag": 4, "body": {}}}}},
+             LENGTH_OUT_OF_RANGE,
+             "the arm 0x2: its body's default arm holds 4, one past enc, whose low bits are the "
+             "unit arm's"),
+            ({"header": 0x12, "body": {"arm": TE_BY_ENC,
+                                       "body": {"body": {"tag": 5, "body": {}}}}},
+             LENGTH_OUT_OF_RANGE,
+             "the arm 0x2: its body's default arm holds 5, whose low bits are the z64 arm's"),
+            ({"header": 0x34, "body": {"tag": 4, "body": {"body": {"tag": 0xFF, "body": {}}}}},
+             LENGTH_OUT_OF_RANGE,
+             "the default arm with kind 4: its body's holds the most a byte does, whose low "
+             "bits are the default arm's own 3"),
+        ],
     ),
     "codec_fixed": Fixture(
         [
@@ -6528,6 +6558,18 @@ FIXTURES = {
             ([0x02, 0x02, 0x05], TAG_REFUSED,
              "kind 2, whose body peeks op 2: the body's own refusal"),
             ([0x33], TAG_REFUSED, "kind 3 with enc 3, which its body's refusal covers"),
+        ],
+        refused=[
+            ({"header": 0x03, "body": {"arm": RF_BY_ENC,
+                                       "body": {"body": {"tag": 4, "body": {}}}}},
+             LENGTH_OUT_OF_RANGE,
+             "kind 3: its body's default arm holds 4, one past enc, whose low bits are the "
+             "unit arm's"),
+            ({"header": 0x23, "body": {"arm": RF_BY_ENC,
+                                       "body": {"body": {"tag": 0xFE, "body": {}}}}},
+             LENGTH_OUT_OF_RANGE,
+             "kind 3: its body's default arm holds the most its refusal leaves it, whose low "
+             "bits are the default arm's own 2"),
         ],
     ),
     "codec_repeat_until_unmatched_push": Fixture(

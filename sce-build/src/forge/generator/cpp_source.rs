@@ -496,8 +496,9 @@ struct ArmDispatchSwitch {
 /// The statements by which the arms of the codec `plan`'s own variant whose
 /// import dispatches the flag `flag` of `carrier` outside the tag fill
 /// `local` (docs/adr/0100 §1.2, `DispatchBits::Derived`): the tag of the arm
-/// the body of the arm the value holds holds, masked to the flag's bits, read
-/// as an embed's body is read ([`body_arm_switch`]). Where the value holds an
+/// the body of the arm the value holds holds, masked to the flag's bits, or
+/// whole where the encode refuses one past them, read as an embed's body is
+/// read ([`body_arm_switch`]). Where the value holds an
 /// arm that does not dispatch the flag, nothing says it, and the carrier keeps
 /// the bits the value presents, as for a gated embed that is absent. `None`
 /// where no arm dispatches the flag.
@@ -545,10 +546,7 @@ fn arm_dispatch_switch(
             namespace,
             &site.arms,
             site.catch_all,
-            Some(crate::forge::codec_constraints::flag_bits(
-                0,
-                site.flag.width,
-            )),
+            site.held_mask(),
             "                ",
         );
         cases.push_str(&variant.guarded(
@@ -4455,8 +4453,9 @@ pub(super) fn render(
                 }
             }
             // The tag of the arm each embedded body's variant holds, masked to
-            // the flag's bits, the catch-all's the tag it holds; nothing where
-            // a gate leaves the body out. The arms are in the order the body's
+            // the flag's bits, the catch-all's the tag it holds, whole where
+            // the fold below refuses one past them; nothing where a gate leaves
+            // the body out. The arms are in the order the body's
             // variant holds them, the catch-all last. Where every body is one a
             // gate may leave out and none is there, nothing says the flag, and
             // the carrier keeps the bits the value presents (docs/adr/0065 §6
@@ -4498,7 +4497,7 @@ pub(super) fn render(
                             &held.namespace,
                             &term.arms,
                             term.catch_all,
-                            Some(term.mask),
+                            term.held_mask(),
                             "            "
                         )
                     ));
@@ -6785,7 +6784,9 @@ mod tests {
     /// A dispatch at an arm and at the default arm outside the tag (docs/adr/0100
     /// §1.2) hands the body the bits of its flag on decode, and the encode fills
     /// the flag from the arm the body holds, read as an embed's body is, only
-    /// where the value holds an arm that dispatches it.
+    /// where the value holds an arm that dispatches it. The tag the body's
+    /// default arm holds is taken whole and refused where the flag has no bits
+    /// for it, before the first byte.
     #[test]
     fn a_dispatch_at_an_arm_outside_the_tag_is_derived_from_the_body_s_arm() {
         let stem = "codec_variant_dispatch_at_arm";
@@ -6819,13 +6820,15 @@ mod tests {
         holds(
             stem,
             &code,
-            "                    case 3: _p_header_enc |= static_cast<std::uint64_t>(std::get_if<3>(&_v)->tag) & 0x3ull; break;\n",
+            "                    case 3: _p_header_enc |= static_cast<std::uint64_t>(std::get_if<3>(&_v)->tag); break;\n",
         );
         holds(stem, &code, "                _p_header_enc_said = true;\n");
         holds(
             stem,
             &code,
-            "        if (_p_header_enc_said) {\n            _f_header = (_f_header & ~0x30ull) | (_p_header_enc << 4);\n        }\n",
+            "        if (_p_header_enc_said) {\n            \
+             if (_p_header_enc > 0x3ull) return ::SCE::Forge::CodecError::LengthOutOfRange;\n            \
+             _f_header = (_f_header & ~0x30ull) | (_p_header_enc << 4);\n        }\n",
         );
     }
 

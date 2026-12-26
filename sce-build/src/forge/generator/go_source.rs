@@ -930,7 +930,8 @@ struct ParentTagBits {
 /// The statements, unindented, that or into `local`, a `uint64`, the bits of
 /// the flag `flag` of the carrier of `tag` that the arm of a body's variant
 /// fills (docs/adr/0058 §1), each body's arm's tag masked to the bits, the
-/// catch-all's the tag it holds: the arm of each embedded body, nothing where a
+/// catch-all's the tag it holds, whole where the encode refuses one past the
+/// bits ([`past_flag`]): the arm of each embedded body, nothing where a
 /// gate leaves the body out, each body read off `owner` (`src` or the value) by
 /// its method; and the arm of the body of an arm or of the default arm of
 /// `struct_name`'s own variant whose import dispatches on the flag outside the
@@ -968,7 +969,7 @@ fn parent_tag_bits(
             import,
             &term.arms,
             term.catch_all,
-            Some(term.mask),
+            term.held_mask(),
             &body,
             local,
         );
@@ -1022,7 +1023,7 @@ fn parent_tag_bits(
                 import,
                 &site.arms,
                 site.catch_all,
-                Some(flag_width_mask(site.flag)),
+                site.held_mask(),
                 &format!("_a.{VARIANT_METHOD}()"),
                 local,
             ));
@@ -1040,7 +1041,23 @@ fn parent_tag_bits(
     }
 }
 
-/// The statement `fold`, unindented, run only where `said`, when there is a
+/// The statement, unindented, that refuses `bits`, a `uint64`, the tag a
+/// body's arm fills the flag `flag` of `carrier` with, past the bits of the
+/// flag, where the totality analysis names it (docs/adr/0100 §1.2); empty
+/// where no body holds such a tag.
+fn past_flag(plan: &EncodePlan<'_>, carrier: &str, flag: &str, bits: &str) -> String {
+    let named = format!("{carrier}.{flag}");
+    if !plan.totality.refuses(RefusalKind::LengthOutOfRange, &named) {
+        return String::new();
+    }
+    format!(
+        "if {bits} > 0x{:X} {{\n\t{}\n}}\n",
+        flag_width_mask(flag_def(plan, carrier, flag)),
+        refusal(plan, RefusalKind::LengthOutOfRange, &named)
+    )
+}
+
+/// The statements `fold`, unindented, run only where `said`, when there is a
 /// test of it.
 fn fold_where_said(said: Option<String>, fold: &str) -> String {
     match said {
@@ -1421,7 +1438,9 @@ fn wire_carrier(
                 }));
             }
             // The bits the arm of each body's variant fills, or the value's
-            // where no body is there to fill them.
+            // where no body is there to fill them. A tag past the bits is in
+            // no frame: the encode refuses the value ([`past_flag`]), and the
+            // fold here takes the bits the flag has.
             Derive::ParentTag(tag) => {
                 let local = format!("_p{}", derived_local(l, &derived.element));
                 let bits = parent_tag_bits(
@@ -3804,8 +3823,9 @@ fn encode_source(
                 }
             }
             // The tag of the arm each body's variant holds, masked to the
-            // flag's bits, the catch-all's the tag it holds: an embedded
-            // body's, nothing where a gate leaves it out, and the body's of the
+            // flag's bits, the catch-all's the tag it holds, refused past them:
+            // an embedded body's, nothing where a gate leaves it out, and the
+            // body's of the
             // arm the value holds where its import dispatches on the flag
             // (docs/adr/0100 §1.2); the bits the value presents where no body
             // is there to fill them.
@@ -3829,7 +3849,11 @@ fn encode_source(
                     .or_default()
                     .push(indented(&fold_where_said(
                         bits.said,
-                        &fold_bits(plan, l, field, flag, &local, &c),
+                        &format!(
+                            "{}{}",
+                            past_flag(plan, field, flag, &local),
+                            fold_bits(plan, l, field, flag, &local, &c)
+                        ),
                     )));
             }
             // A flag of a disjunction that decides a group: what the arm the

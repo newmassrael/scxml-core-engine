@@ -731,6 +731,13 @@ fn arm_dispatches_into<'a, 'm>(
         .collect()
 }
 
+/// What an encode takes of the tag a body's arm holds: the bits `mask`, or the
+/// tag whole, with none, where the encode refuses one past the flag
+/// (`TagTerm::held_mask`, `ArmDispatch::held_mask`).
+fn taken(mask: Option<u64>) -> String {
+    mask.map_or(String::new(), |mask| format!(" & 0x{mask:X}"))
+}
+
 /// The class a byte string, a text or a list of `struct_name` is held in, the
 /// runtime class it is a subclass of, what it counts, and a literal of its
 /// fewest `least` units; a list's fewest entries are values of the entries'
@@ -2577,8 +2584,9 @@ fn encode_source(
             // The bits of a carrier the arm of each embedded body's variant
             // fills: the tag of the arm the body holds, read through its
             // codec's own `tag`, which a variant whose caller hands its tag
-            // has, masked to the bits; nothing where a gate leaves the body
-            // out. Where every body is one a gate may leave out and none is
+            // has, masked to the bits, or whole where a tag past them is
+            // refused below (docs/adr/0100 §1.2); nothing where a gate leaves
+            // the body out. Where every body is one a gate may leave out and none is
             // there, nothing says the flag, and the carrier keeps the bits the
             // value presents (docs/adr/0065 §6 R4a), as a decode that read the
             // frame left them.
@@ -2591,9 +2599,9 @@ fn encode_source(
                         .expect("`unlowered` prints a body of a printed codec only");
                     let body = element_read(plan, l, &term.body.id);
                     let fill = format!(
-                        "{local} |= {}.tag({body}) & 0x{:X}\n",
+                        "{local} |= {}.tag({body}){}\n",
                         body_module(import).0,
-                        term.mask
+                        taken(term.held_mask())
                     );
                     if term.body.present_if.is_some()
                         || plan.roles.group_of(&term.body.id).is_some()
@@ -2612,16 +2620,16 @@ fn encode_source(
                 // outside the variant's tag (docs/adr/0100 §1.2) fills the bits
                 // as an embed's body does, from the arm its body holds, where
                 // the value holds that arm, and nothing where it holds another:
-                // read through the body's codec's own `tag`, masked to the bits.
+                // read through the body's codec's own `tag`, as an embed's is.
                 for (arm, dispatch) in arm_dispatches_into(plan, &arms, field, flag) {
                     let import = printed_import(imports, &dispatch.codec)
                         .expect("`unlowered` prints a variant whose every arm is printed");
                     let there = format!("isinstance({ARM}, {})", arm.class);
                     let fill = format!(
-                        "{local} |= {}.tag({}) & 0x{:X}\n",
+                        "{local} |= {}.tag({}){}\n",
                         body_module(import).0,
                         arm.body(ARM),
-                        flag_bits(0, dispatch.flag.width)
+                        taken(dispatch.held_mask())
                     );
                     out.push_str(&indented(&format!("if {there}:\n{}", indented(&fill))));
                     if let Some(said) = said.as_mut() {
@@ -2630,8 +2638,17 @@ fn encode_source(
                 }
                 let (mask, width_mask, bit) = flag_masks(plan, field, flag);
                 let c = format!("_c_{}", l.codec_field_id(field));
+                let named = derived.element.to_string();
+                let past = if plan.totality.refuses(RefusalKind::LengthOutOfRange, &named) {
+                    format!(
+                        "if {local} > 0x{width_mask:X}:\n    {}\n",
+                        raise(plan, RefusalKind::LengthOutOfRange, &named)
+                    )
+                } else {
+                    String::new()
+                };
                 let fold = format!(
-                    "{c} = ({c} & ~0x{mask:X}) | (({local} & 0x{width_mask:X}) << {bit})\n"
+                    "{past}{c} = ({c} & ~0x{mask:X}) | (({local} & 0x{width_mask:X}) << {bit})\n"
                 );
                 folds.entry(field.clone()).or_default().push(match said {
                     None => fold,

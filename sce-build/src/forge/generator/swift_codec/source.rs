@@ -1275,8 +1275,9 @@ fn presence_flag<'d, 'm>(
 /// parent hands them; fields that each say one flag, measures that each say one number, or a number
 /// the value states beside what it measures, and may disagree; a length past the field that holds
 /// it where the plan checks it, past the bits of the
-/// flag that holds it, or below what its arithmetic takes off; and the refusal of a body or an
-/// entry whose codec refuses, which its encode throws.
+/// flag that holds it, or below what its arithmetic takes off; the tag a body holds past the bits
+/// of the flag its arm fills; and the refusal of a body or an entry whose codec refuses, which its
+/// encode throws.
 fn writes_refusal(plan: &EncodePlan<'_>, kind: RefusalKind, element: &str) -> bool {
     let derived_at =
         |derived: &&crate::forge::encode_plan::Derived<'_>| derived.element.to_string() == element;
@@ -1301,6 +1302,9 @@ fn writes_refusal(plan: &EncodePlan<'_>, kind: RefusalKind, element: &str) -> bo
             })
         }
         RefusalKind::LengthOutOfRange => plan.derivations.iter().any(|derived| {
+            if let Derive::ParentTag(parent) = &derived.by {
+                return derived_at(&derived) && parent.terms.iter().any(|term| term.past_flag);
+            }
             let Some(number) = printed_number(&derived.element, &derived.by) else {
                 return false;
             };
@@ -2558,7 +2562,8 @@ pub(super) fn context(
         }
     }
     // The bits of a carrier the arm of each embedded body's variant fills: the tag of the arm the
-    // body holds, masked to the bits, joined bit by bit; nothing where a gate leaves the body out.
+    // body holds, masked to the bits, joined bit by bit, or whole where one past them is refused
+    // (docs/adr/0100 §1.2); nothing where a gate leaves the body out.
     // Where every body is one a gate may leave out and none is there, nothing says the flag, and
     // the carrier keeps the bits the value presents (docs/adr/0065 §6 R4a), as a decode that read
     // the frame left them.
@@ -2574,10 +2579,12 @@ pub(super) fn context(
         for term in &parent.terms {
             let id = &term.body.id;
             let fill = |body: &str| {
+                let taken = term
+                    .held_mask()
+                    .map_or(String::new(), |mask| format!(" & 0x{mask:X}"));
                 format!(
-                    "{local} |= UInt64({body}.{}.tag) & 0x{:X}",
-                    super::VARIANT_FIELD,
-                    term.mask
+                    "{local} |= UInt64({body}.{}.tag){taken}",
+                    super::VARIANT_FIELD
                 )
             };
             // The body as the value presents it, an element or a member of a gate group.
@@ -2591,6 +2598,21 @@ pub(super) fn context(
                 body.push(fill(&read));
                 said = None;
             }
+        }
+        let named = derived.element.to_string();
+        if plan.totality.refuses(RefusalKind::LengthOutOfRange, &named) {
+            let width = field_of(field)
+                .flags
+                .iter()
+                .find(|def| def.name == *flag)
+                .expect("the parser found the flag a tag fills")
+                .width
+                .max(1);
+            body.push(format!(
+                "if {local} > 0x{:X} {{ {} }}",
+                flag_bits(0, width),
+                refusal(plan, RefusalKind::LengthOutOfRange, &named)
+            ));
         }
         let carrier = fold(field, &mut body);
         let set = flag_set(field, flag, &carrier, &local);

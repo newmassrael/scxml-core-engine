@@ -2601,9 +2601,10 @@ fn encode_source(plan: &EncodePlan<'_>, l: &LangCtx, snake: &str) -> String {
                 }
             }
             // The tag of the arm each body that fills the flag holds, masked
-            // to the flag's bits, the catch-all's the tag it holds; nothing
-            // from a body a gate leaves out, and where every body is gated
-            // and none is there, the bits the value presents.
+            // to the flag's bits, the catch-all's the tag it holds, whole
+            // where the fold below refuses one past them; nothing from a body
+            // a gate leaves out, and where every body is gated and none is
+            // there, the bits the value presents.
             (ElementId::Flag { field, flag }, Derive::ParentTag(tag)) => {
                 let member = override_member(l, field, flag);
                 let local = format!("_p_{member}");
@@ -2734,16 +2735,20 @@ fn encode_source(plan: &EncodePlan<'_>, l: &LangCtx, snake: &str) -> String {
             // A number past what its bits hold has no frame (docs/adr/0065
             // §5), refused where the analysis says it may be.
             let mut set = String::new();
-            if let Some(count) = &fold.count {
-                if plan
-                    .totality
-                    .refuses(RefusalKind::LengthOutOfRange, &fold.named)
-                {
-                    set.push_str(&refuse_if(
-                        &format!("!sce_forge_length_within_bound((size_t)({count}), {width_mask})"),
-                        &refusal(plan, RefusalKind::LengthOutOfRange, &fold.named),
-                    ));
-                }
+            if plan
+                .totality
+                .refuses(RefusalKind::LengthOutOfRange, &fold.named)
+            {
+                let past = match &fold.count {
+                    Some(count) => {
+                        format!("!sce_forge_length_within_bound((size_t)({count}), {width_mask})")
+                    }
+                    None => format!("{} > 0x{width_mask:X}ull", fold.bits),
+                };
+                set.push_str(&refuse_if(
+                    &past,
+                    &refusal(plan, RefusalKind::LengthOutOfRange, &fold.named),
+                ));
             }
             set.push_str(&format!(
                 "    {bits} = ({bits} & ~0x{mask:X}ull) | {placed};\n"
@@ -3515,7 +3520,8 @@ fn flag_mask(plan: &EncodePlan<'_>, carrier: &str, flag: &str) -> u64 {
 /// The statements that or into `local` the bits the arm of each body of `tag`
 /// fills (docs/adr/0081 §1, the parent's tag): the arm's tag the body's own
 /// document gives, masked to the flag's bits, and for its catch-all the tag
-/// it holds, masked. The arm is read off the source the value presents the
+/// it holds, masked, or whole where the encode refuses one past the bits
+/// ([`TagTerm::held_mask`]). The arm is read off the source the value presents the
 /// body as, through the function of its codec's table that presents the arm;
 /// a body a gate leaves out fills nothing. An arm the body's codec compiles
 /// under a build feature is a case inside the guard of its macro.
@@ -3536,7 +3542,7 @@ fn parent_tag(plan: &EncodePlan<'_>, l: &LangCtx, tag: &ParentTag<'_>, local: &s
             &held,
             &term.arms,
             Others::of_term(term),
-            Some(term.mask),
+            term.held_mask(),
             local,
             "        ",
         );
@@ -3701,7 +3707,6 @@ fn arm_dispatch_tag(
         return None;
     }
     let held = element_local(l, BODY);
-    let mask = flag_mask(plan, carrier, flag);
     let cases = arms.switch(&format!("{held}.kind"), &at, |arm| {
         let dispatch = dispatch_at(arm).expect("the arm is one a dispatch names");
         let read = body_arm_tag(
@@ -3709,7 +3714,7 @@ fn arm_dispatch_tag(
             &format!("{held}.arm.{}", arm.member),
             &dispatch.arms,
             Others::of_dispatch(dispatch),
-            Some(mask),
+            dispatch.held_mask(),
             local,
             "                ",
         );
@@ -3832,8 +3837,8 @@ struct Fold {
     named: String,
     /// What its bits hold, as a `uint64_t`.
     bits: String,
-    /// Where it holds a number, the number as a `size_t`, which a refusal of
-    /// a number past its bits reads.
+    /// Where it holds a length or a count, the number as a `size_t`, which a
+    /// refusal of a number past its bits reads in place of `bits`.
     count: Option<String>,
     /// Where it holds a number of content a gate may leave out, the test that
     /// the content is there; the carrier keeps the bits the value presents

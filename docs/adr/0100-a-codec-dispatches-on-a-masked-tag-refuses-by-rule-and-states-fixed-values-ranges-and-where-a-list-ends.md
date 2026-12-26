@@ -211,6 +211,16 @@ document under two aliases. A list or a chain of a caller-tag codec is not chang
 - `codec/variant-arm-body-caller-tag-unsupported` is retired: its refusal is replaced by the rule above.
 - **A dispatched flag outside the variant's own tag** is derived as an embed's is today: the encode sets the carrier's
   flag from the arm the body holds, the arm's tag masked to the flag's bits, or the tag the body's catch-all holds.
+  - Amendment of 2026-12-26: a catch-all's tag past the flag is refused, and not masked. The tag of a body whose caller
+    supplies it is a byte, and a flag of fewer bits carries none of those past it: a catch-all of the tag 4 beside a
+    two-bit flag was written with the flag 0, a frame of the arm 0. The value has no frame, so the encode refuses it at
+    the flag, before its first byte (`LengthOutOfRange`, ADR 0065 §2), on every lane, and a codec that can hold one
+    states `sce:encode-may-fail="true"` (`codec/undeclared-encode-refusal` names the arm, the flag and its width).
+    An arm's tag lies inside the flag (§2.1), and a body that reads a tag of its own says its arm in its own bytes, so
+    of each the flag takes its bits as before. A body with no `<sce:default>` holds no such tag: one a build crosses an
+    arm of (ADR 0072) holds what its frame named.
+  - Not taken: the body's document states the width of its tag. It would say one fact twice, the flag's width being the
+    importer's, and C11 and C++ hold the tag as a number, which a constructor alone would hold to the width.
 - **A dispatched flag inside the variant's own tag** (the census's `header.enc` under `tag="header"
   tag-except="header.Z"`) is not a second derivation. Its bits are a function of the tag. The decode hands the body
   `(header >> bit) & mask`. The encode derives nothing from the body: the body's arm is held to the one the tag's bits
@@ -224,9 +234,9 @@ document under two aliases. A list or a chain of a caller-tag codec is not chang
     how each backend holds one).
     Amendment of 2026-12-26: the constructor compares the tag of the arm the body holds whole. The body's tag is a byte
     its caller hands it, and the flag has fewer bits: a catch-all of the tag 7 beside a two-bit flag of 3 has the flag's
-    bits for its low ones, and its frame reads back as a catch-all of the tag 3, which is another value. The mask of the
-    rule above is of a flag outside the tag, which takes what bits it has of the arm's tag; inside the tag the bits are
-    the tag's, and name an arm by its number.
+    bits for its low ones, and its frame reads back as a catch-all of the tag 3, which is another value. The
+    rule above is of a flag outside the tag, which the encode writes from the arm's tag and refuses it past; inside the
+    tag the bits are the tag's, and name an arm by its number.
   - Amendment of 2026-12-26: the body is one whose tag its caller supplies. One that reads a tag of its own (`tag=` on
     its `<sce:variant>`, a peeked byte included) is refused at such a use, on the dispatch
     (`validation/attribute-rule-violated`). Its own bytes say its arm, and the two rules above lose those bytes or say

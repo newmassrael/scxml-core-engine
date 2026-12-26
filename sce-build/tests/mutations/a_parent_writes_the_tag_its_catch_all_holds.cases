@@ -5,26 +5,35 @@
 #
 # A parent whose carrier holds, in a flag, the tag of a variant it embeds
 # derives the flag's bits from the arm the embedded body holds; a catch-all
-# body holds the tag no arm names, and that tag, masked to the flag's width,
-# is what the parent writes (ADR 0058). The flag is the body's, so the encode
+# body holds the tag no arm names, and that tag is what the parent writes
+# (ADR 0058). Its caller hands the body that tag, a byte, and a tag past the
+# flag is in no frame, so the encode refuses it at the flag (ADR 0100 §1.2);
+# of a body that reads a tag of its own the flag takes the low bits, since its
+# own bytes hold the rest. The flag is the body's, so the encode
 # clears it in the stored carrier before it adds the derived bits. C and Go
 # once added nothing for a catch-all body, C++ and Python the bits of the
 # last arm, Kotlin named no catch-all in its `when`, and each added the
 # derived bits to the stored flag. Each case below breaks one part of the
-# rule: the derivation forgets the catch-all, a backend leaves the catch-all
-# out of its term or writes the tag unmasked or unshifted, Kotlin parts its
-# entries so that one reads as a type test, or a carrier write keeps the
-# stored flag.
+# rule: the derivation forgets the catch-all, a tag past the flag is no
+# refusal, or is masked before the encode can refuse it, or stays on the
+# template's encode, which has no such refusal; a backend leaves the catch-all
+# out of its term or writes the tag of a body with one of its own unmasked or
+# unshifted, Kotlin parts its entries so that one reads as a type test, or a
+# carrier write keeps the stored flag.
 # `sce-build/tests/a_parent_writes_the_tag_its_catch_all_holds.rs` refuses
-# them by the term and the carrier write each backend renders and, where a
-# backend's toolchain is present, by a decode and encode of two frames whose
-# stored flag is made stale. The runs do not reach the gated C++ switch or the
-# unmasked tag: their variant has no gated arm, and their tags fill the flag.
+# them by the term and the carrier write each backend renders, by what a
+# document is told that states no refusal, and, where a backend's toolchain is
+# present, by a decode and encode of two frames whose stored flag is made
+# stale and by the encode of tags past the flag. The runs do not reach the
+# gated C++ switch, since their variant has no gated arm, nor the tag of a
+# body with one of its own, which the renders alone hold.
 #
 # Anchors are literal slices of the source; an edit that moves one is
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_tests -p sce-build --test a_parent_writes_the_tag_its_catch_all_holds
+mutation_targets sce-build/src/forge/codec_roles.rs
+mutation_targets sce-build/src/forge/encode_plan.rs
 mutation_targets sce-build/src/forge/generator.rs
 mutation_targets sce-build/src/forge/generator/cpp_source.rs
 mutation_targets sce-build/src/forge/generator/python_source.rs
@@ -35,6 +44,33 @@ mutation_case "the derivation forgets the embedded variant's catch-all" <<'PY'
 edit("sce-build/src/forge/generator.rs",
      r'''            catch_all: imp.codec_variant_has_catch_all,''',
      r'''            catch_all: false,''')
+PY
+
+# ── The tag past the flag (docs/adr/0100 §1.2) ──
+
+mutation_case "no body holds a tag past the flag its arm fills" <<'PY'
+edit("sce-build/src/forge/codec_roles.rs",
+     r'''            .is_some_and(|bits| flag.width.max(1) < bits)''',
+     r'''            .is_some_and(|bits| bits < flag.width.max(1))''')
+PY
+
+mutation_case "a body that reads a tag of its own holds one past the flag" <<'PY'
+edit("sce-build/src/forge/codec_roles.rs",
+     r'''    body.tag_field.is_none()
+        && body.default_arm.is_some()''',
+     r'''    body.default_arm.is_some()''')
+PY
+
+mutation_case "a flag takes the low bits of a tag past it" <<'PY'
+edit("sce-build/src/forge/encode_plan.rs",
+     r'''    (!past_flag).then_some(mask)''',
+     r'''    (!past_flag || mask != 0).then_some(mask)''')
+PY
+
+mutation_case "the template's encode writes a parent that owes the refusal" <<'PY'
+edit("sce-build/src/forge/generator.rs",
+     r'''    let tag = plan.roles.tags_past_flag.first()?;''',
+     r'''    let tag = plan.roles.tags_past_flag.get(1)?;''')
 PY
 
 # ── The C++ parent, printed from its plan (docs/adr/0081 step 4) ──
@@ -55,13 +91,14 @@ edit("sce-build/src/forge/generator/cpp_source.rs",
         let index = arms.len();''')
 PY
 
-mutation_case "a C++ parent writes the catch-all's tag unmasked" <<'PY'
+# Killed by the child that reads a tag of its own.
+mutation_case "a C++ parent writes the catch-all's own tag unmasked" <<'PY'
 edit("sce-build/src/forge/generator/cpp_source.rs",
      r'''mask.map_or(String::new(), |mask| format!(" & 0x{mask:X}ull"));''',
      r'''mask.map_or(String::new(), |_| format!(" & 0x{:X}ull", u64::MAX));''')
 PY
 
-# ── The C parent ──
+# ── The C parent on the template's encode, of a child with a tag of its own ──
 
 mutation_case "a C parent has no case for a catch-all body" <<'PY'
 edit("sce-build/src/forge/generator.rs",
@@ -108,6 +145,7 @@ edit("sce-build/src/forge/generator/go_source.rs",
         let held = match catch_all_mask {''')
 PY
 
+# The Kotlin parent on the template's encode, of a child with a tag of its own.
 mutation_case "a Kotlin parent's when names no catch-all" <<'PY'
 edit("sce-build/src/forge/generator.rs",
      r'''    if d.catch_all {
@@ -144,8 +182,8 @@ PY
 
 mutation_case "a Python carrier write keeps the stored flag" <<'PY'
 edit("sce-build/src/forge/generator/python_source.rs",
-     r'''                    "{c} = ({c} & ~0x{mask:X}) | (({local} & 0x{width_mask:X}) << {bit})\n"''',
-     r'''                    "{c} = {c} | (({local} & 0x{width_mask:X}) << {bit})  # 0x{mask:X}\n"''')
+     r'''                    "{past}{c} = ({c} & ~0x{mask:X}) | (({local} & 0x{width_mask:X}) << {bit})\n"''',
+     r'''                    "{past}{c} = {c} | (({local} & 0x{width_mask:X}) << {bit})  # 0x{mask:X}\n"''')
 PY
 
 # The Go parent is printed from its plan, and writes its carrier there.
