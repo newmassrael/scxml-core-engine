@@ -2352,6 +2352,7 @@
                 <sce:append target="said" expr="value"/>
                 <assign location="stamp" expr="Timestamp(made.modified)"/>
                 <assign location="value.b" expr="'lastModified'"/>
+                <assign location="value.text" expr="stamp"/>
                 <sce:append target="said" expr="value"/>
                 <assign location="value.b" expr="'location'"/>
                 <assign location="value.text" expr="w.place"/>
