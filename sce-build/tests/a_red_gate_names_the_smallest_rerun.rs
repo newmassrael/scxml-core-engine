@@ -19,6 +19,9 @@
 //   * the runner prints the heading on a red gate and writes the step summary
 //     where a hosted lane names one;
 //   * the mutation harness runs the one case it is asked for;
+//   * a red ctest run a gate did not show as it ran shows each test that failed,
+//     how it ended and what it printed, before the gate's verdict
+//     (`w3c_cpp_579` of 2026-12-26 was named and nothing of it shown);
 //   * a gate that ends red with no verdict of its own is not silent: the gate
 //     library says the command it ended on, the runner says the status, the
 //     signal and the build that was running, and the start of a
@@ -285,6 +288,208 @@ fn run_probe_gate(dir: &Path, body: &str) -> (Option<i32>, String) {
         out.status.code(),
         String::from_utf8_lossy(&out.stderr).into_owned(),
     )
+}
+
+/// What ctest prints, under `-j` and `--output-on-failure`, of a test that a
+/// race ended, one that a signal ended before it printed, one past its clock and
+/// three that did not fail.
+const RED_CTEST_RUN: &str = "\
+Test project /src/build
+        Start   1: w3c_cpp_144
+        Start   2: w3c_cpp_579
+  1/6 Test   #1: w3c_cpp_144 ......................   Passed    0.51 sec
+        Start   3: w3c_cpp_580
+  2/6 Test   #2: w3c_cpp_579 ......................***Failed    0.62 sec
+WARNING: ThreadSanitizer: data race (pid=7)
+
+  Write of size 8 at 0x7b10 by thread T1:
+
+        Start   4: w3c_cpp_581
+  3/6 Test   #3: w3c_cpp_580 ......................Subprocess aborted***Exception:   0.10 sec
+
+        Start   5: w3c_cpp_582
+  4/6 Test   #4: w3c_cpp_581 ......................***Timeout 300.02 sec
+the last line before the clock
+  5/6 Test   #5: w3c_cpp_582 ......................***Not Run (Disabled)   0.00 sec
+        Start   6: w3c_cpp_583
+  6/6 Test   #6: w3c_cpp_583 ......................   Passed    0.40 sec
+
+50% tests passed, 3 tests failed out of 6
+
+The following tests FAILED:
+\t  2 - w3c_cpp_579 (Failed)
+\t  3 - w3c_cpp_580 (Subprocess aborted)
+\t  4 - w3c_cpp_581 (Timeout)
+Errors while running CTest
+";
+
+/// A directory of programs a probe gate finds first, `ctest` among them, which
+/// prints `log` and ends as ctest does when a test failed.
+fn stubs_with_ctest(dir: &Path, log: &str) -> PathBuf {
+    let stubs = dir.join("stubs");
+    std::fs::create_dir(&stubs).expect("stub directory");
+    let text = dir.join("ctest-output.txt");
+    std::fs::write(&text, log).expect("write what ctest prints");
+    common::executable::install_executable(
+        &stubs.join("ctest"),
+        format!("#!/usr/bin/env bash\ncat '{}'\nexit 8\n", text.display()),
+    )
+    .expect("install stub ctest");
+    stubs
+}
+
+/// A gate that runs ctest without showing it shows, when the run is red, each
+/// test that failed: ctest's line, which says whether a status, a signal or the
+/// clock ended it, and what the test printed, or that it printed nothing. Then
+/// the summary, and no test that passed or is disabled.
+#[test]
+fn a_ctest_run_that_was_not_shown_shows_each_test_that_failed() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let stubs = stubs_with_ctest(dir.path(), RED_CTEST_RUN);
+    let body = format!(
+        "PATH='{}':$PATH\n\
+         sce_gate_tested --quiet -- ctest --output-on-failure || sce_gate_fail \"the suite\"\n",
+        stubs.display()
+    );
+    let (code, stderr) = run_probe_gate(dir.path(), &body);
+    assert_eq!(code, Some(1), "the probe did not end 1:\n{stderr}");
+    let summary = RED_CTEST_RUN
+        .find("50% tests passed")
+        .expect("the recorded run has its summary");
+    let wanted = format!(
+        "  2/6 Test   #2: w3c_cpp_579 ......................***Failed    0.62 sec\n\
+         WARNING: ThreadSanitizer: data race (pid=7)\n\n  \
+         Write of size 8 at 0x7b10 by thread T1:\n\n  \
+         3/6 Test   #3: w3c_cpp_580 ......................Subprocess aborted***Exception:   0.10 sec\n\n    \
+         (this test printed nothing)\n  \
+         4/6 Test   #4: w3c_cpp_581 ......................***Timeout 300.02 sec\n\
+         the last line before the clock\n{}",
+        &RED_CTEST_RUN[summary..]
+    );
+    let shown = stderr.find(&wanted).unwrap_or_else(|| {
+        panic!("the failed tests are shown otherwise than\n{wanted}\n:\n{stderr}")
+    });
+    let verdict = stderr
+        .find("ERROR gate[probe]: the suite")
+        .unwrap_or_else(|| panic!("the gate gave no verdict:\n{stderr}"));
+    assert!(
+        shown < verdict,
+        "the failed tests are shown after the verdict:\n{stderr}"
+    );
+    for passed in ["Test   #1:", "Test   #5:", "Test   #6:"] {
+        assert!(
+            !stderr.contains(passed),
+            "a test that did not fail is shown as well ({passed}):\n{stderr}"
+        );
+    }
+}
+
+/// The run of W3C programs that named `w3c_cpp_579` as failed on 2026-12-26 and
+/// showed nothing of it: a program that died wrote no report, and the gate
+/// ended on the missing report. What the program printed stands above that.
+#[test]
+fn a_w3c_program_that_died_without_its_report_is_shown_with_what_it_printed() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let stubs = stubs_with_ctest(
+        dir.path(),
+        "    Start 1: w3c_cpp_579\n\
+         1/1 Test #1: w3c_cpp_579 ......***Failed    0.62 sec\n\
+         WARNING: ThreadSanitizer: data race (pid=7)\n\n\
+         0% tests passed, 1 tests failed out of 1\n\n\
+         The following tests FAILED:\n\t  1 - w3c_cpp_579 (Failed)\n",
+    );
+    common::executable::install_executable(
+        &stubs.join("cmake"),
+        "#!/usr/bin/env bash\nprintf 'nothing to build\\n'\n",
+    )
+    .expect("install stub cmake");
+    let tree = dir.path().join("tree");
+    std::fs::create_dir_all(tree.join("tests/w3c_runs/579")).expect("make the run directory");
+    // One shard of two, so the run is held to its own test number.
+    let plan = dir.path().join("plan");
+    std::fs::create_dir(&plan).expect("make the plan");
+    for (name, text) in [
+        ("tests", "w3c_cpp_579\n"),
+        ("targets", "w3c_cpp_test_579\n"),
+        ("run-regex", "^w3c_cpp_579$"),
+        ("fixture-regex", ""),
+        ("plan.json", "{\"count\": 2}"),
+    ] {
+        std::fs::write(plan.join(name), text).expect("write a file of the plan");
+    }
+    let body = format!(
+        "PATH='{stubs}':$PATH\n\
+         sce_gate_w3c_cpp_suite '{tree}' '{plan}' '{report}' \"the probe tree\"\n",
+        stubs = stubs.display(),
+        tree = tree.display(),
+        plan = plan.display(),
+        report = dir.path().join("report").display()
+    );
+    let (code, stderr) = run_probe_gate(dir.path(), &body);
+    assert_eq!(code, Some(1), "the probe did not end 1:\n{stderr}");
+    let printed = stderr
+        .find(
+            "w3c_cpp_579 ......***Failed    0.62 sec\nWARNING: ThreadSanitizer: data race (pid=7)",
+        )
+        .unwrap_or_else(|| panic!("the gate shows nothing the program printed:\n{stderr}"));
+    let missing = stderr
+        .find("w3c_cpp_579 wrote no report")
+        .unwrap_or_else(|| panic!("the gate does not say the report is missing:\n{stderr}"));
+    assert!(
+        printed < missing,
+        "what the program printed stands after the verdict on its report:\n{stderr}"
+    );
+}
+
+/// ThreadSanitizer's programs are started with its options and, where the
+/// machine allows it, with address randomisation off, both by the command they
+/// run under: so the command a red gate ends with starts the one test the same.
+#[test]
+fn a_thread_sanitizer_program_is_started_with_its_options_by_its_command() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let stubs = dir.path().join("stubs");
+    std::fs::create_dir(&stubs).expect("stub directory");
+    for (name, body) in [
+        (
+            "nm",
+            "#!/usr/bin/env bash\nprintf '0000000000000000 T __tsan_init\\n'\n",
+        ),
+        ("setarch", "#!/usr/bin/env bash\nshift 2\nexec \"$@\"\n"),
+        (
+            "program",
+            "#!/usr/bin/env bash\nprintf 'started with [%s]\\n' \"$TSAN_OPTIONS\"\n",
+        ),
+    ] {
+        common::executable::install_executable(&stubs.join(name), body)
+            .unwrap_or_else(|e| panic!("install stub {name}: {e}"));
+    }
+    let list = dir.path().join("list.txt");
+    let body = format!(
+        "PATH='{stubs}':$PATH\n\
+         sce_gate_tsan_start '{stubs}/program' '{list}'\n\
+         printf 'under: %s\\n' \"${{SCE_GATE_RUN_UNDER[*]}}\" >&2\n",
+        stubs = stubs.display(),
+        list = list.display()
+    );
+    let (code, stderr) = run_probe_gate(dir.path(), &body);
+    assert_eq!(code, Some(0), "the start failed:\n{stderr}");
+    let options = "halt_on_error=1:second_deadlock_stack=1:ignore_noninstrumented_modules=1";
+    let under = stderr
+        .lines()
+        .find_map(|line| line.strip_prefix("under: "))
+        .unwrap_or_else(|| {
+            panic!("the probe did not say what it starts programs under:\n{stderr}")
+        });
+    assert!(
+        under.starts_with("setarch ")
+            && under.ends_with(&format!(" -R env TSAN_OPTIONS={options}")),
+        "the programs are not started with randomisation off and their options: {under}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&list).expect("the list of cases"),
+        format!("started with [{options}]\n"),
+        "the program was not started with its options"
+    );
 }
 
 const UNCHECKED_END: &str = "ERROR gate[probe]: ended with status 1 on a command no check of the gate reads, not on a verdict of its own";

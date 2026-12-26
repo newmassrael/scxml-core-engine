@@ -104,15 +104,28 @@ class Invocation:
         self.root = Path(root)
         self.cwd = self._relative_dir(cwd)
         self.env = []
-        argv = list(argv)
-        if argv and os.path.basename(argv[0]) == "env":
-            argv = argv[1:]
-        while argv and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", argv[0]):
-            name, _, value = argv[0].partition("=")
-            self.env.append((name, value))
-            argv = argv[1:]
+        argv = self._take_env(list(argv))
+        # What the gate starts its tests under (SCE_GATE_RUN_UNDER in
+        # scripts/gates/lib.sh): `setarch <machine> <options> <command>`, the
+        # command behind it being the one whose report is read.
+        self.under = []
+        if program(argv) == "setarch":
+            at = 1 if argv[1:2] and argv[1].startswith("-") else 2
+            while argv[at:at + 1] and argv[at].startswith("-"):
+                at += 1
+            self.under, argv = argv[:at], self._take_env(argv[at:])
         self.argv = argv
         self.first = [self.first_command(c) for c in (first or []) if c and c.strip()]
+
+    def _take_env(self, argv: list) -> list:
+        """argv without the `env` and the assignments before its command, which
+        are kept as the command's environment."""
+        while program(argv) == "env" or argv and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", argv[0]):
+            name, assigns, value = argv[0].partition("=")
+            if assigns:
+                self.env.append((name, value))
+            argv = argv[1:]
+        return argv
 
     def first_command(self, command: str) -> str:
         """A command a gate said runs first, with its paths under the checkout
@@ -180,7 +193,11 @@ class Invocation:
         cwd = self.cwd if cwd is None else cwd
         words = [self.assignment(name, value) for name, value in self.env]
         words += [f"{name}={shlex.quote(value)}" for name, value in env]
-        words.append(sh(self.token(a) for a in (self.argv if argv is None else argv)))
+        argv = self.argv if argv is None else argv
+        # A rerun of the runner is started as the gate started it; a build that
+        # goes before it is not.
+        under = self.under if program(argv) == program(self.argv) else []
+        words.append(sh([*under, *(self.token(a) for a in argv)]))
         command = " ".join(words)
         if cwd not in (".", ""):
             command = f"(cd {shlex.quote(cwd)} && {command})"
@@ -281,7 +298,7 @@ def prepare(argv: list, directory: str) -> tuple:
         env_words.append(f"SCE_SWIFT_XUNIT_DIR={swift_dir}")
     if env_words:
         command = ["env"] + env_words + command
-    return render, command
+    return render, inv.under + command
 
 
 def render_go(stream_in, stream_out) -> int:
@@ -1624,6 +1641,27 @@ def self_test(fixtures: Path) -> int:
         got = commands(ctest_entries(inv, None, stale, closure_reader=closure))
         check(len(got) == 1 and "-R '^LoweredEcma262$'" in got[0],
               f"a LastTestsFailed.log older than the run is not this run's: {got}")
+
+        # ctest behind what a ThreadSanitizer lane starts its programs under
+        # (job 160600977340): read as ctest, asked for its report, and rerun
+        # under the same. Until then the reader took it for a command it does
+        # not know and named the whole run, 205 tests, for the one that failed.
+        under = ["setarch", "x86_64", "-R", "env", "TSAN_OPTIONS=halt_on_error=1", "env",
+                 "SPDLOG_LEVEL=off", "ctest", "--test-dir", "build_lua", "-L", "w3c_cpp"]
+        inv_under = Invocation(under, root=root)
+        got = commands(ctest_entries(inv_under, None, None, closure_reader=closure))
+        check(runner_of(inv_under.argv) == "ctest"
+              and "TSAN_OPTIONS=halt_on_error=1 SPDLOG_LEVEL=off setarch x86_64 -R "
+                  "ctest --test-dir build_lua -R '^(LoweredEcma262)$'" in got[0]
+              and "setarch x86_64 -R cmake" not in got[0],
+              f"a ctest run under setarch is rerun one test at a time, under it: {got}")
+        _, asks = prepare(under, scratch)
+        check(asks[:3] == under[:3] and "--output-junit" in asks
+              and asks[3:asks.index("ctest")]
+              == ["env", "TSAN_OPTIONS=halt_on_error=1", "SPDLOG_LEVEL=off"],
+              f"a ctest run under setarch is asked for its report: {asks}")
+        check(Invocation(["setarch", "-R", "ctest", "x"], root=root).under == ["setarch", "-R"],
+              "setarch is read without a machine too")
 
         # The JUnit report prepare asks for wins over the log.
         report = root / "junit"
