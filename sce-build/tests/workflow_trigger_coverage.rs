@@ -444,6 +444,16 @@ const UNFILTERABLE_GATES: &[&str] = &[
     // two records that shared 0146 and the two that shared 0148 each landed
     // on a push that started no lane reading the directory.
     "an_adr_is_titled_by_a_number_no_other_adr_has",
+    // Reads the lane that starts Bazel's gate and refuses one that a committed
+    // file of a declared tree does not start. The tree declared next keeps its
+    // files where its language keeps them, in a directory this suite's lane
+    // names only if somebody thought of it.
+    "the_bazel_trial_declares_what_the_generator_writes",
+    // Reads the build script of every member of the workspace, and calls the
+    // generator's whole command line, some of whose commands ask git for every
+    // tracked file. The script that calls the library on the first thread of
+    // its process is a new member's, in any directory.
+    "the_generator_works_within_half_of_its_stack",
     "workflow_trigger_coverage",
 ];
 

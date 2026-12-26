@@ -213,6 +213,16 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 # started nothing that judged it: two numbers, 0146 and 0148, each came to name
 # two records that way (2026-11-28).
 #
+# `the_bazel_trial_declares_what_the_generator_writes` reads the workflow that
+# starts Bazel's gate and refuses one a declared tree's committed file does not
+# start (docs/adr/0237). A tree is declared with files in its own language's
+# directory, which no other lane has to name.
+#
+# `the_generator_works_within_half_of_its_stack` reads the build script of
+# every member of the workspace and refuses one that calls the library on the
+# thread of its `main` (docs/adr/0245, the amendment of 2026-12-27). The member
+# added next has its script in any directory.
+#
 # `ffi` is here so that SOMETHING in the Rust lanes compiles the C
 # surface. It is off by default and `clippy-check.yml` runs `--workspace
 # --all-targets` without `--all-features`, so without this no Rust lane
@@ -368,6 +378,8 @@ hygiene_part cargo test -p sce-build --features cli,ffi ${SCE_GATE_NO_FAIL_FAST:
     --test a_pipeline_has_no_reader_that_leaves_early \
     --test no_workflow_installs_a_package_at_job_time \
     --test an_adr_is_titled_by_a_number_no_other_adr_has \
+    --test the_bazel_trial_declares_what_the_generator_writes \
+    --test the_generator_works_within_half_of_its_stack \
     || sce_gate_fail "tree-wide hygiene gates"
 
 # What this part ran, for the lane's last job to hold beside the other parts'
