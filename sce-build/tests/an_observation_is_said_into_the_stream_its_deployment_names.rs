@@ -374,7 +374,7 @@ topology:
         platform: {{ class: ap, os: linux }}
         sessions: {{ key_from: none, idle_ms: 1000 }}
         bindings:
-          "#requester": {{ transport: http_api, listen: "127.0.0.1:8080", path: /accounts, authenticator: bearer }}
+          "#requester": {{ transport: http_api, listen: "127.0.0.1:9080", path: /accounts, authenticator: bearer }}
 streams:
 {streams}"##
     )

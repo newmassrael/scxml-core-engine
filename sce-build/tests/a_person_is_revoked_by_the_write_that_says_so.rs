@@ -381,7 +381,7 @@ topology:
         source: steward.scxml
         platform: {{ class: ap, os: linux }}
 {sessions}        bindings:
-          "#requester": {{ transport: http_api, listen: "127.0.0.1:8080", path: /people, authenticator: bearer }}
+          "#requester": {{ transport: http_api, listen: "127.0.0.1:9080", path: /people, authenticator: bearer }}
 "##
     )
 }

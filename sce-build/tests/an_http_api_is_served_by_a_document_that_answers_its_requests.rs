@@ -92,7 +92,7 @@ topology:
         bindings:
           "#requester":
             transport: http_api
-            listen: "127.0.0.1:8080"
+            listen: "127.0.0.1:9080"
             path: {path}
             authenticator: bearer
 "##
@@ -182,7 +182,7 @@ fn the_peer_table_says_how_much_of_a_request_the_machine_holds() {
         "transport: \"http_api\",",
         "reply_events: &[\"service.response.http\"],",
         "link: PeerLink::HttpApi {",
-        "listen: \"127.0.0.1:8080\",",
+        "listen: \"127.0.0.1:9080\",",
         "path: \"/api/v1\",",
         "max_body_bytes: 1048576,",
         "answer_ms: 10000,",
