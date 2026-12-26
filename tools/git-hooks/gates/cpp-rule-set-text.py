@@ -18,17 +18,16 @@
     "cost_s": 8,
     "summary": "no header of the C++ rule set gains a pragma, loses its guard or includes after code",
     "cache": True,
-    # What the reader opens: the printers whose text names the headers, the
-    # headers, the goldens, and its own directory. Written from its text and not
-    # yet read off a `bx --checks prepush --learn` of this gate.
-    "inputs": [
-        "backends/cpp/forge-runtime/include/**",
-        "sce-build/src/forge/**",
-        "sce/include/**",
-        "tests/forge/expected/*.h",
-        "tools/codegen/templates/**",
-        "tools/cpp-rule-set/**",
-    ],
+    # The program whose verdict this is, and whose `reads()` says what a run of
+    # it and of its cases reads: the printers whose text names the headers, the
+    # headers, the goldens, and its own directory. It lists no other, so it
+    # answers in bx's copy of them as in the checkout. The self-test of the
+    # registry asks the whole tree for a header a printer names outside them.
+    "reads_declared_by": "tools/cpp-rule-set/text_classes.py",
+    # Wider than the trigger by the goldens of the other languages: a directory
+    # is what a program can name. Not yet read off a `bx --checks prepush
+    # --learn` of this gate.
+    "inputs": INPUTS_ARE_READS,
     "commits": [],
     "peak_gb": 1,
     "parallelism": PARALLELISM_SCRIPT,

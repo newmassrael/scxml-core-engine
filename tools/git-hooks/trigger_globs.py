@@ -1755,10 +1755,14 @@ def _load_program(root: Path, program: str):
         spec = importlib.util.spec_from_file_location(
             "_sce_reads_declarer", root / program)
         module = importlib.util.module_from_spec(spec)
+        # Named among the modules while it loads, as an import names one: a
+        # dataclass looks up the module it is written in there.
+        sys.modules[spec.name] = module
         spec.loader.exec_module(module)
         directories = [inside(p) for p in sys.path if p not in path_before]
         modules = [inside(getattr(sys.modules[name], "__file__", None))
-                   for name in sys.modules if name not in modules_before]
+                   for name in sys.modules
+                   if name not in modules_before and name != spec.name]
     except (Exception, SystemExit):
         return None
     finally:

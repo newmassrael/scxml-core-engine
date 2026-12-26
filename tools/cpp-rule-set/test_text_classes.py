@@ -175,6 +175,30 @@ class HeldHeaders(unittest.TestCase):
             "sce/include/static/Engine.h",
             "tests/forge/expected/a.h"])
 
+    def test_a_header_named_where_a_run_does_not_read_is_told_with_who_names_it(self):
+        beside = {
+            "sce-build/src/forge/late.rs": 'const LATE: &str = "events/Late.h"; // "static/Engine.h"',
+            "sce/include/core/Reaches.h": '#include "Beside.h"\n#include <runtime/Deep.h>',
+            "sce/include/core/Beside.h": "",
+            "sce/src/events/Late.h": "",
+            "sce/src/runtime/Deep.h": "",
+            "sce/src/runtime/Unnamed.h": "",
+            "sce/src/core/Beside.h": "",
+            "sce/src/static/Engine.h": "",
+            "backends/c/runtime/include/events/Late.h": "",
+        }
+        tree = {**self.TREE, **beside}
+        self.assertEqual(tool.passed_over(list(self.TREE), self.TREE.__getitem__), [])
+        self.assertEqual(tool.passed_over(list(tree), tree.__getitem__), [
+            ("sce/src/events/Late.h", "sce-build/src/forge/late.rs"),
+            ("sce/src/runtime/Deep.h", "sce/include/core/Reaches.h")])
+
+    def test_what_a_run_can_open_stands_where_it_says_it_reads(self):
+        said = tuple(f"{path.rstrip('/')}/" for path in tool.reads())
+        self.assertEqual([path for path in self.TREE if tool.is_read(path)
+                          and not path.startswith(said)], [])
+        self.assertTrue(classes.BASELINE.relative_to(tool.ROOT).as_posix().startswith(said))
+
 
 class Baseline(unittest.TestCase):
     OWED = {("a.h", "pragma"): 1, ("b.h", "union"): 2}

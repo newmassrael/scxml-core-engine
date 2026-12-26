@@ -16691,6 +16691,48 @@ def self_test(repo_root: Path) -> int:
                                 f"module {path}, and an edit of it does not "
                                 f"select the gate that reads it")
 
+    # the-rule-set-text-gate-reads-every-header-a-printer-names.
+    # `cpp-rule-set-text` starts at the headers the generator names and is keyed
+    # on the directories its program says it reads (`reads_declared_by`). Both
+    # its program and its unit see those directories alone, so a header named
+    # from any other would be passed over there with a clean verdict: it is asked
+    # for here, of the whole tree. And its workflow's `paths:`, written by hand,
+    # select the gate for every file its program can open.
+    cases += 1
+    rules_gate = "cpp-rule-set-text"
+    rules_program = GATES[rules_gate].get("reads_declared_by")
+    rules_loaded = (loaded_program(repo_root, rules_program)
+                    if rules_program else None)
+    rules_inputs = unit_inputs({rules_gate} | transitive_deps(rules_gate),
+                               None, triggers_of_inputs, reads_of_inputs)
+    if rules_loaded is None or rules_inputs is None:
+        failures.append(
+            f"{rules_gate}: its entry names {rules_program!r} for what its run "
+            f"reads, and it "
+            + ("could not be loaded" if rules_loaded is None
+               else "is keyed on the whole tree"))
+    else:
+        rules_module = rules_loaded[0]
+        for path, by in rules_module.passed_over(
+                tracked_now, lambda path: (repo_root / path).read_text(
+                    encoding="utf-8", errors="replace")):
+            failures.append(
+                f"{rules_gate}: {by} names {path}, which stands in no directory "
+                f"{rules_program} reads, so nothing holds it to the rule set; add "
+                f"its include directory there (`INCLUDE_ROOTS`) and to the "
+                f"workflow's `paths:`")
+        rules_opens = [path for path in tracked_now if rules_module.is_read(path)]
+        for what, patterns in (("input", rules_inputs),
+                               ("trigger", triggers_now[rules_gate])):
+            matchers = [glob_to_regex(p) for p in patterns if not p.endswith("/")]
+            missed = [path for path in rules_opens
+                      if not any(m.match(path) for m in matchers)]
+            if missed or not rules_opens:
+                failures.append(
+                    f"{rules_gate}: its program can open {len(rules_opens)} file(s), "
+                    f"and no {what} of the gate gives {missed[:1]} ({len(missed)} "
+                    f"such file(s))")
+
     # the-plan-is-the-selection. The push used to run exactly the gates
     # `select` chose; it now hands bx the units `plan_units` makes of that
     # choice. Each path set below must come back as units that cover every

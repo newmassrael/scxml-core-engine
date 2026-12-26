@@ -7,7 +7,11 @@ guard, an `#include` after code.
 
     text_classes.py [--root DIR] [--write-guards] [--write-baseline]
 
-No compiler is needed to read them, so a landing judges them. The headers are:
+No compiler is needed to read them, so a landing judges them. A run lists what
+`reads()` names and nothing beside it, so it says of a copy of those files what
+it says of the whole tree. What it could not say there, that a header stands
+elsewhere which a printer names, `passed_over` says, and the self-test of the
+gate registry asks it of the whole tree. The headers are:
 
 * those of `sce/include/` and `backends/cpp/forge-runtime/include/` that a
   generated C++ file can include, directly or through another. No generated
@@ -41,13 +45,19 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Dict, Iterable, Iterator, List, Sequence, Set, Tuple
 
-import rule_set_classes as classes
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import rule_set_classes as classes  # noqa: E402  (beside this file, whoever loads it)
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = HERE.parents[1]
 INCLUDE_ROOTS = ("sce/include/", "backends/cpp/forge-runtime/include/")
 TEMPLATES = "tools/codegen/templates/"
 PRINTERS = (TEMPLATES, "sce-build/src/forge/")
 GOLDENS = "tests/forge/expected/"
+# Where a header stands that no generated C++ file includes, though a printer
+# names one of its name: the C11 runtime with its seams, the sources of others,
+# and what a test brings with it.
+NOT_INCLUDED = ("backends/c/", "third_party/", "tests/", "sce-build/tests/")
 # Its headers are written by the generator and guarded as it guards a unit.
 GENERATED = "sce/include/generated/"
 # How a guard made from a path begins. No guard the generator prints does:
@@ -195,10 +205,65 @@ def findings_in(text: str, guard: str | None = None) -> List[Finding]:
     return found
 
 
+def reads() -> List[str]:
+    """What a run of this program and of its cases reads of the tree, as the
+    directories it stands under. The gate registry keys the gate's kept verdict
+    on these (`reads_declared_by` in the gate's entry), and `tracked_files`
+    lists no other, so a directory this program starts to read joins them here."""
+    return [*INCLUDE_ROOTS, *PRINTERS, GOLDENS, HERE.relative_to(ROOT).as_posix()]
+
+
+def is_golden(path: str) -> bool:
+    """Whether `path` is a C++ golden of a forge kind."""
+    return (path.startswith(GOLDENS) and "/" not in path[len(GOLDENS):]
+            and path.endswith(".h") and not path.endswith(".c.h"))
+
+
+def is_read(path: str) -> bool:
+    """Whether a run may open the tracked file `path` for what it says: a
+    header of the two directories, a golden, or a file of the generator that
+    may name a header."""
+    return (path.startswith(INCLUDE_ROOTS) and path.endswith(HEADER_SUFFIXES)
+            or path.startswith(PRINTERS) or is_golden(path))
+
+
+def headers_by_name(tracked: Iterable[str]) -> Dict[str, str]:
+    """The headers of the two directories, by the name each is included by."""
+    return {path[len(root):]: path for root in INCLUDE_ROOTS for path in tracked
+            if path.startswith(root) and path.endswith(HEADER_SUFFIXES)}
+
+
+def passed_over(tracked: Sequence[str], read: Callable[[str], str]) -> List[Tuple[str, str]]:
+    """The headers of the whole tree `tracked` that a printer or a header of the
+    two directories names and that a run does not open, each with a file that
+    names it. A header is named by the end of its path, since the directory a
+    generated file would find it from is what nobody has said here. A name in a
+    comment counts as well: a false one costs a look, and a missed one leaves a
+    header nobody judges."""
+    known = headers_by_name(tracked)
+    held = set(known.values())
+    elsewhere: Dict[str, List[str]] = defaultdict(list)
+    for path in tracked:
+        if path.endswith(HEADER_SUFFIXES) and not is_read(path) \
+                and not path.startswith(NOT_INCLUDED):
+            words = path.split("/")
+            for at in range(len(words)):
+                elsewhere["/".join(words[at:])].append(path)
+    found: Dict[str, str] = {}
+    for path in tracked:
+        if path.startswith(GOLDENS) or not is_read(path):
+            continue
+        beside = path.rpartition("/")[0]
+        for name in _NAMED_HEADER.findall(read(path)):
+            if name in elsewhere and name not in known and f"{beside}/{name}" not in held:
+                for header in elsewhere[name]:
+                    found.setdefault(header, path)
+    return sorted(found.items())
+
+
 def held_headers(tracked: Sequence[str], read: Callable[[str], str]) -> List[str]:
     """The headers of `tracked` the rule set holds, each once."""
-    by_name = {path[len(root):]: path for root in INCLUDE_ROOTS for path in tracked
-               if path.startswith(root) and path.endswith(HEADER_SUFFIXES)}
+    by_name = headers_by_name(tracked)
     known = set(by_name.values())
     waiting = [by_name[name] for path in tracked if path.startswith(PRINTERS)
                for name in _NAMED_HEADER.findall(read(path)) if name in by_name]
@@ -217,10 +282,7 @@ def held_headers(tracked: Sequence[str], read: Callable[[str], str]) -> List[str
             target = local if name[1] == '"' and local in known else by_name.get(name[2])
             if target is not None:
                 waiting.append(target)
-    goldens = {path for path in tracked
-               if path.startswith(GOLDENS) and "/" not in path[len(GOLDENS):]
-               and path.endswith(".h") and not path.endswith(".c.h")}
-    return sorted(reached | goldens)
+    return sorted(reached | {path for path in tracked if is_golden(path)})
 
 
 def cpp_templates(tracked: Sequence[str]) -> List[str]:
@@ -247,10 +309,11 @@ def read_all(headers: Iterable[str], templates: Iterable[str], read: Callable[[s
 
 
 def tracked_files(root: Path) -> List[str]:
-    """The files git tracks in `root` that are there to read."""
-    listed = subprocess.run(["git", "ls-files", "-z"], cwd=root, stdout=subprocess.PIPE,
-                            check=True).stdout.decode("utf-8").split("\0")
-    return [path for path in listed if path and (root / path).is_file()]
+    """The files of `reads()` git tracks in `root` that a run may open and that
+    are there to read."""
+    listed = subprocess.run(["git", "ls-files", "-z", "--", *reads()], cwd=root,
+                            stdout=subprocess.PIPE, check=True).stdout.decode("utf-8").split("\0")
+    return [path for path in listed if is_read(path) and (root / path).is_file()]
 
 
 def write_guards(root: Path, headers: Iterable[str], read: Callable[[str], str]) -> int:
