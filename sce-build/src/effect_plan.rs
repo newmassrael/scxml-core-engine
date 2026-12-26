@@ -377,7 +377,7 @@ impl EffectPlan {
     /// document is not of the compiled class.
     ///
     /// The class is judged here and nowhere else. Its tables' part is the one
-    /// [`DocumentTables::compiled_class`] of the runtime answers (the row
+    /// `DocumentTables::compiled_class` of the runtime answers (the row
     /// walk), and its model's part is the policy's (an internal queue of a
     /// proven depth, the `done.state` events of a `<final>` below a state
     /// among what it holds, and invocations whose start raises nothing,
@@ -402,8 +402,6 @@ impl EffectPlan {
     /// evaluates it as the engine's hook does, after its `<onentry>`, and hands
     /// it to the `done.state` event it raises or keeps it as the run's done
     /// data (docs/adr/0168, stage 2, step 4).
-    ///
-    /// [`DocumentTables::compiled_class`]: sce_rust_runtime::helpers::tables::DocumentTables::compiled_class
     pub fn of(
         model: &SCXMLModel,
         tables: &DocumentTables,

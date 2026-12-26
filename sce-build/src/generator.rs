@@ -2941,7 +2941,7 @@ pub struct StatechartCodegenOptions {
     /// equivalent of `sce-codegen --host-processor`.
     ///
     /// A `<send>` naming one of these lowers to a dispatch into
-    /// [`sce_rust_runtime::EngineState::register_event_processor`]'s registry instead of the
+    /// `sce_rust_runtime::EngineState::register_event_processor`'s registry instead of the
     /// §scxml-6.2 `error.execution` refusal. Empty ⇒ unchanged
     /// behaviour, which is why the default reproduces every existing
     /// caller byte-for-byte.
