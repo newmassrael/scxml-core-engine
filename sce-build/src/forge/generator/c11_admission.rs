@@ -12,7 +12,11 @@
 use super::admission_plan::{
     chain_plans, set_plans, under_c_feature, ChainPlan, KnownBody, SetPlan,
 };
-use super::{c11_codec_prefix, c_feature_macro, codec_field_local_name, filters, ImportContext};
+use super::c11_source::{held_entries, HeldEntries};
+use super::{
+    c11_codec_prefix, c_feature_macro, codec_field_local_name, filters, ImportContext, LangCtx,
+};
+use crate::forge::encode_plan::EncodePlan;
 use crate::forge::model::CodecModel;
 use crate::generator::Language;
 
@@ -58,10 +62,16 @@ pub(crate) fn entry_type(codec: &str, field: &str) -> String {
     format!("{}_{}_entry_t", c11_codec_prefix(codec), snake(field))
 }
 
-/// The function that answers the entries of the chain `field` a value of
-/// `codec` holds: `{codec}_{field}_entries`.
-pub(crate) fn entries_fn(codec: &str, field: &str) -> String {
-    format!("{}_{}_entries", c11_codec_prefix(codec), snake(field))
+/// The function that answers how many entries of the chain `field` a value of
+/// `codec` holds: `{codec}_{field}_entry_count`.
+pub(crate) fn entry_count_fn(codec: &str, field: &str) -> String {
+    format!("{}_{}_entry_count", c11_codec_prefix(codec), snake(field))
+}
+
+/// The function that answers the entry of the chain `field` a value of `codec`
+/// holds at a place: `{codec}_{field}_entry_at`.
+pub(crate) fn entry_at_fn(codec: &str, field: &str) -> String {
+    format!("{}_{}_entry_at", c11_codec_prefix(codec), snake(field))
 }
 
 /// The function that answers whether a participant's read shows an entry of
@@ -234,13 +244,17 @@ pub(super) fn items(m: &CodecModel, imports: &[ImportContext]) -> String {
 
 /// The declarations of a C11 header of `m` after its decode for the chains
 /// of `m` that state which entries they admit (docs/adr/0229): the read of a
-/// participant, and for each such chain the type of its entries, the entries a
-/// value holds, whether a participant's read shows an entry, and the entry each
-/// kept identity's member names. `params` are the parameters the decode takes
-/// after its value, each with a leading `, `, and `args` the same as the
-/// arguments that hand them on. Empty where no chain of `m` states one.
+/// participant, and for each such chain the type of its entries, how many a
+/// value holds and the one at a place, whether a participant's read shows an
+/// entry, and the entry each kept identity's member names. `printed` is the
+/// plan of a codec printed from it, which says where a value holds a chain
+/// ([`held_entries`]). `params` are the parameters the decode takes after its
+/// value, each with a leading `, `, and `args` the same as the arguments that
+/// hand them on. Empty where no chain of `m` states one.
 pub(super) fn entry_points(
     m: &CodecModel,
+    printed: Option<&EncodePlan<'_>>,
+    l: &LangCtx,
     imports: &[ImportContext],
     params: &str,
     args: &str,
@@ -273,37 +287,98 @@ pub(super) fn entry_points(
         name = decode_admitting_fn(&m.name),
     )];
     for plan in &chains {
-        out.push(chain_entry_points(m, plan, &value));
+        let held = held_entries(printed, l, imports, &prefix, plan.field);
+        out.push(chain_entry_points(m, plan, &held, &value));
     }
     out.join("\n")
 }
 
-/// The entry points of one chain of `m` ([`entry_points`]), `value` the type
-/// of a value of `m`.
-fn chain_entry_points(m: &CodecModel, plan: &ChainPlan<'_, '_>, value: &str) -> String {
+/// The body of the function that answers how many entries of a chain a value
+/// holds in the places `held`: the count of the place that holds them, the
+/// entry held as its place counted with the others, and none where none does.
+fn count_body(held: &[HeldEntries]) -> String {
+    each_place(held, "0u", |at| {
+        let named = if at.named.is_some() { " + 1u" } else { "" };
+        format!("return {}{named};\n", at.len)
+    })
+}
+
+/// The body of the function that answers the entry at the place `at` of a
+/// chain a value holds in the places `held`, of the type `entry`: the entry of
+/// the list of the place that holds the chain, the one held as its place where
+/// `at` is that place, and `NULL` past the last.
+fn at_body(held: &[HeldEntries], entry: &str) -> String {
+    each_place(held, "NULL", |place| {
+        let (len, data) = (&place.len, &place.data);
+        match &place.named {
+            None => format!("return at < {len} ? &{data}[at] : NULL;\n"),
+            Some(named) => format!(
+                "static const {entry} named = {};\n\
+                 const size_t place = {};\n\
+                 if (at == place) {{\n    \
+                     return &named;\n\
+                 }}\n\
+                 const size_t other = at < place ? at : at - 1u;\n\
+                 return other < {len} ? &{data}[other] : NULL;\n",
+                named.entry, named.place
+            ),
+        }
+    })
+}
+
+/// A function's body that runs what `read` answers for the one of the places
+/// `held` a value holds a chain in, and answers `none` where it holds the
+/// chain in none.
+fn each_place(held: &[HeldEntries], none: &str, read: impl Fn(&HeldEntries) -> String) -> String {
+    let indented = |text: &str, by: &str| -> String {
+        text.lines().map(|line| format!("{by}{line}\n")).collect()
+    };
+    let mut out = String::new();
+    for place in held {
+        match &place.test {
+            None => return out + &indented(&read(place), "    "),
+            Some(test) => out.push_str(&format!(
+                "    if ({test}) {{\n{}    }}\n",
+                indented(&read(place), "        ")
+            )),
+        }
+    }
+    out + &format!("    return {none};\n")
+}
+
+/// The entry points of one chain of `m` ([`entry_points`]), whose entries a
+/// value of `m`, of the type `value`, holds in the places `held`.
+fn chain_entry_points(
+    m: &CodecModel,
+    plan: &ChainPlan<'_, '_>,
+    held: &[HeldEntries],
+    value: &str,
+) -> String {
     let field = &plan.field.id;
-    let member = snake(field);
     let entry = entry_type(&m.name, field);
     let carrier = codec_field_local_name(&plan.spans.carrier, Language::C11);
     let rules = rules_fn(&m.name, field);
-    let entries = entries_fn(&m.name, field);
-    let (len, data) = if plan.field.present_if.is_some() {
-        (
-            format!("self->{member}.present ? self->{member}.value.len : 0u"),
-            format!("self->{member}.value.data"),
-        )
+    let count = entry_count_fn(&m.name, field);
+    let entry_at = entry_at_fn(&m.name, field);
+    let made = if held.iter().any(|place| place.named.is_some()) {
+        " The entry whose identifier is all it\n \
+          * is, which a value holds as its place (docs/adr/0065 §6 R6a), is made here,\n \
+          * the flag that ends the chain clear in it."
     } else {
-        (format!("self->{member}_len"), format!("self->{member}"))
+        ""
     };
     let mut out = format!(
         "/* An entry of the chain `{field}`. */\n\
          typedef {entry_codec} {entry};\n\
          \n\
-         /* The entries of the chain `{field}` the value holds, `*len` of them. */\n\
-         static inline const {entry} *{entries}(const {value} *self, size_t *len) {{\n    \
-             *len = {len};\n    \
-             return {data};\n\
-         }}\n\
+         /* How many entries of the chain `{field}` the value holds. */\n\
+         static inline size_t {count}(const {value} *self) {{\n\
+         {count_body}}}\n\
+         \n\
+         /* The entry at `at` of the chain `{field}` the value holds, in the order the\n \
+          * frame holds them, NULL past the last.{made} */\n\
+         static inline const {entry} *{entry_at}(const {value} *self, size_t at) {{\n\
+         {at_body}}}\n\
          \n\
          /* Whether a participant's read shows `entry`, an entry of the chain\n \
           * `{field}`: an identity this build of the chain knows (docs/adr/0199, D3). */\n\
@@ -313,18 +388,18 @@ fn chain_entry_points(m: &CodecModel, plan: &ChainPlan<'_, '_>, value: &str) -> 
          }}\n",
         entry_codec = plan.entry.member_type,
         shows = shows_fn(&m.name, field),
+        count_body = count_body(held),
+        at_body = at_body(held, &entry),
     );
     for kept in &plan.keeps {
         let body = format!(
-            "    size_t len = 0u;\n    \
-             const {entry} *entries = {entries}(self, &len);\n    \
-             const {entry} *kept = NULL;\n    \
-             for (size_t i = 0u; i < len; ++i) {{\n        \
-                 if (sce_forge_chain_identity({rules}(), (uint64_t)(entries[i].{carrier})) == {id:#x}u) {{\n            \
-                     kept = &entries[i];\n        \
+            "    for (size_t at = {count}(self); at > 0u; --at) {{\n        \
+                 const {entry} *entry = {entry_at}(self, at - 1u);\n        \
+                 if (entry != NULL && sce_forge_chain_identity({rules}(), (uint64_t)(entry->{carrier})) == {id:#x}u) {{\n            \
+                     return entry;\n        \
                  }}\n    \
              }}\n    \
-             return kept;\n",
+             return NULL;\n",
             id = kept.id,
         );
         let body = match &kept.feature {

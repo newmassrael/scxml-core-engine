@@ -1854,6 +1854,84 @@ fn named_entry<'i>(
     Some((carrier.id.as_str(), kind))
 }
 
+/// The entry of the kind `key` of the chain `chain` of `plan`, a bare entry
+/// ([`named_entry`]), as an initializer of its type, every member but its
+/// identifier and the arm that selects zero.
+fn named_entry_initializer(
+    plan: &EncodePlan<'_>,
+    l: &LangCtx,
+    imports: &[ImportContext],
+    chain: &str,
+    key: u64,
+) -> String {
+    let (carrier, kind) = named_entry(plan, imports, chain, key)
+        .expect("`unlowered` prints no bare entry whose kind selects no arm");
+    let body = kind
+        .map(|kind| format!(", .{BODY} = {{ .kind = {kind} }}"))
+        .unwrap_or_default();
+    format!("{{ .{} = 0x{key:X}u{body} }}", l.codec_field_id(carrier))
+}
+
+/// One place a C11 value may hold the entries of a chain in ([`held_entries`]),
+/// each member an expression over a value `self` points to.
+pub(super) struct HeldEntries {
+    /// Whether the value holds the chain there, `None` where every value does.
+    pub(super) test: Option<String>,
+    /// How many entries the list there holds.
+    pub(super) len: String,
+    /// The first entry of that list.
+    pub(super) data: String,
+    /// The entry of the chain the value holds as its place among those of the
+    /// list, and not in it, where it holds one so (docs/adr/0065 §6 R6a).
+    pub(super) named: Option<NamedPlace>,
+}
+
+/// An entry a C11 value holds as its place ([`HeldEntries::named`]).
+pub(super) struct NamedPlace {
+    /// How many entries of the list stand before it.
+    pub(super) place: String,
+    /// The entry, an initializer of its type ([`named_entry_initializer`]).
+    pub(super) entry: String,
+}
+
+/// Each place a C11 value holds the entries of the chain `field` in, off a
+/// value `self` points to: each arm that holds it of the gate group that does
+/// (docs/adr/0065 §6 R4, R6), or the member of its own the value holds it in,
+/// the optional value of its list where a gate decides it and an array beside
+/// its length where none does. `printed` is the plan of a codec printed from
+/// it, whose symbols are named after `snake`; a value of the template holds no
+/// group, and every chain in a member of its own.
+pub(super) fn held_entries(
+    printed: Option<&EncodePlan<'_>>,
+    l: &LangCtx,
+    imports: &[ImportContext],
+    snake: &str,
+    field: &CodecField,
+) -> Vec<HeldEntries> {
+    if let Some(plan) = printed {
+        let groups = group::groups(plan, snake);
+        if let Some(group) = groups.iter().find(|g| g.group.contains(&field.id)) {
+            return group.held_entries(plan, l, imports, &field.id);
+        }
+    }
+    let member = format!("self->{}", filters::to_snake_case(field.id.clone()));
+    vec![if field.present_if.is_some() {
+        HeldEntries {
+            test: Some(format!("{member}.present")),
+            len: format!("{member}.value.len"),
+            data: format!("{member}.value.data"),
+            named: None,
+        }
+    } else {
+        HeldEntries {
+            test: None,
+            len: format!("{member}_len"),
+            data: member,
+            named: None,
+        }
+    }]
+}
+
 /// For each chain the encode walks as slots, the function that makes its
 /// bare entry ([`named_entry`], [`group::named_entry_fn`]), which the encode
 /// writes at the place the value holds for it (docs/adr/0065 §6 R6a). Empty

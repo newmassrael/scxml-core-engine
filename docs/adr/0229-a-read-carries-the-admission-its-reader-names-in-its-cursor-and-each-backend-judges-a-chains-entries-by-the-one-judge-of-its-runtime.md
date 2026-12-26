@@ -15,6 +15,8 @@
   answers nothing of it), at a downstream consumer's request.
 - Amended: 2026-12-17 (D8: a view's kept places are a row by the rank its admission answers, and that rank is one
   number in every build), at a downstream consumer's request.
+- Amended: 2026-12-26 (D4: a C11 value answers its chain's entries by a count and by the entry at a place, wherever it
+  holds the chain), at a downstream consumer's report.
 - Amends: ADR 0199 (D6, "only a backend that shows a chain's entries to a hook has a participant's read to judge
   them in"; D8, where each construct is printed), ADR 0225 (D1 and D2 speak of the Rust printer; the other backends
   print each set and each chain's rules as constants of the codec's own header, D3 below).
@@ -167,6 +169,24 @@ participant does not know among them. What a participant's read shows and keeps 
   answers, `kept_<keep>()` on Python, over the entries `chain_entries_<chain>()` answers).
 
 A value read by a read that refused is no value a participant keeps.
+
+**Amended 2026-12-26: a C11 value answers how many entries a chain holds and the entry at a place.** It answered them as
+a pointer and a length (`<codec>_<chain>_entries(self, &len)`), read off the member the value holds the chain in.
+Where a gate group holds the chain (ADR 0065, section 6, R4 and R6), the value has no such member and the header did not
+compile; and no pointer and length could answer it, since the arm of a gate on a bare entry holds the others and the
+entry's place (R6a), so the chain is nowhere one array. `<codec>_<chain>_entry_count(self)` and
+`<codec>_<chain>_entry_at(self, at)` read every form alike:
+
+- the member of its own, or the arm of the group that holds the chain, by one function of the printer
+  (`held_entries`, `c11_source.rs`), which decides each form an arm holds a chain in;
+- in the arm that holds a bare entry as its place, the entry at that place is a constant of the function, its
+  identifier and the arm it selects, the flag that ends the chain clear, as the encode writes that flag. A header whose
+  function no unit calls holds no such constant, and one that does holds one entry's size of read-only data;
+- past the last entry, and in a value that holds no chain, `entry_at` answers `NULL` and `entry_count` 0.
+
+`<codec>_kept_<keep>` reads the entries through the two, from the last back to the first of the identity it meets.
+Refusing the form by name was not taken: the codec's read judges the chain and its encode writes it, so only the reader
+of its entries was missing.
 
 ### D5. A chain placed by identity stays the Rust backend's
 

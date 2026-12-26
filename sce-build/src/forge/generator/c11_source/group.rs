@@ -40,7 +40,7 @@ use super::super::rust_source::{aligned_name, chain_optional_in, group_accessor,
 use super::super::*;
 use super::{
     body_prefix, derived_local, field_reader, guarded, input_name, length_outside, walk_stem,
-    BoundedList, BoundedView, LawText,
+    BoundedList, BoundedView, HeldEntries, LawText, NamedPlace,
 };
 use crate::forge::codec_roles::{GateGroup, GateVar};
 use crate::forge::encode_plan::{Bound, EncodePlan, Value};
@@ -1735,6 +1735,56 @@ impl<'g> Group<'g> {
             ));
         }
         (statements, checks)
+    }
+
+    /// The entries of the chain `id` in each arm of the group that holds it, off
+    /// a value `self` points to ([`super::held_entries`]): a chain whose
+    /// memberships are gates of the group as the arm holds it
+    /// ([`Self::chain_form`]), and any other as its list.
+    pub(super) fn held_entries(
+        &self,
+        plan: &EncodePlan<'_>,
+        l: &LangCtx,
+        imports: &[ImportContext],
+        id: &str,
+    ) -> Vec<HeldEntries> {
+        let held = format!("self->{}", self.name);
+        self.group
+            .arms
+            .iter()
+            .enumerate()
+            .filter(|(_, arm)| arm.fields.iter().any(|field| field == id))
+            .map(|(i, _)| {
+                let arm = self.arm_test(i, &held);
+                let at = self.member_of(i, id, &held);
+                match self.chain_form(plan, i).filter(|_| self.is_chain(id)) {
+                    Some(ChainForm::Placed(key)) => HeldEntries {
+                        test: arm,
+                        len: format!("{at}.rest.len"),
+                        data: format!("{at}.rest.data"),
+                        named: Some(NamedPlace {
+                            place: format!("{at}.place"),
+                            entry: super::named_entry_initializer(plan, l, imports, id, key),
+                        }),
+                    },
+                    Some(ChainForm::Optional) => HeldEntries {
+                        test: Some(match arm {
+                            Some(arm) => format!("{arm} && {at}.present"),
+                            None => format!("{at}.present"),
+                        }),
+                        len: format!("{at}.value.len"),
+                        data: format!("{at}.value.data"),
+                        named: None,
+                    },
+                    Some(ChainForm::Whole) | None => HeldEntries {
+                        test: arm,
+                        len: format!("{at}.len"),
+                        data: format!("{at}.data"),
+                        named: None,
+                    },
+                }
+            })
+            .collect()
     }
 
     /// The member path of the member `id` of arm `i` of the group held at

@@ -4888,17 +4888,30 @@ fn fold_refused_cases(
 /// names what a verdict of a participant's read calls (docs/adr/0229): the set
 /// a read by the document's own rules is handed, the expression of a set the
 /// document names, the name of a refusal, and of each chain the type of its
-/// entries where the harness spells it, the entries a value holds, whether the
-/// read shows an entry, and the entry each kept identity names, each by the
-/// names the backend's printer gives them ([`admission_spelling`]).
+/// entries where the harness spells it, what reads the entries a value holds,
+/// whether the read shows an entry, and the entry each kept identity names, each
+/// by the names the backend's printer gives them ([`admission_spelling`]).
 struct AdmissionSpelling {
     document: &'static str,
     set: fn(&str, &str) -> String,
     refusal: fn(&str) -> String,
     entry_type: Option<fn(&str, &str) -> String>,
-    entries: fn(&str, &str) -> String,
+    entries: EntryReader,
     shows: fn(&str, &str) -> String,
     kept: fn(&str, &str) -> String,
+}
+
+/// What reads the entries of a chain a value holds ([`AdmissionSpelling`]),
+/// each a function of the codec's and the chain's name that answers its own.
+enum EntryReader {
+    /// One that answers them all, in the order the frame holds them.
+    Together(fn(&str, &str) -> String),
+    /// One that answers how many there are, and one that answers the entry at a
+    /// place.
+    ByPlace {
+        count: fn(&str, &str) -> String,
+        at: fn(&str, &str) -> String,
+    },
 }
 
 /// The words a refusal is named by (docs/adr/0199, D5), as the oracle states
@@ -4916,12 +4929,13 @@ const ADMISSION_REFUSALS: [&str; 5] = [
 /// that prints no admission is never scheduled for such a codec.
 fn admission_spelling(language: Language) -> Option<AdmissionSpelling> {
     use crate::forge::generator::{
-        c11_admission_set_fn, c11_chain_entries_fn, c11_chain_entry_type, c11_chain_shows_fn,
-        c11_kept_fn, cpp_admission_set_fn, cpp_chain_entries_fn, cpp_chain_shows_fn, cpp_kept_fn,
-        go_admission_set_fn, go_chain_entries_fn, go_chain_shows_fn, go_kept_fn,
-        kotlin_admission_set_val, kotlin_chain_entries_fn, kotlin_chain_shows_fn, kotlin_kept_fn,
-        python_admission_set_const, python_chain_entries_fn, python_chain_shows_fn, python_kept_fn,
-        swift_admission_set_member, swift_chain_entries_fn, swift_chain_shows_fn, swift_kept_fn,
+        c11_admission_set_fn, c11_chain_entry_at_fn, c11_chain_entry_count_fn,
+        c11_chain_entry_type, c11_chain_shows_fn, c11_kept_fn, cpp_admission_set_fn,
+        cpp_chain_entries_fn, cpp_chain_shows_fn, cpp_kept_fn, go_admission_set_fn,
+        go_chain_entries_fn, go_chain_shows_fn, go_kept_fn, kotlin_admission_set_val,
+        kotlin_chain_entries_fn, kotlin_chain_shows_fn, kotlin_kept_fn, python_admission_set_const,
+        python_chain_entries_fn, python_chain_shows_fn, python_kept_fn, swift_admission_set_member,
+        swift_chain_entries_fn, swift_chain_shows_fn, swift_kept_fn,
     };
     match language {
         Language::C11 => Some(AdmissionSpelling {
@@ -4929,7 +4943,10 @@ fn admission_spelling(language: Language) -> Option<AdmissionSpelling> {
             set: |codec, set| format!("{}()", c11_admission_set_fn(codec, set)),
             refusal: |why| format!("SCE_FORGE_REFUSAL_{}", why.to_uppercase().replace('-', "_")),
             entry_type: Some(c11_chain_entry_type),
-            entries: c11_chain_entries_fn,
+            entries: EntryReader::ByPlace {
+                count: c11_chain_entry_count_fn,
+                at: c11_chain_entry_at_fn,
+            },
             shows: c11_chain_shows_fn,
             kept: c11_kept_fn,
         }),
@@ -4945,7 +4962,7 @@ fn admission_spelling(language: Language) -> Option<AdmissionSpelling> {
                 )
             },
             entry_type: None,
-            entries: |_, chain| cpp_chain_entries_fn(chain),
+            entries: EntryReader::Together(|_, chain| cpp_chain_entries_fn(chain)),
             shows: |_, chain| cpp_chain_shows_fn(chain),
             kept: |_, keep| cpp_kept_fn(keep),
         }),
@@ -4962,7 +4979,7 @@ fn admission_spelling(language: Language) -> Option<AdmissionSpelling> {
                 )
             },
             entry_type: None,
-            entries: |_, chain| go_chain_entries_fn(chain),
+            entries: EntryReader::Together(|_, chain| go_chain_entries_fn(chain)),
             shows: |codec, chain| format!("{codec}.{}", go_chain_shows_fn(chain)),
             kept: |_, keep| go_kept_fn(keep),
         }),
@@ -4985,7 +5002,7 @@ fn admission_spelling(language: Language) -> Option<AdmissionSpelling> {
                 )
             },
             entry_type: None,
-            entries: |_, chain| kotlin_chain_entries_fn(chain),
+            entries: EntryReader::Together(|_, chain| kotlin_chain_entries_fn(chain)),
             shows: |codec, chain| {
                 format!(
                     "{}.{}",
@@ -5014,7 +5031,7 @@ fn admission_spelling(language: Language) -> Option<AdmissionSpelling> {
                 )
             },
             entry_type: None,
-            entries: |_, chain| swift_chain_entries_fn(chain),
+            entries: EntryReader::Together(|_, chain| swift_chain_entries_fn(chain)),
             shows: |codec, chain| {
                 format!(
                     "{}.{}",
@@ -5039,7 +5056,7 @@ fn admission_spelling(language: Language) -> Option<AdmissionSpelling> {
                 )
             },
             entry_type: None,
-            entries: |_, chain| python_chain_entries_fn(chain),
+            entries: EntryReader::Together(|_, chain| python_chain_entries_fn(chain)),
             shows: |codec, chain| format!("{codec}.{}", python_chain_shows_fn(chain)),
             kept: |_, keep| python_kept_fn(keep),
         }),
@@ -5201,11 +5218,17 @@ fn admission_verdict(
                 .unwrap_or_default();
             let mut names = serde_json::json!({
                 "chain": chain,
-                "entries": (spelling.entries)(codec, chain),
                 "shows": (spelling.shows)(codec, chain),
                 "shown": places,
                 "kept": keeps,
             });
+            match &spelling.entries {
+                EntryReader::Together(entries) => names["entries"] = entries(codec, chain).into(),
+                EntryReader::ByPlace { count, at } => {
+                    names["entry_count"] = count(codec, chain).into();
+                    names["entry_at"] = at(codec, chain).into();
+                }
+            }
             if let Some(entry_type) = spelling.entry_type {
                 names["entry_type"] = entry_type(codec, chain).into();
             }
@@ -7301,7 +7324,8 @@ mod tests {
             serde_json::json!([{
                 "chain": "extensions",
                 "entry_type": "codec_admission_push_extensions_entry_t",
-                "entries": "codec_admission_push_extensions_entries",
+                "entry_count": "codec_admission_push_extensions_entry_count",
+                "entry_at": "codec_admission_push_extensions_entry_at",
                 "shows": "codec_admission_push_extensions_shows",
                 "shown": [0, 1],
                 "kept": [
