@@ -66,7 +66,9 @@ fn hands_its_identities(codec: &CodecModel, field: &CodecField, entry: &CodecMod
         }
     ) && entry.flag_inputs.is_empty()
         && crate::forge::generator::chain_has_values(&codec.fields, &field.id).is_empty()
-        && !crate::forge::codec_totality::held_by_its_first_entry(field)
+        // The codec holds no group, which a shape's codecs do not
+        // ([`SetViewReads::count`]).
+        && !crate::forge::codec_totality::held_by_its_first_entry(field, &codec.fields, &[])
 }
 
 /// Whether the view of the codec keeps an entry of the chain `field`, or its

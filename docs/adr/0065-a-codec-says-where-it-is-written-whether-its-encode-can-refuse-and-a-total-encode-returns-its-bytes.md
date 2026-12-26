@@ -545,6 +545,15 @@ tree, and the declarations it makes untrue are removed in the same commit, as §
   - A view of a chain that is always present holds `NonEmptyListView`, the first entry decoded and the list after
     it, since a view needs a default and a list over bytes has none. A gated chain's view stays an `Option` of a
     `ListView`, whose default is the absent chain, so no view of a Zenoh message grew.
+
+    *Amended 2026-12-27: a chain an arm of a group holds.* A gate that decides the chain with another field puts it
+    in an arm of a group (R4b, R4c), where the view holds it with no `Option` of its own. The view's read makes the
+    arm of the `Option` it read the chain into, and asks the list for no default (`rust_group_storage`). Where the
+    group's default starts in the arm that holds the chain, as where a clear flag says it is present, the view holds
+    it by its first entry as it holds one always present (`codec_totality::held_by_its_first_entry`, by
+    `GateGroup::default_arms`, which the group's own default is printed by). A view of either form did not compile
+    before: the build reached the refusal of a list view over no bytes that holds an entry, in the runtime and with
+    no word of the document. A document of the corpus states the first form (`codec_admission_beside`).
   The other backends write the list their value holds, past its bound or empty, as their encode's contract states
   for every list; they take both bounds when they take the source interface (ADR 0058 §6).
 - **R8, a law on the inputs of a list's entries.** R4a left two refusals with the list: a flag bound to every entry of

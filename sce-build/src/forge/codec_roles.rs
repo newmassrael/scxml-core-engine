@@ -388,6 +388,45 @@ impl GateGroup {
         matches!(self.gates.as_slice(), [GateVar::Member { bare: true, .. }])
     }
 
+    /// The arms a type of the group may start in, which is what its default
+    /// makes; `fields` are the codec's. None where the group may be absent:
+    /// it starts as that.
+    ///
+    /// A chain of the memberships that is always present starts as the entries
+    /// of its own default, whose kinds say the arm, among those where every
+    /// other gate is clear (docs/adr/0065 §6 R6b), or in the arm that holds the
+    /// entry where the one gate asks for a bare one (R6a). Any other group
+    /// starts where every gate is clear, or in its first arm where this build
+    /// leaves that one out.
+    pub fn default_arms(&self, fields: &[CodecField]) -> Vec<&GroupArm> {
+        if self.absent.is_some() {
+            return Vec::new();
+        }
+        let chain_is_there = self.chain().is_some_and(|chain| {
+            fields
+                .iter()
+                .any(|f| f.id == chain && f.present_if.is_none())
+        });
+        if chain_is_there && !self.member_is_bare() {
+            return self
+                .arms
+                .iter()
+                .filter(|arm| {
+                    self.gates
+                        .iter()
+                        .zip(&arm.values)
+                        .all(|(gate, value)| matches!(gate, GateVar::Member { .. }) || !value)
+                })
+                .collect();
+        }
+        let clear = self.arms.iter().find(|arm| arm.values.iter().all(|v| !v));
+        clear
+            .filter(|_| !chain_is_there)
+            .or(self.arms.first())
+            .into_iter()
+            .collect()
+    }
+
     /// Whether `field` is one of the group's elements.
     pub fn contains(&self, field: &str) -> bool {
         self.arms

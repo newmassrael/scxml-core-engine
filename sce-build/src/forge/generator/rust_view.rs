@@ -82,10 +82,10 @@ fn import_read_by_value(codec: &ImportContext) -> bool {
 /// whose fields are `fields` (`rust_list_bound_args`; docs/adr/0065
 /// §6 R2, R7).
 ///
-/// A list of one entry or more that is always present is held as its first
-/// entry and the list after it (`NonEmptyListView`), since a view needs a
-/// default and a `ListView` of one entry or more has none; a gated one is an
-/// `Option` of a `ListView`, whose default is the absent list.
+/// A list `headed` (`codec_totality::held_by_its_first_entry`) is held as its
+/// first entry and the list after it (`NonEmptyListView`): the view's default
+/// holds it, and a `ListView` of one entry or more has none. Any other gated
+/// list is an `Option` of a `ListView`, whose default is the absent list.
 pub(super) fn list_type(
     walk: &str,
     inputs: usize,
@@ -94,10 +94,11 @@ pub(super) fn list_type(
     // The list's law where its entries say an input it hands them
     // (`rust_source::law_type`; docs/adr/0065 §6 R8).
     law: Option<&str>,
+    headed: bool,
 ) -> String {
     let bounds = super::rust_list_bound_args(field, fields);
     let gated = field.present_if.is_some();
-    let list = if crate::forge::codec_totality::held_by_its_first_entry(field) {
+    let list = if headed {
         format!("Bounded<{RUNTIME_CODEC}::NonEmptyListView<'a, {walk}, {inputs}>, {bounds}>")
     } else {
         format!("Bounded<ListView<'a, {walk}, {inputs}>, {bounds}>")
@@ -1076,6 +1077,11 @@ pub(super) struct ViewList<'a> {
     /// The law the list is held to and the start it is held from
     /// (docs/adr/0065 §6 R8), `None` for a list with no law.
     pub law: Option<ViewLaw<'a>>,
+    /// Whether the list is held as its first entry and the list after it
+    /// (`codec_totality::held_by_its_first_entry`), as its type is
+    /// ([`list_type`]): its scan keeps the first entry it reads
+    /// ([`Self::build`]).
+    pub headed: bool,
     /// Where the body that holds the list reads its entries: a scan of a list
     /// a body on the build's hot path holds reads each entry by its form held
     /// in place (docs/adr/0140).
@@ -1119,19 +1125,12 @@ impl ViewList<'_> {
         }
     }
 
-    /// Whether the list is held as its first entry and the list after it: an
-    /// always-present list of one entry or more (`list_type`), whose scan
-    /// keeps the first entry it reads ([`Self::build`]).
-    fn headed(&self) -> bool {
-        crate::forge::codec_totality::held_by_its_first_entry(self.field)
-    }
-
     /// What the scan of a list held as its first entry and the list after it
     /// opens with ([`Self::headed`]): the first entry it keeps, none before it
     /// reads one, and for a repeat, whose scan is its own lines, where that
     /// entry ends; a chain's keep notes where ([`tlv_chain_decode_stmt`]).
     fn keeping_first(&self) -> &'static str {
-        if !self.headed() {
+        if !self.headed {
             ""
         } else if self.field.is_tlv_chain() {
             "let mut _first = None;\n            "
@@ -1171,11 +1170,11 @@ impl ViewList<'_> {
     /// stores in pieces (docs/adr/0128, amendment of 2026-12-26).
     fn build(&self) -> String {
         let list = format!("ListView::new(_rest, _count, [{}])", self.start_args());
-        // An always-present list of one entry or more is its first entry and
-        // the list after it (`list_type`): the first entry the scan read and
-        // kept (`_first`), and the bytes past where it ended (`_first_end`),
-        // so no entry is read again (docs/adr/0180, D6).
-        let bounded = if self.headed() {
+        // A list held as its first entry and the list after it (`list_type`)
+        // is made of the first entry the scan read and kept (`_first`), and the
+        // bytes past where it ended (`_first_end`), so no entry is read again
+        // (docs/adr/0180, D6).
+        let bounded = if self.headed {
             format!(
                 "cursor.require({RUNTIME_CODEC}::NonEmptyListView::scanned({list}, _first, _first_end), CodecError::NeedMoreBytes).and_then(|_l| cursor.require(Bounded::new(_l), CodecError::TooManyElements))"
             )
@@ -1200,8 +1199,9 @@ impl ViewList<'_> {
     ///
     /// A gated list is the `Option` the field holds, as `build` answers it: the
     /// absent list where a constructor refused. A gated list of one entry or
-    /// more is a `ListView` held to that fewest ([`list_type`]), which has no
-    /// default of its own, so no default of the list is asked for.
+    /// more may be a `ListView` held to that fewest ([`list_type`]), which has
+    /// no default of its own, so no default of the list is asked for, here or
+    /// by the arm of a group that takes it (`rust_group_storage`).
     fn value(&self) -> String {
         let list = self.build();
         if self.field.present_if.is_some() {
@@ -1271,7 +1271,7 @@ pub(super) fn repeat_decode_stmt(list: &ViewList) -> String {
         } else {
             String::new()
         };
-        let first = if list.headed() {
+        let first = if list.headed {
             format!(
                 "\n{indent}        \
                  if _first.is_none() {{\n{indent}            \
@@ -1322,7 +1322,7 @@ pub(super) fn repeat_decode_stmt(list: &ViewList) -> String {
         } else {
             String::new()
         };
-        let first = if list.headed() {
+        let first = if list.headed {
             format!(
                 "\n{indent}    \
                  if _first.is_none() {{\n{indent}        \
@@ -3858,7 +3858,7 @@ pub(super) fn tlv_chain_decode_stmt(list: &ViewList, chain: &ViewChain) -> Strin
     } = chain;
     let value = list.value();
     let inputs = list.inputs.len();
-    let headed = list.headed();
+    let headed = list.headed;
     let (asked, judge, judging) = notes.judge(list.law.is_some());
     // docs/adr/0225, D7: the keep holds what the walk starts with, what it
     // keeps and notes of each entry and what judges it, so the walk is handed
@@ -4937,6 +4937,7 @@ mod tests {
             inputs: &[],
             decode_arg: "",
             law: None,
+            headed: false,
             site: ReadSite::Entry,
         })
     }

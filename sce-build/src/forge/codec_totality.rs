@@ -560,11 +560,34 @@ pub fn list_least(field: &CodecField) -> u64 {
 }
 
 /// Whether a Rust view holds the list `field` as its first entry and the list
-/// after it (docs/adr/0180, D6): an always-present list of one entry or more
-/// ([`list_least`]), since a view needs a default and a list of one entry or
-/// more has none. The scan of such a list keeps the first entry it reads.
-pub(crate) fn held_by_its_first_entry(field: &CodecField) -> bool {
-    field.present_if.is_none() && list_least(field) > 0
+/// after it (docs/adr/0180, D6): a list of one entry or more ([`list_least`])
+/// the view's default holds, since a view needs a default and a list of one
+/// entry or more has none. The scan of such a list keeps the first entry it
+/// reads.
+///
+/// The view's default holds a list that is always present, and one an arm its
+/// default starts in holds (`codec_roles::GateGroup::default_arms`,
+/// docs/adr/0065 §6 R4c). It holds no other gated list, whose absence is the
+/// default, and the chain a group refines by its memberships is held as each
+/// arm says and not as the list alone. `fields` and `groups` are the codec's.
+pub(crate) fn held_by_its_first_entry(
+    field: &CodecField,
+    fields: &[CodecField],
+    groups: &[codec_roles::GateGroup],
+) -> bool {
+    if list_least(field) == 0 {
+        return false;
+    }
+    if field.present_if.is_none() {
+        return true;
+    }
+    groups.iter().any(|group| {
+        group.chain() != Some(field.id.as_str())
+            && group
+                .default_arms(fields)
+                .iter()
+                .any(|arm| arm.fields.contains(&field.id))
+    })
 }
 
 /// The width in bits of an unsigned integer type, or `None` for another type.

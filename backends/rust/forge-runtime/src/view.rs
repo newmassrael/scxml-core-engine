@@ -255,15 +255,16 @@ impl<'a, W: ListWalk<K>, const K: usize> IntoIterator for &ListView<'a, W, K> {
 
 /// A list of one entry or more as its first entry and the list after it: the
 /// list of a chain closed by an entry flag, whose every entry but the last has
-/// the flag set (docs/adr/0065 §6 R7), held by a view that is always present.
+/// the flag set (docs/adr/0065 §6 R7), held by a view whose default holds it:
+/// always present, or in the arm a gate group starts in.
 ///
 /// A [`ListView`] cannot be one entry or more by default, since a default view
 /// has no bytes to read an entry from; a view's default is the destination its
 /// decode fills, and a view of a codec with such a list needs one. This one's
 /// default is one default entry and nothing after it, the fewest the list holds,
-/// as the builder's list of one entry or more defaults to one default entry. A
-/// gated chain needs no default list (its absence is the `Option`'s), so it
-/// stays a [`ListView`] and its view holds no entry.
+/// as the builder's list of one entry or more defaults to one default entry. Any
+/// other gated chain needs no default list (its absence is the `Option`'s or the
+/// group's), so it stays a [`ListView`] and its view holds no entry.
 ///
 /// It is `#[repr(C)]`, the first entry first and the list after it laid out as
 /// a [`ListView`] is, so a codec's table states the place a view holds it in

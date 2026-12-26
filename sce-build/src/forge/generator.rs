@@ -16452,6 +16452,18 @@ fn rust_group_storage(
                                 codec_field_decode_local(&second.id, l.lang),
                             ),
                         }
+                    } else if view
+                        && f.present_if.is_some()
+                        && crate::forge::codec_totality::list_least(f) > 0
+                    {
+                        // A list of one entry or more a view holds may have no
+                        // default (`rust_view::list_type`), so none is asked
+                        // for: the arm is made of the `Option` its read left,
+                        // none only where the read recorded why.
+                        RustArmElement::Made {
+                            name: acc(f),
+                            made: local,
+                        }
                     } else if f.present_if.is_some() {
                         RustArmElement::Value {
                             name: acc(f),
@@ -16466,23 +16478,27 @@ fn rust_group_storage(
                 })
                 .collect()
         };
-        // Whether an arm is made of a construction: then every arm, and the
-        // value of no arm, is an `Option`, none where a construction refused,
-        // which the frame's reader has recorded.
-        let made = arms.iter().any(|arm| {
-            elements(arm, false)
-                .iter()
-                .any(|e| matches!(e, RustArmElement::Made { .. }))
-        });
+        // Whether an arm of the form is made of a construction: then every arm,
+        // and the value of no arm, is an `Option`, none where a construction
+        // refused, which the frame's reader has recorded.
+        let made_in = |view: bool| {
+            arms.iter().any(|arm| {
+                elements(arm, view)
+                    .iter()
+                    .any(|e| matches!(e, RustArmElement::Made { .. }))
+            })
+        };
         // One gate: the arm it holds in, and the other arm or none. A
         // disjunction: each arm under the values it names, and none under the
         // one assignment that does not satisfy it. A chain's memberships have
         // an arm under every assignment.
         let arm_refs: Vec<&ArmOfGroup<'_>> = arms.iter().collect();
-        // A frame whose gates select an arm this build leaves out is refused
-        // (docs/adr/0201), as a variant's tag of an arm left out is.
-        let not_built = rust_arm_not_built(made);
         let assign_in = |view: bool| -> String {
+            let made = made_in(view);
+            // A frame whose gates select an arm this build leaves out is
+            // refused (docs/adr/0201), as a variant's tag of an arm left out
+            // is.
+            let not_built = rust_arm_not_built(made);
             let none = if made { "Some(None)" } else { "None" };
             let otherwise = if group.unbuilt.is_empty() {
                 optional.then_some(none)
@@ -16498,12 +16514,17 @@ fn rust_group_storage(
                 select
             }
         };
-        entry.insert("assign_expr".into(), assign_in(false).into());
-        // A view builds the chain of the memberships over its bytes, which the
-        // eager decode's construction does not take (docs/adr/0065 §6 R6a).
-        if emit_views && group.chain().is_some() {
-            entry.insert("view_assign_expr".into(), assign_in(true).into());
+        let assigned = assign_in(false);
+        // A view builds a chain over its bytes, which the eager decode's
+        // construction does not take: the chain of the memberships
+        // (docs/adr/0065 §6 R6a), and a list of one entry or more of any arm.
+        if emit_views {
+            let view_assigned = assign_in(true);
+            if view_assigned != assigned {
+                entry.insert("view_assign_expr".into(), view_assigned.into());
+            }
         }
+        entry.insert("assign_expr".into(), assigned.into());
         // The eager decode installs the arm before it builds an element, where
         // the gates are read by then; it then stores what it does not build in
         // the arm (`assign_stmt`) rather than assembling the arm by value.
@@ -19569,6 +19590,11 @@ fn render_codec(
                                 hot: false,
                             });
                             obj.insert("view_walk_item".into(), walk.item.into());
+                            let headed = crate::forge::codec_totality::held_by_its_first_entry(
+                                f,
+                                &m.fields,
+                                &roles.groups,
+                            );
                             obj.insert(
                                 "view_rs_type".into(),
                                 rust_view::list_type(
@@ -19577,6 +19603,7 @@ fn render_codec(
                                     f,
                                     &m.fields,
                                     law.as_deref(),
+                                    headed,
                                 )
                                 .into(),
                             );
@@ -19592,6 +19619,7 @@ fn render_codec(
                                         law.as_deref(),
                                         law_start.as_deref(),
                                     ),
+                                    headed,
                                     site,
                                 })
                                 .into(),
@@ -19885,6 +19913,11 @@ fn render_codec(
                                 inputs: &entry_thread.inputs,
                                 decode_arg: &entry_thread.decode_arg,
                                 law: rust_view::ViewLaw::of(law.as_deref(), law_start.as_deref()),
+                                headed: crate::forge::codec_totality::held_by_its_first_entry(
+                                    f,
+                                    &m.fields,
+                                    &roles.groups,
+                                ),
                                 site,
                             };
                             // How the list reads an entry, and what it carries from
@@ -20020,6 +20053,7 @@ fn render_codec(
                                     f,
                                     &m.fields,
                                     law.as_deref(),
+                                    view_list.headed,
                                 )
                                 .into(),
                             );

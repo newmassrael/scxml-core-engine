@@ -5196,37 +5196,23 @@ impl<'a> Plan<'a> {
                     .chain()
                     .and_then(|chain| self.m().fields.iter().find(|f| f.id == chain))
                     .filter(|chain| chain.present_if.is_none());
-                if group.absent.is_none() {
-                    out.push_str(&match always_present_chain {
-                        // A chain that is always present holds one entry or
-                        // more, and its default the default entries, whose
-                        // kinds say the arm (docs/adr/0065 §6 R6b).
-                        Some(chain) if !group.member_is_bare() => {
-                            self.chain_default(group, chain, &name, &generics, &params)
-                        }
-                        // The one gate on a bare entry starts where it holds,
-                        // with the named entry alone (R6a).
-                        Some(chain) => self.arm_default(
-                            group,
-                            &group.arms[0],
-                            &name,
-                            &generics,
-                            &params,
-                            Some(chain),
-                        ),
-                        None => self.arm_default(
-                            group,
-                            group
-                                .arms
-                                .iter()
-                                .find(|a| a.values.iter().all(|v| !v))
-                                .unwrap_or(&group.arms[0]),
-                            &name,
-                            &generics,
-                            &params,
-                            None,
-                        ),
-                    });
+                match (
+                    group.default_arms(&self.m().fields).as_slice(),
+                    always_present_chain,
+                ) {
+                    ([], _) => {}
+                    // A chain that is always present holds one entry or more,
+                    // and its default the default entries, whose kinds say the
+                    // arm (docs/adr/0065 §6 R6b).
+                    (arms, Some(chain)) if !group.member_is_bare() => out.push_str(
+                        &self.chain_default(group, arms, chain, &name, &generics, &params),
+                    ),
+                    // Any other default is one arm's: the one gate on a bare
+                    // entry starts where it holds, with the named entry alone
+                    // (R6a).
+                    ([arm, ..], bare_chain) => out.push_str(
+                        &self.arm_default(group, arm, &name, &generics, &params, bare_chain),
+                    ),
                 }
                 if let Some(chain) = group.chain() {
                     for (_, key) in group.members() {
@@ -5304,9 +5290,11 @@ impl<'a> Plan<'a> {
     /// default entries are the entry codec's to say (a variant's default arm
     /// can set the identifier), so they are asked of the entries as a decode
     /// asks them, and the arm found is the one whose refinement they satisfy.
+    /// `arms` are those arms ([`GateGroup::default_arms`]).
     fn chain_default(
         &self,
         group: &GateGroup,
+        arms: &[&GroupArm],
         chain: &CodecField,
         name: &str,
         generics: &str,
@@ -5343,17 +5331,8 @@ impl<'a> Plan<'a> {
             })
             .collect::<Vec<_>>()
             .join(", ");
-        let others_clear = |arm: &&GroupArm| {
-            group
-                .gates
-                .iter()
-                .zip(&arm.values)
-                .all(|(gate, value)| matches!(gate, GateVar::Member { .. }) || !value)
-        };
-        let cases: String = group
-            .arms
+        let cases: String = arms
             .iter()
-            .filter(others_clear)
             .map(|arm| {
                 let values = group
                     .members()
