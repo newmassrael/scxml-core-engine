@@ -160,7 +160,8 @@ fn a_saved_union_is_its_tag_beside_its_case_and_is_read_back_by_its_tag() {
             "    members.set(\"points\", ([](const auto &sceSaved0) { return \
              ::SCE::Saved::savedWriteList(sceSaved0, ::SCE::Saved::savedWriteUint8); \
              })(value.points));\n",
-            "::SCE::Saved::savedReadOwnedListWithin<3>(sceSaved0, sceWhat0, 0u, \
+            "::SCE::Saved::savedReadOwnedListWithin<3, ::SCE::Forge::Heap>(sceSaved0, sceWhat0, \
+             0u, \
              ::SCE::Saved::savedReadUint8)",
             // Each variable writes and reads its union by the union's own form.
             &format!(".v_kept, {UNION}ToSaved)"),

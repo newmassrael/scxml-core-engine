@@ -20,18 +20,22 @@
 //
 // A `Bounded` over a list that owns its elements is also the place a generated
 // `sce-static` machine holds a text, a byte string and a list in, its bound in
-// its type (docs/adr/0086, section 7.4): `OwnedText<Max>`, `OwnedBytes<Max>`
-// and `OwnedList<T, Max>`, the owned counterparts of `Text`, `Bytes` and
-// `List`, in a variable, a record's field and a payload's alike. Such a place
-// grows only by `push`, which refuses past `Max`, is emptied by `clear`, starts
-// at a literal by `literal`, whose length the compiler judges against the
-// bound, and is read wherever the list it holds is expected, read only.
+// its type (docs/adr/0086, section 7.4): `OwnedText<Max, Storage>`,
+// `OwnedBytes<Max, Storage>` and `OwnedList<T, Max, Storage>`, the owned
+// counterparts of `Text`, `Bytes` and `List`, in a variable, a record's field
+// and a payload's alike. Such a place grows only by `push`, which refuses past
+// `Max`, is emptied by `clear`, starts at a literal by `literal`, whose length
+// the compiler judges against the bound, and is read wherever the list it holds
+// is expected, read only.
 //
-// The list may lie in the value itself: an `InlineList` (sce/forge/inline_list.h)
-// holds the bound's room and allocates nothing (docs/adr/0086, section 16.12).
-// What a `Bounded` answers does not depend on which list it holds: `make`
-// judges the elements before it copies one, so what is refused is refused at the
-// same count, and costs no allocation, whichever holds them.
+// `Storage` says where the elements lie (docs/adr/0086, section 16.12):
+// `Inline` in the value itself, an `InlineList` (sce/forge/inline_list.h) that
+// holds the bound's room and allocates nothing, and `Heap` in a `std::string` or
+// a `std::vector` that grows as elements are added. No type names one by
+// default, so every place says where what it holds lies. What a `Bounded`
+// answers does not depend on it: `make` judges the elements before it copies one,
+// so what is refused is refused at the same count, and costs no allocation,
+// whichever holds them.
 //
 // This mirrors the Rust runtime's `Bounded` (backends/rust/forge-runtime,
 // `bounded.rs`), so the two languages' codecs hold the same refinement, and
@@ -462,41 +466,67 @@ template <std::size_t Max, std::size_t Min = 0> using Text = Bounded<std::string
 /// its own copy, a `Bounded<std::vector<T>, Max, Min>`.
 template <typename T, std::size_t Max, std::size_t Min = 0> using List = Bounded<Span<const T>, Max, Min>;
 
-/// A text of at least `Min` and at most `Max` UTF-8 bytes, held in a string of
-/// its own: the one type a `string[Max]` is held in by a generated machine's
-/// variable, a record's field, a payload's and a schema unit's alike
-/// (docs/adr/0086, section 7.4), and what `Text` views. The owned counterpart
-/// of `Text`, as Rust's `SceString<N>` is of a borrowed `str`.
-template <std::size_t Max, std::size_t Min = 0> using OwnedText = Bounded<std::string, Max, Min>;
+/// The storage of a value whose elements lie in the value itself, with room for
+/// the most its bound admits (docs/adr/0086, section 16.12): what it holds is
+/// never allocated, and the value is as large as its bound.
+struct Inline {
+    /// The list of at most `Max` values of `T` it holds them in.
+    template <typename T, std::size_t Max> using List = InlineList<T, Max>;
 
-/// A byte string of at least `Min` and at most `Max` bytes, held in a vector of
-/// its own: the type a `bytes[Max]` is held in by a generated machine's
-/// variable, a record's field and a composed payload's (docs/adr/0086, section
-/// 7.4), and what `Bytes` views. The owned counterpart of `Bytes`, as Rust's
-/// `SceBytes<N>` is.
-template <std::size_t Max, std::size_t Min = 0> using OwnedBytes = Bounded<std::vector<std::uint8_t>, Max, Min>;
+    /// The text of at most `Max` bytes it holds.
+    template <std::size_t Max> using Text = InlineText<Max>;
+};
 
-/// A list of at least `Min` and at most `Max` values of `T`, held in a vector of
-/// its own: the type a `list<T>[Max]` is held in by a generated machine's
-/// variable, a record's field, a payload's and a schema unit's alike
-/// (docs/adr/0086, section 7.4), and what `List` views. The owned counterpart
-/// of `List`, as Rust's `BoundedList<T, N>` is.
-template <typename T, std::size_t Max, std::size_t Min = 0> using OwnedList = Bounded<std::vector<T>, Max, Min>;
+/// The storage of a value whose elements are allocated as they are added, up to
+/// its bound (docs/adr/0086, section 16.12): the value itself is small whatever
+/// its bound is.
+struct Heap {
+    /// The list of values of `T` it holds them in, whatever its bound.
+    template <typename T, std::size_t> using List = std::vector<T>;
+
+    /// The text it holds, whatever its bound.
+    template <std::size_t> using Text = std::string;
+};
+
+/// A text of at least `Min` and at most `Max` UTF-8 bytes that owns them, held
+/// in `Storage`, which is `Inline` or `Heap`: the one type a `string[Max]` is
+/// held in by a generated machine's variable, a record's field, a payload's and
+/// a schema unit's alike (docs/adr/0086, sections 7.4 and 16.12), and what
+/// `Text` views. The owned counterpart of `Text`, as Rust's `SceString<N, S>` is
+/// of a borrowed `str`.
+template <std::size_t Max, typename Storage, std::size_t Min = 0>
+using OwnedText = Bounded<typename Storage::template Text<Max>, Max, Min>;
+
+/// A byte string of at least `Min` and at most `Max` bytes that owns them, held
+/// in `Storage`, which is `Inline` or `Heap`: the type a `bytes[Max]` is held in
+/// by a generated machine's variable, a record's field and a composed payload's
+/// (docs/adr/0086, sections 7.4 and 16.12), and what `Bytes` views. The owned
+/// counterpart of `Bytes`, as Rust's `SceBytes<N, S>` is.
+template <std::size_t Max, typename Storage, std::size_t Min = 0>
+using OwnedBytes = Bounded<typename Storage::template List<std::uint8_t, Max>, Max, Min>;
+
+/// A list of at least `Min` and at most `Max` values of `T` that owns them, held
+/// in `Storage`, which is `Inline` or `Heap`: the type a `list<T>[Max]` is held
+/// in by a generated machine's variable, a record's field, a payload's and a
+/// schema unit's alike (docs/adr/0086, sections 7.4 and 16.12), and what `List`
+/// views. The owned counterpart of `List`, as Rust's `BoundedList<T, N, S>` is.
+template <typename T, std::size_t Max, typename Storage, std::size_t Min = 0>
+using OwnedList = Bounded<typename Storage::template List<T, Max>, Max, Min>;
 
 /// The list of `map` of each element of `from`, in order, each element taken
-/// as the `T` `map` answers, held to the upper bound of `from` and to no lower
-/// one: the copy a machine makes of a list into a place whose element is
-/// copied by a conversion of its own (a text into a larger bound), which the
-/// place then takes by widening, its own upper bound being at least `from`'s
-/// (docs/adr/0086, sections 5.1 and 7.4). Every list place of a machine admits
-/// none (`OwnedList<T, N>`), so no lower bound is carried; a place of a lower
-/// bound does not take the copy and does not compile. A place whose upper
-/// bound does not hold `from`'s does not compile either, so the copy refuses
-/// nothing: no more elements are pushed than `from` holds, which is at most
-/// `Max`.
-template <typename T, typename L, std::size_t Max, std::size_t Min, typename F>
-OwnedList<T, Max> widenedMap(const Bounded<L, Max, Min> &from, F &&map) {
-    OwnedList<T, Max> to;
+/// as the `T` `map` answers, held in `Storage`, the place's, to the upper bound
+/// of `from` and to no lower one: the copy a machine makes of a list into a
+/// place whose element is copied by a conversion of its own (a text into a
+/// larger bound), which the place then takes by widening, its own upper bound
+/// being at least `from`'s (docs/adr/0086, sections 5.1 and 7.4). Every list
+/// place of a machine admits none (`OwnedList<T, N, Storage>`), so no lower
+/// bound is carried; a place of a lower bound does not take the copy and does
+/// not compile. A place whose upper bound does not hold `from`'s does not
+/// compile either, so the copy refuses nothing: no more elements are pushed
+/// than `from` holds, which is at most `Max`.
+template <typename T, typename Storage, typename L, std::size_t Max, std::size_t Min, typename F>
+OwnedList<T, Max, Storage> widenedMap(const Bounded<L, Max, Min> &from, F &&map) {
+    OwnedList<T, Max, Storage> to;
     for (const auto &element : from) {
         if (!to.push(map(element))) {
             break;

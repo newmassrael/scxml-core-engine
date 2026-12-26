@@ -945,8 +945,8 @@ public:
     }
 
     /**
-     * @brief A regular expression read into the `OwnedText<Max>` a machine holds it in,
-     * refused as `readRegexp` refuses, past `bound`, which is the place's `Max`
+     * @brief A regular expression read into the `OwnedText` a machine holds it in, refused
+     * as `readRegexp` refuses, past `bound`, which is the place's `Max`
      */
     template <std::size_t Max, std::size_t Min>
     EventPayloadRefusal readRegexp(size_t bound, uint32_t states,
@@ -960,7 +960,7 @@ public:
     }
 
     /**
-     * @brief A text read into the `OwnedText<Max>` a machine holds it in (docs/adr/0086,
+     * @brief A text read into the `OwnedText` a machine holds it in (docs/adr/0086,
      * section 7.4): refused past `bound`, which is the place's `Max`, as `readText` refuses
      */
     template <std::size_t Max, std::size_t Min>
@@ -974,7 +974,7 @@ public:
     }
 
     /**
-     * @brief A byte string read into the `OwnedBytes<Max>` a machine holds it in, refused past
+     * @brief A byte string read into the `OwnedBytes` a machine holds it in, refused past
      * `bound`, which is the place's `Max`, as `readBytes` refuses
      */
     template <std::size_t Max, std::size_t Min>
@@ -1176,8 +1176,8 @@ public:
     }
 
     /**
-     * @brief A value of `list<T>[bound]` read into the `OwnedList<T, Max>` a machine holds it
-     * in (docs/adr/0086, section 7.4), `bound` being the place's `Max`: counted before any
+     * @brief A value of `list<T>[bound]` read into the `OwnedList` a machine holds it in
+     * (docs/adr/0086, section 7.4), `bound` being the place's `Max`: counted before any
      * element is read, as `readList` counts
      */
     template <typename T, std::size_t Max, std::size_t Min, typename Read>
@@ -1185,7 +1185,7 @@ public:
         return readListWithin(Min, bound, out, read);
     }
 
-    /** @brief `readListWithin` into the `OwnedList<T, Max>` a machine holds the list in */
+    /** @brief `readListWithin` into the `OwnedList` a machine holds the list in */
     template <typename T, std::size_t Max, std::size_t Min, typename Read>
     EventPayloadRefusal readListWithin(size_t least, size_t bound, ::SCE::Forge::Bounded<std::vector<T>, Max, Min> &out,
                                        Read read) const {

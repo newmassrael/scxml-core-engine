@@ -831,27 +831,29 @@ TEST(SavedState, ATextAByteStringAndAListAreReadIntoTheTypeThatHoldsTheirBound) 
         }
         return std::string();
     };
-    const SCE::Forge::OwnedText<6> text = savedReadOwnedText<6>(JsonValue("h\xC3\xA9llo"), "t");
+    const SCE::Forge::OwnedText<6, SCE::Forge::Heap> text =
+        savedReadOwnedText<6, SCE::Forge::Heap>(JsonValue("h\xC3\xA9llo"), "t");
     EXPECT_EQ(text.inner(), "h\xC3\xA9llo") << "a text of six UTF-8 bytes is held in a place of six";
-    EXPECT_EQ(message([] { savedReadOwnedText<5>(JsonValue("h\xC3\xA9llo"), "t"); }),
+    EXPECT_EQ(message([] { savedReadOwnedText<5, SCE::Forge::Heap>(JsonValue("h\xC3\xA9llo"), "t"); }),
               "'t' holds 6 UTF-8 bytes, past the 5 it is bounded by");
 
-    const SCE::Forge::OwnedBytes<3> bytes = savedReadOwnedBytes<3>(JsonValue("a\xC3\xBF"), "b");
+    const SCE::Forge::OwnedBytes<3, SCE::Forge::Heap> bytes =
+        savedReadOwnedBytes<3, SCE::Forge::Heap>(JsonValue("a\xC3\xBF"), "b");
     EXPECT_EQ(bytes.inner(), (std::vector<std::uint8_t>{'a', 0xFF}));
-    EXPECT_EQ(message([] { savedReadOwnedBytes<2>(JsonValue("abc"), "b"); }),
+    EXPECT_EQ(message([] { savedReadOwnedBytes<2, SCE::Forge::Heap>(JsonValue("abc"), "b"); }),
               "'b' holds 3 bytes, past the 2 it is bounded by");
 
     const auto uint8Of = [](const JsonValue &v, const std::string &w) { return savedReadUint8(v, w); };
     const JsonValue items = parseJson("[1,2]");
-    const auto list = savedReadOwnedList<2>(items, "l", uint8Of);
+    const auto list = savedReadOwnedList<2, SCE::Forge::Heap>(items, "l", uint8Of);
     EXPECT_EQ(list.inner(), (std::vector<std::uint8_t>{1, 2}));
-    EXPECT_EQ(message([&] { savedReadOwnedList<1>(items, "l", uint8Of); }),
+    EXPECT_EQ(message([&] { savedReadOwnedList<1, SCE::Forge::Heap>(items, "l", uint8Of); }),
               "'l' holds 2 elements, past the 1 it is bounded by");
     EXPECT_EQ(writeJson(savedWriteList(list, [](std::uint8_t v) { return savedWriteUint8(v); })), "[1,2]");
 
-    const auto optionalText = savedReadOptional(JsonValue("ab"), "o", savedOwnedText<2>());
+    const auto optionalText = savedReadOptional(JsonValue("ab"), "o", savedOwnedText<2, SCE::Forge::Heap>());
     EXPECT_TRUE(optionalText.has_value() && optionalText->inner() == "ab");
-    EXPECT_FALSE(savedReadOptional(JsonValue(), "o", savedOwnedBytes<2>()).has_value());
+    EXPECT_FALSE(savedReadOptional(JsonValue(), "o", savedOwnedBytes<2, SCE::Forge::Heap>()).has_value());
 }
 
 // A regular expression is read back only if it is one within its bounds (docs/adr/0149, D3):
@@ -870,9 +872,9 @@ TEST(SavedState, ARegexpIsReadBackOnlyIfItIsOneWithinItsBounds) {
               "'r' is no I-Regexp (RFC 9485): its grammar stops at byte 2");
     EXPECT_EQ(message([] { savedReadRegexp(JsonValue("abcd"), "r", 8, 4); }),
               "'r' is a regular expression of 5 states, past the 4 its type holds");
-    EXPECT_EQ(message([] { savedReadOwnedRegexp<8, 1024>(JsonValue("abcdefghi"), "r"); }),
+    EXPECT_EQ(message([] { savedReadOwnedRegexp<8, SCE::Forge::Heap, 1024>(JsonValue("abcdefghi"), "r"); }),
               "'r' holds 9 UTF-8 bytes, past the 8 it is bounded by");
-    const auto held = savedReadOptional(JsonValue("x*"), "o", savedOwnedRegexp<8, 1024>());
+    const auto held = savedReadOptional(JsonValue("x*"), "o", savedOwnedRegexp<8, SCE::Forge::Heap, 1024>());
     EXPECT_TRUE(held.has_value() && held->inner() == "x*");
 }
 
@@ -888,11 +890,11 @@ TEST(SavedState, AListIsHeldToTheLowerCountItsTypeStates) {
         return std::string();
     };
     const auto uint8Of = [](const JsonValue &v, const std::string &w) { return savedReadUint8(v, w); };
-    EXPECT_EQ(savedReadOwnedListWithin<3>(parseJson("[1,2]"), "l", 2, uint8Of).inner(),
-              (std::vector<std::uint8_t>{1, 2}));
-    EXPECT_EQ(message([&] { savedReadOwnedListWithin<3>(parseJson("[1]"), "l", 2, uint8Of); }),
+    const auto within = savedReadOwnedListWithin<3, SCE::Forge::Heap>(parseJson("[1,2]"), "l", 2, uint8Of);
+    EXPECT_EQ(within.inner(), (std::vector<std::uint8_t>{1, 2}));
+    EXPECT_EQ(message([&] { savedReadOwnedListWithin<3, SCE::Forge::Heap>(parseJson("[1]"), "l", 2, uint8Of); }),
               "'l' holds 1 elements, fewer than the 2 its type declares");
-    EXPECT_EQ(message([&] { savedReadOwnedListWithin<3>(parseJson("[1,2,3,4]"), "l", 2, uint8Of); }),
+    EXPECT_EQ(message([&] { savedReadOwnedListWithin<3, SCE::Forge::Heap>(parseJson("[1,2,3,4]"), "l", 2, uint8Of); }),
               "'l' holds 4 elements, past the 3 it is bounded by");
 }
 

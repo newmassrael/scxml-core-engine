@@ -168,10 +168,13 @@ fn a_list_of_fewer_records_than_its_lower_count_is_refused_on_cpp_as_on_rust() {
     let payload = "SCE::Generated::CborCausalEntry::CborCausalEntryPayload";
     // The list holds the most it holds and not its lower count, as Rust's
     // `BoundedList` does, so the value can hold fewer and the encode refuses it.
-    let seen =
-        format!("[[nodiscard]] const ::SCE::Forge::OwnedList<{payload}, 2>& seen() const noexcept");
+    let seen = format!(
+        "[[nodiscard]] const ::SCE::Forge::OwnedList<{payload}, 2, ::SCE::Forge::Heap>& \
+                 seen() const noexcept"
+    );
     let context = format!(
-        "[[nodiscard]] const std::optional<::SCE::Forge::OwnedList<{payload}, 3>>& context() const \
+        "[[nodiscard]] const std::optional<::SCE::Forge::OwnedList<{payload}, 3, \
+         ::SCE::Forge::Heap>>& context() const \
          noexcept"
     );
     refuses_before_the_first_byte(

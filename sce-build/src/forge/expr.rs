@@ -13693,7 +13693,7 @@ fn c_lent_bytes(arg: &mut TypedExpr) {
 /// `arg`, a byte string a C++ statechart lends an algorithm's `bytes`
 /// parameter, as the `SCE::Forge::Span<const std::uint8_t>` the parameter
 /// takes (docs/adr/0059; docs/adr/0187, D3 as amended): the span made by its own
-/// constructor of whatever holds the bytes (the `OwnedBytes<N>` a variable is
+/// constructor of whatever holds the bytes (the `OwnedBytes` a variable is
 /// held in, the `std::vector` a constant or a payload's field is), so the bytes
 /// are viewed where they stand and none is copied; the arms of a conditional one
 /// by one, since both arms of a C++ `?:` must be one type; and a view as it is.
@@ -16242,7 +16242,7 @@ pub(crate) fn rust_literal(written: &str, bytes: bool) -> Option<String> {
         .map(|literal| literal.to_string())
 }
 
-/// `text` as what the C++ runtime's `OwnedText<N>::literal` is handed: the
+/// `text` as what the C++ runtime's `OwnedText::literal` is handed: the
 /// string literal of its bytes while the text fits one and holds no U+0000,
 /// and otherwise the braced character constants of its bytes and the zero
 /// that ends them, an array of the same type and length, which holds a zero

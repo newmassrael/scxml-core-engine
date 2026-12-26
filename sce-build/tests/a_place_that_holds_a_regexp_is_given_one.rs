@@ -186,7 +186,7 @@ fn a_statechart_holds_a_regexp_in_a_variable_on_every_lane() {
         let reader = match lang {
             Language::Rust => "saved_state::regexp::<16, SceStorage>(",
             Language::Kotlin => "SavedValues.regexp(",
-            Language::Cpp => "savedOwnedRegexp<16, 1024>",
+            Language::Cpp => "savedOwnedRegexp<16, ::SCE::Forge::Heap, 1024>",
             Language::C11 => "sce_saved_read_regexp(",
             Language::Go => "sce.SavedRegexp(16, 1024)",
             Language::Swift => "capacity: 16, states: 1024",

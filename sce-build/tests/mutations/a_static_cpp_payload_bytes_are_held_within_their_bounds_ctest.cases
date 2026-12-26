@@ -19,7 +19,7 @@
 #   an assignment to a bytes variable is not held to its bound, whatever it is read from;
 #   the bytes of a payload are the bytes of its UTF-8 text.
 #
-# Every place is an `OwnedBytes<N>` (docs/adr/0086, section 7.4) written through
+# Every place is an `OwnedBytes` (docs/adr/0086, section 7.4) written through
 # `Checked::held`, so a generator that skipped a bound would write a vector into it, which
 # does not compile (2ae2838be61); the bound of an assignment is taken away where the type
 # holds it, in what each `Bounded::make` of a list asks first, for a byte string alone. A

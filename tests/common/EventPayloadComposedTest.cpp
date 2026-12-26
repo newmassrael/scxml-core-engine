@@ -853,10 +853,10 @@ TEST(EventPayloadComposed, AValueIsReadIntoAndWrittenFromTheTypeThatHoldsItsBoun
 
     EventPayloadValue nameValue;
     ASSERT_TRUE(fields.value("name", nameValue).empty());
-    SCE::Forge::OwnedText<3> name;
+    SCE::Forge::OwnedText<3, SCE::Forge::Heap> name;
     EXPECT_TRUE(nameValue.readText(3, name).empty());
     EXPECT_EQ(name, "abc");
-    SCE::Forge::OwnedText<2> shortName;
+    SCE::Forge::OwnedText<2, SCE::Forge::Heap> shortName;
     const Refusal past = nameValue.readText(2, shortName);
     EXPECT_EQ(past.code(), RefusalCode::TooLong);
     EXPECT_EQ(past.reason(), "'name' is 3 bytes, past the 2 its type declares");
@@ -864,18 +864,18 @@ TEST(EventPayloadComposed, AValueIsReadIntoAndWrittenFromTheTypeThatHoldsItsBoun
 
     EventPayloadValue blob;
     ASSERT_TRUE(fields.value("blob", blob).empty());
-    SCE::Forge::OwnedBytes<2> bytes;
+    SCE::Forge::OwnedBytes<2, SCE::Forge::Heap> bytes;
     EXPECT_TRUE(blob.readBytes(2, bytes).empty());
     EXPECT_EQ(bytes, (std::vector<uint8_t>{'x', 'y'}));
 
     EventPayloadValue tags;
     ASSERT_TRUE(fields.value("tags", tags).empty());
-    SCE::Forge::OwnedList<SCE::Forge::OwnedText<2>, 2> list;
+    SCE::Forge::OwnedList<SCE::Forge::OwnedText<2, SCE::Forge::Heap>, 2, SCE::Forge::Heap> list;
     const auto text = [](const EventPayloadValue &v, auto &into) { return v.readText(2, into); };
     EXPECT_TRUE(tags.readList(2, list, text).empty());
     EXPECT_EQ(list.size(), 2u);
     EXPECT_EQ(list[1], "bc");
-    SCE::Forge::OwnedList<SCE::Forge::OwnedText<2>, 1> one;
+    SCE::Forge::OwnedList<SCE::Forge::OwnedText<2, SCE::Forge::Heap>, 1, SCE::Forge::Heap> one;
     EXPECT_EQ(tags.readList(1, one, text).code(), RefusalCode::TooMany);
 
     EXPECT_EQ(EventPayloadFields::json(name), "\"abc\"");

@@ -204,7 +204,7 @@ constexpr const L &plainOf(const Bounded<L, Max, Min> &value) noexcept {
 }  // namespace Detail
 
 /// `value` held in `B`, a `Bounded` over a list that owns its elements
-/// (`OwnedText<N>`, `OwnedBytes<N>`): a copy of the text, the byte string or
+/// (`OwnedText`, `OwnedBytes`): a copy of the text, the byte string or
 /// the list `value` is, when it lies within `B`'s bounds — counted in UTF-8
 /// bytes for a text, which must also be well-formed UTF-8, and in bytes or
 /// elements otherwise — and `B`'s default, holding none, with a capacity
@@ -223,17 +223,18 @@ template <typename B, typename V> B held(AlgorithmFailure &f, const V &value) {
 }
 
 /// The list `value`, an algorithm's or an adapter's answer, held in the
-/// `OwnedList<T, Max>` of the variable it is written to, or the empty list with
-/// a capacity failure recorded in `f` where it holds more than `Max` elements
-/// (`held`): a list an algorithm returns is held to the bound the algorithm
-/// declared, which need not be the variable's, and the machine holds the same
-/// list wherever it runs. The element type is the list's own, so the place's
-/// type is named by its bound alone.
-template <std::size_t Max, typename T> OwnedList<T, Max> heldList(AlgorithmFailure &f, std::vector<T> value) {
-    auto made = OwnedList<T, Max>::make(std::move(value));
+/// `OwnedList<T, Max, Storage>` of the variable it is written to, or the empty
+/// list with a capacity failure recorded in `f` where it holds more than `Max`
+/// elements (`held`): a list an algorithm returns is held to the bound the
+/// algorithm declared, which need not be the variable's, and the machine holds
+/// the same list wherever it runs. The element type is the list's own, so the
+/// place's type is named by its bound and its storage alone.
+template <std::size_t Max, typename Storage, typename T>
+OwnedList<T, Max, Storage> heldList(AlgorithmFailure &f, std::vector<T> value) {
+    auto made = OwnedList<T, Max, Storage>::make(std::move(value));
     if (!made.has_value()) {
         f.fail(AlgorithmError::CapacityExceeded);
-        return OwnedList<T, Max>{};
+        return OwnedList<T, Max, Storage>{};
     }
     return std::move(*made);
 }
@@ -795,7 +796,7 @@ inline void appendCodePoint(AlgorithmFailure &f, std::string &text, std::uint32_
 namespace Proven {
 
 /// `value` held in `B`, a `Bounded` over a list that owns its elements
-/// (`OwnedText<N>`), where the build proved that its text is no longer than
+/// (`OwnedText`), where the build proved that its text is no longer than
 /// `B` holds: a copy of it, as `Checked::held` copies one that fits. A machine's
 /// texts are well-formed UTF-8 of the bounds their types declare, so the copy
 /// is whole; a value that breaks the proof stops the program rather than be

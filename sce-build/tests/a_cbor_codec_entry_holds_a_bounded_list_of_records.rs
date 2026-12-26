@@ -153,7 +153,8 @@ fn a_list_of_anything_but_a_record_is_read_and_refused_by_name_where_it_is_gener
                 );
                 let held = match lang {
                     Language::Rust => "pub n: ::sce_forge_runtime::codec::BoundedList<u8, 4, ::sce_forge_runtime::portable::Inline>,",
-                    Language::Cpp => "::SCE::Forge::OwnedList<uint8_t, 4> n_{};",
+                    Language::Cpp => "::SCE::Forge::OwnedList<uint8_t, 4, ::SCE::Forge::Heap> \
+                                      n_{};",
                     Language::C11 => "    sce_list_4_uint8_t n;\n",
                     Language::Kotlin | Language::Go | Language::Python | Language::Swift => {
                         panic!("{lang:?} prints a list of integers this test names no type of")
@@ -363,7 +364,7 @@ fn cpp_encodes(code: &str) -> String {
 #[test]
 fn the_cpp_map_is_printed_with_its_lists_of_records_that_hold_a_text() {
     // `cbor_causal_entry`'s `author` is a `string[16]`, which the schema's C++
-    // unit holds in the `OwnedText<16>` of its bound (docs/adr/0086, section
+    // unit holds in the `OwnedText<16, Heap>` of its bound (docs/adr/0086, section
     // 7.4): the list of the records holds it within its bound, so the map is
     // printed from its plan and its encode refuses nothing, as on Rust. Red if
     // the printer refuses such a list again.
@@ -384,9 +385,12 @@ fn the_cpp_map_is_printed_with_its_lists_of_records_that_hold_a_text() {
             "#include \"cbor_causal_entry.h\"",
             // The list is held in the type a schema unit holds it in
             // (docs/adr/0101, section 5.3), and lent.
-            "::SCE::Forge::OwnedList<SCE::Generated::CborCausalEntry::CborCausalEntryPayload, 2> \
+            "::SCE::Forge::OwnedList<SCE::Generated::CborCausalEntry::CborCausalEntryPayload, 2, \
+             ::SCE::Forge::Heap> \
              seen_{};",
-            "[[nodiscard]] const ::SCE::Forge::OwnedList<SCE::Generated::CborCausalEntry::CborCausalEntryPayload, 2>& \
+            "[[nodiscard]] const \
+             ::SCE::Forge::OwnedList<SCE::Generated::CborCausalEntry::CborCausalEntryPayload, 2, \
+             ::SCE::Forge::Heap>& \
              seen() const noexcept { return seen_; }",
             // A read past the bound is refused before any record is read.
             "if (*_len0 > 2) return ::SCE::Forge::CodecError::CborOutOfRange;",
@@ -396,7 +400,7 @@ fn the_cpp_map_is_printed_with_its_lists_of_records_that_hold_a_text() {
             "auto _r1 = Composites::decode_record_cbor_causal_entry(c);",
             // The text is read within its bound and held in the field's type.
             "auto _r0 = cbor::read_text(c, 16);",
-            "auto _b0 = ::SCE::Forge::OwnedText<16>::make(std::move(*_r0));",
+            "auto _b0 = ::SCE::Forge::OwnedText<16, ::SCE::Forge::Heap>::make(std::move(*_r0));",
             "held_author = std::move(*_b0);",
             // The write is the array head and each record's map; the types
             // hold every bound, so nothing is checked.
@@ -447,7 +451,8 @@ fn the_cpp_envelope_is_printed_with_its_vector_lent_in_the_list_of_the_schemas_p
             .join("\n")
     })
     .unwrap_or_else(|e| panic!("envelope: {}", e.error));
-    let list = "::SCE::Forge::OwnedList<SCE::Generated::CausalEntry::CausalEntryPayload, 64>";
+    let list = "::SCE::Forge::OwnedList<SCE::Generated::CausalEntry::CausalEntryPayload, 64, \
+                ::SCE::Forge::Heap>";
     let accessor = format!(
         "const std::optional<{list}>& causal_vector() const noexcept {{ return causal_vector_; }}"
     );

@@ -208,7 +208,7 @@ fn a_field_of_an_algorithms_optional_record_is_written_through_the_present_recor
             // a literal the validator bounds, built in the field's own bounded type
             // (docs/adr/0086, section 7.4).
             "(*held).count = 7;",
-            "(*held).title = ::SCE::Forge::OwnedText<16>::literal(\"bumped\");",
+            "(*held).title = ::SCE::Forge::OwnedText<16, ::SCE::Forge::Heap>::literal(\"bumped\");",
             // And read the same way.
             "(*held).count",
         ],

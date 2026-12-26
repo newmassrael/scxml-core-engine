@@ -15,7 +15,7 @@
    the value is the variant of that name, built the same way for an expected
    value, compared as the enum and reported by the name it declares. A text is
    the type the payload struct holds it in at `place`: a `std::string`, or the
-   `OwnedText<N>` of a bounded field (docs/adr/0086, section 7.4), made by the
+   `OwnedText` of a bounded field (docs/adr/0086, section 7.4), made by the
    harness's `text_of`. #}
 {% macro field_value(fld, read, place) %}{% if fld.enum_document is defined %}{{ enum_value(fld.enum_document, fld.variants, read) }}{% elif fld.type == "string" %}text_of<decltype({{ place }})>({{ read }}.get<std::string>()){% else %}{{ read }}.get<{{ fld.type | cpp_type }}>(){% endif %}{% endmacro %}
 {# A value of the union `u` (docs/adr/0092), read from the JSON `read`, which

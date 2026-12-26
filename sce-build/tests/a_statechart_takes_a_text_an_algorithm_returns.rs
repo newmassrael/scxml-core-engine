@@ -636,7 +636,7 @@ fn a_byte_string_call_through_an_adapter_is_refused_by_name() {
 /// member a C++ machine keeps `frame` in. The calls are written where the
 /// machine's transitions are, in the policy's methods in its header.
 const CPP_SPELLINGS: [&[&str]; 2] = [
-    &["::SCE::Forge::Checked::held<::SCE::Forge::OwnedBytes<16>>(sce_failure_,"],
+    &["::SCE::Forge::Checked::held<::SCE::Forge::OwnedBytes<16,::SCE::Forge::Heap>>(sce_failure_,"],
     &["SCE::Forge::Span<conststd::uint8_t>(v_frame)"],
 ];
 

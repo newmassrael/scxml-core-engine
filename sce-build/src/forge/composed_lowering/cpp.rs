@@ -7,10 +7,11 @@
 //!
 //! | `list<T>[N]` | `string[N]` / `bytes[N]` | `optional<T>` | record |
 //! |---|---|---|---|
-//! | `OwnedList<T, N>` | `OwnedText<N>` / `OwnedBytes<N>` | `std::optional<T>` | the machine's struct |
+//! | `OwnedList<T, N, S>` | `OwnedText<N, S>` / `OwnedBytes<N, S>` | `std::optional<T>` | the machine's struct |
 //!
 //! Each bounded type is the forge runtime's (`sce/forge/bounded.h`), its bound
-//! in its type (section 7.4), as the Rust row's are: a value past it is no value
+//! and the storage `S` it holds its elements in in its type (sections 7.4 and
+//! 16.12, [`CPP_STORAGE`]), as the Rust row's are: a value past it is no value
 //! of the type, so a host cannot build one, and a copy into a place of a larger
 //! bound widens by type. Two places of one type are copied by the assignment,
 //! which copies a list by value at every depth.
@@ -21,23 +22,28 @@ use super::*;
 /// constructions (`sce/forge/bounded.h`, `sce/forge/algorithm.h`).
 pub(crate) const CPP_FORGE: &str = "::SCE::Forge";
 
+/// The storage every bounded value of generated C++ holds its elements in
+/// (docs/adr/0086, section 16.12), the last argument of each of its types: the
+/// runtime's `Heap`, a `std::string` or a `std::vector` that grows to the bound.
+pub(crate) const CPP_STORAGE: &str = "::SCE::Forge::Heap";
+
 /// The type a C++ machine holds a list of at most `max` values held in `elem`
 /// in, every place alike (docs/adr/0086, section 7.4): a variable, a record's
 /// field and a payload's, so two places of one list type are one C++ type.
 pub(crate) fn cpp_bounded_list(elem: &str, max: u32) -> String {
-    format!("{CPP_FORGE}::OwnedList<{elem}, {max}>")
+    format!("{CPP_FORGE}::OwnedList<{elem}, {max}, {CPP_STORAGE}>")
 }
 
 /// The type a C++ machine holds a text of at most `max` bytes in, every place
 /// alike (docs/adr/0086, section 7.4).
 pub(crate) fn cpp_text_type(max: u32) -> String {
-    format!("{CPP_FORGE}::OwnedText<{max}>")
+    format!("{CPP_FORGE}::OwnedText<{max}, {CPP_STORAGE}>")
 }
 
 /// The type a C++ machine holds a byte string of at most `max` bytes in,
 /// every place alike (docs/adr/0086, section 7.4).
 pub(crate) fn cpp_bytes_type(max: u32) -> String {
-    format!("{CPP_FORGE}::OwnedBytes<{max}>")
+    format!("{CPP_FORGE}::OwnedBytes<{max}, {CPP_STORAGE}>")
 }
 
 /// The C++ spellings of the walks, for the machine `machine` (section 7.1, the
@@ -785,8 +791,8 @@ impl ComposedSpelling for CppComposed<'_> {
     // widening, its own bound being at least that one (section 7.4).
     fn copy_list(&self, held: &Held, elem: &str, elem_ty: &str) -> String {
         format!(
-            "{CPP_FORGE}::widenedMap<{elem_ty}>({}, [&](const auto &{CPP_COPY_BINDING}) -> \
-             {elem_ty} {{ return {elem}; }})",
+            "{CPP_FORGE}::widenedMap<{elem_ty}, {CPP_STORAGE}>({}, [&](const auto \
+             &{CPP_COPY_BINDING}) -> {elem_ty} {{ return {elem}; }})",
             held.text
         )
     }
@@ -1381,22 +1387,29 @@ fn cpp_saved_reader(
             "::SCE::Saved::savedRead{}",
             crate::filters::to_pascal_case(scalar.as_attr())
         ),
-        ValueType::Text { max } => format!("::SCE::Saved::savedOwnedText<{}>()", max.max),
+        ValueType::Text { max } => {
+            format!("::SCE::Saved::savedOwnedText<{}, {CPP_STORAGE}>()", max.max)
+        }
         // docs/adr/0149, D3: a regular expression read back is checked as one
         // a decode reads is.
         ValueType::Regexp { max } => format!(
-            "::SCE::Saved::savedOwnedRegexp<{}, {}>()",
+            "::SCE::Saved::savedOwnedRegexp<{}, {CPP_STORAGE}, {}>()",
             max.max,
             crate::forge::regexp_literal::nfa_state_bound()
         ),
-        ValueType::Bytes { max } => format!("::SCE::Saved::savedOwnedBytes<{}>()", max.max),
+        ValueType::Bytes { max } => {
+            format!(
+                "::SCE::Saved::savedOwnedBytes<{}, {CPP_STORAGE}>()",
+                max.max
+            )
+        }
         ValueType::Optional { elem } => format!(
             "{head} {{ return ::SCE::Saved::savedReadOptional({saved}, {what}, {}); }}",
             cpp_saved_reader(elem, within, names, spelling, depth + 1)?
         ),
         ValueType::List { elem, max } => format!(
-            "{head} {{ return ::SCE::Saved::savedReadOwnedListWithin<{}>({saved}, {what}, {}u, \
-             {}); }}",
+            "{head} {{ return ::SCE::Saved::savedReadOwnedListWithin<{}, {CPP_STORAGE}>({saved}, \
+             {what}, {}u, {}); }}",
             max.max,
             max.min,
             cpp_saved_reader(elem, within, names, spelling, depth + 1)?
@@ -1461,7 +1474,7 @@ mod tests {
         );
         assert_eq!(
             CPP.empty_list(&CPP.list_type("MRectRecord", 3)).as_deref(),
-            Some("::SCE::Forge::OwnedList<MRectRecord, 3>{}")
+            Some("::SCE::Forge::OwnedList<MRectRecord, 3, ::SCE::Forge::Heap>{}")
         );
     }
 
@@ -1511,28 +1524,35 @@ mod tests {
         let spelled =
             |text: &str| machine_type(&ty(text), None, &held, &enums, &CPP).expect("a type");
         assert_eq!(spelled("uint16"), "uint16_t");
-        assert_eq!(spelled("string[8]"), "::SCE::Forge::OwnedText<8>");
-        assert_eq!(spelled("bytes[4]"), "::SCE::Forge::OwnedBytes<4>");
+        assert_eq!(
+            spelled("string[8]"),
+            "::SCE::Forge::OwnedText<8, ::SCE::Forge::Heap>"
+        );
+        assert_eq!(
+            spelled("bytes[4]"),
+            "::SCE::Forge::OwnedBytes<4, ::SCE::Forge::Heap>"
+        );
         assert_eq!(spelled("optional<int64>"), "std::optional<int64_t>");
         assert_eq!(
             spelled("list<list<uint8>[2]>[3]"),
-            "::SCE::Forge::OwnedList<::SCE::Forge::OwnedList<uint8_t, 2>, 3>"
+            "::SCE::Forge::OwnedList<::SCE::Forge::OwnedList<uint8_t, 2, ::SCE::Forge::Heap>, 3, \
+             ::SCE::Forge::Heap>"
         );
         assert_eq!(
             spelled("list<enum:Level>[2]"),
-            "::SCE::Forge::OwnedList<MLevelEnum, 2>"
+            "::SCE::Forge::OwnedList<MLevelEnum, 2, ::SCE::Forge::Heap>"
         );
         assert_eq!(
             spelled("list<record:Item>[3]"),
-            "::SCE::Forge::OwnedList<MItemRecord, 3>"
+            "::SCE::Forge::OwnedList<MItemRecord, 3, ::SCE::Forge::Heap>"
         );
         assert_eq!(
             spelled("optional<list<uint8>[2]>"),
-            "std::optional<::SCE::Forge::OwnedList<uint8_t, 2>>"
+            "std::optional<::SCE::Forge::OwnedList<uint8_t, 2, ::SCE::Forge::Heap>>"
         );
         assert_eq!(
             spelled("list<optional<uint16>>[2]"),
-            "::SCE::Forge::OwnedList<std::optional<uint16_t>, 2>"
+            "::SCE::Forge::OwnedList<std::optional<uint16_t>, 2, ::SCE::Forge::Heap>"
         );
         let members = record_members("Item", &held, &enums, &CPP).expect("members");
         let checks = record_checks("Item", &held, &CPP).expect("checks");
@@ -1541,8 +1561,10 @@ mod tests {
         assert!(
             def.ends_with(
                 "struct MItemRecord {\n    uint32_t id;\n    MLevelEnum level;\n    \
-                 std::optional<int64_t> due;\n    ::SCE::Forge::OwnedBytes<4> blob;\n    \
-                 ::SCE::Forge::OwnedList<::SCE::Forge::OwnedText<8>, 4> tags;\n};"
+                 std::optional<int64_t> due;\n    ::SCE::Forge::OwnedBytes<4, ::SCE::Forge::Heap> \
+                 blob;\n    \
+                 ::SCE::Forge::OwnedList<::SCE::Forge::OwnedText<8, ::SCE::Forge::Heap>, 4, \
+                 ::SCE::Forge::Heap> tags;\n};"
             ),
             "{def}"
         );
@@ -1803,7 +1825,8 @@ mod tests {
         assert_eq!(
             copy("list<uint8>[2]", "list<uint8>[4]"),
             Ok(
-                "::SCE::Forge::widenedMap<uint8_t>(x, [&](const auto &sceCopied) -> uint8_t { \
+                "::SCE::Forge::widenedMap<uint8_t, ::SCE::Forge::Heap>(x, [&](const auto \
+                 &sceCopied) -> uint8_t { \
                  return sceCopied; })"
                     .to_string()
             )
@@ -1811,16 +1834,18 @@ mod tests {
         assert_eq!(
             copy("list<string[4]>[2]", "list<string[8]>[3]"),
             Ok(
-                "::SCE::Forge::widenedMap<::SCE::Forge::OwnedText<8>>(x, [&](const auto \
-                 &sceCopied) -> ::SCE::Forge::OwnedText<8> { return \
-                 ::SCE::Forge::OwnedText<8>(sceCopied); })"
+                "::SCE::Forge::widenedMap<::SCE::Forge::OwnedText<8, ::SCE::Forge::Heap>, \
+                 ::SCE::Forge::Heap>(x, [&](const auto \
+                 &sceCopied) -> ::SCE::Forge::OwnedText<8, ::SCE::Forge::Heap> { return \
+                 ::SCE::Forge::OwnedText<8, ::SCE::Forge::Heap>(sceCopied); })"
                     .to_string()
             )
         );
         assert_eq!(
             copy("list<record:Item>[2]", "list<record:Item>[3]"),
             Ok(
-                "::SCE::Forge::widenedMap<MItemRecord>(x, [&](const auto &sceCopied) -> \
+                "::SCE::Forge::widenedMap<MItemRecord, ::SCE::Forge::Heap>(x, [&](const auto \
+                 &sceCopied) -> \
                  MItemRecord { return sceCopied; })"
                     .to_string()
             )
@@ -1828,7 +1853,8 @@ mod tests {
         assert_eq!(
             copy("list<uint8>[2]", "list<optional<uint8>>[2]"),
             Ok(
-                "::SCE::Forge::widenedMap<std::optional<uint8_t>>(x, [&](const auto &sceCopied) \
+                "::SCE::Forge::widenedMap<std::optional<uint8_t>, ::SCE::Forge::Heap>(x, \
+                 [&](const auto &sceCopied) \
                  -> std::optional<uint8_t> { return sceCopied; })"
                     .to_string()
             )
@@ -1933,7 +1959,9 @@ mod tests {
                 &kinds,
                 &CPP
             ),
-            Ok("::SCE::Forge::OwnedList<std::optional<MShapeUnion>, 3>".to_string())
+            Ok("::SCE::Forge::OwnedList<std::optional<MShapeUnion>, 3, \
+                ::SCE::Forge::Heap>"
+                .to_string())
         );
         assert_eq!(CPP.union_tag_read("type"), Some("kind".to_string()));
         assert_eq!(
@@ -2203,11 +2231,14 @@ mod tests {
              })(value.due));\n",
             "inline MItemRecord MItemRecordFromSaved(const ::SCE::Saved::JsonValue &value, const \
              std::string &what) {\n    return MItemRecord{\n",
-            "        /*blob=*/(::SCE::Saved::savedOwnedBytes<4>())(::SCE::Saved::savedField(value, \
+            "        /*blob=*/(::SCE::Saved::savedOwnedBytes<4, \
+             ::SCE::Forge::Heap>())(::SCE::Saved::savedField(value, \
              what, \"blob\"), what + \".blob\"),\n",
             "        /*tags=*/([](const ::SCE::Saved::JsonValue &sceSaved0, const std::string \
-             &sceWhat0) { return ::SCE::Saved::savedReadOwnedListWithin<4>(sceSaved0, sceWhat0, \
-             0u, ::SCE::Saved::savedOwnedText<8>()); })(::SCE::Saved::savedField(value, what, \
+             &sceWhat0) { return ::SCE::Saved::savedReadOwnedListWithin<4, \
+             ::SCE::Forge::Heap>(sceSaved0, sceWhat0, \
+             0u, ::SCE::Saved::savedOwnedText<8, ::SCE::Forge::Heap>()); \
+             })(::SCE::Saved::savedField(value, what, \
              \"tags\"), what + \".tags\"),\n",
         ] {
             assert!(text.contains(fragment), "expected `{fragment}` in:\n{text}");
@@ -2226,9 +2257,12 @@ mod tests {
         };
         assert_eq!(
             read("regexp[8]"),
-            "::SCE::Saved::savedOwnedRegexp<8, 1024>()"
+            "::SCE::Saved::savedOwnedRegexp<8, ::SCE::Forge::Heap, 1024>()"
         );
-        assert_eq!(read("string[8]"), "::SCE::Saved::savedOwnedText<8>()");
+        assert_eq!(
+            read("string[8]"),
+            "::SCE::Saved::savedOwnedText<8, ::SCE::Forge::Heap>()"
+        );
     }
 
     /// A union a raise seam is handed is checked by the record of the case it
@@ -2270,11 +2304,13 @@ mod tests {
         let ids: Vec<&str> = fields.iter().map(|(id, _)| id.as_str()).collect();
         assert_eq!(ids, ["items", "grid", "late"]);
         for needle in [
-            "::SCE::Forge::widenedMap<MItemRecord>(sceValue.items, [&](const auto &sceCopied) \
+            "::SCE::Forge::widenedMap<MItemRecord, ::SCE::Forge::Heap>(sceValue.items, [&](const \
+             auto &sceCopied) \
              -> MItemRecord { return MItemRecord{/*id=*/sceCopied.id, /*level=*/[&](const ",
             " &sceEnum) -> MLevelEnum { return sceEnum == ",
             " ? MLevelEnum::Low : MLevelEnum::High; }(sceCopied.level), /*due=*/sceCopied.due, \
-             /*blob=*/::SCE::Forge::OwnedBytes<4>::make(sceCopied.blob).value(), \
+             /*blob=*/::SCE::Forge::OwnedBytes<4, \
+             ::SCE::Forge::Heap>::make(sceCopied.blob).value(), \
              /*tags=*/sceCopied.tags}; })",
         ] {
             assert!(fields[0].1.contains(needle), "{needle} in {}", fields[0].1);

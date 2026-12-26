@@ -248,13 +248,14 @@ TEST(TheCanonicalReaders, ReadABoolAsATruthValue) {
 /// a bounded one.
 TEST(TheCanonicalReaders, ReadATextWithinItsBound) {
     EXPECT_EQ(FromCanonical::text<std::string>(Canonical::text("abc"), 3, "t"), "abc");
-    const auto bounded = FromCanonical::text<SCE::Forge::OwnedText<3>>(Canonical::text("abc"), 3, "t");
+    const auto bounded =
+        FromCanonical::text<SCE::Forge::OwnedText<3, SCE::Forge::Heap>>(Canonical::text("abc"), 3, "t");
     EXPECT_EQ(bounded.inner(), "abc");
     EXPECT_NE(
         reason([] { (void)FromCanonical::text<std::string>(Canonical::text("abcd"), 3, "t"); }).find("past the 3"),
         std::string::npos);
     EXPECT_NE(reason([] {
-                  (void)FromCanonical::text<SCE::Forge::OwnedText<2>>(Canonical::text("abc"), 3, "t");
+                  (void)FromCanonical::text<SCE::Forge::OwnedText<2, SCE::Forge::Heap>>(Canonical::text("abc"), 3, "t");
               }).find("past what its type holds"),
               std::string::npos);
 }
@@ -265,7 +266,7 @@ TEST(TheCanonicalReaders, ReadAByteStringFromUpperCaseHex) {
     const std::vector<std::uint8_t> octets{0x00, 0xab, 0x0f, 0xff};
     const JsonValue written = Canonical::bytes(octets);
     EXPECT_EQ(FromCanonical::bytes<std::vector<std::uint8_t>>(written, 4, "b"), octets);
-    const auto bounded = FromCanonical::bytes<SCE::Forge::OwnedBytes<4>>(written, 4, "b");
+    const auto bounded = FromCanonical::bytes<SCE::Forge::OwnedBytes<4, SCE::Forge::Heap>>(written, 4, "b");
     EXPECT_EQ(writeCanonical(Canonical::bytes(bounded)), writeCanonical(written));
     for (const std::string spelling : {"00ab", "0", "0G"}) {
         EXPECT_NE(reason([&] {
@@ -340,12 +341,12 @@ TEST(TheCanonicalReaders, ReadAListWithinItsBounds) {
     ASSERT_EQ(read.size(), 2u);
     EXPECT_EQ(read[0], std::optional<std::uint8_t>{1});
     EXPECT_EQ(read[1], std::nullopt);
-    using Slots = SCE::Forge::OwnedList<std::optional<std::uint8_t>, 2>;
+    using Slots = SCE::Forge::OwnedList<std::optional<std::uint8_t>, 2, SCE::Forge::Heap>;
     const Slots bounded = FromCanonical::list<Slots>(read, "l");
     EXPECT_EQ(bounded.size(), 2u);
     EXPECT_NE(reason([&] { (void)FromCanonical::elements(value, 3, 4, "l"); }).find("outside its bounds, 3 to 4"),
               std::string::npos);
-    using One = SCE::Forge::OwnedList<std::uint8_t, 1>;
+    using One = SCE::Forge::OwnedList<std::uint8_t, 1, SCE::Forge::Heap>;
     EXPECT_NE(reason([] { (void)FromCanonical::list<One>({1, 2}, "l"); }).find("past the 1"), std::string::npos);
 }
 

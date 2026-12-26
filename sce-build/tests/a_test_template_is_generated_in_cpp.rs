@@ -212,7 +212,8 @@ fn a_specific_templates_value_is_its_record_in_declared_order() {
     assert!(
         report.contains(
             "return SCE::Generated::JobStatus::JobStatusPayload{/*elapsed_ms=*/0, \
-             /*note=*/::SCE::Forge::OwnedText<32>::literal(\"started on time\"), \
+             /*note=*/::SCE::Forge::OwnedText<32, ::SCE::Forge::Heap>::literal(\"started on \
+             time\"), \
              /*codes=*/decltype(SCE::Generated::JobStatus::JobStatusPayload::codes)::literal({7}), \
              /*tag=*/std::nullopt, /*retry=*/std::nullopt, /*count=*/1};"
         ),
@@ -224,7 +225,7 @@ fn a_specific_templates_value_is_its_record_in_declared_order() {
     let report_of = header_of(&profile_dir(), "job_report_of");
     for part in [
         "inline Value value([[maybe_unused]] const uint32_t &param_elapsed, \
-         [[maybe_unused]] const ::SCE::Forge::OwnedText<32> &param_note, \
+         [[maybe_unused]] const ::SCE::Forge::OwnedText<32, ::SCE::Forge::Heap> &param_note, \
          [[maybe_unused]] const uint8_t &param_code)",
         "(value.elapsed_ms == param_elapsed)",
         "(value.note.has_value() && ((*value.note) == param_note))",
@@ -259,7 +260,8 @@ fn an_enum_a_reference_and_bytes_are_spelled_by_their_units() {
     let voucher = header_of(&imports_dir(), "voucher_is");
     assert!(
         voucher.contains(
-            "/*voucher_code=*/::SCE::Forge::OwnedBytes<4>::literal({0x00, 0xff, 0x10, 0xA0})"
+            "/*voucher_code=*/::SCE::Forge::OwnedBytes<4, ::SCE::Forge::Heap>::literal({0x00, \
+             0xff, 0x10, 0xA0})"
         ),
         "{voucher}"
     );

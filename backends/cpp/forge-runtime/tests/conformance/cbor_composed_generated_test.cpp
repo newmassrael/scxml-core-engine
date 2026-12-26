@@ -55,9 +55,13 @@ int failures = 0;
 using Json = nlohmann::json;
 using Bytes = std::vector<std::uint8_t>;
 using ::SCE::Forge::CodecError;
-using ::SCE::Forge::OwnedList;
-using ::SCE::Forge::OwnedText;
 using ::SCE::Forge::SceCursor;
+
+/// The storage a generated codec holds a composed entry's elements in
+/// (docs/adr/0086, section 16.12), and the types it holds a text and a list in.
+using Storage = ::SCE::Forge::Heap;
+template <std::size_t Max> using OwnedText = ::SCE::Forge::OwnedText<Max, Storage>;
+template <typename T, std::size_t Max> using OwnedList = ::SCE::Forge::OwnedList<T, Max, Storage>;
 
 using Value = ::SCE::Generated::CodecCborComposed::CodecCborComposed;
 namespace LevelUnit = ::SCE::Generated::CborComposedLevel;

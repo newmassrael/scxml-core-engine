@@ -1510,8 +1510,9 @@ C++ prints every entry from the codec's plan as Rust does (docs/adr/0101,
 Landing order step 4b): a signed integer as `int8_t`–`int64_t` and a float as
 `float` or `double`, each read within its type and presented by value; a list, a
 record and a union held in the type a schema unit holds it in (section 5.3) and
-lent by `const` reference: a list as `::SCE::Forge::OwnedList<T, N>` of its
-element's type, an absent element of `list<optional<T>>` a `std::optional`
+lent by `const` reference: a list as `::SCE::Forge::OwnedList<T, N, Heap>` of its
+element's type and the storage its elements lie in (docs/adr/0086, section
+16.12), an absent element of `list<optional<T>>` a `std::optional`
 written as `null`, a record as its schema's `<Schema>Payload` and a union as the
 struct of its union's unit, inside a `std::optional` where the entry may be
 absent. A text or a byte string entry keeps its view within its bound (`Text<N>`,
@@ -1521,7 +1522,7 @@ codec's `Composites` struct named for the document (`decode_record_<document>`,
 `encode_union_<document>`, `check_record_<document>`), shared wherever it is met;
 the header of each document the codec imports includes those of the documents it
 names. A value inside a list is held in the bounded types of a composition
-(docs/adr/0086, section 7.4), and a record's text in the `OwnedText<N>` of its
+(docs/adr/0086, section 7.4), and a record's text in the `OwnedText` of its
 bound, so the encode refuses only a list below its lower count and a byte string
 a record's field holds in its unit's `std::vector` past its bound, each before
 the first byte. The corpus's `codec_cbor_composed` holds the printer to its
@@ -2818,7 +2819,7 @@ The fields are written in the SCHEMA's order whatever order the author gave them
 |---------|-----------------------------|------------------------|----------------------|----------|
 | Rust | `sce_portable_bytes::SceString<N, SceStorage>`, the storage a type parameter of the record its holder chooses: the `N` bytes in the value at `Inline`, grown and never past `N` at `Heap`, `N` a hard bound on both (docs/adr/0086, sections 7.4 and 16.3) | `sce_text!(N, SceStorage, "…")`, which compares the literal's length with `N` at build time | `SceString::<N, SceStorage>::widened(&x.text)`, where a source bound past `N` is a build error | `a.text.as_str() == b.text.as_str()` |
 | C11 | `sce_static_string_<N>_t` — `{ char data[N + 1]; }`, the type a `sce-static` statechart holds the same text in, declared under one guard by the event-schema header and the machine's, so a record is still copied by assignment | `sce_static_string_<N>_of("…")` | `sce_static_string_<N>_of(x.text.data)` | `strcmp(a.text.data, b.text.data) == 0` |
-| C++ | `SCE::Forge::OwnedText<N>` (`sce/forge/bounded.h`, `Bounded<std::string, N>`), the type a `sce-static` statechart holds the same text in, `N` a hard bound (docs/adr/0086, section 7.4) | `OwnedText<N>::literal("…")`, whose length a `static_assert` compares with `N` at build time | `OwnedText<N>(x.text)`, a widening that does not compile where the source bound is past `N` | `==` |
+| C++ | `SCE::Forge::OwnedText<N, Heap>` (`sce/forge/bounded.h`, `Bounded<std::string, N>`), the type a `sce-static` statechart holds the same text in, `N` a hard bound and `Heap` the storage its bytes lie in (docs/adr/0086, sections 7.4 and 16.12) | `OwnedText<N, Heap>::literal("…")`, whose length a `static_assert` compares with `N` at build time | `OwnedText<N, Heap>(x.text)`, a widening that does not compile where the source bound is past `N` | `==` |
 | Go | `string` | the literal | `x.Text` | `==` |
 | Python | `str` | the literal | `x.text` | `==` |
 | Kotlin | `String` | the literal | `x.text` | `==` |

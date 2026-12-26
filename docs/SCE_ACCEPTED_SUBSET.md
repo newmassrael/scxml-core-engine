@@ -6249,11 +6249,11 @@ stays borrowed (`&str`). A text whose most bytes the build proves are within the
 bound (a literal of that length or less, a variable or a field of no larger
 bound, a join or a conditional of such) cannot fail the store, and is written
 through the constructor that takes the proof, `SceString::<N>::within::<L>(&value)`,
-with no `?` (docs/adr/0133). C++ holds it in an `SCE::Forge::OwnedText<N>`
-(docs/adr/0086, section 7.4), written through the runtime's checked construction
-(`SCE::Forge::Checked::held<OwnedText<N>>(sce_failure_, value)`), which records the
+with no `?` (docs/adr/0133). C++ holds it in an `SCE::Forge::OwnedText<N, Heap>`
+(docs/adr/0086, sections 7.4 and 16.12), written through the runtime's checked construction
+(`SCE::Forge::Checked::held<OwnedText<N, Heap>>(sce_failure_, value)`), which records the
 capacity failure past the bound, or, for a text proven within it, through
-`SCE::Forge::Proven::held<OwnedText<N>>(value)`, which records none; it is lent to
+`SCE::Forge::Proven::held<OwnedText<N, Heap>>(value)`, which records none; it is lent to
 a host as the `const std::string &` it holds. Kotlin has one `String` for both.
 
 **Generated send ids.** A `<send>` with an `idlocation` has the machine generate
@@ -7627,10 +7627,10 @@ the same value too, and a saved string is read back through the runtime's bounde
 reader. In Python the record is a frozen dataclass changed a field at a time by
 replacement, so a copy is the same value, and a saved string is read back through the
 runtime's bounded reader too. In C++ the record
-is an aggregate with an `SCE::Forge::OwnedText<N>` member, its bound in its type
-(docs/adr/0086, section 7.4), copied by value, written through the type's checked
-construction, and a saved string is read back into that type
-(`savedOwnedText<N>`). In C11 the field is a buffer of the bound, `sce_static_string_<N>_t`, the type
+is an aggregate with an `SCE::Forge::OwnedText<N, Heap>` member, its bound and the storage
+its bytes lie in in its type (docs/adr/0086, sections 7.4 and 16.12), copied by value,
+written through the type's checked construction, and a saved string is read back into that
+type (`savedOwnedText<N, Heap>`). In C11 the field is a buffer of the bound, `sce_static_string_<N>_t`, the type
 a string variable of that bound is held in, so the record is a struct that is still
 copied by assignment: an expression reads the field as the buffer's text
 (`last.label.data`), a write copies the text and its terminator into it, a record
@@ -7687,8 +7687,8 @@ Latin-1 text, each byte the character of that code point, and reads it back only
 Latin-1 text of at most the bound: a character past U+00FF is no byte and is refused,
 not cut. **Rust** holds a `bytes` variable as a `SceBytes<N>`, its bound in its type
 (docs/adr/0086, section 7.4), **Kotlin** as a `ByteArray`,
-**Go** as a `[]byte`, **Python** as a `bytes`, **C++** as an `SCE::Forge::OwnedBytes<N>`,
-its bound in its type as on Rust, and
+**Go** as a `[]byte`, **Python** as a `bytes`, **C++** as an `SCE::Forge::OwnedBytes<N, Heap>`,
+its bound and its storage in its type as on Rust, and
 **C11** as a buffer of the bound and the length it holds
 (`scenarios/static_bytes.json`), and the **Interpreter**'s data model, which holds no
 types, as the text of its bytes, one character to a byte, held to its bound by
@@ -7749,7 +7749,7 @@ the bound its schema declares. A Go record keeps its fields unexported and answe
 through a reader, which for a byte string is a copy; the machine replaces a slice and
 never writes into it, so a copy of a record shares it safely. A Python record is a frozen
 dataclass of immutable `bytes`, so a host is handed the value itself and two records of
-the same bytes are equal. A C++ record holds an `SCE::Forge::OwnedBytes<N>`, is handed to a
+the same bytes are equal. A C++ record holds an `SCE::Forge::OwnedBytes` of its bound, is handed to a
 host by value (a copy), and a list of records is lent as a constant reference, both asserted
 where the test is compiled. A C11 record holds the buffer of the bound and the length it
 holds, the same type a `bytes` variable of that bound has, declared before the record and
@@ -7934,7 +7934,7 @@ dataclass per case derived from it, the shape the union's own Python unit has.
 
 The C++ backend reads a composed payload as the Rust and Kotlin backends do
 (docs/adr/0086, section 7.1, the C++ row): its payload struct holds each field in
-`SCE::Forge::OwnedList<T, N>`, `OwnedText<N>`, `OwnedBytes<N>`, `std::optional<T>`
+`SCE::Forge::OwnedList`, `OwnedText`, `OwnedBytes`, `std::optional<T>`
 and the machine's struct, each bound in its type (section 7.4), each record it
 names declared once as plain data a host builds by position in the schema's order;
 the lift reads each field by one lambda per constructor over the runtime's

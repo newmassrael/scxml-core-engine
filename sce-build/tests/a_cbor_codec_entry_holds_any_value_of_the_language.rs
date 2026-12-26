@@ -559,7 +559,7 @@ fn cpp_prints_an_entry_of_every_type_of_the_language() {
             "list<optional<uint16>>[3]",
             false,
             &[
-                "::SCE::Forge::OwnedList<std::optional<uint16_t>, 3> v_{};",
+                "::SCE::Forge::OwnedList<std::optional<uint16_t>, 3, ::SCE::Forge::Heap> v_{};",
                 "const auto _null1 = cbor::take_null(c);",
                 "if (auto _e = cbor::write_null(w); _e) return _e;",
             ],

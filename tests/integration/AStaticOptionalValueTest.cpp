@@ -52,7 +52,7 @@ TEST(AStaticOptionalValueTest, AnOptionalValueIsReadWithADefaultOnlyWhenAbsent) 
 
     // An optional text the machine holds keeps its bound in its type (docs/adr/0086, section
     // 7.4): its default is read as the text it is, whatever bound the default holds.
-    using Held = SCE::Forge::OwnedText<4>;
+    using Held = SCE::Forge::OwnedText<4, SCE::Forge::Heap>;
     EXPECT_EQ(SCE::Forge::otherwise(std::optional<Held>(), [] { return "none"; }), "none");
     EXPECT_EQ(SCE::Forge::otherwise(std::optional<Held>(Held::literal("soon")), [] { return "later"; }), "soon");
 

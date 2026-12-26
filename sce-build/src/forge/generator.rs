@@ -55072,7 +55072,7 @@ fn lower_text_write(
                     crate::forge::composed_lowering::RUST_STORAGE
                 ),
                 Language::C11 => c11_text_whole(ctx.wholes, bound, &literal),
-                // The schema unit's `OwnedText<N>` (docs/adr/0086, section 7.4),
+                // The schema unit's `OwnedText` (docs/adr/0086, section 7.4),
                 // built from the literal by a construction the compiler judges
                 // against the bound, as the build judged it here.
                 Language::Cpp => format!(
@@ -55176,7 +55176,7 @@ fn record_text_member(ctx: &AlgorithmLowerCtx<'_>, record: &str, field: &RecordF
 /// emitter spells `.value`. Rust borrows the bounded text the `Option` holds
 /// through the runtime's `proven_ref` ([`crate::forge::rust_optional::proven_ref`]),
 /// since the text is not `Copy`; C11 reads the characters of the buffer its
-/// optional struct holds ([`expr::c_present_read`]); C++ the `OwnedText<M>` its
+/// optional struct holds ([`expr::c_present_read`]); C++ the `OwnedText` its
 /// `std::optional` holds; Go the value `Proven()` answers; Kotlin and Swift the
 /// runtime's `SceOptional.proven`; Python the `str` itself.
 fn present_text_of(lang: crate::generator::Language, member: &str) -> String {
@@ -55198,7 +55198,7 @@ fn present_text_of(lang: crate::generator::Language, member: &str) -> String {
 /// runtime's bounded text, widened from a borrow of the source's, a copy whose
 /// widening is a build error where it does not fit; C11 the bounded buffer of
 /// the bound filled from the characters, a whole value `wholes` keeps
-/// ([`c11_text_whole`]); C++ the field's `OwnedText<N>`, widened, the
+/// ([`c11_text_whole`]); C++ the field's `OwnedText`, widened, the
 /// source's bound at most `N` as the build judged it, which the widening
 /// asserts again by its bounds; every other backend the language's string as
 /// it is.

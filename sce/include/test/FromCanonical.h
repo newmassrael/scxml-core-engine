@@ -147,10 +147,11 @@ inline std::optional<std::string> heldText(const std::string &text, std::string 
     return text;
 }
 
-/// @p text as a bounded text, where it is within the bounds.
-template <std::size_t Max, std::size_t Min>
-std::optional<SCE::Forge::OwnedText<Max, Min>> heldText(const std::string &text, SCE::Forge::OwnedText<Max, Min> *) {
-    return SCE::Forge::OwnedText<Max, Min>::make(text);
+/// @p text as a bounded text, whatever holds its bytes, where it is within the
+/// bounds.
+template <typename L, std::size_t Max, std::size_t Min>
+std::optional<SCE::Forge::Bounded<L, Max, Min>> heldText(const std::string &text, SCE::Forge::Bounded<L, Max, Min> *) {
+    return SCE::Forge::Bounded<L, Max, Min>::make(text);
 }
 
 /// @p octets as the engine's own byte string, which holds any.
@@ -159,11 +160,12 @@ inline std::optional<std::vector<std::uint8_t>> heldOctets(std::vector<std::uint
     return octets;
 }
 
-/// @p octets as a bounded byte string, where they are within the bounds.
-template <std::size_t Max, std::size_t Min>
-std::optional<SCE::Forge::OwnedBytes<Max, Min>> heldOctets(std::vector<std::uint8_t> octets,
-                                                           SCE::Forge::OwnedBytes<Max, Min> *) {
-    return SCE::Forge::OwnedBytes<Max, Min>::make(std::move(octets));
+/// @p octets as a bounded byte string, whatever holds its bytes, where they are
+/// within the bounds.
+template <typename L, std::size_t Max, std::size_t Min>
+std::optional<SCE::Forge::Bounded<L, Max, Min>> heldOctets(std::vector<std::uint8_t> octets,
+                                                           SCE::Forge::Bounded<L, Max, Min> *) {
+    return SCE::Forge::Bounded<L, Max, Min>::make(std::move(octets));
 }
 
 }  // namespace detail

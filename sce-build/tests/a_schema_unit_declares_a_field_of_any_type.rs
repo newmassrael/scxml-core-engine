@@ -284,13 +284,15 @@ fn every_backend_declares_each_composed_field_of_the_batch() {
                 "#include \"event_batch_item.h\"",
                 "#include <optional>",
                 "#include <sce/forge/bounded.h>",
-                "::SCE::Forge::OwnedList<SCE::Generated::EventBatchItem::EventBatchItemPayload, 3> \
+                "::SCE::Forge::OwnedList<SCE::Generated::EventBatchItem::EventBatchItemPayload, \
+                 3, ::SCE::Forge::Heap> \
                  items{};",
-                "::SCE::Forge::OwnedList<::SCE::Forge::OwnedList<uint8_t, 2>, 2> grid{};",
-                "::SCE::Forge::OwnedList<std::optional<uint16_t>, 2> maybe{};",
-                "std::optional<::SCE::Forge::OwnedList<uint8_t, 2>> spare{};",
-                "::SCE::Forge::OwnedText<4> note{};",
-                "::SCE::Forge::OwnedList<uint8_t, 2> late{};",
+                "::SCE::Forge::OwnedList<::SCE::Forge::OwnedList<uint8_t, 2, ::SCE::Forge::Heap>, \
+                 2, ::SCE::Forge::Heap> grid{};",
+                "::SCE::Forge::OwnedList<std::optional<uint16_t>, 2, ::SCE::Forge::Heap> maybe{};",
+                "std::optional<::SCE::Forge::OwnedList<uint8_t, 2, ::SCE::Forge::Heap>> spare{};",
+                "::SCE::Forge::OwnedText<4, ::SCE::Forge::Heap> note{};",
+                "::SCE::Forge::OwnedList<uint8_t, 2, ::SCE::Forge::Heap> late{};",
             ][..],
         ),
         (
@@ -360,7 +362,8 @@ fn every_backend_declares_a_record_that_holds_a_list_of_texts() {
         ("kotlin", "val tags: List<String>"),
         (
             "cpp",
-            "::SCE::Forge::OwnedList<::SCE::Forge::OwnedText<8>, 4> tags{};",
+            "::SCE::Forge::OwnedList<::SCE::Forge::OwnedText<8, ::SCE::Forge::Heap>, 4, \
+             ::SCE::Forge::Heap> tags{};",
         ),
         ("go", "Tags []string"),
         ("python", "tags: list[str]"),

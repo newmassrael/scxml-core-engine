@@ -16,7 +16,7 @@
 #   an assignment to a byte string is not held to its bound;
 #   a published byte string is handed out as a copy and not lent as a constant reference.
 #
-# A variable is an `OwnedBytes<N>` (docs/adr/0086, section 7.4), whose bound is its type's,
+# A variable is an `OwnedBytes` (docs/adr/0086, section 7.4), whose bound is its type's,
 # and every write goes through `Checked::held`: a generator that skipped the bound would
 # write a vector into it, which does not compile. So the bound is taken away where the
 # type holds it, in what each `Bounded::make` of a list asks first, for a byte string

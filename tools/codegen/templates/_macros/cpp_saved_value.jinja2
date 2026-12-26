@@ -38,29 +38,29 @@
 {%- if field.saved_kind == "optional" and field.saved_elem in ["enum", "record", "union"] -%}
 ::SCE::Saved::savedReadOptional({{ raw }}, "{{ field.id | escape_cpp }}", {{ field.saved_type }}FromSaved)
 {%- elif field.saved_kind == "optional" and field.saved_type == "bytes" and field.bound is not none -%}
-::SCE::Saved::savedReadOptional({{ raw }}, "{{ field.id | escape_cpp }}", ::SCE::Saved::savedOwnedBytes<{{ field.bound }}>())
+::SCE::Saved::savedReadOptional({{ raw }}, "{{ field.id | escape_cpp }}", ::SCE::Saved::savedOwnedBytes<{{ field.bound }}, ::SCE::Forge::Heap>())
 {%- elif field.saved_kind == "optional" and field.saved_type == "bytes" -%}
 ::SCE::Saved::savedReadOptional({{ raw }}, "{{ field.id | escape_cpp }}", ::SCE::Saved::savedBoundedBytes(2147483647u))
 {%- elif field.saved_kind == "optional" and field.regexp_states is not none -%}
-::SCE::Saved::savedReadOptional({{ raw }}, "{{ field.id | escape_cpp }}", ::SCE::Saved::savedOwnedRegexp<{{ field.bound }}, {{ field.regexp_states }}>())
+::SCE::Saved::savedReadOptional({{ raw }}, "{{ field.id | escape_cpp }}", ::SCE::Saved::savedOwnedRegexp<{{ field.bound }}, ::SCE::Forge::Heap, {{ field.regexp_states }}>())
 {%- elif field.saved_kind == "optional" and field.saved_type == "string" and field.bound is not none -%}
-::SCE::Saved::savedReadOptional({{ raw }}, "{{ field.id | escape_cpp }}", ::SCE::Saved::savedOwnedText<{{ field.bound }}>())
+::SCE::Saved::savedReadOptional({{ raw }}, "{{ field.id | escape_cpp }}", ::SCE::Saved::savedOwnedText<{{ field.bound }}, ::SCE::Forge::Heap>())
 {%- elif field.saved_kind == "optional" -%}
 ::SCE::Saved::savedReadOptional({{ raw }}, "{{ field.id | escape_cpp }}", ::SCE::Saved::savedRead{{ field.saved_type | capitalize }})
 {%- elif field.saved_kind in ["record", "enum", "union"] -%}
 {{ field.saved_type }}FromSaved({{ raw }}, "{{ field.id | escape_cpp }}")
 {%- elif field.saved_kind == "list" -%}
-::SCE::Saved::savedReadOwnedList<{{ field.bound }}>({{ raw }}, "{{ field.id | escape_cpp }}", ::SCE::Saved::savedRead{{ field.saved_type | capitalize }})
+::SCE::Saved::savedReadOwnedList<{{ field.bound }}, ::SCE::Forge::Heap>({{ raw }}, "{{ field.id | escape_cpp }}", ::SCE::Saved::savedRead{{ field.saved_type | capitalize }})
 {%- elif field.saved_kind == "record_list" -%}
-::SCE::Saved::savedReadOwnedList<{{ field.bound }}>({{ raw }}, "{{ field.id | escape_cpp }}", {{ field.saved_type }}FromSaved)
+::SCE::Saved::savedReadOwnedList<{{ field.bound }}, ::SCE::Forge::Heap>({{ raw }}, "{{ field.id | escape_cpp }}", {{ field.saved_type }}FromSaved)
 {%- elif field.saved_type == "bytes" and field.bound is not none -%}
-::SCE::Saved::savedReadOwnedBytes<{{ field.bound }}>({{ raw }}, "{{ field.id | escape_cpp }}")
+::SCE::Saved::savedReadOwnedBytes<{{ field.bound }}, ::SCE::Forge::Heap>({{ raw }}, "{{ field.id | escape_cpp }}")
 {%- elif field.saved_type == "bytes" -%}
 ::SCE::Saved::savedReadBytes({{ raw }}, "{{ field.id | escape_cpp }}", 2147483647u)
 {%- elif field.regexp_states is not none -%}
-::SCE::Saved::savedReadOwnedRegexp<{{ field.bound }}, {{ field.regexp_states }}>({{ raw }}, "{{ field.id | escape_cpp }}")
+::SCE::Saved::savedReadOwnedRegexp<{{ field.bound }}, ::SCE::Forge::Heap, {{ field.regexp_states }}>({{ raw }}, "{{ field.id | escape_cpp }}")
 {%- elif field.saved_type == "string" and field.bound is not none -%}
-::SCE::Saved::savedReadOwnedText<{{ field.bound }}>({{ raw }}, "{{ field.id | escape_cpp }}")
+::SCE::Saved::savedReadOwnedText<{{ field.bound }}, ::SCE::Forge::Heap>({{ raw }}, "{{ field.id | escape_cpp }}")
 {%- else -%}
 ::SCE::Saved::savedRead{{ field.saved_type | capitalize }}({{ raw }}, "{{ field.id | escape_cpp }}")
 {%- endif -%}

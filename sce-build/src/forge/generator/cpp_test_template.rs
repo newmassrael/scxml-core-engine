@@ -1055,7 +1055,7 @@ impl TemplateSpelling for CppSpelling {
         format!("{payload}{{{}}}", cpp_positional_init(&members))
     }
 
-    /// The list the schema unit holds, `OwnedList<T, N>` (docs/adr/0086, section
+    /// The list the schema unit holds, `OwnedList<T, N, S>` (docs/adr/0086, section
     /// 7.4): built by its `literal`, whose count the compiler judges against
     /// the bound, and an empty one by its default.
     fn list_value(&self, at: &Position<'_, CppAt>, elements: Vec<String>) -> String {

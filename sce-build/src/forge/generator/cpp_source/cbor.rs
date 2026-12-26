@@ -1585,14 +1585,15 @@ mod tests {
         assert_eq!(held_type(&bytes(4), Held::Field), "std::vector<uint8_t>");
         assert_eq!(
             held_type(&list(bytes(4), 2, 0), Held::Composed),
-            "::SCE::Forge::OwnedList<::SCE::Forge::OwnedBytes<4>, 2>"
+            "::SCE::Forge::OwnedList<::SCE::Forge::OwnedBytes<4, ::SCE::Forge::Heap>, 2, \
+             ::SCE::Forge::Heap>"
         );
         assert_eq!(
             held_type(
                 &list(CborShape::Nullable(Box::new(int(8, true))), 3, 0),
                 Held::Composed
             ),
-            "::SCE::Forge::OwnedList<std::optional<int8_t>, 3>"
+            "::SCE::Forge::OwnedList<std::optional<int8_t>, 3, ::SCE::Forge::Heap>"
         );
         assert_eq!(
             held_type(&CborShape::Float { bits: 32 }, Held::Composed),
@@ -1678,7 +1679,7 @@ mod tests {
             &[
                 "const auto _len0 = cbor::read_array_len(c);",
                 "if (*_len0 > 3 || *_len0 < 1) return ::SCE::Forge::CodecError::CborOutOfRange;",
-                "::SCE::Forge::OwnedList<std::optional<uint16_t>, 3> _list0;",
+                "::SCE::Forge::OwnedList<std::optional<uint16_t>, 3, ::SCE::Forge::Heap> _list0;",
                 "    std::optional<uint16_t> _item0{};\n",
                 "    const auto _null1 = cbor::take_null(c);\n",
                 "        _item0 = std::nullopt;\n",
@@ -1761,7 +1762,8 @@ mod tests {
             &[
                 "static ::SCE::Forge::Decoded<SCE::Generated::OrderLine::OrderLinePayload> \
                  decode_record_order_line(::SCE::Forge::SceCursor& c) {",
-                "        std::optional<::SCE::Forge::OwnedText<8>> held_note;\n",
+                "        std::optional<::SCE::Forge::OwnedText<8, ::SCE::Forge::Heap>> \
+                 held_note;\n",
                 "            } else if (*key == \"note\") {\n",
                 "        if (!held_quantity.has_value()) return \
                  ::SCE::Forge::CodecError::CborRequiredKeyMissing;\n",

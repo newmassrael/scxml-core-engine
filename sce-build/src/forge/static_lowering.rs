@@ -19750,8 +19750,8 @@ impl CppTarget<'_> {
     /// algorithm's list may hold more than the bound it declared on a backend
     /// whose lists grow, and the machine holds the same list wherever it runs.
     fn held_list(value: &str, capacity: u32) -> String {
-        let forge = crate::forge::composed_lowering::CPP_FORGE;
-        format!("{forge}::Checked::heldList<{capacity}>(sce_failure_, {value})")
+        use crate::forge::composed_lowering::{CPP_FORGE, CPP_STORAGE};
+        format!("{CPP_FORGE}::Checked::heldList<{capacity}, {CPP_STORAGE}>(sce_failure_, {value})")
     }
 
     /// `value` held in `ty`, the bounded type of the place it is written to,
@@ -20535,6 +20535,7 @@ impl StaticTarget for CppTarget<'_> {
         schema: &EntrySchema,
         enum_types: &std::collections::BTreeMap<String, String>,
     ) -> Option<String> {
+        use crate::forge::composed_lowering::CPP_STORAGE;
         let writes: String = schema
             .fields
             .iter()
@@ -20572,10 +20573,10 @@ impl StaticTarget for CppTarget<'_> {
                     // schema declares, as a string variable's is, and so is a byte
                     // string, in bytes (docs/adr/0086, section 7.4).
                     (SceType::String, Some(bound)) => {
-                        format!("::SCE::Saved::savedOwnedText<{bound}>()")
+                        format!("::SCE::Saved::savedOwnedText<{bound}, {CPP_STORAGE}>()")
                     }
                     (SceType::Bytes, Some(bound)) => {
-                        format!("::SCE::Saved::savedOwnedBytes<{bound}>()")
+                        format!("::SCE::Saved::savedOwnedBytes<{bound}, {CPP_STORAGE}>()")
                     }
                     (SceType::Bytes, None) => {
                         format!("::SCE::Saved::savedBoundedBytes({}u)", i32::MAX)
@@ -20782,7 +20783,7 @@ impl StaticTarget for CppTarget<'_> {
             empty: self.list_empty(),
         }
     }
-    // The text copied into the place's own `OwnedText<N>` through the runtime's
+    // The text copied into the place's own `OwnedText` through the runtime's
     // checked construction ([`CppTarget::held`]), which records the failure and
     // answers the empty text, as a checked operation answers zero: a value of
     // any spelling (a literal, a `std::string`, a text of another bound) is
@@ -20793,7 +20794,7 @@ impl StaticTarget for CppTarget<'_> {
             value,
         )
     }
-    // ... and a byte string into the place's own `OwnedBytes<N>`: a variable's,
+    // ... and a byte string into the place's own `OwnedBytes`: a variable's,
     // a record's field, or one a payload carried, under that place's bound.
     fn bounded_bytes(&self, value: &str, capacity: u32) -> String {
         Self::held(
@@ -20811,7 +20812,7 @@ impl StaticTarget for CppTarget<'_> {
         )
     }
     // A literal whose length the compiler judges against the bound where it is
-    // written (`OwnedText<N>::literal`, `OwnedBytes<N>::literal`), so a literal
+    // written (`OwnedText`'s `literal`, `OwnedBytes`'), so a literal
     // past it does not compile and one within it is built whole, with nothing
     // to refuse and no cut.
     fn checked_literal(
@@ -20872,7 +20873,7 @@ impl StaticTarget for CppTarget<'_> {
         Self::held_list(value, capacity)
     }
     // The count is the engine's the action is handed, and the id the engine's
-    // own `std::string`, which the variable's `OwnedText<N>` copies through its
+    // own `std::string`, which the variable's `OwnedText` copies through its
     // checked construction ([`StaticTarget::assign_generated_id`]).
     fn fresh_send_id(&self) -> String {
         "engine.nextAutoSendId()".to_string()
@@ -20891,7 +20892,7 @@ impl StaticTarget for CppTarget<'_> {
             )
         }
     }
-    // The id copied into the variable's own `OwnedText<N>`
+    // The id copied into the variable's own `OwnedText`
     // ([`Self::string_storage`]), the type its declaration names, through the
     // type's `make`: an id past the bound is refused whole, never cut, since an
     // id cut short names nothing a `<cancel>` could reach, and the expression
@@ -44656,7 +44657,7 @@ mod tests {
         // section 7.4), present or not.
         assert_eq!(
             field("title").ty,
-            "std::optional<::SCE::Forge::OwnedText<4>>"
+            "std::optional<::SCE::Forge::OwnedText<4, ::SCE::Forge::Heap>>"
         );
         assert!(
             lowered.saved_shape.is_some(),
@@ -44676,8 +44677,9 @@ mod tests {
         assert_eq!(write[0].native_code, "v_due = std::optional<int64_t>();");
         assert!(
             write[1].native_code.contains(
-                "auto sce_value = std::optional<::SCE::Forge::OwnedText<4>>(\
-                 ::SCE::Forge::Checked::held<::SCE::Forge::OwnedText<4>>(sce_failure_, "
+                "auto sce_value = std::optional<::SCE::Forge::OwnedText<4, ::SCE::Forge::Heap>>(\
+                 ::SCE::Forge::Checked::held<::SCE::Forge::OwnedText<4, \
+                 ::SCE::Forge::Heap>>(sce_failure_, "
             ),
             "{}",
             write[1].native_code
@@ -44756,48 +44758,53 @@ mod tests {
         let target = CPP_TARGET;
         assert_eq!(
             target.bounded_list(&SceType::Uint16, Some(3)).ty,
-            "::SCE::Forge::OwnedList<uint16_t, 3>"
+            "::SCE::Forge::OwnedList<uint16_t, 3, ::SCE::Forge::Heap>"
         );
         assert_eq!(
             target.bounded_record_list("MItemRecord", Some(2)).ty,
-            "::SCE::Forge::OwnedList<MItemRecord, 2>"
+            "::SCE::Forge::OwnedList<MItemRecord, 2, ::SCE::Forge::Heap>"
         );
         assert_eq!(
             target.bounded_string("v_name", 8),
-            "::SCE::Forge::Checked::held<::SCE::Forge::OwnedText<8>>(sce_failure_, v_name)"
+            "::SCE::Forge::Checked::held<::SCE::Forge::OwnedText<8, \
+             ::SCE::Forge::Heap>>(sce_failure_, v_name)"
         );
         assert_eq!(
             target.bounded_bytes("v_blob", 4),
-            "::SCE::Forge::Checked::held<::SCE::Forge::OwnedBytes<4>>(sce_failure_, v_blob)"
+            "::SCE::Forge::Checked::held<::SCE::Forge::OwnedBytes<4, \
+             ::SCE::Forge::Heap>>(sce_failure_, v_blob)"
         );
         assert_eq!(
             target.list_within("call()", 5, "call", &SceType::Uint8),
-            "::SCE::Forge::Checked::heldList<5>(sce_failure_, call())"
+            "::SCE::Forge::Checked::heldList<5, ::SCE::Forge::Heap>(sce_failure_, call())"
         );
         let text = target
             .string_storage(8, "\"\"")
             .expect("a text is held in a type");
-        assert_eq!(text.ty, "::SCE::Forge::OwnedText<8>");
+        assert_eq!(text.ty, "::SCE::Forge::OwnedText<8, ::SCE::Forge::Heap>");
         assert_eq!(text.view, "const std::string&");
         assert!(text.def.is_empty(), "the type is the runtime's");
         let bytes = target.bytes_storage(4, "{}").expect("a byte string too");
-        assert_eq!(bytes.ty, "::SCE::Forge::OwnedBytes<4>");
+        assert_eq!(bytes.ty, "::SCE::Forge::OwnedBytes<4, ::SCE::Forge::Heap>");
         assert_eq!(bytes.view, "const std::vector<uint8_t>&");
         assert_eq!(
             target.checked_literal(&SceType::String, 8, "'beta'"),
             Some(Ok(
-                "::SCE::Forge::OwnedText<8>::literal(\"beta\")".to_string()
+                "::SCE::Forge::OwnedText<8, ::SCE::Forge::Heap>::literal(\"beta\")".to_string()
             ))
         );
         assert_eq!(
             target.checked_literal(&SceType::Bytes, 4, "'ok'"),
             Some(Ok(
-                "::SCE::Forge::OwnedBytes<4>::literal({0x6f, 0x6b})".to_string()
+                "::SCE::Forge::OwnedBytes<4, ::SCE::Forge::Heap>::literal({0x6f, 0x6b})"
+                    .to_string()
             ))
         );
         assert_eq!(
             target.checked_literal(&SceType::Bytes, 4, "''"),
-            Some(Ok("::SCE::Forge::OwnedBytes<4>{}".to_string()))
+            Some(Ok(
+                "::SCE::Forge::OwnedBytes<4, ::SCE::Forge::Heap>{}".to_string()
+            ))
         );
         assert!(
             matches!(

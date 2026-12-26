@@ -146,7 +146,8 @@ fn a_cpp_machine_holds_the_record_lifts_it_whole_and_saves_it_by_its_type() {
              StaticLiftListPlanRecord &value) {",
             "inline StaticLiftListPlanRecord StaticLiftListPlanRecordFromSaved(const \
              ::SCE::Saved::JsonValue &value, const std::string &what) {",
-            "::SCE::Saved::savedReadOwnedListWithin<3>(sceSaved0, sceWhat0, 1u, \
+            "::SCE::Saved::savedReadOwnedListWithin<3, ::SCE::Forge::Heap>(sceSaved0, sceWhat0, \
+             1u, \
              StaticLiftListItemRecordFromSaved)",
         ],
     );

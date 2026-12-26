@@ -14,7 +14,7 @@
 //! |---|---|---|---|---|
 //! | Rust | `BoundedList<T, N, SceStorage>` | `SceString<N, SceStorage>` / `SceBytes<N, SceStorage>` | `Option<T>` | its payload struct |
 //! | Kotlin | `List<T>` | `String` / `ByteArray` | `T?` | its data class |
-//! | C++ | `OwnedList<T, N>` | `OwnedText<N>` / `OwnedBytes<N>` | `std::optional<T>` | its struct |
+//! | C++ | `OwnedList<T, N, S>` | `OwnedText<N, S>` / `OwnedBytes<N, S>` | `std::optional<T>` | its struct |
 //! | Go | `[]T` | `string` / `[]byte` | `optional.Of[T]` | its struct |
 //! | Python | `list[T]` | `str` / `bytes` | `Optional[T]` | its record class |
 //! | Swift | `[T]` | `String` / `[UInt8]` | `T?` | its struct |
@@ -676,7 +676,8 @@ mod tests {
             (
                 Language::Cpp,
                 "::SCE::Forge::OwnedList<std::optional<::SCE::Forge::OwnedList<\
-                 ::SCE::Forge::OwnedText<8>, 4>>, 3>",
+                 ::SCE::Forge::OwnedText<8, ::SCE::Forge::Heap>, 4, ::SCE::Forge::Heap>>, 3, \
+                 ::SCE::Forge::Heap>",
             ),
             (Language::Go, "[]optional.Of[[]string]"),
             (Language::Python, "list[Optional[list[str]]]"),
@@ -748,7 +749,7 @@ mod tests {
         assert_eq!(spelled(Language::Cpp, "union:Shape"), "UnionShape");
         assert_eq!(
             spelled(Language::Cpp, "list<optional<union:Shape>>[3]"),
-            "::SCE::Forge::OwnedList<std::optional<UnionShape>, 3>"
+            "::SCE::Forge::OwnedList<std::optional<UnionShape>, 3, ::SCE::Forge::Heap>"
         );
         // Python names its class inside `list` and `Optional` (docs/adr/0092,
         // section 7, the Python row).
