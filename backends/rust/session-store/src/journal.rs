@@ -129,7 +129,9 @@ impl StreamName {
 /// calls no method of the store it was given to.
 pub trait AtPosition: Send + Sync {
     /// The bytes kept as the data of the entry at `position`. A failure fails the write that gave
-    /// it, which then leaves nothing of itself.
+    /// it, which then leaves nothing of itself. One of these bytes alone is [`Failure::refused`]: a
+    /// store that writes a batch item by item asks for none after an item that failed as if the
+    /// store were away ([`crate::SessionStore::write_many`]).
     fn bytes(&self, position: u64) -> Result<Vec<u8>, Failure>;
 }
 
