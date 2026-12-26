@@ -1,0 +1,82 @@
+# Mutation cases for "a view of a grouped value reads and starts" (docs/adr/0065
+# §6 R4 and R7, docs/adr/0225, D4).
+#
+# Run with
+# `scripts/mutate sce-build/tests/mutations/a_view_of_a_grouped_value_reads_and_starts_rust.cases`.
+#
+# A codec holds the fields a gate decides together in a type of its own. Its Rust
+# view's read makes a value of that type, and the view's default starts in one of
+# its arms. A chain closed by an entry flag holds one entry or more, so a view of
+# it over no bytes has no default: the read asks for none, and the view holds the
+# chain by its first entry where its default starts in the arm that holds it. And
+# the type is the codec's own, so no read shared by two codecs can name it. Each
+# case below breaks one of those. The oracles generate the documents, compile
+# them with rustc and read frames through them:
+# `sce-build/tests/a_view_starts_in_an_arm_that_holds_a_chain.rs` refuses the
+# first four, and
+# `sce-build/tests/a_set_reads_the_views_of_one_shape_by_one_body.rs` the last two.
+#
+# Anchors are literal slices of the source; an edit that moves one is reported
+# INCONCLUSIVE with the anchor quoted, never as a pass.
+
+mutation_tests -p sce-build --test a_view_starts_in_an_arm_that_holds_a_chain --test a_set_reads_the_views_of_one_shape_by_one_body
+mutation_targets sce-build/src/forge/generator.rs
+mutation_targets sce-build/src/forge/codec_totality.rs
+mutation_targets sce-build/src/forge/codec_roles.rs
+mutation_targets sce-build/src/forge/shared_view_reads.rs
+mutation_targets sce-build/src/lib.rs
+mutation_oracles sce-build/tests/a_view_starts_in_an_arm_that_holds_a_chain.rs sce-build/tests/a_set_reads_the_views_of_one_shape_by_one_body.rs
+
+# Killed by every codec of a chain in an arm: the text of the read asks for the
+# default, and the build stops at the runtime's refusal of a list view over no
+# bytes that holds an entry.
+mutation_case "a view's read asks for the default of a chain its arm holds" <<'PY'
+edit("sce-build/src/forge/generator.rs",
+     r'''                    } else if view
+                        && f.present_if.is_some()''',
+     r'''                    } else if view
+                        && false
+                        && f.present_if.is_some()''')
+PY
+
+# Killed by the codec whose chain is there where the flag is clear: its view's own
+# default asks for the chain's.
+mutation_case "a chain the default starts with is held as the list alone" <<'PY'
+edit("sce-build/src/forge/codec_totality.rs",
+     r'''.any(|arm| arm.fields.contains(&field.id))''',
+     r'''.any(|arm| arm.fields.contains(&field.id) && false)''')
+PY
+
+# Killed by the codec whose chain is there where the flag is set: its view holds an
+# entry its default never has.
+mutation_case "a chain of any arm is held by its first entry" <<'PY'
+edit("sce-build/src/forge/codec_totality.rs",
+     r'''                .default_arms(fields)
+                .iter()''',
+     r'''                .arms
+                .iter()''')
+PY
+
+# Killed by both codecs whose group is never absent: each holds its chain as the
+# other does.
+mutation_case "a group starts in the arm its gates select when they are set" <<'PY'
+edit("sce-build/src/forge/codec_roles.rs",
+     r'''let clear = self.arms.iter().find(|arm| arm.values.iter().all(|v| !v));''',
+     r'''let clear = self.arms.iter().find(|arm| arm.values.iter().all(|v| *v));''')
+PY
+
+# Killed by the two codecs that are alike but for their names and hold a group: the
+# one read of both names the group's type of one of them in the module of shared
+# bodies.
+mutation_case "a codec whose value is grouped is counted among those of its shape" <<'PY'
+edit("sce-build/src/forge/shared_view_reads.rs",
+     r'''set.iter().filter(|member| member.views && !member.grouped)''',
+     r'''set.iter().filter(|member| member.views && (true || !member.grouped))''')
+PY
+
+# Killed by the same two codecs, whose facts then say that neither holds a group.
+mutation_case "the facts of a codec say that its value holds no group" <<'PY'
+edit("sce-build/src/lib.rs",
+     r'''grouped: forge::generator::rust_value_is_grouped(&model, imports),''',
+     r'''grouped: forge::generator::rust_value_is_grouped(&model, imports) && false,''')
+PY
