@@ -164,7 +164,13 @@ webpki-roots = { version = "1", optional = true }
 # The `zenoh` feature's session. Pinned to the protocol version the binding names (§mesh-20.4), so
 # a client of this binding and a router of that version speak one protocol. TCP only: the binding's links are a client's dial to a router, and QUIC, TLS and
 # compression are a deployment's choice to add.
-zenoh = { version = "=1.10.1", optional = true, default-features = false, features = ["transport_tcp"] }
+#
+# `internal` is upstream's word for what may change without notice. src/zenoh.rs calls through it what
+# `zenoh::open` is made of (`RuntimeBuilder`, `session::init`, `Runtime::start`), and `Runtime::config`
+# and `Runtime::close`, to leave an open session no address to dial again (`UpstreamClient` says why
+# nothing public does). The exact pin is what makes that safe: a move of it compiles these calls anew,
+# and the test `a_link_that_closes_is_never_made_again` fails if they stop having their effect.
+zenoh = { version = "=1.10.1", optional = true, default-features = false, features = ["transport_tcp", "internal"] }
 # The `https` feature. hyper 1 on tokio at both ends; the client end opens its own connections (and
 # its own CONNECT tunnels) on hyper's connection API, and takes its proxy from hyper-util's matcher,
 # which reads `HTTPS_PROXY`, `https_proxy` and `NO_PROXY` and, where the operating system keeps
