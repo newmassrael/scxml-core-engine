@@ -1973,6 +1973,7 @@ fn locate_codegen_error<E: Into<forge::error::ForgeError>>(
             | GenerateError::CodegenNoStdInternalQueueUnbounded { at, .. }
             | GenerateError::CodegenInlineValueOverStackBudget { at, .. }
             | GenerateError::Migration { at, .. } => at.clone(),
+            GenerateError::CodegenStackSumOverBudget(sum) => sum.at.clone(),
             _ => None,
         },
         _ => None,
@@ -2976,6 +2977,7 @@ pub fn carried_children(
         if run.language != generator::Language::C11 {
             model.has_parent_communication = true;
         }
+        model.runs_on_its_parents_stack = true;
         // The directory the child's relative references resolve from is the
         // document's, where its author wrote them.
         analyzer::analyze(&mut model, run.document);
@@ -6965,6 +6967,16 @@ pub fn compile_forge_from_parsed(
             .map_err(|e| Located::in_file(e, label.diagnostic_label))?;
         judge_algorithm_body(m, &import_ctx)
             .map_err(|e| Located::in_file(e, label.diagnostic_label))?;
+        // docs/adr/0086, section 16.12, item 4: a C++ algorithm holds each value it
+        // builds in place, so what it and the algorithms it calls hold together is held
+        // to the stack a thread has.
+        if language == generator::Language::Cpp {
+            if let Some(refused) =
+                forge::stack_sum::algorithm_over_budget(&parsed.document, &parsed.imports, base_dir)
+            {
+                return Err(Located::in_file(refused.into(), label.diagnostic_label));
+            }
+        }
     }
 
     // docs/adr/0100 §1.1, §1.2, docs/adr/0173 decision 5: a document that
@@ -14363,6 +14375,15 @@ pub fn apply_deploy_model_mutations(
             stage: DeployMutationStage::PlaceStorage,
             source: source.into(),
         })?;
+    // ... and of each child it starts, which runs on its stack (item 4): the
+    // deployment names a place of a child under the child's own machine.
+    let grows = |machine: &str, place: &model::NamedPlace| {
+        cfg.machine_entry_for(machine)
+            .is_some_and(|(_, entry)| mesh::deploy_storage::lets_grow(entry, place))
+    };
+    for stands in model.children_stands_mut() {
+        stands.let_grow(&grows);
+    }
     let platform = entry.and_then(|machine| machine.platform.as_ref());
     model.platform_class = platform.map(|platform| platform.class);
     // docs/adr/0086, section 16.11: the stack the platform gives the threads

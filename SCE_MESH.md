@@ -3190,7 +3190,12 @@ topology:
                                              # (codegen/inline-value-over-stack-budget); a machine that reserves
                                              # more is written with no by-value constructor, built only in
                                              # place. With none the budget is 2 MiB, the stack of a thread a
-                                             # hosted Rust program spawns (ADR 0086 section 16.11)
+                                             # hosted Rust program spawns (ADR 0086 section 16.11). What a C++
+                                             # machine holds on one stack at once, summed from its document, may
+                                             # reserve no more either (the same code); with none the budget is
+                                             # 512 KiB, the least macOS, Windows and glibc give a thread a program
+                                             # starts, so a platform that gives less (musl's 128 KiB) states it
+                                             # (ADR 0086 section 16.12)
 
         # Where a C++ machine keeps single values of its document (ADR 0086 sections
         # 16.1 and 16.12). Optional. A C++ machine holds each text, byte string and

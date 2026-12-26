@@ -9548,17 +9548,18 @@ writes them once, in a limits file each command is given
 `schemas/sce-limits.v1.schema.json`): the commands that generate, check and judge a
 document then read one list, a `--limit` beside the file is laid over the file's
 number for its name, and the file is among the files a generation read
-(docs/adr/0050, "Amended: a build writes its limits once"). Every backend takes a bound
-of any size, limited by the memory its target has and not by a stack
-(docs/adr/0082). An algorithm writes the list it returns into storage its caller
-holds. A C11 machine holds the storage of its calls and of its `<foreach>` copies in
+(docs/adr/0050, "Amended: a build writes its limits once"). A backend takes a bound of
+any size, limited by the memory its target has and not by a stack (docs/adr/0082), but
+where a value stands in place on one: the payload of an event in Rust, and what a C++
+machine or algorithm holds at once, each refused by name past its stack
+(`codegen/inline-value-over-stack-budget`; docs/adr/0086, sections 16.11 and 16.12). An
+algorithm writes the list it returns into storage its caller holds. A C11 machine holds the storage of its calls and of its `<foreach>` copies in
 its own `scratch`, a member of the machine, so the machine grows by its largest call
 and its deepest nest of loops, and no function's frame grows with a list's bound
 (`no_c11_frame_grows_with_a_list_bound` compares every frame of the to-do list's
 machine built at two bounds 64 times apart). A C++ algorithm holds the lists and the
 byte string it builds in its own frame and returns one by value, so what it stands on
-grows with their bounds (docs/adr/0086, section 16.12), and the others return a list
-on the heap.
+grows with their bounds, up to that refusal, and the others return a list on the heap.
 `sce-build/tests/a_limit_moves_every_bound_that_names_it.rs`
 holds all of this, the text of a schema's field among it
 (`a_name_moves_the_text_a_schema_field_holds`) and a codec field's bound
@@ -10255,6 +10256,19 @@ whatever a deployment names
 (`sce-build/tests/a_deployment_lets_single_places_of_a_cpp_machine_grow.rs`); a
 backend that reads neither key refuses it by name (`generate/unsupported-feature`),
 and a name the document has no such place for is `mesh/deploy-storage-invalid`.
+What a machine holds on one stack at once is summed from its document: the widest
+payload a host hands it, twice the widest value a handler makes, a copy of each list
+a nest of `<foreach>`s writes while it walks it, the algorithms of one expression with
+what they are lent and answer, or what a child it starts holds where that is more, and
+64 KiB for the frames of the engine and of its host. A child in its parent's process is
+judged in its parent's sum and not alone. A sum past the deployment's
+`platform.stack_budget`, or past 512 KiB where none states one, is refused as
+`codegen/inline-value-over-stack-budget`, with each part, its bytes and the key that
+lets the value whose growth lowers it most grow; an algorithm is held to 512 KiB by its
+own variables and result and those of what it calls, and its owner narrows a bound. The
+machine's own variables are no part of the sum, and its header says how many bytes an
+object of it holds at least
+(`sce-build/tests/what_a_cpp_machine_holds_at_once_is_held_to_its_stack.rs`).
 The machine alone grows a list; an append checks the room first and computes its
 value into a local, so a full list or a failed value leaves it as it was and ends
 the block, and a `<foreach>` walks a list where it is held, or, where its body

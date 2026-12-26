@@ -79,6 +79,17 @@ pub fn names_a_place_of(cfg: &DeployConfig, machine: &str) -> bool {
         .is_some_and(|(_, entry)| !entry.variables.is_empty() || !entry.events.is_empty())
 }
 
+/// Whether `entry`, the deployment's entry of a machine, lets `place` of it grow. What the
+/// deployment of a machine asks of the children it starts, whose documents check the
+/// names where each is generated ([`grown_places`]).
+pub fn lets_grow(entry: &MachineConfig, place: &NamedPlace) -> bool {
+    let named = match place {
+        NamedPlace::Variable(id) => entry.variables.get(id),
+        NamedPlace::Event(event) => entry.events.get(event),
+    };
+    named.is_some_and(|config| config.storage == PlaceStorage::Grown)
+}
+
 /// The places of `model` that `entry`, the deployment's entry of the machine
 /// `machine`, lets grow, with every storage it names. The first key that names no such
 /// place, or lets one grow where a machine allocates nothing, is the refusal.

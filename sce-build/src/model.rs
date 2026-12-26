@@ -3277,6 +3277,14 @@ pub struct InvokeSessionCommon {
     #[serde(skip)]
     #[cfg_attr(test, schemars(skip))]
     pub child_receives: Option<ChildReceives>,
+    /// Codegen-internal: what the child holds on a stack, which is its parent's: a
+    /// C++ parent runs the child it starts from its own step, so what the child
+    /// holds stands in the parent's sum (docs/adr/0086, section 16.12, item 4).
+    /// `None` for a child the build could not read. Derived beside
+    /// [`Self::child_receives`]; not part of the IR.
+    #[serde(skip)]
+    #[cfg_attr(test, schemars(skip))]
+    pub child_stands: Option<Box<crate::forge::stack_sum::Stands>>,
 }
 
 /// What a `datamodel="sce-static"` child reads of the events it is sent: the
@@ -4152,6 +4160,12 @@ pub struct InvokeCandidate {
     #[serde(skip)]
     #[cfg_attr(test, schemars(skip))]
     pub child_receives: Option<ChildReceives>,
+    /// Codegen-internal: what the candidate holds on a stack —
+    /// [`InvokeSessionCommon::child_stands`], per candidate. Outside the IR
+    /// contract.
+    #[serde(skip)]
+    #[cfg_attr(test, schemars(skip))]
+    pub child_stands: Option<Box<crate::forge::stack_sum::Stands>>,
 }
 
 /// §scxml-6.4 + SCE_ACCEPTED_SUBSET.md §2.13: the stem of the document a path
@@ -6024,12 +6038,24 @@ pub struct SCXMLModel {
     /// docs/adr/0086, section 16.11: the `platform.stack_budget` of the
     /// machine this model is generated for, in bytes: the stack the threads
     /// that run it are given, which no value a Rust machine holds whole in a
-    /// frame may pass. Set beside [`Self::platform_class`], and `None` where
+    /// frame may pass, nor what a C++ machine holds on one stack at once
+    /// (section 16.12). Set beside [`Self::platform_class`], and `None` where
     /// the deployment states none or there is no deployment, where the budget
-    /// is [`crate::forge::inline_size::DEFAULT_STACK_BUDGET`].
+    /// is [`crate::forge::inline_size::DEFAULT_STACK_BUDGET`], and
+    /// [`crate::forge::stack_sum::DEFAULT_STACK_BUDGET`] for C++.
     #[serde(skip)]
     #[cfg_attr(test, schemars(skip))]
     pub stack_budget: Option<u64>,
+
+    /// docs/adr/0086, section 16.12, item 4: whether this model is generated as a
+    /// child its parent starts in its own process (`generate --as-child`, a child
+    /// a document carries), which runs on its parent's stack. What its parent holds
+    /// at once counts what it holds, so no stack is asked of it alone. Set by the
+    /// run that generates it, never by parsing. Not serialized, as
+    /// [`Self::principal_proved`] is not.
+    #[serde(skip)]
+    #[cfg_attr(test, schemars(skip))]
+    pub runs_on_its_parents_stack: bool,
 
     /// docs/adr/0086, section 16.12: the variables and the event payloads the
     /// deployment that places this machine lets grow, which a C++ machine holds
@@ -7630,6 +7656,27 @@ impl SCXMLModel {
             }
         }
         Ok(())
+    }
+
+    /// What each child a machine of this document can start holds on its stack
+    /// ([`InvokeSessionCommon::child_stands`]), a candidate of a hybrid `<invoke>` among
+    /// them, for a pass that tells a deployment's choices to it.
+    pub fn children_stands_mut(
+        &mut self,
+    ) -> impl Iterator<Item = &mut crate::forge::stack_sum::Stands> {
+        self.states
+            .values_mut()
+            .flat_map(|state| &mut state.invokes)
+            .flat_map(|invoke| match invoke {
+                Invoke::Scxml(info) => info.common.child_stands.iter_mut().collect(),
+                Invoke::Hybrid(info) => info
+                    .candidates
+                    .iter_mut()
+                    .filter_map(|candidate| candidate.child_stands.as_mut())
+                    .collect(),
+                Invoke::MeshRpc(_) | Invoke::Unsupported(_) => Vec::new(),
+            })
+            .map(Box::as_mut)
     }
 
     /// Whether an expression of this document reads the dotted `path`, such as

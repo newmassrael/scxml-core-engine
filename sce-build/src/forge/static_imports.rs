@@ -1262,7 +1262,7 @@ fn returned_length(signature: &AlgorithmSignature) -> Option<u32> {
 /// algorithm, and the kinds that are functions of their inputs — a transform, a
 /// condition, a lookup, an interpolation and a validator. Every other kind keeps
 /// state or declares a type, and is not called.
-const CALLED_KINDS: [ForgeKind; 6] = [
+pub(crate) const CALLED_KINDS: [ForgeKind; 6] = [
     ForgeKind::Algorithm,
     ForgeKind::Transform,
     ForgeKind::Condition,
@@ -1422,6 +1422,11 @@ pub(crate) fn resolve(
             may_fail: signature.may_fail,
             takes_map_seed: algorithm.takes_map_seed(|| calls_seeded),
             holds_work: holds_work(&parsed.document, &parsed.imports, callee_base),
+            stands: crate::forge::stack_sum::call_stands(
+                &parsed.document,
+                &parsed.imports,
+                callee_base,
+            ),
             // A list of numbers returned by an algorithm that takes a value of an enum
             // is taken through the adapter that maps the enum, by the signature above,
             // and not as the scalars-only list it would otherwise be.
@@ -1693,6 +1698,7 @@ fn function_callee(
         takes_map_seed: false,
         // ... or a working list.
         holds_work: false,
+        stands: crate::forge::stack_sum::call_stands(document, &parsed.imports, callee_base),
         line: import.line,
         list_return: None,
         list_refusal: None,

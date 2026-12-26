@@ -11394,6 +11394,11 @@ fn populate_child_metadata_from_model(
     // docs/adr/0238, step 8: whether it says that a person stands no more, asked the
     // same way.
     common.child_revokes = crate::forge::revocation::said_in_tree(child_model);
+    // docs/adr/0086, section 16.12, item 4: what the child holds on its parent's
+    // stack, its own children's holdings among it, since its invokes carry them.
+    common.child_stands = Some(Box::new(crate::forge::stack_sum::Stands::of_child(
+        child_model,
+    )));
 }
 
 /// §scxml-6.4: the document a child an `<invoke>` names, by `src`
@@ -11555,6 +11560,7 @@ impl SCXMLParser {
         candidate.child_reads_position = common.child_reads_position;
         candidate.child_revokes = common.child_revokes;
         candidate.child_receives = common.child_receives;
+        candidate.child_stands = common.child_stands;
         Ok(())
     }
 }

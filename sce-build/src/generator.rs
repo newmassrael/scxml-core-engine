@@ -6748,6 +6748,14 @@ fn render_cpp(
         &static_lowering.enums,
     );
     reject_storage_of_an_unheld_payload(model, &payload.held)?;
+    // docs/adr/0086, section 16.12, item 4: each value the machine holds is in place, so
+    // what stands on one stack at once, the payload its host hands it among it, is held
+    // to the stack its threads are given, and one past it is refused here rather than
+    // written.
+    let stands = crate::forge::stack_sum::Stands::of(model, &payload.held);
+    if let Some(refused) = stands.over_budget(model) {
+        return Err(refused);
+    }
     // docs/adr/0111, D1 to D3; docs/adr/0233, D4 and D5: the links the
     // document imports, from the plan every lane writes their tables from,
     // each named in the members a host reaches it by after its alias; none for
@@ -6860,6 +6868,12 @@ fn render_cpp(
         base_path => &base_path,
         license_config => &license_val,
         policy_methods => &policy_methods,
+        // docs/adr/0086, section 16.12, item 6: what an object of the machine reserves
+        // at least, and the stack one past which has no place in a function's frame; a
+        // child on its parent's stack is held to its parent's.
+        object_bytes => stands.object(),
+        stack_budget => (!model.runs_on_its_parents_stack)
+            .then(|| crate::forge::stack_sum::stack_budget(model)),
         // docs/adr/0064, decision 8: the rows the policy holds, from which the
         // machine's enumerations are declared.
         engine => &engine,

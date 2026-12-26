@@ -160,6 +160,7 @@ pub(crate) mod shared_scans;
 pub(crate) mod shared_view_reads;
 pub mod size_model;
 pub mod sourcemap;
+pub mod stack_sum;
 pub mod standard_host;
 pub mod static_datamodel;
 pub(crate) mod static_enum;

@@ -1494,6 +1494,21 @@ struct {{ model.name }}Policy {
 
 
 // User-facing state machine class
+{# docs/adr/0086, section 16.12, item 6: the object holds its variables and its events'
+   payloads in itself, and is as large as their bounds. Where it is placed is its host's
+   to choose, and no refusal could see it, so the header says what the choice turns on. #}
+{% if object_bytes and stack_budget %}
+//
+// docs/adr/0086, section 16.12: an object of it holds its variables and the payloads of its
+// events in itself, {{ object_bytes }} bytes at least, and it is held to a stack of {{ stack_budget }}
+// bytes. One past that belongs in static storage, in an object on the heap or in another
+// object, and not in a function's own variables.
+{% elif object_bytes %}
+//
+// docs/adr/0086, section 16.12: an object of it holds its variables and the payloads of its
+// events in itself, {{ object_bytes }} bytes at least. It runs on its parent's stack, and what it
+// holds there is counted in its parent's.
+{% endif %}
 {% if _has_sm_tpl %}
 template <{{ _sm_tpl_params | join(', ') }}>
 {% endif %}

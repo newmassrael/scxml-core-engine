@@ -380,6 +380,11 @@ impl Writes {
         writes
     }
 
+    /// Each location collected, as written.
+    pub fn paths(&self) -> &[String] {
+        &self.paths
+    }
+
     /// Whether what was collected may write the variable `variable`, whole or
     /// any part of it (`faces`, `faces.count`, `faces[k]`), or anything at all:
     /// what decides that a `<foreach>` over a map walks a copy of it, since its
@@ -418,6 +423,13 @@ impl Writes {
             }
         }
     }
+}
+
+/// Whether a `<foreach>` whose body is `body` walks a copy of the list `list` names, the
+/// list as it was when the loop began: the body writes the list, what holds it or a part
+/// of it, so that a walk of the list where it stands would see the write.
+pub fn walks_a_copy(body: &[Action], list: &str) -> bool {
+    Writes::of_block(body).touches(list)
 }
 
 /// A statement as this analysis reads it: what it writes itself, and the

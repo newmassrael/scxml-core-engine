@@ -10332,6 +10332,15 @@ pub enum GenerateError {
         at: Option<SourceLocation>,
     },
 
+    /// docs/adr/0086, section 16.12, item 4: what a C++ machine or algorithm holds on
+    /// one stack at once, each bounded value of it in place, is more than the stack its
+    /// threads are given: the deployment's `platform.stack_budget`, or 512 KiB where
+    /// none is stated.
+    /// Producer: the C++ generator, from [`crate::forge::stack_sum`].
+    /// Boxed, so that every result carrying a generation error stays small.
+    #[error("{0}")]
+    CodegenStackSumOverBudget(Box<StackSumOverBudget>),
+
     /// RFC §synth-5-F: a `<sce:fold>` body or a `<sce:const init=...>` scalar
     /// expression cannot be reduced to a build-time value. The host
     /// interpreter rejects every construct outside the §synth-5-F substrate
@@ -10453,6 +10462,28 @@ pub enum GenerateError {
         first: String,
         second: String,
     },
+}
+
+/// What a C++ machine or algorithm holds on one stack at once, past the stack its
+/// threads are given ([`GenerateError::CodegenStackSumOverBudget`]).
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "C++ {holder} holds up to {bytes} bytes on one stack at once, past the stack budget of \
+     {budget} bytes: {parts}. {repair} (ADR 0086 §16.12)"
+)]
+pub struct StackSumOverBudget {
+    /// The machine or the algorithm, by its name.
+    pub holder: String,
+    /// Each thing that stands in the sum, with its bytes, its place and its type.
+    pub parts: String,
+    /// The sum.
+    pub bytes: u64,
+    /// The stack.
+    pub budget: u64,
+    /// What to write so that the sum fits.
+    pub repair: String,
+    /// The document's `<scxml>` element, when the model knows where it is written.
+    pub at: Option<SourceLocation>,
 }
 
 impl GenerateError {

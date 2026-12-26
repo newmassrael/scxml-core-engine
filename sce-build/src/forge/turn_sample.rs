@@ -427,7 +427,29 @@ pub fn child_reading_position(model: &SCXMLModel) -> Option<LocalChild<()>> {
 /// element that holds it records its place: `Some(None)` for a read on an
 /// element that records none, `None` for a document that reads it nowhere.
 fn first_read(model: &SCXMLModel, path: &str) -> Option<Option<SourceLocation>> {
-    let reads = |written: &str| crate::forge::expr::reads_platform_variable(written, path);
+    first_expression(model, &mut |written| {
+        crate::forge::expr::reads_platform_variable(written, path)
+    })
+}
+
+/// Hand `visit` every expression of `model` ([`first_expression`]).
+pub(crate) fn each_expression(model: &SCXMLModel, visit: &mut dyn FnMut(&str)) {
+    first_expression(model, &mut |written| {
+        visit(written);
+        false
+    });
+}
+
+/// Where the first expression of `model` that `wanted` accepts stands, in
+/// document order of its states, as the element that holds it records its
+/// place: `Some(None)` for one on an element that records none, `None` where it
+/// accepts none. The one walk over what a statechart computes: the initial value
+/// of each variable, each guard, each expression and location a statement or an
+/// `<invoke>` carries, and the data of each `<final>`.
+fn first_expression(
+    model: &SCXMLModel,
+    wanted: &mut dyn FnMut(&str) -> bool,
+) -> Option<Option<SourceLocation>> {
     let blocks = model.content_blocks();
     let mut states: Vec<_> = model.states.values().collect();
     states.sort_by_key(|state| state.document_order);
@@ -436,19 +458,19 @@ fn first_read(model: &SCXMLModel, path: &str) -> Option<Option<SourceLocation>> 
         .iter()
         .chain(states.iter().flat_map(|state| state.datamodel.iter()))
     {
-        if reads(&var.expr) || var.record_fields.iter().any(|field| reads(&field.expr)) {
+        if wanted(&var.expr) || var.record_fields.iter().any(|field| wanted(&field.expr)) {
             return Some(var.source_location.clone());
         }
     }
-    if let Some(at) = first_in_actions(&model.global_scripts, path) {
+    if let Some(at) = first_in_actions(&model.global_scripts, wanted) {
         return Some(at);
     }
     for state in states {
         for transition in &state.transitions {
-            if reads(&transition.cond) {
+            if wanted(&transition.cond) {
                 return Some(transition.source_location.clone());
             }
-            if let Some(at) = first_in_actions(&transition.actions, path) {
+            if let Some(at) = first_in_actions(&transition.actions, wanted) {
                 return Some(at);
             }
         }
@@ -458,21 +480,21 @@ fn first_read(model: &SCXMLModel, path: &str) -> Option<Option<SourceLocation>> 
             .iter()
             .filter(|block| block.state == state.id && block.site.is_eventless())
         {
-            if let Some(at) = first_in_actions(block.actions(), path) {
+            if let Some(at) = first_in_actions(block.actions(), wanted) {
                 return Some(at);
             }
         }
         for invoke in &state.invokes {
             let base = invoke.base();
-            if invoke_expressions(invoke).into_iter().any(reads)
+            if invoke_expressions(invoke).into_iter().any(&mut *wanted)
                 || base
                     .params
                     .iter()
-                    .any(|param| reads(&param.expr) || reads(&param.location))
+                    .any(|param| wanted(&param.expr) || wanted(&param.location))
             {
                 return Some(base.source_location.clone());
             }
-            if let Some(at) = first_in_actions(finalize_actions(invoke), path) {
+            if let Some(at) = first_in_actions(finalize_actions(invoke), wanted) {
                 return Some(at);
             }
         }
@@ -481,13 +503,13 @@ fn first_read(model: &SCXMLModel, path: &str) -> Option<Option<SourceLocation>> 
                 let read = [param.expr.as_deref(), param.location.as_deref()]
                     .into_iter()
                     .flatten()
-                    .any(reads);
+                    .any(&mut *wanted);
                 if read {
                     return Some(param.source_location.clone());
                 }
             }
             if let crate::model::DoneDataContent::Expression(expr) = &done.content {
-                if reads(expr) {
+                if wanted(expr) {
                     return Some(done.content_location.clone());
                 }
             }
@@ -519,12 +541,14 @@ fn finalize_actions(invoke: &Invoke) -> &[Action] {
     }
 }
 
-/// Where the first action of `actions`, at any depth, that reads `path`
-/// stands: in an expression it carries, the index of a place it writes, a
+/// Where the first action of `actions`, at any depth, that holds an expression
+/// `wanted` accepts stands: one it carries, the index of a place it writes, a
 /// `<param>` or an `<sce:set>` of it, or the condition of an `<elseif>` it
 /// holds.
-fn first_in_actions(actions: &[Action], path: &str) -> Option<Option<SourceLocation>> {
-    let reads = |written: &str| crate::forge::expr::reads_platform_variable(written, path);
+fn first_in_actions(
+    actions: &[Action],
+    wanted: &mut dyn FnMut(&str) -> bool,
+) -> Option<Option<SourceLocation>> {
     let mut found = None;
     for action in actions {
         action.walk(&mut |action: &Action| {
@@ -549,22 +573,22 @@ fn first_in_actions(actions: &[Action], path: &str) -> Option<Option<SourceLocat
                 action.limit.as_str(),
                 action.lift_text.as_str(),
             ];
-            let read = expressions.into_iter().any(reads)
-                || action.render_sets.iter().any(|set| reads(&set.expr))
+            let accepted = expressions.into_iter().any(&mut *wanted)
+                || action.render_sets.iter().any(|set| wanted(&set.expr))
                 || action
                     .graph_statement
                     .as_ref()
-                    .is_some_and(|statement| reads(&statement.roots))
+                    .is_some_and(|statement| wanted(&statement.roots))
                 || action
                     .params
                     .iter()
-                    .any(|param| reads(&param.expr) || reads(&param.location))
+                    .any(|param| wanted(&param.expr) || wanted(&param.location))
                 || action
                     .nested_blocks()
                     .iter()
                     .filter_map(|block| block.cond)
-                    .any(reads);
-            if read {
+                    .any(&mut *wanted);
+            if accepted {
                 found = Some(action.source_location.clone());
             }
         });
@@ -669,7 +693,13 @@ mod tests {
             },
         ] {
             assert!(
-                first_in_actions(&[action], crate::forge::expr::TURN_INSTANT).is_some(),
+                first_in_actions(&[action], &mut |written| {
+                    crate::forge::expr::reads_platform_variable(
+                        written,
+                        crate::forge::expr::TURN_INSTANT,
+                    )
+                })
+                .is_some(),
                 "a statement's expression is read"
             );
         }

@@ -721,8 +721,10 @@ pub struct PlatformConfig {
     /// Optional; with none the
     /// budget is 2 MiB, the least stack a hosted Rust program gives a thread it
     /// starts by default (a spawned `std::thread`, a tokio worker); a platform
-    /// whose threads have more states it. Zero is refused where the deploy is
-    /// read.
+    /// whose threads have more states it. What a C++ machine holds on one stack at
+    /// once is held to it too, and with none to 512 KiB
+    /// ([`crate::forge::stack_sum`]; section 16.12). Zero is refused where the
+    /// deploy is read.
     #[serde(default)]
     pub stack_budget: Option<std::num::NonZeroU64>,
     /// Width in bits of the widest read-modify-write atomic the target has

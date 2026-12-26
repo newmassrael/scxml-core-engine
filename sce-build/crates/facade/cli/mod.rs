@@ -7083,6 +7083,7 @@ impl StatechartPreparation<'_> {
     ) -> Result<(), crate::host_processor_analyzer::ReservedHostType> {
         if self.parent_template {
             model.has_parent_communication = true;
+            model.runs_on_its_parents_stack = true;
         }
         analyzer::analyze(model, self.scxml_path);
         // §scxml-6.2.5: apply the host's declaration before any backend

@@ -32,7 +32,7 @@ use crate::forge::expr::{
 use crate::forge::model::{
     EntryField, EntrySchema, EntryType, EnumModel, EventSchemaModel, SceType,
 };
-use crate::forge::narrowing::{Chain, Facts, Writes};
+use crate::forge::narrowing::{walks_a_copy, Chain, Facts, Writes};
 use crate::forge::static_datamodel::{
     indexed_element, is_null_literal, proving, record_field_place,
 };
@@ -37279,8 +37279,7 @@ fn lower_action(
                 WalkedElement::Variable(_) => ListHolder::Variable,
                 WalkedElement::Place(_) => ListHolder::Place,
             };
-            let in_place = if nested.is_none() && !Writes::of_block(&action.actions).touches(&list)
-            {
+            let in_place = if nested.is_none() && !walks_a_copy(&action.actions, &list) {
                 target.foreach_in_place(name, holder, &item_local, index_local.as_deref())
             } else {
                 None

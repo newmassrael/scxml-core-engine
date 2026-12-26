@@ -2277,6 +2277,14 @@ name = "a_deployment_lets_single_places_of_a_cpp_machine_grow"
 path = "tests/a_deployment_lets_single_places_of_a_cpp_machine_grow.rs"
 required-features = ["cli"]
 
+# What a C++ machine and a C++ algorithm hold on one stack at once is held to the stack
+# they run on (docs/adr/0086, section 16.12). Its last test runs `sce-codegen` over a
+# machine and what it imports, so it carries the `cli` gate.
+[[test]]
+name = "what_a_cpp_machine_holds_at_once_is_held_to_its_stack"
+path = "tests/what_a_cpp_machine_holds_at_once_is_held_to_its_stack.rs"
+required-features = ["cli"]
+
 # A Swift machine reads a composed payload at any depth and sends a composed
 # value by its name, as the Rust, Kotlin, Go, Python and C++ machines do
 # (docs/adr/0086, sections 5.2 and 6). It runs `sce-codegen`, so it carries the

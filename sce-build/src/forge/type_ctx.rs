@@ -187,6 +187,10 @@ pub struct StaticCallee {
     /// the destination or, where it writes into none, after the arguments
     /// (docs/adr/0082, sections 7 and 8).
     pub holds_work: bool,
+    /// What a call of it holds on its caller's stack
+    /// ([`crate::forge::stack_sum::call_stands`]), which a C++ machine that calls it is
+    /// held to its stack budget with (docs/adr/0086, section 16.12, item 4).
+    pub stands: crate::forge::stack_sum::CallStands,
     /// The `<sce:import>` element's row, for a refusal of the import itself.
     pub line: Option<u32>,
     /// What it returns when that is a list of numbers or bools and it takes

@@ -2491,7 +2491,9 @@ pub enum DiagnosticCode {
     /// The payload of an event a Rust machine carries, which a frame always
     /// holds whole, reserves more in place than the stack its threads are given
     /// (docs/adr/0086, section 16.11) — see
-    /// [`GenerateError::CodegenInlineValueOverStackBudget`].
+    /// [`GenerateError::CodegenInlineValueOverStackBudget`]. Or what a C++ machine or
+    /// algorithm holds on one stack at once does (section 16.12) — see
+    /// [`GenerateError::CodegenStackSumOverBudget`].
     #[serde(rename = "codegen/inline-value-over-stack-budget")]
     CodegenInlineValueOverStackBudget,
 
@@ -17039,6 +17041,17 @@ fn generate_fields(e: &GenerateError) -> DiagnosticPayload {
             fix: None,
             key_fragments: vec![document.clone(), value.clone()],
         },
+        // docs/adr/0086, section 16.12: the parts name each value that stands in the
+        // sum with its bytes, so a sum another value makes gets a new id; the budget
+        // and what to write are the deployment's.
+        GenerateError::CodegenStackSumOverBudget(sum) => DiagnosticPayload {
+            code: DiagnosticCode::CodegenInlineValueOverStackBudget,
+            stage: Stage::Generate,
+            expected: None,
+            actual: None,
+            fix: None,
+            key_fragments: vec![sum.holder.clone(), sum.parts.clone()],
+        },
         GenerateError::ConstNotFoldable {
             algorithm,
             const_name,
@@ -23391,6 +23404,30 @@ mod tests {
                 }
                 .into(),
                 r#"{"v":1,"id":"fnv1a:1f7735f721829f0a","code":"codegen/inline-value-over-stack-budget","stage":"generate","spec":"ADR 0086 §16.11","message":"Rust machine 'demo' keeps its collections in itself (`Inline`), and the payload of `frame.arrived` (its largest part `chunks`, of type `list<string[4096]>[4096]`, at least 16777216 bytes) reserves at least 16777220 bytes in place, past the stack budget of 2097152 bytes: a frame that holds it whole overflows the stack. Keep its collections on the heap (in deploy.yaml the line `platform: { class: ap, os: linux }` of the machine, `os` the system it runs on; `--platform-class ap`; or `compile_scxml_for_class(.., PlatformClass::Ap)` in a build script), lower the bounds it holds, or state the stack its threads are given (`platform.stack_budget`) (ADR 0086 §16.11)"}"#,
+            ),
+            (
+                // What a C++ machine holds on one stack at once past the stack budget
+                // (docs/adr/0086, section 16.12).
+                "forge/codegen-stack-sum-over-budget",
+                GenerateError::CodegenStackSumOverBudget(Box::new(crate::forge::error::StackSumOverBudget {
+                    holder: "machine 'demo'".into(),
+                    parts: "65536 for the payload of `frame` (its largest field `data` is \
+                            `bytes[65536]`), which a host hands over; 131072 for twice the \
+                            variable `kept` (`bytes[65536]`) of 'demo', which a handler makes \
+                            and then puts in place; 65536 for the frames of the engine and of \
+                            its host"
+                        .into(),
+                    bytes: 262_144,
+                    budget: 262_143,
+                    repair: "Let the variable `kept` (`bytes[65536]`) grow \
+                             (`variables.kept.storage: grown` under the machine 'demo' in the \
+                             deployment), lower a bound, or state the stack its threads are given \
+                             (`platform.stack_budget`)"
+                        .into(),
+                    at: None,
+                }))
+                .into(),
+                r#"{"v":1,"id":"fnv1a:2425946c4b4d399a","code":"codegen/inline-value-over-stack-budget","stage":"generate","spec":"ADR 0086 §16.11","message":"C++ machine 'demo' holds up to 262144 bytes on one stack at once, past the stack budget of 262143 bytes: 65536 for the payload of `frame` (its largest field `data` is `bytes[65536]`), which a host hands over; 131072 for twice the variable `kept` (`bytes[65536]`) of 'demo', which a handler makes and then puts in place; 65536 for the frames of the engine and of its host. Let the variable `kept` (`bytes[65536]`) grow (`variables.kept.storage: grown` under the machine 'demo' in the deployment), lower a bound, or state the stack its threads are given (`platform.stack_budget`) (ADR 0086 §16.12)"}"#,
             ),
             // ── Algorithm kind sema (SCE Protocol-Synthesis RFC §synth-5-A) ───────
             (

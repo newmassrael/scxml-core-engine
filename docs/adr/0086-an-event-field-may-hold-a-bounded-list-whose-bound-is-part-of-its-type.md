@@ -2229,23 +2229,45 @@ so the two records contradict each other, and the later one states the property 
 4. **What stands on one stack at once is held to the stack budget, and what passes it is refused by name.** The budget
    is the whole stack of a thread, so no one value is compared with it alone. The generator sums what can stand at the
    same moment:
-   - the payload of an event, once: the host's own value, whose frame may call the step that takes the event. The raise
-     takes each field by reference and builds the payload in the storage the event's carrier holds, the queue moves a
-     pointer to it, and a delivery read from JSON is read into the machine's own field, so none of them adds a copy;
-   - twice the widest value a handler makes, be it a payload's or a variable's: the value it converts for the place it
-     assigns, and the temporary an optional value or the case of a union is filled from. A value nested deeper is
-     written where it stands, and a value of the place's own type is assigned from where it is held;
-   - the deepest chain of algorithms the machine calls, each with its variables and its result, and beside the first of
-     them the copy the statement takes its result in, and the one the machine makes of each list of records it lends it
-     and of the one it takes back, whose records are the algorithm's own type and not the machine's;
+   - the widest payload of an event, once: the host's own value, whose frame may call the step that takes the event. The
+     raise takes each field by reference and builds the payload in the storage the event's carrier holds, the queue
+     moves a pointer to it, and a delivery read from JSON is read into the machine's own field, so none of them adds a
+     copy. What a handler sends carries its data as JSON text, so no handler makes a payload whole but the one that
+     starts an invocation of a seam, whose answer it holds;
+   - twice the widest value a handler makes: the value it converts for the place it assigns, and the temporary an
+     optional value or the case of a union is filled from. A value counts where a statement writes the location that
+     holds it, an append counting the element it makes. Reading a payload out of JSON makes each element of a list, and
+     the record of a union's case, beside the place it goes to, and a machine built of its deployment's values writes
+     the start of every variable again. A value of the place's own type is assigned from where it is held;
+   - a copy of each list a nest of `<foreach>`s walks and writes. A loop walks a list where it is held, and walks a copy
+     of the list as it was when the loop began only where its body writes that list. The copy stands until the loop
+     ends, so a loop inside it that copies its own list stands beside it, and two loops one after the other do not. A
+     machine whose handler nests two, over a `list<uint32>[1000]` and a `list<uint32>[500]`, holds 4,000 and 2,000 bytes
+     of copies and sums to 71,544. No document the tree tracks nests two;
+   - the algorithms of one expression: the deepest chain it calls, each with its variables and its result; the copies
+     the first of that chain is lent, one of each record, union and list of records, which are the algorithm's own types
+     and not the machine's; and what each call of the expression answers, since each answer stands until the expression
+     ends;
+   - or, where it is more than those three together, what a child holds. A child a machine starts runs on its parent's
+     stack. While it is started, a slot stands for each variable of it a value can be handed to, beside the start of its
+     widest variable, written again, and the algorithms the values are read by; after that, what its own steps hold by
+     this same rule. So a child is judged in its parent's sum, by its parent's budget, and not by itself where the run
+     that generates its parent generates it (`generate --as-child`, a child a document carries). One a deployment places
+     on another partition runs on a stack of its own, stands in no sum of its parent's, and is judged as any machine;
    - 64 KiB for the frames of the engine and of its host.
-   A sum past the budget is refused as `codegen/inline-value-over-stack-budget`, which names the machine, the widest
-   value of the sum (a payload with its largest field, or a variable) with its type and so its bound, the bytes of each
-   part, the budget, and the key that lets that value grow. The measure of a value is item 2 of 16.11's, except that a
-   text of a schema of entries counts at its bound, being held in place too. An algorithm is held to the same budget by
-   its own chain and the same 64 KiB; no deployment names an algorithm and none can let its values grow, so its refusal
-   says that its owner narrows the bound. The 64 KiB are chosen and not measured: the test that runs a machine on a
-   thread of the budget exactly is what holds them, and frames that need more raise the number.
+   The widest value, the copies and the algorithms need not be of one statement, so the sum is an upper bound of what
+   one moment holds. It counts the temporaries the language makes, and not that a compiler told to optimize nothing may
+   give each temporary of a function a place of its own; what such a build holds past the sum is not measured. The
+   machine the test runs has one statement and is run built both ways. A sum past the budget is refused as
+   `codegen/inline-value-over-stack-budget`, which names the machine, each value of the sum (a payload with its largest
+   field, or a variable) with its type and so its bound, the bytes of each part, the budget, and the key that lets the
+   value whose growth lowers the sum most grow, under the machine that holds it. A parent's deployment is read for its
+   children, each by its own entry, and a machine of `platform.class: mcu` is offered no key. The measure of a value is
+   item 2 of 16.11's, except that a text of a schema of entries counts at its bound, being held in place too. An
+   algorithm is held to the 512 KiB of item 5 by its own chain and the same 64 KiB; no deployment names an algorithm and
+   none can let its values grow, so its refusal says that its owner narrows the bound. The 64 KiB are chosen and not
+   measured: the test that runs a machine on a thread of the budget exactly is what holds them, and frames that need
+   more raise the number.
 5. **With no `platform.stack_budget` a C++ machine is held to 512 KiB.** Item 5 of 16.11 takes the least stack a thread
    a hosted program starts is given, and that number is the language's: Rust's library gives every thread it starts 2
    MiB, and C++'s leaves it to the platform. By their documentation macOS gives a second thread 512 KiB, Windows 1 MiB,
@@ -2263,29 +2285,28 @@ so the two records contradict each other, and the later one states the property 
    JSON stops at a NUL, which a text held in place does not end in, and keeps the names it met in lists of its own, so a
    `<sce:lift>` copies the text it reads onto the heap: that is a step of the reader's.
 
-**What the budget refuses today: at most twelve machines of 994 and seven algorithms of 257, none of them the C++
+**What the budget refuses today: at most eleven machines of 994 and seven algorithms of 257, none of them the C++
 lane's.** Counted on 2026-12-26 over every statechart and every algorithm the tree tracks, from the documents by the
-rules of items 1 and 4 and not by the generator, whose own measure the test below repeats the count with. A document
-does not say which values a handler converts, so the count takes the widest variable for one, converted or not, and is
-an upper bound.
+rules of items 1 and 4 and not by the generator, which judges each machine of the C++ lane as it writes it. The count
+takes the widest variable for one a statement writes, whether or not any does, and is an upper bound.
 
 | Budget | Machines refused, at most | Algorithms refused |
 |---|---|---|
 | 2 MiB | 2 | 0 |
 | 1 MiB | 5 | 0 |
-| 512 KiB | 12 | 7 |
-| 256 KiB | 15 | 8 |
-| 128 KiB | 16 | 11 |
+| 512 KiB | 11 | 7 |
+| 256 KiB | 16 | 8 |
+| 128 KiB | 17 | 11 |
 
-The twelve hold a text, a byte string, a list or a map of 262,140 bytes or more, and were written for wide values: nine
-fixtures of C11, two of which Rust runs too, two of the formal models, and `built_where_it_lives` of Rust, whose payload
-`shelf.held` alone reserves 2,097,156 bytes. The seven algorithms are C11's too. No C++ build names any of the nineteen.
-The copies of the lists of records a call crosses, which item 4 names since the algorithms' lists are held in place, are
-in none of these numbers. Of the machines the scenarios replay, `record_list` sums most: a payload of 8,413 bytes, a
-variable of 77,824 twice, a chain of algorithms of 143,406 and the 64 KiB, 373,003 bytes in all. The widest payload of
-the host features' machines reserves 20,564 bytes (`host.http.exchange.request`). The examples of the documentation, 17
-documents, import no payload schema. The variables of seven machines pass 512 KiB together, none of them named by a C++
-build; item 6 is what they would meet.
+The eleven hold a text, a byte string, a list or a map of 262,140 bytes or more, and were written for wide values: nine
+fixtures of C11, two of which Rust runs too, one of the formal models, and `built_where_it_lives` of Rust, whose payload
+`shelf.held` alone reserves 2,097,156 bytes. The seven algorithms are C11's too. No C++ build names any of the eighteen.
+Of the machines the scenarios replay, `record_list` sums most: a payload of 8,413 bytes, a variable of 77,824 twice, a
+call of 286,861 (the chain of `mv_value_keep`, 143,361, the 71,820 it is lent and the 71,680 it answers) and the 64 KiB,
+516,458 bytes in all. That is 7,830 below the default, so a build that raises `merge_values` past its 512 lets one of
+the list's variables grow or states a wider stack. The widest payload of the host features' machines reserves 20,564
+bytes (`host.http.exchange.request`). The examples of the documentation, 17 documents, import no payload schema. The
+variables of seven machines pass 512 KiB together, none of them named by a C++ build; item 6 is what they would meet.
 
 **What the steps below leave.** The gate of ADR 0236 counts the places of generated C++ that allocate, by class and by
 file. Its count after the last step is written here from its run; until then this section claims none.
@@ -2298,10 +2319,14 @@ with the two keys, the budget and the refusal. A result or a payload a host read
 
 Held by tests: an in-place list, text and byte string filled to its bound allocates nothing, and one past it is refused
 on both storages alike (red where either copies before it counts); a payload and a variable whose sum passes the budget
-are each refused with the parts of the sum and the key, and generated with that key written; either key is refused for a
-lane that does not read it; a machine whose sum is the budget is raised, read and answered on a thread of exactly that
-stack (red where a copy more stands than item 4 counts, or the 64 KiB do not hold the frames); every machine and
-algorithm of the C++ lane fits the default budget; no function of a generated machine returns one by value.
+are each refused with the parts of the sum and the key, and generated with that key written; each part of item 4 is read
+off a document that has it (a nest of copying loops, a chain of algorithms with what it is lent and answers, a child
+started with values and one that steps, and a place of that child the deployment lets grow), the machine generated on a
+stack of its sum and refused on one of a byte less; either key is refused for a lane that does not read it; a machine
+whose sum is the budget is raised, read and answered on a thread of exactly that stack (red where a copy more stands
+than item 4 counts, or the 64 KiB do not hold the frames); every machine and algorithm of the C++ lane fits the default
+budget; no function of a generated machine returns one by value. The parts and the thread are
+`sce-build/tests/what_a_cpp_machine_holds_at_once_is_held_to_its_stack.rs`.
 
 ## Landing order
 
