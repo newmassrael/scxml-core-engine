@@ -6,7 +6,8 @@ name: Workspace Ignored Tests
 # server suite at the decision's ten thousand sessions; the measurement of
 # group commit, for its checks; and the measuring tool of the collision rule's
 # table. The sweep of rust-workspace-tests.yml skips each of them, and a skip
-# reads as a pass.
+# reads as a pass. Beside them, the unit tests of the binding's upstream client,
+# which that sweep does not build.
 #
 # ## Why a lane of its own
 #

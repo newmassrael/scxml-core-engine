@@ -8,7 +8,9 @@
 # workspace suite does not have, run by name (scripts/gates/workspace-ignored.sh
 # says what each needs): the Zenoh binding across upstream's router, which the
 # host image builds; the server suite at ten thousand sessions; the measurement
-# of group commit, for its checks; the measuring tool of the collision rule.
+# of group commit, for its checks; the measuring tool of the collision rule. And
+# the unit tests of the binding's upstream client, and its probe, which no other
+# gate builds.
 {
     "workflows": ["workspace-ignored.yml"],
     "runner_workflow": True,
@@ -17,9 +19,11 @@
     # names it in ZENOH_ROUTER_BIN.
     "container": "tools/ci-images/host/Containerfile",
     "needs": ["docker"],
-    # The suites of the tests named in `ignored_tests` below, and what runs
-    # them by name.
-    "extra": ["backends/rust/mesh/tests/zenoh_through_a_router.rs",
+    # The suites of the tests named in `ignored_tests` below, the client whose
+    # unit tests run beside them, and what runs them by name.
+    "extra": ["backends/rust/mesh/src/zenoh.rs",
+              "backends/rust/mesh/examples/zenoh_probe.rs",
+              "backends/rust/mesh/tests/zenoh_through_a_router.rs",
               "tests/server/tests/delayed_sends_survive_a_killed_server.rs",
               "tests/server/tests/group_commit_throughput.rs",
               "sce-build/tests/a_forge_declaration_is_spelled_the_way_the_collision_rule_says.rs",
