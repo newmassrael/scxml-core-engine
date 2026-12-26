@@ -29,7 +29,8 @@ namespace SCE::Dispatchers {
  * Usage:
  * @code
  * auto dispatcher = StdThreadDispatcher::create();
- * AsyncStateMachine<MyStateMachine> sm(dispatcher);
+ * dispatcher->start();  // Accepts tasks from here on
+ * AsyncStateMachine<MyStateMachine, Event> sm(dispatcher);
  *
  * if (const auto refused = sm.initialize()) {
  *     return;  // the machine's script session could not be established

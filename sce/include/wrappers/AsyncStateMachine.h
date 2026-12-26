@@ -29,6 +29,18 @@ namespace SCE::Wrappers {
  * - Helper Pattern: Wrapper provides async convenience layer
  * - Zero Overhead (when not used): Template, header-only
  *
+ * Reading the machine:
+ * The thread running the dispatcher's event loop drives the machine, and this
+ * wrapper takes no lock for a read. So the machine is read
+ * - from a task enqueued on the dispatcher, which finds it as every event posted
+ *   before that task left it, or
+ * - from any thread while no thread runs the event loop: before one enters it, or
+ *   once the one that ran it has been joined. `stop()` alone is not enough, since
+ *   the loop finishes the task it is in.
+ *
+ * Any other read is a data race (undefined behavior), however short it is.
+ * `examples/async_dispatcher` shows both ways.
+ *
  * Example:
  * @code
  * // Create dispatcher
@@ -36,7 +48,7 @@ namespace SCE::Wrappers {
  * dispatcher->start();
  *
  * // Wrap generated state machine
- * AsyncStateMachine<traffic_light> sm(dispatcher);
+ * AsyncStateMachine<traffic_light, Event> sm(dispatcher);
  * if (const auto refused = sm.initialize()) {
  *     // the machine's script session could not be established
  *     std::cerr << refused->describe() << '\n';
@@ -173,10 +185,9 @@ public:
      *
      * @return Current state
      *
-     * @warning NOT thread-safe. Only call when dispatcher is stopped
-     *          or from within a task enqueued on the dispatcher.
-     *          Reading from another thread while dispatcher is running
-     *          causes data race (undefined behavior).
+     * @warning NOT thread-safe. Only call from within a task enqueued on
+     *          the dispatcher, or while no thread runs its event loop
+     *          ("Reading the machine", above).
      */
     auto getCurrentState() const {
         return sm_.getCurrentState();
@@ -187,10 +198,9 @@ public:
      *
      * @return true if in final state
      *
-     * @warning NOT thread-safe. Only call when dispatcher is stopped
-     *          or from within a task enqueued on the dispatcher.
-     *          Reading from another thread while dispatcher is running
-     *          causes data race (undefined behavior).
+     * @warning NOT thread-safe. Only call from within a task enqueued on
+     *          the dispatcher, or while no thread runs its event loop
+     *          ("Reading the machine", above).
      */
     bool isInFinalState() const {
         return sm_.isInFinalState();
@@ -203,8 +213,10 @@ public:
      *
      * @return Reference to wrapped state machine
      *
-     * @warning Direct access bypasses async safety. Only use when
-     *          dispatcher is not running or for read-only operations.
+     * @warning NOT thread-safe, for a read as for anything else: the
+     *          reference goes past the dispatcher. Only use it from within
+     *          a task enqueued on the dispatcher, or while no thread runs
+     *          its event loop ("Reading the machine", above).
      */
     StateMachine &getStateMachine() {
         return sm_;
@@ -214,6 +226,8 @@ public:
      * @brief Get const reference to underlying state machine
      *
      * @return Const reference to wrapped state machine
+     *
+     * @warning NOT thread-safe: what the non-const one says holds here too.
      */
     const StateMachine &getStateMachine() const {
         return sm_;
