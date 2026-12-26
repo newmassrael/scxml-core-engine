@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SCE Forge conformance: a variant after a byte string whose length a field
+     states. Every field before the byte string lies at the byte it names, and
+     the arm's body begins where the byte string ends.
+
+     Wire shape:
+       byte 0           : header (kind:1 + reserved:7), kind names the arm
+       byte 1           : len
+       bytes 2 on       : label, len bytes, at most 8
+       bytes 2 + len on : the body of the arm -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_variant_after_counted">
+  <sce:import src="codec_peek_arm_a.scxml" kind="codec" as="codec_peek_arm_a"/>
+  <sce:import src="codec_peek_arm_b.scxml" kind="codec" as="codec_peek_arm_b"/>
+  <datamodel>
+    <sce:flags id="header" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="kind" bit="0" width="1"/>
+    </sce:flags>
+    <sce:field id="len" sce:type="uint8" sce:byte="1" sce:bit-size="8"/>
+    <sce:field id="label" sce:type="bytes" sce:byte="2" sce:bit-size="length-ref"
+               sce:length-field="len" sce:max-size="8"/>
+    <sce:variant tag="header.kind">
+      <sce:arm value="0x00" type="codec_peek_arm_a" default="true"/>
+      <sce:arm value="0x01" type="codec_peek_arm_b"/>
+    </sce:variant>
+  </datamodel>
+</scxml>

@@ -78,13 +78,13 @@ edit("tools/codegen/templates/forge/c/codec.h.jinja2",
 {% endif %}
 {% endif %}
 {% endfor %}
-{% if variant.has_peek_byte %}''',
+{% elif has_variable_fields %}''',
      r'''{% if field.value_check is defined %}
     {{ field.value_check }}
 {% endif %}
 {% endif %}
 {% endfor %}
-{% if variant.has_peek_byte %}''')
+{% elif has_variable_fields %}''')
 PY
 
 # A carrier of two fixed flags is compared on the lowest bit alone. Killed by

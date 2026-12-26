@@ -34,15 +34,17 @@
     {{ field.value_check }}
 {%- endif %}
 {% endmacro %}
-{#- The body of the decode of a codec laid out by position whose last field
-    is a byte string: every field before it at its constant offset from the
-    frame's start, then the bytes that field says. `lent` is false for the
-    decode into the value that owns its bytes, which copies them into its
-    array, and true for the decode that borrows (docs/adr/0111, amendment of
-    2026-12-08, "a C11 decode lends the byte string it reads"), which aims the
-    member's view at them where the cursor read them. The view has no array,
-    so it holds no capacity a deployment gives one (docs/adr/0077 §7), and
-    what it refuses is the frame's own rules alone. #}
+{#- What the decode of a codec laid out by position whose last field is a byte
+    string reads of its fields, and the cursor moved past them: every field
+    before it at its constant offset from the frame's start, then the bytes
+    that field says. A codec whose variant follows its fields reads them so
+    too, and answers a capacity it is past once its arm is read. `lent` is
+    false for the decode into the value that owns its bytes, which copies them
+    into its array, and true for the decode that borrows (docs/adr/0111,
+    amendment of 2026-12-08, "a C11 decode lends the byte string it reads"),
+    which aims the member's view at them where the cursor read them. The view
+    has no array, so it holds no capacity a deployment gives one (docs/adr/0077
+    §7), and what it refuses is the frame's own rules alone. #}
 {% macro decode_by_position(lent) %}
     size_t _frame_len = sce_forge_cursor_remaining(cursor);
 {% if min_bytes > 0 %}
@@ -108,11 +110,10 @@
 {{ decode_field(field) }}
 {% endif %}
 {% endfor %}
-{% if c11_over and not lent %}
+{% if c11_over and not lent and not has_variant %}
     if (_over) return SCE_FORGE_CODEC_CAPACITY_EXCEEDED;
 {% endif %}
     if (!sce_forge_cursor_advance(cursor, _consumed)) return SCE_FORGE_CODEC_NEED_MORE_BYTES;
-    return SCE_FORGE_CODEC_OK;
 {%- endmacro %}
 {{ sce_map.source_marker(source_location, "c", module_level=true, symbol_artifact=sce_artifact.forge_body) }}
 
@@ -498,11 +499,10 @@ static inline sce_forge_codec_status_t {{ c_decode_func }}(sce_forge_cursor_t *c
 {% endif %}
 {% endif %}
 {% endfor %}
-{% if variant.has_peek_byte %}
-    {{ variant.peek_byte_decode_stmt }}
-{% endif %}
-{% else %}
-{% if fields %}
+{% elif has_variable_fields %}
+    /* Decode the prefix laid out by position, whose last field is a byte string. */
+{{ decode_by_position(false) }}
+{% elif fields %}
     /* Decode fixed prefix (RFC §synth-5-B variant: fields before tag suffix). */
     const uint8_t *raw = sce_forge_cursor_peek(cursor, {{ c_min_bytes_macro }});
     if (raw == NULL) return SCE_FORGE_CODEC_NEED_MORE_BYTES;
@@ -511,6 +511,10 @@ static inline sce_forge_codec_status_t {{ c_decode_func }}(sce_forge_cursor_t *c
 {% endfor %}
     if (!sce_forge_cursor_advance(cursor, {{ c_min_bytes_macro }})) return SCE_FORGE_CODEC_NEED_MORE_BYTES;
 {% endif %}
+{# A peeked tag is the byte after the fields before the variant, however they
+   were read. #}
+{% if variant.has_peek_byte %}
+    {{ variant.peek_byte_decode_stmt }}
 {% endif %}
     /* Dispatch on the tag field; each arm decodes its body codec from
      * the cursor. The default arm (when declared) carries the runtime
@@ -640,6 +644,7 @@ static inline sce_forge_codec_status_t {{ c_decode_func }}(sce_forge_cursor_t *c
      * length-ref entry codecs now decode-iterably from a shared
      * cursor without each entry eating the next entry's bytes. */
 {{ decode_by_position(false) }}
+    return SCE_FORGE_CODEC_OK;
 {% else %}
     const uint8_t *raw = sce_forge_cursor_peek(cursor, {{ c_min_bytes_macro }});
     if (raw == NULL) return SCE_FORGE_CODEC_NEED_MORE_BYTES;
@@ -793,6 +798,7 @@ static inline sce_forge_codec_status_t {{ c_decode_borrowed_func }}(sce_forge_cu
 {{ flag_input_unused_suppress }}
 {% endif %}
 {{ decode_by_position(true) }}
+    return SCE_FORGE_CODEC_OK;
 }
 
 {% endif %}

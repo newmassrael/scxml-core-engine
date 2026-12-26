@@ -35,6 +35,45 @@
 	{{ field.fixed_check }}
 {%- endif %}
 {% endmacro %}
+{#- The fields of a codec laid out by position whose last is a byte string: each
+    read into a local of its name off the frame, which the cursor still holds.
+    A codec whose variant follows them reads them so too. #}
+{% macro read_by_position() %}
+	frameLen := cursor.Remaining()
+{% if min_bytes > 0 %}
+	if frameLen < {{ min_bytes }} {
+		return nil, codec.ErrNeedMoreBytes
+	}
+{% endif %}
+	raw, err := cursor.PeekSlice(frameLen)
+	if err != nil {
+		return nil, err
+	}
+{% for field in fields %}
+{{ "" if loop.first else "\n" }}{{ decode_field(field) }}
+{%- endfor %}
+{%- endmacro %}
+{#- The cursor moved past what `read_by_position` read. #}
+{% macro advance_by_position() %}
+{% if has_tail_fields %}
+	// A tail field runs to the end of the frame, so the frame is consumed whole.
+{% else %}
+	// The bytes it read and no more (RFC §synth-5-B B3, as the Rust decode
+	// does): the end of the last length-ref field, at least the fixed fields'
+	// bytes, so that a codec holding this one as a body, an entry or an arm
+	// decodes on after it. Each end is an argument of `max`, where gofmt
+	// spells it as the guard above does.
+	consumed := {{ min_bytes }}
+{% for field in fields %}
+{% if field.length_ref_end is defined %}
+	consumed = max(consumed, {{ field.length_ref_end }})
+{% endif %}
+{% endfor %}
+{% endif %}
+	if err := cursor.Advance({{ "frameLen" if has_tail_fields else "consumed" }}); err != nil {
+		return nil, err
+	}
+{%- endmacro %}
 {{ sce_map.source_marker(source_location, "go", module_level=true, symbol_artifact=sce_artifact.forge_body) }}
 
 // SCE Forge: Auto-generated from Extended SCXML (sce:kind="codec")
@@ -197,11 +236,11 @@ func Decode{{ struct_name }}(cursor *codec.SceCursor{{ params_after_first_arg }}
 {% endif %}
 {% endif %}
 {% endfor %}
-{% if variant.has_peek_byte %}
-	{{ variant.peek_byte_decode_stmt }}
-{% endif %}
-{% else %}
-{% if fields %}
+{% elif has_variable_fields %}
+	// Decode the prefix laid out by position, whose last field is a byte string.
+{{ read_by_position() }}
+{{ advance_by_position() }}
+{% elif fields %}
 	// Decode fixed prefix (RFC §synth-5-B variant: fields before tag suffix).
 	raw, err := cursor.PeekSlice({{ min_bytes }})
 	if err != nil {
@@ -214,6 +253,10 @@ func Decode{{ struct_name }}(cursor *codec.SceCursor{{ params_after_first_arg }}
 		return nil, err
 	}
 {% endif %}
+{# A peeked tag is the byte after the fields before the variant, however they
+   were read. #}
+{% if variant.has_peek_byte %}
+	{{ variant.peek_byte_decode_stmt }}
 {% endif %}
 {% if go_source and go_source.decoded %}
 {{ go_source.decoded }}
@@ -316,19 +359,7 @@ func Decode{{ struct_name }}(cursor *codec.SceCursor{{ params_after_first_arg }}
 {% endif %}
 	}, nil
 {% elif has_variable_fields %}
-	frameLen := cursor.Remaining()
-{% if min_bytes > 0 %}
-	if frameLen < {{ min_bytes }} {
-		return nil, codec.ErrNeedMoreBytes
-	}
-{% endif %}
-	raw, err := cursor.PeekSlice(frameLen)
-	if err != nil {
-		return nil, err
-	}
-{% for field in fields %}
-{{ decode_field(field) }}
-{% endfor %}
+{{ read_by_position() }}
 {% if go_source and go_source.decoded %}
 {{ go_source.decoded }}
 {% endif %}
@@ -342,27 +373,7 @@ func Decode{{ struct_name }}(cursor *codec.SceCursor{{ params_after_first_arg }}
 {% endfor %}
 {% endif %}
 	}
-{% if has_tail_fields %}
-	// A tail field runs to the end of the frame, so the frame is consumed whole.
-	if err := cursor.Advance(frameLen); err != nil {
-		return nil, err
-	}
-{% else %}
-	// The bytes it read and no more (RFC §synth-5-B B3, as the Rust decode
-	// does): the end of the last length-ref field, at least the fixed fields'
-	// bytes, so that a codec holding this one as a body, an entry or an arm
-	// decodes on after it. Each end is an argument of `max`, where gofmt
-	// spells it as the guard above does.
-	consumed := {{ min_bytes }}
-{% for field in fields %}
-{% if field.length_ref_end is defined %}
-	consumed = max(consumed, {{ field.length_ref_end }})
-{% endif %}
-{% endfor %}
-	if err := cursor.Advance(consumed); err != nil {
-		return nil, err
-	}
-{% endif %}
+{{ advance_by_position() }}
 	return value, nil
 {% else %}
 	raw, err := cursor.PeekSlice({{ min_bytes }})

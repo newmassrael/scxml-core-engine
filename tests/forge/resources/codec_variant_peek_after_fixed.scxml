@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SCE Forge conformance: a peeked variant after fields of fixed size. Every
+     field before the variant lies at the byte it names, so they are read at
+     their bytes, and the byte peeked for the tag is the one after them.
+
+     Wire shape:
+       byte 0         : header, a flags carrier no element of the codec reads
+       bytes 1 and 2  : seq, uint16 big-endian
+       byte 3, peeked : the header of the arm's body, whose bit 0 names the arm
+       arm body bytes : whatever the arm's codec consumes, byte 3 its first -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_variant_peek_after_fixed">
+  <sce:import src="codec_peek_arm_a.scxml" kind="codec" as="codec_peek_arm_a"/>
+  <sce:import src="codec_peek_arm_b.scxml" kind="codec" as="codec_peek_arm_b"/>
+  <datamodel>
+    <sce:flags id="header" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="urgent" bit="7"/>
+    </sce:flags>
+    <sce:field id="seq" sce:type="uint16" sce:byte="1" sce:bit-size="16"/>
+    <sce:variant tag="peek.kind">
+      <sce:peek-byte id="peek" sce:type="uint8">
+        <sce:flag name="kind" bit="0" width="1"/>
+      </sce:peek-byte>
+      <sce:arm value="0x00" type="codec_peek_arm_a" default="true"/>
+      <sce:arm value="0x01" type="codec_peek_arm_b"/>
+    </sce:variant>
+  </datamodel>
+</scxml>

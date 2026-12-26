@@ -261,11 +261,7 @@
 {% endif %}
 {% endif %}
 {% endfor %}
-{% if variant.has_peek_byte %}
-        {{ variant.peek_byte_decode_stmt }}
-{% endif %}
-{% else %}
-{% if wire_fields %}
+{% elif wire_fields %}
         // Decode fixed prefix (RFC §synth-5-B variant primitive: fields
         // sit before the variant suffix on the wire).
         let raw = {{ head_take }};
@@ -273,6 +269,10 @@
 {{ decode_field(field, view_decode) }}
 {% endfor %}
 {% endif %}
+{# A peeked tag is the byte after the fields before the variant, however they
+   were read. #}
+{% if variant.has_peek_byte %}
+        {{ variant.peek_byte_decode_stmt }}
 {% endif %}
 {# docs/adr/0072: in a build that leaves out every other arm, the variant enum
    has one variant and the `if let` that reads into it always matches, as the

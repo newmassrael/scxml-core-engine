@@ -5093,6 +5093,39 @@ FIXTURES = {
         ],
         "the tag is a flag of the arm's own first byte, read without moving past it.",
     ),
+    "codec_variant_peek_after_fixed": Fixture(
+        [
+            ({"header": 0x00, "seq": 0x1234,
+              "body": {"arm": "codec_peek_arm_a", "body": {"header": 0x00, "payload": 5}}},
+             "arm a: its header's kind is clear, after three bytes the codec holds itself"),
+            ({"header": 0x80, "seq": 1,
+              "body": {"arm": "codec_peek_arm_b", "body": {"header": 0x01, "payload": 0x5678}}},
+             "arm b: its header's kind is set"),
+            ({"header": 0x01, "seq": 0xFFFF,
+              "body": {"arm": "codec_peek_arm_a", "body": {"header": 0xFE, "payload": 0}}},
+             "bit 0 of the codec's own first byte set, which is no tag: arm a, by its header"),
+            ({"header": 0x00, "seq": 0,
+              "body": {"arm": "codec_peek_arm_b", "body": {"header": 0xFF, "payload": 0}}},
+             "bit 0 of the codec's own first byte clear: arm b, by its header"),
+        ],
+        "fields of fixed size before a peeked variant: each is read at its byte, and the tag "
+        "off the byte after the last of them.",
+    ),
+    "codec_variant_after_counted": Fixture(
+        [
+            ({"header": 0x00, "label": [],
+              "body": {"arm": "codec_peek_arm_a", "body": {"header": 0x00, "payload": 5}}},
+             "arm a after no byte of label"),
+            ({"header": 0x81, "label": [0xAA],
+              "body": {"arm": "codec_peek_arm_b", "body": {"header": 0x01, "payload": 0x1234}}},
+             "arm b after one, which its body does not begin with"),
+            ({"header": 0x7E, "label": list(range(1, 9)),
+              "body": {"arm": "codec_peek_arm_a", "body": {"header": 0xFE, "payload": 0xFF}}},
+             "arm a after a label at its bound"),
+        ],
+        "a byte string whose length a field states before a variant: the arm's body begins "
+        "where the byte string ends.",
+    ),
     "codec_zenoh_request": Fixture(
         [
             ({"header": 0x1C, "rid": 1, "keyexpr": {"id": 5, "suffix": None}, "extensions": None,

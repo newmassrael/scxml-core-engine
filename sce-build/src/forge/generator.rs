@@ -22804,26 +22804,15 @@ fn render_codec(
         };
         variant_obj.insert("has_peek_byte".into(), peek_mode.into());
         variant_obj.insert("peek_byte_decode_stmt".into(), peek_byte_decode_stmt.into());
-        // Streaming-prefix variant: own-field variants
-        // whose prefix mixes the carrier byte with VLE / length-ref /
-        // present-if / tlv-chain / embed / repeat / string fields need
-        // the streaming decode path (per-field `present_if_decode_stmt`
-        // / `tlv_chain_decode_stmt` / etc.) instead of the fixed-prefix
-        // peek-then-advance shape. Peek-byte mode always uses the
-        // streaming path; own-field variants without streaming prefix
-        // fields stay on the fixed-prefix path so existing variant
-        // goldens (codec_zenoh_declaration / codec_zenoh_push /
-        // codec_zenoh_ext_entry / codec_init_syn_envelope /
-        // codec_transport_envelope / codec_variant_dispatch) remain
-        // byte-stable. First consumer = codec_zenoh_oam (header carrier
-        // + VLE u16 id + Z-gated tlv-chain + variant body on
-        // header.enc).
-        // `needs_streaming_path` already rolls up every streaming-forcing
-        // condition (present-if / VLE / repeat / tlv-chain / embed / string)
-        // plus a variable prefix field followed by another prefix field —
-        // the variant-prefix form of the positional-layout bug. Peek-byte
-        // mode forces streaming independently of the prefix fields.
-        let has_streaming_prefix = peek_mode || needs_streaming_path;
+        // The fields before a variant are read and written as the codec's
+        // layout says, whether its tag is a field of them or a byte peeked
+        // after them: in turn (per-field `present_if_decode_stmt` /
+        // `tlv_chain_decode_stmt` / etc.) where the layout needs the
+        // streaming path, and at their bytes where it does not. Only the path
+        // the layout takes has its statements made above, so a prefix read by
+        // the other would be a prefix not read at all. A peeked variant after
+        // no field has no prefix to read either way.
+        let has_streaming_prefix = needs_streaming_path || (peek_mode && m.fields.is_empty());
         variant_obj.insert("has_streaming_prefix".into(), has_streaming_prefix.into());
         ctx.insert("has_variant".into(), true.into());
         ctx.insert("variant".into(), serde_json::Value::Object(variant_obj));

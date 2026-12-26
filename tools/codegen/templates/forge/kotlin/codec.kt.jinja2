@@ -31,6 +31,37 @@
             {{ field.fixed_check }}
 {%- endif %}
 {% endmacro %}
+{#- The fields of a codec laid out by position whose last is a byte string: each
+    read into a local of its name off the frame, which the cursor still holds.
+    A codec whose variant follows them reads them so too. #}
+{% macro read_by_position() %}
+            val frameLen = cursor.remaining()
+{% if min_bytes > 0 %}
+            if (frameLen < {{ min_bytes }}) return Decoded.Refused(CodecError.NeedMoreBytes)
+{% endif %}
+            val raw = cursor.peekSlice(frameLen) ?: return Decoded.Refused(CodecError.NeedMoreBytes)
+{% for field in fields %}
+{{ "" if loop.first else "\n" }}{{ decode_field(field) }}
+{%- endfor %}
+{%- endmacro %}
+{#- The cursor moved past what `read_by_position` read. #}
+{% macro advance_by_position() %}
+{% if has_tail_fields %}
+            // A tail field runs to the end of the frame, so the frame is consumed whole.
+{% else %}
+            // The bytes it read and no more (RFC §synth-5-B B3, as the Rust decode
+            // does): the end of the last length-ref field, at least the fixed
+            // fields' bytes, so that a codec holding this one as a body, an entry
+            // or an arm decodes on after it.
+            var _consumed = {{ min_bytes }}
+{% for field in fields %}
+{% if field.length_ref_end is defined %}
+            if ({{ field.length_ref_end }} > _consumed) _consumed = {{ field.length_ref_end }}
+{% endif %}
+{% endfor %}
+{% endif %}
+            if (!cursor.advance({{ "frameLen" if has_tail_fields else "_consumed" }})) return Decoded.Refused(CodecError.NeedMoreBytes)
+{%- endmacro %}
 {{ sce_map.source_marker(source_location, "kotlin", module_level=true, symbol_artifact=sce_artifact.forge_body) }}
 
 // SCE Forge: Auto-generated from Extended SCXML (sce:kind="codec")
@@ -436,11 +467,11 @@ data class {{ struct_name }}(
 {% endif %}
 {% endif %}
 {% endfor %}
-{% if variant.has_peek_byte %}
-            {{ variant.peek_byte_decode_stmt }}
-{% endif %}
-{% else %}
-{% if fields %}
+{% elif has_variable_fields %}
+            // Decode the prefix laid out by position, whose last field is a byte string.
+{{ read_by_position() }}
+{{ advance_by_position() }}
+{% elif fields %}
             // Decode fixed prefix (RFC §synth-5-B variant: fields before tag suffix).
             val raw = cursor.peekSlice({{ min_bytes }}) ?: return Decoded.Refused(CodecError.NeedMoreBytes)
 {% for field in fields %}
@@ -448,6 +479,10 @@ data class {{ struct_name }}(
 {% endfor %}
             if (!cursor.advance({{ min_bytes }})) return Decoded.Refused(CodecError.NeedMoreBytes)
 {% endif %}
+{# A peeked tag is the byte after the fields before the variant, however they
+   were read. #}
+{% if variant.has_peek_byte %}
+            {{ variant.peek_byte_decode_stmt }}
 {% endif %}
             // Dispatch on the tag field; each arm decodes its body codec
             // from the cursor. The default arm (when declared) carries
@@ -533,30 +568,8 @@ data class {{ struct_name }}(
                 )
             )
 {% elif has_variable_fields %}
-            val frameLen = cursor.remaining()
-{% if min_bytes > 0 %}
-            if (frameLen < {{ min_bytes }}) return Decoded.Refused(CodecError.NeedMoreBytes)
-{% endif %}
-            val raw = cursor.peekSlice(frameLen) ?: return Decoded.Refused(CodecError.NeedMoreBytes)
-{% for field in fields %}
-{{ decode_field(field) }}
-{% endfor %}
-{% if has_tail_fields %}
-            // A tail field runs to the end of the frame, so the frame is consumed whole.
-            if (!cursor.advance(frameLen)) return Decoded.Refused(CodecError.NeedMoreBytes)
-{% else %}
-            // The bytes it read and no more (RFC §synth-5-B B3, as the Rust decode
-            // does): the end of the last length-ref field, at least the fixed
-            // fields' bytes, so that a codec holding this one as a body, an entry
-            // or an arm decodes on after it.
-            var _consumed = {{ min_bytes }}
-{% for field in fields %}
-{% if field.length_ref_end is defined %}
-            if ({{ field.length_ref_end }} > _consumed) _consumed = {{ field.length_ref_end }}
-{% endif %}
-{% endfor %}
-            if (!cursor.advance(_consumed)) return Decoded.Refused(CodecError.NeedMoreBytes)
-{% endif %}
+{{ read_by_position() }}
+{{ advance_by_position() }}
             // Construct in the `return` (no intermediate local) so a field
             // literally named `value` cannot shadow a result-struct local.
             return Decoded.Ok(

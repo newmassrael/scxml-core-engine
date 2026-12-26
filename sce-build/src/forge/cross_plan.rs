@@ -505,11 +505,7 @@ impl Printer {
         }
         let layout = Layout::of(node, self.demands.get(&model.name))?;
         let mut code = Vec::new();
-        let peek = model
-            .variant
-            .as_ref()
-            .is_some_and(|v| v.peek_byte.is_some());
-        if model.positional_layout_is_valid() && !peek {
+        if model.positional_layout_is_valid() {
             let head = u64::from(model.min_frame_bytes());
             if head > 0 {
                 code.extend(instruction(TAKE, &[], &[], &[head]));
@@ -1054,12 +1050,8 @@ fn least(
         };
         contents.insert(f.id.clone(), content);
     }
-    let peek = model
-        .variant
-        .as_ref()
-        .is_some_and(|v| v.peek_byte.is_some());
     let mut out = Vec::new();
-    if model.positional_layout_is_valid() && !peek {
+    if model.positional_layout_is_valid() {
         let mut head = vec![0u8; model.min_frame_bytes() as usize];
         for f in &model.fields {
             let Some(span) = BitSpan::of(f, model.default_endian) else {
@@ -1541,6 +1533,45 @@ mod tests {
         // The head of one byte, its length picked, the bytes it counts and one.
         assert_eq!(ops(&program, at), [TAKE, PICK, SKIP, END]);
         assert_eq!(program.words[at + 3 + 3 + 1], 1, "the addend is +1");
+    }
+
+    /// The fields before a variant are crossed where they lie, a byte none of
+    /// them holds among them, whether the variant's tag is one of them or the
+    /// byte peeked after them: the encode writes them so.
+    #[test]
+    fn the_fields_before_a_peeked_variant_are_crossed_at_their_bytes() {
+        let arm = |name: &str, kind: &str| {
+            codec(
+                name,
+                "",
+                &format!(
+                    r#"<sce:flags id="header" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+                         <sce:flag name="kind" bit="0" width="1" value="{kind}"/>
+                       </sce:flags>"#
+                ),
+                Vec::new(),
+            )
+        };
+        let holder = codec(
+            "holder",
+            r#"<sce:import src="clear.scxml" kind="codec" as="clear"/>
+               <sce:import src="set.scxml" kind="codec" as="set"/>"#,
+            r#"<sce:field id="number" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+               <sce:field id="seq" sce:type="uint16" sce:byte="2" sce:bit-size="16"/>
+               <sce:variant tag="peek.kind">
+                 <sce:peek-byte id="peek" sce:type="uint8">
+                   <sce:flag name="kind" bit="0" width="1"/>
+                 </sce:peek-byte>
+                 <sce:arm value="0x00" type="clear" default="true"/>
+                 <sce:arm value="0x01" type="set"/>
+               </sce:variant>"#,
+            vec![("clear", arm("clear", "0x00")), ("set", arm("set", "0x01"))],
+        );
+        let program = program(&[&holder]).expect("it crosses");
+        let at = program.routine("holder").expect("it has a routine");
+        assert_eq!(ops(&program, at), [TAKE, VARIANT, END]);
+        assert_eq!(program.words[at + 1], 4, "the head is the four bytes");
+        assert_eq!(least_frame(&holder, None), Ok(vec![0x00; 5]));
     }
 
     #[test]
