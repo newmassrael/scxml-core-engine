@@ -14,7 +14,7 @@ name: C++ suites, thread-safe, under ThreadSanitizer
 # ## Duration
 #
 # STAND-IN: the lane has no run of its own yet. `LANES` in
-# `sce-build/tests/ci_supersession_policy.rs` borrows `w3c-tests.yml`'s
+# `sce-repository-tests/tests/ci_supersession_policy.rs` borrows `w3c-tests.yml`'s
 # 70.0 min median, the nearest lane: the same label built and run, without
 # ThreadSanitizer, over six shards. This lane builds it in one job, each unit
 # slower under ThreadSanitizer, and adds integration_tests, so the real figure

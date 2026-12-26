@@ -27,8 +27,8 @@
 # fewer names than rows means the sweep stopped reading rather than found the
 # file clean.
 
-mutation_tests -p sce-build --test lowering_decision_ledger
-mutation_targets sce-build/tests/lowering_decision_ledger.rs
+mutation_tests -p sce-repository-tests --test lowering_decision_ledger
+mutation_targets sce-repository-tests/tests/lowering_decision_ledger.rs
 # Read at run time rather than compiled in: the ledger is a table inside a
 # document the test opens by path.
 mutation_runtime_targets docs/SCE_LUA_TRANSLATION_SEAM.md
@@ -40,7 +40,7 @@ edit("docs/SCE_LUA_TRANSLATION_SEAM.md",
 PY
 
 mutation_case "the prose sweep reads outside the backticks and finds nothing" <<'PY'
-edit("sce-build/tests/lowering_decision_ledger.rs",
+edit("sce-repository-tests/tests/lowering_decision_ledger.rs",
      "for span in line.split('`').skip(1).step_by(2) {",
      "for span in line.split('`').skip(2).step_by(2) {")
 PY

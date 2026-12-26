@@ -113,7 +113,7 @@ fi
 #
 # The second side was missing, and the shape of the loss is the one this gate
 # exists to stop. Measured 2026-08-17 on this corpus: a change to
-# `sce-build/tests/mutation_rounds_selection.rs` — the file holding every
+# `sce-repository-tests/tests/mutation_rounds_selection.rs` — the file holding every
 # assertion that makes those ten cases CAUGHT — selected 0 of 30 casefiles, and
 # so did a change to the casefile itself. Weaken the test and its cases keep
 # reporting the verdict they last earned, until somebody runs the corpus whole.

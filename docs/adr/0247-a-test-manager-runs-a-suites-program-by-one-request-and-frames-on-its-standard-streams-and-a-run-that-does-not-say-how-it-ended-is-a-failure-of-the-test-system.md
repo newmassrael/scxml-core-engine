@@ -9,8 +9,9 @@
 - Scope: the wire schemas `schemas/sce-test-run-request.v1.schema.json` and
   `schemas/sce-test-run-frame.v1.schema.json` (new) and their rows of `SCE_WIRE_CONTRACTS.md`; the exchanges
   `sce-build/tests/fixtures/test_run_exchanges/` and the test that holds them,
-  `sce-build/tests/a_test_run_exchange_is_held_to_its_wire_schemas.rs`; and, as the steps of "Order" land, the `main`
-  of a generated suite, the system adapter of each runtime, the documents of a suite and one example of a manager.
+  `sce-repository-tests/tests/a_test_run_exchange_is_held_to_its_wire_schemas.rs`; and, as the steps of "Order" land,
+  the `main` of a generated suite, the system adapter of each runtime, the documents of a suite and one example of a
+  manager.
 - Amends, as the steps below land (each amended document gains an "Amended by: ADR 0247" line):
   `docs/SCE_TEST_PROFILE.md` §5.2 (P13), §11.6, §11.7, §11.8, §12.4 and §12.5; `docs/SCE_TTCN3_LANE.md` §4; ADR 0091
   section 4 (what the verdict `error` records) and its amendment of 2026-12-25 (the stop and the sink); ADR 0102

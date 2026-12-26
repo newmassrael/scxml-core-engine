@@ -12,8 +12,8 @@
 # does not, and the failure surfaces as an unrelated test's `init()` returning
 # false — measured 2026-08-12, on six ports of which one had actually collided.
 
-mutation_tests -p sce-build --features cli --test fixed_test_ports
-mutation_targets sce-build/tests/fixed_test_ports.rs
+mutation_tests -p sce-repository-tests --test fixed_test_ports
+mutation_targets sce-repository-tests/tests/fixed_test_ports.rs
 mutation_runtime_targets tests/CMakeLists.txt
 
 # ── A port back inside the range ───────────────────────────────────
@@ -27,7 +27,7 @@ PY
 # ── The check itself ───────────────────────────────────────────────
 
 mutation_case "the range comparison is inverted, so only safe ports are reported" <<'PY'
-edit("sce-build/tests/fixed_test_ports.rs",
+edit("sce-repository-tests/tests/fixed_test_ports.rs",
      ".filter(|(_, p)| (lo..=hi).contains(p))",
      ".filter(|(_, p)| !(lo..=hi).contains(p))")
 PY
@@ -37,13 +37,13 @@ PY
 # commented `# set(...)` already fails the anchored prefix. The mechanism that
 # actually keeps prose out is the anchor, so that is what gets broken here.
 mutation_case "the scan looks anywhere in the line, so prose counts as a declaration" <<'PY'
-edit("sce-build/tests/fixed_test_ports.rs",
+edit("sce-repository-tests/tests/fixed_test_ports.rs",
      'let Some(rest) = line.trim_start().strip_prefix("set(SCE_TEST_") else {\n            continue;\n        };',
      'let Some(rest) = line.split_once("set(SCE_TEST_").map(|(_, r)| r) else {\n            continue;\n        };')
 PY
 
 mutation_case "the scan matches nothing and every port reads as safe" <<'PY'
-edit("sce-build/tests/fixed_test_ports.rs",
+edit("sce-repository-tests/tests/fixed_test_ports.rs",
      'line.trim_start().strip_prefix("set(SCE_TEST_")',
      'line.trim_start().strip_prefix("set(NOTHING_MATCHES_THIS")')
 PY

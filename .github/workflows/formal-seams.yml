@@ -27,7 +27,7 @@ name: Formal Seams
 #
 # ## Duration
 #
-# STAND-IN in `LANES` of `sce-build/tests/ci_supersession_policy.rs`: the lane
+# STAND-IN in `LANES` of `sce-repository-tests/tests/ci_supersession_policy.rs`: the lane
 # has no run of its own yet. The judge alone took 1400 s on a build machine
 # (2026-12-02), one core busy, beside the generator's build and the install of
 # the nightly, so the row reads a 30.0 min median until the lane has 25 runs of

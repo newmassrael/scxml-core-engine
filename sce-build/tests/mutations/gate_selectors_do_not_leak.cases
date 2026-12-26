@@ -28,9 +28,9 @@
 # Anchors are literal slices of the source; an edit that moves one is reported
 # INCONCLUSIVE with the anchor quoted, never as a pass.
 
-mutation_tests -p sce-build --test gate_selectors_do_not_leak
-mutation_targets sce-build/tests/common/gate_selectors.rs
-mutation_runtime_targets sce-build/tests/mutation_rounds_selection.rs
+mutation_tests -p sce-repository-tests --test gate_selectors_do_not_leak
+mutation_targets sce-repository-tests/src/gate_selectors.rs
+mutation_runtime_targets sce-repository-tests/tests/mutation_rounds_selection.rs
 
 # ── The original defect, restored exactly ──────────────────────────
 #
@@ -39,7 +39,7 @@ mutation_runtime_targets sce-build/tests/mutation_rounds_selection.rs
 # noticed this, the probe would be decoration; both must red.
 
 mutation_case "the builder clears all but the last selector" <<'PY'
-edit("sce-build/tests/common/gate_selectors.rs",
+edit("sce-repository-tests/src/gate_selectors.rs",
      """    for name in mutation_rounds_selectors() {
         cmd.env_remove(name);
     }""",
@@ -55,7 +55,7 @@ PY
 # the tools it shells out to.
 
 mutation_case "the builder empties the environment instead" <<'PY'
-edit("sce-build/tests/common/gate_selectors.rs",
+edit("sce-repository-tests/src/gate_selectors.rs",
      """    let mut cmd = Command::new("bash");
     for name in mutation_rounds_selectors() {""",
      """    let mut cmd = Command::new("bash");
@@ -69,7 +69,7 @@ PY
 # Clearing it is a rule kept alive by its own explanation.
 
 mutation_case "the derivation stops stripping comments" <<'PY'
-edit("sce-build/tests/common/gate_selectors.rs",
+edit("sce-repository-tests/src/gate_selectors.rs",
      """        .filter(|line| !line.trim_start().starts_with('#'))
         .collect();""",
      """        .collect();""")
@@ -78,7 +78,7 @@ PY
 # ── A derivation that cannot tell a local from a selector ──────────
 
 mutation_case "the derivation counts the script's own locals" <<'PY'
-edit("sce-build/tests/common/gate_selectors.rs",
+edit("sce-repository-tests/src/gate_selectors.rs",
      """    if !text.starts_with("SCE_") {
         return None;
     }""",
@@ -93,7 +93,7 @@ PY
 # caller ever sets, and every site clears a ghost.
 
 mutation_case "the scan drops the name boundary" <<'PY'
-edit("sce-build/tests/common/gate_selectors.rs",
+edit("sce-repository-tests/src/gate_selectors.rs",
      "        if starts_a_name && end > i + 4 {",
      "        if starts_a_name || end > i + 4 {")
 PY
@@ -110,7 +110,7 @@ PY
 # that matches two places mutates whichever comes first.
 
 mutation_case "a call site builds a bare bash again" <<'PY'
-edit("sce-build/tests/mutation_rounds_selection.rs",
+edit("sce-repository-tests/tests/mutation_rounds_selection.rs",
      """fn selection_without_a_cmake_tree(changed: &[&str]) -> (bool, BTreeMap<String, String>, String) {
     let dir = gate_fixture();
     let changed_file = dir.path().join("changed.txt");

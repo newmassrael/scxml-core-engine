@@ -92,7 +92,7 @@ fn an_authors_name_never_decides_whether_the_generated_kotlin_of_a_kind_builds()
     else {
         return;
     };
-    let jar = common::kotlin::forge_runtime_jar(&kotlinc);
+    let jar = common::kotlin::forge_runtime_jar(&kotlinc, env!("CARGO_TARGET_TMPDIR"));
     run(&Native {
         label: "kotlin",
         language: Language::Kotlin,

@@ -28,7 +28,7 @@ name: Generator Reproduces
 # built. A source of the generator moves on four landings of ten, and one that
 # makes two builds differ is found by the night after it.
 #
-# STAND-IN in `LANES` of `sce-build/tests/ci_supersession_policy.rs`: the lane
+# STAND-IN in `LANES` of `sce-repository-tests/tests/ci_supersession_policy.rs`: the lane
 # has no run of its own yet. It compiles the generator twice from nothing, each
 # in up to four minutes on a build machine and slower on a hosted runner's four
 # cores, so the row reads a 20.0 min median until the lane has 25 runs of its

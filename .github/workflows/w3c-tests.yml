@@ -46,7 +46,7 @@ on:
 # COMMIT instead -- selection is by change set, and nothing re-selects it -- so
 # it starts its range at the last commit that reached a verdict.
 #
-# Held by `sce-build/tests/ci_supersession_policy.rs`, which classifies EVERY
+# Held by `sce-repository-tests/tests/ci_supersession_policy.rs`, which classifies EVERY
 # workflow in this directory and reds one nobody classified; the derivation and
 # the command that re-takes the measurement live there.
 #

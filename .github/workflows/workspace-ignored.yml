@@ -23,7 +23,7 @@ name: Workspace Ignored Tests
 # documents its tool renames) and once a week, for what those paths do not
 # name: the crates the tests compile beyond them.
 #
-# STAND-IN in `LANES` of `sce-build/tests/ci_supersession_policy.rs`: the lane
+# STAND-IN in `LANES` of `sce-repository-tests/tests/ci_supersession_policy.rs`: the lane
 # has no run of its own yet. It builds the Zenoh binding with upstream's client,
 # the server suite and sce-build's suite of the collision rule, then runs the
 # server at ten thousand sessions, so the row reads a 30.0 min median until the

@@ -23,7 +23,7 @@ name: CBOR Pin
 #
 # ## Duration
 #
-# STAND-IN in `LANES` of `sce-build/tests/ci_supersession_policy.rs`: the lane
+# STAND-IN in `LANES` of `sce-repository-tests/tests/ci_supersession_policy.rs`: the lane
 # has no run of its own yet. The action took 14 and 32 minutes on a build
 # machine, and a hosted runner has four cores and builds the generator, the
 # Rust conformance crate, the Kotlin driver and a Swift release package from a
@@ -45,6 +45,7 @@ on:
       - 'backends/rust/*/Cargo.toml'
       - 'sce-build-wasm/Cargo.toml'
       - 'sce-codegen-build/Cargo.toml'
+      - 'sce-repository-tests/Cargo.toml'
       - 'sce-revision/Cargo.toml'
       - 'sce-specs/Cargo.toml'
       - 'sce-ttcn3-validator/Cargo.toml'

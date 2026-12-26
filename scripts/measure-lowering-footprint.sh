@@ -16,7 +16,7 @@
 # The D1 ledger keeps the number as a MEASUREMENT rather than a remembered
 # figure by pinning the commit that still holds the subject: the
 # `swap-net-footprint` row's check is `retired-measurement:<sha>`, and
-# sce-build/tests/lowering_decision_ledger.rs requires that commit to still
+# sce-repository-tests/tests/lowering_decision_ledger.rs requires that commit to still
 # contain every departed file. Check it out and run this script there.
 #
 # `docs/SCE_LUA_TRANSLATION_SEAM.md` priced this as an ADDITION — the

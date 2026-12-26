@@ -22,7 +22,7 @@
 #
 # `-L c11` and `-LE c11` are exact complements, so the pair of gates covers the
 # registered set with no third list to keep current — that partition is
-# asserted below and pinned by `sce-build/tests/ctest_lane_partition.rs`. The
+# asserted below and pinned by `sce-repository-tests/tests/ctest_lane_partition.rs`. The
 # C++ W3C programs, one per test number, and the interactive suite carry the
 # label `w3c_cpp` and not `c11`, so they are in this half too: this gate runs
 # them with the rest of the tree, and `w3c-cpp` runs that label alone, as the

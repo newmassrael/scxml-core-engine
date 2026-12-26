@@ -6138,7 +6138,7 @@ namespaces in a user namespace and need no root"
     # full-suite run on `TransportRouter::init` while its own sibling
     # workers held 33837/36605/45821 — and all six fixed ports in this
     # file were in the range, so five of them were unlucky-not-yet
-    # rather than safe. `sce-build/tests/fixed_test_ports.rs` keeps
+    # rather than safe. `sce-repository-tests/tests/fixed_test_ports.rs` keeps
     # them out of it.
     set(SCE_TEST_CUSTOM_TCP_PORT "20821" CACHE STRING
         "TCP loopback port for the custom_tcp harness test (below the kernel ephemeral floor)")

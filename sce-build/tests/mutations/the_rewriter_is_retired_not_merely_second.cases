@@ -41,8 +41,8 @@
 # file while this tree holds none of them, plus the probe, kept and marked.
 # Three cases below aim at that check, one per way the pin can go false.
 
-mutation_tests -p sce-build --test lowering_decision_ledger
-mutation_targets sce-build/tests/lowering_decision_ledger.rs
+mutation_tests -p sce-repository-tests --test lowering_decision_ledger
+mutation_targets sce-repository-tests/tests/lowering_decision_ledger.rs
 # Read at run time, not compiled in: the gate opens the tree's C++ sources,
 # the ledger document, a CMake list and the retired probes, so a change to
 # any of them is invisible to a rebuild check.
@@ -113,13 +113,13 @@ PY
 # read nothing while still reporting success.
 
 mutation_case "the engine sweep is pointed at a directory that does not exist" <<'PY'
-edit("sce-build/tests/lowering_decision_ledger.rs",
+edit("sce-repository-tests/tests/lowering_decision_ledger.rs",
      'p.starts_with("sce/src/") || p.starts_with("sce/include/")',
      'p.starts_with("sce/srcs/") || p.starts_with("sce/includes/")')
 PY
 
 mutation_case "the sweep narrows back to the engine's own directories" <<'PY'
-edit("sce-build/tests/lowering_decision_ledger.rs",
+edit("sce-repository-tests/tests/lowering_decision_ledger.rs",
      '            .filter(|p| is_cpp_source(p))\n'
      '            .collect();\n'
      '        assert!(\n'
@@ -138,7 +138,7 @@ PY
 # judgement about C++. Anchored on the fragment `rustfmt` keeps on one line,
 # for the reason the Kotlin case now spells out.
 mutation_case "the C++ sweep is pointed at an extension nothing carries" <<'PY'
-edit("sce-build/tests/lowering_decision_ledger.rs",
+edit("sce-repository-tests/tests/lowering_decision_ledger.rs",
      '        Some("cpp" | "cc" | "cxx" | "h" | "hpp" | "c")\n',
      '        Some("cppx" | "ccx" | "cxxx" | "hx" | "hppx" | "cx")\n')
 PY
@@ -149,7 +149,7 @@ PY
 # Blind the control and the claim keeps reporting success over an unread tree.
 
 mutation_case "the control that proves the sweep reads goes blind" <<'PY'
-edit("sce-build/tests/lowering_decision_ledger.rs",
+edit("sce-repository-tests/tests/lowering_decision_ledger.rs",
      '            .filter(|p| read(p).contains(REWRITER))\n'
      '            .collect();\n'
      '        assert!(\n'
@@ -161,7 +161,7 @@ edit("sce-build/tests/lowering_decision_ledger.rs",
 PY
 
 mutation_case "an include with no call stops counting as reaching it" <<'PY'
-edit("sce-build/tests/lowering_decision_ledger.rs",
+edit("sce-repository-tests/tests/lowering_decision_ledger.rs",
      '    let raw: Vec<&str> = src.lines().collect();\n'
      '    code.lines().enumerate().any(|(n, line)| {',
      '    let raw: Vec<&str> = src.lines().collect();\n'
@@ -235,15 +235,15 @@ edit(PATH, pins[0], "`retired-measurement:00000000000000000000000000000000000000
 PY
 
 mutation_case "a departed path is claimed for a file that is still here" <<'PY'
-edit("sce-build/tests/lowering_decision_ledger.rs",
+edit("sce-repository-tests/tests/lowering_decision_ledger.rs",
      '    "tests/benchmarks/EcmaLoweringPerCallBenchmark.cpp",',
      '    "sce/src/scripting/LuaEngine.cpp",')
 PY
 
 mutation_case "the retired probe stops saying that it is retired" <<'PY'
 edit("scripts/measure-lowering-per-call.sh",
-     "# `retired-measurement:<sha>`, and sce-build/tests/lowering_decision_ledger.rs",
-     "# a pin recorded elsewhere, and sce-build/tests/lowering_decision_ledger.rs")
+     "# `retired-measurement:<sha>`, and sce-repository-tests/tests/lowering_decision_ledger.rs",
+     "# a pin recorded elsewhere, and sce-repository-tests/tests/lowering_decision_ledger.rs")
 PY
 
 # --- the KOTLIN half: the same claim, one language over --------------------
@@ -293,13 +293,13 @@ PY
 # exactly once in the file, and the extension set is what the case is aiming
 # at anyway.
 mutation_case "the Kotlin sweep is pointed at an extension nothing carries" <<'PY'
-edit("sce-build/tests/lowering_decision_ledger.rs",
+edit("sce-repository-tests/tests/lowering_decision_ledger.rs",
      '        Some("kt" | "kts")\n',
      '        Some("ktx" | "ktsx")\n')
 PY
 
 mutation_case "the control that proves the Kotlin sweep reads goes blind" <<'PY'
-edit("sce-build/tests/lowering_decision_ledger.rs",
+edit("sce-repository-tests/tests/lowering_decision_ledger.rs",
      '            .filter(|p| read(p).contains(REWRITER))\n'
      '            .collect();\n'
      '        assert!(\n'
@@ -324,7 +324,7 @@ PY
 # INCONCLUSIVE — a verdict that looks like a surviving mutation and is not one.
 # Measured 2026-08-30, on this very case.
 mutation_case "the Kotlin reader stops stripping comments" <<'PY'
-edit("sce-build/tests/lowering_decision_ledger.rs",
+edit("sce-repository-tests/tests/lowering_decision_ledger.rs",
      "fn reaches_rewriter_kt(src: &str) -> bool {\n"
      "    kotlin_code_only(src).contains(REWRITER)",
      "fn reaches_rewriter_kt(src: &str) -> bool {\n"
@@ -340,7 +340,7 @@ PY
 # move the subject, not to strengthen the assertion: a fixture asks the
 # question its shape decides.
 mutation_case "a raw string leaks its body into the code side" <<'PY'
-edit("sce-build/tests/lowering_decision_ledger.rs",
+edit("sce-repository-tests/tests/lowering_decision_ledger.rs",
      '        if c == \'"\' && bytes.get(i + 1) == Some(&\'"\') && bytes.get(i + 2) == Some(&\'"\') {\n'
      '            out.push_str("\\"\\"\\"");',
      '        if false {\n'
@@ -348,7 +348,7 @@ edit("sce-build/tests/lowering_decision_ledger.rs",
 PY
 
 mutation_case "a nested block comment closes at the first terminator" <<'PY'
-edit("sce-build/tests/lowering_decision_ledger.rs",
+edit("sce-repository-tests/tests/lowering_decision_ledger.rs",
      "                if bytes[i] == '/' && bytes.get(i + 1) == Some(&'*') {\n"
      "                    depth += 1;\n"
      "                    i += 2;\n"
@@ -372,7 +372,7 @@ PY
 # name. These three attack the reader that makes the third reading possible.
 
 mutation_case "the detector reading strips string literals too" <<'PY'
-edit("sce-build/tests/lowering_decision_ledger.rs",
+edit("sce-repository-tests/tests/lowering_decision_ledger.rs",
      """fn kotlin_outside_comments(src: &str) -> String {
     kotlin_text(src, false)
 }""",
@@ -382,7 +382,7 @@ edit("sce-build/tests/lowering_decision_ledger.rs",
 PY
 
 mutation_case "the detector is looked for in raw text, comments and all" <<'PY'
-edit("sce-build/tests/lowering_decision_ledger.rs",
+edit("sce-repository-tests/tests/lowering_decision_ledger.rs",
      """            .filter(|p| kotlin_outside_comments(&read(p)).contains(REWRITER))
             .collect();""",
      """            .filter(|p| read(p).contains(REWRITER))
@@ -390,7 +390,7 @@ edit("sce-build/tests/lowering_decision_ledger.rs",
 PY
 
 mutation_case "the detector reading keeps the comments as well" <<'PY'
-edit("sce-build/tests/lowering_decision_ledger.rs",
+edit("sce-repository-tests/tests/lowering_decision_ledger.rs",
      """        // Line comment.
         if c == '/' && bytes.get(i + 1) == Some(&'/') {
             while i < bytes.len() && bytes[i] != '\\n' {

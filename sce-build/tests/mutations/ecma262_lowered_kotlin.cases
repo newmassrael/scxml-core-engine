@@ -13,7 +13,7 @@
 #
 # ⚠ Target selectors, never a bare filter: a filter reaches every binary the
 # selector matched.
-mutation_tests -p sce-build --features cli \
+mutation_tests -p sce-build -p sce-repository-tests --features cli \
     --test gate_registry_contract --test ci_supersession_policy
 mutation_runtime_targets scripts/gates/ecma262-lowered-kotlin.sh \
     .github/workflows/ecma262-lowered-kotlin.yml \
@@ -28,7 +28,7 @@ mutation_runtime_targets scripts/gates/ecma262-lowered-kotlin.sh \
 # declared files are snapshotted, so the runner refuses to edit one it could
 # not restore. A case that cannot apply is not a case that survived, and the
 # two read differently only because the runner says so.
-mutation_targets sce-build/tests/ci_supersession_policy.rs
+mutation_targets sce-repository-tests/tests/ci_supersession_policy.rs
 
 # ── The lane stops being reachable ─────────────────────────────────
 #
@@ -65,7 +65,7 @@ PY
 # proves nothing.
 
 mutation_case "the new lane is added without being classified" <<'PY'
-edit("sce-build/tests/ci_supersession_policy.rs",
+edit("sce-repository-tests/tests/ci_supersession_policy.rs",
      '"ecma262-lowered-kotlin.yml"',
      '"ecma262-lowered-kotlin-unclassified.yml"')
 PY

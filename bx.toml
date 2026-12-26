@@ -1364,6 +1364,7 @@ inputs = [
     "backends/rust/*/Cargo.toml",
     "sce-build-wasm/Cargo.toml",
     "sce-codegen-build/Cargo.toml",
+    "sce-repository-tests/Cargo.toml",
     "sce-revision/Cargo.toml",
     "sce-specs/Cargo.toml",
     "sce-ttcn3-validator/Cargo.toml",
@@ -1629,6 +1630,8 @@ inputs = [
     "sce-build-wasm/Cargo.toml",
     "sce-build-wasm/src/lib.rs",
     "sce-codegen-build/Cargo.toml",
+    "sce-repository-tests/Cargo.toml",
+    "sce-repository-tests/src/lib.rs",
     "sce-revision/Cargo.toml",
     "sce-revision/src/lib.rs",
     "sce-specs/Cargo.toml",
@@ -1816,6 +1819,7 @@ inputs = [
     "backends/rust/*/Cargo.toml",
     "sce-build-wasm/Cargo.toml",
     "sce-codegen-build/Cargo.toml",
+    "sce-repository-tests/Cargo.toml",
     "sce-revision/Cargo.toml",
     "sce-specs/Cargo.toml",
     "sce-ttcn3-validator/Cargo.toml",
@@ -1926,6 +1930,7 @@ inputs = [
     "backends/rust/*/Cargo.toml",
     "sce-build-wasm/Cargo.toml",
     "sce-codegen-build/Cargo.toml",
+    "sce-repository-tests/Cargo.toml",
     "sce-revision/Cargo.toml",
     "sce-specs/Cargo.toml",
     "sce-ttcn3-validator/Cargo.toml",
@@ -2036,6 +2041,7 @@ inputs = [
     "backends/rust/*/Cargo.toml",
     "sce-build-wasm/Cargo.toml",
     "sce-codegen-build/Cargo.toml",
+    "sce-repository-tests/Cargo.toml",
     "sce-revision/Cargo.toml",
     "sce-specs/Cargo.toml",
     "sce-ttcn3-validator/Cargo.toml",
@@ -2152,6 +2158,7 @@ inputs = [
     "backends/rust/*/Cargo.toml",
     "sce-build-wasm/Cargo.toml",
     "sce-codegen-build/Cargo.toml",
+    "sce-repository-tests/Cargo.toml",
     "sce-revision/Cargo.toml",
     "sce-specs/Cargo.toml",
     "sce-ttcn3-validator/Cargo.toml",
@@ -2269,13 +2276,14 @@ inputs = [
     # reads beside the list above, as the registry derives it ("What a gate's
     # cargo commands read" in tools/git-hooks/trigger_globs.py): the manifests
     # of the workspace members deeper than the patterns above, which cargo
-    # reads to load the workspace, the dev-dependency the test compiles, the
+    # reads to load the workspace, the dev-dependencies the test compiles, the
     # files sce-build's build script and library read (its generator witness),
     # and the Go projects the test writes into. The gate `forge-goldens` is
     # keyed on this list (`oracles_written_by`), and its self-test refuses the
     # key when the derivation finds a read the list leaves out.
     "backends/rust/browser-node/kit/machine/Cargo.toml",
     "tests/server/Cargo.toml",
+    "sce-repository-tests/src/**",
     "sce-ttcn3-validator/src/**",
     "backends/go/forge-runtime/conformance/**",
     "backends/go/forge-runtime/round_trip/generate.sh",
@@ -2284,7 +2292,7 @@ inputs = [
     # (`a_rust_algorithm_is_clean_under_the_panic_free_lints`).
     "clippy.toml",
     # The JVM target the Kotlin cases compile for, which both runtimes' builds
-    # declare (`jvm_target` in sce-build/tests/common/kotlin.rs).
+    # declare (`jvm_target` in sce-repository-tests/src/kotlin.rs).
     "backends/kotlin/runtime/build.gradle.kts",
     "backends/swift/forge-runtime/Sources/SceForgeRuntime/Codec.swift",
     "docs/formal/executors.json",
@@ -2338,6 +2346,7 @@ inputs = [
     "backends/rust/*/Cargo.toml",
     "sce-build-wasm/Cargo.toml",
     "sce-codegen-build/Cargo.toml",
+    "sce-repository-tests/Cargo.toml",
     "sce-revision/Cargo.toml",
     "sce-specs/Cargo.toml",
     "sce-ttcn3-validator/Cargo.toml",
@@ -2492,6 +2501,7 @@ inputs = [
     "backends/rust/*/Cargo.toml",
     "sce-build-wasm/Cargo.toml",
     "sce-codegen-build/Cargo.toml",
+    "sce-repository-tests/Cargo.toml",
     "sce-revision/Cargo.toml",
     "sce-specs/Cargo.toml",
     "sce-ttcn3-validator/Cargo.toml",
@@ -2801,6 +2811,7 @@ inputs = [
     "backends/rust/contract-observer/**",
     "sce-build-wasm/Cargo.toml",
     "sce-codegen-build/Cargo.toml",
+    "sce-repository-tests/Cargo.toml",
     "sce-revision/Cargo.toml",
     "sce-specs/Cargo.toml",
     "sce-ttcn3-validator/Cargo.toml",

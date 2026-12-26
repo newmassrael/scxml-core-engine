@@ -24,7 +24,7 @@ name: Formal Symbolic
 #
 # ## Duration
 #
-# STAND-IN in `LANES` of `sce-build/tests/ci_supersession_policy.rs`: the lane
+# STAND-IN in `LANES` of `sce-repository-tests/tests/ci_supersession_policy.rs`: the lane
 # has no run of its own yet. Its parts run at once, and the longest, W3CTest388Flat,
 # took about 95 minutes on a build machine (2026-12-04), one core, beside the
 # generator's build, so the row reads a 100.0 min median until the lane has 25
@@ -78,7 +78,7 @@ jobs:
   # parts of formal-models.yml, one part held two of them and never ended within
   # its 75 minutes. The ceiling is twice the longest part with the generator's
   # build, about 100 minutes, as `every_job_declares_how_long_it_may_run` in
-  # sce-build/tests/ci_supersession_policy.rs asks of a job of 20 minutes or
+  # sce-repository-tests/tests/ci_supersession_policy.rs asks of a job of 20 minutes or
   # more; it is read again from the lane's own runs.
   formal-symbolic:
     name: Formal Symbolic (part ${{ matrix.shard }} of 9)

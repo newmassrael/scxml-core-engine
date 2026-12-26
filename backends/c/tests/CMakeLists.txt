@@ -6241,7 +6241,7 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
     # registered the same way in `tests/CMakeLists.txt`; the Rust, Go, Kotlin
     # and Python ones have per-stem regen scripts because their trees are
     # written to disk, and this backend generates into the build tree instead.
-    # `sce-build/tests/ai_loop_channel_parity.rs` reads this file as this
+    # `sce-repository-tests/tests/ai_loop_channel_parity.rs` reads this file as this
     # channel's generator and holds all six to one scenario set.
     #
     # HOST_PROCESSOR is load-bearing, not decoration: the document declares its

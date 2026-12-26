@@ -64,7 +64,7 @@ pub fn tree(codegen: &str, name: &str) -> PathBuf {
         .arg("--replace")
         .arg("--jobs")
         .arg(jobs())
-        .current_dir(super::repository::root())
+        .current_dir(sce_repository_tests::repository::root())
         .output()
         .unwrap_or_else(|e| panic!("run {codegen}: {e}"));
     assert!(

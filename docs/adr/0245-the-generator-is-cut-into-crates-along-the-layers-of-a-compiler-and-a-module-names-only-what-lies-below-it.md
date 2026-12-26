@@ -332,9 +332,9 @@ stages, so an edit of one recompiles `formal` and the top. All three read `gener
 
 1 to 5 move no file and can land one at a time as they are ready, 4 after 1 and 2. With them goes one that no layer
 asks for and the cut needs: the checks that walk the generator's sources take them from its packages.
-`tests/common/generator_sources.rs` reads the members of the workspace under `sce-build/` and the directory of each
-one's library, and a package that gives no file ends the walk. Twelve places walked a directory by its name, seven of
-them as a `join("src")` that no search for the path finds. Such a walk does not fail when files leave its directory, it
+`sce-repository-tests/src/generator_sources.rs` reads the members of the workspace under `sce-build/` and the directory
+of each one's library, and a package that gives no file ends the walk. Twelve places walked a directory by its name,
+seven of them as a `join("src")` that no search for the path finds. Such a walk does not fail when files leave its directory, it
 reads fewer, and nine of the twelve would have passed so.
 
 **Why four, and why each builds alone.** The change of the package's name is the one step that cannot be divided, and it
@@ -595,9 +595,9 @@ the second is read off the two ratios; no profile was taken.
 - `target/debug/sce-codegen` is still one path both write. Which of them wrote it last moves its speed and not its
   bytes.
 
-**What holds it.** `every_package_of_the_generator_is_built_alike` in `sce-build/tests/hook_ci_parity.rs`: every
-package under `sce-build/` states `debug = false` and nothing else, the test profile sets none of them apart, the dev
-profile states no level, the test profile states 1, and neither states one for what runs while a build runs. A crate
+**What holds it.** `every_package_of_the_generator_is_built_alike` in `sce-repository-tests/tests/hook_ci_parity.rs`:
+every package under `sce-build/` states `debug = false` and nothing else, the test profile sets none of them apart, the
+dev profile states no level, the test profile states 1, and neither states one for what runs while a build runs. A crate
 cut out of `sce-build` states the same table. The two levels are held to one set of files besides: the goldens by a
 generator at 1, and the trees the landing queue writes by one at 0.
 
@@ -720,3 +720,28 @@ packages that link no crate of the generator include it by its path.
 
 **What was not taken.** The two modules in a crate of the tests, beside `sce-build/`. The generator itself runs
 `clang-format`, and the crate that finds it for the generator is then one the generator's identity has to count.
+
+## Amendment (2026-12-27): the tests of the repository are a package beside the generator
+
+Every integration test of `sce-build` is a program linked with the generator, so each is compiled, linked and run
+again for a change of any line of it. 81 of them name nothing of it. They read workflows, gates, ledgers, schemas,
+build files and prose, or run the mutation harness, and stood there because that directory was where a test was
+written.
+
+**Decision.** They are the package `sce-repository-tests`, beside `sce-build/`. Which of the two a test stands in is
+what it names: the library of the generator, its program or a module of the generator's own shared tests keep it with
+`sce-build`. `a_test_that_names_no_generator_stands_apart_from_it` reads each test of `sce-build` for one of the three,
+since a test in the wrong directory compiles there and passes. One stands with the generator without naming it,
+`codegen_hash_root_gate`, because a ledger binds a section to it by its path.
+
+What the tests share is divided by the same question. The readers of the tree (the workflows, the files git holds, Rust
+source without its prose, a Kotlin or a C engine build) are the library of the new package, and
+`sce-build/tests/common` gives them on under the names they had, so a question about the tree has one reader in both.
+The package links one crate of the generator, `sce-gen-toolchain`, which finds a program on a machine. Three of its
+files are also included by path, by unit tests of crates that do not link the package.
+
+**What it does not hold.** Four of the tests read what the Rust runtime writes, so a change of the runtime still
+rechecks all 81 with the library they share.
+
+**What was not taken.** A module of `sce-build` that its tests of the tree would share with the generator's: cargo
+divides what it compiles again by package, and a directory divides nothing.

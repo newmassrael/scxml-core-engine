@@ -26,7 +26,7 @@
 # predicate reads. What they cannot cover is a third way of defeating the same
 # property, and the oracle's own header says so rather than leaving it implied.
 
-mutation_tests -p sce-build --features cli --test gradle_mutation_runner_contract
+mutation_tests -p sce-repository-tests --test gradle_mutation_runner_contract
 
 # Both files are READ AT RUN TIME by the tests — one is parsed as text, the
 # other is a shell script the harness executes — so no compiled artifact

@@ -21,9 +21,9 @@
 # Anchors are literal slices of the source; an edit that moves one is
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.
 
-mutation_tests -p sce-build --features cli --test probe_crates_build_without_the_network
-mutation_targets sce-build/tests/common/mod.rs
-mutation_oracles sce-build/tests/probe_crates_build_without_the_network.rs
+mutation_tests -p sce-repository-tests --test probe_crates_build_without_the_network
+mutation_targets sce-repository-tests/src/probe_crate.rs
+mutation_oracles sce-repository-tests/tests/probe_crates_build_without_the_network.rs
 
 # ── Offline has to come first ──────────────────────────────────────
 #
@@ -32,7 +32,7 @@ mutation_oracles sce-build/tests/probe_crates_build_without_the_network.rs
 # was refused in.
 
 mutation_case "the offline attempt is dropped and every run reaches the network" <<'PY'
-edit("sce-build/tests/common/mod.rs",
+edit("sce-repository-tests/src/probe_crate.rs",
      """    offline_cmd.arg("--offline");""",
      """    let _ = &mut offline_cmd;""")
 PY
@@ -45,7 +45,7 @@ PY
 # had been yanked.
 
 mutation_case "a probe crate is resolved from scratch" <<'PY'
-edit("sce-build/tests/common/mod.rs",
+edit("sce-repository-tests/src/probe_crate.rs",
      """        std::fs::copy(&workspace, &lock).expect("give the probe crate the workspace's lock file");""",
      """        let _ = &workspace;""")
 PY
@@ -57,14 +57,14 @@ PY
 # of them.
 
 mutation_case "any failure is retried online, not only a cache miss" <<'PY'
-edit("sce-build/tests/common/mod.rs",
+edit("sce-repository-tests/src/probe_crate.rs",
      """    let needs_network = !offline.status.success() && failed_for_want_of_network(&offline);""",
      """    let _ = failed_for_want_of_network(&offline);
     let needs_network = !offline.status.success();""")
 PY
 
 mutation_case "the network-failure test accepts every failure" <<'PY'
-edit("sce-build/tests/common/mod.rs",
+edit("sce-repository-tests/src/probe_crate.rs",
      """    stderr.contains("--offline")
         || stderr.contains("offline mode")
         || stderr.contains("net.offline")""",
@@ -77,7 +77,7 @@ PY
 # vacuous while the runs themselves go to the network.
 
 mutation_case "the run reports an offline route it did not take" <<'PY'
-edit("sce-build/tests/common/mod.rs",
+edit("sce-repository-tests/src/probe_crate.rs",
      """    if offline_failed_for_want_of_network {
         vec!["offline", "online"]
     } else {

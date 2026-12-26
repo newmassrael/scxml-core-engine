@@ -121,7 +121,7 @@ target_link_libraries(benchmark_luaengine
 # so the comparison has no second side and the target cannot be rebuilt in
 # this tree. The number stays in the ledger as a RETIRED measurement, with
 # the commit that still holds the probe named in the row's own check — see
-# `retired-measurement:` in sce-build/tests/lowering_decision_ledger.rs.
+# `retired-measurement:` in sce-repository-tests/tests/lowering_decision_ledger.rs.
 
 # Memory Footprint Benchmarks
 add_executable(benchmark_memory_footprint

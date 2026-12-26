@@ -699,7 +699,7 @@ documents, not observed from a backend.
 6. **The saved state (Rust, Kotlin)** (implemented). `null` in the two saved-state schemas; the
    shape type; the per-value check of a `null`; `saved/static_optional.json` and
    `saved/format1/static_optional.json` (one absent and one present value of each element),
-   validated by `sce-build/tests/saved_state_schema.rs` and restored by each backend's saved-state
+   validated by `sce-repository-tests/tests/saved_state_schema.rs` and restored by each backend's saved-state
    tests; a state of a machine whose variable is `int64` restored into the machine widened to
    `optional<int64>` (restores, present), and a state holding `null` restored into the machine of
    `int64` (refused, naming the variable); a test that the shape of a widened machine is the shape

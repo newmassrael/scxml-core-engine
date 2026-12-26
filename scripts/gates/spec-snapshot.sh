@@ -19,7 +19,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 # Snapshot integrity is a sha256 comparison against the pinned provenance —
 # no network, no build. `--mode upstream` is the one that fetches, and it
-# stays CI-only (see CI_ONLY in sce-build/tests/hook_ci_parity.rs).
+# stays CI-only (see CI_ONLY in sce-repository-tests/tests/hook_ci_parity.rs).
 part_spec() {
     python3 tools/mnemosyne-adoption/check_spec_drift.py --mode integrity \
         || sce_gate_fail "spec snapshot does not match its provenance"

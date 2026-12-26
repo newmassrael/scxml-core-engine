@@ -28,7 +28,7 @@ name: Install-tree consumer
 # ## Duration
 #
 # STAND-IN: the lane has no run of its own yet. `LANES` in
-# `sce-build/tests/ci_supersession_policy.rs` borrows `ecma262-lowered-cpp.yml`'s
+# `sce-repository-tests/tests/ci_supersession_policy.rs` borrows `ecma262-lowered-cpp.yml`'s
 # 23.7 min median, the nearest lane: a cold scratch configure and build of the
 # SCE libraries with a cached generator build ahead of it. This lane builds no
 # test and adds an install, six small probe builds and two small crates' builds,

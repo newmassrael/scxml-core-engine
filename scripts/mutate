@@ -168,7 +168,7 @@
 #
 # So this is the mode a gate can afford over the whole corpus on every push:
 # `scripts/gates/mutation-cases.sh` runs it for every casefile under its own
-# floors, and `sce-build/tests/mutation_case_liveness.rs` proves it can fail
+# floors, and `sce-repository-tests/tests/mutation_case_liveness.rs` proves it can fail
 # — one fixture per shape it refuses.
 #
 # What it cannot answer is what only a build can: whether the mutated tree
@@ -236,7 +236,7 @@ fi
 # The two parsers that read a test runner's output for the names of what
 # turned red. Kept in their own file so they can be exercised against
 # captured output without a mutation round — see
-# `sce-build/tests/mutation_case_liveness.rs`.
+# `sce-repository-tests/tests/mutation_case_liveness.rs`.
 # shellcheck source=scripts/lib/mutation_failures.sh
 source "$SCE_REPO_ROOT/scripts/lib/mutation_failures.sh"
 # And the artifact hash, which has to leave out what the compiler picks anew
@@ -736,7 +736,7 @@ mutation_runtime_targets() { MUTATION_RUNTIME_FILES+=("$@"); }
 # reporting the verdict it last earned while proving nothing.
 #
 # The gap that made this necessary, measured 2026-08-17: a change to
-# `sce-build/tests/mutation_rounds_selection.rs` — the file holding every
+# `sce-repository-tests/tests/mutation_rounds_selection.rs` — the file holding every
 # assertion behind that casefile's ten CAUGHT verdicts — selected 0 of 30
 # casefiles for a round, because a casefile declares a SELECTOR (`--test X`,
 # `-R '^IntegrationTests$'`) and a selector is not a path. 19 of the 30 were

@@ -16,9 +16,9 @@
 # Anchors are literal slices of the source; an edit that moves one is reported
 # INCONCLUSIVE with the anchor quoted, never as a pass.
 
-mutation_tests -p sce-build --test a_mutation_round_rebuilds_only_what_its_tests_run
+mutation_tests -p sce-repository-tests --test a_mutation_round_rebuilds_only_what_its_tests_run
 mutation_runtime_targets scripts/mutate
-mutation_oracles sce-build/tests/a_mutation_round_rebuilds_only_what_its_tests_run.rs
+mutation_oracles sce-repository-tests/tests/a_mutation_round_rebuilds_only_what_its_tests_run.rs
 
 mutation_case "a case rebuilds the whole tree where its closure is named" <<'PY'
 edit("scripts/mutate",

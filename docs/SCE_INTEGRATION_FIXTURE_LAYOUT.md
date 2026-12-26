@@ -1260,7 +1260,7 @@ and the ~120 template dependencies only from a `DEPFILE` written by
 `sce-codegen --write-deps`. Steps missing it were measured to reuse
 stale artefacts after a template edit — 0 of 21 C++ integration outputs
 regenerated, 74 of 270 C11 — while the build reported success. All ten
-steps now carry it, and `sce-build/tests/codegen_depfile_coverage.rs`
+steps now carry it, and `sce-repository-tests/tests/codegen_depfile_coverage.rs`
 holds them there; each site was individually mutated to confirm the gate
 catches its removal.
 

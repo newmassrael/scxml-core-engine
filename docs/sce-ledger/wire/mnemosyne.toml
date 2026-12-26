@@ -64,6 +64,9 @@ paths = [
     "sce-build/src",
     "sce-build/crates",
     "sce-build/tests",
+    # The tests that read the tree and link nothing of the generator, which stood in
+    # `sce-build/tests` until 2026-12-27.
+    "sce-repository-tests",
 ]
 # Mnemosyne R783 scan coverage: every Rust source under [workspace] root must be
 # either scanned by `paths` or declared here, so a configured-but-empty scan set

@@ -300,7 +300,7 @@ hygiene_part() {
 }
 
 part_targets() {
-    hygiene_part cargo test -p sce-build --features cli,ffi ${SCE_GATE_NO_FAIL_FAST:+--no-fail-fast} \
+    hygiene_part cargo test -p sce-build -p sce-repository-tests --features cli,ffi ${SCE_GATE_NO_FAIL_FAST:+--no-fail-fast} \
         --test a_standard_named_in_code_is_one_sce_implements \
         --test a_declared_attribute_must_reach_the_ir \
         --test a_deployment_annotation_is_not_the_document \
@@ -448,6 +448,8 @@ part_submission_gates() {
 # built from these sources. The `cargo test` above built it, as cargo builds a
 # package's programs for its integration tests, so the locator is asked for that
 # one and builds nothing (`sce_codegen_current`); none found is no verdict.
+# `hook_ci_parity` holds the first part to a target of `sce-build`, the package
+# whose program it is.
 # shellcheck source=scripts/lib/sce_codegen.sh
 source "$SCE_REPO_ROOT/scripts/lib/sce_codegen.sh"
 part_formal_isolation() {

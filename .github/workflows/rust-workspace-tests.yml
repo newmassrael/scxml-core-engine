@@ -59,6 +59,7 @@ on:
     paths:
       - 'sce-build/**'
       - 'sce-build-wasm/**'
+      - 'sce-repository-tests/**'
       # The validator of a suite's TTCN-3 export, its own tests and those of
       # sce-build that hold every export the fixtures make to it.
       - 'sce-ttcn3-validator/**'
@@ -408,6 +409,7 @@ on:
     paths:
       - 'sce-build/**'
       - 'sce-build-wasm/**'
+      - 'sce-repository-tests/**'
       # The validator of a suite's TTCN-3 export, its own tests and those of
       # sce-build that hold every export the fixtures make to it.
       - 'sce-ttcn3-validator/**'
@@ -773,7 +775,7 @@ on:
 # because its answer is about a COMMIT: selection is by change set, and nothing
 # re-selects it.
 #
-# Held by `sce-build/tests/ci_supersession_policy.rs`, which classifies EVERY
+# Held by `sce-repository-tests/tests/ci_supersession_policy.rs`, which classifies EVERY
 # workflow in this directory and reds one nobody classified; the derivation and
 # the command that re-takes the measurement live there. That suite runs here
 # with the rest of the workspace, and — because this lane's `paths:` cannot

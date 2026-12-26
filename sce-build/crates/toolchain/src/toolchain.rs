@@ -922,11 +922,13 @@ mod tests {
     /// reading a line, so this asserts it walked a plausible tree
     /// rather than trusting that it did.
     fn crate_sources() -> Vec<PathBuf> {
-        use crate::test_generator_sources::{files, rust_files_under};
+        use crate::test_generator_sources::{files, test_files};
 
-        let root = Path::new(crate::PACKAGE_DIR);
-        let mut out = files(root.parent().expect("sce-build has a parent"));
-        out.extend(rust_files_under(&root.join("tests")));
+        let root = Path::new(crate::PACKAGE_DIR)
+            .parent()
+            .expect("sce-build has a parent");
+        let mut out = files(root);
+        out.extend(test_files(root));
         out.sort();
 
         assert!(

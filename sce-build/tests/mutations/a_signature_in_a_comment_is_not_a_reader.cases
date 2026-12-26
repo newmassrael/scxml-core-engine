@@ -43,7 +43,7 @@
 # INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_tests -p sce-build --test workflow_trigger_coverage
-mutation_targets sce-build/tests/common/rust_source.rs
+mutation_targets sce-repository-tests/src/rust_source.rs
 mutation_targets sce-build/tests/workflow_trigger_coverage.rs
 
 # ── The defect itself, restored exactly ────────────────────────────
@@ -68,7 +68,7 @@ PY
 # rest of the prose standing as code.
 
 mutation_case "a line comment is left standing" <<'PY'
-edit("sce-build/tests/common/rust_source.rs",
+edit("sce-repository-tests/src/rust_source.rs",
      """        if s[i] == '/' && i + 1 < n && s[i + 1] == '/' {
             while i < n && s[i] != '\\n' {
                 i += 1;
@@ -80,7 +80,7 @@ edit("sce-build/tests/common/rust_source.rs",
 PY
 
 mutation_case "a block comment is never entered" <<'PY'
-edit("sce-build/tests/common/rust_source.rs",
+edit("sce-repository-tests/src/rust_source.rs",
      """        if s[i] == '/' && i + 1 < n && s[i + 1] == '*' {
             let mut depth = 1usize;""",
      """        if s[i] == '/' && i + 1 < n && s[i + 1] == '#' {
@@ -88,7 +88,7 @@ edit("sce-build/tests/common/rust_source.rs",
 PY
 
 mutation_case "block comments stop nesting" <<'PY'
-edit("sce-build/tests/common/rust_source.rs",
+edit("sce-repository-tests/src/rust_source.rs",
      """                if s[i] == '/' && i + 1 < n && s[i + 1] == '*' {
                     depth += 1;
                     i += 2;
@@ -104,7 +104,7 @@ PY
 # a diagnostic wrong only when it fires.
 
 mutation_case "a block comment's newlines are dropped with it" <<'PY'
-edit("sce-build/tests/common/rust_source.rs",
+edit("sce-repository-tests/src/rust_source.rs",
      """                } else {
                     if s[i] == '\\n' {
                         out.push('\\n');
@@ -123,7 +123,7 @@ PY
 # a `//` the mis-reading turns live.
 
 mutation_case "an escaped quote closes the string it sits in" <<'PY'
-edit("sce-build/tests/common/rust_source.rs",
+edit("sce-repository-tests/src/rust_source.rs",
      """                if s[i] == '\\\\' && i + 1 < n {
                     out.push(s[i]);
                     out.push(s[i + 1]);
@@ -143,7 +143,7 @@ edit("sce-build/tests/common/rust_source.rs",
 PY
 
 mutation_case "a raw string is read as an ordinary one" <<'PY'
-edit("sce-build/tests/common/rust_source.rs",
+edit("sce-repository-tests/src/rust_source.rs",
      """    if j >= s.len() || s[j] != 'r' {
         return None;
     }""",
@@ -153,7 +153,7 @@ edit("sce-build/tests/common/rust_source.rs",
 PY
 
 mutation_case "a character literal is read as a lifetime" <<'PY'
-edit("sce-build/tests/common/rust_source.rs",
+edit("sce-repository-tests/src/rust_source.rs",
      """    i + 2 < s.len() && s[i + 2] == '\\''
 }""",
      """    false
@@ -166,7 +166,7 @@ PY
 # it loses is the STRIPPING, and the prose it swallowed comes back as a read.
 
 mutation_case "a lifetime is read as a character literal" <<'PY'
-edit("sce-build/tests/common/rust_source.rs",
+edit("sce-repository-tests/src/rust_source.rs",
      """    i + 2 < s.len() && s[i + 2] == '\\''
 }""",
      """    true

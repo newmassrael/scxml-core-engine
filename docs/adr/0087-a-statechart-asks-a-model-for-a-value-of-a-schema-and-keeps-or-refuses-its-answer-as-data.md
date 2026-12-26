@@ -140,8 +140,8 @@ Three properties of the readers matter once the text is a model's, which an adve
 **What is missing: a grammar of a payload.** Nothing writes the JSON Schema or the grammar of an event schema. The
 crates that write JSON Schemas, `schemars` and `jsonschema`, are development dependencies of `sce-build`
 (`sce-build/Cargo.toml:121`, `:130`, `:137`) that describe and check SCE's own surfaces
-(`sce-build/tests/wire_surface_stability.rs:42-55`). A schema unit declares its event, its revision, each outer
-bound and `DATA_MAX_LEN` (docs/SCE_ACCEPTED_SUBSET.md:8170-8190), and the size calculus that computes them is a
+(`sce-repository-tests/tests/wire_surface_stability.rs:42-55`). A schema unit declares its event, its revision, each
+outer bound and `DATA_MAX_LEN` (docs/SCE_ACCEPTED_SUBSET.md:8170-8190), and the size calculus that computes them is a
 structural recursion over the one value type (`sce-build/src/forge/value_type.rs:120-135` for the type,
 `:1333-1420` for `J` and `C`). The recursion that would write a grammar has its shape already.
 

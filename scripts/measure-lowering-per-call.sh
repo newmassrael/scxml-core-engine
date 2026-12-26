@@ -15,7 +15,7 @@
 # The number the D1 ledger carries stays a MEASUREMENT rather than becoming
 # a remembered figure, because the ledger pins the commit that still holds
 # both the probe and its subject: the `per-call-cost` row's check is
-# `retired-measurement:<sha>`, and sce-build/tests/lowering_decision_ledger.rs
+# `retired-measurement:<sha>`, and sce-repository-tests/tests/lowering_decision_ledger.rs
 # requires that commit to still contain every departed file. To re-derive
 # the number, check that commit out and run this script there.
 #

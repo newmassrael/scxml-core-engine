@@ -28,7 +28,7 @@ sce-rust-trust = { path = "../trust" }
 [dev-dependencies]
 serde_json = "1"
 # The digests the record of a Kotlin module's build is held to
-# (sce-build/tests/common/kotlin_product.rs, which the Kotlin lane's test includes).
+# (sce-repository-tests/src/kotlin_product.rs, which the Kotlin lane's test includes).
 sha2 = { workspace = true }
 
 # The workspace lints deny warnings and nothing else, so the C ABI's `unsafe`

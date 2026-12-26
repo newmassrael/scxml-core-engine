@@ -49,7 +49,7 @@ pub fn repo_root() -> PathBuf {
 /// judge a document as a machine.
 pub fn authored_statecharts() -> Vec<String> {
     let root = repo_root();
-    super::repository::paths_git_tracks(&["*.scxml"])
+    sce_repository_tests::repository::paths_git_tracks(&["*.scxml"])
         .into_iter()
         .filter(|rel| !rel.starts_with("resources/"))
         .filter(|rel| {
@@ -75,7 +75,7 @@ pub fn authored_statecharts() -> Vec<String> {
 pub fn included_documents() -> BTreeSet<String> {
     let root = repo_root();
     let mut included = BTreeSet::new();
-    for rel in super::repository::paths_git_tracks(&["*.scxml"]) {
+    for rel in sce_repository_tests::repository::paths_git_tracks(&["*.scxml"]) {
         let Ok(text) = std::fs::read_to_string(root.join(&rel)) else {
             continue;
         };

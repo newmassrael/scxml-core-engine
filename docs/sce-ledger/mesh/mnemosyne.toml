@@ -223,6 +223,10 @@ scan_exclusions = [
     # whose section marks the generator's templates write (the Accepted Subset's 2.15, W3C's
     # 5.10).
     "sce-specs/",
+    # The tests that read the tree and link nothing of the generator (`sce-repository-tests/`),
+    # which stood under `sce-build/` until 2026-12-27. Measured then over its 98 Rust sources:
+    # one cites this workspace, §mesh-9.6.3, which the engine's headers cite too.
+    "sce-repository-tests/",
     # The judgment of a revision of a requirement list (`sce-revision/`): no Mesh code and,
     # measured 2026-10-09 over its 4 Rust sources, no `§` citation of any ledger.
     "sce-revision/",

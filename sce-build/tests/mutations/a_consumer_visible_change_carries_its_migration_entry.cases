@@ -14,9 +14,9 @@
 # Anchors are literal slices of the source; an edit that moves one is
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.
 
-mutation_tests -p sce-build --test a_consumer_visible_change_carries_its_migration_entry
+mutation_tests -p sce-repository-tests --test a_consumer_visible_change_carries_its_migration_entry
 mutation_targets tools/git-hooks/consumer-guide-gate.sh tools/git-hooks/consumer_visible_change.py tools/git-hooks/migration_entry.py tools/git-hooks/move_migration_sections.py
-mutation_oracles sce-build/tests/a_consumer_visible_change_carries_its_migration_entry.rs
+mutation_oracles sce-repository-tests/tests/a_consumer_visible_change_carries_its_migration_entry.rs
 
 mutation_case "a range with a visible change passes without its entry" <<'PY'
 edit("tools/git-hooks/consumer-guide-gate.sh",

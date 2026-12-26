@@ -5,8 +5,8 @@
   alternatives recorded here).
 - Date: 2026-12-09
 - Scope: `tools/git-hooks/restricted-term-gate.sh` (a host tier beside the term tiers, run by `pre-commit` and
-  `commit-msg`), `sce-build/tests/the_restricted_term_gate_runs_each_pattern_once.rs` (its cases, over a synthetic
-  registry), and every tracked file that named a machine, an account, an integrator's path or a person's home.
+  `commit-msg`), `sce-repository-tests/tests/the_restricted_term_gate_runs_each_pattern_once.rs` (its cases, over a
+  synthetic registry), and every tracked file that named a machine, an account, an integrator's path or a person's home.
 - Related: the restricted-term gate (`restricted-term-gate.sh`, whose list is kept outside every repository for
   the same reason), `ident-gate.sh` (the identity a commit carries, refused before it is published).
 - Amended 2026-12-19 (section "Amendment, 2026-12-19" below): an account is matched only where text uses it as an

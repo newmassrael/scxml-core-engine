@@ -14,7 +14,7 @@ name: C++ Link Toolchains
 #
 # ## Duration
 #
-# STAND-IN: `LANES` in `sce-build/tests/ci_supersession_policy.rs` borrows
+# STAND-IN: `LANES` in `sce-repository-tests/tests/ci_supersession_policy.rs` borrows
 # `targets.yml`'s 8.5 min median, the nearest lane: a build of the generator
 # and one gate after it. Replace it after 25 runs of its own.
 
@@ -24,6 +24,8 @@ on:
     paths:
       - 'sce-build/tests/a_cpp_machine_runs_its_links_as_the_c11_machine_does.rs'
       - 'sce-build/tests/common/**'
+      - 'sce-repository-tests/Cargo.toml'
+      - 'sce-repository-tests/src/**'
       - 'tests/link_cpp/**'
       - 'tools/codegen/templates/**'
       - 'tools/codegen/default.clang-format'
@@ -134,6 +136,8 @@ on:
     paths:
       - 'sce-build/tests/a_cpp_machine_runs_its_links_as_the_c11_machine_does.rs'
       - 'sce-build/tests/common/**'
+      - 'sce-repository-tests/Cargo.toml'
+      - 'sce-repository-tests/src/**'
       - 'tests/link_cpp/**'
       - 'tools/codegen/templates/**'
       - 'tools/codegen/default.clang-format'

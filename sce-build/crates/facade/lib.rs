@@ -73,7 +73,7 @@ pub mod formal {
 /// crate's tests share the one installer and the race it closes (see that
 /// file).
 #[cfg(test)]
-#[path = "../../tests/common/executable.rs"]
+#[path = "../../../sce-repository-tests/src/executable.rs"]
 mod test_executable;
 /// The directory of the package `sce-build`, which holds the fixtures a unit
 /// test reads and stands at the root of the checkout. This crate is the one

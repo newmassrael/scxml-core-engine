@@ -17,8 +17,8 @@
 #
 # A case that SURVIVES here means the new granularity is asserted by nothing.
 
-mutation_tests -p sce-build --features cli --test scope_terminology
-mutation_targets sce-build/tests/scope_terminology.rs
+mutation_tests -p sce-repository-tests --test scope_terminology
+mutation_targets sce-repository-tests/tests/scope_terminology.rs
 
 # ── A file entry reaches its siblings ──────────────────────────────
 #
@@ -30,7 +30,7 @@ mutation_targets sce-build/tests/scope_terminology.rs
 # stem.
 
 mutation_case "a file exemption matches by prefix like a directory" <<'PY'
-edit("sce-build/tests/scope_terminology.rs",
+edit("sce-repository-tests/tests/scope_terminology.rs",
      """    if prefix.ends_with('/') {
         rel.starts_with(prefix)
     } else {
@@ -48,7 +48,7 @@ PY
 # no verdict unless something asks it about a path that is wrong on purpose.
 
 mutation_case "an exemption is not checked for existing" <<'PY'
-edit("sce-build/tests/scope_terminology.rs",
+edit("sce-repository-tests/tests/scope_terminology.rs",
      "fn exemption_resolves(root: &Path, prefix: &str) -> Result<(), String> {",
      """fn exemption_resolves(root: &Path, prefix: &str) -> Result<(), String> {
     if true {

@@ -34,7 +34,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 mod common;
-use common::generator_sources::{packages, rust_files_under, source_root};
+use common::generator_sources::{packages, rust_files_under, source_root, test_targets};
 use common::rust_source::{code_mask, code_only, continues_ident};
 
 /// Test targets whose input set outgrows any path filter.
@@ -1022,11 +1022,6 @@ fn keyword_at(s: &[char], i: usize, kw: &str) -> Option<usize> {
     .then_some(end)
 }
 
-/// The directory `tests/`, where every integration target's crate root sits.
-fn tests_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests")
-}
-
 /// The `mod NAME;` declarations one Rust file makes for a SEPARATE file.
 ///
 /// Read off the mask, so a declaration cannot be spelled by a string
@@ -1117,18 +1112,22 @@ fn resolve_submodule(dir: &Path, name: &str) -> PathBuf {
 /// reader that lost one answers with a module smaller than the one the
 /// compiler builds and every helper it failed to open reads nothing.
 fn shared_module_sources() -> Vec<(String, String)> {
-    let dir = tests_dir();
+    let checkout = repo_root();
+    let mut crate_root_dirs: BTreeSet<PathBuf> = BTreeSet::new();
     let mut roots: BTreeSet<PathBuf> = BTreeSet::new();
     let mut declaring = 0usize;
-    for (stem, src) in integration_test_sources() {
-        let path = dir.join(format!("{stem}.rs"));
+    for path in test_targets(&checkout) {
+        let src =
+            fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {}", path.display(), e));
         let names = declared_submodules(&path, &code_mask(&src));
         if !names.is_empty() {
             declaring += 1;
         }
+        let dir = child_dir(&path, true);
         for name in names {
             roots.insert(resolve_submodule(&dir, &name));
         }
+        crate_root_dirs.insert(dir);
     }
     assert!(
         declaring > 0 && !roots.is_empty(),
@@ -1153,15 +1152,15 @@ fn shared_module_sources() -> Vec<(String, String)> {
         for name in declared_submodules(&path, &masked) {
             queue.push(resolve_submodule(&here, &name));
         }
-        // The crate roots' own directory holds the test targets, not a
+        // A crate root's own directory holds the test targets, not a
         // module's files, so it is never one of these.
         if let Some(parent) = path.parent() {
-            if parent != dir {
+            if !crate_root_dirs.contains(parent) {
                 module_dirs.insert(parent.to_path_buf());
             }
         }
         out.push((
-            path.strip_prefix(&dir)
+            path.strip_prefix(&checkout)
                 .unwrap_or(&path)
                 .to_string_lossy()
                 .into_owned(),
@@ -1295,7 +1294,7 @@ struct Reach<'a> {
 /// it spells is a library's.
 fn test_site(name: &str, mask: &str) -> Site {
     Site {
-        file: format!("tests/{name}"),
+        file: format!("test {name}"),
         module: None,
         uses: use_entries(mask),
     }
@@ -1313,31 +1312,33 @@ fn reaches_a_library_reader(src: &str, library: &BTreeSet<LibraryFn>) -> bool {
     library.iter().any(|helper| reaches(&site, &said, helper))
 }
 
+/// Every integration target of the generator and of the repository, by the
+/// name `--test` selects it by, with its source.
+///
+/// The name is all a lane or this registry says of a target, so two targets of
+/// one name are refused: running one would read as running the other.
 fn integration_test_sources() -> Vec<(String, String)> {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
-    let mut out: Vec<(String, String)> = fs::read_dir(&dir)
-        .unwrap_or_else(|e| panic!("read {}: {}", dir.display(), e))
-        .flatten()
-        .filter(|e| e.path().extension().and_then(|x| x.to_str()) == Some("rs"))
-        .map(|e| {
-            let stem = e
-                .path()
-                .file_stem()
-                .expect("a .rs file has a stem")
-                .to_string_lossy()
-                .into_owned();
-            let text = fs::read_to_string(e.path())
-                .unwrap_or_else(|err| panic!("read {}: {}", e.path().display(), err));
-            (stem, text)
-        })
-        .collect();
-    out.sort();
+    let mut out: BTreeMap<String, String> = BTreeMap::new();
+    for path in test_targets(&repo_root()) {
+        let stem = path
+            .file_stem()
+            .expect("a .rs file has a stem")
+            .to_string_lossy()
+            .into_owned();
+        let text = fs::read_to_string(&path)
+            .unwrap_or_else(|err| panic!("read {}: {}", path.display(), err));
+        assert!(
+            out.insert(stem.clone(), text).is_none(),
+            "two integration targets are named {stem}, so `--test {stem}` says nothing of which \
+             of them a lane runs"
+        );
+    }
     assert!(
         out.len() > 20,
         "found only {} integration test source(s) — enumeration is broken",
         out.len()
     );
-    out
+    out.into_iter().collect()
 }
 
 /// The workflows that run `gate` by name and filter no paths.

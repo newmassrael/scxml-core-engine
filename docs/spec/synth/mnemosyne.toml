@@ -76,6 +76,9 @@ paths = [
     "sce-build/src",
     "sce-build/crates",
     "sce-build/tests",
+    # The tests that read the tree and link nothing of the generator, which stood in
+    # `sce-build/tests` until 2026-12-27.
+    "sce-repository-tests",
     # Generator identity is resolved at build time, so `build.rs` is part of
     # the authored cite-bearing surface even though it sits beside `src/`
     # rather than inside it.

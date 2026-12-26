@@ -143,7 +143,7 @@ env:
   # says the plugin set is tree-sitter-rust and tree-sitter-cpp only, that was
   # true of `183a17a5` and stopped being true inside the unrecorded window:
   # R1153 added the Go resolver, R1154 Python, R1155 Kotlin. The five
-  # `[tool] pin` comments and sce-build/tests/ledger_symbol_axis_reach.rs
+  # `[tool] pin` comments and sce-repository-tests/tests/ledger_symbol_axis_reach.rs
   # record that arrival already, which is why that test's UNREACHED list is
   # empty today.
   # R1338-R1342 is this pin, and only R1341 reaches a consumer: every

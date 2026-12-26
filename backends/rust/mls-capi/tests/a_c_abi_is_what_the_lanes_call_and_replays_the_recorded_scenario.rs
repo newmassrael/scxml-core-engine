@@ -30,7 +30,7 @@ mod shared_library;
 
 /// The jars of the Kotlin lane's program, taken where they were built from this tree, shared with the
 /// other tests that run what a Kotlin module's build made.
-#[path = "../../../../sce-build/tests/common/kotlin_product.rs"]
+#[path = "../../../../sce-repository-tests/src/kotlin_product.rs"]
 mod kotlin_product;
 
 use lane_tool::{have, skipped};

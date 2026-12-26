@@ -17,7 +17,7 @@
 # together.
 #
 # The test builds what its cases compile against itself, the Kotlin forge
-# runtime among it (`forge_runtime_jar` in sce-build/tests/common/kotlin.rs).
+# runtime among it (`forge_runtime_jar` in sce-repository-tests/src/kotlin.rs).
 # In a landing `sce_gate_run_suite` runs it under SCE_REQUIRE_TOOLS, so a case
 # that finds a compiler missing ends the gate as could not run instead of
 # passing (lib.sh, "A landing counts no skip as a pass").

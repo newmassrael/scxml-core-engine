@@ -19,14 +19,14 @@
 # Anchors are literal slices of the source; an edit that moves one is
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.
 
-mutation_tests -p sce-build --features cli --test mutation_case_liveness
+mutation_tests -p sce-repository-tests --test mutation_case_liveness
 # A runtime target rather than a compiled one: the tests execute this
 # script as a subprocess, so no binary changes when it does, and the
 # changed-binary rule would report every case here INCONCLUSIVE — which
 # it did, on the first round of this file, exactly as the declaration's
 # own comment says it would.
 mutation_runtime_targets scripts/mutate
-mutation_oracles sce-build/tests/mutation_case_liveness.rs
+mutation_oracles sce-repository-tests/tests/mutation_case_liveness.rs
 
 mutation_case "an empty list is the casefile's fault again" <<'PY'
 edit("scripts/mutate",

@@ -21,7 +21,7 @@
 // and `./gradlew :<module>:recordProduct` builds it and writes
 // `build/sce-product-record.txt`: every jar by its digest, and every source by its digest,
 // those of the module and of each project its classpath reaches. The suites take the jars
-// through `sce-build/tests/common/kotlin_product.rs`, which holds the record to the tree
+// through `sce-repository-tests/src/kotlin_product.rs`, which holds the record to the tree
 // the suite stands in, as the generator is held to it by `verify-generator`.
 //
 // A module that compiles code the generator wrote also names what that writing recorded of

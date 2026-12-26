@@ -1446,7 +1446,7 @@ while it was working killed it. That is the right setting for a lane that
 answers in a minute and the wrong one for this one: it needs longer than the
 **17.6 min median gap between pushes to `main`**, so it cannot finish between
 two of them. Its own median lives in the `LANES` row that
-`sce-build/tests/ci_supersession_policy.rs` carries, which is also what holds
+`sce-repository-tests/tests/ci_supersession_policy.rs` carries, which is also what holds
 this paragraph's figure to the measurement. It was cancelled
 on `d8a9a4ffe2` and `1c702d6f9d`, both times by a mid-session push 17 and 14
 minutes behind the run it took down.
@@ -1471,7 +1471,7 @@ gone that way on the same day and its comment had recorded the other two
 lanes' ratios **in prose**, which is why they survived it.
 
 So the rule is a predicate now, not a paragraph:
-`sce-build/tests/ci_supersession_policy.rs` carries every workflow's measured
+`sce-repository-tests/tests/ci_supersession_policy.rs` carries every workflow's measured
 median, derives the required setting from it, and reds a workflow no row
 measures — an unclassified lane is not a pass. It runs from `tree-hygiene.sh`,
 whose workflow declares no `paths:` filter and therefore starts for every
@@ -2093,7 +2093,7 @@ frontend was called FIRST and the rewriter answered everything it refused.
 `retire-rewriter` is the claim that the second call is gone.
 
 ⚠ **This table is not a second copy of the sections above — it is the
-machine-readable one.** `sce-build/tests/lowering_decision_ledger.rs` parses
+machine-readable one.** `sce-repository-tests/tests/lowering_decision_ledger.rs` parses
 exactly the block between the markers below and holds every row to the check
 the row itself declares. A row carrying a status, a kind or a check the gate
 does not recognise is RED, not skipped: an unclassified row is how a ledger
@@ -2136,7 +2136,7 @@ someone has read the warning.
 
 <!-- D1-LEDGER v1
      columns: id | status | kind | number | check | evidence
-     Parsed by sce-build/tests/lowering_decision_ledger.rs.
+     Parsed by sce-repository-tests/tests/lowering_decision_ledger.rs.
      Do not restate these rows elsewhere in this file. -->
 
 | id | status | kind | the number | check | evidence |
@@ -2174,7 +2174,7 @@ costs is the `link-beside-lua` row's own number, measured on the staticlib that
 was actually linked rather than on a cdylib delta. What the withdrawal leaves
 behind is the shape rather than the sentence: a premise that holds a row OPEN
 has to be re-derived before the row is read, and the handler for one is kept in
-`sce-build/tests/lowering_decision_ledger.rs` — with the reason it did not fire
+`sce-repository-tests/tests/lowering_decision_ledger.rs` — with the reason it did not fire
 when this link arrived — so the next premise is held the same way.
 
 The subject's own price is already in the table above and needs no second
@@ -2212,7 +2212,7 @@ that the day anything in the tree linked a Rust artifact the gate would turn
 red and the row would have to be re-adjudicated — and the tree linked one that
 same afternoon, with no row left to turn. The name is not repeated here,
 because repeating it is the defect;
-`sce-build/tests/lowering_decision_ledger.rs` keeps it, beside the reason it
+`sce-repository-tests/tests/lowering_decision_ledger.rs` keeps it, beside the reason it
 did not fire. `a_check_named_in_prose_is_a_check_a_row_declares` now reads
 every check identifier this file spells and fails on one no row declares, so
 the promise cannot outlive its row a second time.
@@ -2243,9 +2243,9 @@ grep -o 'createError([^;]*' sce/src/scripting/LuaEngine.cpp | sort -u
 | author-facing message shapes | one per variant, `#[error(...)]` | 4 authored (`ReferenceError: …`, `Session not found: …`, `Syntax error: …`, `Unknown Lua error`) plus raw Lua strings passed through |
 
 How many there are is said once in this document, by the check of the row
-`error-channel`, and `sce-build/tests/lowering_decision_ledger.rs` counts the
-variants and their codes against it, so a variant added without the row moving
-fails there. They stood at 15 when this section was first written on
+`error-channel`, and `sce-repository-tests/tests/lowering_decision_ledger.rs`
+counts the variants and their codes against it, so a variant added without the
+row moving fails there. They stood at 15 when this section was first written on
 2026-08-29, when 11 of the 15 were constructed by the ECMAScript frontend
 itself, over 30 sites in `sce-build/src/ecmascript/` (`lua.rs` 10,
 `builtins.rs` 10, `parser.rs` 9, `resolve.rs` 1), and the remaining four
@@ -2403,7 +2403,7 @@ also why it did not need re-testing separately.
 ⚠ **Found while measuring, and it was a red already on `main`.** The sibling
 script this one is modelled on, `scripts/measure-lowering-per-call.sh`, printed
 its census header from `/proc/loadavg` directly, which
-`sce-build/tests/build_jobs_has_one_owner` refuses: that arithmetic has one
+`sce-repository-tests/tests/build_jobs_has_one_owner` refuses: that arithmetic has one
 home. It had been failing since the commit that added it. Repaired by sourcing
 `scripts/lib/sce_build_jobs.sh` and reporting the free-core count it computes,
 which is the more useful header anyway — the figures it heads are only
@@ -4146,7 +4146,7 @@ never asked* are different facts and only the first is about the mutation.
 - `scripts/mutate
   sce-build/tests/mutations/the_gradle_runner_cannot_read_a_cached_green.cases`
   **4/4 CAUGHT**, baseline 3 tests 0 failing.
-- `cargo test -p sce-build --features cli --test gradle_mutation_runner_contract
+- `cargo test -p sce-repository-tests --test gradle_mutation_runner_contract
   --test mutation_rounds_selection` **16/16**, on the build machine.
 - `scripts/mutate --check` on both new casefiles: **3/3** and **4/4 still
   apply**, and the Gradle selector checker resolves `:sce-kotlin-tests:test`

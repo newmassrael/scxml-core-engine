@@ -476,7 +476,7 @@ header: the bytes may depend only on inputs a reader can name.
 *Tests:* `formatter::tests` in `sce-build/src/formatter.rs` (resolution,
 version parsing, the refusals that replaced the fallback);
 `every_apt_sourced_tool_is_installed_by_the_requiring_lane`
-(`sce-build/tests/hook_ci_parity.rs` — the lane that requires its tools
+(`sce-repository-tests/tests/hook_ci_parity.rs` — the lane that requires its tools
 installs `clang-format-19`).
 
 ---

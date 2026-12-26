@@ -6,7 +6,7 @@ invocation of a format that held no start number is read. A format before 5 held
 read with none (docs/adr/0150, D6). Every backend restores each text here with a machine of its document, at the
 wall-clock moment `1700000000000`, as for the shared instances in `../`. It saves at once and must write, byte
 for byte, the format-5 text of the same name in `read_as/`, which holds no incarnation. Each `read_as/` text is also the
-pair and the sender that each record below must be read as. `sce-build/tests/saved_state_schema.rs` holds each
+pair and the sender that each record below must be read as. `sce-repository-tests/tests/saved_state_schema.rs` holds each
 `read_as/` text to the table of section 7, applied to its fixture.
 
 A backend picks the machine that restores a fixture by the fixture's name. Every name here therefore starts with

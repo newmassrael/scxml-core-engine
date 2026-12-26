@@ -31,7 +31,7 @@ name: C++ Interface Standard
 #
 # ## Duration
 #
-# STAND-IN: `LANES` in `sce-build/tests/ci_supersession_policy.rs` borrows
+# STAND-IN: `LANES` in `sce-repository-tests/tests/ci_supersession_policy.rs` borrows
 # `ecma262-lowered-cpp.yml`'s 23.7 min median, the nearest lane: a cold scratch
 # configure of the main CMake project with a cached generator build ahead of
 # it. Run whole, the lane's own runs took 47 to 82 minutes (jobs 138978378267

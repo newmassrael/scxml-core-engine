@@ -22,7 +22,7 @@
 # — the copy under study is the one the TESTS execute, while the round itself
 # is driven by the snapshot the shell already sourced.
 
-mutation_tests -p sce-build --features cli --test mutation_case_liveness
+mutation_tests -p sce-repository-tests --test mutation_case_liveness
 mutation_runtime_targets scripts/mutate scripts/lib/mutation_failures.sh
 
 # ── An anchor that matches nothing ─────────────────────────────────

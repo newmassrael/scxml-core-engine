@@ -2880,7 +2880,7 @@ mod tests {
     }
 
     /// The shared instance of the surface, which `sce-build` holds to the
-    /// schema (`sce-build/tests/mesh_checkpoint_schema.rs`), is read by this
+    /// schema (`sce-repository-tests/tests/mesh_checkpoint_schema.rs`), is read by this
     /// core and written back byte for byte: what the schema accepts there is
     /// what this core writes.
     #[test]

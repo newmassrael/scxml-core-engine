@@ -28,8 +28,9 @@
     # that stand in this directory, their manifests, and the sources of each,
     # those included that a module names by a path outside it ("What a reader of
     # the crates in a directory opens" in trigger_globs.py). lib.rs of the core
-    # names two modules of its unit tests in sce-build/tests/common/ so, and the
-    # reader holds a test to the layers as it does the rest.
+    # names modules of its unit tests in sce-build/tests/common/ and
+    # sce-repository-tests/src/ so, and the reader holds a test to the layers as
+    # it does the rest.
     # `the-crate-layers-key-holds-what-its-reader-reads` in the self-test runs
     # the reader on a small tree and holds what it asks for to what this entry
     # derives there.

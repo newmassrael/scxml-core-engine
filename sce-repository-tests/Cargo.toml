@@ -1,0 +1,63 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+#
+# sce-repository-tests -- the tests that judge this repository and not its generator
+# (docs/adr/0245, the amendment of 2026-12-27 on them).
+#
+# What they read is the tree: the workflows, the gates and the mutation harness, the ledgers, the
+# schemas, the CMake files, the prose. While they stood in the package `sce-build` each one linked
+# the generator, so every change of it had them linked and run again, and a change of a test's own
+# helper waited for it. Here they link what they name. A test that names `sce_build` or starts
+# `sce-codegen` stays with the package that builds them.
+#
+# The library is what these tests share and the tests of `sce-build` share with them
+# (`sce-build/tests/common`), so each question about the tree has one reader.
+
+[package]
+name = "sce-repository-tests"
+version.workspace = true
+edition.workspace = true
+# The number of the crate that finds a program (`sce-gen-toolchain`), and a package builds with no
+# Rust older than a dependency asks.
+rust-version = "1.88"
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "The tests that judge the repository of the SCXML Core Engine, and the readers of the tree they share"
+publish = false
+
+# Read by this repository's own developers, so the rustdoc gate (scripts/gates/rustdoc-links.sh)
+# documents it with its private items (src/lib.rs allows rustdoc::private_intra_doc_links).
+[package.metadata.sce]
+document-private-items = true
+
+[lib]
+name = "sce_repository_tests"
+
+[lints]
+workspace = true
+
+[dependencies]
+# Where a file is built aside and moved into its place whole (`src/kotlin.rs`), and a directory of
+# its own for each test that lays out a tree.
+tempfile = "3"
+# Where a program a test starts is found, and what the test does where there is none.
+sce-gen-toolchain = { path = "../sce-build/crates/toolchain" }
+# The members of the workspace, read of its manifest (`src/generator_sources.rs`).
+toml = "0.8"
+# The digests a Kotlin build recorded, held to the files (`src/kotlin_product.rs`).
+sha2 = { workspace = true }
+# The documents of the TTCN-3 lane, read as XML (`src/lane_corpus.rs`).
+roxmltree = "0.20"
+
+[dev-dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+# The validator the wire schemas of `schemas/` are held by, with the 2020-12 draft they are of.
+jsonschema = { version = "0.18", default-features = false, features = ["draft202012"] }
+regex = "1"
+# The writer and the reader of a test log, a trace and a saved state, whose output is held to the
+# schema of each.
+sce-rust-runtime = { path = "../backends/rust/runtime" }
+# The growth of a normal form the runtime bounds it by, held to the Unicode pin.
+sce-rust-regexp = { path = "../backends/rust/regexp" }

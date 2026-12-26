@@ -10,7 +10,7 @@
 # suite is not evidence until something has watched it turn red.
 #
 # The oracle is the Go channel of `examples/ai_loop/ai_loop.scxml` — 27
-# scenarios that `sce-build/tests/ai_loop_channel_parity.rs` holds to the same
+# scenarios that `sce-repository-tests/tests/ai_loop_channel_parity.rs` holds to the same
 # set as the other five channels. The targets below are the two places that
 # channel reads the engine through, and both were chosen because a defect has
 # actually lived in one of them: the `_event.data` binding shipped as the empty

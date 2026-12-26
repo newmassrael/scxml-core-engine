@@ -16,7 +16,7 @@ name: Bazel Trees
 #
 # ## Duration
 #
-# STAND-IN in `LANES` of `sce-build/tests/ci_supersession_policy.rs`: the lane
+# STAND-IN in `LANES` of `sce-repository-tests/tests/ci_supersession_policy.rs`: the lane
 # has no run of its own yet. A cold Bazel build of the generator and its crates
 # is priced as a cold cargo build of it is, so the row reads a 23.7 min median
 # until the lane has 25 runs of its own. That is above a 17.6 min median gap
@@ -41,6 +41,7 @@ on:
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'sce-build-wasm/Cargo.toml'
+      - 'sce-repository-tests/Cargo.toml'
       - 'sce-revision/Cargo.toml'
       - 'sce-specs/Cargo.toml'
       - 'sce-ttcn3-validator/Cargo.toml'

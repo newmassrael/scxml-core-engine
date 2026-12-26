@@ -64,7 +64,7 @@ on:
 # and nothing re-selects it, so it starts its range at the last commit that
 # reached a verdict.
 #
-# Held by `sce-build/tests/ci_supersession_policy.rs` -- which runs IN THIS
+# Held by `sce-repository-tests/tests/ci_supersession_policy.rs` -- which runs IN THIS
 # JOB. Its row is what decides this literal, and that circle is why the drift
 # lasted four days: while the lane is superseded, the check that would move
 # the row is the thing being superseded.

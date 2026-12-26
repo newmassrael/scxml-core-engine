@@ -43,7 +43,7 @@ name: Formal Traces
 #
 # ## Duration
 #
-# STAND-IN in `LANES` of `sce-build/tests/ci_supersession_policy.rs`: the lane
+# STAND-IN in `LANES` of `sce-repository-tests/tests/ci_supersession_policy.rs`: the lane
 # has no run of its own in parts yet. Its parts run at once, and the longest,
 # W3CTest570, is up to about 22 minutes of Apalache beside the generator's
 # build, so the row reads a 35.0 min median until the lane has 25 runs of its
@@ -101,7 +101,7 @@ jobs:
   # Apalache heap of 8400 (scripts/gates/formal-traces.sh says why). The
   # ceiling is about twice the longest part with the generator's build, as
   # `every_job_declares_how_long_it_may_run` in
-  # sce-build/tests/ci_supersession_policy.rs asks of a job of 20 minutes or
+  # sce-repository-tests/tests/ci_supersession_policy.rs asks of a job of 20 minutes or
   # more; it is read again from the lane's own runs.
   formal-traces:
     name: Formal Traces (part ${{ matrix.shard }} of 8)

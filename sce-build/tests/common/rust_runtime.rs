@@ -35,7 +35,7 @@ fn repo_root() -> PathBuf {
 /// The crate that depends on them is a scratch one that is its own workspace and
 /// carries a copy of the workspace's lock file, so cargo resolves the versions
 /// the workspace resolved and, offline, from the cache the workspace filled
-/// ([`super::run_cargo_offline_first`]). What it built is read from cargo's own
+/// ([`sce_repository_tests::run_cargo_offline_first`]). What it built is read from cargo's own
 /// artifact messages, not guessed from a file name, and the directory holds
 /// only this run's build, so there is one candidate for every crate a flag has
 /// to find.
@@ -80,7 +80,7 @@ pub fn rustc_flags_with(scratch: &Path, features: &[&str]) -> Vec<String> {
     .expect("write Cargo.toml");
     let target = scratch.join("target");
     let manifest = crate_dir.join("Cargo.toml");
-    let built = super::run_cargo_offline_first(&crate_dir, || {
+    let built = sce_repository_tests::run_cargo_offline_first(&crate_dir, || {
         let mut cmd = Command::new("cargo");
         cmd.arg("build")
             .arg("--message-format=json")

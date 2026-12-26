@@ -1335,7 +1335,7 @@ fn the_kotlin_parent_writes_back_each_frame() {
     let Some(java) = sce_build::toolchain::require_or_skip("java", purpose) else {
         return;
     };
-    let jar = common::kotlin::forge_runtime_jar(&kotlinc);
+    let jar = common::kotlin::forge_runtime_jar(&kotlinc, env!("CARGO_TARGET_TMPDIR"));
     let dir = project(Language::Kotlin, "kt", "kt");
     std::fs::write(dir.join("Driver.kt"), over_the_tags(KOTLIN_DRIVER)).expect("write the driver");
     let sources: Vec<String> = std::fs::read_dir(&dir)

@@ -128,8 +128,8 @@ which one it read to the order they were staged in.
 
 Every file of an import is read through `crate::confine`, so `SCE_FILE_ROOT` holds imports as it holds a document:
 an import outside the folder is answered as a file that is not there (`formal/import-unresolved`, in the words of a
-missing file), and `sce-build/tests/document_files_pass_through_confine.rs` holds `imports.rs` to opening nothing
-past it. A caller that confines the judge and imports another repository's models names a folder that holds both
+missing file), and `sce-repository-tests/tests/document_files_pass_through_confine.rs` holds `imports.rs` to opening
+nothing past it. A caller that confines the judge and imports another repository's models names a folder that holds both
 checkouts. There is no second list of folders an import may come from: a second rule beside the one every reader of
 the generator is held to is one the confinement test cannot hold.
 

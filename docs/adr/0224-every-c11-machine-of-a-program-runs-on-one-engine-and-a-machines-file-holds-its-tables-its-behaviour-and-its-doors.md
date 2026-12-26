@@ -21,7 +21,7 @@
 - Scope: `backends/c/runtime` (the library `sce_c_engine`: `engine/*.c`, `include/sce/engine/*.h`, its CMake, and
   its unit tests `c11_unit_engine` and `c11_unit_engine_loop`),
   the top-level install, `sce-build/src/generator.rs` (`c11_engine_tables`), `tools/codegen/templates/c/`, the
-  suites that link a generated machine with `cc` (`sce-build/tests/common/c_engine.rs`), the gate `c11-mcu` and
+  suites that link a generated machine with `cc` (`sce-repository-tests/src/c_engine.rs`), the gate `c11-mcu` and
   its budget, and the lanes that read the engine's sources.
 
 ## Context

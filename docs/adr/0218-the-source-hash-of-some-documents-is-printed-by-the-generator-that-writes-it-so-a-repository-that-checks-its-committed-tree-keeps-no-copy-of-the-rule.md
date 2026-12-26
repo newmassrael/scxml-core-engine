@@ -145,5 +145,5 @@ code is added.
   pass on, a line printed before a refusal.
 - `sce-build/src/source_hash.rs` unit tests: the line against `render_header` read back, each member's digest against
   its bytes, an edit to each member, a fragment outside the include path, the entries a deployment and a platform
-  class fold, and the schema's positive and negative validation (`sce-build/tests/wire_surface_stability.rs` requires
-  both by name).
+  class fold, and the schema's positive and negative validation (`sce-repository-tests/tests/wire_surface_stability.rs`
+  requires both by name).

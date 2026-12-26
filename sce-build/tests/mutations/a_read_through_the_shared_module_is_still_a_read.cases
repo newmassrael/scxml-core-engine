@@ -26,7 +26,7 @@
 
 mutation_tests -p sce-build --features cli --test workflow_trigger_coverage
 mutation_targets sce-build/tests/workflow_trigger_coverage.rs
-mutation_targets sce-build/tests/common/rust_source.rs
+mutation_targets sce-repository-tests/src/rust_source.rs
 
 # ── The defect itself, restored exactly ────────────────────────────
 #
@@ -104,7 +104,7 @@ PY
 # side without the other silently shifts every offset taken from it.
 
 mutation_case "the mask stops keeping step with the code it masks" <<'PY'
-edit("sce-build/tests/common/rust_source.rs",
+edit("sce-repository-tests/src/rust_source.rs",
      """        if s[i] == '"' {
             out.push('"');
             mask.push(' ');

@@ -464,7 +464,7 @@ export MN_ROOT="$HOME/.local/share/mnemosyne-rev"
 `scripts/install_mnemosyne_cli.sh` fills a revision root with **every** name in
 `MNEMOSYNE_PIN_BINARIES` (`scripts/lib/mnemosyne_pin.sh`), in one
 `cargo install`. That list is the only place a consumer of the revision is
-named, and `sce-build/tests/the_pin_is_read_from_one_place.rs` holds it to one
+named, and `sce-repository-tests/tests/the_pin_is_read_from_one_place.rs` holds it to one
 declaration and the revision to one shell reader.
 
 The reason is measured. Until 2026-09-14 the script installed `mnemosyne-cli`

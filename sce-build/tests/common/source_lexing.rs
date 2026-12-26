@@ -14,20 +14,20 @@
 //!   it answers from the directory the path sits in, and
 //!   `every_template_resolves_to_a_target_language` refuses a template in a
 //!   directory this does not know;
-//! - **Rust source files**, which [`super::rust_source`] already lexes — raw
+//! - **Rust source files**, which [`sce_repository_tests::rust_source`] already lexes — raw
 //!   strings, lifetimes, nested comments — better than a template's view of
 //!   Rust needs to.
 //!
 //! [`comments_blanked`] and [`structure_mask`] are the two renderings the
 //! sweeps compare. Both preserve line numbering, so a line of either is a line
 //! of the source. ⚠ Only the non-Rust arms preserve LENGTH: the Rust arm is
-//! [`super::rust_source`]'s, which drops a comment's text instead of blanking
+//! [`sce_repository_tests::rust_source`]'s, which drops a comment's text instead of blanking
 //! it, so an offset into a Rust rendering is not an offset into the source.
 
 #![allow(dead_code)]
 
-use super::rust_source::{code_mask, code_only};
 use sce_build::template_lexing::{classify, classify_template};
+use sce_repository_tests::rust_source::{code_mask, code_only};
 
 pub use sce_build::template_lexing::{Class, Syntax};
 
@@ -138,7 +138,7 @@ pub fn template_target_is_declared(path: &str) -> bool {
 /// The class of every character of `source`, one entry per `char` — for every
 /// language but Rust.
 ///
-/// `None` for [`Lang::Rust`]: its lexer is [`super::rust_source`], whose
+/// `None` for [`Lang::Rust`]: its lexer is [`sce_repository_tests::rust_source`], whose
 /// renderings drop a comment's text rather than blanking it, so no
 /// per-character class can be read back from them. The first version of this
 /// function read them back anyway, behind an assertion that the renderings

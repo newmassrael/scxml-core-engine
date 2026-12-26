@@ -10,7 +10,7 @@
 # manifests, runs one action per generation and compares each file it writes
 # with the committed one (scripts/gates/bazel-trees.sh). The BUILD files
 # are held to the manifests by
-# sce-build/tests/the_bazel_crates_are_the_crates_cargo_builds.rs, and the
+# sce-repository-tests/tests/the_bazel_crates_are_the_crates_cargo_builds.rs, and the
 # trees' declarations to their manifests by
 # sce-build/tests/the_bazel_trial_declares_what_the_generator_writes.rs; this
 # is the run of what those two hold without Bazel.
@@ -48,6 +48,7 @@
               "BUILD.bazel", "**/BUILD.bazel", "**/*.bzl", "tools/bazel/**",
               "scripts/lib/bazel_pins.sh",
               "Cargo.toml", "Cargo.lock", "sce-build-wasm/Cargo.toml",
+              "sce-repository-tests/Cargo.toml",
               "sce-revision/Cargo.toml", "sce-specs/Cargo.toml",
               "sce-ttcn3-validator/Cargo.toml",
               "backends/rust/**/Cargo.toml", "tests/server/Cargo.toml",

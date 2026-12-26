@@ -39,7 +39,7 @@ name: TLS targets
 #
 # ## Duration
 #
-# STAND-IN in `LANES` of `sce-build/tests/ci_supersession_policy.rs`, which
+# STAND-IN in `LANES` of `sce-repository-tests/tests/ci_supersession_policy.rs`, which
 # borrows `windows-msvc.yml`'s 23.7 min median until the lane has 25 runs of
 # its own: a job is a cold build of AWS-LC, of the generator the Mesh's build
 # script runs and of the crates above them. That is above a 17.6 min median gap

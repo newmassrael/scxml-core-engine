@@ -28,7 +28,7 @@
 # 2026-08-27, `--shard 7/27` reported SURVIVED at 0/13 red. Several `--test`
 # targets are what a cargo selector may carry; a bare filter is what it may
 # not, for the reason the harness header gives.
-mutation_tests -p sce-build --test mutation_rounds_selection \
+mutation_tests -p sce-repository-tests --test mutation_rounds_selection \
     --test mutation_corpus_fits_its_lane
 mutation_runtime_targets scripts/gates/mutation-rounds.sh
 # The cost model the gate sources to size every job and to judge what each job

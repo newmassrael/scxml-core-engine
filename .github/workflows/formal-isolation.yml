@@ -9,7 +9,7 @@ name: Formal Isolation
 # ## Its range
 #
 # The answer is about COMMITS, so a run that replaced a waiting one must not drop
-# that run's commits (`sce-build/tests/ci_supersession_policy.rs`). A push's
+# that run's commits (`sce-repository-tests/tests/ci_supersession_policy.rs`). A push's
 # range therefore starts at the commit of the last run of this workflow on the
 # branch that reached a verdict (`success` or `failure`), as
 # mutation-rounds.yml's does, and at the push's own `before` only when there is

@@ -28,7 +28,7 @@ use super::{todo_world_of, TodoPeer, TodoPeerPersist};
 
 /// The jars of the step server, taken where they were built from this tree, shared with the other
 /// tests that run what a Kotlin module's build made.
-#[path = "../../../../../sce-build/tests/common/kotlin_product.rs"]
+#[path = "../../../../../sce-repository-tests/src/kotlin_product.rs"]
 mod kotlin_product;
 
 /// The step server's module, from the root of the repository.

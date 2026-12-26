@@ -86,6 +86,9 @@ members = [
     "backends/rust/assurance",
     # The suite that holds a server's durability and scale (docs/adr/0107, decision D10).
     "tests/server",
+    # The tests that judge this repository and not its generator (docs/adr/0245, D7), which link
+    # nothing of it, and what they share with the generator's own.
+    "sce-repository-tests",
     "sce-revision",
     "sce-specs",
     "sce-ttcn3-validator",

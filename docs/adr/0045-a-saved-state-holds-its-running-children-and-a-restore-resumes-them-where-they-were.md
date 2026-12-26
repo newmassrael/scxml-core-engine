@@ -627,7 +627,7 @@ the ones it cannot run, and never passes it.
   restore tests (`a_static_hybrid_invoke_is_started_again_by_a_restore.rs`,
   `AStaticHybridInvokeIsStartedAgainByARestoreTest.kt`) become tests that the running candidate is
   resumed with the arguments it was handed.
-- **The schema.** `sce-build/tests/saved_state_schema.rs` validates every format-1 instance against
+- **The schema.** `sce-repository-tests/tests/saved_state_schema.rs` validates every format-1 instance against
   v1 and every format-2 one against v2, and the negative case changes one thing in a tree.
 - **The host cores.** A `sce-rust-mesh` test kills a host core between a drive and the durable
   checkpoint and shows that no peer received an envelope of that drive; another restores after the

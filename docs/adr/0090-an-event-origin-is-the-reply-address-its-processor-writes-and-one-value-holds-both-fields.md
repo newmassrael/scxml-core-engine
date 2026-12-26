@@ -392,8 +392,8 @@ Each new integration stem is wired on all eight lanes (the Interpreter and the s
    `sce://scxml/motor` and default the type to SCXML.
 4. On the Mesh lanes, the RPC reply's origin is the address the transport gives that peer. The C++ lane fails this
    test today.
-5. Saved state. `sce-build/tests/saved_state_schema.rs` validates format 3. It also holds each format-2 reading
-   fixture to the format-3 text it is read as, by the table of section 7. Each backend restores every reading
+5. Saved state. `sce-repository-tests/tests/saved_state_schema.rs` validates format 3. It also holds each format-2
+   reading fixture to the format-3 text it is read as, by the table of section 7. Each backend restores every reading
    fixture in `saved/format2/`, saves it at once, and gets the text `saved/format2/read_as/` holds for it, byte for
    byte.
 6. A unit test of the SCXML address codec (`scxmlLocation`, `sessionIdFromScxmlLocation`, round trip with a

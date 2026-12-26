@@ -19,7 +19,7 @@ name: Gate Images Reproduce
 # reproduce, opens an issue; one the registry does not hold is reported and
 # not compared. This workflow judges no change and gates nothing.
 #
-# Its row in sce-build/tests/ci_supersession_policy.rs is a stand-in of
+# Its row in sce-repository-tests/tests/ci_supersession_policy.rs is a stand-in of
 # 45.0 min median, against a 17.6 min median gap between pushes to `main`; no
 # push starts this workflow, so the comparison decides nothing here.
 

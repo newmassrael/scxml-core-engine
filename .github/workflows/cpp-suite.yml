@@ -149,7 +149,7 @@ name: C++ Test Suite
 # rest; `ci_supersession_policy` names that instrument and refuses it. Re-taken
 # 2026-09-02 over each lane's OWN last 25 runs, three of the four figures move
 # by more than half: 79.1, 70.0, 41.6 and 49.8 min. Read the live numbers from
-# `LANES` in `sce-build/tests/ci_supersession_policy.rs`, never from here.
+# `LANES` in `sce-repository-tests/tests/ci_supersession_policy.rs`, never from here.
 #
 # The docs-only push above cancelled the W3C run on `174b25a24c` while proving
 # this lane's filter. Mutation Rounds was the shape of the answer for both: its

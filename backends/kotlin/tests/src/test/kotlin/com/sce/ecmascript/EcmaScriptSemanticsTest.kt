@@ -75,7 +75,7 @@ private const val RUNTIME_REWRITER_PATH = "runtime-rewriter"
  * never left — and the arm they select is the one that would then have to be
  * satisfied. The tree-wide claim that no Kotlin file reaches the rewriter is
  * `retirement:kotlin-rewriter-deleted`'s, in
- * `sce-build/tests/lowering_decision_ledger.rs`; this pair is about the
+ * `sce-repository-tests/tests/lowering_decision_ledger.rs`; this pair is about the
  * engine's own documentation.
  */
 private const val REWRITER_NAME = "EcmaScriptToLuaTransformer"

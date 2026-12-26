@@ -1469,7 +1469,7 @@ BX_PLATFORM_HEADER = re.compile(r"^\[platform\.([A-Za-z0-9_-]+)\]\s*$")
 # CI, a build machine and a workstation therefore judge it with the same
 # system packages and toolchains, and the file is the one place they are named;
 # no workflow installs a package at job time
-# (sce-build/tests/no_workflow_installs_a_package_at_job_time.rs). The images
+# (sce-repository-tests/tests/no_workflow_installs_a_package_at_job_time.rs). The images
 # are shared by environment, not made per gate (D4): a Containerfile's
 # directory is its family, `tools/ci-images/host` for the Linux lanes'
 # toolchains, `tools/ci-images/swift` for the Swift toolchain, and
@@ -15702,7 +15702,7 @@ def self_test(repo_root: Path) -> int:
                 f"compiles in by path; the module walk no longer finds it")
     for unread in ("sce-build/tests/gate_registry_contract.rs",
                    "sce-build/examples/gen_any.rs",
-                   "sce-build/tests/common/executable.rs",
+                   "sce-repository-tests/src/executable.rs",
                    "tests/forge/expected/views/codec_tlv_entry.rs"):
         if any(glob_to_regex(g).match(unread) for g in main_tree):
             failures.append(
@@ -15774,7 +15774,7 @@ def self_test(repo_root: Path) -> int:
             f"nothing there")
     building_triggers = [glob_to_regex(g)
                          for g in gate_triggers(repo_root)["codegen-build"]]
-    for read in ("sce-revision/src/lib.rs", "sce-build/tests/common/executable.rs"):
+    for read in ("sce-revision/src/lib.rs", "sce-repository-tests/src/executable.rs"):
         if any(p.match(read) for p in building_triggers):
             failures.append(
                 f"build-reads: `codegen-build` is selected by {read!r}, which "
@@ -17210,8 +17210,8 @@ def self_test(repo_root: Path) -> int:
             (in_order.format(first="forge_queue", features="cli"),
              "for the test target forge_queue of backends/rust/forge-conformance, "
              "beside the build"),
-            (in_order.format(first="hook_ci_parity", features="cli"),
-             "for the test target hook_ci_parity of sce-build, beside the build"),
+            (in_order.format(first="workflow_trigger_coverage", features="cli"),
+             "for the test target workflow_trigger_coverage of sce-build, beside the build"),
             (in_order.format(first="keyring", features="cli"),
              "no build script of what the first command compiles links"),
             (in_order.format(first="no_crate_has_this_test", features="cli"),
@@ -20410,7 +20410,7 @@ def self_test(repo_root: Path) -> int:
             ("sce/include/events/HttpEventReceiver.h",
              {"http-endpoint-ssot", "cpp-rule-set-text"}),
             ("sce-build/src/lib.rs", {"http-endpoint-ssot", "crate-layers"}),
-            ("sce-build/tests/common/executable.rs",
+            ("sce-repository-tests/src/executable.rs",
              {"http-endpoint-ssot", "crate-layers"}),
             ("tools/crate-layers/layers.toml", {"crate-layers"}),
             ("LICENSE-THIRD-PARTY.md", {"web-vendor-licenses"}),

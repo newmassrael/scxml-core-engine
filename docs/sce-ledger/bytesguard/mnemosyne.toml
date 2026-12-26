@@ -65,6 +65,9 @@ paths = [
     "sce-build/src",
     "sce-build/crates",
     "sce-build/tests",
+    # The tests that read the tree and link nothing of the generator, which stood in
+    # `sce-build/tests` until 2026-12-27.
+    "sce-repository-tests",
     "backends/rust/runtime/src",
     "backends/c/forge-runtime",
     # Source subdirs only: the parent holds a gitignored `build/` whose artifacts

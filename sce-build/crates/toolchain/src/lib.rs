@@ -31,13 +31,13 @@ mod test_directory;
 /// How a unit test installs an executable stand-in it is about to run: the
 /// integration tests' `common::executable`, as the root of the core has it.
 #[cfg(test)]
-#[path = "../../../tests/common/executable.rs"]
+#[path = "../../../../sce-repository-tests/src/executable.rs"]
 mod test_executable;
 /// Where a unit test that walks the generator's sources finds them: the
 /// integration tests' `common::generator_sources`, so that both read the
 /// sources of every package of the generator.
 #[cfg(test)]
-#[path = "../../../tests/common/generator_sources.rs"]
+#[path = "../../../../sce-repository-tests/src/generator_sources.rs"]
 mod test_generator_sources;
 /// The directory of the package `sce-build`, whose tests a unit test here reads
 /// beside the generator's sources, as the root of the core says

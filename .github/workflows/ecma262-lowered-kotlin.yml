@@ -85,7 +85,7 @@ on:
 # pending slot and replaces any push already waiting there. Owner decision,
 # 2026-10-01, for every lane: see `cpp-suite.yml` for the reasoning and the cost.
 #
-# ⚠ What holds this setting is `sce-build/tests/ci_supersession_policy.rs`,
+# ⚠ What holds this setting is `sce-repository-tests/tests/ci_supersession_policy.rs`,
 # which classifies EVERY workflow in this directory and reds one nobody
 # classified. A new lane is not exempt from that by being new.
 concurrency:

@@ -9,7 +9,7 @@ says the root is read with no incarnation.
 Every backend restores each text here with a machine of its document, at the wall-clock moment `1700000000000`,
 as for the shared instances in `../`. Saved again at once, it writes, byte for byte, the format-5 text of the same
 name in `../format4/read_as/`, which the format-4 reading fixture of that name is read as too.
-`sce-build/tests/saved_state_schema.rs` holds that text to the reading, applied to the fixture here.
+`sce-repository-tests/tests/saved_state_schema.rs` holds that text to the reading, applied to the fixture here.
 
 | Fixture | What it is | Read as |
 |---|---|---|

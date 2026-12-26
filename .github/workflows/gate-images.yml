@@ -49,7 +49,7 @@ name: Gate Images
 # or write attestations (`only-the-builder-writes-packages` in the registry's
 # self-test); every lane that runs a gate in an image reads (docs/adr/0215).
 #
-# Its row in sce-build/tests/ci_supersession_policy.rs is a stand-in of
+# Its row in sce-repository-tests/tests/ci_supersession_policy.rs is a stand-in of
 # 45.0 min median, against a 17.6 min median gap between pushes to `main`.
 # A push that changes a context while a build runs waits for it in the
 # group's one pending slot (`cancel-in-progress: false`), and a newer such

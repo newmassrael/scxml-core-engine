@@ -29,7 +29,7 @@
 # Anchors are literal slices of the source; an edit that moves one is reported
 # INCONCLUSIVE with the anchor quoted, never as a pass.
 
-mutation_tests -p sce-build --test mutation_baseline_says_why
+mutation_tests -p sce-repository-tests --test mutation_baseline_says_why
 mutation_runtime_targets scripts/mutate scripts/lib/mutation_failures.sh
 
 # ── The refusal stops asking ───────────────────────────────────────

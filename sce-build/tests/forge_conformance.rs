@@ -27422,7 +27422,7 @@ fn compile_generated_set_kotlin(
     let proj_dir = std::env::temp_dir().join(format!("sce_kt_check_{test_id}_{pid}_{counter}"));
     std::fs::create_dir_all(&proj_dir).map_err(|e| format!("mkdir: {e}"))?;
 
-    let jar_path = common::kotlin::forge_runtime_jar("kotlinc");
+    let jar_path = common::kotlin::forge_runtime_jar("kotlinc", env!("CARGO_TARGET_TMPDIR"));
 
     let mut seen: HashSet<String> = HashSet::new();
     let mut kt_files: Vec<std::path::PathBuf> = Vec::new();
@@ -27922,7 +27922,7 @@ fn run_cobs_vectors_kotlin(dir: &std::path::Path, test_id: &str) -> Result<(), S
     if lacks(test_id, "java") {
         return Ok(());
     }
-    let jar_path = common::kotlin::forge_runtime_jar("kotlinc");
+    let jar_path = common::kotlin::forge_runtime_jar("kotlinc", env!("CARGO_TARGET_TMPDIR"));
     let proj_dir = cobs_proj_dir("kt", test_id)?;
     let all_files = generate_files_for_codec_set(
         dir,

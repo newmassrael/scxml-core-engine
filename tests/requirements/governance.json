@@ -1,7 +1,7 @@
 {
   "_comment": [
     "Which requirement manifest governs each document that carries `sce:req`,",
-    "or why none does. Read by sce-build/tests/every_annotated_document_is_accounted_for.rs;",
+    "or why none does. Read by sce-repository-tests/tests/every_annotated_document_is_accounted_for.rs;",
     "that test is the schema, because its reader denies unknown fields and a",
     "second JSON-schema file would be a second answer to the same question.",
     "",

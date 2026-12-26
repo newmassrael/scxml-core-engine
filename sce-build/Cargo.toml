@@ -158,6 +158,9 @@ remote-cache = ["tonic", "tokio", "tokio-stream", "http"]
 ffi = []
 
 [dev-dependencies]
+# What the tests here share with the tests that judge the repository: the readers of the tree and
+# the ways a program is started. `tests/common/mod.rs` gives them on beside the generator's own.
+sce-repository-tests = { path = "../sce-repository-tests" }
 # The Lua engine a generated Rust state machine runs on. The ECMAScript
 # frontend's gate evaluates the Lua it emits *in this engine* rather than in
 # a test-local interpreter, so the natives (`_scxml_truthy`, `_typeof`,

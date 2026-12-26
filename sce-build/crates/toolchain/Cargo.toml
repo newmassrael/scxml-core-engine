@@ -31,7 +31,7 @@ document-private-items = true
 # A directory of its own for each case that lays out an installation.
 tempfile = "3"
 # Reads the members of the workspace, for the unit test that walks the sources of every
-# package of the generator (`tests/common/generator_sources.rs`).
+# package of the generator (`sce-repository-tests/src/generator_sources.rs`).
 toml = "0.8"
 
 [lints]

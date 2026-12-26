@@ -36,7 +36,7 @@ name: Formal Theorems
 #
 # A developer's machine need not carry TLAPS, and the push set runs there.
 #
-# STAND-IN in `LANES` of `sce-build/tests/ci_supersession_policy.rs`: the lane
+# STAND-IN in `LANES` of `sce-repository-tests/tests/ci_supersession_policy.rs`: the lane
 # has no run of its own yet. With TLAPS cached, a run is the generator's build,
 # the suite's, its tests over the fixture and the proofs of the follower and of
 # Door's flat module, which no machine has timed whole (one run of Door's by

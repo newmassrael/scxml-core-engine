@@ -34,8 +34,8 @@ pub fn engine_include_dirs() -> Vec<PathBuf> {
     let root = repo_root();
     vec![
         root.join("sce/include"),
-        super::third_party::third_party_dir("nlohmann_json").join("single_include"),
-        super::third_party::third_party_dir("pugixml").join("src"),
+        sce_repository_tests::third_party::third_party_dir("nlohmann_json").join("single_include"),
+        sce_repository_tests::third_party::third_party_dir("pugixml").join("src"),
         root.join("backends/cpp/forge-runtime/include"),
         // docs/adr/0064, decision 8: the policy holds the one engine's rows,
         // declared by the C runtime's `sce/engine/tables.h`.

@@ -36,8 +36,8 @@
 # silent: `scripts/mutate` calls it INCONCLUSIVE and `scripts/gate
 # mutation-cases` turns that into a red.
 
-mutation_tests -p sce-build --test ci_supersession_policy --test mutation_round_survives_the_next_push
-mutation_targets sce-build/tests/ci_supersession_policy.rs
+mutation_tests -p sce-repository-tests --test ci_supersession_policy --test mutation_round_survives_the_next_push
+mutation_targets sce-repository-tests/tests/ci_supersession_policy.rs
 # Read at run time rather than compiled in: the literals under judgement live
 # in the workflow files, which the tests open by path.
 mutation_runtime_targets .github/workflows/tree-hygiene.yml .github/workflows/mutation-rounds.yml
@@ -52,7 +52,7 @@ edit(".github/workflows/tree-hygiene.yml",
 PY
 
 mutation_case "the reader cannot tell a declared true from a declared false" <<'PY'
-edit("sce-build/tests/ci_supersession_policy.rs",
+edit("sce-repository-tests/tests/ci_supersession_policy.rs",
      '"true" => Some(true),',
      '"true" => Some(false),')
 PY
@@ -68,13 +68,13 @@ edit(".github/workflows/tree-hygiene.yml",
 PY
 
 mutation_case "a per-commit group is read as an ordinary shared one" <<'PY'
-edit("sce-build/tests/ci_supersession_policy.rs",
+edit("sce-repository-tests/tests/ci_supersession_policy.rs",
      'g.contains("github.sha")',
      'g.contains("github.no-such-context")')
 PY
 
 mutation_case "every group is read as per-commit, so the guard condemns them all" <<'PY'
-edit("sce-build/tests/ci_supersession_policy.rs",
+edit("sce-repository-tests/tests/ci_supersession_policy.rs",
      'g.contains("github.sha")',
      'g.contains("github.")')
 PY
@@ -88,7 +88,7 @@ edit(".github/workflows/mutation-rounds.yml",
 PY
 
 mutation_case "the change-set reader stops recognising the base a lane is handed" <<'PY'
-edit("sce-build/tests/ci_supersession_policy.rs",
+edit("sce-repository-tests/tests/ci_supersession_policy.rs",
      '"event.before",',
      '"event.no-such-context",')
 PY
@@ -96,7 +96,7 @@ PY
 # The window is 25 runs, so the three outcome columns cannot sum past it. This
 # is the shape a half-updated row takes: one column re-taken, the rest left.
 mutation_case "a row's columns are taken from different readings" <<'PY'
-edit("sce-build/tests/ci_supersession_policy.rs",
+edit("sce-repository-tests/tests/ci_supersession_policy.rs",
      '("cpp-suite.yml", 79.1, 12, 11, 2),',
      '("cpp-suite.yml", 79.1, 12, 20, 2),')
 PY
@@ -108,7 +108,7 @@ PY
 # window for the lane's successes, which keeps the red coming from the window
 # arithmetic and nothing else.
 mutation_case "the unfinished column is left out of the window sum" <<'PY'
-edit("sce-build/tests/ci_supersession_policy.rs",
+edit("sce-repository-tests/tests/ci_supersession_policy.rs",
      '("clang-format-check.yml", 0.8, 0, 25, 0),',
      '("clang-format-check.yml", 0.8, 0, 25, 5),')
 PY
@@ -125,13 +125,13 @@ PY
 # at 15.2, and 70.1 leaves `w3c-tests` long exactly as 70.0 does.
 
 mutation_case "the constant moves and the prose copies keep the old number" <<'PY'
-edit("sce-build/tests/ci_supersession_policy.rs",
+edit("sce-repository-tests/tests/ci_supersession_policy.rs",
      "const MEDIAN_PUSH_GAP_MINUTES: f64 = 17.6;",
      "const MEDIAN_PUSH_GAP_MINUTES: f64 = 17.7;")
 PY
 
 mutation_case "one row moves and its own workflow goes on stating the old one" <<'PY'
-edit("sce-build/tests/ci_supersession_policy.rs",
+edit("sce-repository-tests/tests/ci_supersession_policy.rs",
      '("w3c-tests.yml", 70.0, 14, 9, 2),',
      '("w3c-tests.yml", 70.1, 14, 9, 2),')
 PY
@@ -152,13 +152,13 @@ PY
 # is found either way. One case, doing both jobs, deliberately.
 
 mutation_case "the recipe stops asking for a field its column needs" <<'PY'
-edit("sce-build/tests/ci_supersession_policy.rs",
+edit("sce-repository-tests/tests/ci_supersession_policy.rs",
      "--json conclusion,status,createdAt,updatedAt",
      "--json conclusion,createdAt,updatedAt")
 PY
 
 mutation_case "the recipe reader finds no shell block and so misses nothing" <<'PY'
-edit("sce-build/tests/ci_supersession_policy.rs",
+edit("sce-repository-tests/tests/ci_supersession_policy.rs",
      'if doc.trim() == "```sh" {',
      'if doc.trim() == "```no-such-fence" {')
 PY
@@ -167,7 +167,7 @@ PY
 # above would pass on a blinded reader. The floor is what refuses that, and
 # this is the case that keeps the floor honest.
 mutation_case "the reader stops recognising the phrase it owns" <<'PY'
-edit("sce-build/tests/ci_supersession_policy.rs",
+edit("sce-repository-tests/tests/ci_supersession_policy.rs",
      'const CLAIM_PHRASE: &str = "min median";',
      'const CLAIM_PHRASE: &str = "min medians";')
 PY

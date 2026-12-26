@@ -53,7 +53,7 @@ sce_gate_on_exit "rm -rf '$LOG'"
 # `ModuleNotFoundError: statechart_bytes_sm`. `--replace` removes a module the
 # tree no longer writes, which a test could otherwise still import.
 #
-# `sce-build/tests/ai_loop_channel_parity.rs` holds the AI loop channel to the
+# `sce-repository-tests/tests/ai_loop_channel_parity.rs` holds the AI loop channel to the
 # same 27 scenarios as the C++, Rust, Go and Kotlin ones, so a missing module
 # there is not a quiet gap: it is the one channel that could not answer.
 generate_python_suites() {

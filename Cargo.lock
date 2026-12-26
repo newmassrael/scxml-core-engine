@@ -4036,6 +4036,7 @@ dependencies = [
  "sce-gen-diagram",
  "sce-gen-formal",
  "sce-gen-ttcn3",
+ "sce-repository-tests",
  "sce-rust-lua",
  "sce-rust-regexp",
  "sce-rust-runtime",
@@ -4241,6 +4242,23 @@ version = "0.1.0"
 dependencies = [
  "heapless",
  "sce-decimal",
+]
+
+[[package]]
+name = "sce-repository-tests"
+version = "0.1.0"
+dependencies = [
+ "jsonschema",
+ "regex",
+ "roxmltree",
+ "sce-gen-toolchain",
+ "sce-rust-regexp",
+ "sce-rust-runtime",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "toml",
 ]
 
 [[package]]

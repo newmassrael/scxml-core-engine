@@ -330,7 +330,7 @@ Slice S1 landed the surface as `SCE_WIRE_CONTRACTS.md` requires every surface to
     `x-sce-schema-status`;
   - Status: `pre-release`;
   - Shape governance: this document §10, and `backends/rust/runtime/src/test/trace.rs`, held by
-    `sce-build/tests/a_test_trace_is_held_to_its_wire_schema.rs`;
+    `sce-repository-tests/tests/a_test_trace_is_held_to_its_wire_schema.rs`;
   - Producers: the corpus's traces, written by hand; the native runners' recorder, `--record-dir` (§4; Rust's
     `sce_rust_runtime::test::RecordingAdapter`); and the downstream's recorder (DD §8.1);
   - Readers: the native trace players (§10.5) and the downstream's trace player.
@@ -652,7 +652,7 @@ to it, so a change of native behaviour shows in SCE before it reaches the lane. 
   their ids, each entry of its field's type, `optional<T>` where the field may be absent, and a text's or a byte
   string's bound its `sce:max-size`: the binding reads a field by the entry of its id (DD §8.4).
   `sce-build/tests/a_mapped_message_type_has_its_codec_document.rs` walks each suite of the corpus to the record
-  types its system ports carry (`sce-build/tests/common/lane_corpus.rs`), and holds each to its codec document
+  types its system ports carry (`sce-repository-tests/src/lane_corpus.rs`), and holds each to its codec document
   through the parser's own model of the codec, and every codec document to a record a mapped port carries.
   Two records have none, since a field of each is of a type neither format holds: `job_status` (`codes`, a list of
   integers: CBOR holds only a list of records of scalars, and content-line no list of integers) and `order_placed`
@@ -686,7 +686,7 @@ The two ways a document leads a run to `error` besides the guard, a test case th
 with no instant pending (P13), and a dynamic error, such as a send to a removed PTC's port (P6, P13), run on all
 seven backends too (`boundary_suite`'s `never_ends` and `sends_to_a_removed_ptc`). Every row runs on all seven
 backends, since every backend's test profile matches a union (§12.1). Which run shows each aspect of each row is
-held by `sce-build/tests/the_corpus_covers_every_row_and_refusal_of_adr_0091.rs` (§13.1).
+held by `sce-repository-tests/tests/the_corpus_covers_every_row_and_refusal_of_adr_0091.rs` (§13.1).
 
 ### 12.3 The refusals of ADR 0091 §3
 
@@ -803,8 +803,8 @@ listed in DD §13.2.
   backends, and of `job_suite`, `orders_suite` and `nested_suite` (§12.1), each replayed on all seven backends, and
   each log held to its expected log;
   the codec documents (§12.1); and the second test,
-  `sce-build/tests/the_corpus_covers_every_row_and_refusal_of_adr_0091.rs`. It reads the rows of ADR 0091 §2 from
-  the ADR's table and the refusals of §3 from its bullets, so a row or a refusal the ADR gains is uncovered until
+  `sce-repository-tests/tests/the_corpus_covers_every_row_and_refusal_of_adr_0091.rs`. It reads the rows of ADR 0091 §2
+  from the ADR's table and the refusals of §3 from its bullets, so a row or a refusal the ADR gains is uncovered until
   the test names its cover. Each row is held by its aspects (a union, `omit`, a restart, ...), each aspect by the
   runs that show it, a run being a test case of a suite of the corpus with its trace and its expected log, and the
   `error` of P13 by the guard, a test case that can never end and a dynamic error. Each refusal is held by its

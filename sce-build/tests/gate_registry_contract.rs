@@ -25,6 +25,7 @@
 
 mod common;
 
+use common::generator_sources::test_targets;
 use common::workflow::{gate_slugs_invoked, job_text, split_workflow, workflow_texts};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -3286,12 +3287,8 @@ fn resolves_the_pinned_validator(text: &str) -> bool {
 /// This file matches its own signature, and must: two of its tests drive the
 /// staged citation stage as a subprocess, and both fail without the binary.
 fn targets_that_need_the_pinned_validator() -> Vec<String> {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
-    let mut out: Vec<String> = std::fs::read_dir(&dir)
-        .unwrap_or_else(|e| panic!("read {}: {}", dir.display(), e))
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().and_then(|x| x.to_str()) == Some("rs"))
+    let mut out: Vec<String> = test_targets(&repo_root())
+        .into_iter()
         .filter(|p| {
             let text = std::fs::read_to_string(p)
                 .unwrap_or_else(|e| panic!("read {}: {}", p.display(), e));
@@ -4134,12 +4131,8 @@ fn consults_the_require_tools_switch(text: &str) -> bool {
 /// for an absent tool, and the lenient one returns `ok` while measuring
 /// nothing — invisible from outside the process.
 fn targets_that_degrade_without_their_tool() -> Vec<String> {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
-    let mut out: Vec<String> = std::fs::read_dir(&dir)
-        .unwrap_or_else(|e| panic!("read {}: {}", dir.display(), e))
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().and_then(|x| x.to_str()) == Some("rs"))
+    let mut out: Vec<String> = test_targets(&repo_root())
+        .into_iter()
         .filter(|p| {
             let text = std::fs::read_to_string(p)
                 .unwrap_or_else(|e| panic!("read {}: {}", p.display(), e));

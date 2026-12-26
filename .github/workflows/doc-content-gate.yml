@@ -91,8 +91,9 @@ on:
       - 'docs/formal/Values.tla'
       - 'docs/formal/View.tla'
       - 'tools/formal/**'
-      # The library suite compiles the module its tests include by path.
+      # The library suite compiles the modules its tests include by path.
       - 'sce-build/tests/common/**'
+      - 'sce-repository-tests/src/**'
       - 'SCE_ERROR_CONTRACT.md'
       - 'SCE_MESH.md'
       - 'docs/SCE_ACCEPTED_SUBSET.md'
@@ -186,8 +187,9 @@ on:
       - 'docs/formal/Values.tla'
       - 'docs/formal/View.tla'
       - 'tools/formal/**'
-      # The library suite compiles the module its tests include by path.
+      # The library suite compiles the modules its tests include by path.
       - 'sce-build/tests/common/**'
+      - 'sce-repository-tests/src/**'
       - 'SCE_ERROR_CONTRACT.md'
       - 'SCE_MESH.md'
       - 'docs/SCE_ACCEPTED_SUBSET.md'

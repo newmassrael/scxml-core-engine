@@ -179,7 +179,7 @@ on:
 # Both cancellations were exactly that, mid-session pushes 17 and 14 minutes
 # behind the run they took down (`9192789c88`, `1a1f1169f8`). The duration is
 # the rule here and the ratio is not. What holds this setting is
-# `sce-build/tests/ci_supersession_policy.rs`, which classifies EVERY workflow
+# `sce-repository-tests/tests/ci_supersession_policy.rs`, which classifies EVERY workflow
 # in this directory and reds one nobody classified; the derivation, the
 # measurement and the command that re-takes it live there.
 #

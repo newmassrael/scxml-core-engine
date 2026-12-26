@@ -25,7 +25,7 @@
 //!   on `undefined` semantics; serializing a literal `null` would evaluate
 //!   truthy, bypass `default()`, or feed through to downstream rendering.
 //!
-//! The convention is enforced by `sce-build/tests/option_serde_convention.rs`,
+//! The convention is enforced by `sce-repository-tests/tests/option_serde_convention.rs`,
 //! which walks every jinja2 template for `.x is [not] none` probes and fails
 //! when a Rust `Option<x>` field in a non-wire-format file carries
 //! `skip_serializing_if = "Option::is_none"`.

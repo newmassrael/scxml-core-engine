@@ -12,7 +12,7 @@
 // document rather than the document's own, and the parallel defect that shipped
 // in `1419a050ed` (a self-transition whose exit set swallowed the parallel root)
 // was invisible to every W3C fixture because they are all one region deep. This
-// document is three. `sce-build/tests/ai_loop_channel_parity.rs` holds every
+// document is three. `sce-repository-tests/tests/ai_loop_channel_parity.rs` holds every
 // registered channel to the same scenario set by name, so a scenario added here
 // without its siblings fails there — which is the moment it is cheapest to fix.
 //

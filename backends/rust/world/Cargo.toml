@@ -68,7 +68,7 @@ sce-rust-peer = { path = "../peer" }
 # to no file (a_world_run_is_what_every_backend_replays).
 sce-rust-scenarios = { path = "../scenarios" }
 # The digests the record of the Kotlin step server's build is held to
-# (sce-build/tests/common/kotlin_product.rs, which tests/common/kotlin.rs includes).
+# (sce-repository-tests/src/kotlin_product.rs, which tests/common/kotlin.rs includes).
 sha2 = { workspace = true }
 
 # The machines under `machines/` are generated at build time, in-process, into

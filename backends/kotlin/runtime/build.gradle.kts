@@ -38,7 +38,7 @@ kotlin {
 
 // The classpath a JVM program that runs on this runtime is started with, for the
 // suites outside Gradle (`:sce-kotlin-runtime:recordProduct`, whose record
-// `sce-build/tests/common/kotlin.rs` takes it from, `runtime_classpath`): the
+// `sce-repository-tests/src/kotlin.rs` takes it from, `runtime_classpath`): the
 // runtime's own jar, then every jar it needs at run time (the forge runtime,
 // kotlinx-coroutines, the Kotlin standard library), each where the resolution
 // of `jvmRuntimeClasspath` put it. A suite does not guess where Gradle keeps a

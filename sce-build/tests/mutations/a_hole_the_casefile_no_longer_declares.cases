@@ -35,7 +35,7 @@
 # baseline refusal now prints). A suite that cannot be a baseline cannot be an
 # oracle, which is why the contract these cases hold was given a file of its
 # own.
-mutation_tests -p sce-build --test ledger_holes_are_still_declared
+mutation_tests -p sce-repository-tests --test ledger_holes_are_still_declared
 mutation_runtime_targets scripts/mutation-ledger
 
 # ── The defect itself ──────────────────────────────────────────────

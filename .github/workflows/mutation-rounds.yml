@@ -144,7 +144,7 @@ on:
 # the newest commit runs and the commits it replaced never get a round of
 # their own. That is the owner's decision of 2026-10-01 for every lane in this
 # repository; its doctrine and accounting live in
-# `sce-build/tests/ci_supersession_policy.rs`.
+# `sce-repository-tests/tests/ci_supersession_policy.rs`.
 #
 # This lane's answer is about a COMMIT, which is why it needs more than the
 # key. Selection is by change set, so a casefile is judged only when a push

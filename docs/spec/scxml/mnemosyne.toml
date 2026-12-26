@@ -337,6 +337,10 @@ scan_exclusions = [
     "backends/rust/assurance/",
     "sce-build/examples/",
     "sce-build/tests/",
+    # The tests that read the tree and link nothing of the generator, which stood in
+    # `sce-build/tests/` until 2026-12-27. Measured then over its 98 Rust sources: three cite
+    # this workspace, and each section of theirs is cited in a tree `paths` reads.
+    "sce-repository-tests/",
     "tests/",
     # The works folder (`sce-specs/`), which the workbench (a repository of its
     # own) links and the authoring MCP reaches through `sce-spec`. It stores
