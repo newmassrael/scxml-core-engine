@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 # SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 #
-# What memory the compiles of the gate workspace-compiles need, and which of them
-# stand together at the peak.
+# What memory the compiles of the gate workspace-compiles need, which of them
+# stand together at the peak, and what the gate's time goes into.
 #
 #   python3 scripts/measure_compile_peaks.py
 #   python3 scripts/measure_compile_peaks.py --self-test
@@ -13,7 +13,10 @@
 # those of one command do is a matter of how long each takes, on how many cores,
 # and no total says it: two different pairs explained the total of the one
 # command there was equally well (docs/adr/0196, the amendments of 2026-12-26 on
-# this gate). So this names what stands at the peak.
+# this gate). So this names what stands at the peak. A unit that uses two of the
+# nine cores it was given is as silent: the time is that of the longest chain of
+# compiles and build scripts that wait for one another, and no total names it
+# either. So this names the chain, and what each build script took of the cores.
 #
 # WHAT IT RUNS. The cargo commands of the gate's own script, one after another,
 # with the flags the gate library gives cargo, in one target directory of their
@@ -31,7 +34,10 @@
 # all that is charged to it but the clean pages of files not in use and the slab
 # the kernel can take back, the figure bx reserves by (bx RFC 0010, 4.2.3). Of each
 # compiler its anonymous memory, and beside it the most resident memory the
-# kernel saw of it, which counts the files it has mapped too.
+# kernel saw of it, which counts the files it has mapped too. Of each build script
+# its processor time and that of the runs it started and waited for. After each
+# command it reads the page cargo writes for `--timings`: when every unit started
+# and ended, and whose end let it start.
 #
 # It ends 3, before any compile, where it cannot read the cgroup it is in: Linux
 # with cgroup v2 only.
@@ -39,6 +45,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import shutil
@@ -53,6 +60,8 @@ GATE = "scripts/gates/workspace-compiles.sh"
 FEATURES = "scripts/lib/workspace_features.sh"
 # Where the sources of the generator are, whose crates are the largest compiles.
 GENERATOR = "sce-build/"
+# The page `cargo --timings` writes, below its target directory.
+TIMINGS = "cargo-timings/cargo-timing.html"
 EVERY_S = 0.5
 MB = 1024 * 1024
 
@@ -105,6 +114,50 @@ def compile_of(argv: list[str], checkout: str):
     return f"{given['--crate-name']}, {how}", source
 
 
+def script_of(argv: list[str]):
+    """The package whose build script `argv` runs, or `None`. A script that serves
+    the generator's runs starts itself again with arguments
+    (`serve_generator_runs`); cargo starts it with none."""
+    found = re.search(r"/build/([^/]+?)(?:-[0-9a-f]{16})?/", argv[0]) if len(argv) == 1 else None
+    return found and found.group(1)
+
+
+def units_of(page: str) -> list[dict]:
+    """The units on the page cargo writes for `--timings`, each a compile or the
+    run of a build script; none where the page holds no such list."""
+    found = re.search(r"UNIT_DATA = (\[.*?\]);", page, re.S)
+    return json.loads(found.group(1)) if found else []
+
+
+def steps_of(page: str) -> list[dict]:
+    """How many units ran (`active`) and how many had all they needed and waited
+    for a slot (`waiting`), from each time `t` on, as the same page says it."""
+    found = re.search(r"CONCURRENCY_DATA = (\[.*?\]);", page, re.S)
+    return json.loads(found.group(1)) if found else []
+
+
+def mean_of(steps: list[dict], what: str, start: float, end: float) -> float:
+    """`what` of `steps` on average between `start` and `end`."""
+    total = 0.0
+    for step, after in zip(steps, [step["t"] for step in steps[1:]] + [end]):
+        total += step[what] * max(0.0, min(after, end) - max(step["t"], start))
+    return total / max(end - start, 1e-9)
+
+
+def long_pole(units: list[dict]) -> list[dict]:
+    """The units the last of `units` waited for, and it, in the order they ran:
+    each could start once the one before it had ended, or had its metadata
+    written. Cargo names a unit under the one that was the last it needed."""
+    freed_by = {freed: unit for unit in units
+                for freed in unit["unblocked_units"] + unit["unblocked_rmeta_units"]}
+    at = max(units, key=lambda unit: unit["start"] + unit["duration"], default=None)
+    pole: list[dict] = []
+    while at is not None:
+        pole.insert(0, at)
+        at = freed_by.get(at["i"])
+    return pole
+
+
 def commands_of(root: Path) -> list[list[str]]:
     """The cargo commands of the gate's script, its features read in."""
     script = text_of(root / GATE).replace("\\\n", " ")
@@ -124,8 +177,18 @@ class Sampler:
         self.name, self.cgroup, self.checkout, self.proc = name, cgroup, checkout, proc
         # By process id and start, since an id is given again.
         self.compilers: dict[tuple[str, str], dict | None] = {}
+        self.scripts: dict[tuple[str, str], dict | None] = {}
         self.at_once = 0
         self.peak: dict | None = None
+        # The processor time of the cgroup, by the time of each sample.
+        self.used: list[tuple[float, float]] = []
+
+    def cores(self, start: float, end: float) -> float:
+        """The cores used on average between the samples nearest to `start` and
+        `end`."""
+        (since, before), (until, after) = (
+            min(self.used, key=lambda sample: abs(sample[0] - at)) for at in (start, end))
+        return (after - before) / max(until - since, 1e-9)
 
     def is_ours(self, pid: str) -> bool:
         line = next((l for l in text_of(self.proc / pid / "cgroup").splitlines()
@@ -133,6 +196,7 @@ class Sampler:
         return f"{line[len('0::'):]}/".startswith(f"{self.name}/")
 
     def sample(self, now: float) -> None:
+        self.used.append((now, number_of(text_of(self.cgroup / "cpu.stat"), "usage_usec") / 1e6))
         need, anonymous = needed(int(text_of(self.cgroup / "memory.current") or 0),
                                  text_of(self.cgroup / "memory.stat"))
         standing: list[tuple[int, str]] = []
@@ -150,6 +214,14 @@ class Sampler:
                 what = compile_of(call, self.checkout)
                 self.compilers[key] = what and {
                     "what": what[0], "source": what[1], "first": now, "anonymous": 0, "resident": 0}
+            if program.startswith(("build-script", "build_script")):
+                if key not in self.scripts:
+                    package = script_of(text_of(self.proc / pid / "cmdline").split("\0")[:-1])
+                    self.scripts[key] = package and {"package": package, "first": now}
+                if script := self.scripts[key]:
+                    script["last"] = now
+                    # Its own and that of the children it waited for.
+                    script["cpu"] = sum(map(int, stat[11:15])) / os.sysconf("SC_CLK_TCK")
             one = self.compilers.get(key)
             if one is None:
                 others[program] = others.get(program, 0) + held
@@ -171,10 +243,14 @@ class Sampler:
         return sorted((one for one in self.compilers.values() if one),
                       key=lambda one: -one["anonymous"])
 
+    def longest_scripts(self) -> list[dict]:
+        return sorted((one for one in self.scripts.values() if one),
+                      key=lambda one: one["first"] - one["last"])
+
 
 def report(label: str, command: list[str], sampler: Sampler, status: int, wall: float,
-           cpu: float, first: bool) -> str:
-    """What one command needed, as it is printed."""
+           cpu: float, first: bool, page: str) -> str:
+    """What one command needed and what its time went into, as it is printed."""
     peak, seen = sampler.peak, sampler.largest()
 
     def told(one: dict) -> str:
@@ -193,6 +269,24 @@ def report(label: str, command: list[str], sampler: Sampler, status: int, wall: 
     lines += ["  the largest compiles:"] + [told(one) for one in seen[:5]]
     lines += ["  the largest outside the generator:"]
     lines += [told(one) for one in seen if not one["source"].startswith(GENERATOR)][:5]
+    steps = steps_of(page)
+    if steps:
+        lines += ["  each tenth of the time: units at once, units that waited for a slot, cores used:"]
+        for tenth in range(10):
+            start, end = wall * tenth / 10, wall * (tenth + 1) / 10
+            lines += [f"    from {start:5.0f} to {end:5.0f} s  "
+                      f"{mean_of(steps, 'active', start, end):5.1f} at once  "
+                      f"{mean_of(steps, 'waiting', start, end):6.1f} waiting  "
+                      f"{sampler.cores(start, end):5.1f} cores"]
+    pole = long_pole(units_of(page))
+    long = [unit for unit in pole if unit["duration"] >= 1]
+    lines += [f"  the longest chain, each waiting for the one before it ({len(pole) - len(long)} "
+              f"under a second left out):" if pole else "  cargo left no page of its timings"]
+    lines += [f"    from {unit['start']:5.0f} to {unit['start'] + unit['duration']:5.0f} s  "
+              f"{unit['name']}{unit['target']}" for unit in long]
+    lines += ["  the longest build scripts:"]
+    lines += [f"    from {one['first']:5.0f} to {one['last']:5.0f} s, CPU {one['cpu']:5.0f} s with "
+              f"what it started  {one['package']}" for one in sampler.longest_scripts()[:8]]
     if first and not any(one["what"].endswith(", built") and one["source"].startswith(GENERATOR)
                          and one["source"].endswith("/lib.rs") for one in seen):
         lines.append("  NOT A COLD RUN: no compiler was seen building the generator's library, "
@@ -246,7 +340,7 @@ def measure(root: Path) -> int:
             print(f"compile peaks: ({label}) starts", flush=True)
             sampler, before, started = Sampler(name, cgroup, str(root)), cpu(), time.monotonic()
             # Not closed: a jobserver may be handed on by its descriptors.
-            child = subprocess.Popen([*command, "--target-dir", target], cwd=root,
+            child = subprocess.Popen([*command, "--timings", "--target-dir", target], cwd=root,
                                      env=environment, close_fds=False)
             while True:
                 sampler.sample(time.monotonic() - started)
@@ -255,8 +349,11 @@ def measure(root: Path) -> int:
                     break
                 except subprocess.TimeoutExpired:
                     continue
-            told.append(report(label, command, sampler, status, time.monotonic() - started,
-                               cpu() - before, at == 0))
+            wall, page = time.monotonic() - started, Path(target, TIMINGS)
+            told.append(report(label, command, sampler, status, wall, cpu() - before, at == 0,
+                               text_of(page)))
+            # The next command writes its own, and one it did not write is not read as it.
+            page.unlink(missing_ok=True)
             if status:
                 told.append("  it failed, so no command after it was run")
                 break
@@ -299,6 +396,33 @@ def self_test(root: Path) -> int:
                       "/h/.cargo/registry/src/index-1/serde-1.0.0/src/lib.rs"], "/w")
     check(got == ("serde, checked", "serde-1.0.0/src/lib.rs"), got)
 
+    # What a build script is of: cargo's two places for one, and none for the
+    # run of the generator a script starts itself again for.
+    for argv, package in (
+            (["/w/t/debug/build/sce-rust-tests-0123456789abcdef/build-script-build"], "sce-rust-tests"),
+            (["/w/t/debug/build/sce-specs/0123456789abcdef/out/build-script-build"], "sce-specs"),
+            (["/w/t/debug/build/sce-specs/0123456789abcdef/out/build-script-build", "generate"], None),
+            ([], None)):
+        check(script_of(argv) == package, (argv, script_of(argv)))
+
+    # The chain: by whose end, or whose metadata, let a unit start, and not by
+    # what is longest or merely ended before. `c` is no part of it.
+    def unit(i: int, name: str, start: float, duration: float, freed=(), by_metadata=()) -> dict:
+        return {"i": i, "name": name, "target": " (check)", "start": start, "duration": duration,
+                "unblocked_units": list(freed), "unblocked_rmeta_units": list(by_metadata)}
+
+    units = [unit(3, "c", 0.0, 90.0), unit(1, "a", 0.0, 5.0, by_metadata=[2]),
+             unit(4, "d", 60.5, 40.0), unit(2, "b", 4.0, 56.0, freed=[4]), unit(5, "e", 0.0, 0.2, freed=[1])]
+    steps = [{"t": 0.0, "active": 1, "waiting": 0}, {"t": 10.0, "active": 4, "waiting": 6},
+             {"t": 30.0, "active": 2, "waiting": 0}]
+    page = f"<script>\nconst UNIT_DATA = {json.dumps(units, indent=2)};\n" \
+           f"const CONCURRENCY_DATA = {json.dumps(steps, indent=2)};\nconst CPU_USAGE = [];\n"
+    check([one["name"] for one in long_pole(units_of(page))] == ["e", "a", "b", "d"], long_pole(units))
+    check(units_of("no page") == steps_of("no page") == long_pole([]) == [],
+          "a page that is not there names nothing")
+    check([mean_of(steps_of(page), what, 5.0, 45.0) for what in ("active", "waiting")]
+          == [(5 + 80 + 30) / 40, 120 / 40], "a mean is over the time each step held")
+
     # The commands are the gate's own: its last asks for every target, and the
     # features stand in each as the library of the gate's features gives them.
     commands = commands_of(root)
@@ -322,17 +446,20 @@ def self_test(root: Path) -> int:
         proc, cgroup = Path(scratch, "proc"), Path(scratch, "cgroup")
         cgroup.mkdir()
 
-        def process(pid: int, name: str, held_mb: int, call=(), born=1, group="/run/leaf"):
+        def process(pid: int, name: str, held_mb: int, call=(), born=1, group="/run/leaf",
+                    waited_for=0):
             home = proc / str(pid)
             home.mkdir(parents=True, exist_ok=True)
             (home / "status").write_text(
                 f"Name:\t{name}\nVmHWM:\t{(held_mb + 10) * 1024} kB\nRssAnon:\t{held_mb * 1024} kB\n")
             (home / "stat").write_text(f"{pid} ({name}) S " + " ".join(
-                ["0"] * 10 + ["100", "50"] + ["0"] * 6 + [str(born)] + ["0"] * 5))
+                ["0"] * 10 + ["100", "50", str(waited_for), "0"] + ["0"] * 4 + [str(born)]
+                + ["0"] * 5))
             (home / "cgroup").write_text(f"0::{group}\n")
             (home / "cmdline").write_text("".join(f"{word}\0" for word in call))
 
-        def charged(mb: int):
+        def charged(mb: int, used_s=0.0):
+            (cgroup / "cpu.stat").write_text(f"usage_usec {int(used_s * 1e6)}\n")
             (cgroup / "memory.current").write_text(f"{mb * MB}\n")
             (cgroup / "memory.stat").write_text(f"anon {mb * MB}\n")
 
@@ -364,24 +491,46 @@ def self_test(root: Path) -> int:
 
         # The report: what stood at the peak, the times by which two compiles
         # are seen to overlap, and a run whose largest build a cache answered.
-        said = report("a", ["cargo", "check"], sampler, 0, 10.0, 15.0, True)
+        said = report("a", ["cargo", "check"], sampler, 0, 10.0, 15.0, True, "")
         check("needed at most 9130 MB, at 1 s" in said and "1.5 cores" in said, said)
         check("from     1 to     1 s, peak at     1" in said, said)
         check(said.count("serde, checked") == 2 and "NOT A COLD RUN" not in said, said)
         for one in sampler.compilers.values():
             if one and one["what"] == "sce_build, built":
                 one["what"] = "sce_build, listed"
-        check("NOT A COLD RUN" in report("a", ["cargo"], sampler, 0, 1.0, 1.0, True), "a cached build")
-        check("NOT A COLD RUN" not in report("b", ["cargo"], sampler, 0, 1.0, 1.0, False),
+        check("NOT A COLD RUN" in report("a", ["cargo"], sampler, 0, 1.0, 1.0, True, ""),
+              "a cached build")
+        check("NOT A COLD RUN" not in report("b", ["cargo"], sampler, 0, 1.0, 1.0, False, ""),
               "only the first command builds it")
+
+        # What the time went into: the chain without what took under a second, and
+        # each build script with the processor time of the runs it waited for,
+        # which are no build scripts of their own.
+        hertz = os.sysconf("SC_CLK_TCK")
+        script = "/w/t/debug/build/sce-specs-0123456789abcdef/build-script-build"
+        process(20, "build-script-bu", 50, [script], waited_for=30 * hertz - 150)
+        process(21, "build-script-bu", 90, [script, "--reads", "r", "generate"])
+        charged(100, used_s=4.0)
+        sampler.sample(3.0)
+        charged(100, used_s=34.0)
+        sampler.sample(9.0)
+        check(sampler.cores(3.4, 60.0) == 5.0, sampler.used)
+        said = report("c", ["cargo"], sampler, 0, 100.0, 1.0, False, page)
+        check("    from    10 to    20 s    4.0 at once     6.0 waiting" in said, said)
+        check("(1 under a second left out):\n    from     0 to     5 s  a (check)\n"
+              "    from     4 to    60 s  b (check)\n    from    60 to   100 s  d (check)\n" in said, said)
+        check("from     3 to     9 s, CPU    30 s with what it started  sce-specs" in said
+              and said.count("sce-specs") == 1, said)
+        check("cargo left no page of its timings" in report("c", ["cargo"], sampler, 0, 1.0, 1.0,
+                                                            False, ""), "no page was read")
     print(f"measure_compile_peaks self-test: {checks} checks passed")
     return 0
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="What memory the compiles of the gate workspace-compiles need, and which "
-                    "stand together at the peak.")
+        description="What memory the compiles of the gate workspace-compiles need, which stand "
+                    "together at the peak, and what the gate's time goes into.")
     parser.add_argument("--self-test", action="store_true", help="run its own cases and no compile")
     root = Path(__file__).resolve().parent.parent
     if parser.parse_args().self_test:
