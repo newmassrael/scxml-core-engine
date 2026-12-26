@@ -1308,6 +1308,20 @@
       }
     },
     {
+      "name": "algorithm_text_local",
+      "kind": "algorithm",
+      "ref_section": "pure_functions",
+      "function": "algorithm_text_local",
+      "args": [
+        "string",
+        "string"
+      ],
+      "output": {
+        "type": "u8",
+        "compare": "equality"
+      }
+    },
+    {
       "name": "algorithm_tick_until_due",
       "kind": "algorithm",
       "ref_section": "pure_functions",

@@ -1896,14 +1896,18 @@ pub struct TypeCtx<'a> {
     /// name with no bound here has a size nothing declares.
     pub string_capacities: HashMap<&'a str, usize>,
     /// The most each parameter of an algorithm holds where it states a bound
-    /// of a number (docs/adr/0192, D3; docs/adr/0169, D2.4), and each text
-    /// local the bound its type states: the bytes of a
+    /// of a number (docs/adr/0192, D3; docs/adr/0169, D2.4): the bytes of a
     /// text or a byte string, what the bound of a value read from it is
     /// ([`crate::forge::text_bound`]), and the elements or entries of a list,
-    /// a map or a set, what an argument it is lent as is held to. The bound is
-    /// kept as the parameter states it, with the name a build moves it by
-    /// where one carries it (`[name=N]`, docs/adr/0050), which a refusal of an
-    /// argument it lends names. Empty everywhere but an algorithm's body.
+    /// a map or a set, what an argument it is lent as is held to. So does each
+    /// local of a text, or of an optional text or byte string, whose bound
+    /// every value stored in it is held to
+    /// ([`crate::forge::int_ranges::HeldStores`]), and each element of a
+    /// parameter's list of texts, at `<list>[]`. An optional value is held
+    /// under its own name, and its bound is its present value's. The bound is
+    /// kept as the type states it, with the name a build moves it by where one
+    /// carries it (`[name=N]`, docs/adr/0050), which a refusal of an argument
+    /// it lends names. Empty everywhere but an algorithm's body.
     pub stated_lengths: HashMap<&'a str, crate::forge::value_type::Bound>,
     /// Each parameter and local of an algorithm that holds a regular
     /// expression supplied at run time (docs/adr/0149, D3), by its name: what

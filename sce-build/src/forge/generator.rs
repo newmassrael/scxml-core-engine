@@ -56286,6 +56286,9 @@ struct AlgorithmBodyCfg<'a> {
     /// The limits of the working storage of each graph the body declares, by
     /// its id ([`crate::forge::algorithm_graph::graph_limits`]).
     graph_limits: &'a std::collections::HashMap<String, crate::forge::graph::GraphLimits>,
+    /// The values proven within the bound of the local each is stored in
+    /// whole ([`AlgorithmLowerCtx::held`]).
+    held: &'a crate::forge::int_ranges::HeldStores,
 }
 
 /// Lower an algorithm body into a multi-line code string in the target
@@ -56363,6 +56366,7 @@ fn lower_algorithm_body(
         ticks: cfg.ticks,
         wholes: cfg.wholes,
         graphs: &graphs,
+        held: cfg.held,
     };
     lower_algorithm_block(
         stmts,
@@ -56616,6 +56620,10 @@ struct AlgorithmLowerCtx<'a> {
         &'a crate::model::GraphDecl,
         crate::forge::graph::GraphLimits,
     )],
+    /// The values proven within the bound of the local each is stored in
+    /// whole: every other one a `may-fail` body holds to it when it runs
+    /// ([`lower_store_check`]).
+    held: &'a crate::forge::int_ranges::HeldStores,
 }
 
 impl AlgorithmLowerCtx<'_> {
@@ -56893,6 +56901,71 @@ fn lower_algorithm_stmt_and_check(
     ) {
         out.push_str(&ctx.channel.check(pad));
     }
+    lower_store_check(s, ctx, pad, indent, out)
+}
+
+/// The check of the value the statement `s` stored whole in a local of a text,
+/// or of an optional text or byte string, after it, in a `may-fail` body where
+/// nothing proves the value within the bound the local's type states
+/// ([`crate::forge::int_ranges::HeldStores`]): one that holds more bytes
+/// fails `capacity-exceeded`, as an append past a buffer's capacity does, on
+/// every backend at the same statement (SCE_FORGE.md §3.4.1). The bytes are
+/// counted as `len` counts them wherever a body reads it. Nothing is written
+/// for any other statement, and in a body that declares no failure, which was
+/// refused unless it proves each such value
+/// ([`crate::forge::int_ranges::check`]).
+fn lower_store_check(
+    s: &AlgorithmStmt,
+    ctx: &AlgorithmLowerCtx<'_>,
+    pad: &str,
+    indent: usize,
+    out: &mut String,
+) -> Result<(), ForgeError> {
+    use crate::forge::types::InferredType;
+    use crate::generator::Language;
+    let (local, value) = match s {
+        AlgorithmStmt::Var {
+            name,
+            init: Some(init),
+            ..
+        } => (name.trim(), init.trim()),
+        AlgorithmStmt::Assign { target, expr, .. } => (target.trim(), expr.trim()),
+        _ => return Ok(()),
+    };
+    let Some(bound) = ctx
+        .type_ctx
+        .stated_lengths
+        .get(local)
+        .filter(|_| ctx.channel.may_fail)
+        .filter(|_| !ctx.held.contains(&(local.to_string(), value.to_string())))
+    else {
+        return Ok(());
+    };
+    let past = match ctx.type_ctx.lookup_var(local) {
+        InferredType::Optional(_) => {
+            let present = crate::forge::static_enum::present_value_path(local);
+            format!("{local} !== null && len({present}) > {}", bound.max)
+        }
+        _ => format!("len({local}) > {}", bound.max),
+    };
+    let past = expr::transpile_into(
+        &past,
+        ctx.l.expr_target(),
+        ctx.type_ctx,
+        ctx.renames,
+        InferredType::Bool,
+    )
+    .map_err(|refusal| ExpressionSite::new(&past, None).place(refusal))?;
+    let failed = ctx
+        .channel
+        .failed(&"    ".repeat(indent + 1), BodyFailure::CapacityExceeded);
+    out.push_str(&match ctx.lang {
+        Language::Rust | Language::Swift => format!("{pad}if {past} {{\n{failed}{pad}}}\n"),
+        Language::Cpp | Language::Kotlin | Language::Go | Language::C11 => {
+            format!("{pad}if ({past}) {{\n{failed}{pad}}}\n")
+        }
+        Language::Python => format!("{pad}if {past}:\n{failed}"),
+    });
     Ok(())
 }
 
@@ -58304,6 +58377,7 @@ fn lower_algorithm_stmt(
         ticks,
         wholes,
         graphs: _,
+        held: _,
     } = ctx;
     // The statement's expressions are read where `proven` holds: a `.value` the
     // narrowing admitted is a proven read here too.
@@ -59949,7 +60023,7 @@ fn lower_algorithm_stmt(
                 Language::Python => {
                     let inner_pad = "    ".repeat(indent + 1);
                     out.push_str(&format!("{pad}if not ({cond_lowered}):\n"));
-                    out.push_str(&channel.precondition_failed(&inner_pad));
+                    out.push_str(&channel.failed(&inner_pad, BodyFailure::Precondition));
                 }
                 Language::Rust
                 | Language::Cpp
@@ -59963,7 +60037,7 @@ fn lower_algorithm_stmt(
                     let if_pad = "    ".repeat(if_indent);
                     let inner_pad = "    ".repeat(if_indent + 1);
                     out.push_str(&header_open);
-                    out.push_str(&channel.precondition_failed(&inner_pad));
+                    out.push_str(&channel.failed(&inner_pad, BodyFailure::Precondition));
                     out.push_str(&format!("{if_pad}}}\n"));
                     out.push_str(&block_close);
                 }
@@ -63494,34 +63568,68 @@ impl ReturnChannel<'_> {
         }
     }
 
-    /// The statement that returns a `precondition` failure in place of a
-    /// value — a `<sce:require>` whose condition does not hold (§3.4.1).
-    /// Reached only in a `may-fail` body: the parser refuses a precondition
-    /// anywhere else.
-    fn precondition_failed(&self, pad: &str) -> String {
+    /// The statement that returns `failure` in place of a value (§3.4.1).
+    /// Reached only in a `may-fail` body.
+    fn failed(&self, pad: &str, failure: BodyFailure) -> String {
         use crate::generator::Language;
+        let error = failure.spelled(self.lang);
         match self.lang {
-            Language::Rust => format!(
-                "{pad}return Err(sce_forge_runtime::algorithm::AlgorithmError::Precondition);\n"
-            ),
+            Language::Rust => {
+                format!("{pad}return Err(sce_forge_runtime::algorithm::AlgorithmError::{error});\n")
+            }
             Language::Kotlin => format!(
                 "{pad}return com.sce.forge.runtime.AlgorithmResult.Failed(\
-                 com.sce.forge.runtime.AlgorithmError.Precondition)\n"
+                 com.sce.forge.runtime.AlgorithmError.{error})\n"
             ),
             Language::Cpp => format!(
-                "{pad}return {}::failure(SCE::Forge::AlgorithmError::Precondition);\n",
+                "{pad}return {}::failure(SCE::Forge::AlgorithmError::{error});\n",
                 self.cpp_result()
             ),
             // A body answers `false` with the failure in the caller's record
             // (docs/adr/0082; docs/adr/0175, D11).
             Language::C11 => format!(
-                "{pad}sce_forge_algorithm_fail({C11_CALLER_FAILURE}, SCE_FORGE_ALGORITHM_PRECONDITION); return false;\n"
+                "{pad}sce_forge_algorithm_fail({C11_CALLER_FAILURE}, {error}); return false;\n"
             ),
-            Language::Go => format!("{pad}return sceValue, scealgorithm.Precondition\n"),
+            Language::Go => format!("{pad}return sceValue, scealgorithm.{error}\n"),
             Language::Python => format!(
-                "{pad}raise sce_algorithm.AlgorithmFailure(sce_algorithm.AlgorithmError.PRECONDITION)\n"
+                "{pad}raise sce_algorithm.AlgorithmFailure(sce_algorithm.AlgorithmError.{error})\n"
             ),
-            Language::Swift => format!("{pad}throw AlgorithmError.precondition\n"),
+            Language::Swift => format!("{pad}throw AlgorithmError.{error}\n"),
+        }
+    }
+}
+
+/// A failure a `may-fail` body returns at a statement of its own, and not out
+/// of an expression that failed.
+#[derive(Clone, Copy)]
+enum BodyFailure {
+    /// A `<sce:require>` whose condition does not hold: the parser refuses a
+    /// precondition in a body that declares no failure.
+    Precondition,
+    /// A value stored whole in a local past the bound of its type
+    /// ([`lower_store_check`]).
+    CapacityExceeded,
+}
+
+impl BodyFailure {
+    /// The failure as `lang` names it in its runtime's enum of failures.
+    fn spelled(self, lang: crate::generator::Language) -> &'static str {
+        use crate::generator::Language;
+        match (self, lang) {
+            (
+                Self::Precondition,
+                Language::Rust | Language::Kotlin | Language::Cpp | Language::Go,
+            ) => "Precondition",
+            (Self::Precondition, Language::C11) => "SCE_FORGE_ALGORITHM_PRECONDITION",
+            (Self::Precondition, Language::Python) => "PRECONDITION",
+            (Self::Precondition, Language::Swift) => "precondition",
+            (
+                Self::CapacityExceeded,
+                Language::Rust | Language::Kotlin | Language::Cpp | Language::Go,
+            ) => "CapacityExceeded",
+            (Self::CapacityExceeded, Language::C11) => "SCE_FORGE_ALGORITHM_CAPACITY_EXCEEDED",
+            (Self::CapacityExceeded, Language::Python) => "CAPACITY_EXCEEDED",
+            (Self::CapacityExceeded, Language::Swift) => "capacityExceeded",
         }
     }
 }
@@ -63676,12 +63784,15 @@ pub struct AlgorithmTypes<'a> {
     /// run time (docs/adr/0149, D3, [`crate::forge::types::TypeCtx::regexps`]),
     /// beside the text or the optional value it is read as.
     pub(crate) regexps: Vec<(String, crate::forge::regexp_value::RegexpName)>,
-    /// Every text local, `<sce:var type="string[B]">` but a text buffer, by
-    /// name, with the bound its type states: it holds at most that many bytes,
-    /// what a value read from it is bounded by and a call it is lent to is held
-    /// to, as a parameter that states its bound is
+    /// Every place of the body but a parameter that holds a text, or an
+    /// optional text or byte string, whole, by its path, with the bound its type
+    /// states: a local but a text buffer, which each value stored in it is held
+    /// to ([`crate::forge::int_ranges::HeldStores`]), and an element of a
+    /// parameter's list of texts, read at an index or by a walk, which the
+    /// argument holds. It is what a value read from the place is bounded by and
+    /// a call it is lent to is held to, as a parameter that states its bound is
     /// ([`crate::forge::types::TypeCtx::stated_lengths`], docs/adr/0192, D3).
-    text_locals: Vec<(String, crate::forge::value_type::Bound)>,
+    text_bounds: Vec<(String, crate::forge::value_type::Bound)>,
     /// `"<name>.<field>"` for a collection element's fields.
     members: Vec<(String, SceType)>,
     /// Each field of a collection element the backend prints from its plan,
@@ -64001,7 +64112,23 @@ impl<'a> AlgorithmTypes<'a> {
         let mut record_list_buffers: Vec<(String, AlgorithmValueType)> = Vec::new();
         let mut bytes_buffers: Vec<String> = Vec::new();
         let mut text_buffers: Vec<String> = Vec::new();
-        let mut text_locals: Vec<(String, crate::forge::value_type::Bound)> = Vec::new();
+        // A bound of bound parameters has no number before its instance, whose
+        // body is the one judged.
+        let numbered = |ty: &AlgorithmValueType| {
+            ty.whole_value_bound()
+                .filter(|bound| bound.expr.is_none())
+                .cloned()
+        };
+        // Each element of a list of texts, which a parameter alone holds.
+        let mut text_bounds: Vec<(String, crate::forge::value_type::Bound)> = m
+            .signature
+            .params
+            .iter()
+            .filter_map(|p| {
+                let element = format!("{}{}", p.name, crate::forge::value_path::ELEMENT);
+                Some((element, numbered(p.sce_type.list_elem()?)?))
+            })
+            .collect();
         let declared_text_buffers = m.text_buffers();
         let bindings = m.body_bindings();
         let regexp = |name: &str, ty: &AlgorithmValueType, max| {
@@ -64072,6 +64199,10 @@ impl<'a> AlgorithmTypes<'a> {
                 // A `bytes` local is a buffer too, held in the algorithm's own
                 // storage and not a `bytes` value.
                 crate::forge::model::AlgorithmBinding::Local { name, sce_type } => {
+                    if !declared_text_buffers.contains(&name) {
+                        text_bounds
+                            .extend(numbered(sce_type).map(|bound| (name.to_string(), bound)));
+                    }
                     match sce_type.scalar() {
                         Some(SceType::Bytes) => {
                             bytes_buffers.push(name.to_string());
@@ -64083,18 +64214,7 @@ impl<'a> AlgorithmTypes<'a> {
                             text_buffers.push(name.to_string());
                             continue;
                         }
-                        Some(t) => {
-                            // A text local holds at most the bound its type
-                            // states. A bound of bound parameters has no
-                            // number before its instance, whose body is the
-                            // one judged.
-                            if let AlgorithmValueType::Text { max: Some(bound) } = sce_type {
-                                if bound.expr.is_none() {
-                                    text_locals.push((name.to_string(), bound.clone()));
-                                }
-                            }
-                            t.clone()
-                        }
+                        Some(t) => t.clone(),
                         None => {
                             if let Some(elem) = held_elem(sce_type) {
                                 let held = crate::forge::types::HeldList {
@@ -64217,8 +64337,13 @@ impl<'a> AlgorithmTypes<'a> {
                         // holds, is a text of the element's bound, read as a
                         // `string` parameter is (docs/adr/0223, D6).
                         Some(
-                            AlgorithmValueType::Text { .. } | AlgorithmValueType::Regexp { .. },
-                        ) => SceType::String,
+                            text @ (AlgorithmValueType::Text { .. }
+                            | AlgorithmValueType::Regexp { .. }),
+                        ) => {
+                            text_bounds
+                                .extend(numbered(text).map(|bound| (name.to_string(), bound)));
+                            SceType::String
+                        }
                         Some(AlgorithmValueType::Record { alias }) => {
                             record_list_items.push((
                                 name,
@@ -64533,7 +64658,7 @@ impl<'a> AlgorithmTypes<'a> {
             borrowed_records,
             codec_calls: crate::forge::codec_call::signatures(imports),
             regexps,
-            text_locals,
+            text_bounds,
             members,
             member_accessors,
             record_members,
@@ -64975,10 +65100,11 @@ impl<'a> AlgorithmTypes<'a> {
                     .insert(param.name.as_str(), bound.clone());
             }
         }
-        // A text local holds at most the bound its type states, as a
-        // parameter holds the bound it states.
-        for (name, bound) in &self.text_locals {
-            type_ctx.stated_lengths.insert(name.as_str(), bound.clone());
+        // A text local, held to it at each store, and an element of a list of
+        // texts hold at most the bound their type states, as a parameter
+        // holds the bound it states.
+        for (path, bound) in &self.text_bounds {
+            type_ctx.stated_lengths.insert(path.as_str(), bound.clone());
         }
         for (name, regexp) in &self.regexps {
             type_ctx.regexps.insert(name.as_str(), regexp.clone());
@@ -65455,9 +65581,9 @@ fn render_algorithm(
     // count is proven below its width is the language's own operator, one
     // proven at least 0 the total shift, and, in a `may-fail` body, any other
     // checked ("The width of a shift"). In a `may-fail` body every integer
-    // operation, index read and narrowing store the analysis proved keeps the
-    // form it has in a body that declares no failure, and only those it could
-    // not prove are checked; a body that declares none was refused unless it
+    // operation, index read, narrowing store and text stored whole the
+    // analysis proved keeps the form it has in a body that declares no
+    // failure, and only those it could not prove are checked; a body that declares none was refused unless it
     // proved them all, and prints each proven (`TypeCtx::integers_proven`).
     let proofs = crate::forge::int_ranges::body_proofs(m, &types.type_ctx(m, imports));
     type_ctx.shift_counts = proofs.shifts;
@@ -66621,6 +66747,7 @@ fn render_algorithm(
             in_place: &in_place,
             wholes: c11_wholes.as_ref(),
             graph_limits: &crate::forge::algorithm_graph::graph_limits(m),
+            held: &proofs.held,
         },
         body_indent,
     )?;

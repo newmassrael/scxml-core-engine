@@ -792,6 +792,7 @@ references against a real document and drift silently.
 | `algorithm/statement-after-else` | `validation` | no | SCE Forge §4.12 |
 | `algorithm/test-vector-unsupported-kind` | `validation` | no | SCE Protocol-Synthesis RFC §5.B |
 | `algorithm/undeclared-integer-failure` | `validation` | no | SCE Forge §3.4.1 |
+| `algorithm/value-past-bound` | `validation` | no | SCE Forge §3.4.1 |
 | `algorithm/while-unbounded` | `validation` | `add_attribute` | ADR 0169 D2 |
 | `bound-expr/constant` | `validation` | no | ADR 0192 D1 |
 | `bound-expr/no-parameter` | `validation` | no | ADR 0192 D1 |

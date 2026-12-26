@@ -15470,6 +15470,7 @@ Codes that the author can avoid by writing a better SCXML /
 | `algorithm/append-type-mismatch` | Validation |
 | `algorithm/undeclared-integer-failure` | Validation |
 | `algorithm/append-past-capacity` | Validation |
+| `algorithm/value-past-bound` | Validation |
 | `algorithm/require-without-may-fail` | Validation |
 | `algorithm/codec-call-without-may-fail` | Validation |
 | `algorithm/inout-on-may-fail` | Validation |

@@ -5186,6 +5186,32 @@
         { "args": ["\ue000", "\ud800\udc00", 6], "expected": false, "note": "an op that names no comparison" }
       ]
     },
+    "algorithm_text_local": {
+      "fixture": "algorithm_text_local",
+      "signature": "(tag: string, spare: string) -> u8",
+      "formula": "the UTF-8 bytes of held, a string[16] that takes tag, or spare where tag is empty, and 32 for each byte of brief, a string[4] that takes a tag of at most 4 bytes and is 'none' otherwise; capacity-exceeded where held would take more than 16 bytes (tests/forge/resources/algorithm_text_local.scxml, docs/adr/0192, amendment of 2026-12-26)",
+      "cases": [
+        { "args": ["", ""], "expected": 0, "note": "two empty texts" },
+        { "args": ["abc", ""], "expected": 99, "note": "a short tag, taken by both locals" },
+        { "args": ["abcd", "x"], "expected": 132, "note": "the most `brief` holds" },
+        { "args": ["abcde", "x"], "expected": 133, "note": "a byte past it, so `brief` keeps its init" },
+        { "args": ["aaaaaaaaaaaaaaaa", ""], "expected": 144, "note": "the most `held` holds" },
+        { "args": ["aaaaaaaaaaaaaaaaa", ""], "fails": "capacity-exceeded", "note": "a byte past it, at the init" },
+        { "args": ["aaaaaaaaaaaaaaaaa", "abc"], "fails": "capacity-exceeded", "note": "the init fails before the spare is read" },
+        { "args": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", ""], "fails": "capacity-exceeded", "note": "a length that fits no uint8" },
+        { "args": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", ""], "fails": "capacity-exceeded", "note": "the most the parameter takes" },
+        { "args": ["\u00e9\u00e9", ""], "expected": 132, "note": "two characters of two bytes each: four bytes" },
+        { "args": ["\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9", ""], "expected": 144, "note": "eight characters of two bytes each: sixteen bytes" },
+        { "args": ["\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9", ""], "fails": "capacity-exceeded", "note": "nine characters, eighteen bytes: the bound counts bytes" },
+        { "args": ["\ud800\udc00\ud800\udc00\ud800\udc00\ud800\udc00", ""], "expected": 144, "note": "four characters of four bytes each: sixteen bytes" },
+        { "args": ["\ud800\udc00\ud800\udc00\ud800\udc00\ud800\udc00a", ""], "fails": "capacity-exceeded", "note": "a byte past them" },
+        { "args": ["", "abc"], "expected": 3, "note": "an empty tag, so `held` takes the spare" },
+        { "args": ["", "aaaaaaaaaaaaaaaa"], "expected": 16, "note": "the most `held` holds, by the assignment" },
+        { "args": ["", "aaaaaaaaaaaaaaaaa"], "fails": "capacity-exceeded", "note": "a byte past it, at the assignment" },
+        { "args": ["", "\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9"], "fails": "capacity-exceeded", "note": "eighteen bytes at the assignment" },
+        { "args": ["", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"], "fails": "capacity-exceeded", "note": "a length that fits no uint8, at the assignment" }
+      ]
+    },
     "algorithm_tick_until_due": {
       "fixture": "algorithm_tick_until_due",
       "signature": "(now: u32, last: u32, period: u32) -> u32",

@@ -265,6 +265,11 @@ pub(crate) fn present_bound(node: &TypedExpr, ctx: &TypeCtx<'_>) -> TextBound {
     {
         return TextBound::Bounded(u64::from(bound.max));
     }
+    // A parameter or a local of an optional text or byte string holds at most
+    // the bound its type states, as one of a text does.
+    if let Some(bound) = path.as_deref().and_then(|path| stated_bound(path, ctx)) {
+        return TextBound::Bounded(u64::from(bound.max));
+    }
     let held = path.and_then(|path| ctx.declared_place(&path));
     if let Some(place) = held {
         if let ValueType::Optional { elem } = &place.ty {
@@ -281,6 +286,24 @@ pub(crate) fn present_bound(node: &TypedExpr, ctx: &TypeCtx<'_>) -> TextBound {
     ))
 }
 
+/// The bound the body whose scope is `ctx` states of what is held at `path`
+/// ([`TypeCtx::stated_lengths`]): of a parameter, a local or a walk's item by
+/// its name, and of the present value of an optional one, read at
+/// `label.value`, by the name of the optional value.
+fn stated_bound<'c>(
+    path: &str,
+    ctx: &'c TypeCtx<'_>,
+) -> Option<&'c crate::forge::value_type::Bound> {
+    if let Some(bound) = ctx.stated_lengths.get(path) {
+        return Some(bound);
+    }
+    let holder = crate::forge::static_enum::present_value_of(path)?;
+    match ctx.lookup_var(holder) {
+        InferredType::Optional(_) => ctx.stated_lengths.get(holder),
+        _ => None,
+    }
+}
+
 /// The bound of the text a place holds: the `B` of the `string[B]` its type
 /// declares, or the bound the data model declares for its name.
 fn place_bound(node: &TypedExpr, ctx: &TypeCtx<'_>) -> TextBound {
@@ -292,9 +315,9 @@ fn place_bound(node: &TypedExpr, ctx: &TypeCtx<'_>) -> TextBound {
             return TextBound::Bounded(u64::from(max.max));
         }
     }
-    // A parameter that states the bound of what it takes holds at most it
-    // (docs/adr/0192, D3).
-    if let Some(bound) = ctx.stated_lengths.get(path.as_str()) {
+    // A parameter that states the bound of what it takes, and a local, holds
+    // at most it (docs/adr/0192, D3).
+    if let Some(bound) = stated_bound(&path, ctx) {
         return TextBound::Bounded(u64::from(bound.max));
     }
     // ... and a local that holds a regular expression the bound of its type
@@ -332,9 +355,7 @@ pub(crate) fn place_limit(node: &TypedExpr, ctx: &TypeCtx<'_>) -> Option<String>
             return max.limit;
         }
     }
-    ctx.stated_lengths
-        .get(path.as_str())
-        .and_then(|bound| bound.limit.clone())
+    stated_bound(&path, ctx).and_then(|bound| bound.limit.clone())
 }
 
 /// The growth of the normal form `callee` names, for a call of `nfc` or `nfkc`
@@ -418,11 +439,11 @@ pub(crate) fn byte_string_bound(node: &TypedExpr, ctx: &TypeCtx<'_>) -> TextBoun
         ExprKind::Ident(_) | ExprKind::Member { .. } | ExprKind::Index { .. } => {
             let path = expr::place_path(node);
             let held = path.as_deref().and_then(|path| ctx.declared_place(path));
-            // A parameter that states the bound of what it takes holds at
-            // most it (docs/adr/0192, D3).
+            // A parameter that states the bound of what it takes, and a local,
+            // holds at most it (docs/adr/0192, D3).
             let stated = path
                 .as_deref()
-                .and_then(|path| ctx.stated_lengths.get(path))
+                .and_then(|path| stated_bound(path, ctx))
                 .map(|bound| u64::from(bound.max));
             match (held.map(|place| place.ty), stated) {
                 (Some(ValueType::Bytes { max }), _) => TextBound::Bounded(u64::from(max.max)),

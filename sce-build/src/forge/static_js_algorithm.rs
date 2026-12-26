@@ -84,7 +84,8 @@
 //!
 //! # Failures
 //!
-//! A failure is a throw. A `may-fail` algorithm's checked operation throws from
+//! A failure is a throw. A `may-fail` algorithm's checked operation, a text it
+//! stores in a local past the bound of the local's type among them, throws from
 //! the library, a `<sce:require>` throws where its condition does not hold, a
 //! call of an algorithm that fails throws through the caller, and the
 //! expression of the statechart that called the algorithm fails as it does for
@@ -109,7 +110,7 @@ use crate::forge::model::{
 use crate::forge::narrowing::{
     after_algorithm_statement, loop_entry, present_record_of, proves_written, Chain, Facts,
 };
-use crate::forge::static_js::{HELD_ERROR, LOWERED_DATAMODEL, RUNTIME_GLOBAL};
+use crate::forge::static_js::{map_present, HELD_ERROR, LOWERED_DATAMODEL, RUNTIME_GLOBAL};
 use crate::forge::types::{InferredType, OptionalElem, TypeCtx};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -525,11 +526,31 @@ struct Body<'a> {
     /// Every map and set parameter and local, by name (docs/adr/0108, D5).
     maps: HashMap<&'a str, MapHeld>,
     /// Whether the algorithm declares `may-fail`: a code point appended to a
-    /// text buffer is checked only where it does (docs/adr/0184, D3).
+    /// text buffer (docs/adr/0184, D3) and a text stored whole in a local
+    /// ([`Body::held_whole`]) are checked only where it does.
     may_fail: bool,
 }
 
 impl Body<'_> {
+    /// `value`, stored whole in the local `name` (SCE_FORGE.md §3.4.1): held
+    /// to the bound the local's type states where the algorithm declares
+    /// `may-fail`, a text of more UTF-8 bytes throwing `capacity-exceeded` as
+    /// an append past a buffer's capacity does, and an absent value held as it
+    /// is. In an algorithm that does not, the judge proved each such value
+    /// within the bound ([`judge`]), and a local that states none holds the
+    /// value as it is.
+    fn held_whole(&self, name: &str, value: String) -> String {
+        let Some(bound) = self.ctx.stated_lengths.get(name).filter(|_| self.may_fail) else {
+            return value;
+        };
+        let held = |text: &str| format!("{RUNTIME_GLOBAL}.bounded({text}, {})", bound.max);
+        if self.ctx.lookup_var(name).is_optional() {
+            map_present(&value, &held)
+        } else {
+            held(&value)
+        }
+    }
+
     /// `expr` as ECMAScript, in the slot of type `slot`, read where nothing is
     /// proven present: a text written to a record's field.
     fn slot(&self, expr_text: &str, slot: InferredType) -> Result<String, GenerateError> {
@@ -889,7 +910,8 @@ impl Body<'_> {
                         ))
                     }
                 };
-                format!("var {name} = {};", lowered(init, ty)?)
+                let value = self.held_whole(name, lowered(init, ty)?);
+                format!("var {name} = {value};")
             }
             AlgorithmStmt::Var { name, sce_type, .. } => {
                 return Err(refusal(
@@ -1108,7 +1130,8 @@ impl Body<'_> {
                     ));
                 }
                 let slot = expr::infer_expr_type(target, self.ctx).unwrap_or(InferredType::Unknown);
-                format!("{target} = {};", lowered(expr, slot)?)
+                let value = self.held_whole(target, lowered(expr, slot)?);
+                format!("{target} = {value};")
             }
             // The buffer written again with the element at its end. One that is
             // already full fails `capacity-exceeded`, as the bounded backends do

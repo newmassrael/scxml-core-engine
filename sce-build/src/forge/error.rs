@@ -3532,6 +3532,38 @@ pub enum ValidationError {
         observed: Option<String>,
     },
 
+    /// SCE_FORGE.md §3.4.1: a text, or an optional text or byte string, stored
+    /// whole where its type states a bound the range analysis cannot prove it
+    /// within, and no failure takes its place when the body runs: in a local of
+    /// an algorithm that does not declare `<sce:return may-fail="true">`, or in
+    /// the optional value an algorithm returns, whatever it declares. Every
+    /// proof reads such a place at the bound its type states, so what is put
+    /// in it is held to that bound or refused here.
+    ///
+    /// No `fix`: two repairs are right (take the failure, or guard the
+    /// store), and the record cannot choose.
+    #[error(
+        "algorithm '{algorithm}': `{value}` is not proven within {bound} of {place} ({holds}) — \
+         {repair}"
+    )]
+    AlgorithmValuePastBound {
+        algorithm: String,
+        /// The value, as written.
+        value: String,
+        /// Where it is stored: `the local `held``, or `the value it
+        /// returns`.
+        place: String,
+        /// The bound the place's type states: `the 16 bytes`, or `the bound,
+        /// which the build gives no number,`.
+        bound: String,
+        /// What the analysis proved of the value: `it can hold 512 bytes`, or
+        /// why nothing bounds it.
+        holds: String,
+        /// The two ways out of it.
+        repair: String,
+        observed: Option<String>,
+    },
+
     /// SCE_FORGE.md §3.4.1: a `<sce:require>` precondition in an algorithm
     /// that does not declare `<sce:return may-fail="true">`. A precondition
     /// that does not hold fails to the caller, and without the declaration

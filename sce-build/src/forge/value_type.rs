@@ -3684,6 +3684,46 @@ impl WrittenType {
         self.outer_bound().and_then(Option::as_ref)
     }
 
+    /// The most bytes a value of the type holds where it is stored whole, a
+    /// text or the present text or byte string of an optional value: what a
+    /// local holds each value written to it to, and an algorithm each optional
+    /// value it returns ([`crate::forge::int_ranges`]). `None` for a type
+    /// whose value is held another way: a number, which its type bounds; a
+    /// `bytes[N]`, a list, a map or a set, written an element or an entry at a
+    /// time; a `regexp[N]`, held where it is made
+    /// ([`crate::forge::regexp_value`]); and a record or a union, whose every
+    /// field is judged as it is written.
+    pub fn whole_value_bound(&self) -> Option<&Bound> {
+        match self {
+            Self::Text { max } => max.as_ref(),
+            Self::Optional { elem } => match elem.as_ref() {
+                Self::Text { max } | Self::Bytes { max } => max.as_ref(),
+                Self::Scalar(_)
+                | Self::Regexp { .. }
+                | Self::Optional { .. }
+                | Self::Record { .. }
+                | Self::Union { .. }
+                | Self::List { .. }
+                | Self::Map { .. }
+                | Self::Set { .. }
+                | Self::Decimal(_)
+                | Self::Param { .. }
+                | Self::Inductive { .. } => None,
+            },
+            Self::Scalar(_)
+            | Self::Bytes { .. }
+            | Self::Regexp { .. }
+            | Self::Record { .. }
+            | Self::Union { .. }
+            | Self::List { .. }
+            | Self::Map { .. }
+            | Self::Set { .. }
+            | Self::Decimal(_)
+            | Self::Param { .. }
+            | Self::Inductive { .. } => None,
+        }
+    }
+
     /// The same type with its outermost bound left out: the shape two slots
     /// are compared by where each states its own bound (a buffer local and
     /// the return it is).

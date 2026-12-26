@@ -924,7 +924,7 @@ const PRESENT_NAME: &str = "$scePresent";
 /// `value`, an optional value, with `map` applied to its present value and
 /// `null` kept (docs/adr/0055): the library's `mapPresent`, or `value` itself
 /// where `map` changes nothing.
-fn map_present(value: &str, map: &dyn Fn(&str) -> String) -> String {
+pub(crate) fn map_present(value: &str, map: &dyn Fn(&str) -> String) -> String {
     let mapped = map(PRESENT_NAME);
     if mapped == PRESENT_NAME {
         return value.to_string();

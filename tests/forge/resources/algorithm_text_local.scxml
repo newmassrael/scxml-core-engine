@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A text local is held to the bound its type states (SCE_FORGE.md §3.4.1,
+  docs/adr/0192, the amendment of 2026-12-26). `held` takes `tag` by its init
+  and, where that is empty, `spare` by an assignment; each may hold 512 bytes
+  and `held` 16, so nothing proves either store and each fails
+  capacity-exceeded past the bound. The length is counted in UTF-8 bytes, so
+  nine characters of two bytes each are past it and eight are not.
+
+  `brief` takes `tag` where a guard proves it within 4 bytes, so that store is
+  written with no check, and keeps the four bytes of its init elsewhere.
+
+  What is returned is the length of `held` and 32 for each byte of `brief`, at
+  most 144, proven to fit its uint8 by the bounds of the two locals alone: a
+  lane that took a longer text would answer the sum modulo 256, 172 for a tag
+  of 300 bytes.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+       xsi:schemaLocation="http://sce.dev/ext sce-forge.xsd"
+       sce:kind="algorithm"
+       version="1.0">
+  <sce:signature>
+    <sce:param name="tag" type="string[512]"/>
+    <sce:param name="spare" type="string[512]"/>
+    <sce:return type="uint8" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="brief" type="string[4]" init="'none'"/>
+    <sce:if cond="len(tag) &lt;= 4">
+      <sce:assign target="brief" expr="tag"/>
+    </sce:if>
+    <sce:var name="held" type="string[16]" init="tag"/>
+    <sce:if cond="held === ''">
+      <sce:assign target="held" expr="spare"/>
+    </sce:if>
+    <sce:return expr="len(held) + len(brief) * 32"/>
+  </sce:body>
+</scxml>

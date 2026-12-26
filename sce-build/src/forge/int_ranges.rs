@@ -76,17 +76,28 @@
 // a list's bound being part of its type. A loop's `max-iter`
 // bounds no append: it is a build-time fold's budget, and a backend runs the
 // loop as long as its condition holds.
+//
+// A text put whole in a local holds at most the bound of the local's type past
+// the store (docs/adr/0192, the amendment of 2026-12-26), which is what every
+// read of the local's length after it is judged by. So the store is judged
+// too: the bounds of what the value reads and the facts that reach it prove the
+// value within the bound, or the body checks it when it runs, or, declaring no
+// failure, is refused at it ([`stores_within_bounds`]).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
 
 use crate::attribute_spelling::AttributeSpelling;
-use crate::forge::expr::{judged, BinOp, Expected, ExprKind, TypedExpr, UnaryOp};
+use crate::forge::expr::{
+    is_string_concatenation, judged, BinOp, Expected, ExprKind, TypedExpr, UnaryOp,
+};
 use crate::forge::model::{AlgorithmStmt, AlgorithmValueType};
 use crate::forge::narrowing::{
     after_algorithm_statement, loop_entry, proves_written, Chain, Facts,
 };
 use crate::forge::ring_ops::{self, RingOp};
+use crate::forge::static_enum::present_value_path;
+use crate::forge::text_bound::{present_bound, TextBound};
 use crate::forge::types::{InferredType, ShiftCount, ShiftCounts, TypeCtx};
 
 /// Why an operation can fail.
@@ -213,13 +224,53 @@ pub(crate) struct UnprovenAppend {
     pub(crate) reached: Option<i128>,
 }
 
+/// A place that holds a text, or an optional text or byte string, whole
+/// ([`AlgorithmValueType::whole_value_bound`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum WholeValue {
+    /// A local, by its name: written by its `init` and by each
+    /// `<sce:assign>` to it.
+    Local(String),
+    /// The optional value the algorithm returns.
+    Returned,
+}
+
+/// One value the analysis could not prove within the bound of the place it is
+/// stored in whole (SCE_FORGE.md §3.4.1).
+#[derive(Debug, Clone)]
+pub(crate) struct UnprovenStore {
+    /// The value, as written.
+    pub(crate) expr: String,
+    /// The attribute `expr` was read from, so a refusal lands on it.
+    pub(crate) spelling: Option<AttributeSpelling>,
+    /// The place it is stored in.
+    pub(crate) place: WholeValue,
+    /// The most bytes the place holds, `None` where its bound is no number
+    /// the build knows (a generic document's `$N`).
+    pub(crate) bound: Option<i128>,
+    /// The most bytes the analysis proved the value holds, or why it proved
+    /// no bound.
+    pub(crate) holds: TextBound,
+}
+
+/// The values the analysis proved within the bound of the local they are
+/// stored in, at every point the body stores them there: each by the local's
+/// name and the value as written, trimmed. Every other value stored in such a
+/// local is held to its bound when the body runs, in one that declares
+/// `may-fail`, and is refused in one that does not ([`stores_within_bounds`]).
+pub(crate) type HeldStores = BTreeSet<(String, String)>;
+
 /// What the analysis found in a body: every operation it could not prove
-/// safe, every append it could not prove within its buffer's capacity, what
-/// it proved of each shift's count, and each operation it proved.
+/// safe, every append it could not prove within its buffer's capacity, every
+/// value it could not prove within the bound of the place it is stored in
+/// whole, what it proved of each shift's count, and each operation and each
+/// store it proved.
 #[derive(Debug)]
 pub(crate) struct Judgement {
     pub(crate) hazards: Vec<IntHazard>,
     pub(crate) appends: Vec<UnprovenAppend>,
+    pub(crate) stores: Vec<UnprovenStore>,
+    pub(crate) held: HeldStores,
     pub(crate) shifts: ShiftCounts,
     pub(crate) proven: ProvenInBody,
     /// How many statements the analysis judged, each pass over each counted.
@@ -252,6 +303,45 @@ pub(crate) fn appends_are_proven(may_fail: bool, returned: Option<&AlgorithmValu
 /// backend's append of a list read.
 pub(crate) fn list_appends_are_proven(may_fail: bool) -> bool {
     !may_fail
+}
+
+/// The bound of the optional text or byte string an algorithm that returns
+/// `returned` answers, which every caller reads its value at
+/// ([`crate::forge::types::FuncSig::ret_bound`]) and no backend holds it to:
+/// each value it returns is proven within it, or the algorithm is refused
+/// ([`stores_within_bounds`]). `None` for every other return. A plain text is
+/// written into its caller's storage by the return itself, which answers a
+/// failure for one past the bound (docs/adr/0184, D1).
+fn returned_optional_bound(
+    returned: Option<&AlgorithmValueType>,
+) -> Option<&crate::forge::value_type::Bound> {
+    returned
+        .filter(|ty| ty.optional_elem().is_some())
+        .and_then(AlgorithmValueType::whole_value_bound)
+}
+
+/// The number of `bound`, `None` for one of a generic document's parameters,
+/// which has none before its instance.
+fn number_of(bound: &crate::forge::value_type::Bound) -> Option<i128> {
+    bound.expr.is_none().then(|| i128::from(bound.max))
+}
+
+/// The most each name of the body `ctx` types is stated to hold
+/// ([`TypeCtx::stated_lengths`]), by the path its length is read at: the name
+/// itself, and for an optional value the path of its present value. An element
+/// of a list, read at an index, has no name a length is known of.
+fn stated_lengths(ctx: &TypeCtx<'_>) -> BTreeMap<String, i128> {
+    ctx.stated_lengths
+        .iter()
+        .filter(|(name, _)| !name.ends_with(crate::forge::value_path::ELEMENT))
+        .map(|(name, bound)| {
+            let read_at = match ctx.lookup_var(name) {
+                InferredType::Optional(_) => present_value_path(name),
+                _ => name.to_string(),
+            };
+            (read_at, i128::from(bound.max))
+        })
+        .collect()
 }
 
 /// Every operation of `body` that can fail, given `params` (name and type),
@@ -293,15 +383,8 @@ pub(crate) fn judge(
             Some(AlgorithmValueType::Record { .. } | AlgorithmValueType::Union { .. })
         ),
         arrays: arrays.clone(),
-        stated_lengths: params
-            .iter()
-            .filter_map(|(name, ty)| {
-                let bound = ty
-                    .stated_outer_bound()
-                    .filter(|bound| bound.expr.is_none())?;
-                Some((name.clone(), i128::from(bound.max)))
-            })
-            .collect(),
+        stated_lengths: stated_lengths(ctx),
+        returned: returned_optional_bound(ret).map(number_of),
         found: Vec::new(),
         safe: BTreeSet::new(),
         shifts: ShiftCounts::new(),
@@ -310,6 +393,9 @@ pub(crate) fn judge(
         proven: Facts::none(),
         capacities: BTreeMap::new(),
         appends: Vec::new(),
+        locals: BTreeMap::new(),
+        stores: Vec::new(),
+        held: BTreeSet::new(),
         walks: 0,
         #[cfg(test)]
         steps: 0,
@@ -325,8 +411,8 @@ pub(crate) fn judge(
     // `list<T>` parameter or buffer — holds at least 0 elements from the
     // start, so a bound a loop moves (an append, a counter) is related to it
     // at the loop's head. A build-time array's length is its declared one
-    // instead. A parameter that states the bound of what it takes holds at
-    // most that bound (docs/adr/0192, D3).
+    // instead. A parameter that states the bound of what it takes, and a text
+    // local, holds at most that bound (docs/adr/0192, D3).
     for (name, ty) in &ctx.vars {
         if is_sequence(ty) {
             env.admit(&Term::Len(name.to_string()));
@@ -337,9 +423,18 @@ pub(crate) fn judge(
     }
     analysis.block(body, &mut env);
     let proven = operations_by_expression(&analysis.safe, &analysis.found);
+    let mut held = analysis.held;
+    held.retain(|(local, value)| {
+        !analysis.stores.iter().any(|store| {
+            matches!(&store.place, WholeValue::Local(name) if name == local)
+                && store.expr.trim() == value
+        })
+    });
     (!analysis.untyped.get()).then_some(Judgement {
         hazards: analysis.found,
         appends: analysis.appends,
+        stores: analysis.stores,
+        held,
         shifts: analysis.shifts,
         proven,
         #[cfg(test)]
@@ -710,9 +805,14 @@ struct Analysis<'c, 'a> {
     returns_by_name: bool,
     /// Each build-time array's declared length.
     arrays: BTreeMap<String, i128>,
-    /// The most each parameter that states the bound of the text or byte
-    /// string it takes holds (docs/adr/0192, D3): what `len` of it is at most.
+    /// The most each parameter that states the bound of what it takes
+    /// (docs/adr/0192, D3), and each text local, holds: what `len` of it is at
+    /// most, by the path it is read at ([`stated_lengths`]).
     stated_lengths: BTreeMap<String, i128>,
+    /// The most bytes the optional text or byte string the body returns holds
+    /// ([`returned_optional_bound`]), `Some(None)` for a bound the build gives
+    /// no number; `None` for a body that returns no such value.
+    returned: Option<Option<i128>>,
     found: Vec<IntHazard>,
     /// Where each operation the reporting pass judged unable to fail is
     /// written ([`Self::safe_at`]): an integer `+ - * / %` and unary `-`, an
@@ -743,6 +843,17 @@ struct Analysis<'c, 'a> {
     /// Each append the reporting pass could not prove within its buffer's
     /// capacity, in the order the body makes them.
     appends: Vec<UnprovenAppend>,
+    /// The most bytes each local the body declares that holds a text, or an
+    /// optional text or byte string, whole, holds
+    /// ([`AlgorithmValueType::whole_value_bound`]), `None` for a bound the
+    /// build gives no number ([`Self::judge_whole`]).
+    locals: BTreeMap<String, Option<i128>>,
+    /// Each value the reporting pass could not prove within the bound of the
+    /// place it is stored in whole, in the order the body stores them.
+    stores: Vec<UnprovenStore>,
+    /// Each value it proved within the bound of the local it is stored in, at
+    /// a point the body stores it there.
+    held: HeldStores,
     /// How many `<sce:foreach>` the statement being judged stands in: what
     /// keeps the rounds counted by one walk apart from those of a walk inside
     /// it ([`Self::counted_rounds`]).
@@ -1076,6 +1187,15 @@ impl Analysis<'_, '_> {
                 let value = init
                     .as_deref()
                     .and_then(|e| self.stored(e, init_spelling.as_ref(), env, place));
+                // A local that holds a text whole holds at most the bound its
+                // type states; a text buffer, which states no `init`, is held
+                // to its own append by append.
+                if let Some(bound) = init.as_ref().and(sce_type.whole_value_bound()) {
+                    self.locals.insert(name.clone(), number_of(bound));
+                }
+                let most = init
+                    .as_deref()
+                    .and_then(|e| self.stored_whole(name, e, init_spelling.as_ref(), env));
                 self.store(env, name, scalar_range(sce_type), value);
                 match init.as_deref() {
                     Some(e) => self.relate_store(env, name, e),
@@ -1089,6 +1209,7 @@ impl Analysis<'_, '_> {
                         }
                     }
                 }
+                self.hold_whole(env, name, most);
                 // A buffer holds at most the bound its type states, the
                 // number its appends are judged against; a bound of a generic
                 // document's parameters is no number here.
@@ -1172,9 +1293,11 @@ impl Analysis<'_, '_> {
                 let key = target.trim().to_string();
                 let place = self.declared_type(&key);
                 let value = self.stored(expr, expr_spelling.as_ref(), env, place);
+                let most = self.stored_whole(&key, expr, expr_spelling.as_ref(), env);
                 let slot = self.declared_range(&key);
                 self.store(env, &key, slot, value);
                 self.relate_store(env, &key, expr);
+                self.hold_whole(env, &key, most);
             }
             AlgorithmStmt::Append {
                 target,
@@ -1297,6 +1420,15 @@ impl Analysis<'_, '_> {
                 };
                 if let Some(e) = expr.as_deref().filter(|e| !by_name(e)) {
                     self.stored(e, expr_spelling.as_ref(), env, self.ret);
+                    if let Some(bound) = self.returned {
+                        self.judge_whole(
+                            WholeValue::Returned,
+                            bound,
+                            e,
+                            expr_spelling.as_ref(),
+                            env,
+                        );
+                    }
                 }
                 *env = Env::dead();
             }
@@ -2265,13 +2397,11 @@ impl Analysis<'_, '_> {
                 // The length contract (SCE_FORGE.md §3.4.1): no sequence an
                 // algorithm reads holds more than `u32::MAX` elements, on
                 // every backend, whatever width its own length type has. A
-                // parameter that states the bound of what it takes holds at
-                // most that bound (docs/adr/0192, D3).
+                // parameter that states the bound of what it takes, and a text
+                // local, holds at most that bound (docs/adr/0192, D3).
                 let stated = match args.as_slice() {
-                    [arg] => match &arg.kind {
-                        ExprKind::Ident(name) => self.stated_lengths.get(name).copied(),
-                        _ => None,
-                    },
+                    [arg] => collection_name_of(arg)
+                        .and_then(|name| self.stated_lengths.get(&name).copied()),
                     _ => None,
                 };
                 let contract = Interval {
@@ -2503,6 +2633,156 @@ impl Analysis<'_, '_> {
                 }
                 if self.declared_type(name).as_ref().is_some_and(is_sequence) {
                     env.admit(&Term::Len(name.to_string()));
+                }
+            }
+        }
+    }
+
+    /// Judge `expr`, stored whole in the local `local`, as [`Self::judge_whole`]
+    /// judges it at `env`, the facts before the store, and answer the most
+    /// bytes the local then holds: its bound, which a value not proven within
+    /// it is held to when the body runs or refused by, or less where the value
+    /// is proven shorter. `None` for a local that holds no text whole, a
+    /// field of a record among them.
+    fn stored_whole(
+        &mut self,
+        local: &str,
+        expr: &str,
+        spelling: Option<&AttributeSpelling>,
+        env: &Env,
+    ) -> Option<i128> {
+        let bound = *self.locals.get(local)?;
+        let place = WholeValue::Local(local.to_string());
+        let most = self.judge_whole(place, bound, expr, spelling, env);
+        match (bound, most) {
+            (Some(bound), Some(most)) => Some(bound.min(most)),
+            (bound, most) => bound.or(most),
+        }
+    }
+
+    /// Hold the length of the value the local `local` was just given to
+    /// `most` ([`Self::stored_whole`]): a text's own, or the present value's
+    /// of an optional local, an absent one having none.
+    fn hold_whole(&self, env: &mut Env, local: &str, most: Option<i128>) {
+        let Some(most) = most else {
+            return;
+        };
+        let held = match self.declared_type(local) {
+            Some(InferredType::Optional(_)) => present_value_path(local),
+            _ => local.to_string(),
+        };
+        env.constrain(&Term::Len(held), &Term::Zero, most);
+    }
+
+    /// The most bytes the value `expr` holds at `env` ([`Self::most_bytes`]),
+    /// `None` where nothing bounds it, and, on the reporting pass, whether that
+    /// is within `bound`, the most the place `place` it is stored in whole
+    /// holds: recorded where it is not proven to be, and, for a local, where
+    /// it is ([`HeldStores`]).
+    fn judge_whole(
+        &mut self,
+        place: WholeValue,
+        bound: Option<i128>,
+        expr: &str,
+        spelling: Option<&AttributeSpelling>,
+        env: &Env,
+    ) -> Option<i128> {
+        let landing = match &place {
+            WholeValue::Local(name) => self.declared_type(name),
+            WholeValue::Returned => None,
+        };
+        let tree = self.typed(expr, landing)?;
+        let holds = self.most_bytes(&tree, env);
+        let most = holds.bounded().map(i128::from);
+        if !self.recording || env.unreachable {
+            return most;
+        }
+        let proven = bound.zip(most).is_some_and(|(bound, most)| most <= bound);
+        match place {
+            WholeValue::Local(name) if proven => {
+                self.held.insert((name, expr.trim().to_string()));
+            }
+            WholeValue::Returned if proven => {}
+            place => {
+                let already = self
+                    .stores
+                    .iter()
+                    .any(|store| store.place == place && store.expr == expr);
+                if !already {
+                    self.stores.push(UnprovenStore {
+                        expr: expr.to_string(),
+                        spelling: spelling.cloned(),
+                        place,
+                        bound,
+                        holds,
+                    });
+                }
+            }
+        }
+        most
+    }
+
+    /// The most bytes the text or byte string `node` denotes at `env`, the
+    /// present one of an optional value, an absent one holding none: the bound
+    /// its places, literals and calls give it ([`present_bound`]), or what the
+    /// facts at `env` prove of the length of the name it reads, whichever is
+    /// less. A conditional holds what the arm its test takes does, each read
+    /// where the test took it; a concatenation, and `x ?? d`, what their
+    /// operands do, so a fact about one bounds the whole.
+    fn most_bytes(&mut self, node: &TypedExpr, env: &Env) -> TextBound {
+        match &node.kind {
+            ExprKind::Conditional {
+                condition,
+                consequent,
+                alternate,
+            } => {
+                let mut most = TextBound::Bounded(0);
+                for (arm, truth) in [(consequent, true), (alternate, false)] {
+                    let taken = self.narrowed(Some(condition), env, truth);
+                    if !taken.unreachable {
+                        most = most.larger(self.most_bytes(arm, &taken));
+                    }
+                }
+                most
+            }
+            ExprKind::Binary {
+                op: BinOp::Coalesce,
+                left,
+                right,
+            } => self
+                .most_bytes(left, env)
+                .larger(self.most_bytes(right, env)),
+            ExprKind::Binary { op, left, right }
+                if is_string_concatenation(*op, left.ty, right.ty) =>
+            {
+                self.most_bytes(left, env).plus(self.most_bytes(right, env))
+            }
+            ExprKind::NullLit => TextBound::Bounded(0),
+            _ => {
+                let read = match node.ty {
+                    InferredType::Optional(_) => {
+                        name_of(node).map(|name| present_value_path(&name))
+                    }
+                    _ => collection_name_of(node),
+                };
+                let proven = read
+                    .and_then(|name| entailed(env, &Term::Len(name), &Term::Zero))
+                    .and_then(|most| u64::try_from(most.max(0)).ok());
+                // The present value a test proves is read of the element it
+                // is, as [`Self::typed_aside`] types it.
+                let proving;
+                let ctx = if self.proven.is_empty() {
+                    self.ctx
+                } else {
+                    proving = self.ctx.proving(self.proven.clone());
+                    &proving
+                };
+                match (present_bound(node, ctx), proven) {
+                    (TextBound::Bounded(stated), Some(proven)) => {
+                        TextBound::Bounded(stated.min(proven))
+                    }
+                    (TextBound::Unbounded(_), Some(proven)) => TextBound::Bounded(proven),
+                    (stated, None) => stated,
                 }
             }
         }
@@ -3037,21 +3317,24 @@ impl HazardKind {
 /// operation the analysis cannot prove safe, and then at the first append to a
 /// list it cannot prove within the list's bound, or, where it returns a byte
 /// string, at the first append to any buffer it cannot prove within the
-/// buffer's capacity ([`appends_within_capacity`]).
+/// buffer's capacity ([`appends_within_capacity`]), and then at the first text
+/// it stores whole and cannot prove within the bound of the place
+/// ([`stores_within_bounds`]).
 ///
 /// Judged once, before any backend renders, against the scope the renderer
 /// lowers the body in ([`AlgorithmTypes`](crate::forge::generator::AlgorithmTypes)),
 /// so every backend and `check` refuse the same documents. A `may-fail`
-/// algorithm is not refused: an operation of its body the analysis could not
-/// prove is checked when it runs, and one it proved keeps the form it has in
-/// a body that declares no failure ([`body_proofs`]).
+/// algorithm is refused at an optional text or byte string it returns alone:
+/// an operation or a store of its body the analysis could not prove is checked
+/// when it runs, and one it proved keeps the form it has in a body that
+/// declares no failure ([`body_proofs`]).
 pub(crate) fn check(
     m: &crate::forge::model::AlgorithmModel,
     imports: &[crate::forge::generator::ImportContext],
 ) -> Result<(), crate::forge::error::ForgeError> {
     use crate::forge::error::ValidationError;
     use crate::forge::expression_site::ExpressionSite;
-    if m.signature.may_fail {
+    if m.signature.may_fail && returned_optional_bound(m.signature.return_type.as_ref()).is_none() {
         return Ok(());
     }
     let types = crate::forge::generator::AlgorithmTypes::collect(m, imports)?;
@@ -3061,8 +3344,12 @@ pub(crate) fn check(
     let Some(judgement) = judge_algorithm(m, &ctx) else {
         return Ok(());
     };
+    if m.signature.may_fail {
+        return stores_within_bounds(m, judgement.stores);
+    }
     let Some(first) = judgement.hazards.into_iter().next() else {
-        return appends_within_capacity(m, judgement.appends);
+        appends_within_capacity(m, judgement.appends)?;
+        return stores_within_bounds(m, judgement.stores);
     };
     let at = ExpressionSite::new(&first.expr, first.spelling.as_ref()).locate(first.span.clone());
     // The operation as written; the parsed text of it when the attribute
@@ -3135,6 +3422,62 @@ fn appends_within_capacity(
     Err(at.place(refusal))
 }
 
+/// A text held whole is held to its bound (SCE_FORGE.md §3.4.1): the algorithm
+/// `m` is refused at the first of `unproven`, the values of its body the
+/// analysis could not prove within the bound of the place they are stored in,
+/// that has no failure to become. That is every one of an algorithm that does
+/// not declare `may-fail`, whose signature states no failure, and, whatever it
+/// declares, an optional value it returns, which no backend holds to the bound
+/// its callers read it at. A local of a `may-fail` algorithm is held to its
+/// bound when the body runs, and fails `capacity-exceeded` past it.
+fn stores_within_bounds(
+    m: &crate::forge::model::AlgorithmModel,
+    unproven: Vec<UnprovenStore>,
+) -> Result<(), crate::forge::error::ForgeError> {
+    use crate::forge::error::ValidationError;
+    use crate::forge::expression_site::ExpressionSite;
+    let Some(first) = unproven
+        .into_iter()
+        .find(|store| !m.signature.may_fail || store.place == WholeValue::Returned)
+    else {
+        return Ok(());
+    };
+    let value = first.expr.trim();
+    let at = ExpressionSite::new(&first.expr, first.spelling.as_ref()).locate(Some(0..value.len()));
+    let bound = match first.bound {
+        Some(n) => format!("the {n} bytes"),
+        None => "the bound, which the build gives no number,".to_string(),
+    };
+    let holds = match &first.holds {
+        TextBound::Bounded(n) => format!("it can hold {n} bytes"),
+        TextBound::Unbounded(why) => why.describe(&first.expr),
+    };
+    let (place, repair) = match first.place {
+        WholeValue::Local(name) => (
+            format!("the local `{name}`"),
+            "declare <sce:return may-fail=\"true\">, under which a longer value fails \
+             `capacity-exceeded` when the body runs, or guard the store by the value's `len`",
+        ),
+        WholeValue::Returned => (
+            "the value it returns".to_string(),
+            "return a local of the return's own type, which an algorithm that declares \
+             <sce:return may-fail=\"true\"> holds to its bound when the body runs, or guard the \
+             return by the value's `len`",
+        ),
+    };
+    let refusal: crate::forge::error::ForgeError = ValidationError::AlgorithmValuePastBound {
+        algorithm: m.name.clone(),
+        value: value.to_string(),
+        place,
+        bound,
+        holds,
+        repair: repair.to_string(),
+        observed: at.observed(),
+    }
+    .into();
+    Err(at.place(refusal))
+}
+
 /// The analysis of the algorithm `m`'s body, in `ctx`, the scope its
 /// renderer lowers it in: its parameters at their declared ranges, its
 /// build-time arrays at their declared lengths.
@@ -3168,11 +3511,12 @@ fn judge_algorithm(
 }
 
 /// What the analysis proved in the body of `m`, judged in `ctx`, the scope
-/// its renderer lowers it in: each shift's count ([`TypeCtx::shift_counts`])
-/// and each integer operation, index read and narrowing store it proved
-/// unable to fail ([`TypeCtx::proven_in_body`]). Empty for a body the typed
-/// pipeline refuses somewhere, whose refusal is raised where that expression
-/// is lowered.
+/// its renderer lowers it in: each shift's count ([`TypeCtx::shift_counts`]),
+/// each integer operation, index read and narrowing store it proved
+/// unable to fail ([`TypeCtx::proven_in_body`]), and each value it proved
+/// within the bound of the text local it is stored in ([`HeldStores`]). Empty
+/// for a body the typed pipeline refuses somewhere, whose refusal is raised
+/// where that expression is lowered.
 ///
 /// In an algorithm that does not declare `may-fail` every count is proven at
 /// least 0 and every operation proven, or the algorithm was refused
@@ -3191,6 +3535,7 @@ pub(crate) fn body_proofs(
         .map(|judgement| BodyProofs {
             shifts: judgement.shifts,
             operations: judgement.proven,
+            held: judgement.held,
         })
         .unwrap_or_default()
 }
@@ -3202,6 +3547,8 @@ pub(crate) struct BodyProofs {
     pub(crate) shifts: ShiftCounts,
     /// Each operation proven unable to fail, by the expression it is in.
     pub(crate) operations: ProvenInBody,
+    /// Each value proven within the bound of the local it is stored in whole.
+    pub(crate) held: HeldStores,
 }
 
 /// The operations of one expression that cannot fail, by what is proven of
@@ -3318,6 +3665,7 @@ fn statechart_analysis<'c, 'a>(
         returns_by_name: false,
         arrays: BTreeMap::new(),
         stated_lengths: BTreeMap::new(),
+        returned: None,
         found: Vec::new(),
         safe: BTreeSet::new(),
         shifts: ShiftCounts::new(),
@@ -3326,6 +3674,9 @@ fn statechart_analysis<'c, 'a>(
         proven: Facts::none(),
         capacities: BTreeMap::new(),
         appends: Vec::new(),
+        locals: BTreeMap::new(),
+        stores: Vec::new(),
+        held: BTreeSet::new(),
         walks: 0,
         #[cfg(test)]
         steps: 0,
@@ -4400,6 +4751,7 @@ mod tests {
             returns_by_name: false,
             arrays: BTreeMap::new(),
             stated_lengths: BTreeMap::new(),
+            returned: None,
             found: Vec::new(),
             safe: BTreeSet::new(),
             shifts: ShiftCounts::new(),
@@ -4408,6 +4760,9 @@ mod tests {
             proven: Facts::none(),
             capacities: BTreeMap::new(),
             appends: Vec::new(),
+            locals: BTreeMap::new(),
+            stores: Vec::new(),
+            held: BTreeSet::new(),
             walks: 0,
             #[cfg(test)]
             steps: 0,
@@ -4992,6 +5347,15 @@ mod tests {
         }
     }
 
+    /// `name`, of type `ty`, holds at most the bound its type states, where it
+    /// states one, in `ctx`, as the scope of an algorithm's body has it of a
+    /// parameter and a text local ([`TypeCtx::stated_lengths`]).
+    fn state_bound<'a>(ctx: &mut TypeCtx<'a>, name: &'a str, ty: &AlgorithmValueType) {
+        if let Some(bound) = ty.stated_outer_bound() {
+            ctx.stated_lengths.insert(name, bound.clone());
+        }
+    }
+
     /// The appends of `body` to its byte buffer `out` the analysis could not
     /// prove within the buffer's bound, as `(appended, buffer, capacity,
     /// reached)`: each of `params` and `locals` typed as spelled.
@@ -5022,6 +5386,7 @@ mod tests {
                 .scalar()
                 .unwrap_or_else(|| panic!("`{spelled}` is a number, a text or a byte string"));
             ctx.insert_var(n, InferredType::from_sce_type(scalar));
+            state_bound(&mut ctx, n, &ty);
         }
         ctx.insert_var("out", InferredType::BytesBuffer);
         for (name, signature) in callees {
@@ -5440,11 +5805,10 @@ mod tests {
             ctx.insert_var(list, InferredType::List(words));
             ctx.insert_var(item, InferredType::from_sce_type(&SceType::Uint32));
             ctx.insert_var(counter, InferredType::from_sce_type(&SceType::Uint32));
-            params.push((
-                list.clone(),
-                AlgorithmValueType::algorithm_from_attr("list<uint32>[64]")
-                    .expect("a list of uint32 is a parameter"),
-            ));
+            let ty = AlgorithmValueType::algorithm_from_attr("list<uint32>[64]")
+                .expect("a list of uint32 is a parameter");
+            state_bound(&mut ctx, list, &ty);
+            params.push((list.clone(), ty));
         }
         let mut inner: Vec<AlgorithmStmt> = Vec::new();
         for level in (0..depth).rev() {
@@ -5592,10 +5956,10 @@ mod tests {
         let list = |spelled: &str| {
             AlgorithmValueType::algorithm_from_attr(spelled).expect("a list of uint32 is a type")
         };
-        let params = vec![
-            ("xs".to_string(), list("list<uint32>[8]")),
-            ("ys".to_string(), list("list<uint32>[4]")),
-        ];
+        let (eight, four) = (list("list<uint32>[8]"), list("list<uint32>[4]"));
+        state_bound(&mut ctx, "xs", &eight);
+        state_bound(&mut ctx, "ys", &four);
+        let params = vec![("xs".to_string(), eight), ("ys".to_string(), four)];
         let mut stmts = vec![AlgorithmStmt::Var {
             name: "out".into(),
             name_spelling: None,
@@ -5716,6 +6080,222 @@ mod tests {
                     .collect::<Vec<_>>(),
                 vec![("n + 1", HazardKind::Overflow)]
             );
+        }
+    }
+
+    /// The type an algorithm's slot writes as `written`.
+    fn slot(written: &str) -> AlgorithmValueType {
+        AlgorithmValueType::algorithm_from_attr(written).expect("a type an algorithm holds")
+    }
+
+    /// What [`judge`] says of `body`, whose algorithm takes `tag`, a
+    /// `string[16]`, `long`, a `string[512]`, `given`, an
+    /// `optional<string[512]>`, and `flag`, holds `held`, a `string[16]`, and
+    /// `kept`, an `optional<string[16]>`, and returns `returned`.
+    fn stored(returned: &str, body: &[AlgorithmStmt]) -> Judgement {
+        use crate::forge::types::OptionalElem;
+        let types: Vec<(&str, AlgorithmValueType)> = [
+            ("tag", "string[16]"),
+            ("long", "string[512]"),
+            ("given", "optional<string[512]>"),
+            ("held", "string[16]"),
+            ("kept", "optional<string[16]>"),
+        ]
+        .into_iter()
+        .map(|(name, written)| (name, slot(written)))
+        .collect();
+        let mut ctx = TypeCtx::new();
+        ctx.insert_var("flag", InferredType::Bool);
+        for (name, ty) in &types {
+            let held = match ty.optional_elem() {
+                Some(elem) => InferredType::Optional(OptionalElem::of_value(elem)),
+                None => InferredType::Str,
+            };
+            ctx.insert_var(name, held);
+            let bound = ty.whole_value_bound().expect("each states a bound");
+            ctx.stated_lengths.insert(name, bound.clone());
+        }
+        judge(&[], Some(&slot(returned)), body, &ctx, &BTreeMap::new()).expect("the body types")
+    }
+
+    /// [`stored`] of a body that stores `value` in `held` where `guard` holds,
+    /// and returns the length of `held`.
+    fn stored_under(guard: &str, value: &str) -> Judgement {
+        stored(
+            "uint8",
+            &[
+                var("held", slot("string[16]"), "''"),
+                if_(guard, vec![assign("held", value)]),
+                ret("len(held)"),
+            ],
+        )
+    }
+
+    /// A value put whole in a text local is proven within its bound by what it
+    /// reads and by what a guard holds of a length: a literal of 16 bytes, a
+    /// parameter of the same bound, one of a wider bound under a guard, and
+    /// either arm of a conditional where its test took it, a default and the
+    /// operands of a concatenation. Each is held at the store, so nothing
+    /// checks it when the body runs.
+    #[test]
+    fn a_text_stored_whole_is_proven_by_its_bounds_and_its_guards() {
+        for (guard, value) in [
+            ("flag", "'sixteen bytes ok'"),
+            ("flag", "'éééééééé'"),
+            ("flag", "tag"),
+            ("flag", "flag ? tag : 'none'"),
+            ("flag", "len(long) <= 16 ? long : tag"),
+            ("len(long) <= 16", "long"),
+            ("len(long) < 9", "long + '.' + 'seven..'"),
+            ("given !== null && len(given.value) <= 16", "given.value"),
+            ("given !== null && len(given.value) <= 16", "given ?? tag"),
+        ] {
+            let judgement = stored_under(guard, value);
+            assert!(
+                judgement.stores.is_empty(),
+                "`{value}` under `{guard}`: {:?}",
+                judgement.stores
+            );
+            assert!(
+                judgement
+                    .held
+                    .contains(&("held".to_string(), value.to_string())),
+                "`{value}` under `{guard}` is held: {:?}",
+                judgement.held
+            );
+        }
+    }
+
+    /// A value the analysis cannot prove within the bound of the local it is
+    /// put in is named with the local, its bound and the most the value can
+    /// hold, and is held nowhere it is stored.
+    #[test]
+    fn a_text_stored_past_its_locals_bound_is_named_with_what_it_can_hold() {
+        for (guard, value, most) in [
+            ("flag", "'seventeen bytes!!'", 17),
+            ("flag", "'ééééééééé'", 18),
+            ("flag", "tag + '.'", 17),
+            ("flag", "long", 512),
+            ("flag", "flag ? tag : long", 512),
+            ("flag", "given ?? tag", 512),
+            ("len(long) <= 17", "long", 17),
+        ] {
+            let judgement = stored_under(guard, value);
+            assert_eq!(judgement.stores.len(), 1, "`{value}` under `{guard}`");
+            let store = &judgement.stores[0];
+            assert_eq!(store.expr, value);
+            assert_eq!(store.place, WholeValue::Local("held".to_string()));
+            assert_eq!(store.bound, Some(16));
+            assert_eq!(store.holds, TextBound::Bounded(most), "`{value}`");
+            assert_eq!(
+                judgement.held.iter().collect::<Vec<_>>(),
+                vec![&("held".to_string(), "''".to_string())],
+                "the init alone is held"
+            );
+        }
+    }
+
+    /// A value written the same at two places of the body is held only where
+    /// each is proven: the lowering finds it by what is written and stored
+    /// where, so one place no guard reaches leaves both checked.
+    #[test]
+    fn a_text_stored_at_two_places_is_held_only_where_each_is_proven() {
+        let body = |second: AlgorithmStmt| {
+            [
+                var("held", slot("string[16]"), "''"),
+                if_("len(long) <= 16", vec![assign("held", "long")]),
+                second,
+                ret("0"),
+            ]
+        };
+        let long = ("held".to_string(), "long".to_string());
+        let both = stored(
+            "uint8",
+            &body(if_("len(long) < 8", vec![assign("held", "long")])),
+        );
+        assert!(both.held.contains(&long) && both.stores.is_empty());
+        let one = stored("uint8", &body(assign("held", "long")));
+        assert!(!one.held.contains(&long));
+        assert_eq!(one.stores.len(), 1);
+    }
+
+    /// Past a store the local holds at most its bound, whatever was put in it,
+    /// and at most what the value holds where that is less: `20 - len(held)`
+    /// cannot leave its type past the store of a longer text, which failed
+    /// there or was refused, and `10 - len(held)` only where the value is
+    /// proven of 10 bytes or fewer.
+    #[test]
+    fn a_text_local_holds_at_most_its_bound_past_a_store() {
+        let read = |value: &str, from: u32| {
+            stored(
+                "uint32",
+                &[
+                    var("held", slot("string[16]"), value),
+                    ret(&format!("{from} - len(held)")),
+                ],
+            )
+            .hazards
+            .into_iter()
+            .map(|h| h.kind)
+            .collect::<Vec<_>>()
+        };
+        assert!(read("long", 20).is_empty());
+        assert!(read("'ten bytes.'", 10).is_empty());
+        assert_eq!(read("tag", 10), vec![HazardKind::Overflow]);
+        assert_eq!(read("long", 10), vec![HazardKind::Overflow]);
+    }
+
+    /// An optional local holds its present value to the bound its type states,
+    /// an absent one holding none, and past the store the present value is
+    /// read at that bound.
+    #[test]
+    fn an_optional_text_stored_whole_is_judged_by_its_present_value() {
+        let run = |value: &str| {
+            stored(
+                "uint32",
+                &[
+                    var("kept", slot("optional<string[16]>"), value),
+                    if_("kept !== null", vec![ret("20 - len(kept.value)")]),
+                    ret("0"),
+                ],
+            )
+        };
+        for value in ["null", "tag", "'none'", "flag ? tag : null"] {
+            let judgement = run(value);
+            assert!(judgement.stores.is_empty(), "`{value}`");
+            assert!(
+                judgement
+                    .held
+                    .contains(&("kept".to_string(), value.to_string())),
+                "`{value}`"
+            );
+        }
+        for value in ["given", "long", "flag ? long : null"] {
+            let judgement = run(value);
+            assert_eq!(judgement.stores.len(), 1, "`{value}`");
+            assert_eq!(
+                judgement.stores[0].holds,
+                TextBound::Bounded(512),
+                "`{value}`"
+            );
+            assert!(judgement.hazards.is_empty(), "`{value}`");
+        }
+    }
+
+    /// An optional text an algorithm returns is judged by the bound its return
+    /// states, the bound a caller reads it at; a local of the type is within
+    /// it, since each store of the local is held to it.
+    #[test]
+    fn an_optional_text_returned_is_judged_by_the_returns_bound() {
+        let run = |value: &str| stored("optional<string[16]>", &[ret(value)]).stores;
+        for value in ["null", "tag", "kept", "'none'"] {
+            assert!(run(value).is_empty(), "`{value}`");
+        }
+        for value in ["given", "long"] {
+            let stores = run(value);
+            assert_eq!(stores.len(), 1, "`{value}`");
+            assert_eq!(stores[0].place, WholeValue::Returned);
+            assert_eq!(stores[0].bound, Some(16));
         }
     }
 }

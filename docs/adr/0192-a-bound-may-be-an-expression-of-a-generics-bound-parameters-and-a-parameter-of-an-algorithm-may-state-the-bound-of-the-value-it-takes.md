@@ -1,7 +1,7 @@
 # ADR 0192 — A bound may be an expression of a generic's bound parameters, and a parameter of an algorithm may state the bound of the value it takes
 
 - Status: Accepted (2026-12-05), under the owner's standing order to decide: the most long-term correct, textbook
-  structure, cost ignored, decided rather than asked.
+  structure, cost ignored, decided rather than asked. Amended 2026-12-26 (after D3: a local's bound is held).
 - Date: 2026-12-05
 - Amends:
   - ADR 0166 D2, whose bound parameter is written `[$N]` and `[J..$N]` alone: a bound may also be an expression of
@@ -103,6 +103,31 @@ two expressions is decided as follows, and nothing else is decided of them:
   local's bound).
 - A parameter is still a view (SCE_FORGE.md §4.12): stating a bound changes what a caller may pass, not how the value is
   passed. A parameter that writes no bound keeps today's meaning, a view of any bound.
+
+### Amendment of 2026-12-26: the bound of a local is held where a value is put in it
+
+D3 lets a body take the bound of a parameter as a fact because the call holds the argument to it, and names the bound of
+a local as a fact already read so. Nothing held that one: a local of `string[16]` took by its `init` or by an assignment
+a text of any length, on every backend, and `len(held)` was then proven to fit a `uint8` it left. A bound the proofs
+read and nobody holds is a wrong proof. So:
+
+- **The rule.** A value put whole into a local of `string[N]`, `optional<string[N]>` or `optional<bytes[N]>` is proven
+  within `N` bytes; or the algorithm declares `may-fail` and a longer one fails `capacity-exceeded` right after the
+  store, on every backend and in the Interpreter; or the document is refused by name, `algorithm/value-past-bound`,
+  which says the value, the local, the bound, the most the value can hold and the two ways out.
+- **What proves it** is what already bounds a text where a statechart stores one (`sce-build/src/forge/text_bound.rs`),
+  and the facts of the range analysis about a length, so a guard `len(tag) <= 16` proves a parameter of any bound. The
+  bound of an optional local is read at its present value, which the analysis did not read before.
+- **An optional value an algorithm returns** (`optional<string[N]>`, `optional<bytes[N]>`) is read by its callers at `N`
+  and held by no backend, so it is proven within the bound or refused, whether or not the algorithm declares `may-fail`;
+  one that cannot prove it returns a local of the type, which is held.
+- **What else states a bound** was asked the same question. A `bytes[N]`, a `string[N]` that states no `init` and a
+  `list<T>[N]` are buffers filled by appends, each held as SCE_FORGE.md §4.12 says, and a list taken whole from a call
+  is judged by the bound the call's return states. A `regexp[N]` is held where it is made. A text field of a record is
+  written from a literal or from a text whose bound fits. None of them is changed here. A plain `string[N]` an algorithm
+  returns is held by Rust and C11, which write it into their caller's storage (docs/adr/0184, D1); the backends whose
+  texts grow hand it back as it is, which this amendment leaves to that record.
+- **Who is refused.** Read on 2026-12-26: of the 3,148 documents the tree tracks, with 943 locals, none.
 
 ### D4. An instance substitutes the expression and judges the number
 

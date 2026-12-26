@@ -1088,7 +1088,7 @@ fn rust_holds_an_optional_text_in_an_algorithms_slots() {
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        sce:kind="algorithm" name="label_of" version="1.0">
   <sce:signature>
-    <sce:param name="label" type="optional&lt;string[256]&gt;"/>
+    <sce:param name="label" type="optional&lt;string[16]&gt;"/>
     <sce:return type="optional&lt;string[16]&gt;"/>
   </sce:signature>
   <sce:body>

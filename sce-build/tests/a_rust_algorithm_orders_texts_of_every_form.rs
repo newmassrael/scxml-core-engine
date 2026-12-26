@@ -264,11 +264,12 @@ fn lent_to_same(left: &Form, right: &Form, same: &str) -> String {
 /// Each pair of [`algorithm_pairs`] chosen in every place an algorithm's body
 /// reads a value but the return: the number of the first that answers
 /// otherwise than the text chosen, or 0. Each pair is read by
-/// [`choice_conditions`], assigned to the local `held`, and handed to
+/// [`choice_conditions`], assigned to the local `held`, which takes the 257
+/// bytes a form can hold as a parameter of [`SAME`] does, and handed to
 /// `probe_same` as an argument; and each form of the pair is handed as it is
 /// to `probe_same`, in an expression and with `<sce:call>`.
 fn picking() -> String {
-    let mut body = String::from("    <sce:var name=\"held\" type=\"string[16]\" init=\"''\"/>\n");
+    let mut body = String::from("    <sce:var name=\"held\" type=\"string[257]\" init=\"''\"/>\n");
     let mut number = 0;
     let mut wrong_where = |body: &mut String, cond: &str| {
         number += 1;
