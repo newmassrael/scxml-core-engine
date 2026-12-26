@@ -1,15 +1,22 @@
 # SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 # SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
-"""The finding classes of the C++ rule set, the gate that holds each, and the
-findings still owed (docs/adr/0236, D1 and D6 with its amendment of 2026-12-26).
+"""The finding classes of the C++ rule set, the gate that holds each and what
+finds it, and the findings still owed (docs/adr/0236, D1 and D6 with its
+amendment of 2026-12-26).
 
 One table says which gate holds a class, and both gates read it, so no line of
 `baseline.tsv` stands that nobody reads: a line of a class no gate holds is
-refused by whichever gate opens the file.
+refused by whichever gate opens the file. The table is D1's, a row of which
+holds one class or several: each is named here once, with every reader that
+finds it. One class of D1 is not among them, commented-out code, since no reader
+tells it from a comment that quotes code (the amendment says how it is held).
 """
 
 from __future__ import annotations
 
+import fnmatch
+import re
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, Iterable, List, Mapping, Tuple
 
@@ -18,24 +25,158 @@ from typing import Dict, Iterable, List, Mapping, Tuple
 TEXT_GATE = "cpp-rule-set-text"
 CORPUS_GATE = "cpp-rule-set"
 
-TEXT_CLASSES = ("include-after-code", "no-include-guard", "pragma")
-# Each has a query of its name in `queries/`.
-QUERY_CLASSES = (
-    "assignment-result-used", "base-not-initialized", "block-scope-declaration",
-    "c-library-functions", "char-used-as-number", "comma-operator",
-    "discarded-return-value", "floating-point-equality",
-    "global-namespace-declaration", "implicit-lambda-capture",
-    "initializer-list-constructor", "irregular-for-loop", "linkage-specification",
-    "literal-without-u-suffix", "member-binary-operator", "missing-parentheses",
-    "non-fixed-width-integer", "range-for-temporary", "raw-new-delete",
-    "reference-return-not-ref-qualified", "smart-pointer-from-raw", "static-local",
-    "union")
+
+@dataclass(frozen=True)
+class Check:
+    """A clang-tidy check. One that says more than the class asks finds it with
+    the messages `says` is found in alone."""
+
+    name: str
+    says: str = ""
+
+    def finds(self, message: str) -> bool:
+        """Whether a finding of the check that says `message` is the class's."""
+        return re.search(self.says, message) is not None
+
+
+@dataclass(frozen=True)
+class Class:
+    """What finds a class: the warnings of a compiler, by the name a compiler
+    prints or a pattern of such names; the checks of clang-tidy; the query of
+    its name in `queries/`; and `run`, what finds it where no reader of one
+    file can."""
+
+    gate: str = CORPUS_GATE
+    warnings: Tuple[str, ...] = ()
+    checks: Tuple[Check, ...] = ()
+    query: bool = False
+    run: str = ""
+
+
+TEXT = Class(gate=TEXT_GATE, run="text_classes.py")
+QUERY = Class(query=True)
+
+CLASSES: Mapping[str, Class] = {
+    "array-to-pointer-decay": Class(
+        checks=(Check("cppcoreguidelines-pro-bounds-array-to-pointer-decay"),)),
+    "assignment-result-used": Class(
+        checks=(Check("bugprone-assignment-in-if-condition"),), query=True),
+    "base-not-initialized": QUERY,
+    "block-scope-declaration": QUERY,
+    "body-not-compound": Class(checks=(Check("readability-braces-around-statements"),)),
+    "bool-conversion": Class(checks=(Check("readability-implicit-bool-conversion"),)),
+    "c-array": Class(checks=(Check("cppcoreguidelines-avoid-c-arrays"),)),
+    "c-library-functions": Class(
+        checks=(Check("portability-restrict-system-includes"),), query=True),
+    "c-style-cast": Class(
+        warnings=("old-style-cast",),
+        checks=(Check("cppcoreguidelines-pro-type-cstyle-cast"),), query=True),
+    "char-used-as-number": QUERY,
+    "comma-operator": QUERY,
+    "dead-store": Class(checks=(Check("clang-analyzer-deadcode.DeadStores"),)),
+    "discarded-return-value": Class(
+        warnings=("unused-result", "unused-value"),
+        checks=(Check("bugprone-unused-return-value"),), query=True),
+    "duplicate-definition": Class(run="the unit that includes every generated file"),
+    "dynamic-allocation": Class(run="the count of each scenario's allocations"),
+    "floating-point-equality": QUERY,
+    "forwarding-without-std-forward": Class(
+        checks=(Check("cppcoreguidelines-missing-std-forward"),)),
+    # An object-like macro is a build switch, which D1 allows: the check asks
+    # for a constexpr in its place, and that finding is of no class.
+    "function-like-macro": Class(
+        checks=(Check("cppcoreguidelines-macro-usage", r"^(?:function-like|variadic) macro "),)),
+    "global-namespace-declaration": QUERY,
+    "global-variable": Class(
+        checks=(Check("cppcoreguidelines-avoid-non-const-global-variables"),)),
+    # The check also judges a switch, of which D1 asks nothing.
+    "if-chain-without-else": Class(
+        checks=(Check("hicpp-multiway-paths-covered", r"add an ending else statement"),)),
+    "implicit-conversion": Class(
+        warnings=("*conversion", "shorten-64-to-32"),
+        checks=(Check("cppcoreguidelines-narrowing-conversions"),)),
+    "implicit-conversion-member": Class(checks=(Check("google-explicit-constructor"),)),
+    "implicit-lambda-capture": QUERY,
+    "include-after-code": TEXT,
+    "initializer-list-constructor": QUERY,
+    "invariant-condition": Class(
+        warnings=("tautological-*",),
+        checks=(Check("bugprone-branch-clone"),)),
+    "irregular-for-loop": QUERY,
+    "lambda-without-parameter-list": QUERY,
+    "linkage-specification": QUERY,
+    "literal-without-u-suffix": QUERY,
+    "manual-memory-management": Class(checks=(Check("cppcoreguidelines-owning-memory"),)),
+    "member-binary-operator": QUERY,
+    "missing-const": Class(checks=(Check("readability-make-member-function-const"),)),
+    "missing-parentheses": Class(
+        warnings=("parentheses", "*-op-parentheses"),
+        checks=(Check("readability-math-missing-parentheses"),), query=True),
+    "mixed-member-access": QUERY,
+    "name-hiding": Class(warnings=("shadow", "shadow-*", "shadow=*"), query=True),
+    "no-include-guard": TEXT,
+    "non-fixed-width-integer": Class(checks=(Check("google-runtime-int"),), query=True),
+    "pragma": TEXT,
+    "range-for-temporary": QUERY,
+    "raw-new-delete": QUERY,
+    "recursion": Class(checks=(Check("misc-no-recursion"),)),
+    "reference-return-not-ref-qualified": QUERY,
+    "signed-bitwise-operand": Class(checks=(Check("hicpp-signed-bitwise"),)),
+    "smart-pointer-from-raw": QUERY,
+    "special-member-functions": Class(
+        checks=(Check("cppcoreguidelines-special-member-functions"),)),
+    "static-local": QUERY,
+    "union": Class(checks=(Check("cppcoreguidelines-pro-type-union-access"),), query=True),
+    "unused-declaration": Class(
+        warnings=("unused", "unused-but-set-*", "unused-const-variable*", "unused-function",
+                  "unused-label", "unused-lambda-capture", "unused-local-typedef*",
+                  "unused-parameter", "unused-private-field", "unused-variable"),
+        checks=(Check("misc-unused-parameters"),)),
+    "use-after-move": Class(checks=(Check("bugprone-use-after-move"),)),
+    "variable-not-initialized": Class(
+        warnings=("uninitialized*", "maybe-uninitialized", "sometimes-uninitialized"),
+        checks=(Check("cppcoreguidelines-init-variables"),)),
+}
+
+# What the checks are asked with where D1 asks what is not their default.
+CHECK_OPTIONS: Mapping[str, str] = {
+    # A value cast to void is said to be of no use, with the reason beside it.
+    "bugprone-unused-return-value.AllowCastToVoid": "true",
+    "hicpp-multiway-paths-covered.WarnOnMissingElse": "true",
+    "portability-restrict-system-includes.Includes":
+        "*,-cctype,-cstdio,-cstring,-ctype.h,-stdio.h,-string.h",
+}
+
+TEXT_CLASSES = tuple(name for name, held in CLASSES.items() if held.gate == TEXT_GATE)
+QUERY_CLASSES = tuple(name for name, held in CLASSES.items() if held.query)
 
 # The one gate of each class.
-GATE_OF: Mapping[str, str] = {
-    **{name: TEXT_GATE for name in TEXT_CLASSES},
-    **{name: CORPUS_GATE for name in QUERY_CLASSES},
-}
+GATE_OF: Mapping[str, str] = {name: held.gate for name, held in CLASSES.items()}
+
+
+def class_of_warning(name: str) -> str | None:
+    """The class that the warning a compiler prints as `-Wname` finds, or
+    `None` where it finds one of no class."""
+    for held, reader in CLASSES.items():
+        if any(fnmatch.fnmatchcase(name, pattern) for pattern in reader.warnings):
+            return held
+    return None
+
+
+def class_of_check(name: str, message: str) -> str | None:
+    """The class that the clang-tidy check `name` finds where it says
+    `message`, or `None` where that is of no class."""
+    for held, reader in CLASSES.items():
+        if any(check.name == name and check.finds(message) for check in reader.checks):
+            return held
+    return None
+
+
+def checks() -> List[Check]:
+    """Every clang-tidy check of the table, in the order of its names."""
+    return sorted((check for reader in CLASSES.values() for check in reader.checks),
+                  key=lambda check: check.name)
+
 
 BASELINE = Path(__file__).resolve().parent / "baseline.tsv"
 BASELINE_HEADER = (

@@ -1,0 +1,4 @@
+# A lambda writes its parameter list, an empty one too. No matcher says whether
+# it is written, so the lambda's own text does.
+unless-text ^\[[^\]]*\]\s*(<[^>]*>\s*)?\(
+match lambdaExpr(isExpansionInMainFile()).bind("finding")

@@ -242,6 +242,24 @@ class TheTable(unittest.TestCase):
         self.assertEqual(held, set(classes.QUERY_CLASSES))
         self.assertFalse(set(classes.TEXT_CLASSES) & set(classes.QUERY_CLASSES))
 
+    def test_no_class_is_found_by_nothing(self):
+        self.assertEqual([name for name, held in classes.CLASSES.items()
+                          if not (held.warnings or held.checks or held.query or held.run)], [])
+
+    def test_a_warning_and_a_check_find_one_class(self):
+        said = [name for held in classes.CLASSES.values()
+                for name in (*held.warnings, *(check.name for check in held.checks))]
+        self.assertEqual(len(said), len(set(said)))
+        self.assertEqual(classes.class_of_warning("sign-conversion"), "implicit-conversion")
+        self.assertEqual(classes.class_of_warning("shadow=compatible-local"), "name-hiding")
+        self.assertIsNone(classes.class_of_warning("undef"))
+
+    def test_a_check_finds_its_class_with_the_messages_of_the_class_alone(self):
+        macro = "cppcoreguidelines-macro-usage"
+        self.assertEqual(classes.class_of_check(macro, "function-like macro 'A' used; consider"),
+                         "function-like-macro")
+        self.assertIsNone(classes.class_of_check(macro, "macro 'A' used to declare a constant"))
+
 
 if __name__ == "__main__":
     unittest.main()

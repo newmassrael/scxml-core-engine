@@ -1,0 +1,5 @@
+# No cast in the C notation, and none that is written as a call of a number's
+# type. A value cast to void is said to be of no use, and a class called with its
+# arguments is made, not cast.
+match cStyleCastExpr(isExpansionInMainFile(), unless(hasCastKind("CK_ToVoid"))).bind("finding")
+match cxxFunctionalCastExpr(isExpansionInMainFile(), hasDestinationType(qualType(anyOf(isInteger(), realFloatingPointType(), isAnyPointer()))), unless(hasSourceExpression(ignoringParenImpCasts(initListExpr())))).bind("finding")

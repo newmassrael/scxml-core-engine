@@ -1,14 +1,15 @@
 name: C++ Rule Set Cases
 
-# Each construct query of the C++ rule set (docs/adr/0236, D1) finds the lines
-# its cases mark and no other. `scripts/gates/cpp-rule-set-cases.sh` says why a
-# query is held to a case at all, and tools/cpp-rule-set/cpp_rule_set.py how.
+# Each construct query and each clang-tidy check of the C++ rule set
+# (docs/adr/0236, D1) finds the lines its cases mark and no other.
+# `scripts/gates/cpp-rule-set-cases.sh` says why a reader is held to cases at all,
+# and tools/cpp-rule-set/cpp_rule_set.py how.
 #
 # The lane runs the gate in the image of the rule set
-# (tools/ci-images/cpp-rule-set), whose clang-query is the one that reads the
-# corpus. On the push that brings a change of the image the lane may start
-# before gate-images.yml has published it; the runner then builds the image
-# where it runs, from the same context (scripts/gate).
+# (tools/ci-images/cpp-rule-set), whose clang-query and clang-tidy are the ones
+# that read the corpus. On the push that brings a change of the image the lane
+# may start before gate-images.yml has published it; the runner then builds the
+# image where it runs, from the same context (scripts/gate).
 
 on:
   push:
@@ -45,9 +46,9 @@ concurrency:
 
 jobs:
   cpp-rule-set-cases:
-    name: each construct query against its cases
+    name: each query and check against its cases
     runs-on: ubuntu-24.04
-    # The queries take under a minute; the rest is room for the runner to build
+    # The readers take under a minute; the rest is room for the runner to build
     # the image on the push that changed it.
     timeout-minutes: 60
     # `packages: read` pulls the gate's image
@@ -71,5 +72,5 @@ jobs:
     - name: Pull the gate's image
       uses: ./.github/actions/gate-image
 
-    - name: Hold each query to its cases
+    - name: Hold each query and check to its cases
       run: scripts/gate cpp-rule-set-cases

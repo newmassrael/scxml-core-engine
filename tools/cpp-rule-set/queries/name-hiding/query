@@ -1,0 +1,4 @@
+# No member of a class that stands in another hides a member of the outer one.
+# -Wshadow finds what a local variable or a parameter hides, and no more.
+match namedDecl(isExpansionInMainFile(), anyOf(fieldDecl(), cxxMethodDecl(), varDecl(), typedefNameDecl()), unless(isImplicit()), hasParent(cxxRecordDecl(hasParent(cxxRecordDecl().bind("outer"))))).bind("finding")
+named-as namedDecl(isExpansionInMainFile(), anyOf(fieldDecl(), cxxMethodDecl(), varDecl(), typedefNameDecl()), unless(isImplicit()), hasParent(cxxRecordDecl(has(cxxRecordDecl(unless(isImplicit())))).bind("outer"))).bind("named")

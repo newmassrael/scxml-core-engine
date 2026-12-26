@@ -1,0 +1,4 @@
+# The data members of a class are all public or all private: a class that holds
+# its values openly is a record, and one that guards them guards each.
+match cxxRecordDecl(isExpansionInMainFile(), has(fieldDecl(isPublic())), has(fieldDecl(unless(isPublic())))).bind("finding")
+match cxxRecordDecl(isExpansionInMainFile(), has(fieldDecl(isProtected()))).bind("finding")
