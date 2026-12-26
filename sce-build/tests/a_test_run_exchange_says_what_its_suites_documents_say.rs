@@ -33,7 +33,7 @@ use sce_build::DocumentLabel;
 use serde_json::{json, Value};
 
 /// The suite whose values a person is asked for. It is none of the corpus,
-/// which runs, until a runtime hands an adapter what a map gives
+/// which every backend runs, until each hands an adapter what a map gives
 /// (`codegen_matrix::MAP_PARAMETER_BACKENDS`).
 const BENCH: &str = "tests/fixtures/test_profile/bench/bench_suite.scxml";
 

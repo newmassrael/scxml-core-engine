@@ -188,6 +188,64 @@ pub struct TraceInputRow<'a> {
     pub(crate) record: &'a ScopedRecord,
 }
 
+/// What a `<sce:map>` gives one parameter the type of its system port declares
+/// (docs/adr/0247, D12): the parameter's name and type, and where its value is
+/// from.
+pub(super) struct MapParamRow<'a> {
+    pub(super) name: &'a str,
+    pub(super) ty: &'a ValueType,
+    pub(super) given: &'a TestMapValue,
+}
+
+/// What the map of the system port `system_port` of the test configuration
+/// `m`, whose imports are `imports`, hands the system adapter, in the map's
+/// order.
+///
+/// Refused by name where the map gives a parameter the type of the port does
+/// not declare, which the checks of how the documents fit together have
+/// refused before.
+pub(super) fn map_param_rows<'a>(
+    m: &'a TestConfigurationModel,
+    imports: &'a [ImportContext],
+    system_port: &str,
+) -> Result<Vec<MapParamRow<'a>>, ForgeError> {
+    let declared: &[TestMapParameter] = m
+        .system_ports
+        .iter()
+        .find(|port| port.id == system_port)
+        .and_then(|port| import_of(imports, &port.port_type, ForgeKind::TestPortType.as_attr()))
+        .and_then(|import| import.test_port_type.as_ref())
+        .map(|port_type| port_type.map_parameters.as_slice())
+        .unwrap_or_default();
+    m.maps
+        .iter()
+        .filter(|map| map.system_port == system_port)
+        .flat_map(|map| &map.params)
+        .map(|param| {
+            let parameter = declared
+                .iter()
+                .find(|parameter| parameter.id == param.name)
+                .ok_or_else(|| {
+                    refused(
+                        ForgeKind::TestConfiguration,
+                        &m.name,
+                        m.source_location.as_ref(),
+                        format!(
+                            "the <sce:map> onto the system port '{system_port}' gives the \
+                             parameter '{}', which the type of the port does not declare",
+                            param.name
+                        ),
+                    )
+                })?;
+            Ok(MapParamRow {
+                name: &param.name,
+                ty: &parameter.parameter_type,
+                given: &param.given,
+            })
+        })
+        .collect()
+}
+
 /// A system port of a configuration (docs/SCE_TEST_PROFILE.md §11.6): its id,
 /// the records on the `in` list of its type, which a trace may carry on it as
 /// inputs, and the records on its `out` list, which a recorder's outputs of a

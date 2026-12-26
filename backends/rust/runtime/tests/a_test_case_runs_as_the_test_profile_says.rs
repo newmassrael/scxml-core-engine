@@ -27,15 +27,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{mpsc, Arc, Mutex};
 
 use sce_rust_runtime::json::Value;
-use sce_rust_runtime::saved_state::SavedValue;
+use sce_rust_runtime::saved_state::{bytes_to_saved, SavedValue};
 use sce_rust_runtime::test::{
     canonical, enabled, no_inputs, receives, run_suite, worse, AdapterFailure, Clock, Codecs,
     ComponentContext, ComponentMachine, Configuration, Crossing, Duration, Endpoint, Execute,
     FailedRun, Feature, FeatureMisfit, Features, GivenValues, Instant, IntegerType, LogKind,
-    MachineFactory, Message, Misfit, ModuleParameter, ModuleParameterType, ModuleParameters, Port,
-    Queued, RecordSink, Refusal, RunFailure, Stop, StoppedRun, Suite, SystemAdapter, TestBed,
-    TestCase, TestCaseEnd, TestCaseResult, TestCaseRun, TestLogEvent, TestLogRecord,
-    TestSystemFailure, Timer, TimerStatus, UnreadableOctets, ValueMisfit, Verdict, MTC_NAME,
+    MachineFactory, MapParam, Message, Misfit, ModuleParameter, ModuleParameterType,
+    ModuleParameters, Port, PortMessage, Queued, RecordSink, Refusal, RunFailure, Stop, StoppedRun,
+    Suite, SystemAdapter, SystemPort, TestBed, TestBedPort, TestCase, TestCaseEnd, TestCaseResult,
+    TestCaseRun, TestLogEvent, TestLogRecord, TestSystemFailure, Timer, TimerStatus,
+    UnreadableOctets, ValueMisfit, Verdict, MTC_NAME,
 };
 
 /// What a system adapter answers a call with.
@@ -886,6 +887,7 @@ mod test_suite_run {
             configuration: lone(component_type),
             machines: machines.factory(),
             module_parameters: Vec::new(),
+            system_ports: Vec::new(),
             inputs: no_inputs,
             codecs: Codecs::NONE,
         }
@@ -993,6 +995,7 @@ mod test_suite_run {
             configuration: lone("Waiter"),
             machines: waiting.factory(),
             module_parameters: Vec::new(),
+            system_ports: Vec::new(),
             inputs: no_inputs,
             codecs: Codecs::NONE,
         };
@@ -1043,6 +1046,7 @@ mod test_suite_run {
                     configuration: lone("Reader"),
                     machines: machines.factory(),
                     module_parameters: ids(&["job"]),
+                    system_ports: Vec::new(),
                     inputs: no_inputs,
                     codecs: Codecs::NONE,
                 },
@@ -1233,6 +1237,162 @@ mod test_suite_run {
         assert_eq!(
             refused(&suite),
             missing("a test case reads it and the suite does not declare it")
+        );
+    }
+
+    /// The suite whose one test case, `linked`, maps two system ports. It hands
+    /// the adapter of the first a value the document fixes and the values of
+    /// three module parameters, two of which have no default, and the adapter of
+    /// the second none; its component reads a fourth.
+    fn suite_whose_map_hands_values_over() -> Suite {
+        let ends = ends_with("linked", "Linked", Verdict::Pass);
+        let linked = TestCase {
+            configuration: Configuration {
+                mappings: vec![
+                    (Endpoint::new("mtc", "control"), "upper".to_string()),
+                    (Endpoint::new("peer", "link"), "sut".to_string()),
+                ],
+                ..ends.configuration.clone()
+            },
+            module_parameters: ids(&["patience"]),
+            system_ports: vec![
+                SystemPort {
+                    id: "sut".to_string(),
+                    inputs: vec![PortMessage::octets("frame"), PortMessage::value("sign")],
+                    outputs: vec![PortMessage::octets("frame")],
+                    map_params: vec![
+                        MapParam::fixed("opens_the_link", true.to_saved()),
+                        MapParam::module_parameter("link_address", "device_address"),
+                        MapParam::module_parameter("link_key", "access_key"),
+                        MapParam::module_parameter("link_limit", "answer_limit_ms"),
+                    ],
+                },
+                SystemPort {
+                    id: "upper".to_string(),
+                    inputs: Vec::new(),
+                    outputs: vec![PortMessage::value("mode_request")],
+                    map_params: Vec::new(),
+                },
+            ],
+            ..ends
+        };
+        Suite {
+            name: "linking".to_string(),
+            features: Vec::new(),
+            module_parameters: vec![
+                parameter(
+                    "device_address",
+                    ModuleParameterType::Text { bound: 64 },
+                    None,
+                ),
+                parameter("access_key", ModuleParameterType::Bytes { bound: 16 }, None),
+                parameter("answer_limit_ms", UINT32, Some(canonical::integer(500_u32))),
+                parameter("patience", UINT32, Some(canonical::integer(7_u32))),
+            ],
+            executes: vec![execute(linked, None)],
+        }
+    }
+
+    /// docs/adr/0247, D6 and D12: what makes an adapter is told of each system
+    /// port the test case maps, in the order its configuration declares them:
+    /// the port of the component behind it, the message types of its two lists,
+    /// and what its map hands over by the names the type of the port declares, a
+    /// value the document fixes beside one that was given and a default. What
+    /// the components read and no map names is not told, and printed a value
+    /// is its name alone.
+    #[test]
+    fn an_adapter_is_told_of_the_ports_it_is_made_for_and_what_their_maps_hand_over() {
+        let mut given = GivenValues::default();
+        given.give("device_address", canonical::text("bench-3"));
+        given.give("access_key", canonical::text("0AFF"));
+        let mut beds: Vec<TestBed> = Vec::new();
+        let results = run_suite(
+            &suite_whose_map_hands_values_over(),
+            &Features::default(),
+            |bed: &TestBed| -> Answer<Box<dyn SystemAdapter>> {
+                beds.push(bed.clone());
+                Ok(Box::new(TraceAdapter::default()))
+            },
+            &given,
+        )
+        .expect("every value fits");
+        assert_eq!(results[0].verdict(), Some(Verdict::Pass));
+        let mut handed = ModuleParameters::default();
+        handed.set("opens_the_link", true.to_saved());
+        handed.set("link_address", "bench-3".to_string().to_saved());
+        handed.set("link_key", bytes_to_saved(&[0x0a, 0xff]));
+        handed.set("link_limit", 500_u32.to_saved());
+        let [bed] = beds.as_slice() else {
+            panic!("one test case has one test bed: {beds:?}");
+        };
+        assert_eq!(bed.test_case, "linked");
+        assert_eq!(
+            bed.ports,
+            [
+                TestBedPort {
+                    system_port: "sut".to_string(),
+                    component_port: Endpoint::new("peer", "link"),
+                    inputs: vec![PortMessage::octets("frame"), PortMessage::value("sign")],
+                    outputs: vec![PortMessage::octets("frame")],
+                    values: handed,
+                },
+                TestBedPort {
+                    system_port: "upper".to_string(),
+                    component_port: Endpoint::new("mtc", "control"),
+                    inputs: Vec::new(),
+                    outputs: vec![PortMessage::value("mode_request")],
+                    values: ModuleParameters::default(),
+                },
+            ]
+        );
+        let printed = format!("{bed:?}");
+        assert!(printed.contains("link_address"), "{printed}");
+        assert!(!printed.contains("bench-3"), "{printed}");
+    }
+
+    /// §12.4, docs/adr/0247, D4 and D12: a module parameter a map hands over
+    /// has to have a value as one a component reads has, and to be declared.
+    #[test]
+    fn a_module_parameter_only_a_map_names_has_to_have_a_value() {
+        let mut suite = suite_whose_map_hands_values_over();
+        assert_eq!(
+            suite.executes[0].test_case.test_bed_values(),
+            BTreeSet::from(["access_key", "answer_limit_ms", "device_address"])
+        );
+        let missing = |suite: &Suite| -> Vec<(String, String)> {
+            suite
+                .judged(&Features::default(), &GivenValues::default())
+                .expect_err("a map hands over a value nothing gives")
+                .all()
+                .iter()
+                .map(|refusal| {
+                    assert_eq!(
+                        refusal.misfit,
+                        Misfit::ModuleParameter(ValueMisfit::Missing)
+                    );
+                    (refusal.name.clone(), refusal.detail.clone())
+                })
+                .collect()
+        };
+        let refused = |name: &str, detail: &str| (name.to_string(), detail.to_string());
+        let no_default = "linked reads it and it has no default";
+        assert_eq!(
+            missing(&suite),
+            [
+                refused("device_address", no_default),
+                refused("access_key", no_default),
+            ]
+        );
+        suite.module_parameters.remove(0);
+        assert_eq!(
+            missing(&suite),
+            [
+                refused("access_key", no_default),
+                refused(
+                    "device_address",
+                    "a test case reads it and the suite does not declare it"
+                ),
+            ]
         );
     }
 
@@ -1653,6 +1813,7 @@ mod the_test_log {
             configuration: pinging(),
             machines: pinging_machines().factory(),
             module_parameters: Vec::new(),
+            system_ports: Vec::new(),
             inputs: no_inputs,
             codecs: Codecs::NONE,
         });

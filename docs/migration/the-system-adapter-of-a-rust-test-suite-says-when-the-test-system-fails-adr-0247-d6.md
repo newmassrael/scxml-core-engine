@@ -66,6 +66,8 @@ What stops compiling:
 - **What makes the adapters** is given a `&TestBed` in place of the name of the test case, and answers a `Result` in
   place of an `Option`: `|bed| Ok(Box::new(Link::to(&bed.test_case, bed.stop.clone())?))`. The stop is the one of this
   run. A `None`, which ended the test case with `error`, is an `Err`, which ends its run with no verdict.
+- **A `TestCase` written by hand** has `system_ports`, each a `SystemPort` with the message types of its two lists and
+  what its map gives. One whose adapters are told nothing of their ports writes `system_ports: Vec::new()`.
 - **`CaseResult::result`** is `CaseResult::end`, a `TestCaseEnd`: `Ended` with the `TestCaseResult`, `Stopped`, or
   `Failed` with a `FailedRun`, whose `failure` has a class and words. `case.verdict()` is the verdict of one that ended,
   `case.end.result()` its result, and `case.canonical_log(suite)` its log, each an `Option`. A report counts a run that
@@ -75,6 +77,22 @@ What stops compiling:
 
 What is new and asks for nothing:
 
+- A configuration whose `<sce:map>`s hand the system adapter values (`<sce:map-param>`) is generated in Rust, where it
+  was refused by name; the other six backends refuse it as before. `TestBed::ports` says of each system port the test
+  case maps the component port behind it, the names of the message types that may cross it each way, and its `values`,
+  by the names the type of the port declares. An address, a key or an interface of the test bed that
+  reached the adapter by another way, a variable of the environment or a file of its own, can be a module parameter of
+  the suite and a map parameter of the port type (docs/SCE_TEST_PROFILE.md §11.3, §11.6), which the run judges with every
+  other value:
+
+  ```rust
+  let values = &bed.ports[0].values;
+  let address = String::from_saved(values.of("link_address")?, "link_address")?;
+  let key = latin1_bytes(values.of("link_key")?, "link_key")?;    // the octets of a `bytes[N]`
+  ```
+
+  `SavedValue::from_saved` and `latin1_bytes` are those of `sce_rust_runtime::saved_state`. A `ModuleParameters` prints
+  the names of its values and no value, since one may be a secret.
 - `RealClock` is the clock of an adapter of a real link: `now()` stamps an arrival, `left_until(until)` is what a wait of
   the standard library takes, and a copy of it is the same clock, for the thread that receives. It is
   absent from a build for `wasm32-unknown-unknown`, which has no clock to read.

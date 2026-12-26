@@ -586,7 +586,7 @@ pub const CODEC_MESSAGE_BACKENDS: &[Language] = &[Language::Rust];
 /// listed refuses such a configuration by name (`generate/unsupported-feature`):
 /// tables that left the values out would start an adapter that was told
 /// nothing.
-pub const MAP_PARAMETER_BACKENDS: &[Language] = &[];
+pub const MAP_PARAMETER_BACKENDS: &[Language] = &[Language::Rust];
 
 /// The backends that lower an algorithm over a union (docs/adr/0092, Landing
 /// order step 5): a parameter, a local and a return of `union:U`, each the

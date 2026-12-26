@@ -35,8 +35,10 @@ pub type ModuleParameterValue = Value;
 /// The module parameters a run hands its components, by id: the value of each
 /// the suite declares that has one, given or its default, as the component
 /// that reads it reads it (-1 §8.2.1). What a suite is run with makes them
-/// ([`super::Suite::judged`]).
-#[derive(Clone, Debug, Default, PartialEq)]
+/// ([`super::Suite::judged`]). What a map hands the system adapter with a
+/// system port is held so too, by the names the port's type declares
+/// ([`super::TestBedPort::values`]).
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct ModuleParameters {
     values: BTreeMap<String, ModuleParameterValue>,
 }
@@ -64,6 +66,27 @@ impl ModuleParameters {
     pub fn values(&self) -> &BTreeMap<String, ModuleParameterValue> {
         &self.values
     }
+}
+
+/// The names alone, as of what was given ([`GivenValues`]): a system adapter is
+/// handed values too, a secret among them.
+impl fmt::Debug for ModuleParameters {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        names_alone(f, "ModuleParameters", self.values.keys())
+    }
+}
+
+/// Writes the names `names` of what the structure `structure` holds and says
+/// that it holds more: a value may be a secret (docs/adr/0247, D4), and what is
+/// printed to find a fault is kept.
+fn names_alone<'n>(
+    f: &mut fmt::Formatter<'_>,
+    structure: &str,
+    names: impl Iterator<Item = &'n String>,
+) -> fmt::Result {
+    f.debug_struct(structure)
+        .field("names", &names.collect::<Vec<_>>())
+        .finish_non_exhaustive()
 }
 
 /// An integer type of the profile (docs/SCE_TEST_PROFILE.md §8.1).
@@ -390,13 +413,10 @@ impl GivenValues {
     }
 }
 
-/// The names alone: a value may be a secret (docs/adr/0247, D4), and what is
-/// printed to find a fault is kept.
+/// The names alone.
 impl fmt::Debug for GivenValues {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("GivenValues")
-            .field("names", &self.values.keys().collect::<Vec<_>>())
-            .finish_non_exhaustive()
+        names_alone(f, "GivenValues", self.values.keys())
     }
 }
 
@@ -623,19 +643,23 @@ mod tests {
         );
     }
 
-    /// docs/adr/0247, D4: a value may be a secret, so what is given is printed
-    /// by name alone.
+    /// docs/adr/0247, D4: a value may be a secret, so what is given, and what a
+    /// run hands on of it, is printed by name alone.
     #[test]
     fn what_is_given_is_printed_by_its_names_alone() {
         let mut given = GivenValues::default();
         given.give("access_key", text("0A0B0C0D"));
         given.give_literal("device_address", "bench-3");
-        let printed = format!("{given:?}");
-        for name in ["access_key", "device_address"] {
-            assert!(printed.contains(name), "{printed}");
-        }
-        for value in ["0A0B0C0D", "bench-3"] {
-            assert!(!printed.contains(value), "{printed}");
+        let mut handed = ModuleParameters::default();
+        handed.set("access_key", text("0A0B0C0D"));
+        handed.set("device_address", text("bench-3"));
+        for printed in [format!("{given:?}"), format!("{handed:?}")] {
+            for name in ["access_key", "device_address"] {
+                assert!(printed.contains(name), "{printed}");
+            }
+            for value in ["0A0B0C0D", "bench-3"] {
+                assert!(!printed.contains(value), "{printed}");
+            }
         }
     }
 }

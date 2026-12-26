@@ -4,8 +4,8 @@
 //! The tables of a test generated in Rust (docs/SCE_TEST_PROFILE.md §11.6 to
 //! §11.9, §12.2, §12.6 slice 6): a test configuration's unit declares the
 //! configuration the profile's runtime reads, the factory of its components'
-//! machines and the module parameters they read; a test case's unit its entry
-//! of the runner, through its configuration's unit; a suite's unit the features
+//! machines, the module parameters they read and the system ports with what
+//! their maps hand over; a test case's unit its entry of the runner, through its configuration's unit; a suite's unit the features
 //! its test cases are selected by, its module parameters, each with its type and
 //! its default, and its test cases in run order, each with its guard and its
 //! selection. A port type writes no file. The twin of `a_test_suite_is_generated_in_cpp.rs`, over the
@@ -282,6 +282,7 @@ fn a_test_case_names_its_configurations_tables() {
         "configuration: super::asking_configuration::configuration(),",
         "machines: ::std::sync::Arc::new(super::asking_configuration::machine),",
         "module_parameters: super::asking_configuration::module_parameters(),",
+        "system_ports: super::asking_configuration::system_ports(),",
         "inputs: super::asking_configuration::input,",
         "codecs: super::asking_configuration::CODECS,",
     ] {
@@ -543,15 +544,169 @@ fn a_module_parameter_with_no_default_has_none_in_the_table() {
     }
 }
 
-/// §11.6, docs/adr/0247, D12: the tables of a configuration hold no value a map
-/// hands the system adapter yet, so a configuration whose map hands it one is
-/// refused by the parameter's name rather than written without it.
+/// The entry of the system port `id` in a configuration's table: the expressions
+/// of the lists of its message types and of what its map hands over.
+fn system_port(id: &str, inputs: &str, outputs: &str, map_params: &str) -> String {
+    format!(
+        "::sce_rust_runtime::test::SystemPort {{\n            \
+         id: \"{id}\".to_string(),\n            inputs: {inputs},\n            \
+         outputs: {outputs},\n            map_params: {map_params},\n        }},"
+    )
+}
+
+/// The list of the one message type `type_name`, which crosses as `crosses`
+/// says, `value` or `octets`.
+fn one_message(crosses: &str, type_name: &str) -> String {
+    format!("vec![::sce_rust_runtime::test::PortMessage::{crosses}(\"{type_name}\")]")
+}
+
+/// The list of what a map hands over, each the call of a constructor of
+/// `MapParam`.
+fn handed_over(params: &[&str]) -> String {
+    let lines: String = params
+        .iter()
+        .map(|param| format!("                ::sce_rust_runtime::test::MapParam::{param},\n"))
+        .collect();
+    format!("vec![\n{lines}            ]")
+}
+
+/// §11.6, docs/adr/0247, D6 and D12: a configuration says each of its system
+/// ports, in document order, to what makes the system adapter: the message
+/// types of the two lists of the port's type, by their names in the test log and
+/// by whether they cross as octets, and what the port's map hands over, in the
+/// map's order: a module parameter by its id, and a value the document fixes as
+/// a run holds a module parameter's.
 #[test]
-fn a_map_that_hands_the_adapter_a_value_is_refused_by_name() {
-    let configuration = common::profile_suite::linked_configuration();
-    common::profile_suite::assert_map_parameters_are_not_generated(
-        generate(&configuration),
-        Language::Rust,
+fn a_configuration_says_its_system_ports_and_what_their_maps_hand_over() {
+    let linked = common::profile_suite::linked_configuration();
+    let text = file_at(&linked, "ping_link_configuration");
+    let sut = system_port(
+        "sut",
+        &one_message("value", "pong"),
+        &one_message("value", "ping"),
+        &handed_over(&[
+            "fixed(\"opens_the_link\", ::sce_rust_runtime::json::Value::Bool(true))",
+            "module_parameter(\"device_address\", \"device_address\")",
+            "fixed(\"mode\", ::sce_rust_runtime::json::Value::Text(\"chatty\".to_string()))",
+        ]),
+    );
+    assert!(
+        text.contains("pub fn system_ports() -> Vec<::sce_rust_runtime::test::SystemPort> {")
+            && text.contains(&sut),
+        "ping_link_configuration holds `{sut}`:\n{text}"
+    );
+    assert!(
+        text.contains("vec![\"limit\".to_string()]"),
+        "a module parameter a map alone names is none its components read: {text}"
+    );
+
+    let profile = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/test_profile");
+    let none = "Vec::new()";
+    let octets = file_at(
+        &profile.join("octets_message/octets_message_configuration.scxml"),
+        "octets_message_configuration",
+    );
+    let sut = system_port("sut", none, &one_message("octets", "octets_16"), none);
+    let aux = system_port(
+        "aux",
+        &one_message("value", "octets_message_ack"),
+        &one_message("octets", "octets_16"),
+        none,
+    );
+    assert!(
+        at(&octets, &sut) < at(&octets, &aux),
+        "the ports are in document order"
+    );
+    let codec = file_at(
+        &profile.join("unreadable_octets/unreadable_octets_listener_configuration.scxml"),
+        "unreadable_octets_listener_configuration",
+    );
+    at(
+        &codec,
+        &system_port(
+            "sut",
+            &one_message("octets", "unreadable_octets_frame"),
+            none,
+            none,
+        ),
+    );
+
+    let serving = unit("serving_configuration");
+    let ports = &serving[at(&serving, "pub fn system_ports() -> ")..];
+    assert!(
+        ports.contains("SystemPort> {\n    Vec::new()\n}"),
+        "a configuration with no system port lists none: {ports}"
+    );
+}
+
+/// docs/adr/0247, D12: a value a document fixes is written, for each type a map
+/// parameter may have, as the runtime holds a value of a module parameter of
+/// that type.
+#[test]
+fn a_value_a_map_fixes_is_written_for_every_type() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let assembly =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/test_profile/assembly");
+    let documents = [
+        (
+            "typed_port",
+            r#"sce:kind="test-port-type" name="typed_port">
+  <sce:import kind="event-schema" src="{assembly}/ping.scxml" as="Request"/>
+  <sce:import kind="event-schema" src="{assembly}/pong.scxml" as="Reply"/>
+  <sce:message type="Request" direction="out"/>
+  <sce:message type="Reply" direction="in"/>
+  <sce:map-parameter id="offset" type="int8"/>
+  <sce:map-parameter id="widest" type="uint64"/>
+  <sce:map-parameter id="label" type="string[8]"/>
+  <sce:map-parameter id="key" type="bytes[2]"/>
+"#,
+        ),
+        (
+            "typed_configuration",
+            r#"sce:kind="test-configuration" name="typed_configuration">
+  <sce:import kind="test-component" src="{assembly}/ping_tester.scxml" as="Tester"/>
+  <sce:import kind="test-component" src="{assembly}/ping_helper.scxml" as="Helper"/>
+  <sce:import kind="test-port-type" src="typed_port.scxml" as="TypedPort"/>
+  <sce:mtc type="Tester"/>
+  <sce:ptc id="helper" type="Helper"/>
+  <sce:system-port id="sut" type="TypedPort"/>
+  <sce:map component="mtc" port="sut" system-port="sut">
+    <sce:map-param name="offset" value="-5"/>
+    <sce:map-param name="widest" value="18446744073709551615"/>
+    <sce:map-param name="label" value="a &quot;b&quot;"/>
+    <sce:map-param name="key" value="0aff"/>
+  </sce:map>
+  <sce:connect>
+    <sce:endpoint component="mtc" port="control"/>
+    <sce:endpoint component="helper" port="control"/>
+  </sce:connect>
+"#,
+        ),
+    ];
+    for (name, body) in documents {
+        let body = body.replace("{assembly}", &assembly.display().to_string());
+        let text = format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+             <scxml xmlns=\"http://www.w3.org/2005/07/scxml\" \
+             xmlns:sce=\"http://sce.dev/ext\" version=\"1.0\" {body}</scxml>\n"
+        );
+        std::fs::write(dir.path().join(format!("{name}.scxml")), text)
+            .expect("the document is written");
+    }
+    let text = file_at(
+        &dir.path().join("typed_configuration.scxml"),
+        "typed_configuration",
+    );
+    let fixed = handed_over(&[
+        "fixed(\"offset\", <i8 as ::sce_rust_runtime::saved_state::SavedValue>::to_saved(&-5))",
+        "fixed(\"widest\", <u64 as ::sce_rust_runtime::saved_state::SavedValue>::to_saved(\
+         &18446744073709551615))",
+        "fixed(\"label\", ::sce_rust_runtime::json::Value::Text(\"a \\\"b\\\"\".to_string()))",
+        "fixed(\"key\", ::sce_rust_runtime::saved_state::bytes_to_saved(b\"\\x0a\\xff\"))",
+    ]);
+    assert!(
+        text.contains(&fixed),
+        "typed_configuration holds `{fixed}`:\n{text}"
     );
 }
 

@@ -1484,9 +1484,10 @@ TTCN-3 export writes the record view of a CBOR or a content-line codec (step 3) 
 grammar codec that no binding binds to a consumer's module, until its step 8.
 
 What a map hands the system adapter (§11.3, §11.6, docs/adr/0247, D12) is parsed and checked on every backend and
-generated on those `codegen_matrix::MAP_PARAMETER_BACKENDS` lists, none yet: a configuration one of whose maps gives a
-parameter is refused by name (`generate/unsupported-feature`, naming the map, the parameter and the language) until the
-backend's runtime gives the maker of a port's adapter the values. The TTCN-3 export writes them (§9.5).
+generated on those `codegen_matrix::MAP_PARAMETER_BACKENDS` lists, Rust: the configuration's unit says each system port
+with what its map gives, and the runtime hands the maker of the adapter the values (§12.4). On every other backend a
+configuration one of whose maps gives a parameter is refused by name (`generate/unsupported-feature`, naming the map, the
+parameter and the language) until the backend's runtime does so. The TTCN-3 export writes them (§9.5).
 
 C++ generates `test-template` (§12.6, slice 3). The unit is a header `<name>.h` in the namespace
 `SCE::Generated::<Name>`, which declares:
@@ -1996,10 +1997,13 @@ slice 6). Each table is a file `<name>.rs`, named by the document's file as ever
 suite's test cases as `super::<file>`, a component's machine as `super::<name>_sm`, so no unit has an import line:
 
 - a configuration declares `configuration()`, the `Configuration` the runtime reads, every field written and an empty
-  table as empty; `machine(component_type)`, which makes the `<Name>Component` of each type and none for another; and
-  `module_parameters()`, the ids its components read;
+  table as empty; `machine(component_type)`, which makes the `<Name>Component` of each type and none for another;
+  `module_parameters()`, the ids its components read; and `system_ports()`, a `SystemPort` for each system port in
+  document order: the message types of its two lists (`PortMessage`), each by its name in the test log and by whether it
+  crosses the system adapter as octets, and what its map gives each parameter its type declares (`MapParam`), a module
+  parameter by its id or the value the document fixes;
 - a test case declares `NAME` and `test_case()`, the `TestCase` of its name, its configuration's tables, its
-  configuration's `machine` as the factory of machines, and the module parameters they read;
+  configuration's `machine` as the factory of machines, the module parameters they read, and the system ports;
 - a suite declares `suite()`, the `Suite` of the features of its feature model, each with the features it requires;
   of its module parameters (`ModuleParameter`), each with its type, an integer's width, a text's or a byte string's
   bound or an enum's variants, and with its default in the canonical form of that type (§12.5); and of its
@@ -2271,16 +2275,23 @@ does not fit it, has no verdict: the test system failed before it started (below
 factory answers the adapter or its failure. On the other six runtimes such a test case ends with `error` (P13) before
 any of its components is created.
 
-The caller may give a module parameter another value than the suite's default. A test case whose components read a
-module parameter the run has no value for is refused before any test case runs, with every other value that does not
-fit (docs/adr/0247, D4; Rust: `Suite::judged`, whose refusal is `Refusals`). What does not fit is:
+The factory is told what the adapter is for (docs/adr/0247, D6; Rust: a `TestBed`; the other six runtimes hand it the
+name of the test case alone): the test case; each system port it maps, in the order of its configuration, with the
+component port behind it, the message types of the two lists of its type and what its map hands over (§11.6), by the
+names the type of the port declares; and the stop of the run (below). The values of module parameters among them are
+the run's, judged as every value is before any test case runs. No other value of the run is told: what the components
+alone read is no matter of the adapter's.
+
+The caller may give a module parameter another value than the suite's default. A test case that reads a module
+parameter the run has no value for, in a component or in a map, is refused before any test case runs, with every other
+value that does not fit (docs/adr/0247, D4; Rust: `Suite::judged`, whose refusal is `Refusals`). What does not fit is:
 
 - a feature of the world the suite's feature model does not have, or one whose requirements the world does not have
   (docs/adr/0057, section 2);
 - a value that is none of its module parameter's type, by its form, its range, its bound or its variant, whether or not
   a test case that is to run reads the parameter;
 - a value for a parameter the suite does not declare;
-- a parameter a test case that is to run reads, with no value given and no default.
+- a parameter a test case that is to run reads, in a component or in a map, with no value given and no default.
 
 A value is given in the canonical form of its type (§12.5), or on a runner's command line as a literal (§11.4) read to
 the same value. The refusal names the feature or the parameter and says what the suite or the type takes. It never

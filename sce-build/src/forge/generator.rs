@@ -1933,6 +1933,10 @@ pub struct TestPortTypeImport {
     /// neither `inputs` nor `outputs`: no document holds its record
     /// (docs/adr/0102, amendment of 2026-12-23).
     pub octets: Option<crate::forge::model::TestPortMessage>,
+    /// Its map parameters, in document order: the values a map of such a port
+    /// hands the system adapter, each with the type the value is of
+    /// (docs/adr/0247, D12).
+    pub map_parameters: Vec<crate::forge::model::TestMapParameter>,
 }
 
 impl TestPortTypeImport {
@@ -1970,6 +1974,7 @@ impl TestPortTypeImport {
             scope,
             doors: Vec::new(),
             octets: port_type.octets().cloned(),
+            map_parameters: port_type.map_parameters.clone(),
         }
     }
 

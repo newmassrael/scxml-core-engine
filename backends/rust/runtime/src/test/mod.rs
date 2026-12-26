@@ -36,10 +36,12 @@
 //!
 //! The system under test is a [`SystemAdapter`], made for the [`TestBed`] of one
 //! test case: a trace player, or an adapter of a real link, which keeps a
-//! [`RealClock`]. A call it cannot carry out it answers with a
-//! [`TestSystemFailure`], which ends the run with no verdict: it says that this
-//! test bed could not carry the test case out, and nothing of the test case
-//! (§12.4; docs/adr/0247, D6).
+//! [`RealClock`]. The test bed says which system ports the test case maps, which
+//! message types cross each and what its map hands over with it, all of it read
+//! from the tables of the configuration ([`TestCase::system_ports`]). A call an
+//! adapter cannot carry out it answers with a [`TestSystemFailure`], which ends
+//! the run with no verdict: it says that this test bed could not carry the test
+//! case out, and nothing of the test case (§12.4; docs/adr/0247, D6).
 //!
 //! A caller may follow a run and stop it (§12.4, §12.5): a [`RecordSink`] is
 //! handed each record of the test log as the run writes it, and a [`Stop`],
@@ -73,6 +75,7 @@ pub mod runner;
 mod stop;
 mod suite;
 mod system_adapter;
+mod system_port;
 mod test_log;
 mod timer;
 mod trace;
@@ -103,7 +106,8 @@ pub use suite::{
     enabled, record_suite_with_traces, run_suite, run_suite_with_traces, CaseResult, Execute,
     Feature, Features, RecordedCase, Selection, Suite, TestCase,
 };
-pub use system_adapter::{SystemAdapter, TestBed};
+pub use system_adapter::{SystemAdapter, TestBed, TestBedPort};
+pub use system_port::{MapParam, MapValue, PortMessage, SystemPort};
 pub use test_log::{
     MessageContent, TestLogEvent, TestLogRecord, TEST_LOG_SCHEMA, TEST_LOG_SCHEMA_STATUS,
 };

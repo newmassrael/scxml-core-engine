@@ -105,6 +105,35 @@ pub fn module_parameters() -> Vec<String> {
     Vec::new()
 {% endif %}
 }
+
+/// The system ports of the configuration (docs/SCE_TEST_PROFILE.md §11.6), as what makes its
+/// system adapter is told of them (docs/adr/0247, D6 and D12): the message types that cross each,
+/// and what its `<sce:map>` hands over with it.
+pub fn system_ports() -> Vec<::sce_rust_runtime::test::SystemPort> {
+{% if ports %}
+    vec![
+{% for port in ports %}
+        ::sce_rust_runtime::test::SystemPort {
+            id: {{ port.id }}.to_string(),
+{% for list in ["inputs", "outputs"] %}
+            {{ list }}: {% if port[list] %}vec![{{ port[list] | join(", ") }}]{% else %}Vec::new(){% endif %},
+{% endfor %}
+{% if port.params %}
+            map_params: vec![
+{% for param in port.params %}
+                {{ param }},
+{% endfor %}
+            ],
+{% else %}
+            map_params: Vec::new(),
+{% endif %}
+        },
+{% endfor %}
+    ]
+{% else %}
+    Vec::new()
+{% endif %}
+}
 {# Each record a system port takes is read back from the canonical form and written in it
    by the one walk of the form both directions share, so the value a recorded trace hands the
    run and the value the test log writes of it are the same bytes. The readers are public,

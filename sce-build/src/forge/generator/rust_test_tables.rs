@@ -2,10 +2,10 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
 //! The Rust units of the tables of a test (docs/SCE_TEST_PROFILE.md §11.6 to
-//! §11.8, §12.2): a test configuration's `configuration`, `machine` and
-//! `module_parameters`, a test case's `test_case`, and a test suite's `suite`,
-//! each the data the profile's runtime and its runner read
-//! (`sce_rust_runtime::test`, `run_suite`).
+//! §11.8, §12.2): a test configuration's `configuration`, `machine`,
+//! `module_parameters` and `system_ports`, a test case's `test_case`, and a
+//! test suite's `suite`, each the data the profile's runtime and its runner
+//! read (`sce_rust_runtime::test`, `run_suite`).
 //!
 //! Which rows each unit holds, and what is refused, is decided by the rows
 //! every backend shares ([`super::test_tables`]); this file spells them in
@@ -24,8 +24,8 @@ use super::rust_test_template::{
     CANONICAL,
 };
 use super::test_tables::{
-    configuration_rows, execute_rows, module_parameter_rows, selection_body,
-    test_case_configuration, trace_records, EndpointRow,
+    configuration_rows, execute_rows, map_param_rows, module_parameter_rows, selection_body,
+    test_case_configuration, trace_records, EndpointRow, TraceRecords,
 };
 use super::test_template_walk::{
     canonical_form, canonical_value, hex_octets, integer_literal, CanonicalForm, CanonicalSpelling,
@@ -54,7 +54,8 @@ fn component_path(component: &TestComponentImport) -> String {
 
 /// The unit of the test configuration `m`, whose imports are `imports`: the
 /// configuration the runtime reads, the factory of the machines of its
-/// component types and the module parameters those components read.
+/// component types, the module parameters those components read and the system
+/// ports, as the maker of a system adapter is told of them.
 ///
 /// Each record and codec another document declares is named under `options`:
 /// through its sibling, or the path the build names for its unit, which the unit
@@ -120,7 +121,9 @@ pub(super) fn render_test_configuration_rust(
         .collect();
     let module_parameters: Vec<String> =
         rows.module_parameters.iter().map(|id| owned(id)).collect();
-    let (system_ports, inputs, readers) = trace_inputs(m, imports, options)?;
+    let traced = trace_records(m, imports, Language::Rust)?;
+    let ports = system_ports(m, imports, &traced)?;
+    let (system_ports, inputs, readers) = trace_inputs(m, imports, &traced, options)?;
     let doors = door_types(m, imports, options);
     let octets = octets_types(m, imports);
     let door_items = super::rust_codec_door::rust_door_items(&doors, &octets);
@@ -128,6 +131,7 @@ pub(super) fn render_test_configuration_rust(
 
     let l = LangCtx::new(Language::Rust, imports);
     let mut ctx = l.base_context(&m.name);
+    ctx.insert("ports".into(), serde_json::Value::Array(ports));
     ctx.insert("system_ports".into(), serde_json::json!(system_ports));
     ctx.insert("inputs".into(), serde_json::Value::Array(inputs));
     ctx.insert("readers".into(), serde_json::Value::Array(readers));
@@ -155,6 +159,76 @@ pub(super) fn render_test_configuration_rust(
     l.render(env, "test_configuration", ctx)
 }
 
+/// Each system port of the test configuration `m` as its unit says it to the
+/// maker of a system adapter (`sce_rust_runtime::test::SystemPort`;
+/// docs/adr/0247, D6 and D12), in document order: its id, the message types of
+/// the two lists of its type, which are the ones `traced` says a trace may
+/// carry on it, and what its map hands over.
+fn system_ports(
+    m: &TestConfigurationModel,
+    imports: &[ImportContext],
+    traced: &TraceRecords<'_>,
+) -> Result<Vec<serde_json::Value>, ForgeError> {
+    let message = |type_name: &str, octets: bool| {
+        let crosses = if octets { "octets" } else { "value" };
+        format!(
+            "::sce_rust_runtime::test::PortMessage::{crosses}({})",
+            literal(type_name)
+        )
+    };
+    traced
+        .system_ports
+        .iter()
+        .map(|id| {
+            let records = traced.arms.iter().filter(|arm| arm.port == *id);
+            let octets = traced.octets.iter().filter(|arm| arm.port == *id);
+            let inputs: Vec<String> = records
+                .map(|arm| message(&arm.type_name, arm.octets))
+                .chain(octets.map(|arm| message(&arm.type_name, true)))
+                .collect();
+            let outputs: Vec<String> = traced
+                .outputs
+                .iter()
+                .filter(|arm| arm.port == *id)
+                .map(|arm| message(&arm.type_name, arm.octets))
+                .collect();
+            let params = map_param_rows(m, imports, id)?
+                .into_iter()
+                .map(|param| {
+                    let name = literal(param.name);
+                    let given = match param.given {
+                        TestMapValue::ModuleParameter(parameter) => {
+                            format!("module_parameter({name}, {})", literal(parameter))
+                        }
+                        TestMapValue::Value(value) => {
+                            let held = value_literal(param.ty, value).ok_or_else(|| {
+                                super::test_tables::refused(
+                                    ForgeKind::TestConfiguration,
+                                    &m.name,
+                                    m.source_location.as_ref(),
+                                    format!(
+                                        "the map parameter '{}' of type {} has no Rust value for \
+                                         '{value}'",
+                                        param.name, param.ty
+                                    ),
+                                )
+                            })?;
+                            format!("fixed({name}, {})", held.saved())
+                        }
+                    };
+                    Ok(format!("::sce_rust_runtime::test::MapParam::{given}"))
+                })
+                .collect::<Result<Vec<String>, ForgeError>>()?;
+            Ok(serde_json::json!({
+                "id": literal(id),
+                "inputs": inputs,
+                "outputs": outputs,
+                "params": params,
+            }))
+        })
+        .collect()
+}
+
 /// What the unit of a configuration writes of the inputs a recorded trace may
 /// carry ([`trace_inputs`]): each system port's id as a literal, an arm of
 /// `input` per port and record, and each record's reader and writer once.
@@ -162,7 +236,7 @@ type TraceInputs = (Vec<String>, Vec<serde_json::Value>, Vec<serde_json::Value>)
 
 /// The inputs a recorded trace may carry on the system ports of the test
 /// configuration `m` (docs/SCE_TTCN3_LANE.md §10.2, §10.5), as every backend
-/// reads them ([`trace_records`]): each system port's id; an arm of the unit's
+/// reads them (`traced`, its [`trace_records`]): each system port's id; an arm of the unit's
 /// `input` per port and record its type's `in` list names, in document order;
 /// and each record's reader and writer of its canonical form, once, both over
 /// the one walk of the form ([`canonical_form`]), so the value a trace hands
@@ -171,6 +245,7 @@ type TraceInputs = (Vec<String>, Vec<serde_json::Value>, Vec<serde_json::Value>)
 fn trace_inputs(
     m: &TestConfigurationModel,
     imports: &[ImportContext],
+    traced: &TraceRecords<'_>,
     options: &crate::ForgeCompileOptions,
 ) -> Result<TraceInputs, ForgeError> {
     let refused = |why: String| {
@@ -181,7 +256,6 @@ fn trace_inputs(
             why,
         )
     };
-    let traced = trace_records(m, imports, Language::Rust)?;
     let mut readers = traced
         .records
         .iter()
@@ -365,9 +439,12 @@ pub(super) fn render_test_suite_rust(
     m: &TestSuiteModel,
     imports: &[ImportContext],
 ) -> Result<String, ForgeError> {
-    let rows = module_parameter_rows(m, "Rust", canonical_default, |ty| {
-        declared_type(ty, imports)
-    })?;
+    let rows = module_parameter_rows(
+        m,
+        "Rust",
+        |ty, value| value_literal(ty, value).map(|held| held.canonical()),
+        |ty| declared_type(ty, imports),
+    )?;
     let parameters: Vec<serde_json::Value> =
         rows.iter().map(|row| row.json(literal(row.id))).collect();
     let features: Vec<serde_json::Value> = imports
@@ -412,33 +489,42 @@ pub(super) fn render_test_suite_rust(
     l.render(env, "test_suite", ctx)
 }
 
-/// The default `value` of a module parameter of type `ty`, a literal of
-/// docs/SCE_TEST_PROFILE.md §11.4, in the canonical form of its type (§12.5),
-/// by the writers a message's value is written by. `None` for a type a suite
-/// declares no module parameter of, and for a literal that is none of its type.
-fn canonical_default(ty: &ValueType, value: &str) -> Option<String> {
-    let write = |form: &str, held: String| Some(format!("{CANONICAL}::{form}({held})"));
+/// A literal of docs/SCE_TEST_PROFILE.md §11.4 of a type a module parameter or
+/// a map parameter may have, by its form, each value as Rust spells it.
+enum ValueLiteral {
+    /// A truth value.
+    Bool(&'static str),
+    /// The number and its Rust type.
+    Integer(String, &'static str),
+    /// The text.
+    Text(String),
+    /// The name of a variant.
+    Variant(String),
+    /// The byte string.
+    Bytes(String),
+}
+
+/// The literal `value` of the type `ty`. `None` for a type no module
+/// parameter and no map parameter has, and for a literal that is none of its
+/// type.
+fn value_literal(ty: &ValueType, value: &str) -> Option<ValueLiteral> {
     match ty {
         TypeOf::Scalar(SceType::Bool) => match value.trim() {
-            held @ ("true" | "false") => write("boolean", held.to_string()),
+            "true" => Some(ValueLiteral::Bool("true")),
+            "false" => Some(ValueLiteral::Bool("false")),
             _ => None,
         },
-        TypeOf::Scalar(SceType::Enum(_)) => write("enumerated", literal(value.trim())),
-        TypeOf::Scalar(scalar) if scalar.int_value_range().is_some() => write(
-            "integer",
-            format!(
-                "{}_{}",
-                integer_literal(Language::Rust, value)?,
-                rust_type(scalar)
-            ),
+        TypeOf::Scalar(SceType::Enum(_)) => Some(ValueLiteral::Variant(literal(value.trim()))),
+        TypeOf::Scalar(scalar) if scalar.int_value_range().is_some() => Some(
+            ValueLiteral::Integer(integer_literal(Language::Rust, value)?, rust_type(scalar)),
         ),
-        TypeOf::Text { .. } => write("text", literal(value)),
+        TypeOf::Text { .. } => Some(ValueLiteral::Text(literal(value))),
         TypeOf::Bytes { .. } => {
             let octets: String = hex_octets(value)?
                 .into_iter()
                 .map(|pair| format!("\\x{pair}"))
                 .collect();
-            write("bytes", format!("b\"{octets}\""))
+            Some(ValueLiteral::Bytes(format!("b\"{octets}\"")))
         }
         TypeOf::Scalar(_)
         | TypeOf::Regexp { .. }
@@ -453,6 +539,41 @@ fn canonical_default(ty: &ValueType, value: &str) -> Option<String> {
         | TypeOf::Inductive { .. } => None,
         TypeOf::Param { .. } => {
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
+    }
+}
+
+impl ValueLiteral {
+    /// The value in the canonical form of its type (docs/SCE_TEST_PROFILE.md
+    /// §12.5), by the writers a message's value is written by: how a suite's
+    /// table holds a default, which the runtime judges as it judges a value
+    /// given in its place.
+    fn canonical(&self) -> String {
+        match self {
+            ValueLiteral::Bool(held) => format!("{CANONICAL}::boolean({held})"),
+            ValueLiteral::Integer(digits, ty) => format!("{CANONICAL}::integer({digits}_{ty})"),
+            ValueLiteral::Text(text) => format!("{CANONICAL}::text({text})"),
+            ValueLiteral::Variant(name) => format!("{CANONICAL}::enumerated({name})"),
+            ValueLiteral::Bytes(octets) => format!("{CANONICAL}::bytes({octets})"),
+        }
+    }
+
+    /// The value as a run holds a module parameter's
+    /// (`sce_rust_runtime::test::ModuleParameterValue`), by the writer of its
+    /// type: how a configuration's table holds what its map fixes, which the
+    /// system adapter reads beside the values of module parameters.
+    fn saved(&self) -> String {
+        const SAVED: &str = "::sce_rust_runtime::saved_state";
+        const VALUE: &str = "::sce_rust_runtime::json::Value";
+        match self {
+            ValueLiteral::Bool(held) => format!("{VALUE}::Bool({held})"),
+            ValueLiteral::Integer(digits, ty) => {
+                format!("<{ty} as {SAVED}::SavedValue>::to_saved(&{digits})")
+            }
+            ValueLiteral::Text(text) | ValueLiteral::Variant(text) => {
+                format!("{VALUE}::Text({text}.to_string())")
+            }
+            ValueLiteral::Bytes(octets) => format!("{SAVED}::bytes_to_saved({octets})"),
         }
     }
 }

@@ -27,7 +27,8 @@ use super::recorder::RecordingAdapter;
 use super::refusal::{FeatureMisfit, Misfit, Refusal, Refusals, ValueMisfit};
 use super::run::{Configuration, FailedRun, MachineFactory, StoppedRun, TestCaseEnd, TestCaseRun};
 use super::stop::Stop;
-use super::system_adapter::{SystemAdapter, TestBed};
+use super::system_adapter::{SystemAdapter, TestBed, TestBedPort};
+use super::system_port::SystemPort;
 use super::trace::{InputReader, Trace, TraceAdapter, TraceRefusal};
 use super::verdict::Verdict;
 
@@ -53,9 +54,10 @@ pub fn enabled(world: &Features, feature: &str) -> bool {
 
 /// A `test-case` (§11.7): its name and what it runs in.
 ///
-/// The configuration and the machines of its components are its
-/// configuration's; the module parameters are the ids every component of the
-/// configuration reads, which the suite must give.
+/// The configuration, the machines of its components and its system ports are
+/// its configuration's; the module parameters are the ids every component of
+/// the configuration reads, which the suite must give, as it must each a map of
+/// a system port names ([`TestCase::test_bed_values`]).
 #[derive(Clone)]
 pub struct TestCase {
     /// The test case's name in the suite and in the test log.
@@ -66,6 +68,10 @@ pub struct TestCase {
     pub machines: MachineFactory,
     /// The ids of the module parameters its components read.
     pub module_parameters: Vec<String>,
+    /// The system ports of its configuration, in the order the document
+    /// declares them, as the maker of its adapter is told of them
+    /// ([`TestBed::ports`]).
+    pub system_ports: Vec<SystemPort>,
     /// The reader of its configuration's inputs, which a trace replayed for it
     /// is read with ([`run_suite_with_traces`]): which records each system port
     /// takes, and each record's value from its canonical form.
@@ -74,6 +80,51 @@ pub struct TestCase {
     /// decode and the encode of each codec type its system ports carry,
     /// [`Codecs::NONE`] where they carry none.
     pub codecs: Codecs,
+}
+
+impl TestCase {
+    /// The ids of the module parameters whose values the maps of its
+    /// configuration hand its system adapter (docs/adr/0247, D12), each once,
+    /// by name. A component may read one of them too.
+    pub fn test_bed_values(&self) -> BTreeSet<&str> {
+        self.system_ports
+            .iter()
+            .flat_map(SystemPort::module_parameters)
+            .collect()
+    }
+
+    /// The ids of the module parameters a run of it needs a value of: those its
+    /// components read, and then those its maps hand over.
+    fn needs(&self) -> impl Iterator<Item = &str> {
+        self.module_parameters
+            .iter()
+            .map(String::as_str)
+            .chain(self.test_bed_values())
+    }
+
+    /// The system ports it maps, as the maker of its adapter is told of them,
+    /// with the values of `parameters` its maps name. One no component port is
+    /// mapped to is left out, which a generated configuration has none of
+    /// (§11.6).
+    fn test_bed_ports(&self, parameters: &ModuleParameters) -> Vec<TestBedPort> {
+        self.system_ports
+            .iter()
+            .filter_map(|port| {
+                let (component_port, _) = self
+                    .configuration
+                    .mappings
+                    .iter()
+                    .find(|(_, system_port)| *system_port == port.id)?;
+                Some(TestBedPort {
+                    system_port: port.id.clone(),
+                    component_port: component_port.clone(),
+                    inputs: port.inputs.clone(),
+                    outputs: port.outputs.clone(),
+                    values: port.values(parameters),
+                })
+            })
+            .collect()
+    }
 }
 
 /// A selection (§11.8): whether a world of the suite's features runs a test
@@ -125,8 +176,8 @@ impl Suite {
     }
 
     /// The module parameters a run of the test cases `world` selects hands its
-    /// components: what `given` gives each the suite declares, and its default
-    /// where it gives none.
+    /// components and its system adapters: what `given` gives each the suite
+    /// declares, and its default where it gives none.
     ///
     /// Everything that does not fit is refused at once (docs/adr/0247, D4): a
     /// feature of the world the suite does not have or whose requirements the
@@ -223,12 +274,12 @@ impl Suite {
     }
 
     /// The first test case `world` selects that reads the module parameter
-    /// `id`, by name.
+    /// `id`, for a component or for its system adapter, by name.
     fn reader_of(&self, world: &Features, id: &str) -> Option<&str> {
         self.selected(world)
             .into_iter()
             .map(|execute| &execute.test_case)
-            .find(|test_case| test_case.module_parameters.iter().any(|read| read == id))
+            .find(|test_case| test_case.needs().any(|needed| needed == id))
             .map(|test_case| test_case.name.as_str())
     }
 
@@ -238,8 +289,7 @@ impl Suite {
     fn undeclared<'s>(&'s self, world: &'s Features, given: &'s GivenValues) -> BTreeSet<&'s str> {
         self.selected(world)
             .into_iter()
-            .flat_map(|execute| &execute.test_case.module_parameters)
-            .map(String::as_str)
+            .flat_map(|execute| execute.test_case.needs())
             .chain(given.names())
             .filter(|id| {
                 !self
@@ -283,7 +333,8 @@ impl CaseResult {
 /// from `NOW = 0` with fresh entities against the adapter `adapters` makes for
 /// its [`TestBed`], so that no case sees another's trace. Each component reads
 /// the suite's module parameters, with the values `given` holds in place of
-/// their defaults.
+/// their defaults, and the test bed has those the maps of the test case hand
+/// over.
 ///
 /// Before any test case runs, everything of `world` and of `given` that does
 /// not fit the suite is refused at once, a module parameter a selected test
@@ -416,6 +467,7 @@ fn run_selected<S>(
         let stop = Stop::new();
         let bed = TestBed {
             test_case: test_case.name.clone(),
+            ports: test_case.test_bed_ports(&parameters),
             stop: stop.clone(),
         };
         let (end, kept) = match adapter_of(test_case, &bed) {

@@ -239,7 +239,9 @@ keep = ["*.rs"]
 # the octets message type (docs/adr/0102, amendment of 2026-12-23); and the
 # suite tests/octets_no_codec_reads_are_a_message_of_the_case.rs runs, whose
 # system port takes in octets its codec does not read (docs/adr/0102, amendment
-# of 2026-12-26).
+# of 2026-12-26); and the two suites
+# tests/a_system_adapter_is_told_of_its_ports_and_their_values.rs runs, whose
+# maps hand the system adapter values (docs/adr/0247, D12).
 [[generation]]
 arguments = [
     "generate", "--with-imports",
@@ -269,11 +271,13 @@ arguments = [
     "sce-build/tests/fixtures/test_profile/codec_message/codec_message_tagged_suite.scxml",
     "sce-build/tests/fixtures/test_profile/octets_message/octets_message_suite.scxml",
     "sce-build/tests/fixtures/test_profile/unreadable_octets/unreadable_octets_suite.scxml",
+    "sce-build/tests/fixtures/test_profile/bench/bench_suite.scxml",
     "sce-build/tests/fixtures/test_profile/job_suite.scxml",
     "sce-build/tests/fixtures/ttcn3_export/orders_suite.scxml",
     "sce-build/tests/fixtures/ttcn3_export/nested_suite.scxml",
     "sce-build/tests/fixtures/ttcn3_export/cookie_suite.scxml",
     "sce-build/tests/fixtures/ttcn3_export/keepalive_suite.scxml",
+    "sce-build/tests/fixtures/ttcn3_export/link_suite.scxml",
     "-l", "rust", "-o", "{out}",
 ]
 place = "backends/rust/scenarios/src/integration/static_datamodel"

@@ -15,7 +15,8 @@ pub const NAME: &str = {{ name_literal }};
 
 /// The test case `{{ case_name }}` (docs/SCE_TEST_PROFILE.md §11.7) as the runner reads it:
 /// its name, its configuration and the machines of its components, the module
-/// parameters those components read, the reader of the inputs a recorded trace of it
+/// parameters those components read, the system ports as the maker of its adapter is
+/// told of them (docs/adr/0247, D6), the reader of the inputs a recorded trace of it
 /// carries (docs/SCE_TTCN3_LANE.md §10.5), and the codec door of its configuration
 /// (docs/adr/0102, section 2.2).
 pub fn test_case() -> ::sce_rust_runtime::test::TestCase {
@@ -24,6 +25,7 @@ pub fn test_case() -> ::sce_rust_runtime::test::TestCase {
         configuration: {{ configuration }}::configuration(),
         machines: ::std::sync::Arc::new({{ configuration }}::machine),
         module_parameters: {{ configuration }}::module_parameters(),
+        system_ports: {{ configuration }}::system_ports(),
         inputs: {{ configuration }}::input,
         codecs: {{ configuration }}::CODECS,
     }

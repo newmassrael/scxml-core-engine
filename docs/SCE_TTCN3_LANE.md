@@ -598,8 +598,10 @@ to it, so a change of native behaviour shows in SCE before it reaches the lane. 
     first stays at the head of the port and the second behind it, and the timer ends the wait with `fail` at 1 s.
 - **`link_suite`** (`sce-build/tests/fixtures/ttcn3_export/`) and **`bench_suite`**
   (`sce-build/tests/fixtures/test_profile/bench/`), whose maps hand the system adapter values (docs/adr/0247, D12), are
-  exported and validated and run nowhere yet: no backend generates such a configuration
-  (`codegen_matrix::MAP_PARAMETER_BACKENDS`).
+  exported and validated, and run by the backends that generate such a configuration
+  (`codegen_matrix::MAP_PARAMETER_BACKENDS`: Rust), each against a system adapter that reads the values
+  (`backends/rust/tests/tests/a_system_adapter_is_told_of_its_ports_and_their_values.rs`). A trace holds what crossed an
+  adapter and nothing it was told, so neither suite has one here.
 - **Every test case of `runtime_suite` has a trace and an expected log.** The
   traces are `sce-build/tests/fixtures/test_profile/runtime/traces/<test case>.json`, written by hand, each the
   inputs the tests' system adapter gives that test case (§10.2):

@@ -17,8 +17,11 @@
 use super::clock::Clock;
 use super::crossing::Crossing;
 use super::failure::TestSystemFailure;
+use super::module_parameters::ModuleParameters;
 use super::port::Instant;
+use super::run::Endpoint;
 use super::stop::Stop;
+use super::system_port::PortMessage;
 
 /// What an adapter is made for: one run of one test case.
 ///
@@ -30,9 +33,39 @@ use super::stop::Stop;
 pub struct TestBed {
     /// The name of the test case.
     pub test_case: String,
+    /// The system ports the test case maps, in the order its configuration
+    /// declares them.
+    pub ports: Vec<TestBedPort>,
     /// The stop of the run. An adapter that waits keeps a clone, by which it
     /// leaves its waits, the one of its making among them.
     pub stop: Stop,
+}
+
+/// A system port the test case maps, as its adapter reads it.
+///
+/// An adapter is written for the type of the port: the message types of its two
+/// lists, and the parameters it declares, each of which the `<sce:map>` of the
+/// configuration gives a value (docs/SCE_TEST_PROFILE.md §11.3, §11.6).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TestBedPort {
+    /// The id of the system port, by which the adapter is handed what is sent
+    /// on it and says what arrives.
+    pub system_port: String,
+    /// The port of the component that is mapped to it.
+    pub component_port: Endpoint,
+    /// The message types an input on it may have: the `in` list of its type.
+    pub inputs: Vec<PortMessage>,
+    /// The message types the test case may send on it: the `out` list.
+    pub outputs: Vec<PortMessage>,
+    /// What its map hands over with it, by the names the type of the system
+    /// port declares (docs/adr/0247, D12): values of module parameters of the
+    /// suite and values the document fixes, one as the other. Each is of the
+    /// type declared, and is read as a component reads a module parameter: a
+    /// text, a number or a truth value by
+    /// [`crate::saved_state::SavedValue::from_saved`], and a byte string by
+    /// [`crate::saved_state::latin1_bytes`]. No other value of the run is
+    /// here, and printed they are their names alone, since one may be a secret.
+    pub values: ModuleParameters,
 }
 
 /// The SUT's side of the mapped ports.
