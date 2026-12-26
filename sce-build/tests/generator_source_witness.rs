@@ -361,8 +361,8 @@ fn dep_info_prerequisites(text: &str) -> Vec<PathBuf> {
 /// this tree by it would judge some other tree.
 fn compiled_in_sources() -> Vec<PathBuf> {
     const REPAIR: &str = "Build the generator as a target first (`cargo build --bin sce-codegen \
-                          --features cli -p sce-build`, as scripts/gates/workspace-tests.sh does) \
-                          and run this test again";
+                          --features cli -p sce-build`; scripts/gates/workspace-tests.sh builds \
+                          it before its suite) and run this test again";
     let bin = sce_codegen_bin();
     let dep_info = bin.with_extension("d");
     let text = std::fs::read_to_string(&dep_info).unwrap_or_else(|e| {

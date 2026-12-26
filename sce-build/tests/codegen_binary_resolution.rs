@@ -1104,6 +1104,94 @@ fn the_python_locator_refuses_a_generator_not_built_from_its_checkout() {
     assert_eq!(current_asked.trim(), expected_question);
 }
 
+/// The question both tasks of the root Gradle build put to a generator is the
+/// generator's own: `verify-generator --root <checkout>`, a yes by its exit
+/// status alone.
+fn assert_the_generator_answers_for_itself(root_build: &str) {
+    let answer = root_build
+        .split_once("class SceCodegenAnswer(")
+        .and_then(|(_, after)| after.split_once("\n}"))
+        .expect("build.gradle.kts declares `SceCodegenAnswer`")
+        .0;
+    for needle in [
+        "commandLine(program.absolutePath, \"verify-generator\", \"--root\", checkout)",
+        "val yes: Boolean get() = result.exitValue == 0",
+    ] {
+        assert!(
+            answer.contains(needle),
+            "`SceCodegenAnswer` no longer has {needle}:\n{answer}"
+        );
+    }
+}
+
+/// Gradle builds the generator unless the one in cargo's place answers that it
+/// was built from this checkout's sources, the rule of the shell locator's
+/// `sce_codegen_require_built`: with none there, or with one of other sources,
+/// cargo builds it, whatever Gradle remembers of an earlier run, and a file
+/// being there is no answer. Whichever way it goes the build's log says so. Read
+/// rather than run: Gradle is not run by this suite.
+///
+/// Turns red if a branch of the predicate takes a generator nobody asked
+/// (`return true`), if the answer is not the task's, or if the task is given an
+/// input list, by which Gradle would call a generator of other sources up to
+/// date.
+#[test]
+fn gradle_builds_the_generator_unless_the_one_in_place_answers_for_the_checkout() {
+    let root_build = std::fs::read_to_string(repo_root().join("build.gradle.kts"))
+        .expect("read build.gradle.kts");
+    assert_the_generator_answers_for_itself(&root_build);
+    let task_type = root_build
+        .split_once("abstract class BuildSceCodegen : Exec() {")
+        .and_then(|(_, after)| after.split_once("\n}"))
+        .expect("build.gradle.kts declares the task type `BuildSceCodegen`")
+        .0;
+    for needle in [
+        "onlyIf(\"cargo is on PATH\")",
+        "!holdsTheCheckoutsGenerator()",
+        "outputs.upToDateWhen { false }",
+        "if (!program.isFile) {\n            return false\n        }",
+        "SceCodegenAnswer(execOperations, program, checkout.get())",
+        "return answer.yes",
+    ] {
+        assert!(
+            task_type.contains(needle),
+            "`BuildSceCodegen` no longer has {needle}:\n{task_type}"
+        );
+    }
+    assert!(
+        !task_type.contains("return true"),
+        "a branch of `BuildSceCodegen` keeps a generator that was not asked:\n{task_type}"
+    );
+    assert_eq!(
+        task_type.matches("logger.lifecycle(").count(),
+        3,
+        "a generator is kept, refused or could not be asked, and the log says which:\n{task_type}"
+    );
+
+    let registered = root_build
+        .split_once("tasks.register<BuildSceCodegen>(\"buildSceCodegen\") {")
+        .and_then(|(_, after)| after.split_once("\n}"))
+        .expect("build.gradle.kts registers `buildSceCodegen` of its type")
+        .0;
+    for needle in [
+        "commandLine(sceCodegenBuildArgs)",
+        "built.set(rootProject.layout.projectDirectory.file(sceCodegenBuiltRelative))",
+        "checkout.set(rootProject.projectDir.absolutePath)",
+    ] {
+        assert!(
+            registered.contains(needle),
+            "`buildSceCodegen` is no longer registered with {needle}:\n{registered}"
+        );
+    }
+    for refused in ["onlyIf", "inputs."] {
+        assert!(
+            !registered.contains(refused),
+            "`buildSceCodegen` is registered with `{refused}`, and whether it runs is its \
+             type's to say:\n{registered}"
+        );
+    }
+}
+
 /// Every Gradle task that generates with `sce-codegen` runs a binary the root
 /// build held to the checkout's sources: it depends on `:verifySceCodegen`,
 /// which asks the binary the modules run (`sceCodegenRelative`)
@@ -1134,8 +1222,8 @@ fn every_gradle_generation_runs_a_generator_held_to_the_checkout() {
         "abstract val execOperations: ExecOperations",
         "onlyIf(",
         "codegen.get().asFile.isFile",
-        "\"verify-generator\", \"--root\", checkout.get()",
-        "if (result.exitValue != 0)",
+        "SceCodegenAnswer(execOperations, program, checkout.get())",
+        "if (!answer.yes)",
         "throw GradleException(",
     ] {
         assert!(
@@ -1143,6 +1231,7 @@ fn every_gradle_generation_runs_a_generator_held_to_the_checkout() {
             "`VerifySceCodegen` no longer has {needle}:\n{task_type}"
         );
     }
+    assert_the_generator_answers_for_itself(&root_build);
     let registered = root_build
         .split_once("tasks.register<VerifySceCodegen>(\"verifySceCodegen\") {")
         .and_then(|(_, after)| after.split_once("\n}"))

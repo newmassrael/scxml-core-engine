@@ -2024,6 +2024,50 @@ fn the_workspace_gate_builds_in_the_profile_its_suite_is_built_in() {
     );
 }
 
+/// The gate builds the generator before the first Gradle build, which generates
+/// with it, and as a part of the suite: the workspace selected with the suite's
+/// features, and a test named, without which cargo resolves the packages'
+/// dependencies less those of their tests. Any of the three left out, and the
+/// library is compiled once for that build and again for the suite: Gradle's own
+/// build of it took 258 s of a job of run 51852823632 of the lane. That it is in
+/// the suite's profile is held above, with every build of the workspace.
+#[test]
+fn the_workspace_gate_builds_its_generator_once_for_gradle_and_the_suite() {
+    let gate = uncommented(&with_names_read(&read(WORKSPACE_GATE))).replace("\\\n", " ");
+    let suite = shard_helper_features(&gate);
+    let builds: Vec<(usize, &str)> = gate
+        .match_indices("sce_gate_tested -- cargo build ")
+        .map(|(at, _)| {
+            let command = &gate[at..];
+            let end = command.find("||").unwrap_or(command.len());
+            (at, &command[..end])
+        })
+        .filter(|(_, command)| command.contains("--bin sce-codegen"))
+        .collect();
+    let [(at, build)] = builds[..] else {
+        panic!("{WORKSPACE_GATE} builds the generator in {builds:?}, and once is what it has to");
+    };
+    let gradle = gate
+        .find("./gradlew ")
+        .unwrap_or_else(|| panic!("{WORKSPACE_GATE} runs no Gradle build"));
+    assert!(
+        at < gradle,
+        "{WORKSPACE_GATE} runs a Gradle build before it builds the generator, so Gradle builds \
+         one of its own"
+    );
+    for part in [
+        "--workspace ",
+        &format!("--features \"{suite}\" "),
+        "--test ",
+    ] {
+        assert!(
+            build.contains(part),
+            "{WORKSPACE_GATE} builds the generator without `{part}`, so the suite compiles its \
+             library again: {build}"
+        );
+    }
+}
+
 /// The gate runs each feature set of the product line as a part of the
 /// workspace suite, so that cargo takes the generator's library the sweep
 /// compiled: the workspace selected, the suite's features and one of the

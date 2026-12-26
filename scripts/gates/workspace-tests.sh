@@ -64,6 +64,33 @@ source "$SCE_REPO_ROOT/scripts/lib/workspace_features.sh"
 export SCE_QUERY_VERIFY=1
 
 sce_gate_require_jdk "$SCE_REPO_ROOT/backends/kotlin/runtime/build.gradle.kts"
+
+# The generator, once for all that runs it below: the Gradle builds, which
+# generate the Kotlin world's machines with it and build one only where the one
+# in place does not answer for this checkout's sources (`:buildSceCodegen`), and
+# the suite.
+#
+# Built as a part of the suite, in its profile and with its packages and its
+# features, so that cargo takes this library and this binary for the tests. A
+# test is named beside the binary because cargo counts the features a package's
+# `[dev-dependencies]` turn on only in a command that builds a test. Until
+# 2026-12-26 Gradle built it first, alone (`-p sce-build`, in `dev`), a library
+# the suite took nothing of: 258 s of a job of hosted run 51852823632 where the
+# compile cache did not hold it.
+#
+# And built as a target of its own: cargo writes `target/debug/sce-codegen.d`,
+# the list of every file the binary compiled in, only for a target it was asked
+# for, and `generator_source_witness` holds the generator's source witness to
+# that list; built only as a dependency of the tests, the list would be that of
+# whichever tree last built it here. A reused checkout must not select an old
+# release binary over the debug binary built here, so a stale one is dropped
+# first.
+source "$SCE_REPO_ROOT/scripts/lib/sce_codegen.sh"
+sce_codegen_drop_stale_release
+sce_gate_tested -- cargo build --profile test --workspace --features "$SCE_WORKSPACE_SUITE_FEATURES" \
+    --bin sce-codegen --test generator_source_witness \
+    || sce_gate_fail "cargo build --profile test --workspace --features $SCE_WORKSPACE_SUITE_FEATURES --bin sce-codegen --test generator_source_witness"
+
 sce_gate_step "building the Kotlin runtime jars and the JVM programs the suites run"
 # One task list per line, so `hook_ci_parity` reads each task as the gate's.
 sce_gate_tested -- ./gradlew "${SCE_GATE_GRADLE_ONE_RUN[@]}" --console=plain :sce-forge-runtime-kotlin:jvmJar :sce-kotlin-runtime:jvmJar :sce-kotlin-runtime:writeJvmRuntimeClasspath \
@@ -83,19 +110,6 @@ fi
 sce_gate_http_fixture_server
 
 sce_gate_provide_mnemosyne_pin
-
-# The generator, built as a target of its own before the suite, as the CI
-# lane's "Build sce-codegen" step builds it. Cargo writes
-# `target/debug/sce-codegen.d`, the list of every file the binary compiled in,
-# only for a target it was asked for, and `generator_source_witness` holds the
-# generator's source witness to that list; built only as a dependency of the
-# tests, the list would be that of whichever tree last built it here. A
-# reused checkout must not select an old release binary over the debug binary
-# built here, so a stale one is dropped first.
-source "$(dirname "${BASH_SOURCE[0]}")/../lib/sce_codegen.sh"
-sce_codegen_drop_stale_release
-sce_gate_tested -- cargo build --bin sce-codegen --features cli -p sce-build \
-    || sce_gate_fail "cargo build --bin sce-codegen --features cli -p sce-build"
 
 # `SCE_GATE_NO_FAIL_FAST` is the one thing the CI lane wanted that this gate
 # did not offer, and it kept the lane restating the command instead of calling
