@@ -56630,24 +56630,7 @@ impl<'a> ListSpelling<'a> {
                 } else {
                     format!("({t})({e})")
                 };
-                let overflow = channel.c11_capacity_exceeded();
-                if checked {
-                    // The element first, and a failure it recorded returned
-                    // before the bound is read.
-                    let inner = format!("{pad}    ");
-                    format!(
-                        "{pad}{{\n\
-                         {inner}const {t} sce_item_ = {value};\n\
-                         {check}\
-                         {inner}if ({local}.len < {cap}u) {{ {local}.items[{local}.len++] = sce_item_; }} else {{ {overflow} }}\n\
-                         {pad}}}\n",
-                        check = channel.check(&inner),
-                    )
-                } else {
-                    format!(
-                        "{pad}if ({local}.len < {cap}u) {{ {local}.items[{local}.len++] = {value}; }} else {{ {overflow} }}\n"
-                    )
-                }
+                c11_element_appended(pad, (local, "items"), (t, &value), cap, channel)
             }
             // The runtime appends the element where the list has room for it,
             // and records a capacity failure where it has none, for the
@@ -60584,13 +60567,13 @@ fn lower_algorithm_stmt(
                         "{pad}{local}.add(com.sce.forge.runtime.SceChecked.roomFor({local}.size, {cap_n}, ({e}).toByte()))\n"
                     ),
                     Language::Kotlin => format!("{pad}{local}.add(({e}).toByte())\n"),
-                    Language::C11 => {
-                        let n = cap_n;
-                        format!(
-                            "{pad}if ({local}.len < {n}u) {{ {local}.bytes[{local}.len++] = (uint8_t)({e}); }} else {{ {} }}\n",
-                            channel.c11_capacity_exceeded()
-                        )
-                    }
+                    Language::C11 => c11_element_appended(
+                        pad,
+                        (&local, "bytes"),
+                        ("uint8_t", &format!("(uint8_t)({e})")),
+                        cap_n,
+                        &channel,
+                    ),
                     // The expression was typed as an unsigned byte, so it is a `UInt8`.
                     Language::Swift if channel.may_fail => {
                         format!("{pad}try Checked.append(&{local}, {cap_n}, {e})\n")
@@ -64042,6 +64025,36 @@ fn rust_appended(pad: &str, call: &str, channel: &ReturnChannel<'_>) -> String {
     } else {
         format!("{pad}{call}?;\n")
     }
+}
+
+/// The C11 statement that appends one element, `value` of the C type `t`, to the
+/// array `items` of the buffer `local`, a list or a byte string of `cap`
+/// elements at most (SCE_FORGE.md §4.12). In a `may-fail` body the element is
+/// computed first and a failure it recorded returned before the bound is read,
+/// so a full buffer reports the element's own failure, as every other backend
+/// does. In any other body no element fails.
+fn c11_element_appended(
+    pad: &str,
+    (local, items): (&str, &str),
+    (t, value): (&str, &str),
+    cap: u32,
+    channel: &ReturnChannel<'_>,
+) -> String {
+    let overflow = channel.c11_capacity_exceeded();
+    if !channel.may_fail {
+        return format!(
+            "{pad}if ({local}.len < {cap}u) {{ {local}.{items}[{local}.len++] = {value}; }} else {{ {overflow} }}\n"
+        );
+    }
+    let inner = format!("{pad}    ");
+    format!(
+        "{pad}{{\n\
+         {inner}const {t} sce_item_ = {value};\n\
+         {check}\
+         {inner}if ({local}.len < {cap}u) {{ {local}.{items}[{local}.len++] = sce_item_; }} else {{ {overflow} }}\n\
+         {pad}}}\n",
+        check = channel.check(&inner),
+    )
 }
 
 /// The C++ statement that appends `value` to the buffer `local` by the

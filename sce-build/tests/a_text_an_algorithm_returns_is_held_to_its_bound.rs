@@ -7,7 +7,7 @@
 //! failure Rust and C++ answer it by, through the channel its lane has for a
 //! failure, whether or not it declares `may-fail`. What it builds is held by
 //! each append, a text's and, in a `may-fail` algorithm, a byte string's
-//! (SCE_FORGE.md §4.12).
+//! (SCE_FORGE.md §4.12), which computes the byte before it reads the bound.
 //!
 //! * The generated text: the signature that answers the failure and the check of
 //!   a text returned whole, on each of the five.
@@ -49,9 +49,10 @@ const BYTES: &str = r#"<sce:param name="data" type="bytes[16]"/>"#;
 
 /// The algorithms, each by its name: a text returned whole, one returned whole
 /// beside a working list whose every append is proven, a text built in a buffer
-/// of a body that declares no `may-fail`, and the two byte strings a `may-fail`
-/// body builds, of bytes and of a text's.
-fn documents() -> [(&'static str, String); 5] {
+/// of a body that declares no `may-fail`, the two byte strings a `may-fail`
+/// body builds, of bytes and of a text's, and one whose last byte is a read that
+/// can fail.
+fn documents() -> [(&'static str, String); 6] {
     [
         (
             "held_whole",
@@ -109,6 +110,18 @@ fn documents() -> [(&'static str, String); 5] {
     <sce:return expr="out"/>"#,
             ),
         ),
+        (
+            "held_read",
+            algorithm(
+                "held_read",
+                BYTES,
+                r#"<sce:return type="bytes[4]" may-fail="true"/>"#,
+                r#"<sce:var name="out" type="bytes[4]"/>
+    <sce:append target="out" expr="data"/>
+    <sce:append target="out" expr="data[4]"/>
+    <sce:return expr="out"/>"#,
+            ),
+        ),
     ]
 }
 
@@ -122,49 +135,60 @@ enum Handed {
 /// The name in the contract of the failure of one byte more.
 const PAST: &str = "capacity-exceeded";
 
+/// The name in the contract of the failure of a read past a byte string's end.
+const NO_ELEMENT: &str = "out-of-range";
+
+/// What an algorithm answers: its bytes, or the name of its failure.
+type Answered = Result<&'static [u8], &'static str>;
+
 /// Every call: the algorithm, what it is handed, and the bytes it answers, or
-/// `None` for the capacity failure. The euro sign is three bytes.
-const CASES: &[(&str, Handed, Option<&[u8]>)] = &[
-    ("held_whole", Handed::Text("12345678"), Some(b"12345678")),
-    ("held_whole", Handed::Text("123456789"), None),
+/// the name of its failure. The euro sign is three bytes.
+const CASES: &[(&str, Handed, Answered)] = &[
+    ("held_whole", Handed::Text("12345678"), Ok(b"12345678")),
+    ("held_whole", Handed::Text("123456789"), Err(PAST)),
     (
         "held_whole",
         Handed::Text("12345\u{20ac}"),
-        Some("12345\u{20ac}".as_bytes()),
+        Ok("12345\u{20ac}".as_bytes()),
     ),
-    ("held_whole", Handed::Text("123456\u{20ac}"), None),
-    ("held_whole", Handed::Text(""), Some(b"")),
+    ("held_whole", Handed::Text("123456\u{20ac}"), Err(PAST)),
+    ("held_whole", Handed::Text(""), Ok(b"")),
     // The proof of the list's append says nothing of the text's bound.
     (
         "held_beside_a_list",
         Handed::Text("12345678"),
-        Some(b"12345678"),
+        Ok(b"12345678"),
     ),
-    ("held_beside_a_list", Handed::Text("123456789"), None),
+    ("held_beside_a_list", Handed::Text("123456789"), Err(PAST)),
     (
         "held_built",
         Handed::Text("abc"),
-        Some("K-abc\u{20ac}".as_bytes()),
+        Ok("K-abc\u{20ac}".as_bytes()),
     ),
     // The code point lies across the bound.
-    ("held_built", Handed::Text("abcd"), None),
+    ("held_built", Handed::Text("abcd"), Err(PAST)),
     // The text lies across it.
-    ("held_built", Handed::Text("abcdefg"), None),
+    ("held_built", Handed::Text("abcdefg"), Err(PAST)),
     (
         "held_built",
         Handed::Text("\u{20ac}"),
-        Some("K-\u{20ac}\u{20ac}".as_bytes()),
+        Ok("K-\u{20ac}\u{20ac}".as_bytes()),
     ),
-    ("held_frame", Handed::Bytes(&[1, 2, 3]), Some(&[1, 2, 3, 7])),
+    ("held_frame", Handed::Bytes(&[1, 2, 3]), Ok(&[1, 2, 3, 7])),
     // The one byte is past the bound, then the byte string is.
-    ("held_frame", Handed::Bytes(&[1, 2, 3, 4]), None),
-    ("held_frame", Handed::Bytes(&[1, 2, 3, 4, 5]), None),
+    ("held_frame", Handed::Bytes(&[1, 2, 3, 4]), Err(PAST)),
+    ("held_frame", Handed::Bytes(&[1, 2, 3, 4, 5]), Err(PAST)),
     (
         "held_text_frame",
         Handed::Text("a\u{20ac}"),
-        Some("a\u{20ac}".as_bytes()),
+        Ok("a\u{20ac}".as_bytes()),
     ),
-    ("held_text_frame", Handed::Text("ab\u{20ac}"), None),
+    ("held_text_frame", Handed::Text("ab\u{20ac}"), Err(PAST)),
+    // The buffer is full at the byte the read finds none for, which is the
+    // failure the append reports.
+    ("held_read", Handed::Bytes(&[1, 2, 3, 4]), Err(NO_ELEMENT)),
+    ("held_read", Handed::Bytes(&[1, 2, 3]), Err(NO_ELEMENT)),
+    ("held_read", Handed::Bytes(&[1, 2, 3, 4, 5]), Err(PAST)),
 ];
 
 /// What a program over [`CASES`] prints, a line for each: the bytes answered in
@@ -173,8 +197,8 @@ fn expected() -> String {
     CASES
         .iter()
         .map(|(_, _, answered)| match answered {
-            Some(bytes) => bytes.iter().map(|byte| format!("{byte:02x}")).collect(),
-            None => PAST.to_string(),
+            Ok(bytes) => bytes.iter().map(|byte| format!("{byte:02x}")).collect(),
+            Err(failure) => failure.to_string(),
         })
         .collect::<Vec<String>>()
         .join("\n")
@@ -325,8 +349,9 @@ fn elements(bytes: &[u8]) -> String {
 /// did, whichever way the body made it, and a text that is refused leaves that
 /// storage as it was. Turns red where a text returned whole is a pointer its
 /// caller reads past the bound, where the proof of a working list's append
-/// takes the text's failure for a branch no path reaches, and where a text is
-/// written before its length is read.
+/// takes the text's failure for a branch no path reaches, where a text is
+/// written before its length is read, and where an append reads the bound of a
+/// byte string before it computes the byte.
 #[test]
 fn the_generated_c11_answers_a_text_past_its_bound_as_a_failure() {
     let Some(cc) = require_any_or_skip(&["cc"], "run algorithms that return held texts") else {
