@@ -53,6 +53,7 @@
 
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <cassert>
 #include <cstddef>
@@ -93,12 +94,6 @@ namespace detail {
 /// changes nothing about correctness.
 inline constexpr std::size_t kCacheLine = 64;
 
-// MSVC reports every padded instance (C4324, "structure was padded due to alignment specifier"), and that
-// padding is what this type is for, so the warning is turned off for this definition alone.
-#if defined(_MSC_VER)
-#pragma warning(push)
-#pragma warning(disable : 4324)
-#endif
 /// The value an atomic holds, read off its template argument: `std::atomic<T>::value_type`
 /// is a C++17 member that a standard library may still lack, so it is not named.
 template <typename Atomic> struct AtomicValue;
@@ -107,14 +102,16 @@ template <typename T> struct AtomicValue<std::atomic<T>> {
     using type = T;
 };
 
+/// The rest of the line is a member and not what a compiler adds: padding an alignment asks for is what
+/// MSVC reports of every instance (C4324), and a member is none.
 template <typename Atomic> struct alignas(kCacheLine) Padded {
-    Atomic value;
+    static_assert(sizeof(Atomic) < kCacheLine, "a cache line holds the atomic and the rest of the line");
 
-    constexpr explicit Padded(typename AtomicValue<Atomic>::type initial) noexcept : value(initial) {}
+    Atomic value;
+    std::array<std::uint8_t, kCacheLine - sizeof(Atomic)> rest;
+
+    constexpr explicit Padded(typename AtomicValue<Atomic>::type initial) noexcept : value(initial), rest{} {}
 };
-#if defined(_MSC_VER)
-#pragma warning(pop)
-#endif
 
 /// The storage of one element. A union, so the slot holds no object until a
 /// push constructs one in it and has a `constexpr` constructor, which is what

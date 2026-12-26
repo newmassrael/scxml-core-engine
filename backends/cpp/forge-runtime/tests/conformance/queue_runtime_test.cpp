@@ -54,6 +54,18 @@ namespace queue = ::SCE::Forge::Queue;
 using nlohmann::json;
 using Destroyed = std::vector<std::uint64_t>;
 
+/// Whether `Atomic` on a cache line of its own is that line and no more, with
+/// no byte of it added by the compiler.
+template <typename Atomic> constexpr bool fills_its_line() {
+    using Line = queue::detail::Padded<Atomic>;
+    return alignof(Line) == queue::detail::kCacheLine && sizeof(Line) == queue::detail::kCacheLine &&
+           sizeof(Line::value) + sizeof(Line::rest) == sizeof(Line);
+}
+
+static_assert(fills_its_line<std::atomic<std::uint32_t>>(), "an index of 4 bytes fills its cache line");
+static_assert(fills_its_line<std::atomic<std::uint64_t>>(), "an index of 8 bytes fills its cache line");
+static_assert(fills_its_line<std::atomic<void *>>(), "a pointer fills its cache line");
+
 /// An element that records its own destruction, so a scenario can say which
 /// elements a destroyed queue destroyed. A moved-from element records nothing:
 /// only the object that holds the value does.
