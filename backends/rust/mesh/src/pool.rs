@@ -230,6 +230,7 @@ mod sync {
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
+use core::cell::Cell;
 use core::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
@@ -241,7 +242,7 @@ use sce_rust_runtime::json::{self, Value};
 use sce_rust_runtime::saved_state::{SavedInvokes, SavedState};
 use sce_rust_runtime::{Follower, ObservedChange, Principal, RevokedPerson};
 use sce_rust_session_store::{
-    AcquireError, Actor, Append, Appended, Change, Conflict, Ended, Enqueue, Expired, Fact,
+    AcquireError, Actor, Append, Appended, Change, Conflict, Due, Ended, Enqueue, Expired, Fact,
     FactData, Failure, FailureKind, Held, HeldLease, Journal, JournalStore, LeaseError,
     MembershipStore, Observed, PersonKey, Published, PublishingStore, QueueStore, Read,
     SessionStore, Under, Write, WriteError, Written, LATEST_MOMENT,
@@ -274,8 +275,8 @@ mod reader;
 pub use follow::{FOLLOW_PAGE, FOLLOW_WINDOW, JOURNAL_ORIGIN_TYPE};
 pub use queue::{QUEUE_PAGE, QUEUE_WINDOW};
 
-/// The most saved sessions one call of [`Pool::due`] loads, and one call of
-/// [`Pool::next_wake_ms`] reads, from the store's index of what comes due.
+/// The most saved sessions one call of [`Pool::due`] loads, and how many sessions the first read
+/// of the store's index of what comes due lists ([`Pool::listed_due`]).
 const WAKE_BATCH: usize = 256;
 
 /// How many leases [`Pool::renew_leases`] renews in one transaction at most (docs/adr/0248, D3).
@@ -2514,7 +2515,7 @@ where
                 keys.push(slot.key.clone());
             }
         }
-        let listed = match self.store.due_before(now, WAKE_BATCH) {
+        let listed = match self.listed_due(now, now) {
             Ok(listed) => listed,
             Err(failure) => {
                 self.error(PoolError::Store { key: None, failure });
@@ -2528,7 +2529,7 @@ where
                 table.values().map(|slot| slot.indexed.clone()).collect();
             // The pool holds at most `max_live` sessions (docs/adr/0109, D1):
             // the rest come due again at a later call, once room is made.
-            let room = slot::room(table.len(), self.sessions.max_live);
+            let room = slot::room(table.len(), self.sessions.max_live).min(WAKE_BATCH);
             (in_memory, room)
         };
         // The store lists each session by the entry it indexes it under; a
@@ -2575,6 +2576,35 @@ where
             keys.push(key);
         }
         keys
+    }
+
+    /// What the store lists as due at or before `ms`, earliest first: [`WAKE_BATCH`] sessions, and
+    /// more while each of them is one this process passes over at `now`
+    /// ([`Self::passes_over`]). The store lists a session in memory by the checkpoint it was last
+    /// saved as, which is due at once where it held an envelope, though the session released it when
+    /// the write answered; a listing that ended among such sessions would leave every session after
+    /// them unwoken for as long as that many stay in memory.
+    fn listed_due(&self, ms: u64, now: u64) -> Result<Vec<Due>, Failure> {
+        let mut limit = WAKE_BATCH;
+        loop {
+            let listed = self.store.due_before(ms, limit)?;
+            if listed.len() < limit || !self.passes_over(&listed, now) {
+                return Ok(listed);
+            }
+            limit = limit.saturating_mul(4);
+        }
+    }
+
+    /// Whether each of `listed` is a session this process holds in memory, or one another process
+    /// leases past `now`.
+    fn passes_over(&self, listed: &[Due], now: u64) -> bool {
+        let table = hold(&self.table);
+        let in_memory: BTreeSet<&str> = table.values().map(|slot| slot.indexed.as_str()).collect();
+        let deferred = lock(&self.deferred);
+        listed.iter().all(|listed| {
+            in_memory.contains(listed.key.as_str())
+                || deferred.get(&listed.key).is_some_and(|until| *until > now)
+        })
     }
 
     /// Renew every lease whose renewal is due, the ones that run out first
@@ -2809,8 +2839,9 @@ where
     /// `checkpoint::next_wake`, the first due of the whole store, would wake
     /// this process again and again for a session it may not serve.
     pub fn next_due_ms(&self) -> Option<u64> {
-        let mut next: Option<u64> = None;
-        let mut at = |moment: u64| next = Some(next.map_or(moment, |n| n.min(moment)));
+        // Read before the last moment is found: the store is asked only for what comes sooner.
+        let next: Cell<Option<u64>> = Cell::new(None);
+        let at = |moment: u64| next.set(Some(next.get().map_or(moment, |n| n.min(moment))));
         for slot in self.slots() {
             let Some(live) = try_hold(&slot.live) else {
                 continue;
@@ -2819,7 +2850,8 @@ where
                 at(due);
             }
         }
-        match self.store.due_before(LATEST_MOMENT, WAKE_BATCH) {
+        // What comes due past the first moment found is not what the host waits for.
+        match self.listed_due(next.get().unwrap_or(LATEST_MOMENT), self.wall_now()) {
             Ok(listed) => {
                 let table = hold(&self.table);
                 let in_memory: BTreeSet<&str> =
@@ -2849,7 +2881,7 @@ where
         {
             at(expiry);
         }
-        next
+        next.get()
     }
 
     /// What went wrong that only the host can act on, in the order it arose.
@@ -6892,6 +6924,49 @@ mod tests {
             None
         );
         assert!(pool.due().is_empty());
+    }
+
+    /// The store lists first the sessions in memory whose last checkpoint held a reply, each due at
+    /// once, and a pool looks past them for what is out of memory: the sessions that come due are
+    /// woken, a batch at each look, by the process that holds the others and by one that found each
+    /// of them leased. Red if a listing ends at a batch of sessions the pool passes over: a server
+    /// that keeps a batch of answered sessions in memory then wakes none that is not. Red if one
+    /// look loads all a longer listing holds.
+    #[test]
+    fn a_session_is_woken_past_a_batch_of_sessions_the_pool_passes_over() {
+        let (store, clock, probe) = (MemoryStore::new(), Clock::new(), Arc::new(Probe::default()));
+        let batch = u32::try_from(WAKE_BATCH).expect("a batch is counted in 32 bits");
+        let (first, _) = pool("p1", &store, &clock, &probe);
+        for n in 0..=batch {
+            let remind = alloc::format!(r#"{{"room":"late{n}","after_ms":5000}}"#);
+            deliver(&first, from_client("remind", &remind, n, false));
+        }
+        clock.advance(1_000);
+        assert_eq!(first.evict_idle().len(), WAKE_BATCH + 1);
+
+        clock.advance(3_900);
+        for n in 0..batch {
+            deliver(&first, join(&alloc::format!("a{n}"), 1_000 + n));
+        }
+        let listed = store
+            .due_before(clock.at(), WAKE_BATCH + 1)
+            .expect("the listing");
+        assert_eq!(listed.len(), WAKE_BATCH, "each answered room is listed");
+        let (second, _) = pool("p2", &store, &clock, &probe);
+        for room in second.due() {
+            second.run(&room);
+        }
+        for pool in [&first, &second] {
+            assert_eq!(pool.next_due_ms(), Some(T0 + 5_000));
+            assert!(pool.due().is_empty(), "nothing is due yet");
+        }
+
+        clock.advance(100);
+        for pool in [&second, &first] {
+            assert_eq!(pool.due().len(), WAKE_BATCH, "a batch at one look");
+            assert_eq!(pool.due().len(), 1, "the rest at the next");
+            assert!(pool.due().is_empty());
+        }
     }
 
     /// A store that indexes each key apart from it, as one that keeps keyed digests does

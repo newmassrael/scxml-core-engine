@@ -1,0 +1,33 @@
+# Mutation cases for the wake of a pool's sessions (docs/adr/0107, D5): a pool
+# reads the store's index of what comes due past the sessions it passes over,
+# which it holds in memory or another process leases, and loads at most one
+# batch of what it finds at a look.
+#
+# Run with
+# `scripts/mutate sce-build/tests/mutations/a_session_is_woken_past_a_batch_the_pool_passes_over_rust.cases`.
+#
+# The oracle keeps a batch of answered sessions in memory, each listed as due
+# at once by the checkpoint it was saved as, and one more than a batch out of
+# memory. The first case is the pool as it was: one batch of the index is read
+# and no more, so a batch of sessions passed over is all it ever sees and none
+# behind them is woken. The second loads whatever a longer listing holds at one
+# look.
+#
+# Anchors are literal slices of the source; an edit that moves one is
+# reported INCONCLUSIVE with the anchor quoted, never as a pass.
+
+mutation_tests -p sce-rust-mesh --lib pool::tests::a_session_is_woken_past_a_batch_of_sessions_the_pool_passes_over
+mutation_targets backends/rust/mesh/src/pool.rs
+mutation_oracles backends/rust/mesh/src/pool.rs
+
+mutation_case "one batch of the index is read and no more" <<'PY'
+edit("backends/rust/mesh/src/pool.rs",
+     r'''            if listed.len() < limit || !self.passes_over(&listed, now) {''',
+     r'''            if limit == WAKE_BATCH || !self.passes_over(&listed, now) {''')
+PY
+
+mutation_case "one look loads all a longer listing holds" <<'PY'
+edit("backends/rust/mesh/src/pool.rs",
+     r'''slot::room(table.len(), self.sessions.max_live).min(WAKE_BATCH);''',
+     r'''slot::room(table.len(), self.sessions.max_live);''')
+PY
