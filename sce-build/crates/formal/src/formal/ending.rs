@@ -325,8 +325,9 @@ pub(crate) fn output_watched(
     let reported = spawned.child().stderr.take();
     let (read, watched) = std::sync::mpsc::channel::<()>();
     let (stdout, stderr, (fired, peak_kb)) = std::thread::scope(|scope| {
-        let watching = scope.spawn(move || watch_run(leader, &watched, guard));
-        let errors = scope.spawn(move || read_lines(reported, line));
+        let watching =
+            crate::stack::spawn_scoped(scope, move || watch_run(leader, &watched, guard));
+        let errors = crate::stack::spawn_scoped(scope, move || read_lines(reported, line));
         let stdout = read_lines(printed, line);
         let stderr = errors
             .join()
@@ -469,6 +470,7 @@ fn watch() -> io::Result<()> {
                 .map_err(|e| format!("cannot take the signals that end a judge: {e}"))?;
             match std::thread::Builder::new()
                 .name("sce-formal-signals".to_string())
+                .stack_size(crate::stack::BYTES)
                 .spawn(move || {
                     if let Some(signal) = signals.forever().next() {
                         end_on(signal);

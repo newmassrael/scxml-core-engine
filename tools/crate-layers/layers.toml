@@ -68,6 +68,7 @@ modules = [
     "send_id_bound",
     "source_literal",
     "source_tree",
+    "stack",
     "std_imports",
     "strict_json",
     "target_atomics",

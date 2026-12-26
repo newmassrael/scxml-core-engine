@@ -1484,7 +1484,7 @@ pub fn check(
             let tell = tell.clone();
             let (misses, next, prover, jobs, finished) =
                 (&misses, &next, &prover, &jobs, &finished);
-            scope.spawn(move || {
+            crate::stack::spawn_scoped(scope, move || {
                 let say = |line: String| {
                     // The receiver outlives every run, so a line is never
                     // sent to no one.

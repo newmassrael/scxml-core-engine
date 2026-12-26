@@ -150,8 +150,18 @@ pub fn serve_generator_runs() {
 /// The actions of a tree run side by side on the slots of the jobserver Cargo
 /// hands every build script, so they and what Cargo compiles beside this script
 /// share the machine as Cargo's own jobs do.
+///
+/// Both what the script does itself and each run it serves are done on the
+/// stack the generator states ([`crate::stack`]), which the thread of a
+/// script's `main` need not have.
 pub fn materialize_trees(trees: &[&str]) -> Result<Materialized, BuildScriptError> {
     serve_generator_runs();
+    crate::stack::run(|| write_trees(trees))
+}
+
+/// What [`materialize_trees`] does once this process is known to be the build
+/// and no run of the generator.
+fn write_trees(trees: &[&str]) -> Result<Materialized, BuildScriptError> {
     let jobs = Jobs::of_environment(NonZeroUsize::MIN);
     let manifest_dir = build_variable("CARGO_MANIFEST_DIR")?;
     let out_dir = build_variable("OUT_DIR")?;

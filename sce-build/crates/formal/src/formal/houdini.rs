@@ -352,7 +352,7 @@ fn decided(
     let answers: Mutex<BTreeMap<usize, Result<Answer, FormalError>>> = Mutex::new(BTreeMap::new());
     std::thread::scope(|scope| {
         for _ in 0..jobs.get().min(asked.len()) {
-            scope.spawn(|| loop {
+            crate::stack::spawn_scoped(scope, || loop {
                 let at = next.fetch_add(1, Ordering::SeqCst);
                 let Some(&(obligation, checked)) = asked.get(at) else {
                     break;

@@ -18,6 +18,7 @@
 
 use clap::{Parser, Subcommand, ValueEnum};
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock, PoisonError};
@@ -5608,7 +5609,7 @@ struct OrchestrateArgs {
 
 /// Recover `--error-format` from the raw argument vector.
 ///
-/// Needed only on the parse-failure path: when [`Cli::try_parse`]
+/// Needed only on the parse-failure path: when [`Cli::try_parse_from`]
 /// fails there is no parsed `--error-format` to read, yet the failure
 /// still has to be rendered in the format the caller asked for. A
 /// caller that mistyped the format flag itself falls back to human,
@@ -5645,8 +5646,8 @@ fn peek_error_format<I: IntoIterator<Item = String>>(args: I) -> ErrorFormat {
 /// `--help` and `--version` keep clap's behaviour exactly — they are
 /// successful requests for output, not failures, and they leave
 /// through clap's own writer on stdout with status 0.
-fn parse_cli() -> Cli {
-    match Cli::try_parse() {
+fn parse_cli(arguments: &[OsString]) -> Cli {
+    match Cli::try_parse_from(arguments) {
         Ok(cli) => cli,
         Err(err) => {
             use clap::error::ErrorKind;
@@ -5656,7 +5657,11 @@ fn parse_cli() -> Cli {
             ) {
                 err.exit();
             }
-            let _ = ERROR_FORMAT.set(peek_error_format(std::env::args()));
+            let _ = ERROR_FORMAT.set(peek_error_format(
+                arguments
+                    .iter()
+                    .map(|argument| argument.to_string_lossy().into_owned()),
+            ));
             // `render()` is the message without clap's ANSI styling —
             // §7 forbids escapes in JSON mode, and a human-mode reader
             // gains nothing from colour it did not ask for.
@@ -5671,8 +5676,22 @@ fn parse_cli() -> Cli {
 /// does: parse them, run the command they name, and leave through the exit
 /// statuses of `SCE_ERROR_CONTRACT.md` §6. A command that fails exits the
 /// process with its status; one that succeeds returns.
+///
+/// All of it is done on the stack the generator states ([`crate::stack`]): the
+/// first thread of a program has what its platform gives it, and reading the
+/// arguments alone takes more than the 1 MiB of Windows in a build that
+/// optimises nothing.
 pub fn main() {
-    let cli = parse_cli();
+    let arguments: Vec<OsString> = std::env::args_os().collect();
+    crate::stack::run(|| run(&arguments));
+}
+
+/// What [`main`] does with the process's arguments, done with `arguments`, the
+/// program's name first, on the thread it is called on. For a caller that
+/// measures that thread (`the_generator_works_within_half_of_its_stack`):
+/// a command leaves its settings in the process, so a process runs one.
+pub fn run(arguments: &[OsString]) {
+    let cli = parse_cli(arguments);
     let error_format = cli.error_format;
     // Install the format once so every termination helper can read
     // it without plumbing through function signatures. Tests that
@@ -18596,7 +18615,7 @@ fn cmd_plan_batch(requests_path: &str, results: &str, jobs: Option<usize>) {
     let refused = AtomicUsize::new(0);
     std::thread::scope(|scope| {
         for _ in 0..jobs.min(requests.len()) {
-            scope.spawn(|| {
+            crate::stack::spawn_scoped(scope, || {
                 while let Some(request) = requests.get(next.fetch_add(1, Ordering::Relaxed)) {
                     if !answer_plan_request(&program, &results, request, dated) {
                         refused.fetch_add(1, Ordering::Relaxed);

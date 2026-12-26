@@ -608,3 +608,48 @@ generator at 1, and the trees the landing queue writes by one at 0.
 - **The template engine and the JSON reader at a higher level in a plain build.** The 450 runs of the three trees take 41 s
   more at level 0, and that is all there is to win back. Those crates would be compiled slower for everyone who builds
   the generator.
+
+## Amendment (2026-12-27): the generator states the stack it works on
+
+The amendment above took the generator to level 0 in a plain build and in every build script. A debug build gives every
+local and every temporary of a function a slot of its own, so its frames grew, and on Windows, where the first thread of
+a program has 1 MiB, `sce-codegen` ended with an overflow of its stack in every command. Linux and macOS give 8 MiB,
+and no gate before a landing runs Windows, so two hosted lanes said it afterwards.
+
+**What it takes**, measured at level 0 by painting the stack of 7,113 runs, on Linux: every generation of the trees of
+this repository, a check of every document, and documents written to nest.
+
+| what | bytes of stack |
+|---|---|
+| the command line, in every command and before a document is opened | 2,662,335 |
+| the deepest generation or check of a document of the tree | the same: none passed it |
+| each `<sce:if>` within another | 122,416 |
+| each `<state>` within another | 51,712 |
+| each parenthesis within another | about 45,600 |
+
+The stack of 161 generations and 425 checks was not read, those that ended through `exit`.
+
+**Decision.** How deep the generator goes is its own affair, and no platform decides it. Its work is done on threads
+that have `stack::BYTES`, 256 MiB, on every system (`sce_build::stack`): each command of `sce-codegen`, what the
+library does for a build script, and every thread the generator starts beside its first. A document that nests 256 deep,
+with an expression as deep within, needs about 46 MB by the figures above, so the number is more than five times the
+need. It is address space, and a system gives a page when it is written; one that counts promised memory in full
+(`vm.overcommit_memory=2`) counts all of it for each thread.
+
+**What holds it.** `the_generator_works_within_half_of_its_stack`: the command line and such a document take less than
+half; every thread the generator starts states its size; every build script of the workspace that calls the library does
+it on such a thread; and the program works where its first thread has half of what its command line takes, which is red
+at any level if `main` does its work where it stands.
+
+**What it does not hold.**
+
+- The C interface and the WASM build work on the stack of their caller.
+- No limit refuses a document that nests deeper than 256, so one deep enough still reaches the end of this stack.
+
+**What was not taken.**
+
+- **The former level.** The frames of level 1 fit 1 MiB today and nothing would say when they no longer do.
+- **A larger first thread, by a flag of the linker.** It would hold for `sce-codegen` where this repository builds it,
+  and not for the build script of a consumer.
+- **A stack that grows as it is used** (the crate `stacker`). It puts a check into each function that recurses, and one
+  that is missed is found by a document. It also needs a compiler of assembler wherever the generator is built.
