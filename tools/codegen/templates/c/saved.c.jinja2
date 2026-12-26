@@ -1595,7 +1595,7 @@ SCE_SM_FN static bool {{ _t }}_saved_judge_session(const sce_saved_session_t *s,
 /* Every variable of `sm`, by its id with its value in the saved form, in
    document order, as one object: what a saved state holds of the variables, and
    what a run trace says of them once a step is over (docs/adr/0156, D17). */
-void {{ _t }}_save_variables(const {{ _t }}_t *sm, sce_jw_t *w) {
+SCE_SM_FN void {{ _t }}_save_variables(const {{ _t }}_t *sm, sce_jw_t *w) {
 {% if not static_fields %}
     (void)sm;
 {% endif %}
@@ -1609,7 +1609,7 @@ void {{ _t }}_save_variables(const {{ _t }}_t *sm, sce_jw_t *w) {
 
 /* docs/adr/0156, D17: the variables a run trace says once a step is over, as the
    writer of its steps takes them (`sce/trace_json.h`). */
-void {{ _t }}_trace_datamodel(sce_jw_t *w, const void *machine) {
+SCE_SM_FN void {{ _t }}_trace_datamodel(sce_jw_t *w, const void *machine) {
     {{ _t }}_save_variables((const {{ _t }}_t *)machine, w);
 }
 
@@ -1667,7 +1667,7 @@ SCE_SM_FN static bool {{ _t }}_save_session(const {{ _t }}_t *sm, bool root, int
 
 /* A child's members: a child holds its root's incarnation, which the text holds at the root
    alone (docs/adr/0150, D6). */
-bool {{ _t }}_save_members(const {{ _t }}_t *sm, int64_t wall_now_ms, sce_jw_t *w, sce_saved_error_t *err) {
+SCE_SM_FN bool {{ _t }}_save_members(const {{ _t }}_t *sm, int64_t wall_now_ms, sce_jw_t *w, sce_saved_error_t *err) {
     return {{ _t }}_save_session(sm, false, wall_now_ms, w, err);
 }
 
@@ -2074,7 +2074,7 @@ SCE_SM_FN static bool {{ _t }}_save_session(const {{ _t }}_t *sm, bool root, int
     return true;
 }
 
-bool {{ _t }}_save(const {{ _t }}_t *sm, int64_t wall_now_ms, char *buf, size_t cap, size_t *len,
+SCE_SM_FN bool {{ _t }}_save(const {{ _t }}_t *sm, int64_t wall_now_ms, char *buf, size_t cap, size_t *len,
                    sce_saved_error_t *err) {
     sce_jw_t w;
     sce_jw_init(&w, buf, cap);
@@ -2162,14 +2162,14 @@ SCE_SM_FN static bool {{ _t }}_saved_apply({{ _t }}_t *sm, const sce_saved_sessi
     return true;
 }
 
-bool {{ _t }}_judge_members(sce_jv_t members, int form{% if saved_maps.judges %}, {{ _t }}_saved_check_t *check{% endif %}, sce_saved_error_t *err) {
+SCE_SM_FN bool {{ _t }}_judge_members(sce_jv_t members, int form{% if saved_maps.judges %}, {{ _t }}_saved_check_t *check{% endif %}, sce_saved_error_t *err) {
     sce_saved_session_t session;
     {{ _t }}_saved_judged_t judged;
     return sce_saved_session_read(members, form, &session, err) &&
            {{ _t }}_saved_judge_session(&session, &judged{% if saved_maps.judges %}, check{% endif %}, err);
 }
 
-bool {{ _t }}_resume({{ _t }}_t *sm, sce_jv_t members, int form, int64_t wall_now_ms, sce_saved_error_t *err) {
+SCE_SM_FN bool {{ _t }}_resume({{ _t }}_t *sm, sce_jv_t members, int form, int64_t wall_now_ms, sce_saved_error_t *err) {
     sce_saved_session_t session;
     {{ _t }}_saved_judged_t judged;
     if (sm == NULL) {
@@ -2182,7 +2182,7 @@ bool {{ _t }}_resume({{ _t }}_t *sm, sce_jv_t members, int form, int64_t wall_no
     return {{ _t }}_saved_apply(sm, &session, &judged, wall_now_ms, err);
 }
 
-bool {{ _t }}_judge(const char *text, size_t len{% if saved_maps.judges %}, {{ _t }}_saved_check_t *check{% endif %}, sce_saved_error_t *err) {
+SCE_SM_FN bool {{ _t }}_judge(const char *text, size_t len{% if saved_maps.judges %}, {{ _t }}_saved_check_t *check{% endif %}, sce_saved_error_t *err) {
     sce_saved_session_t session;
     {{ _t }}_saved_judged_t judged;
 {% if saved_maps.judges %}
@@ -2193,7 +2193,7 @@ bool {{ _t }}_judge(const char *text, size_t len{% if saved_maps.judges %}, {{ _
     return sce_saved_read(text, len, &session, err) && {{ _t }}_saved_judge_session(&session, &judged{% if saved_maps.judges %}, check{% endif %}, err);
 }
 
-bool {{ _t }}_restore({{ _t }}_t *sm, const char *text, size_t len, int64_t wall_now_ms{% if saved_restore_args %},
+SCE_SM_FN bool {{ _t }}_restore({{ _t }}_t *sm, const char *text, size_t len, int64_t wall_now_ms{% if saved_restore_args %},
                       const {{ _t }}_restore_args_t *args{% endif %}{% if saved_maps.seed %}, sce_map_seed_t map_seed{% endif %}{% if deployment %}, const {{ _t }}_deployment_t *deployment{% endif %}, sce_saved_error_t *err) {
     sce_saved_session_t session;
     {{ _t }}_saved_judged_t judged;

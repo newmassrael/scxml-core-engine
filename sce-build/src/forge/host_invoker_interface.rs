@@ -1874,7 +1874,7 @@ what the operation answered. A text is borrowed from the answer for the delivery
 typedef struct {tag}_s {{\n{fields}}} {name};\n\n\
 /* The JSON `done.invoke.{id}` carries `result` as, into `out` of `cap` bytes;\n   \
 false when it does not fit. */\n\
-static bool {wire}(const {name} *result, char *out, size_t cap) {{\n\
+SCE_SM_FN static bool {wire}(const {name} *result, char *out, size_t cap) {{\n\
 {body}    return true;\n}}\n\n",
         id = invoke.invoke_id,
         tag = name.trim_end_matches("_t"),
@@ -2019,7 +2019,7 @@ typedef struct {stem}_s {{\n{fields}}} {name};\n\n",
                 defs.push_str(&format!(
                     "/* The JSON `done.invoke.{id}` carries `result` as, into `out` of `cap` bytes;\n   \
 false when it does not fit. */\n\
-static bool {stem}_wire(const {name} *result, char *out, size_t cap) {{\n\
+SCE_SM_FN static bool {stem}_wire(const {name} *result, char *out, size_t cap) {{\n\
 {body}    return true;\n}}\n\n",
                     id = invoke.invoke_id,
                 ));
@@ -2129,7 +2129,7 @@ refused the same way (false), as is a record too long for {data_len}. */\n\
 bool {complete}({sm}_t *sm, uint64_t token, const {result_stem}_t *result);\n\n"
                 ));
                 defs.push_str(&format!(
-                    "bool {complete}({sm}_t *sm, uint64_t token, const {result_stem}_t *result) {{\n    \
+                    "SCE_SM_FN bool {complete}({sm}_t *sm, uint64_t token, const {result_stem}_t *result) {{\n    \
 /* sce-scratch-activity: result */\n    \
 /* docs/adr/0086, section 8.5 (d): written into the machine's scratch. */\n    \
 if (sm == NULL || !{result_stem}_wire(result, sm->scratch.result, sizeof(sm->scratch.result))) {{\n        \
@@ -2163,11 +2163,11 @@ refuses it. */\n\
 bool {register}(sce_host_invoker_registry_t *registry, const {table} *invoker);\n\n"
         ));
         defs.push_str(&format!(
-            "static void {stem}_adapter(void *user_data, const sce_host_invoke_event_t *event,\n        \
+            "SCE_SM_FN static void {stem}_adapter(void *user_data, const sce_host_invoke_event_t *event,\n        \
 sce_host_invoke_response_t *out) {{\n    \
 const {table} *invoker = (const {table} *)user_data;\n    \
 if (event->phase == SCE_HOST_INVOKE_START) {{\n{start_arms}    }} else {{\n{cancel_arms}    }}\n{rest}}}\n\n\
-bool {register}(sce_host_invoker_registry_t *registry, const {table} *invoker) {{\n    \
+SCE_SM_FN bool {register}(sce_host_invoker_registry_t *registry, const {table} *invoker) {{\n    \
 if (invoker == NULL) {{\n        return false;\n    }}\n    \
 return sce_host_invoker_register(registry, \"{invoke_type}\", {stem}_adapter, (void *)invoker);\n}}\n\n"
         ));

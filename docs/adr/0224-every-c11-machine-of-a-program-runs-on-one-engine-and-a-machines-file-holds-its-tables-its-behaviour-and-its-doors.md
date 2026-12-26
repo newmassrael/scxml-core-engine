@@ -236,7 +236,8 @@ table (`sce_loop_ops_t`) and its layout (`sce_loop_layout_t`), both `static cons
   started by its parent (`_invoked_enter`, `_init_with_parent`) opens its turn and enters on its own side, since
   the parent's loop drives its macrosteps.
 - **A section attribute.** A machine deployed with `platform.c11_section_attribute.class` keeps every function of
-  its own in that section (`SCE_SM_FN`), its loop hooks among them; the loop itself, now the engine's, is where the
+  its own in that section (`SCE_SM_FN`), its loop hooks among them, and the ones its header defines inline
+  (`<MACHINE>_SM_FN`) in whichever unit a compiler emits one; the loop itself, now the engine's, is where the
   engine's units are, the default section, as the procedures of section 2 already were.
 
 A document of the compiled class prints its walk a second time (ADR 0168): that form names its own `step`, `exit_run`

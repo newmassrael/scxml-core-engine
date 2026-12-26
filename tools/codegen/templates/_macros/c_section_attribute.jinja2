@@ -5,8 +5,23 @@
     The C11 section attribute prefix of every statechart function a machine's
     translation units define: its own source (`c/state_machine.c.jinja2`) and its
     saved unit (`c/saved.c.jinja2`, docs/adr/0110, D2). One text for both, so a
-    deployment that places the machine in a section places all of it there.
+    deployment that places the machine in a section places all of it there. The
+    functions the machine's header defines inline are placed there too, by the
+    macro `define_inline` names.
 #}
+{# `name` as the section the deployment places the machine in, spelled as the
+   compiler that runs spells it; nothing where the deployment names none. #}
+{% macro placement(model, name) -%}
+{% if model.c11_section_attribute_class %}
+#if defined(__IAR_SYSTEMS_ICC__)
+#define {{ name }} _Pragma("location=\"{{ model.c11_section_attribute_class }}\"")
+#else
+#define {{ name }} __attribute__((section("{{ model.c11_section_attribute_class }}")))
+#endif
+{% else %}
+#define {{ name }}
+{% endif %}
+{%- endmacro %}
 {% macro define(model) -%}
 /* SCE Protocol-Synthesis RFC §5.2 — C11 section attribute prefix
    for every statechart function definition emitted below. When
@@ -38,14 +53,22 @@
    One generated file therefore builds under either family with no
    regeneration and no configuration change. */
 #ifndef SCE_SM_FN
-{% if model.c11_section_attribute_class %}
-#if defined(__IAR_SYSTEMS_ICC__)
-#define SCE_SM_FN _Pragma("location=\"{{ model.c11_section_attribute_class }}\"")
-#else
-#define SCE_SM_FN __attribute__((section("{{ model.c11_section_attribute_class }}")))
+{{ placement(model, 'SCE_SM_FN') -}}
 #endif
-{% else %}
-#define SCE_SM_FN
-{% endif %}
+{%- endmacro %}
+
+{# `name`, the prefix of every function the machine's header defines inline.
+   A name of the machine's own and not `SCE_SM_FN`: a parent's unit includes
+   its children's headers, and a host's unit those of every machine it runs, so
+   one name would place them all where the first of them stands. #}
+{% macro define_inline(model, name) -%}
+/* Where the functions this header defines inline are placed. A compiler is free
+   to emit one as a function of its own in each unit that calls it, so each is
+   placed in the section this machine's own unit is (`SCE_SM_FN` there), and an
+   `SCE_SM_FN` given before this header places both. */
+#ifdef SCE_SM_FN
+#define {{ name }} SCE_SM_FN
+#else
+{{ placement(model, name) -}}
 #endif
 {%- endmacro %}

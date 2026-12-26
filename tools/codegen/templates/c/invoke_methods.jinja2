@@ -374,7 +374,7 @@
    regular external queue, which the macrostep evaluates against every
    transition's matcher (W3C SCXML 3.13). The empty NULL-guard handles
    defensive callers — production children always pass a valid name. #}
-static void {{ csym_prefix }}{{ model.name }}_dispatch_external_by_name(void *opaque, const char *name, const char *invoke_id, const char *sender, const char *event_data) {
+SCE_SM_FN static void {{ csym_prefix }}{{ model.name }}_dispatch_external_by_name(void *opaque, const char *name, const char *invoke_id, const char *sender, const char *event_data) {
     if (opaque == NULL || name == NULL) {
         return;
     }
@@ -431,7 +431,7 @@ static void {{ csym_prefix }}{{ model.name }}_dispatch_external_by_name(void *op
    the parent (`<send target="#_parent">`) — and the parent→child tick
    loop those children require to reach final asynchronously — is the
    surface the next lift phase extends here. #}
-static void {{ csym_prefix }}{{ model.name }}_execute_pending_invokes({{ csym_prefix }}{{ model.name }}_t *sm) {
+SCE_SM_FN static void {{ csym_prefix }}{{ model.name }}_execute_pending_invokes({{ csym_prefix }}{{ model.name }}_t *sm) {
     if (sm->pending_invokes.count == 0) {
         return;
     }
@@ -1268,7 +1268,7 @@ sce_copy_bounded_id(_done_evt.name, "done.invoke.{{ invoke_info.invoke_id | esca
    so any sends the child raises during its own step (`<send target=
    "#_parent">` from a transition body) land on the parent's external
    queue in time for the next macrostep iteration to dequeue them. #}
-static void {{ csym_prefix }}{{ model.name }}_drive_active_children({{ csym_prefix }}{{ model.name }}_t *sm) {
+SCE_SM_FN static void {{ csym_prefix }}{{ model.name }}_drive_active_children({{ csym_prefix }}{{ model.name }}_t *sm) {
     {% for state_id, state in model.states | dictsort %}
     {% for invoke_info in state.invokes | hybrid %}
     /* W3C SCXML 6.4 (test216/530): hybrid stub children always reach
@@ -1378,7 +1378,7 @@ sce_copy_bounded_id(_done_evt.name, "done.invoke.{{ invoke_info.invoke_id | esca
 {# ── destroy_active_children ──────────────────────────────────────────
    Called from `_destroy` to reclaim any children still active.
    Idempotent on already-destroyed children (active flag gate). #}
-static void {{ csym_prefix }}{{ model.name }}_destroy_active_children({{ csym_prefix }}{{ model.name }}_t *sm) {
+SCE_SM_FN static void {{ csym_prefix }}{{ model.name }}_destroy_active_children({{ csym_prefix }}{{ model.name }}_t *sm) {
     {% for state_id, state in model.states | dictsort %}
     {% for invoke_info in state.invokes | scxml %}
     if (sm->active_child_{{ invoke_info.field_suffix }}) {

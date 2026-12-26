@@ -29,6 +29,7 @@
 //      application on C11 itself is exercised below (`SCE_SM_FN`
 //      emission).
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
 
@@ -77,13 +78,15 @@ const FIXTURE_DRIVER_MISSING: &str = r#"<?xml version="1.0"?>
 /// cross-TU symbol verification stays the C compiler's job.
 const DRIVER_HEADER_BODY: &str = "/* section-driver test header */\n";
 
-fn template_dir() -> PathBuf {
+fn repository() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
-        .unwrap()
-        .join("tools")
-        .join("codegen")
-        .join("templates")
+        .expect("sce-build has a parent")
+        .to_path_buf()
+}
+
+fn template_dir() -> PathBuf {
+    repository().join("tools/codegen/templates")
 }
 
 fn write_scxml(tmp: &tempfile::TempDir, scxml: &str) -> PathBuf {
@@ -290,28 +293,35 @@ topology:
 
 // ── IAR toolchain arm ────────────────────────────────────────────
 
-/// Compile the emitted translation unit and report every `FUNC` symbol
-/// that did not land in `expect_section`. Returns `None` when no C
-/// compiler is available.
-fn funcs_outside_section(files: &[(String, String)], expect_section: &str) -> Option<Vec<String>> {
+/// Compile the translation unit `unit` of the emitted `files`, with
+/// `flags` beside the ones every unit is compiled with, and name each
+/// `FUNC` symbol of the object with the section it stands in. Returns
+/// `None` when no C compiler is available.
+fn sections_of_functions(
+    files: &[(String, String)],
+    unit: &str,
+    flags: &[&str],
+) -> Option<Vec<(String, String)>> {
     use std::process::Command;
     let cc = resolve("gcc").or_else(|| resolve("cc"))?;
     let readelf = resolve("readelf")?;
 
     let tmp = tempfile::TempDir::new().unwrap();
-    let src = write_unit(tmp.path(), files);
+    write_unit(tmp.path(), files);
     let obj = tmp.path().join("unit.o");
-    let runtime_inc = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .join("backends/c/runtime/include");
     let out = Command::new(&cc)
         .args(["-std=c11", "-c"])
+        .args(flags)
         .arg("-I")
-        .arg(&runtime_inc)
+        .arg(repository().join("backends/c/runtime/include"))
+        .arg("-I")
+        .arg(repository().join("backends/c/forge-runtime/include"))
+        // The engine a document with a script in it runs on.
+        .arg("-I")
+        .arg(repository().join("third_party/lua/src"))
         .arg("-I")
         .arg(tmp.path())
-        .arg(&src)
+        .arg(tmp.path().join(unit))
         .arg("-o")
         .arg(&obj)
         .output()
@@ -322,34 +332,49 @@ fn funcs_outside_section(files: &[(String, String)], expect_section: &str) -> Op
         String::from_utf8_lossy(&out.stderr)
     );
 
-    let sections = Command::new(&readelf)
-        .args(["-SW"])
-        .arg(&obj)
-        .output()
-        .expect("readelf -SW");
-    let sections = String::from_utf8_lossy(&sections.stdout).into_owned();
-    let idx = sections
-        .lines()
-        .find(|l| l.contains(expect_section))
-        .and_then(|l| l.split(']').next())
-        .and_then(|l| l.rsplit('[').next())
-        .map(|n| n.trim().to_string())
-        .unwrap_or_else(|| panic!("no `{expect_section}` section in the object file:\n{sections}"));
+    let listed = |flag: &str| {
+        let out = Command::new(&readelf)
+            .arg(flag)
+            .arg(&obj)
+            .output()
+            .expect("run readelf");
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    // `[ 4] .app_code  PROGBITS ...`: a section's number, and its name.
+    let sections = listed("-SW");
+    let section = |number: &str| {
+        sections
+            .lines()
+            .filter_map(|line| line.split_once('[')?.1.split_once(']'))
+            .find(|(n, _)| n.trim() == number)
+            .and_then(|(_, rest)| rest.split_whitespace().next())
+            .map_or_else(|| format!("section {number}"), str::to_string)
+    };
+    Some(
+        listed("-sW")
+            .lines()
+            .map(|line| line.split_whitespace().collect::<Vec<&str>>())
+            .filter(|f| f.len() >= 8 && f[3] == "FUNC")
+            .map(|f| (f[7].to_string(), section(f[6])))
+            .collect(),
+    )
+}
 
-    let syms = Command::new(&readelf)
-        .args(["-sW"])
-        .arg(&obj)
-        .output()
-        .expect("readelf -sW");
-    let syms = String::from_utf8_lossy(&syms.stdout).into_owned();
-    let mut escaped = Vec::new();
-    for line in syms.lines() {
-        let f: Vec<&str> = line.split_whitespace().collect();
-        if f.len() >= 8 && f[3] == "FUNC" && f[6] != idx {
-            escaped.push(f[7].to_string());
-        }
-    }
-    Some(escaped)
+/// Every `FUNC` symbol of the emitted translation unit that did not land in
+/// `expect_section`. Returns `None` when no C compiler is available.
+fn funcs_outside_section(files: &[(String, String)], expect_section: &str) -> Option<Vec<String>> {
+    let placed = sections_of_functions(files, "round_f_alpha_sm.c", &[])?;
+    assert!(
+        placed.iter().any(|(_, section)| section == expect_section),
+        "no function stands in `{expect_section}`: {placed:?}"
+    );
+    Some(
+        placed
+            .into_iter()
+            .filter(|(_, section)| section != expect_section)
+            .map(|(name, _)| name)
+            .collect(),
+    )
 }
 
 /// Locate a toolchain binary, searching past `PATH` into the versioned
@@ -477,6 +502,262 @@ fn every_emitted_statechart_function_lands_in_the_declared_section() {
         ours.is_empty(),
         "these emitted statechart functions are outside `.app_code`: {ours:?}"
     );
+}
+
+#[test]
+fn a_function_a_machines_header_defines_inline_lands_in_the_machines_section() {
+    // A door a deployment pays for only where it is called is defined in the
+    // header, and which units emit one as a function of its own is the
+    // compiler's choice, made anew at each level of optimisation. Kept whole
+    // here (`-fkeep-inline-functions`), so every one is judged and not those
+    // the machine's own unit happens to call.
+    let files = render_c11_with_section_files(".app_code");
+    let Some(placed) =
+        sections_of_functions(&files, "round_f_alpha_sm.c", &["-fkeep-inline-functions"])
+    else {
+        eprintln!("SKIP: no gcc/readelf on PATH");
+        return;
+    };
+    let ours: Vec<&(String, String)> = placed
+        .iter()
+        .filter(|(name, _)| name.starts_with("round_f_alpha_"))
+        .collect();
+    for door in [
+        "round_f_alpha_incarnation",
+        "round_f_alpha_hold_incarnation",
+        "round_f_alpha_init_with_session_id",
+        "round_f_alpha_raise_platform_event",
+    ] {
+        assert!(
+            ours.iter().any(|(name, _)| name == door),
+            "`{door}` is not kept, so this judges less than it says: {ours:?}"
+        );
+    }
+    let escaped: Vec<&&(String, String)> = ours
+        .iter()
+        .filter(|(_, section)| section != ".app_code")
+        .collect();
+    assert!(
+        escaped.is_empty(),
+        "these functions of the machine's header are outside `.app_code`: {escaped:?}"
+    );
+}
+
+/// A machine that runs `round_f_beta` as its child, so its unit includes the
+/// child's header and calls the doors that header defines.
+const FIXTURE_PARENT: &str = r#"<?xml version="1.0"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0"
+       initial="s1" datamodel="ecmascript" name="round_f_alpha">
+  <state id="s1">
+    <invoke id="kid" type="scxml" src="round_f_beta.scxml"/>
+    <transition event="done.invoke.kid" target="s2"/>
+  </state>
+  <final id="s2"/>
+</scxml>
+"#;
+
+const FIXTURE_CHILD: &str = r#"<?xml version="1.0"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0"
+       initial="b1" datamodel="ecmascript" name="round_f_beta">
+  <final id="b1"/>
+</scxml>
+"#;
+
+#[test]
+fn a_child_machines_function_stands_in_the_childs_section_in_its_parents_unit() {
+    // The parent's unit includes the child's header, and the deployment placed
+    // the two machines in two sections: a door that header defines is the
+    // child's, whichever unit it is emitted into, and what the parent runs its
+    // children by is the parent's.
+    let tmp = tempfile::TempDir::new().unwrap();
+    let parent = write_scxml(&tmp, FIXTURE_PARENT);
+    let child = tmp.path().join("round_f_beta.scxml");
+    fs::write(&child, FIXTURE_CHILD).unwrap();
+    let mut files = Vec::new();
+    for (document, class) in [(&parent, ".alpha_code"), (&child, ".beta_code")] {
+        let out = sce_build::compile_scxml_lang_typed_with_section(
+            document.to_str().unwrap(),
+            &template_dir(),
+            Language::C11,
+            None,
+            Some(class),
+            &sce_build::generator::StatechartCodegenOptions::default(),
+        )
+        .expect("C11 codegen succeeds");
+        files.extend(out.files);
+    }
+    let Some(placed) =
+        sections_of_functions(&files, "round_f_alpha_sm.c", &["-fkeep-inline-functions"])
+    else {
+        eprintln!("SKIP: no gcc/readelf on PATH");
+        return;
+    };
+    for function in [
+        "round_f_beta_hold_incarnation",
+        "round_f_alpha_hold_incarnation",
+        "round_f_alpha_execute_pending_invokes",
+        "round_f_alpha_drive_active_children",
+        "round_f_alpha_destroy_active_children",
+    ] {
+        assert!(
+            placed.iter().any(|(name, _)| name == function),
+            "the parent's unit defines no `{function}`: {placed:?}"
+        );
+    }
+    let misplaced: Vec<&(String, String)> = functions_of_machines(&files, &placed)
+        .into_iter()
+        .filter(|(name, section)| {
+            let owners = if name.starts_with("round_f_beta_") {
+                ".beta_code"
+            } else {
+                ".alpha_code"
+            };
+            section != owners
+        })
+        .collect();
+    assert!(
+        misplaced.is_empty(),
+        "these stand outside the section of the machine they are of: {misplaced:?}"
+    );
+}
+
+/// The functions of `placed`, the ones a unit of `files` defines, that are a
+/// machine's. Not the runtime's, whose headers name theirs `sce_*` and those of
+/// the enum generated into them `error_reason_*`. And not a value type's or an
+/// algorithm's, which `files` write `static inline` with no machine's placement
+/// (a value's constructor, its saved form, the adapter of a call): a unit holds
+/// the ones it uses, so no machine's section is theirs.
+fn functions_of_machines<'p>(
+    files: &[(String, String)],
+    placed: &'p [(String, String)],
+) -> Vec<&'p (String, String)> {
+    let of_values: BTreeSet<&str> = files
+        .iter()
+        .flat_map(|(_, text)| text.lines())
+        .filter_map(|line| line.split_once("static inline "))
+        .filter(|(before, _)| !before.contains("_SM_FN"))
+        .filter_map(|(_, declared)| declared.split_once('('))
+        .filter_map(|(declared, _)| declared.rsplit([' ', '*']).next())
+        .collect();
+    placed
+        .iter()
+        .filter(|(name, _)| {
+            !name.starts_with("sce_")
+                && !name.starts_with("error_reason_")
+                && !of_values.contains(name.as_str())
+        })
+        .collect()
+}
+
+#[test]
+fn every_function_a_machines_units_define_lands_in_its_section() {
+    // What a machine's units define beside its states and its doors is printed
+    // away from the templates that print those: the readers and the holders of
+    // its events' data, the holds of a slot lent on, the host's half of a typed
+    // `<invoke>`, the completion of a seam's call, and the saved unit's doors.
+    // Each document is one that has them, and each function named is one only
+    // that part defines, so a document that lost the part is seen.
+    let placed_there = "-DSCE_SM_FN=__attribute__((section(\".app_code\")))";
+    let options = ForgeCompileOptions {
+        host_invoker_types: vec!["x-sce-host".to_string()],
+        ..ForgeCompileOptions::default()
+    };
+    let cases: [(&str, &[&str], &str, &[&str]); 5] = [
+        (
+            "sce-build/tests/fixtures/event_schema/statechart_cross_state_guard.scxml",
+            &[],
+            "statechart_cross_state_guard_sm.c",
+            &[
+                "statechart_cross_state_guard_lift_job_completed",
+                "statechart_cross_state_guard_lift_payload",
+                "statechart_cross_state_guard_event_data_of",
+                "statechart_cross_state_guard_payload_keep",
+                "statechart_cross_state_guard_admit_job_completed",
+                "statechart_cross_state_guard_admit_lent",
+                "statechart_cross_state_guard_close_lend",
+            ],
+        ),
+        (
+            "tests/forge/conformance/link_events/link_events_gate.scxml",
+            &[],
+            "link_events_gate_sm.c",
+            &[
+                "link_events_gate_payload_lent",
+                "link_events_gate_data_lent_take",
+                "link_events_gate_data_lent_release",
+                "link_events_gate_payload_lent_end",
+            ],
+        ),
+        (
+            "sce-build/tests/fixtures/host_processor/statechart_host_invoker.scxml",
+            &[],
+            "statechart_host_invoker_sm.c",
+            &[
+                "statechart_host_invoker_invoke_perm_result_wire",
+                "statechart_host_invoker_complete_invoke_perm",
+                "statechart_host_invoker_invoker_of_x_sce_host_adapter",
+                "statechart_host_invoker_register_invoker_of_x_sce_host",
+                "statechart_host_invoker_execute_pending_invokes",
+                "statechart_host_invoker_machine_process_event",
+            ],
+        ),
+        (
+            "backends/rust/seam-conformance/documents/shop.scxml",
+            &["backends/rust/seam-conformance/documents/stock.scxml"],
+            "shop_sm.c",
+            &["shop_invoke_reserve_result_wire"],
+        ),
+        (
+            "backends/rust/seam-conformance/documents/shop.scxml",
+            &["backends/rust/seam-conformance/documents/stock.scxml"],
+            "shop_saved.c",
+            &[
+                "shop_save_variables",
+                "shop_trace_datamodel",
+                "shop_save_members",
+                "shop_save",
+                "shop_judge_members",
+                "shop_resume",
+                "shop_judge",
+                "shop_restore",
+            ],
+        ),
+    ];
+    for (document, imports, unit, defined) in cases {
+        let document = repository().join(document);
+        let imports: Vec<PathBuf> = imports.iter().map(|i| repository().join(i)).collect();
+        let files: Vec<(String, String)> = sce_build::compile_scxml_with_imports(
+            &[&document],
+            &imports.iter().map(PathBuf::as_path).collect::<Vec<_>>(),
+            &template_dir(),
+            Language::C11,
+            &options,
+            None,
+        )
+        .unwrap_or_else(|e| panic!("C11 codegen of {}: {e}", document.display()))
+        .into_iter()
+        .flat_map(|(_, out)| out.files)
+        .collect();
+        let flags = [placed_there, "-fkeep-inline-functions"];
+        let Some(placed) = sections_of_functions(&files, unit, &flags) else {
+            eprintln!("SKIP: no gcc/readelf on PATH");
+            return;
+        };
+        for function in defined {
+            assert!(
+                placed.iter().any(|(name, _)| name == function),
+                "{unit} defines no `{function}`, so this judges less than it says: {placed:?}"
+            );
+        }
+        let escaped: Vec<&(String, String)> = functions_of_machines(&files, &placed)
+            .into_iter()
+            .filter(|(_, section)| section != ".app_code")
+            .collect();
+        assert!(
+            escaped.is_empty(),
+            "these functions of {unit} are outside `.app_code`: {escaped:?}"
+        );
+    }
 }
 
 #[test]
