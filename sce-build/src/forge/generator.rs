@@ -66262,7 +66262,7 @@ impl<'a> AlgorithmTypes<'a> {
 
 /// The bound the text the algorithm `m` returns states. The parser refuses a
 /// return of a text that states none, so its absence here is a defect.
-fn returned_text_bound(m: &AlgorithmModel) -> Result<u32, GenerateError> {
+pub(crate) fn returned_text_bound(m: &AlgorithmModel) -> Result<u32, GenerateError> {
     m.signature.returns_max_size().ok_or_else(|| {
         GenerateError::InvalidConfig(format!(
             "algorithm '{}' returns a text that states no bound — the parser \

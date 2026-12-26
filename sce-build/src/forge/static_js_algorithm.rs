@@ -86,7 +86,8 @@
 //!
 //! A failure is a throw. A `may-fail` algorithm's checked operation, a text it
 //! stores in a local past the bound of the local's type among them, throws from
-//! the library, a `<sce:require>` throws where its condition does not hold, a
+//! the library, a text returned past the bound of the return's type throws from
+//! it whatever the algorithm declares (docs/adr/0184, D1), a `<sce:require>` throws where its condition does not hold, a
 //! call of an algorithm that fails throws through the caller, and the
 //! expression of the statechart that called the algorithm fails as it does for
 //! an overflow of its own: the statement is skipped, the guard is false, and
@@ -99,9 +100,9 @@ use crate::forge::error::{ForgeError, GenerateError};
 use crate::forge::expr::{self, ExprTarget};
 use crate::forge::expression_site::ExpressionSite;
 use crate::forge::generator::{
-    judge_text_write, judge_whole_list_call, whole_list_call, whole_list_call_arguments,
-    AlgorithmTypes, ImportContext, RecordField, RecordImport, TextRefusal, TextSource,
-    TEXT_WRITE_SOURCES,
+    judge_text_write, judge_whole_list_call, returned_text_bound, whole_list_call,
+    whole_list_call_arguments, AlgorithmTypes, ImportContext, RecordField, RecordImport,
+    TextRefusal, TextSource, TEXT_WRITE_SOURCES,
 };
 use crate::forge::model::{
     is_buffer_local, AlgorithmBinding, AlgorithmConstType, AlgorithmModel, AlgorithmStmt,
@@ -504,6 +505,10 @@ struct Body<'a> {
     ctx: &'a TypeCtx<'a>,
     renames: &'a HashMap<&'a str, &'a str>,
     return_ty: InferredType,
+    /// The bound of the text the algorithm returns, which a text returned whole
+    /// is held to where it is returned (docs/adr/0184, D1). `None` for an
+    /// algorithm that returns no text.
+    returned_bound: Option<u32>,
     imports: &'a Imports,
     /// Every record parameter, local and foreach item, by name, and the alias
     /// of the schema that types it.
@@ -1507,10 +1512,18 @@ impl Body<'_> {
                 expr: Some(expr), ..
             } => {
                 let name = expr.trim();
+                // A text buffer's appends held it to the bound the return
+                // states; any other text is held to it here.
                 if self.whole_values.contains(name) {
                     format!("return {name};")
                 } else {
-                    format!("return {};", lowered(expr, self.return_ty)?)
+                    let value = lowered(expr, self.return_ty)?;
+                    match self.returned_bound {
+                        Some(bound) => {
+                            format!("return {RUNTIME_GLOBAL}.bounded({value}, {bound});")
+                        }
+                        None => format!("return {value};"),
+                    }
                 }
             }
             AlgorithmStmt::Return { expr: None, .. } => "return;".to_string(),
@@ -1834,11 +1847,17 @@ pub(crate) fn lower(m: &AlgorithmModel, imports: &Imports) -> Result<String, For
         .map(|&(name, alias, _)| (name, alias))
         .collect();
 
+    let returned_bound = m
+        .signature
+        .returns_text()
+        .then(|| returned_text_bound(m))
+        .transpose()?;
     let body = Body {
         algorithm: &m.name,
         ctx: &ctx,
         renames: &renames,
         return_ty,
+        returned_bound,
         imports,
         records,
         optional_records,
@@ -2098,7 +2117,8 @@ mod tests {
         );
         assert_eq!(
             function,
-            "function (tag, flag) { var held = 'none'; if (flag) { held = tag; } return held; }"
+            "function (tag, flag) { var held = 'none'; if (flag) { held = tag; } \
+             return $SceStatic.bounded(held, 8); }"
         );
         let function = lowered(
             false,
@@ -2111,6 +2131,25 @@ mod tests {
             function,
             "function (rule) { var held = rule; return $SceStatic.utf8Length(held); }"
         );
+    }
+
+    /// A text returned whole is held to the bound the return states, whether or
+    /// not the algorithm declares `may-fail`, as every generated algorithm holds
+    /// one (docs/adr/0184, D1): the longer one throws `capacity-exceeded`. Red
+    /// where a return hands back the text as it is.
+    #[test]
+    fn a_text_returned_whole_is_held_to_the_returns_bound() {
+        for may_fail in [false, true] {
+            let function = text_buffer_lowered(
+                may_fail,
+                r#"<sce:param name="name" type="string[16]"/>"#,
+                r#"<sce:return expr="name"/>"#,
+            );
+            assert_eq!(
+                function,
+                "function (name) { return $SceStatic.bounded(name, 8); }"
+            );
+        }
     }
 
     /// A `may-fail` body checks the code point it appends, which fails
