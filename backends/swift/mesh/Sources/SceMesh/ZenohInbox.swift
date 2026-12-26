@@ -119,6 +119,12 @@ public protocol ZenohClient: AnyObject, Sendable {
 
     /// Declare a presence token on `key`: it exists for the other machines' presence subscriptions until
     /// the returned hold is undeclared or the client's session ends.
+    ///
+    /// The token is of the session it was declared on, and a client never declares it again on another. A
+    /// client whose library dials its router again by itself and declares there what it held keeps it from
+    /// doing so, and not by closing the new session once it sees it: by then the router has told every other
+    /// machine that this one is up, which it is not, since its binding is over. The other machines cannot
+    /// tell such a token from a machine that came back.
     func declarePresence(key: String) throws(ZenohClientError) -> any ZenohHold
 
     /// Publish `payload` as one put on `key`. Under congestion it must block until the put is accepted and
@@ -127,12 +133,11 @@ public protocol ZenohClient: AnyObject, Sendable {
     func put(key: String, payload: [UInt8]) throws(ZenohPutError)
 
     /// Tell the binding when the session this client holds has ended, by calling `onEnd` with the client's
-    /// own words, at most once, from a thread of the client's choosing, when the session has ended and the
-    /// client will not carry on by itself: the router went away, the link failed, or the session was closed
-    /// from outside. A client that reconnects inside itself and re-declares what it held must call it when
-    /// it loses the session, and not when it has the new one: the router ended this machine's presence token
-    /// when the session went, and a client that replays only what exists now can never learn who left in the
-    /// meantime, so the binding resyncs from scratch.
+    /// own words, at most once, from a thread of the client's choosing, when the session has ended: the
+    /// router went away, the link failed, or the session was closed from outside. Every end is told, also one
+    /// after which the same router answers again at once: the router ended this machine's presence token when
+    /// the session went, and nothing says who left before the next one, so the binding resyncs from scratch.
+    /// The client does not carry on by itself after it: a fresh session is a new client.
     ///
     /// The binding calls it first, before any declaration, so a session that ends while the binding is still
     /// being set up is not missed. A throw fails the open.

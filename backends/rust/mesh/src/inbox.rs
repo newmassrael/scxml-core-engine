@@ -172,6 +172,12 @@ pub trait ZenohClient: Send + 'static {
 
     /// Declare a presence token on `key`: it exists for the other machines' presence
     /// subscriptions until the returned holder is dropped or the client's session ends.
+    ///
+    /// The token is of the session it was declared on, and a client never declares it again on
+    /// another. A client whose library dials its router again by itself and declares there what it
+    /// held keeps it from doing so, and not by closing the new session once it sees it: by then the
+    /// router has told every other machine that this one is up, which it is not, since its binding
+    /// is over. The other machines cannot tell such a token from a machine that came back.
     fn declare_presence(&mut self, key: &str) -> Result<Held, ClientError>;
 
     /// Publish `payload` as one put on `key`. Under congestion it must block until the put is
@@ -183,13 +189,12 @@ pub trait ZenohClient: Send + 'static {
     /// client's own words.
     ///
     /// `on_end` is called at most once, from a thread of the client's choosing, when the session
-    /// has ended and the client will not carry on by itself: the router went away, the link failed,
-    /// or the session was closed from outside. A client that reconnects inside itself and
-    /// re-declares what it held must call it when it loses the session, and not when it has the new
-    /// one: the router ended this machine's presence token when the session went, and a client that
-    /// replays only what exists now can never learn who left in the meantime, so the binding
-    /// resyncs from scratch (it tells the core every peer it had ready is lost, once, and the
-    /// presence history of a fresh session announces who is still there).
+    /// has ended: the router went away, the link failed, or the session was closed from outside.
+    /// Every end is told, also one after which the same router answers again at once: the router
+    /// ended this machine's presence token when the session went, and nothing says who left before
+    /// the next one, so the binding resyncs from scratch (it tells the core every peer it had
+    /// ready is lost, once, and the presence history of a fresh session announces who is still
+    /// there). The client does not carry on by itself after it: a fresh session is a new client.
     ///
     /// The binding calls it first, before any declaration, so a session that ends while the
     /// binding is still being set up is not missed. An `Err` fails the open.
