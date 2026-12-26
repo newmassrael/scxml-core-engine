@@ -50,6 +50,7 @@ use std::process::Command;
 use sce_build::forge::codegen_matrix::emitting;
 use sce_build::forge::model::ForgeKind;
 use sce_build::generator::Language;
+use sce_build::toolchain;
 use sce_build::{compile_forge_with_imports, DocumentLabel, ForgeCompileOptions};
 
 fn resource_dir() -> PathBuf {
@@ -358,26 +359,6 @@ fn c_names_that_it_has_no_storage_for_the_joined_text() {
 
 // ── running what was generated ──────────────────────────────────────────
 
-/// Whether `tool` can be run here. Absent is reported and the test stops, and
-/// is REFUSED where the repository requires every compiler
-/// (`SCE_REQUIRE_ALL_COMPILERS`), as every other test that needs a toolchain:
-/// a check that quietly did not run is not a check that passed.
-fn tool_present(tool: &str, flag: &str) -> bool {
-    let present = Command::new(tool)
-        .arg(flag)
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false);
-    if !present {
-        assert!(
-            std::env::var_os("SCE_REQUIRE_ALL_COMPILERS").is_none(),
-            "{tool} is required (SCE_REQUIRE_ALL_COMPILERS is set) and is absent"
-        );
-        eprintln!("not run: {tool} is not installed here");
-    }
-    present
-}
-
 /// Run `command` and return its standard output, or fail with what it said.
 fn run(mut command: Command, what: &str) -> String {
     let out = command
@@ -404,16 +385,16 @@ fn scratch(label: &str) -> PathBuf {
 /// its function called, and the value is the identifier the document names.
 #[test]
 fn the_generated_python_returns_the_identifier() {
-    if !tool_present("python3", "--version") {
+    let Some(python) = toolchain::require_or_skip("python3", "run the generated Python") else {
         return;
-    }
+    };
     let source = generated(DOCUMENT, Language::Python);
     let dir = scratch("py");
     std::fs::write(dir.join("concat_probe.py"), &source).expect("write the module");
     let driver = "import concat_probe as m, inspect\n\
                   f = [v for k, v in vars(m).items() if inspect.isfunction(v) and v.__module__ == m.__name__][0]\n\
                   print(f(1), f(66), repr(f(0)))\n";
-    let out = Command::new("python3")
+    let out = Command::new(python)
         .arg("-c")
         .arg(driver)
         .current_dir(&dir)
@@ -443,9 +424,9 @@ const EXPECTED_RUN: &str = "E7301 E7366 ";
 /// without making it fail.
 #[test]
 fn the_generated_go_compiles_and_returns_the_identifier() {
-    if !tool_present("go", "version") {
+    let Some(go) = toolchain::require_or_skip("go", "compile and run the generated Go") else {
         return;
-    }
+    };
     let source = generated(DOCUMENT, Language::Go);
     let package = source
         .lines()
@@ -472,7 +453,7 @@ fn the_generated_go_compiles_and_returns_the_identifier() {
         ),
     )
     .expect("write the driver");
-    let mut go = Command::new("go");
+    let mut go = Command::new(go);
     go.arg("run")
         .arg(".")
         .current_dir(&dir)
@@ -493,9 +474,9 @@ fn the_generated_go_compiles_and_returns_the_identifier() {
 /// the generated file.
 #[test]
 fn the_generated_cpp_compiles_and_returns_the_identifier() {
-    if !tool_present("g++", "--version") {
+    let Some(gxx) = toolchain::require_or_skip("g++", "compile and run the generated C++") else {
         return;
-    }
+    };
     let source = generated(DOCUMENT, Language::Cpp);
     let namespace = source
         .lines()
@@ -520,7 +501,7 @@ fn the_generated_cpp_compiles_and_returns_the_identifier() {
         ),
     )
     .expect("write the driver");
-    let mut compile = Command::new("g++");
+    let mut compile = Command::new(gxx);
     compile
         .args(["-std=c++17", "-Wall", "-Werror", "main.cpp", "-o", "probe"])
         .current_dir(&dir);
@@ -545,9 +526,10 @@ fn the_generated_cpp_compiles_and_returns_the_identifier() {
 /// the document's return states.
 #[test]
 fn the_generated_rust_compiles_and_returns_the_identifier() {
-    if !tool_present("rustc", "--version") {
+    let Some(rustc) = toolchain::require_or_skip("rustc", "compile and run the generated Rust")
+    else {
         return;
-    }
+    };
     let source = generated(DOCUMENT, Language::Rust);
     let function = source
         .lines()
@@ -569,7 +551,7 @@ fn the_generated_rust_compiles_and_returns_the_identifier() {
         ),
     )
     .expect("write the program");
-    let mut compile = Command::new("rustc");
+    let mut compile = Command::new(rustc);
     compile
         .args(["--edition", "2021", "main.rs", "-o", "probe"])
         .args(common::rust_runtime::rustc_flags(&dir.join("runtime")))
@@ -591,9 +573,13 @@ fn the_generated_rust_compiles_and_returns_the_identifier() {
 /// "happened to work" is the property this change replaces with a decision.
 #[test]
 fn the_generated_kotlin_compiles_and_returns_the_identifier() {
-    if !tool_present("kotlinc", "-version") || !tool_present("java", "-version") {
+    let purpose = "compile and run the generated Kotlin";
+    let (Some(kotlinc), Some(java)) = (
+        toolchain::require_or_skip("kotlinc", purpose),
+        toolchain::require_or_skip("java", purpose),
+    ) else {
         return;
-    }
+    };
     let source = generated(DOCUMENT, Language::Kotlin);
     let package = source
         .lines()
@@ -617,12 +603,12 @@ fn the_generated_kotlin_compiles_and_returns_the_identifier() {
         ),
     )
     .expect("write the driver");
-    let mut compile = common::kotlin::kotlinc("kotlinc");
+    let mut compile = common::kotlin::kotlinc(kotlinc);
     compile
         .args(["Probe.kt", "Main.kt", "-include-runtime", "-d", "probe.jar"])
         .current_dir(&dir);
     run(compile, "kotlinc");
-    let mut java = Command::new("java");
+    let mut java = Command::new(java);
     java.args(["-cp", "probe.jar", "MainKt"]).current_dir(&dir);
     let printed = run(java, "the compiled Kotlin probe");
     let _ = std::fs::remove_dir_all(&dir);

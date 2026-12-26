@@ -591,26 +591,16 @@ fn a_current_revision_the_log_never_recorded_is_damage_and_says_so() {
 #[cfg(unix)]
 #[test]
 fn a_save_whose_pointer_cannot_be_written_is_neither_current_nor_in_the_history() {
-    use std::os::unix::fs::PermissionsExt;
-
     let store = store("pointer");
     let spec = store.create_spec("Door").unwrap();
     let one = saved_revision(store.save_source(&spec.id, "one", None).unwrap());
     let dir = store.root().join(spec.id.as_str());
 
-    fs::set_permissions(&dir, fs::Permissions::from_mode(0o555)).unwrap();
-    let probe = dir.join(".probe");
-    if fs::File::create(&probe).is_ok() {
-        // A user the permission does not bind (root) cannot show this failure.
-        // Say so rather than pass without having run it.
-        let _ = fs::remove_file(&probe);
-        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
-        eprintln!("not run: this user can write into a read-only folder");
+    let Some(failed) = common::while_the_pointer_cannot_move(&dir, || {
+        store.save_source(&spec.id, "two", Some(&one))
+    }) else {
         return;
-    }
-    let failed = store.save_source(&spec.id, "two", Some(&one));
-    fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
-
+    };
     assert_eq!(failed.unwrap_err().kind(), "io");
     assert_eq!(store.head(&spec.id).unwrap(), Some(one.clone()));
     assert_eq!(
@@ -620,6 +610,35 @@ fn a_save_whose_pointer_cannot_be_written_is_neither_current_nor_in_the_history(
     );
 
     // Once it can be written, the same save takes effect and is listed once.
+    let two = saved_revision(store.save_source(&spec.id, "two", Some(&one)).unwrap());
+    assert_eq!(revisions(&store, &spec.id), vec![one, two]);
+}
+
+/// The case above in a form no permission decides, so that a run as root meets it too: where the
+/// folder of the texts should be there is a regular file, and the save's own file lies below it.
+/// That save stops before its log line, and it leaves what was current as it was.
+#[test]
+fn a_save_whose_text_has_no_folder_to_lie_in_leaves_what_was_current() {
+    let store = store("text-below-a-file");
+    let spec = store.create_spec("Door").unwrap();
+    let one = saved_revision(store.save_source(&spec.id, "one", None).unwrap());
+    let texts = store.root().join(spec.id.as_str()).join("source");
+    let aside = store.root().join(spec.id.as_str()).join("source-aside");
+    fs::rename(&texts, &aside).unwrap();
+    fs::write(&texts, "a file where the folder was").unwrap();
+
+    let failed = store.save_source(&spec.id, "two", Some(&one));
+
+    fs::remove_file(&texts).unwrap();
+    fs::rename(&aside, &texts).unwrap();
+    assert_eq!(failed.unwrap_err().kind(), "io");
+    assert_eq!(store.head(&spec.id).unwrap(), Some(one.clone()));
+    assert_eq!(
+        revisions(&store, &spec.id),
+        vec![one.clone()],
+        "a save that failed was listed as a save"
+    );
+
     let two = saved_revision(store.save_source(&spec.id, "two", Some(&one)).unwrap());
     assert_eq!(revisions(&store, &spec.id), vec![one, two]);
 }

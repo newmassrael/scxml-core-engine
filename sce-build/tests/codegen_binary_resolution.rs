@@ -260,9 +260,10 @@ fn nothing_outside_the_locators_reaches_into_a_profile_directory() {
 /// locator keeps it to about a second.
 #[test]
 fn the_cmake_locator_drops_a_cached_path_that_no_longer_exists() {
-    if !cmake_on_path() {
+    let Some(cmake) = common::cmake::cmake_or_skip("resolve the generator by the CMake locator")
+    else {
         return;
-    }
+    };
     let root = repo_root();
     let sandbox = std::env::temp_dir().join(format!("sce-codegen-cache-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&sandbox);
@@ -287,7 +288,7 @@ fn the_cmake_locator_drops_a_cached_path_that_no_longer_exists() {
 
     let build = sandbox.join("build");
     let configure = |extra: Option<&str>| -> String {
-        let mut cmd = std::process::Command::new("cmake");
+        let mut cmd = std::process::Command::new(&cmake);
         cmd.arg("-S").arg(&sandbox).arg("-B").arg(&build);
         if let Some(arg) = extra {
             cmd.arg(arg);
@@ -316,20 +317,6 @@ fn the_cmake_locator_drops_a_cached_path_that_no_longer_exists() {
         "the cache kept a generator path that no longer exists; every call \
          through it fails with an empty error:\n{second}"
     );
-}
-
-/// Whether `cmake` runs here; says so when it does not, and the caller
-/// skips.
-fn cmake_on_path() -> bool {
-    let runs = std::process::Command::new("cmake")
-        .arg("--version")
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false);
-    if !runs {
-        eprintln!("SKIP: cmake not on PATH");
-    }
-    runs
 }
 
 /// A checkout holding the CMake locator and nothing it could ask: a copy of
@@ -373,8 +360,8 @@ fn locator_checkout(scratch: &Path) -> PathBuf {
 /// Configure the probe of `checkout` from `checkout` itself, as a command
 /// printed "from the root of a clean checkout" is run there. Returns CMake's
 /// exit status and its combined output.
-fn configure_from(checkout: &Path, define: Option<&str>) -> (bool, String) {
-    let mut cmd = std::process::Command::new("cmake");
+fn configure_from(cmake: &Path, checkout: &Path, define: Option<&str>) -> (bool, String) {
+    let mut cmd = std::process::Command::new(cmake);
     cmd.current_dir(checkout)
         .arg("-S")
         .arg("probe")
@@ -418,16 +405,17 @@ fn resolved_in_a_subdirectory(output: &str) -> Option<&str> {
 /// gone, drops it.
 #[test]
 fn a_relative_generator_path_names_the_file_from_where_cmake_ran() {
-    if !cmake_on_path() {
+    let Some(cmake) = common::cmake::cmake_or_skip("resolve the generator by the CMake locator")
+    else {
         return;
-    }
+    };
     let scratch = tempfile::tempdir().expect("scratch dir");
     let checkout = locator_checkout(scratch.path());
     std::fs::create_dir_all(checkout.join("bin")).expect("create the stub's directory");
     let stub = checkout.join("bin").join("sce-codegen");
     common::executable::install_executable(&stub, "#!/bin/sh\nexit 0\n").expect("install stub");
 
-    let (ok, first) = configure_from(&checkout, Some("-DSCE_CODEGEN=bin/sce-codegen"));
+    let (ok, first) = configure_from(&cmake, &checkout, Some("-DSCE_CODEGEN=bin/sce-codegen"));
     assert!(
         ok,
         "the configure refused a generator path that names a file:\n{first}"
@@ -442,7 +430,7 @@ fn a_relative_generator_path_names_the_file_from_where_cmake_ran() {
     );
 
     std::fs::remove_file(&stub).expect("remove the stub the cache names");
-    let (_, second) = configure_from(&checkout, None);
+    let (_, second) = configure_from(&cmake, &checkout, None);
     assert!(
         second.contains(&format!(
             "SCE: cached sce-codegen '{expected}' no longer exists"
@@ -459,9 +447,10 @@ fn a_relative_generator_path_names_the_file_from_where_cmake_ran() {
 /// found" with a generator in the checkout's debug profile.
 #[test]
 fn an_empty_generator_path_leaves_the_search_to_run() {
-    if !cmake_on_path() {
+    let Some(cmake) = common::cmake::cmake_or_skip("resolve the generator by the CMake locator")
+    else {
         return;
-    }
+    };
     let scratch = tempfile::tempdir().expect("scratch dir");
     let checkout = locator_checkout(scratch.path());
     let profile = checkout.join("target").join("debug");
@@ -469,7 +458,7 @@ fn an_empty_generator_path_leaves_the_search_to_run() {
     let stub = profile.join("sce-codegen");
     common::executable::install_executable(&stub, "#!/bin/sh\nexit 0\n").expect("install stub");
 
-    let (ok, output) = configure_from(&checkout, Some("-DSCE_CODEGEN="));
+    let (ok, output) = configure_from(&cmake, &checkout, Some("-DSCE_CODEGEN="));
     assert!(
         ok,
         "an empty generator path stopped the configure:\n{output}"

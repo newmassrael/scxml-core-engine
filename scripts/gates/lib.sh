@@ -204,7 +204,7 @@ sce_gate_requires_subject() {
 }
 
 # Run a test suite whose cases skip on a missing tool unless SCE_REQUIRE_TOOLS
-# is set (`sce_build::toolchain::tools_are_required`, `require_all_or_warn`),
+# is set (`sce_build::toolchain::skipped`, the one way a test gives a check up),
 # and fail the gate if it fails: `sce_gate_run_suite <label> <command...>`.
 #
 # In a landing the suite runs under SCE_REQUIRE_TOOLS, so a case that would

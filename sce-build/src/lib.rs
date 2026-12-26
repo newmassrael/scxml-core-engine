@@ -431,6 +431,9 @@ pub mod scxml_transition_function;
 // How long the id of a `<send>` of a document can be: the capacity the Rust
 // runtime's scheduler gives the key a `<cancel>` finds a delayed send by.
 pub mod send_id_bound;
+// What a test does with a check it could not run: a skip, or a failure where
+// the lane claims its tools. See [`skip::skipped`].
+pub mod skip;
 // What `sce-codegen source-hash` prints: the `source-hash` generation writes
 // into the drift header of some documents' files, with the closure it is the
 // digest of (docs/adr/0218).
@@ -20910,7 +20913,9 @@ int main(void) {
         // through `SCE_ALIGNAS` / `SCE_ALIGNOF` rather than
         // `_Alignas` / `_Alignof`. Nothing checked that until this
         // arm: `c11_cxx_consumption` covers other kinds, not the pool.
-        if let Some(cxx) = crate::toolchain::locate("g++") {
+        if let Some(cxx) =
+            crate::toolchain::require_or_skip("g++", "consume the generated C header from C++")
+        {
             let cxx_src = tmp.join("driver.cpp");
             std::fs::copy(&driver_path, &cxx_src).expect("copy driver for the C++ arm");
             let cxx_exec = tmp.join("driver_cxx");
@@ -21242,7 +21247,9 @@ int main(void) {
         // through `SCE_ALIGNAS` / `SCE_ALIGNOF` rather than
         // `_Alignas` / `_Alignof`. Nothing checked that until this
         // arm: `c11_cxx_consumption` covers other kinds, not the pool.
-        if let Some(cxx) = crate::toolchain::locate("g++") {
+        if let Some(cxx) =
+            crate::toolchain::require_or_skip("g++", "consume the generated C header from C++")
+        {
             let cxx_src = tmp.join("driver.cpp");
             std::fs::copy(&driver_path, &cxx_src).expect("copy driver for the C++ arm");
             let cxx_exec = tmp.join("driver_cxx");

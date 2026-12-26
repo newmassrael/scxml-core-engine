@@ -2357,20 +2357,27 @@ def without_test_modules(text: str) -> str:
     number."""
     out: list[str] = []
     at = 0
-    for found in _RUST_TEST_ONLY.finditer(text):
-        if found.start() < at:
-            continue
-        rest = _RUST_ATTRIBUTES_AND_MOD.match(text, found.end())
-        if not rest:
-            continue
-        end = _rust_block_end(text, rest.end() - 1)
-        if end is None:
-            continue
-        out.append(text[at:found.start()])
-        out.append("\n" * text.count("\n", found.start(), end))
+    for start, end in test_module_spans(text):
+        out.append(text[at:start])
+        out.append("\n" * text.count("\n", start, end))
         at = end
     out.append(text[at:])
     return "".join(out)
+
+
+def test_module_spans(text: str) -> list[tuple[int, int]]:
+    """Where `text`, a Rust source, holds an inline module only a test compiles:
+    for each, where its attribute begins and the index just past the brace that
+    closes it, in their order and none inside another."""
+    spans: list[tuple[int, int]] = []
+    for found in _RUST_TEST_ONLY.finditer(text):
+        if spans and found.start() < spans[-1][1]:
+            continue
+        rest = _RUST_ATTRIBUTES_AND_MOD.match(text, found.end())
+        end = _rust_block_end(text, rest.end() - 1) if rest else None
+        if end is not None:
+            spans.append((found.start(), end))
+    return spans
 
 
 # An attribute that keeps what follows it out of a build that is not a test:

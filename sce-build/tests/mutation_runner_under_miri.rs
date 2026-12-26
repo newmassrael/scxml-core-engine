@@ -38,6 +38,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use sce_build::toolchain;
 use tempfile::{tempdir, TempDir};
 
 fn repo_root() -> PathBuf {
@@ -65,11 +66,49 @@ const ORACLE: &str = "#[test]\n\
 
 /// The toolchain the casefile declares: the one this test runs under, so that
 /// the probe needs nothing installed that the test run does not already have.
-/// `None` when no `rustup` can run it, in which case the round would refuse for
-/// a reason that says nothing about the runner and the test says so and returns.
+/// `None` where the round could run none, in which case it would refuse for a
+/// reason that says nothing about the runner.
+///
+/// Found as the round finds it (`mutation_check_toolchain` in
+/// `scripts/mutate`): the release at the place bx.toml links it, else one
+/// `rustup` holds. A gate's image has the first and no `rustup`, so while this
+/// asked `rustup` alone the cases below ran in no lane once theirs ran in the
+/// image.
 fn declared_toolchain() -> Option<String> {
-    // The one in the environment, else the one `rustup` says is active here: a
-    // host does not have `stable` installed because a test would like it to.
+    let found = linked_release().or_else(active_rustup_toolchain);
+    if found.is_none() {
+        toolchain::skipped(
+            "a round under Miri: neither ~/.local/rust/<release> nor rustup can run the \
+             toolchain the probe declares",
+        );
+    }
+    found
+}
+
+/// The release of the `rustc` on `PATH`, where that release is linked at the
+/// place a declared toolchain is (`sce_rust_toolchain_dir` in
+/// `scripts/lib/rust_toolchains.sh`).
+fn linked_release() -> Option<String> {
+    let said = Command::new("rustc").arg("--version").output().ok()?;
+    let release = String::from_utf8_lossy(&said.stdout)
+        .strip_prefix("rustc ")?
+        .split_whitespace()
+        .next()?
+        .to_string();
+    let bin = PathBuf::from(std::env::var_os("HOME")?)
+        .join(".local/rust")
+        .join(&release)
+        .join("bin");
+    ["cargo", "rustc"]
+        .iter()
+        .all(|tool| bin.join(tool).is_file())
+        .then_some(release)
+}
+
+/// The toolchain `rustup` runs here: the one in the environment, else the one
+/// it says is active. A host does not have `stable` installed because a test
+/// would like it to.
+fn active_rustup_toolchain() -> Option<String> {
     let toolchain = std::env::var("RUSTUP_TOOLCHAIN").ok().or_else(|| {
         let shown = Command::new("rustup")
             .args(["show", "active-toolchain"])
@@ -286,7 +325,6 @@ fn miri_header(toolchain: &str) -> String {
 #[test]
 fn a_round_under_miri_runs_the_baseline_and_every_case_through_cargo_miri() {
     let Some(toolchain) = declared_toolchain() else {
-        eprintln!("SKIP: no rustup that can run the toolchain the probe declares");
         return;
     };
     let changes = "the value is changed";
@@ -355,7 +393,6 @@ const THREE_SEEDS: &str = "mutation_env MIRIFLAGS=-Zmiri-many-seeds=0..3\n";
 #[test]
 fn a_mutant_that_fails_its_first_seed_is_counted_over_every_seed_the_baseline_ran() {
     let Some(toolchain) = declared_toolchain() else {
-        eprintln!("SKIP: no rustup that can run the toolchain the probe declares");
         return;
     };
     let changes = "the value is changed";
@@ -388,7 +425,6 @@ fn a_mutant_that_fails_its_first_seed_is_counted_over_every_seed_the_baseline_ra
 #[test]
 fn a_baseline_that_miri_does_not_pass_is_not_green() {
     let Some(toolchain) = declared_toolchain() else {
-        eprintln!("SKIP: no rustup that can run the toolchain the probe declares");
         return;
     };
     let p = probe("baseline");

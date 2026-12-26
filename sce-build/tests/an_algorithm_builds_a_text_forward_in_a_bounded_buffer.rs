@@ -28,6 +28,7 @@ use sce_build::forge::codegen_matrix::ALGORITHM_TEXT_BUFFER_BACKENDS;
 use sce_build::forge::diagnostic::{DiagnosticCode, ToDiagnostics};
 use sce_build::forge::error::{ForgeError, Located};
 use sce_build::generator::{GeneratedOutput, Language};
+use sce_build::toolchain;
 use sce_build::ForgeCompileOptions;
 
 /// An algorithm named `name` whose signature is `signature` and whose body is
@@ -253,9 +254,10 @@ const EXPECTED_RUN: &str = "K-A\u{e9}! K-B\u{e9}! \u{20ac} true true true";
 /// not at all.
 #[test]
 fn the_text_built_in_the_buffer_is_the_one_returned() {
-    if !tool_present("rustc", "--version") {
+    let Some(rustc) = toolchain::require_or_skip("rustc", "read the text built in the buffer")
+    else {
         return;
-    }
+    };
     let key = rust_unit("key_of", &key_of());
     let point = rust_unit("point_of", &point_of());
     let pair = rust_unit("pair_of", &pair_of());
@@ -289,7 +291,7 @@ fn the_text_built_in_the_buffer_is_the_one_returned() {
         ),
     )
     .expect("write the program");
-    let mut compile = Command::new("rustc");
+    let mut compile = Command::new(rustc);
     compile
         .args(["--edition", "2021", "main.rs", "-o", "probe"])
         .args(common::rust_runtime::rustc_flags(&dir.join("runtime")))
@@ -348,9 +350,10 @@ fn a_may_fail_c11_body_records_the_failure_of_an_append() {
 /// the Rust program prints.
 #[test]
 fn the_text_c11_builds_in_the_destination_is_the_one_returned() {
-    if !tool_present("cc", "--version") {
+    let Some(cc) = toolchain::require_or_skip("cc", "read the text built in the destination")
+    else {
         return;
-    }
+    };
     let dir = scratch("c");
     for (name, document) in [
         ("key_of", key_of()),
@@ -407,7 +410,7 @@ fn the_text_c11_builds_in_the_destination_is_the_one_returned() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .expect("sce-build sits in the repository");
-    let mut compile = Command::new("cc");
+    let mut compile = Command::new(cc);
     compile
         .args(["-std=c11", "-Wall", "-Wextra", "-Werror", "-I"])
         .arg(root.join("backends/c/forge-runtime/include"))
@@ -802,20 +805,4 @@ fn scratch(label: &str) -> PathBuf {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("create the scratch folder");
     dir
-}
-
-fn tool_present(tool: &str, flag: &str) -> bool {
-    let present = Command::new(tool)
-        .arg(flag)
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false);
-    if !present {
-        assert!(
-            std::env::var_os("SCE_REQUIRE_ALL_COMPILERS").is_none(),
-            "{tool} is required (SCE_REQUIRE_ALL_COMPILERS is set) and is absent"
-        );
-        eprintln!("not run: {tool} is not installed here");
-    }
-    present
 }

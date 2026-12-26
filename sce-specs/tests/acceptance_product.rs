@@ -411,11 +411,10 @@ const LIST: &str = include_str!(
 /// open, and then holds the record to the spec as it moves.
 #[test]
 fn the_real_generator_measures_accepts_and_notices_what_moved() {
-    let Some(program) = std::env::var_os("SCE_CODEGEN").filter(|v| !v.is_empty()) else {
-        eprintln!("SKIPPED: SCE_CODEGEN names no generator");
+    let Some(program) = common::generator_of_this_checkout() else {
         return;
     };
-    let real = SceCodegen::at(PathBuf::from(program));
+    let real = SceCodegen::at(program);
     let spec = |model: &str, source: &str, answers: Option<&str>| Snapshot {
         model: ModelFiles::single(model),
         requirements: Requirements::new(LIST.to_string(), None).unwrap(),

@@ -35,6 +35,7 @@ use std::path::PathBuf;
 
 use sce_build::forge::error::ForgeError;
 use sce_build::generator::Language;
+use sce_build::toolchain;
 use sce_build::ForgeCompileOptions;
 
 const FIXTURE_NO_DRIVER: &str = r#"<?xml version="1.0"?>
@@ -296,15 +297,17 @@ topology:
 /// Compile the translation unit `unit` of the emitted `files`, with
 /// `flags` beside the ones every unit is compiled with, and name each
 /// `FUNC` symbol of the object with the section it stands in. Returns
-/// `None` when no C compiler is available.
+/// `None` when no C compiler or no `readelf` is available, which the lookup
+/// says.
 fn sections_of_functions(
     files: &[(String, String)],
     unit: &str,
     flags: &[&str],
 ) -> Option<Vec<(String, String)>> {
     use std::process::Command;
-    let cc = resolve("gcc").or_else(|| resolve("cc"))?;
-    let readelf = resolve("readelf")?;
+    let purpose = "read which section each function stands in";
+    let cc = toolchain::require_any_or_skip(&["gcc", "cc"], purpose)?;
+    let readelf = toolchain::require_or_skip("readelf", purpose)?;
 
     let tmp = tempfile::TempDir::new().unwrap();
     write_unit(tmp.path(), files);
@@ -361,7 +364,7 @@ fn sections_of_functions(
 }
 
 /// Every `FUNC` symbol of the emitted translation unit that did not land in
-/// `expect_section`. Returns `None` when no C compiler is available.
+/// `expect_section`. Returns `None` where [`sections_of_functions`] does.
 fn funcs_outside_section(files: &[(String, String)], expect_section: &str) -> Option<Vec<String>> {
     let placed = sections_of_functions(files, "round_f_alpha_sm.c", &[])?;
     assert!(
@@ -375,13 +378,6 @@ fn funcs_outside_section(files: &[(String, String)], expect_section: &str) -> Op
             .map(|(name, _)| name)
             .collect(),
     )
-}
-
-/// Locate a toolchain binary, searching past `PATH` into the versioned
-/// install directories distributions use. See [`sce_build::toolchain`]
-/// for why a `PATH`-only probe silently narrows what these tests check.
-fn resolve(tool: &str) -> Option<PathBuf> {
-    sce_build::toolchain::locate(tool)
 }
 
 /// Render every C11 file for `FIXTURE_NO_DRIVER` with the given
@@ -490,7 +486,6 @@ fn every_emitted_statechart_function_lands_in_the_declared_section() {
     // actually get placed would still be caught.
     let files = render_c11_with_section_files(".app_code");
     let Some(escaped) = funcs_outside_section(&files, ".app_code") else {
-        eprintln!("SKIP: no gcc/readelf on PATH");
         return;
     };
 
@@ -515,7 +510,6 @@ fn a_function_a_machines_header_defines_inline_lands_in_the_machines_section() {
     let Some(placed) =
         sections_of_functions(&files, "round_f_alpha_sm.c", &["-fkeep-inline-functions"])
     else {
-        eprintln!("SKIP: no gcc/readelf on PATH");
         return;
     };
     let ours: Vec<&(String, String)> = placed
@@ -589,7 +583,6 @@ fn a_child_machines_function_stands_in_the_childs_section_in_its_parents_unit() 
     let Some(placed) =
         sections_of_functions(&files, "round_f_alpha_sm.c", &["-fkeep-inline-functions"])
     else {
-        eprintln!("SKIP: no gcc/readelf on PATH");
         return;
     };
     for function in [
@@ -740,7 +733,6 @@ fn every_function_a_machines_units_define_lands_in_its_section() {
         .collect();
         let flags = [placed_there, "-fkeep-inline-functions"];
         let Some(placed) = sections_of_functions(&files, unit, &flags) else {
-            eprintln!("SKIP: no gcc/readelf on PATH");
             return;
         };
         for function in defined {
@@ -773,8 +765,7 @@ fn the_iar_arm_parses_at_every_emission_site() {
     // the arm is well-formed C in every position it appears, which is
     // what the normalization actually put at risk.
     use std::process::Command;
-    let Some(cc) = resolve("gcc").or_else(|| resolve("cc")) else {
-        eprintln!("SKIP: no gcc/cc on PATH");
+    let Some(cc) = toolchain::require_any_or_skip(&["gcc", "cc"], "parse the IAR arm") else {
         return;
     };
     let files = render_c11_with_section_files(".app_code");

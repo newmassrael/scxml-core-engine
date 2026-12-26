@@ -70,28 +70,11 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-/// Environment variable that promotes a missing tool from a skip into a
-/// hard failure. Any value other than `0`, `false`, or the empty string
-/// enables it.
-pub const REQUIRE_TOOLS_VAR: &str = "SCE_REQUIRE_TOOLS";
+use crate::skip;
+pub use crate::skip::{skipped, tools_are_required, REQUIRE_TOOLS_VAR};
 
 /// Prefix for per-tool path overrides. See [`override_var_for`].
 pub const OVERRIDE_VAR_PREFIX: &str = "SCE_TOOL_";
-
-/// Whether the environment demands that every check actually run.
-///
-/// [`ToolLocator`] answers this for the tools it discovers on `PATH`, but the
-/// variable is a claim about the LANE, not about one discovery strategy: a
-/// suite that reaches for something `PATH` cannot describe — a binary under a
-/// revision-keyed install root, say — is making the same promise and needs the
-/// same answer. Exported so it is asked once and spelled once; two readings of
-/// one variable are two answers waiting to disagree.
-#[must_use]
-pub fn tools_are_required() -> bool {
-    std::env::var(REQUIRE_TOOLS_VAR)
-        .map(|raw| !matches!(raw.trim(), "" | "0" | "false" | "FALSE" | "False"))
-        .unwrap_or(false)
-}
 
 /// Directories where a distribution may install a versioned toolchain
 /// that is deliberately absent from `PATH`, as
@@ -190,6 +173,11 @@ pub const HARNESS_TOOLS: &[(&str, ToolSource)] = &[
     // run`). Under any other generator that round builds the whole tree, so
     // the closure is only measured where ninja is.
     ("ninja", ToolSource::AptPackage("ninja-build")),
+    // Configures a project of a test's own, in the suites that hold what a
+    // CMake module of the tree does rather than read it.
+    ("cmake", ToolSource::AptPackage("cmake")),
+    // Ends a process of a test's own from outside it.
+    ("kill", ToolSource::AptPackage("procps")),
     // The C toolchain and binutils the image's `build-essential` brings.
     // `ld` and `ar` arrive with binutils, which gcc depends on, so no image
     // carrying a C compiler is missing them.
@@ -197,6 +185,7 @@ pub const HARNESS_TOOLS: &[(&str, ToolSource)] = &[
     ("ld", ToolSource::GateImage),
     ("ar", ToolSource::GateImage),
     ("readelf", ToolSource::GateImage),
+    ("objcopy", ToolSource::GateImage),
     ("gcc", ToolSource::GateImage),
     ("g++", ToolSource::GateImage),
     // Go at the release every go.mod declares; `gofmt` ships beside it.
@@ -518,9 +507,9 @@ impl ToolLocator {
         names.iter().find_map(|name| self.locate(name))
     }
 
-    /// Locate `name`, or `None` after printing why the caller is about
-    /// to skip. `purpose` completes the sentence "skipped — no `<name>`
-    /// … required to `<purpose>`".
+    /// Locate `name`, or `None` after saying why the caller is about to
+    /// skip. `purpose` completes the sentence "no `<name>` found, so the
+    /// check that would `<purpose>` did not run".
     ///
     /// # Panics
     ///
@@ -554,11 +543,11 @@ impl ToolLocator {
             },
             override_var_for(names[0]),
         );
-        eprintln!(
-            "skipped — no {wanted} found, so the check that would {purpose} did not run. \
+        skip::say(&format!(
+            "no {wanted} found, so the check that would {purpose} did not run. \
              Set {} to point at one, or set {REQUIRE_TOOLS_VAR}=1 to make this a failure.",
             override_var_for(names[0]),
-        );
+        ));
         None
     }
 }
@@ -603,29 +592,6 @@ pub fn locate(name: &str) -> Option<PathBuf> {
 pub fn locate_any(names: &[&str]) -> Option<PathBuf> {
     names.iter().for_each(|n| assert_declared(n));
     ToolLocator::from_env().locate_any(names)
-}
-
-/// Record that a check is being skipped because a tool is missing.
-///
-/// Callers that already phrase their own reason use this instead of
-/// [`require_or_skip`]: it keeps their wording and still routes the
-/// skip through the one place that knows whether skips are permitted.
-/// `reason` completes the sentence "SKIP `<reason>`", e.g.
-/// `"smoke_c11: no clang or gcc"`.
-///
-/// # Panics
-///
-/// When [`REQUIRE_TOOLS_VAR`] is set. A skipped check is an unrun
-/// check; a lane that declares its tools present must fail rather than
-/// report success for work it did not do.
-pub fn skipped(reason: &str) {
-    assert!(
-        !ToolLocator::from_env().requires_tools(),
-        "{REQUIRE_TOOLS_VAR} is set, but this check skipped: {reason}. \
-         Install the missing tool, point the matching {OVERRIDE_VAR_PREFIX}* \
-         variable at it, or unset {REQUIRE_TOOLS_VAR}.",
-    );
-    eprintln!("SKIP {reason}");
 }
 
 /// Locate `name` from the ambient environment, or skip informatively.

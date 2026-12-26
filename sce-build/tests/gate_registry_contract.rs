@@ -3583,19 +3583,26 @@ fn every_job_that_runs_the_pinned_validator_installs_it() {
     );
 }
 
-/// Whether a source asks whether tools are required.
+/// Whether a source has a check it may give up: it calls one of the helpers
+/// that ask whether tools are required (`skip::skipped`, the
+/// `toolchain::require_*_or_skip` lookups and the wrappers named after them) or
+/// asks the switch itself.
 ///
 /// Assembled at compile time for the same reason the pin's needles are: a
 /// predicate that matches its own file measures nothing.
 fn consults_the_require_tools_switch(text: &str) -> bool {
-    let needle = concat!("tools_are", "_required");
-    code_lines(text).any(|l| l.contains(needle))
+    let needles = [
+        concat!("tools_are", "_required("),
+        concat!("skip", "ped("),
+        concat!("_or", "_skip("),
+    ];
+    code_lines(text).any(|l| needles.iter().any(|needle| l.contains(needle)))
 }
 
 /// Test targets that answer a missing tool with a note instead of a failure.
 ///
-/// The signature is the predicate itself. A suite that consults
-/// [`sce_build::toolchain::tools_are_required`] is one that has TWO answers
+/// The signature is the helper itself. A suite that calls
+/// [`sce_build::toolchain::skipped`] is one that has TWO answers
 /// for an absent tool, and the lenient one returns `ok` while measuring
 /// nothing — invisible from outside the process.
 fn targets_that_degrade_without_their_tool() -> Vec<String> {
@@ -3648,32 +3655,39 @@ fn a_suite_that_can_skip_is_run_by_a_job_that_forbids_skipping() {
          empty set."
     );
 
+    // What each job runs, read once: a job's reach follows the gates it calls,
+    // and is the same for every suite asked about below.
+    let lanes: Vec<_> = workflow_texts(&root)
+        .into_iter()
+        .flat_map(|(file, text)| {
+            let (_, jobs) = split_workflow(&text);
+            jobs.iter()
+                .map(|job| {
+                    let body = job_text(job);
+                    // The key, not the word: a comment naming the variable is how
+                    // the neighbouring shell-side rule was first written and how
+                    // it first passed on a mutation that deleted the `env:` entry.
+                    let strict = body
+                        .lines()
+                        .map(str::trim)
+                        .any(|l| l.starts_with("SCE_REQUIRE_TOOLS:"));
+                    let lane = format!("{file}:{}", job.id);
+                    (lane, strict, reach_of(&body, &root, 0))
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect();
+
     let mut unmeasured: Vec<String> = Vec::new();
     for target in &degrading {
-        let mut strict_lanes: Vec<String> = Vec::new();
-        let mut lenient_lanes: Vec<String> = Vec::new();
-        for (file, text) in workflow_texts(&root) {
-            let (_, jobs) = split_workflow(&text);
-            for job in &jobs {
-                let body = job_text(job);
-                if !reach_of(&body, &root, 0).runs(target) {
-                    continue;
-                }
-                let lane = format!("{file}:{}", job.id);
-                // The key, not the word: a comment naming the variable is how
-                // the neighbouring shell-side rule was first written and how
-                // it first passed on a mutation that deleted the `env:` entry.
-                if body
-                    .lines()
-                    .map(str::trim)
-                    .any(|l| l.starts_with("SCE_REQUIRE_TOOLS:"))
-                {
-                    strict_lanes.push(lane);
-                } else {
-                    lenient_lanes.push(lane);
-                }
-            }
-        }
+        let named = |wanted: bool| -> Vec<&str> {
+            lanes
+                .iter()
+                .filter(|(_, strict, reach)| *strict == wanted && reach.runs(target))
+                .map(|(lane, _, _)| lane.as_str())
+                .collect()
+        };
+        let (strict_lanes, lenient_lanes) = (named(true), named(false));
         if strict_lanes.is_empty() {
             unmeasured.push(format!(
                 "  {target}: run by {} lane(s), none setting SCE_REQUIRE_TOOLS ({})",

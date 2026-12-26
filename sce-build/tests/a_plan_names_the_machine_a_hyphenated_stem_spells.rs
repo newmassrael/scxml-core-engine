@@ -36,6 +36,8 @@
 //!   plan states
 //!   ([`the_module_declares_a_hyphenated_statechart_by_its_machine_name`]).
 
+mod common;
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -227,20 +229,6 @@ fn a_rejected_statechart_states_the_machine_its_stub_stands_in_for() {
     }
 }
 
-/// The version of the `cmake` on PATH, when there is one.
-fn cmake_version() -> Option<(u32, u32)> {
-    let out = Command::new("cmake").arg("--version").output().ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let said = String::from_utf8_lossy(&out.stdout).into_owned();
-    let version = said.lines().next()?.strip_prefix("cmake version ")?;
-    let mut parts = version.split('.');
-    let major = parts.next()?.parse().ok()?;
-    let minor = parts.next()?.parse().ok()?;
-    Some((major, minor))
-}
-
 /// What the probe printed, `PROBE <language> <what>=<value>`, by
 /// `<language> <what>`.
 fn probed(log: &str) -> BTreeMap<String, String> {
@@ -262,13 +250,11 @@ fn names(list: &str) -> Vec<String> {
 
 #[test]
 fn the_module_declares_a_hyphenated_statechart_by_its_machine_name() {
-    match cmake_version() {
-        Some(version) if version >= (3, 20) => {}
-        other => {
-            eprintln!("SKIP: no cmake 3.20 or later on PATH ({other:?})");
-            return;
-        }
-    }
+    let Some(cmake) =
+        common::cmake::cmake_or_skip("declare a hyphenated statechart through the module")
+    else {
+        return;
+    };
     let (dir, parent) = authored();
     let root = parent.parent().expect("the parent's directory");
     let module = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -320,7 +306,7 @@ fn the_module_declares_a_hyphenated_statechart_by_its_machine_name() {
     .expect("write the probe");
 
     let build = dir.path().join("build");
-    let out = Command::new("cmake")
+    let out = Command::new(cmake)
         .arg("-S")
         .arg(&project)
         .arg("-B")

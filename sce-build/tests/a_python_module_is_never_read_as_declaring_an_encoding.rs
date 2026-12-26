@@ -31,6 +31,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use sce_build::generator::Language;
+use sce_build::toolchain;
 use sce_build::{compile_forge_with_imports, DocumentLabel, ForgeCompileOptions};
 
 /// What a name is prefixed with, to end in `coding`. The bare word is the case
@@ -57,14 +58,6 @@ fn resource_dir() -> PathBuf {
 
 fn python_runtime() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../backends/python/forge-runtime")
-}
-
-fn python_present() -> bool {
-    Command::new("python3")
-        .arg("--version")
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false)
 }
 
 fn dangerous_names() -> Vec<String> {
@@ -133,14 +126,10 @@ fn generate(kind: Kind, name: &str) -> (String, String) {
 
 #[test]
 fn a_name_that_ends_in_coding_does_not_make_the_module_unreadable() {
-    if !python_present() {
-        assert!(
-            std::env::var_os("SCE_REQUIRE_ALL_COMPILERS").is_none(),
-            "python3 is required (SCE_REQUIRE_ALL_COMPILERS is set) and is absent"
-        );
-        eprintln!("python3 absent: the Python encoding oracle was not run");
+    let Some(python) = toolchain::require_or_skip("python3", "import the modules it generated")
+    else {
         return;
-    }
+    };
 
     let proj = tempfile::tempdir().expect("temp dir");
     let pkg = proj.path().join("enc_pkg");
@@ -215,7 +204,7 @@ print(f"read {count} generated modules")
 for f in failures:
     print("FAIL\t" + f)
 "#;
-    let out = Command::new("python3")
+    let out = Command::new(python)
         .arg("-W")
         .arg("error")
         .arg("-c")
@@ -254,14 +243,10 @@ for f in failures:
 /// the next such golden fails here instead of in a consumer.
 #[test]
 fn every_committed_python_golden_is_read_as_the_utf8_it_is() {
-    if !python_present() {
-        assert!(
-            std::env::var_os("SCE_REQUIRE_ALL_COMPILERS").is_none(),
-            "python3 is required (SCE_REQUIRE_ALL_COMPILERS is set) and is absent"
-        );
-        eprintln!("python3 absent: the committed Python goldens were not read");
+    let Some(python) = toolchain::require_or_skip("python3", "read the committed Python goldens")
+    else {
         return;
-    }
+    };
     let script = r#"
 import pathlib, sys, tokenize
 bad, count = [], 0
@@ -278,7 +263,7 @@ print(f"read {count} goldens")
 for b in bad:
     print("FAIL\t" + b)
 "#;
-    let out = Command::new("python3")
+    let out = Command::new(python)
         .arg("-c")
         .arg(script)
         .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/expected"))

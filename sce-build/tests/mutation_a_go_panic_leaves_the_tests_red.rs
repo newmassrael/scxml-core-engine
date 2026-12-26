@@ -27,6 +27,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use sce_build::toolchain;
 use tempfile::{tempdir, TempDir};
 
 fn repo_root() -> PathBuf {
@@ -123,8 +124,7 @@ fn verdict_of<'a>(round: &'a str, label: &str) -> &'a str {
 
 #[test]
 fn a_mutant_that_panics_leaves_every_test_it_never_reached_red() {
-    if Command::new("go").arg("version").output().is_err() {
-        eprintln!("SKIP: no go toolchain to build the probe with");
+    if toolchain::require_or_skip("go", "build the probe a mutant panics in").is_none() {
         return;
     }
     let panics = "the subject panics";

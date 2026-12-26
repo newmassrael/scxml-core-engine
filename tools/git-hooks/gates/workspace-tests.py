@@ -414,8 +414,8 @@
     "cache": True,
     "kept_only_from_a_landing": "a suite test skips with a warning where a "
                             "tool or a built JVM program it runs is "
-                            "missing (`ToolLocator::require_or_skip`, "
-                            "`require_all_or_warn`)",
+                            "missing (`toolchain::skipped`, which every "
+                            "lookup that skips goes through)",
     "inputs": None,
     "commits": ["HEAD"],
     # The highest figure a run has reached (PEAK_MEASURED); the one run

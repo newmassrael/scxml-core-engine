@@ -30,6 +30,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use sce_build::generator::Language;
+use sce_build::toolchain;
 use sce_build::{compile_forge_with_imports, DocumentLabel, ForgeCompileOptions};
 
 /// An algorithm that returns one of two literals, a text of at most 16 bytes.
@@ -228,9 +229,10 @@ const EXPECTED_ROOM_RUN: &str = "some n=some true n= true n=";
 /// storage of its own choosing, and reads the text the call wrote there.
 #[test]
 fn the_text_a_rust_algorithm_writes_is_the_one_it_returns() {
-    if !tool_present("rustc", "--version") {
+    let Some(rustc) = toolchain::require_or_skip("rustc", "read the text the algorithm writes")
+    else {
         return;
-    }
+    };
     let source = rust_of(LABEL_OF);
     let function = function_of(&source);
     let dir = scratch("rs");
@@ -247,7 +249,7 @@ fn the_text_a_rust_algorithm_writes_is_the_one_it_returns() {
         ),
     )
     .expect("write the program");
-    let mut compile = Command::new("rustc");
+    let mut compile = Command::new(rustc);
     compile
         .args(["--edition", "2021", "main.rs", "-o", "probe"])
         .args(common::rust_runtime::rustc_flags(&dir.join("runtime")))
@@ -270,9 +272,10 @@ fn the_text_a_rust_algorithm_writes_is_the_one_it_returns() {
 /// the bound its caller states is.
 #[test]
 fn the_body_writes_the_room_a_text_has_left_within_the_smaller_bound() {
-    if !tool_present("rustc", "--version") {
+    let Some(rustc) = toolchain::require_or_skip("rustc", "write into the room a text has left")
+    else {
         return;
-    }
+    };
     let source = rust_of(LABEL_OF);
     let function = function_of(&source);
     let dir = scratch("room");
@@ -298,7 +301,7 @@ fn the_body_writes_the_room_a_text_has_left_within_the_smaller_bound() {
         ),
     )
     .expect("write the program");
-    let mut compile = Command::new("rustc");
+    let mut compile = Command::new(rustc);
     compile
         .args(["--edition", "2021", "main.rs", "-o", "probe"])
         .args(common::rust_runtime::rustc_flags(&dir.join("runtime")))
@@ -353,20 +356,4 @@ fn scratch(label: &str) -> PathBuf {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("create the scratch folder");
     dir
-}
-
-fn tool_present(tool: &str, flag: &str) -> bool {
-    let present = Command::new(tool)
-        .arg(flag)
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false);
-    if !present {
-        assert!(
-            std::env::var_os("SCE_REQUIRE_ALL_COMPILERS").is_none(),
-            "{tool} is required (SCE_REQUIRE_ALL_COMPILERS is set) and is absent"
-        );
-        eprintln!("not run: {tool} is not installed here");
-    }
-    present
 }

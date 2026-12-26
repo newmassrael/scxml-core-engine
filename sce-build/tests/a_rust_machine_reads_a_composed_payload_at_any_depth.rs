@@ -27,7 +27,7 @@ mod common;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use common::composed_lowering::refusing_or_skip;
+use common::composed_lowering::refusing_if_any;
 use sce_build::{compile_scxml_lang_typed, find_template_dir_for};
 use tempfile::tempdir;
 
@@ -265,7 +265,7 @@ fn run(args: &[&str], name: &str, document: &str) -> (bool, String) {
 fn rust_takes_the_read_and_another_backend_refuses_it_by_name() {
     let (ok, out) = run(&["check", "-l", "rust"], "batch_reader.scxml", READER);
     assert!(ok, "Rust reads a composed payload:\n{out}");
-    for language in refusing_or_skip(
+    for language in refusing_if_any(
         |row| row.reads,
         "rust_takes_the_read_and_another_backend_refuses_it_by_name",
     ) {
@@ -394,7 +394,7 @@ fn a_list_is_taken_whole_into_a_variable_whose_type_it_fits() {
     // its own name.
     let text =
         std::fs::read_to_string(fixtures().join("static_composed_payload.scxml")).expect("fixture");
-    for language in refusing_or_skip(
+    for language in refusing_if_any(
         |row| row.reads,
         "a_list_is_taken_whole_into_a_variable_whose_type_it_fits",
     ) {

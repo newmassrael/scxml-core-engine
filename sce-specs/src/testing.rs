@@ -384,8 +384,9 @@ impl FigureRenderer for RefusingRenderer {
 
 /// Run `save` while nobody can add files to the spec's folder, so a save writes the
 /// revision's file and its log line and cannot create the pointer's temporary file:
-/// the failure itself, not a log written to look like it. `None` when this user is not
-/// bound by the permission (root), which cannot show it -- said, not passed.
+/// the failure itself, not a log written to look like it. `None`, and `save` not run,
+/// when this user is not bound by the permission (root), which cannot show it: the test
+/// that asked says that it did not run, and does not pass over it.
 #[cfg(unix)]
 pub fn while_the_pointer_cannot_move<T>(
     spec_dir: &std::path::Path,
@@ -398,7 +399,6 @@ pub fn while_the_pointer_cannot_move<T>(
     if std::fs::File::create(&probe).is_ok() {
         let _ = std::fs::remove_file(&probe);
         std::fs::set_permissions(spec_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
-        eprintln!("not run: this user can write into a read-only folder");
         return None;
     }
     let outcome = save();

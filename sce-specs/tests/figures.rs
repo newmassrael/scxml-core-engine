@@ -8,8 +8,8 @@
 //! refusal looks like, and that a generator that hangs, escapes its folder or
 //! says nothing is a refusal of its own and not a wedged window. A stand-in
 //! shell script speaks the generator's protocol, so none of it depends on the
-//! product being built; the real generator is exercised by the one test at the
-//! end, which says so when it cannot run.
+//! product being built; the real generator, the one built from this checkout, is
+//! exercised by the tests at the end, each a skip that is said where none is built.
 
 #![cfg(unix)]
 
@@ -490,17 +490,16 @@ fn the_review_command_says_where_the_model_stands_and_refuses_a_spec_with_none()
     assert_eq!(unknown.kind, "bad-request");
 }
 
-/// The real generator, when one is named: a lookup is drawn as its picture and
-/// its table, and a model SCE does not accept comes back as its refusal.
-/// Skipped, and says so, without `SCE_CODEGEN` — the application lane does not
-/// build the product, so this is run by whoever has built it.
+/// The real generator: a lookup is drawn as its picture and its table, and a
+/// model SCE does not accept comes back as its refusal. An application's lane
+/// does not build the product; the workspace suite's does
+/// ([`common::generator_of_this_checkout`]).
 #[test]
 fn the_real_generator_draws_a_model_and_refuses_one_it_will_not() {
-    let Some(program) = std::env::var_os("SCE_CODEGEN").filter(|v| !v.is_empty()) else {
-        eprintln!("SKIPPED: SCE_CODEGEN names no generator");
+    let Some(program) = common::generator_of_this_checkout() else {
         return;
     };
-    let real = SceCodegen::at(PathBuf::from(program));
+    let real = SceCodegen::at(program);
     let lookup = concat!(
         "<scxml xmlns=\"http://www.w3.org/2005/07/scxml\" xmlns:sce=\"http://sce.dev/ext\" ",
         "sce:kind=\"lookup\" name=\"signal\"><datamodel>",
@@ -531,11 +530,10 @@ fn the_real_generator_draws_a_model_and_refuses_one_it_will_not() {
 /// refuses is an answer with the product's own records.
 #[test]
 fn the_real_generator_reads_a_model_and_says_why_it_refuses_one() {
-    let Some(program) = std::env::var_os("SCE_CODEGEN").filter(|v| !v.is_empty()) else {
-        eprintln!("SKIPPED: SCE_CODEGEN names no generator");
+    let Some(program) = common::generator_of_this_checkout() else {
         return;
     };
-    let real = SceCodegen::at(PathBuf::from(program));
+    let real = SceCodegen::at(program);
     let door = |target: &str, marker: &str| {
         format!(
             concat!(
@@ -615,11 +613,10 @@ const SCHEMA: &str =
 /// beside each other, and refuses the entry alone for the import it cannot find.
 #[test]
 fn the_real_generator_reads_and_draws_a_model_of_several_documents() {
-    let Some(program) = std::env::var_os("SCE_CODEGEN").filter(|v| !v.is_empty()) else {
-        eprintln!("SKIPPED: SCE_CODEGEN names no generator");
+    let Some(program) = common::generator_of_this_checkout() else {
         return;
     };
-    let real = SceCodegen::at(PathBuf::from(program));
+    let real = SceCodegen::at(program);
     let schema = [Document {
         name: SCHEMA_FILE.to_string(),
         text: SCHEMA.to_string(),

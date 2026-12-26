@@ -38,6 +38,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use sce_build::toolchain;
 use tempfile::{tempdir, TempDir};
 
 fn repo_root() -> PathBuf {
@@ -728,15 +729,6 @@ fn a_cargo_casefile_whose_binaries_embed_the_templates_needs_no_regeneration() {
 
 // ── The ctest selector, and the tree it is resolved against ──────
 
-/// Whether `ninja` will answer for a directory at all.
-fn ninja_available() -> bool {
-    Command::new("ninja")
-        .arg("--version")
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false)
-}
-
 /// A directory that looks configured to the harness, with a `build.ninja`
 /// whose generator would or would not re-run cmake.
 ///
@@ -800,8 +792,7 @@ fn fake_build_tree(dir: &Path, current: bool) {
 /// cmake.
 #[test]
 fn a_configured_tree_that_predates_the_casefile_cannot_condemn_it() {
-    if !ninja_available() {
-        eprintln!("SKIP: ninja unavailable");
+    if toolchain::require_or_skip("ninja", "ask whether a configured tree is current").is_none() {
         return;
     }
     let dir = tempdir().expect("temp dir");
@@ -841,8 +832,7 @@ fn a_configured_tree_that_predates_the_casefile_cannot_condemn_it() {
 /// for a false red, measured on this repository's own `build/`.
 #[test]
 fn a_live_selector_is_still_checked_on_a_tree_that_has_only_drifted() {
-    if !ninja_available() {
-        eprintln!("SKIP: ninja unavailable");
+    if toolchain::require_or_skip("ninja", "ask whether a configured tree is current").is_none() {
         return;
     }
     let dir = tempdir().expect("temp dir");
@@ -882,8 +872,7 @@ fn a_live_selector_is_still_checked_on_a_tree_that_has_only_drifted() {
 /// go unchecked.
 #[test]
 fn a_current_tree_still_refuses_a_selector_that_matches_nothing() {
-    if !ninja_available() {
-        eprintln!("SKIP: ninja unavailable");
+    if toolchain::require_or_skip("ninja", "ask whether a configured tree is current").is_none() {
         return;
     }
     let dir = tempdir().expect("temp dir");
@@ -959,12 +948,17 @@ fn own_executable() -> PathBuf {
     std::env::current_exe().expect("a test binary has a path")
 }
 
-fn objcopy(args: &[&str]) -> bool {
-    Command::new("objcopy")
-        .args(args)
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
+/// Write a copy of this test's executable with `objcopy`, or `None` where
+/// there is none. One that is there and makes no copy fails the test.
+fn objcopy(args: &[&str]) -> Option<()> {
+    let tool = toolchain::require_or_skip("objcopy", "write the ELF the hash is compared over")?;
+    let out = Command::new(tool).args(args).output().expect("run objcopy");
+    assert!(
+        out.status.success(),
+        "objcopy {args:?} made no copy:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    Some(())
 }
 
 #[test]
@@ -977,12 +971,13 @@ fn the_artifact_hash_ignores_the_build_id_note() {
     // baseline", which is a verdict about a mutation drawn from a nonce.
     let dir = tempdir().expect("temp dir");
     let stripped = dir.path().join("no-build-id");
-    if !objcopy(&[
+    if objcopy(&[
         "--remove-section=.note.gnu.build-id",
         own_executable().to_str().expect("utf-8 path"),
         stripped.to_str().expect("utf-8 path"),
-    ]) {
-        eprintln!("SKIP: objcopy unavailable");
+    ])
+    .is_none()
+    {
         return;
     }
     assert_eq!(
@@ -996,12 +991,13 @@ fn the_artifact_hash_ignores_the_build_id_note() {
 fn the_artifact_hash_ignores_the_debug_sections() {
     let dir = tempdir().expect("temp dir");
     let stripped = dir.path().join("no-debug");
-    if !objcopy(&[
+    if objcopy(&[
         "--strip-debug",
         own_executable().to_str().expect("utf-8 path"),
         stripped.to_str().expect("utf-8 path"),
-    ]) {
-        eprintln!("SKIP: objcopy unavailable");
+    ])
+    .is_none()
+    {
         return;
     }
     assert_eq!(
@@ -1022,13 +1018,14 @@ fn the_artifact_hash_still_separates_two_different_programs() {
     // so the normalised hash is required to notice it.
     let payload = dir.path().join("payload.bin");
     fs::write(&payload, b"a section the original does not carry").expect("write payload");
-    if !objcopy(&[
+    if objcopy(&[
         "--add-section",
         &format!(".sce_probe={}", payload.display()),
         own_executable().to_str().expect("utf-8 path"),
         altered.to_str().expect("utf-8 path"),
-    ]) {
-        eprintln!("SKIP: objcopy unavailable");
+    ])
+    .is_none()
+    {
         return;
     }
     assert_ne!(
