@@ -8,7 +8,8 @@
 // `sce-build` (its root is `crates/facade/lib.rs`) re-exports all of it beside
 // the command line, the action store and the crates that stand on this one
 // (`crates/diagram`, `crates/formal`, `crates/ttcn3`), and is what a consumer
-// names: `sce_build::compile_scxml` is this crate's `compile_scxml`.
+// names: `sce_build::compile_scxml` is this crate's `compile_scxml`. Below this
+// crate stands `crates/toolchain`, which finds the programs of others it runs.
 
 // This is an internal crate of the generator, and its documentation is built with
 // `--document-private-items`: a link to a private item is navigation its
@@ -435,9 +436,6 @@ pub mod scxml_transition_function;
 // How long the id of a `<send>` of a document can be: the capacity the Rust
 // runtime's scheduler gives the key a `<cancel>` finds a delayed send by.
 pub mod send_id_bound;
-// What a test does with a check it could not run: a skip, or a failure where
-// the lane claims its tools. See [`skip::skipped`].
-pub mod skip;
 // What `sce-codegen source-hash` prints: the `source-hash` generation writes
 // into the drift header of some documents' files, with the closure it is the
 // digest of (docs/adr/0218).
@@ -496,12 +494,6 @@ pub mod test_component;
 #[cfg(test)]
 #[path = "../tests/common/executable.rs"]
 mod test_executable;
-/// Where a unit test that walks the generator's sources finds them: the
-/// integration tests' `common::generator_sources`, so that both halves of the
-/// crate's tests read the sources of every package of the generator.
-#[cfg(test)]
-#[path = "../tests/common/generator_sources.rs"]
-mod test_generator_sources;
 /// The directory of the package `sce-build`, which holds the fixtures a unit
 /// test reads and stands at the root of the checkout. A test names it here
 /// and not by `env!("CARGO_MANIFEST_DIR")`, which is the directory of the
@@ -519,10 +511,6 @@ mod test_directory;
 // Where a generation's time goes, by phase and by document
 // (`sce-codegen generate --timings`).
 pub mod timings;
-// Discovery of the external toolchain binaries the generated-code
-// verification harness compiles with. Searches beyond `PATH` because a
-// tool it cannot find is a check that silently does not run.
-pub mod toolchain;
 // A statechart that declares `sce:transition-function="emit"` as a pure
 // function of (leaf state, event), computed once for every backend.
 pub mod transition_function;
@@ -587,6 +575,10 @@ pub const GENERATOR_RUN_TIME_DIGEST: &str = env!("SCE_GENERATOR_RUN_TIME_DIGEST"
 /// raised against it ([`carried_children`]).
 pub use model::CarriedOrigin;
 use model::SCXMLModel;
+/// Where a program of others the generator runs is found, and what a test does
+/// with a check it cannot run without one: the crate below this one
+/// (docs/adr/0245), given on under the names its modules always had.
+pub use sce_gen_toolchain::{skip, toolchain};
 use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 

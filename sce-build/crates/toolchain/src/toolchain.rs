@@ -264,7 +264,7 @@ pub fn override_var_for(name: &str) -> String {
 
 /// True when `path` names a file this process could execute.
 #[cfg(unix)]
-pub(crate) fn is_executable_file(path: &Path) -> bool {
+pub fn is_executable_file(path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
     std::fs::metadata(path)
         .map(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
@@ -272,7 +272,7 @@ pub(crate) fn is_executable_file(path: &Path) -> bool {
 }
 
 #[cfg(not(unix))]
-pub(crate) fn is_executable_file(path: &Path) -> bool {
+pub fn is_executable_file(path: &Path) -> bool {
     path.is_file()
 }
 

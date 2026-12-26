@@ -221,8 +221,8 @@ _sce_gate_note_skip() {
 # The checks the tests of a suite that passed gave up, counted from its log `$1`
 # and skipped as the gate's own are: a test that finds its tool missing returns,
 # and its harness calls that a pass. Each says so in a line
-# `SKIP <n> <test>: <reason>` (`say` in sce-build/src/skip.rs), which may stand
-# behind the name of the test. `$2` is 1 where the suite's output was not shown,
+# `SKIP <n> <test>: <reason>` (`say` in sce-build/crates/toolchain/src/skip.rs),
+# which may stand behind the name of the test. `$2` is 1 where the suite's output was not shown,
 # and the lines then are.
 _sce_gate_count_given_up() {
     local log="$1" quiet="$2" count line='SKIP [0-9]+ [^ ]+: .*'
@@ -2063,8 +2063,8 @@ sce_prune_ctest_temporaries() {
 # running; a CI lane named for a check wants that check to have actually
 # run before it reports green. The switch between them is
 # `SCE_REQUIRE_TOOLS`, which is the same variable
-# `sce-build/src/toolchain.rs` uses on the Rust side, so both halves of
-# the harness answer to one setting.
+# `sce-build/crates/toolchain/src/toolchain.rs` uses on the Rust side, so both
+# halves of the harness answer to one setting.
 #
 # Without it: skip the rest of the gate (`sce_gate_skip`). With it: fail,
 # naming the package that supplies the binary.

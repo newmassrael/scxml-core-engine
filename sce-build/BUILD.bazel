@@ -62,6 +62,7 @@ cargo_build_script(
         ":witness",
         "//sce-build/crates/diagram:witness",
         "//sce-build/crates/formal:witness",
+        "//sce-build/crates/toolchain:witness",
         "//sce-build/crates/ttcn3:witness",
         "//sce-build/src:witness",
         "//:witness",

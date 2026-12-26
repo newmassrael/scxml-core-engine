@@ -113,6 +113,7 @@ rust_library(
         "//backends/rust/regexp:sce_rust_regexp",
         "//backends/rust/tensor-graph-reference:sce_tensor_graph_reference",
         "//backends/rust/view-reference:sce_view_reference",
+        "//sce-build/crates/toolchain:sce_gen_toolchain",
     ] + crate_deps([
         "libxml",
         "minijinja",

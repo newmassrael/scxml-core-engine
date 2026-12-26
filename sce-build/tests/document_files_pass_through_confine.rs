@@ -238,7 +238,7 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
     // climbing from where the run starts.
     ("src/source_tree.rs", Why::Installation, &[("search", 1)]),
     (
-        "src/toolchain.rs",
+        "crates/toolchain/src/toolchain.rs",
         Why::Installation,
         &[
             ("is_executable_file", 3),

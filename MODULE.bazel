@@ -113,6 +113,7 @@ crate.from_cargo(
         "//sce-build:Cargo.toml",
         "//sce-build/crates/diagram:Cargo.toml",
         "//sce-build/crates/formal:Cargo.toml",
+        "//sce-build/crates/toolchain:Cargo.toml",
         "//sce-build/crates/ttcn3:Cargo.toml",
         "//sce-build/src:Cargo.toml",
         "//:sce-build-wasm/Cargo.toml",

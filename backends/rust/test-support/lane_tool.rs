@@ -3,14 +3,14 @@
 //
 // What a test that drives another language through a C ABI does where that language is not here: it
 // gives the lane up through the one helper every test of this repository gives a check up by
-// (sce-build/src/skip.rs), which fails it in a run that claims its tools (`SCE_REQUIRE_TOOLS`).
+// (sce-build/crates/toolchain/src/skip.rs), which fails it in a run that claims its tools (`SCE_REQUIRE_TOOLS`).
 //
 // A test file includes this one by path (`#[path = ...] mod lane_tool;`), so the packages whose tests
 // have such lanes share one answer without a crate of their own.
 
 use std::process::Command;
 
-#[path = "../../../sce-build/src/skip.rs"]
+#[path = "../../../sce-build/crates/toolchain/src/skip.rs"]
 mod skip;
 
 pub use skip::skipped;

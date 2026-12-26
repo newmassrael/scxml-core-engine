@@ -29,6 +29,7 @@ members = [
     "sce-build/src",
     "sce-build/crates/diagram",
     "sce-build/crates/formal",
+    "sce-build/crates/toolchain",
     "sce-build/crates/ttcn3",
     # The build-script client of the sce-codegen program (docs/adr/0111, D6): a consumer's
     # build.rs runs the generator's command line through it, and links nothing of sce-build.
@@ -204,6 +205,9 @@ debug = false
 debug = false
 
 [profile.dev.package.sce-gen-formal]
+debug = false
+
+[profile.dev.package.sce-gen-toolchain]
 debug = false
 
 [profile.dev.package.sce-gen-ttcn3]

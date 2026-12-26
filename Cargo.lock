@@ -4133,6 +4133,7 @@ dependencies = [
  "regex",
  "roxmltree",
  "sce-decimal",
+ "sce-gen-toolchain",
  "sce-json-text",
  "sce-rust-regexp",
  "sce-rust-runtime",
@@ -4146,7 +4147,6 @@ dependencies = [
  "syn 2.0.117",
  "tempfile",
  "thiserror 2.0.18",
- "toml",
  "tree-sitter",
  "tree-sitter-swift",
  "yaml-rust2",
@@ -4187,6 +4187,14 @@ dependencies = [
  "tar",
  "tempfile",
  "thiserror 2.0.18",
+ "toml",
+]
+
+[[package]]
+name = "sce-gen-toolchain"
+version = "0.1.0"
+dependencies = [
+ "tempfile",
  "toml",
 ]
 

@@ -13,7 +13,7 @@ pub use sce_specs::testing::*;
 
 /// How every test of this repository gives a check up: a skip, or a failure in a run that claims its
 /// tools (`SCE_REQUIRE_TOOLS`).
-#[path = "../../../sce-build/src/skip.rs"]
+#[path = "../../../sce-build/crates/toolchain/src/skip.rs"]
 mod skip;
 
 pub use skip::skipped;

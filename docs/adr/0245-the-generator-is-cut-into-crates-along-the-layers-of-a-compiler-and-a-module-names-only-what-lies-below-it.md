@@ -701,3 +701,22 @@ internal transition; and no source of the generator that gives a text to the XML
 - The blocks of an algorithm (`<sce:if>`, `<sce:while>`, `<sce:foreach>`) are held to the limit of elements alone.
   CPython takes 20 loops within one another and 99 levels of indentation, so a body that nests deeper is generated in
   Python and its interpreter refuses it.
+
+## Amendment (2026-12-27): where a tool is found is a crate below the core
+
+`toolchain` says where a compiler, a formatter or an interpreter of others is found on a machine, and `skip` what a
+test does with a check it cannot run without one. Neither names a document, a language or a diagnostic. They stood in
+the core because `formatter` asks the first for `clang-format`, so whoever wanted a C compiler linked the readers and
+the printers of every language, and was compiled and run again for a change of any of them.
+
+**Decision.** The two modules are the crate `sce-gen-toolchain`, at `sce-build/crates/toolchain`, which names nothing of
+the generator and takes nothing beside the standard library. The core links it and gives both modules on at its root,
+so `sce_build::toolchain::locate` and `crate::toolchain` name what they always named, and no caller changes. A test that
+needs a tool and no document links the crate alone.
+
+It is under `sce-build/` like every crate cut out of the core, so the generator's witness, the walks of its sources and
+the profile's table hold it as they hold the others. `skip.rs` still names nothing but the standard library: two
+packages that link no crate of the generator include it by its path.
+
+**What was not taken.** The two modules in a crate of the tests, beside `sce-build/`. The generator itself runs
+`clang-format`, and the crate that finds it for the generator is then one the generator's identity has to count.

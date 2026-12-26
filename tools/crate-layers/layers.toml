@@ -67,7 +67,6 @@ modules = [
     "rust_lint_policy",
     "sce_attr",
     "send_id_bound",
-    "skip",
     "source_literal",
     "source_tree",
     "stack",
@@ -79,9 +78,7 @@ modules = [
     "test_build_instructions",
     "test_directory",
     "test_executable",
-    "test_generator_sources",
     "timings",
-    "toolchain",
 ]
 
 # The one list of diagnostic codes, the record of a diagnostic and the errors of the layers below the drivers.
@@ -489,6 +486,9 @@ modules = [
 # they are for, so that a change of it leaves the rest compiled. One with no `by` is a leaf that any crate may link.
 [[linked]]
 name = "sce_decimal"
+
+[[linked]]
+name = "sce_gen_toolchain"
 
 [[linked]]
 name = "sce_json_text"

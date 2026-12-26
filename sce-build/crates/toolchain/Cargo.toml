@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+#
+# sce-gen-toolchain — the programs of others the generator runs (docs/adr/0245).
+#
+# Where a compiler, a formatter or an interpreter is found on this machine, and what a test does
+# with a check it cannot run without one. It stands below the core, names nothing of the generator,
+# and takes nothing beside the standard library, so a test that needs a compiler and no document
+# links this crate alone and is not built again for a change of the generator. A consumer names it
+# by `sce_build::toolchain`, which the core gives on. It carries no published version.
+
+[package]
+name = "sce-gen-toolchain"
+version.workspace = true
+edition.workspace = true
+# The core's own, which links this crate.
+rust-version = "1.88"
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "Where the SCXML code generator sce-build finds the programs of others it runs"
+publish = false
+
+# The generator's crates are read by its own developers, so the rustdoc gate
+# (scripts/gates/rustdoc-links.sh) documents them with their private items, and
+# their docs link to them (src/lib.rs allows rustdoc::private_intra_doc_links).
+[package.metadata.sce]
+document-private-items = true
+
+[dev-dependencies]
+# A directory of its own for each case that lays out an installation.
+tempfile = "3"
+# Reads the members of the workspace, for the unit test that walks the sources of every
+# package of the generator (`tests/common/generator_sources.rs`).
+toml = "0.8"
+
+[lints]
+workspace = true

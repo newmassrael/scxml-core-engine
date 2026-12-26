@@ -7196,9 +7196,8 @@ def skip_condition_failures(repo_root: Path, conditions=None, texts=None) -> lis
 # asked no lane's word for its tools and 14 files asked a variable no lane set.
 #
 # The one way is `skipped` of RUST_SKIP_HELPER, called by a test, by a lookup of
-# sce-build/src/toolchain.rs (`require_or_skip`) or by a helper of the tests'
-# own; under SCE_REQUIRE_TOOLS it fails the test. `bare_rust_skips` refuses the
-# rest:
+# `toolchain.rs` beside it (`require_or_skip`) or by a helper of the tests' own;
+# under SCE_REQUIRE_TOOLS it fails the test. `bare_rust_skips` refuses the rest:
 #
 #   1. in any source, a print whose words say that a check did not run
 #      (RUST_SKIP_WORDS), before anything it interpolates: a count of what was
@@ -7213,7 +7212,7 @@ def skip_condition_failures(repo_root: Path, conditions=None, texts=None) -> lis
 #   4. the switch asked by any other hand (RUST_SWITCH_READ).
 #
 # Test code is what only a test compiles (`rust_test_spans`).
-RUST_SKIP_HELPER = "sce-build/src/skip.rs"
+RUST_SKIP_HELPER = "sce-build/crates/toolchain/src/skip.rs"
 
 RUST_PRINT = re.compile(r"\be?print(?:ln)?!\(")
 RUST_LOOKUP = re.compile(r"\btoolchain::locate(?:_any)?\(")
