@@ -2483,7 +2483,8 @@ a default. docs/SCE_SERVER_DEPLOY.md section 2.6 says what each one means and
 when it is written. What the deployment alone decides is refused when it is
 read, naming the key (`mesh/deploy-invalid-server`): a value outside its range,
 a lease renewed no sooner than it ends, a machine that is no keyed pool of the
-device, names no `source:` or is served twice, a binding a generated server
+device, names no `source:`, is placed on a platform of `class: mcu` or is served
+twice, a binding a generated server
 does not take (it accepts `https` and takes `store`, and dials nothing), an
 address two machines are bound on or whose bindings differ in what one address
 keeps, a peer that proves its name by `install` to one machine and by `key` to

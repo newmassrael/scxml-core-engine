@@ -48,7 +48,7 @@ use crate::forge::seam_call::HostSeam;
 use crate::forge::standard_host;
 use crate::generator::{GeneratedOutput, Language};
 use crate::mesh::deploy::{
-    BindingConfig, DeployConfig, DeviceConfig, MachineConfig, MAX_MESH_MILLIS,
+    BindingConfig, DeployConfig, DeviceConfig, MachineConfig, PlatformClass, MAX_MESH_MILLIS,
 };
 use crate::mesh::error::{CodegenError, DeployError, InvalidServerPayload, MeshError};
 use crate::mesh::http_api;
@@ -813,6 +813,17 @@ fn validate_machines<'a>(
                 "'{name}' is no keyed pool (`sessions:`), which is what a server serves; a machine \
                  that is one session declares `sessions: {{ key_from: none }}`"
             )));
+        }
+        match machine.platform.as_ref().map(|platform| platform.class) {
+            None | Some(PlatformClass::Ap) => {}
+            Some(PlatformClass::Mcu) => {
+                return Err(refuse(format!(
+                    "'{name}' is placed on a platform of `class: mcu`, one without a general-purpose \
+                     operating system, and a server is a program of one, whose machines keep their \
+                     collections on the heap: write `platform: {{ class: ap, os: linux }}`, `os` the \
+                     system the server runs on"
+                )));
+            }
         }
         // Only a collection document that asks the deployment for its size reads a limit, and a
         // statechart, which is all a server is generated from, holds no collection.
@@ -2140,6 +2151,30 @@ topology:
             );
             assert!(refused.reason.contains(says), "{says}: {}", refused.reason);
         }
+    }
+
+    /// A server's program runs on a general-purpose operating system, so its machine is placed on a
+    /// platform of one, or on none said. Red if a machine placed on a microcontroller is taken: it
+    /// would be generated to keep its collections in itself, on the stack of a server's thread.
+    #[test]
+    fn a_machine_of_a_server_is_placed_where_a_server_runs() {
+        let placed = |platform: &str| {
+            deployment(SERVER).replace(
+                "        source: stock.scxml\n",
+                &format!("        source: stock.scxml\n        platform: {platform}\n"),
+            )
+        };
+        parse_deploy_str(&placed("{ class: ap, os: linux }")).expect("a hosted system");
+        let refused = refusal(&placed("{ class: mcu, os: rtos }"));
+        assert_eq!(
+            (refused.keys.join("."), refused.value.as_deref()),
+            ("machines".to_string(), Some("stock"))
+        );
+        assert!(
+            refused.reason.contains("`class: mcu`") && refused.reason.contains("class: ap"),
+            "{}",
+            refused.reason
+        );
     }
 
     /// ADR 0238, order step 8, item 12: a machine's `limits:` moves no named bound, and nothing a

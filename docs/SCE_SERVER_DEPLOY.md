@@ -561,7 +561,8 @@ the client it knows, and how long before its end an access token is obtained aga
 configuration's (section 2.7): no key of deploy.yaml holds one, and one written there is refused.
 
 A machine is served by one server, a server's machines are of one device, and processes of one server share its store
-(section 6). A server takes a machine's peers over `https`, another system's client over `http_api` (SCE_MESH.md
+(section 6). A server is a program of a general-purpose operating system, so a machine of one says `platform:`, where it
+says it, with `class: ap`; `class: mcu` is refused. A server takes a machine's peers over `https`, another system's client over `http_api` (SCE_MESH.md
 section 23), each on an address of its own, and other machines over the store. One address leads to one machine, whose
 `https` bindings on it name one `authenticator`, one `sign` and one `fresh_ms`. A server keeps one pin of a client's name, so a client proves its name to all the machines of a server by
 `install` or to all of them by `key`, beside any it proves it to by `bearer` or `mtls`. A machine that publishes values
