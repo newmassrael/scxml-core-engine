@@ -51,7 +51,7 @@ sealed class CodecVariantTagExceptVariant {
                     is com.sce.generated.codec_variant_tag_except_by_enc.CodecVariantTagExceptByEncVariant.CodecVariantTagExceptUnit -> 0x0uL
                     is com.sce.generated.codec_variant_tag_except_by_enc.CodecVariantTagExceptByEncVariant.CodecVariantTagExceptQos -> 0x1uL
                     is com.sce.generated.codec_variant_tag_except_by_enc.CodecVariantTagExceptByEncVariant.CodecVariantTagExceptTimestamp -> 0x2uL
-                    is com.sce.generated.codec_variant_tag_except_by_enc.CodecVariantTagExceptByEncVariant.Default -> _v.tag.wide and 0x3uL
+                    is com.sce.generated.codec_variant_tag_except_by_enc.CodecVariantTagExceptByEncVariant.Default -> _v.tag.wide
                 }
                 return if (held == named) Default(tag, body) else null
             }

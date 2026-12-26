@@ -1216,13 +1216,20 @@ fn unknown_tag_declaration(
 }
 
 /// The tag of the arm the variant of `subject`, a source of the codec whose
-/// data class is `held`, holds, as a `ULong` masked to `mask`: the masked tag
-/// of each arm `arms` names, and the tag the catch-all holds, masked, where
-/// the variant has one (`catch_all`). The one reading of a body's arm, by a
-/// parent that derives its carrier's bits from it and by a catch-all's pair
-/// that holds its body to the arm its tag names (docs/adr/0100 §1.2). The
-/// `when` is exhaustive over the body's sealed class.
-fn body_arm_bits(held: &str, subject: &str, arms: &[TagArm], catch_all: bool, mask: u64) -> String {
+/// data class is `held`, holds, as a `ULong`: the tag `arms` gives each arm, and
+/// the tag the catch-all holds where the variant has one (`catch_all`). Of the
+/// catch-all's tag, the bits of `mask` that a carrier's flag takes, or, with
+/// none, the tag whole, which is what names the arm. The one reading of a
+/// body's arm, by a parent that derives its carrier's bits from it and by a
+/// catch-all's pair that holds its body to the arm its tag names (docs/adr/0100
+/// §1.2). The `when` is exhaustive over the body's sealed class.
+fn body_arm_bits(
+    held: &str,
+    subject: &str,
+    arms: &[TagArm],
+    catch_all: bool,
+    mask: Option<u64>,
+) -> String {
     let mut cases = String::new();
     for arm in arms {
         cases.push_str(&format!(
@@ -1232,8 +1239,9 @@ fn body_arm_bits(held: &str, subject: &str, arms: &[TagArm], catch_all: bool, ma
         ));
     }
     if catch_all {
+        let taken = mask.map_or(String::new(), |mask| format!(" and 0x{mask:X}uL"));
         cases.push_str(&format!(
-            "    is {} -> _v.tag.{UNKNOWN_TAG_WIDE} and 0x{mask:X}uL\n",
+            "    is {} -> _v.tag.{UNKNOWN_TAG_WIDE}{taken}\n",
             arm_class(held, None)
         ));
     }
@@ -1251,7 +1259,9 @@ fn body_arm_bits(held: &str, subject: &str, arms: &[TagArm], catch_all: bool, ma
 /// (`DispatchBits::Held`, docs/adr/0100 §1.2), `tag_class` the class of its
 /// tag: the pair of the tag and the body, made only by `of`, which refuses a
 /// body whose arm is not the one those bits name, so no value holds a tag and
-/// a body that disagree. A refinement of the pair, as a value class of a bound
+/// a body that disagree: the tag of the body's arm is compared whole, since a
+/// catch-all that holds a tag past those bits is not the arm they name. A
+/// refinement of the pair, as a value class of a bound
 /// is of its bytes (docs/adr/0081 §1.2): its constructor is private, and it
 /// compares as a data class does. `None` where the catch-all holds its tag
 /// beside a body it is not checked against.
@@ -1270,7 +1280,7 @@ fn default_pair_declaration(
     let mask = flag_bits(0, flag.width);
     let pair = variant_arm_name(None);
     let variant = variant_class(struct_name);
-    let arm_bits = body_arm_bits(&held, "body", &dispatch.arms, dispatch.catch_all, mask)
+    let arm_bits = body_arm_bits(&held, "body", &dispatch.arms, dispatch.catch_all, None)
         .replace('\n', "\n                ");
     Some(format!(
         "    /// The catch-all arm of [{struct_name}]'s variant: a tag no arm names and the\n\
@@ -2182,7 +2192,7 @@ fn encode_source(
                         &content,
                         &term.arms,
                         term.catch_all,
-                        term.mask,
+                        Some(term.mask),
                     );
                     let switch = format!("{local} = {local} or {bits}\n");
                     if read_optional(plan, &term.body.id) {
@@ -2219,7 +2229,7 @@ fn encode_source(
                             "_b.body",
                             &site.arms,
                             site.catch_all,
-                            flag_bits(0, site.flag.width),
+                            Some(flag_bits(0, site.flag.width)),
                         )
                         .replace('\n', "\n    ");
                         let class = arm_class(struct_name, arm.tag.map(|_| arm.codec));

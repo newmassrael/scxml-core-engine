@@ -433,18 +433,19 @@ fn held_codec<'i>(imports: &'i [ImportContext], alias: &str) -> (&'i str, &'i st
 
 /// The statements that or into `local` the tag of the arm a source of a variant
 /// codec holds, the source read as `source` through the readers of that codec's
-/// namespace `namespace`: the tag `arms` gives each arm, masked, and where the
-/// codec has a catch-all (`catch_all`), the tag it holds, masked to `mask`. An
-/// arm the codec compiles under a build feature is a case of the build that
-/// has it. Each line starts with `indent`. What an embed's body, an arm's body
-/// and a default arm's pair (docs/adr/0100 §1.2) are read by alike.
+/// namespace `namespace`: the tag `arms` gives each arm, and where the codec has
+/// a catch-all (`catch_all`), the tag it holds: the bits of `mask` that a
+/// carrier's flag takes, or, with none, the tag whole, which is what names the
+/// arm. An arm the codec compiles under a build feature is a case of the build
+/// that has it. Each line starts with `indent`. What an embed's body, an arm's
+/// body and a default arm's pair (docs/adr/0100 §1.2) are read by alike.
 fn body_arm_switch(
     local: &str,
     source: &str,
     namespace: &str,
     arms: &[TagArm],
     catch_all: bool,
-    mask: u64,
+    mask: Option<u64>,
     indent: &str,
 ) -> String {
     // The body's alternatives in every build: its arms, an arm a build feature
@@ -468,8 +469,9 @@ fn body_arm_switch(
     }
     if catch_all {
         let index = alternatives.index(arms.len());
+        let taken = mask.map_or(String::new(), |mask| format!(" & 0x{mask:X}ull"));
         cases.push_str(&format!(
-            "{indent}    case {index}: {local} |= static_cast<std::uint64_t>(std::get_if<{index}>(&_v)->tag) & 0x{mask:X}ull; break;\n"
+            "{indent}    case {index}: {local} |= static_cast<std::uint64_t>(std::get_if<{index}>(&_v)->tag){taken}; break;\n"
         ));
     }
     format!(
@@ -543,7 +545,10 @@ fn arm_dispatch_switch(
             namespace,
             &site.arms,
             site.catch_all,
-            crate::forge::codec_constraints::flag_bits(0, site.flag.width),
+            Some(crate::forge::codec_constraints::flag_bits(
+                0,
+                site.flag.width,
+            )),
             "                ",
         );
         cases.push_str(&variant.guarded(
@@ -583,9 +588,11 @@ pub(super) fn default_pair_type(struct_name: &str) -> String {
 /// tag and its body, a refinement (docs/adr/0081 §2, a class template) made by
 /// one checked function, `make`, which refuses a tag the default arm does not
 /// hold (an arm's, or one that sets a bit the tag leaves out) and a body whose
-/// arm is not the one the bits of the tag name. The codec's decode, which reads
-/// a tag no arm names with those bits cleared and decodes the body under the
-/// bits it names, makes the pair it read. Answered as the class template's
+/// arm is not the one the bits of the tag name: the tag of the body's arm is
+/// compared whole, since a catch-all that holds a tag past those bits is not
+/// the arm they name. The codec's decode, which reads a tag no arm names with
+/// the bits the tag leaves out cleared and decodes the body under the bits it
+/// names, makes the pair it read. Answered as the class template's
 /// text, which the header declares before the variant, and the type of the
 /// variant's alternative, the pair of a value of the body's codec. `None` where
 /// the default arm holds its tag beside a body it is not checked against.
@@ -639,7 +646,7 @@ pub(super) fn default_pair(
         namespace,
         &dispatch.arms,
         dispatch.catch_all,
-        mask,
+        None,
         "            ",
     );
     let class = format!(
@@ -4490,7 +4497,7 @@ pub(super) fn render(
                             &held.namespace,
                             &term.arms,
                             term.catch_all,
-                            term.mask,
+                            Some(term.mask),
                             "            "
                         )
                     ));

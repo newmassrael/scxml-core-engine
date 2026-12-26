@@ -181,9 +181,12 @@ pub struct ArmDispatch<'m> {
     /// the default arm holds ([`DispatchBits::Held`], the value the pair of the
     /// tag and the body, the body's arm held to the one the tag's bits name).
     pub bits: DispatchBits,
-    /// Each arm of the body's variant and its tag masked to the flag's width,
-    /// what a derived flag takes from the arm the body holds, and what the
-    /// tag's bits are matched against where they are the tag's.
+    /// Each arm of the body's variant and its tag: masked to the flag's width
+    /// where the flag is derived ([`DispatchBits::Derived`]), as the bits it
+    /// takes from the arm the body holds, and whole where its bits are the
+    /// tag's ([`DispatchBits::Known`], [`DispatchBits::Held`]), as what names
+    /// an arm there: an arm whose tag has a bit past the flag's is named by no
+    /// value of the flag.
     pub arms: Vec<TagArm>,
     /// Whether the body's variant has a `<sce:default>` arm, which takes the
     /// value no arm names.
@@ -1452,14 +1455,18 @@ fn arm_dispatches<'m>(
             let bits = tag
                 .and_then(|t| t.dispatch_bits(&u.site, &carrier_name, flag))
                 .unwrap_or(DispatchBits::Derived);
-            let mask = crate::forge::codec_constraints::flag_bits(0, flag.width);
+            // The bits of an arm's tag that are read of it: the flag's, or all.
+            let read = match bits {
+                DispatchBits::Derived => crate::forge::codec_constraints::flag_bits(0, flag.width),
+                DispatchBits::Known { .. } | DispatchBits::Held => u64::MAX,
+            };
             let arms = import
                 .codec_variant_arms_for_inversion
                 .iter()
                 .flatten()
                 .map(|arm| TagArm {
                     codec: arm.body_alias.clone(),
-                    tag: arm.value & mask,
+                    tag: arm.value & read,
                     feature: arm.feature.clone(),
                 })
                 .collect();

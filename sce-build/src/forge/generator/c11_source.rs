@@ -3528,7 +3528,7 @@ fn parent_tag(plan: &EncodePlan<'_>, l: &LangCtx, tag: &ParentTag<'_>, local: &s
                 catch_all_feature: term.catch_all_feature.as_deref(),
                 crosses: term.crosses,
             },
-            term.mask,
+            Some(term.mask),
             local,
             "        ",
         );
@@ -3540,10 +3540,11 @@ fn parent_tag(plan: &EncodePlan<'_>, l: &LangCtx, tag: &ParentTag<'_>, local: &s
 /// The statements, at the indentation `indent`, that or into `local` the tag
 /// of the arm the body `held` holds, a `{prefix}_source_ref_t` of a variant
 /// whose arms are `arms`: the arm read off the source through the function
-/// of its codec's table that presents the arm, each arm's tag the body's own
-/// document gives, masked to the bits the tag fills, and, where `catch_all`,
-/// the tag the catch-all holds, masked to `mask`. An arm the body's codec
-/// compiles under a build feature is a case inside the guard of its macro.
+/// of its codec's table that presents the arm, each arm's tag as `arms` gives
+/// it and, where `catch_all`, the tag the catch-all holds: the bits of `mask`
+/// that a carrier's flag takes, or, with none, the tag whole, which is what
+/// names the arm. An arm the body's codec compiles under a build feature is a
+/// case inside the guard of its macro.
 /// The one reading of a body's arm every derivation from it prints: an
 /// embedded body's ([`parent_tag`]), an arm's or the default arm's body
 /// outside the tag ([`arm_dispatch_tag`]) and the default arm's pair
@@ -3553,10 +3554,11 @@ fn body_arm_tag(
     held: &str,
     arms: &[TagArm],
     others: Others<'_>,
-    mask: u64,
+    mask: Option<u64>,
     local: &str,
     indent: &str,
 ) -> String {
+    let taken = mask.map_or(String::new(), |mask| format!(" & 0x{mask:X}ull"));
     let mut cases = String::new();
     for arm in arms {
         let feature = arm.feature.as_deref().map(c_feature_macro);
@@ -3575,16 +3577,16 @@ fn body_arm_tag(
         cases.push_str(&feature_guarded(
             feature.as_deref(),
             &format!(
-                "{indent}    case {}:\n{indent}        {local} |= (uint64_t)_v.default_tag & \
-                 0x{mask:X}ull;\n{indent}        break;\n",
+                "{indent}    case {}:\n{indent}        {local} |= (uint64_t)_v.default_tag\
+                 {taken};\n{indent}        break;\n",
                 arm_kind(prefix, None)
             ),
         ));
     }
     if others.crosses {
         cases.push_str(&format!(
-            "{indent}    case {}:\n{indent}        {local} |= (uint64_t)_v.arm.{CROSSED_MEMBER}.tag & \
-             0x{mask:X}ull;\n{indent}        break;\n",
+            "{indent}    case {}:\n{indent}        {local} |= (uint64_t)_v.arm.{CROSSED_MEMBER}.tag\
+             {taken};\n{indent}        break;\n",
             crossed_kind(prefix)
         ));
     }
@@ -3690,7 +3692,7 @@ fn arm_dispatch_tag(
             &format!("{held}.arm.{}", arm.member),
             &dispatch.arms,
             Others::catch_all(dispatch.catch_all),
-            mask,
+            Some(mask),
             local,
             "                ",
         );
@@ -3707,8 +3709,9 @@ fn arm_dispatch_tag(
 /// string). A source presents the default arm as it makes it, and the value's
 /// check holds the value's own pair to it ([`check_value`]). The body's arm
 /// is read off its source as a parent reads an embedded body's
-/// ([`body_arm_tag`]). Empty where the default arm's body is handed no bits of
-/// the tag.
+/// ([`body_arm_tag`]), and its tag compared whole: a catch-all that holds a
+/// tag past the flag's bits is not the arm they name. Empty where the default
+/// arm's body is handed no bits of the tag.
 fn default_arm_maker(plan: &EncodePlan<'_>, l: &LangCtx, snake: &str, arms: &Arms) -> String {
     let Some(dispatch) = held_default(plan) else {
         return String::new();
@@ -3731,7 +3734,7 @@ fn default_arm_maker(plan: &EncodePlan<'_>, l: &LangCtx, snake: &str, arms: &Arm
         "body",
         &dispatch.arms,
         Others::catch_all(dispatch.catch_all),
-        mask,
+        None,
         "_said",
         "    ",
     );
@@ -4635,7 +4638,7 @@ mod tests {
             "held",
             &arms,
             Others::catch_all(true),
-            0x3,
+            Some(0x3),
             "_p",
             "    ",
         );
@@ -4677,7 +4680,7 @@ mod tests {
             catch_all_feature: Some("crossed-arm"),
             crosses: true,
         };
-        let read = body_arm_tag("by_mid", "held", &arms, others, 0x1F, "_p", "    ");
+        let read = body_arm_tag("by_mid", "held", &arms, others, Some(0x1F), "_p", "    ");
         assert_eq!(
             read,
             "    const by_mid_body_ref_t _v = held.table->body(held.ctx);\n\

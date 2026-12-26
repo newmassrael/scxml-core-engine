@@ -215,6 +215,11 @@ document under two aliases. A list or a chain of a caller-tag codec is not chang
     built by one checked constructor that refuses a body whose arm the tag's bits do not name, as ADR 0065 R3's
     `{Codec}UnknownTag::new` refuses a tag an arm names. It is a refinement, not an encode refusal (ADR 0081 §1.2 says
     how each backend holds one).
+    Amendment of 2026-12-26: the constructor compares the tag of the arm the body holds whole. The body's tag is a byte
+    its caller hands it, and the flag has fewer bits: a catch-all of the tag 7 beside a two-bit flag of 3 has the flag's
+    bits for its low ones, and its frame reads back as a catch-all of the tag 3, which is another value. The mask of the
+    rule above is of a flag outside the tag, which takes what bits it has of the arm's tag; inside the tag the bits are
+    the tag's, and name an arm by its number.
   - The body's caller-tag variant must cover the values the flag takes in the tags that reach that use. For the
     default arm these are the tags no arm names and no refusal in force covers; the check is made in the world where
     no refusal's feature is on, whose set holds every other world's (ADR 0057 §1, monotonicity). A value it does not

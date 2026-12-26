@@ -152,7 +152,7 @@ static inline sce_forge_codec_status_t codec_variant_tag_except_default_arm_make
             _said |= 0x2ull;
             break;
         case CODEC_VARIANT_TAG_EXCEPT_BY_ENC_BODY_KIND_DEFAULT:
-            _said |= (uint64_t)_v.default_tag & 0x3ull;
+            _said |= (uint64_t)_v.default_tag;
             break;
         default:
             break;

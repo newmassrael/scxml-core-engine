@@ -57,7 +57,7 @@ public:
                 case 0: _named |= 0x0ull; break;
                 case 1: _named |= 0x1ull; break;
                 case 2: _named |= 0x2ull; break;
-                case 3: _named |= static_cast<std::uint64_t>(std::get_if<3>(&_v)->tag) & 0x3ull; break;
+                case 3: _named |= static_cast<std::uint64_t>(std::get_if<3>(&_v)->tag); break;
                 default: break;
             }
         }

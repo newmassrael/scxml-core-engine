@@ -760,9 +760,10 @@ fn kotlin_prints_a_dispatch_outside_the_tag_at_an_arm_and_the_default() {
 /// its codec.
 ///
 /// Turns red where `kotlin_source::default_pair_declaration` is not printed
-/// or tests other bits than the dispatched flag's, where the template's decode
-/// makes the catch-all by its constructor, or where the printer or the
-/// template reads a known arm's own import in place of `Arm::held`.
+/// or tests other bits than the dispatched flag's, or masks the tag the body's
+/// catch-all holds, where the template's decode makes the catch-all by its
+/// constructor, or where the printer or the template reads a known arm's own
+/// import in place of `Arm::held`.
 #[test]
 fn kotlin_prints_a_dispatch_inside_the_tag_as_a_pair_and_one_inner_arm() {
     let name = "codec_variant_tag_except";
@@ -780,7 +781,7 @@ fn kotlin_prints_a_dispatch_inside_the_tag_as_a_pair_and_one_inner_arm() {
             "val named = (tag.wide shr 5) and 0x3uL\n",
             "val held = when (val _v = body.body) {\n",
             "is com.sce.generated.codec_variant_tag_except_by_enc.CodecVariantTagExceptByEncVariant.Default \
-             -> _v.tag.wide and 0x3uL\n",
+             -> _v.tag.wide\n",
             "return if (held == named) Default(tag, body) else null\n",
             "CodecVariantTagExceptVariant.Default.of(tag = \
              CodecVariantTagExceptUnknownTag.of((header.toInt() and 0x7F).toUByte())",
@@ -860,7 +861,8 @@ fn c11_prints_a_dispatch_outside_the_tag_at_an_arm_and_the_default() {
 /// tag names, the unit body, and is decoded and written as it.
 ///
 /// Turns red where `c11_source::default_arm_maker` drops the comparison of
-/// the body's arm with the tag's bits, where `check_value` stops calling it,
+/// the body's arm with the tag's bits or masks the tag the body's catch-all
+/// holds, where `check_value` stops calling it,
 /// or where `Arms::of` names an arm's codec by its own import and not the
 /// one it holds (`Arm::held`).
 #[test]
@@ -874,6 +876,7 @@ fn c11_prints_a_dispatch_inside_the_tag_as_a_checked_pair_and_an_inner_arm() {
             "static inline sce_forge_codec_status_t codec_variant_tag_except_default_arm_make(\
              codec_variant_tag_except_body_ref_t *out, uint8_t tag, \
              codec_variant_tag_except_by_enc_source_ref_t body) {",
+            "            _said |= (uint64_t)_v.default_tag;\n",
             "    if (_said != (((uint64_t)tag >> 5) & 0x3ull)) {\n        \
              return SCE_FORGE_CODEC_INCONSISTENT_SOURCE;",
             "SCE_FORGE_TRY_WRITE(codec_variant_tag_except_default_arm_make(&_pair, \
