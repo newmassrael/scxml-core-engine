@@ -436,6 +436,83 @@ fn a_guard_compares_a_member_with_a_canonical_text() {
     }
 }
 
+/// A1: an object a record in a list holds is read where it stands and taken whole as the
+/// field of a `<foreach>`'s item, since an `<assign>` takes an element whole and nothing
+/// read past one (docs/adr/0099, section 5.3) and a `<param>` nothing composed read through
+/// an index (docs/adr/0086, section 7.3). Red if the lane writes one of them, or if the
+/// refusal names neither the statement nor the rule.
+#[test]
+fn an_object_behind_an_index_is_taken_as_the_field_of_a_loops_item() {
+    let listed = r#"<?xml version="1.0"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="listed" sce:event-name="item.listed">
+  <sce:import kind="event-schema" src="item.scxml" as="Item"/>
+  <datamodel>
+    <data id="items" sce:type="list&lt;record:Item&gt;[2]" sce:direction="in"/>
+  </datamodel>
+</scxml>
+"#;
+    let siblings = [item(), ("listed.scxml", listed.to_string())];
+    let probe = |action: &str| {
+        let whole = r#"<data id="whole" sce:type="optional&lt;record:Item&gt;" expr="null"/>"#;
+        chart("sce-static", &(kept(OBJECT) + whole), action, "")
+            .replace(
+                r#"as="Item"/>"#,
+                "as=\"Item\"/>\n  <sce:import kind=\"event-schema\" src=\"listed.scxml\" as=\"Listed\"/>",
+            )
+            .replace(r#"event="item.changed""#, r#"event="item.listed""#)
+    };
+    let out = tempfile::tempdir().expect("tempdir");
+    let dir = out.path().to_str().expect("a UTF-8 path");
+    let generate = ["generate", "-l", "rust", "-o", dir];
+    for (what, action) in [
+        (
+            "a member read where the object stands",
+            r#"<if cond="member(_event.data.items[0].extra, 'x') === '1'"><assign location="count" expr="1"/></if>"#,
+        ),
+        (
+            "the field of the item",
+            r#"<foreach array="_event.data.items" item="one"><assign location="kept" expr="one.extra"/></foreach>"#,
+        ),
+        (
+            "the field of the item's record",
+            r#"<foreach array="_event.data.items" item="one"><assign location="whole" expr="one"/></foreach>
+               <if cond="whole !== null"><assign location="kept" expr="whole.value.extra"/></if>"#,
+        ),
+    ] {
+        let (ok, said) = run(&generate, &probe(action), &siblings, &[]);
+        assert!(ok, "{what} is taken:\n{said}");
+    }
+    for (what, action, naming) in [
+        (
+            "an object behind an index, assigned",
+            r#"<assign location="kept" expr="_event.data.items[0].extra"/>"#,
+            [
+                r#"<assign location="kept" expr="_event.data.items[0].extra">"#,
+                "only where the whole of the value is the element read",
+            ],
+        ),
+        (
+            "an object behind an index, sent",
+            r#"<send event="told"><param name="extra" expr="_event.data.items[0].extra"/></send>"#,
+            [
+                r#"<param name="extra""#,
+                "a composed value read through an index",
+            ],
+        ),
+    ] {
+        refused_beside(
+            what,
+            &generate,
+            &probe(action),
+            &siblings,
+            &[],
+            "generate/unsupported-feature",
+            &naming,
+        );
+    }
+}
+
 /// A1: a method of the machine's host takes no object, whether the argument reads one
 /// or a variable that may hold none, and each is refused as what it is; it takes the
 /// text of a member. Red if the refusal says the argument has no type, as it does of
