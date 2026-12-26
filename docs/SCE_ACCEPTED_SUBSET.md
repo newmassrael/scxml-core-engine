@@ -2526,7 +2526,8 @@ Cross-doc constraints (parent-local validator):
   `validation/attribute-rule-violated`.
 - No declaration of another kind derives the named flag: it is not the
   parent's own `tag="X.Y"`, no `sce:present-if="X.Y"` gates a field on
-  it alone, no `sce:length-field="X.Y"` reads a length from it, and at an
+  it alone, no `sce:length-field="X.Y"` or `="X"` reads a length from it or
+  from its carrier whole, nor does a count, and at an
   embed the parent's tag does not cover it: a `tag="X"` covers every flag
   of `X` that `tag-except` does not name (docs/adr/0058 §1) →
   `codec/constraint-on-derived-element`.

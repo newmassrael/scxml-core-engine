@@ -3,9 +3,10 @@
 
 //! docs/adr/0058 §1: an element of a codec is derived by declarations of one
 //! kind. A document in which declarations of two kinds name one element (a
-//! variant's tag and a dispatch, a dispatch and a gate, a length and a count)
-//! is `codec/constraint-on-derived-element` for every language, placed at the
-//! row of the element and naming both declarations; the same document with an
+//! variant's tag and a dispatch, a dispatch and a gate, a length and a count,
+//! a length that is a carrier whole and a gate on a flag of it) is
+//! `codec/constraint-on-derived-element` for every language, placed at the row
+//! of the element and naming both declarations; the same document with an
 //! element of its own for the second declaration is generated.
 
 use sce_build::forge::error::{ForgeError, Located, ValidationError};
@@ -339,6 +340,47 @@ fn a_flag_a_field_is_gated_on_dispatches_no_body() {
             "the dispatch of 'held' (<sce:variant-dispatch>)",
             "the presence of 'more' (sce:present-if)",
             r#"<sce:flag name="pick""#,
+        ],
+    );
+}
+
+/// A codec of a byte string whose length is `length`, and a field gated on the
+/// flag `head.has_more`.
+fn gated_beside_a_length(length: &str) -> String {
+    codec(
+        false,
+        &format!(
+            r#"<sce:flags id="head" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="len" bit="0" width="7"/>
+      <sce:flag name="has_more" bit="7"/>
+    </sce:flags>
+    <sce:field id="data" sce:type="bytes" sce:byte="1" sce:bit-size="length-ref"
+               sce:length-field="{length}" sce:max-size="8"/>
+    <sce:field id="more" sce:type="uint8" sce:byte="2" sce:bit-size="8"
+               sce:present-if="head.has_more"/>"#
+        ),
+    )
+}
+
+/// A length that is a whole carrier says every bit of it, so no flag of it says
+/// also whether a field is there. A length in a flag of its own leaves the
+/// other flags to what they say.
+///
+/// Turns red where `CodecRoles::ambiguous` asks what derives a flag and not
+/// what derives its carrier whole.
+#[test]
+fn a_flag_of_a_carrier_that_is_a_length_gates_no_field() {
+    is_refused_twice_and_written_once(
+        "whole_length",
+        [
+            &gated_beside_a_length("head"),
+            &gated_beside_a_length("head.len"),
+        ],
+        [
+            "the flag 'head.has_more'",
+            "the presence of 'more' (sce:present-if)",
+            "the length of 'data' (sce:length-field)",
+            r#"<sce:flag name="has_more""#,
         ],
     );
 }

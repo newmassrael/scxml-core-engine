@@ -1241,7 +1241,8 @@ so the value states it there: the number is the side of the gate's group where t
 says another (`InconsistentSource`). An element is derived by declarations of one kind: several lists of one
 count are held to agree, and a document in which declarations of two kinds name one element is refused for every
 language (`codec/constraint-on-derived-element`, naming both). Such are a number that is a length and a count, a flag
-that a `<sce:variant-dispatch>` names and a `sce:present-if` reads by itself, and a dispatched flag that is the
+derived by itself in a `<sce:flags>` carrier that a length or a count names whole, a flag that a
+`<sce:variant-dispatch>` names and a `sce:present-if` reads by itself, and a dispatched flag that is the
 variant's own tag or, at an embed, one that the tag covers. The Rust and C++ encodes are printed from the encode
 plan and derive every such number (docs/adr/0081 §3). The Go, Kotlin, Python, C11 and Swift encodes write the field as the
 value holds it until each prints the plan, so a value given to them holds the number its content says.

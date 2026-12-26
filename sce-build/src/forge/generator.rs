@@ -24529,8 +24529,9 @@ pub(crate) fn validate_codec_fixed_values_underived(
 /// docs/adr/0058 §1: an element is derived by declarations of one kind.
 /// Several of one kind that name it are one derivation with several sources,
 /// held to agree. Those of two kinds, a variant's tag and a dispatch, a length
-/// and a count, a dispatch and a gate of one flag, each say what the encode
-/// writes there, and it could write one of the two only. Judged from the
+/// and a count, a dispatch and a gate of one flag, a length that is a carrier
+/// whole and a gate on a flag of it, each say what the encode writes there, and
+/// it could write one of the two only. Judged from the
 /// codec's roles ([`crate::forge::codec_roles::CodecRoles::ambiguous`]) with the
 /// imports resolved, since a dispatched flag is declared on an import, and
 /// before any language is asked, so the plan every backend prints from derives

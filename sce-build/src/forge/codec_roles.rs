@@ -1143,16 +1143,44 @@ impl CodecRoles {
         })
     }
 
+    /// What derives the carrier of the flag `id` whole, a length or a count
+    /// the carrier is or the tag of the variant: the encode writes every bit of
+    /// the carrier from it, the flag's among them. Nothing for a flag of a
+    /// carrier the value or its flags one by one say, and for an element that
+    /// is no flag.
+    fn carrier_by(&self, id: &ElementId) -> &[Derivation] {
+        match id {
+            ElementId::Flag { field, .. } => match self.role_of(&ElementId::Field(field.clone())) {
+                Some(Role::Derived(by)) => by,
+                Some(Role::Presented) | None => &[],
+            },
+            ElementId::Field(_) | ElementId::Variant => &[],
+        }
+    }
+
     /// The elements that declarations of different kinds derive, each with the
     /// first two of them: one no encoder can serve, since it cannot take its
-    /// value from both. A codec that has one is refused for every language, in
-    /// one place (`generator::validate_codec_elements_derived_once`), so no
-    /// plan is made of it.
+    /// value from both. A flag derived by itself in a carrier another
+    /// declaration derives whole is one, the carrier's named first. A codec
+    /// that has one is refused for every language, in one place
+    /// (`generator::validate_codec_elements_derived_once`), so no plan is made
+    /// of it.
     pub fn ambiguous(&self) -> Vec<(&ElementId, [&Derivation; 2])> {
         self.derived()
             .filter_map(|(id, by)| match by {
                 [first, second, ..] => Some((id, [first, second])),
-                [] | [_] => None,
+                // Each flag of a tag that is its field whole has the tag itself.
+                [own] => self
+                    .carrier_by(id)
+                    .iter()
+                    .find(|whole| {
+                        !matches!(
+                            (whole, own),
+                            (Derivation::VariantTag { .. }, Derivation::VariantTag { .. })
+                        )
+                    })
+                    .map(|whole| (id, [whole, own])),
+                [] => None,
             })
             .collect()
     }
@@ -1171,18 +1199,10 @@ impl CodecRoles {
             .filter(|(_, by)| by.iter().any(|d| matches!(d, Derivation::Fixed { .. })))
             .filter_map(|(id, by)| {
                 // What derives the element itself, or, of a flag, the carrier
-                // it is a flag of whole: a length or a count the carrier is.
-                // Each flag of a tag has the tag itself.
-                let whole = match id {
-                    ElementId::Flag { field, .. } => {
-                        match self.role_of(&ElementId::Field(field.clone())) {
-                            Some(Role::Derived(carrier)) => other(carrier),
-                            _ => None,
-                        }
-                    }
-                    ElementId::Field(_) | ElementId::Variant => None,
-                };
-                other(by).or(whole).map(|second| (id, second))
+                // it is a flag of whole. Each flag of a tag has the tag itself.
+                other(by)
+                    .or_else(|| other(self.carrier_by(id)))
+                    .map(|second| (id, second))
             })
             .collect()
     }
