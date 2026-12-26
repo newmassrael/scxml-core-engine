@@ -195,7 +195,7 @@
       <sce:set name="total" expr="0"/>
       <sce:set name="restricted" expr="false"/>
       <sce:set name="wanted" expr="''"/>
-      <sce:set name="none" expr="false"/>
+      <sce:set name="no_match" expr="false"/>
       <sce:set name="seeks" expr="false"/>
       <sce:set name="hit" expr="false"/>
       <sce:set name="fits" expr="false"/>
@@ -291,7 +291,7 @@
       <sce:set name="total" expr="0"/>
       <sce:set name="restricted" expr="false"/>
       <sce:set name="wanted" expr="''"/>
-      <sce:set name="none" expr="false"/>
+      <sce:set name="no_match" expr="false"/>
       <sce:set name="seeks" expr="false"/>
       <sce:set name="hit" expr="false"/>
       <sce:set name="fits" expr="false"/>
@@ -1642,14 +1642,14 @@
                 <if cond="w.status === 0">
                   <if cond="attribute.key === 'id'">
                     <if cond="len(w.operand) &gt; 36 || (w.restricted &amp;&amp; w.wanted !== w.operand)">
-                      <assign location="w.none" expr="true"/>
+                      <assign location="w.no_match" expr="true"/>
                     <else/>
                       <assign location="w.wanted" expr="w.operand"/>
                       <assign location="w.restricted" expr="true"/>
                     </if>
                   <elseif cond="attribute.key === 'members.value'"/>
                     <if cond="len(w.operand) &gt; 36">
-                      <assign location="w.none" expr="true"/>
+                      <assign location="w.no_match" expr="true"/>
                     <else/>
                       <sce:append target="among" expr="w.operand"/>
                     </if>
@@ -1679,7 +1679,7 @@
 
         <!-- The resources that may fit: the one an id names, the one a
              userName names, or all of the kind. -->
-        <if cond="w.status === 0 &amp;&amp; !w.none &amp;&amp; w.people">
+        <if cond="w.status === 0 &amp;&amp; !w.no_match &amp;&amp; w.people">
           <if cond="w.restricted">
             <if cond="has(accounts, w.wanted)">
               <sce:append target="candidates" expr="w.wanted"/>
@@ -1719,7 +1719,7 @@
               </if>
             </if>
           </foreach>
-        <elseif cond="w.status === 0 &amp;&amp; !w.none"/>
+        <elseif cond="w.status === 0 &amp;&amp; !w.no_match"/>
           <if cond="w.restricted">
             <if cond="has(groups, w.wanted)">
               <sce:append target="group_candidates" expr="w.wanted"/>

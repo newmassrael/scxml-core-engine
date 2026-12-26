@@ -100,7 +100,7 @@
     <data id="total" sce:type="uint32" sce:direction="in"/>
     <data id="restricted" sce:type="bool" sce:direction="in"/>
     <data id="wanted" sce:type="string[36]" sce:direction="in"/>
-    <data id="none" sce:type="bool" sce:direction="in"/>
+    <data id="no_match" sce:type="bool" sce:direction="in"/>
     <data id="seeks" sce:type="bool" sce:direction="in"/>
     <data id="hit" sce:type="bool" sce:direction="in"/>
     <data id="fits" sce:type="bool" sce:direction="in"/>
