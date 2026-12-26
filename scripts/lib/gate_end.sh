@@ -66,10 +66,12 @@ gate_end_report() {
 # A gate that skipped is not one that passed.
 #
 # Outside a landing a gate that cannot run a check here skips it and ends 0
-# (`sce_gate_skip` in scripts/gates/lib.sh), so a developer without a tool can
-# still push. Its status is a pass's and it judged nothing, or not all: it
-# leaves the reason in the note the runner hands it (`SCE_GATE_SKIP_NOTE`), and
-# the runner counts it apart, by name. In a landing a skip is 3 and a red end.
+# (`sce_gate_skip` in scripts/gates/lib.sh), and so does one whose suite passed
+# with checks its tests gave up (`sce_gate_tested` there counts them), so a
+# developer without a tool can still push. Its status is a pass's and it judged
+# nothing, or not all: it leaves the reason in the note the runner hands it
+# (`SCE_GATE_SKIP_NOTE`), and the runner counts it apart, by name. In a landing
+# a skip is 3 and a red end.
 
 # gate_skip_note <notes directory> <slug>: the file that gate notes its skips in,
 # one reason a line, named on stdout.

@@ -15,6 +15,8 @@
 //   * a run of one module's tests that left one of them out is red, whatever the
 //     run itself ended with, and one that ran them all is not, however many the
 //     module has come to hold;
+//   * a suite that passed with checks its tests gave up is such a skip, counted
+//     by the line each test says it in;
 //   * `web-vendor-licenses`, which passed where nothing is vendored without
 //     reading the registry or the pages, reads both;
 //   * `codegen-build`, in a unit that is given the generator, builds none and
@@ -52,6 +54,17 @@ fn bash() -> Command {
 /// Run `body` as the gate `probe`, a script in `dir` that sources the gate
 /// library, with `env` set: its status and its stderr.
 fn run_probe_gate(dir: &Path, body: &str, env: &[(&str, &str)]) -> (Option<i32>, String) {
+    let (code, _, stderr) = run_probe_gate_whole(dir, body, env);
+    (code, stderr)
+}
+
+/// [`run_probe_gate`] with the gate's stdout between the two, where it shows
+/// what a suite prints.
+fn run_probe_gate_whole(
+    dir: &Path,
+    body: &str,
+    env: &[(&str, &str)],
+) -> (Option<i32>, String, String) {
     let root = repo_root();
     let script = dir.join("probe.sh");
     std::fs::write(
@@ -67,6 +80,7 @@ fn run_probe_gate(dir: &Path, body: &str, env: &[(&str, &str)]) -> (Option<i32>,
         .expect("run the probe gate");
     (
         out.status.code(),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
         String::from_utf8_lossy(&out.stderr).into_owned(),
     )
 }
@@ -294,6 +308,110 @@ fn a_run_that_left_out_a_test_of_its_module_is_refused() {
         assert!(
             stderr.contains(said),
             "{what}, and the end does not say {said:?}:\n{stderr}"
+        );
+    }
+}
+
+/// How many checks the test below gives up when this binary is run again by a
+/// probe gate.
+const GIVES_UP: &str = "SCE_A_SUITE_GIVES_UP_THIS_MANY_CHECKS";
+
+/// A suite that passed with checks its tests gave up is a skip of the gate that
+/// ran it: the reason counts them, and the lines they are said in are shown,
+/// also where the suite's output is not. One that gave none up is a pass, and
+/// in a landing, whichever way the gate runs its suites, a check given up is no
+/// verdict.
+///
+/// The suite is this test alone, run again by the gate, so the line the gate
+/// counts is the one `toolchain::skipped` writes.
+#[test]
+fn a_suite_whose_tests_gave_checks_up_is_a_skip_of_its_gate() {
+    const THIS: &str = "a_suite_whose_tests_gave_checks_up_is_a_skip_of_its_gate";
+    if let Ok(many) = std::env::var(GIVES_UP) {
+        for check in 0..many.parse::<usize>().expect("a number of checks") {
+            sce_build::toolchain::skipped(&format!("check {check}: no such tool"));
+        }
+        return;
+    }
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let binary = std::env::current_exe().expect("this test binary");
+    let suite = format!("'{}' --exact {THIS}", binary.display());
+    let shown = format!("sce_gate_tested -- {suite}\n");
+    let quiet = format!("sce_gate_tested --quiet -- {suite}\n");
+    let by_name = format!("sce_gate_run_suite \"the suite\" {suite}\n");
+    let counted = "2 check(s) were given up by tests that passed, each in a line \
+                   `SKIP <n> <test>: <reason>` above.";
+    let landing = Some(("SCE_GATE_LANDING", "1"));
+    for (what, body, many, env, wanted_code, wanted_note, said) in [
+        ("a suite", &shown, "2", None, 0, counted, counted),
+        ("a suite not shown", &quiet, "2", None, 0, counted, counted),
+        (
+            "a suite by its label",
+            &by_name,
+            "2",
+            None,
+            0,
+            counted,
+            counted,
+        ),
+        ("a suite that gave none up", &shown, "0", None, 0, "", ""),
+        (
+            "a suite in a landing",
+            &shown,
+            "2",
+            landing,
+            3,
+            "",
+            "where a skip is not a pass",
+        ),
+        (
+            "a suite by its label in a landing",
+            &by_name,
+            "2",
+            landing,
+            3,
+            "",
+            "its message names SCE_REQUIRE_TOOLS",
+        ),
+        (
+            "a suite that gave none up in a landing",
+            &by_name,
+            "0",
+            landing,
+            0,
+            "",
+            "",
+        ),
+    ] {
+        let note = dir.path().join("probe.skip");
+        std::fs::write(&note, "").expect("empty the note");
+        let named = note.display().to_string();
+        let mut set = vec![("SCE_GATE_SKIP_NOTE", named.as_str()), (GIVES_UP, many)];
+        set.extend(env);
+        let (code, stdout, stderr) = run_probe_gate_whole(dir.path(), body, &set);
+        assert_eq!(
+            code,
+            Some(wanted_code),
+            "{what} ended otherwise:\n{stdout}\n{stderr}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&note)
+                .expect("read the note")
+                .trim_end(),
+            wanted_note,
+            "{what} left another note:\n{stdout}\n{stderr}"
+        );
+        assert!(
+            stderr.contains(said),
+            "{what} does not say {said:?}:\n{stdout}\n{stderr}"
+        );
+        // A suite run by its label in a landing requires its tools, and there
+        // the test fails instead of giving its check up.
+        assert_eq!(
+            stdout.contains("SKIP 2 ") || stderr.contains("SKIP 2 "),
+            many == "2" && !said.contains("SCE_REQUIRE_TOOLS"),
+            "{what} shows other lines of checks given up:\n{stdout}\n{stderr}"
         );
     }
 }

@@ -166,7 +166,11 @@ sce_gate_landing() {
 #                    judged, or the tree holds none of it (a shard with no test,
 #                    a commit with nothing staged, a HEAD with no release tag).
 #
-# There is no third. A bare `exit 0` says neither, which is how
+# There is no third way to end early, and one way to reach the end without
+# having judged all: a suite that passed and whose tests gave checks up, which
+# `sce_gate_tested` counts and treats as a skip of what they are.
+#
+# A bare `exit 0` says neither, which is how
 # `generated-deterministic` said "skipped" and passed in every landing until
 # 2026-12-24, past the rule above. `a-gate-ends-early-in-one-of-two-ways` in the
 # self-test of tools/git-hooks/gate_registry.py refuses one in a gate script,
@@ -175,13 +179,35 @@ sce_gate_landing() {
 # Skip the rest of the gate for the reason given: exit 0 with the reason said,
 # or, in a landing, exit 3. The one way a gate skips a check it was asked for.
 sce_gate_skip() {
+    _sce_gate_note_skip "$1"
+    exit 0
+}
+
+# Say that this run skipped something for the reason given, and leave the reason
+# for the runner; in a landing, end the gate with 3.
+_sce_gate_note_skip() {
     sce_gate_landing \
         && sce_gate_cannot_run "$1 This run is a landing's, where a skip is not a pass."
     printf 'SKIP gate[%s]: %s\n' "$SCE_GATE_SLUG" "$1" >&2
     if [[ -n "$SCE_GATE_SKIP_NOTE_FILE" ]]; then
         printf '%s\n' "$1" >>"$SCE_GATE_SKIP_NOTE_FILE"
     fi
-    exit 0
+}
+
+# The checks the tests of a suite that passed gave up, counted from its log `$1`
+# and skipped as the gate's own are: a test that finds its tool missing returns,
+# and its harness calls that a pass. Each says so in a line
+# `SKIP <n> <test>: <reason>` (`say` in sce-build/src/skip.rs), which may stand
+# behind the name of the test. `$2` is 1 where the suite's output was not shown,
+# and the lines then are.
+_sce_gate_count_given_up() {
+    local log="$1" quiet="$2" count line='SKIP [0-9]+ [^ ]+: .*'
+    count="$(grep -cE "$line" "$log" || true)"
+    [[ "${count:-0}" != 0 ]] || return 0
+    if [[ "$quiet" == 1 ]]; then
+        grep -oE "$line" "$log" >&2 || true
+    fi
+    _sce_gate_note_skip "$count check(s) were given up by tests that passed, each in a line \`SKIP <n> <test>: <reason>\` above."
 }
 
 # End the gate with what this run was asked to judge judged, or none of it in
@@ -211,8 +237,9 @@ sce_gate_requires_subject() {
 # skip fails instead, with a message that names the variable. A failure whose
 # output names it is a tool this machine lacks, so the gate ends 3, could not
 # run, rather than 1, which would blame the tree for the machine; any other
-# failure is the tree's. The output is shown in full as it runs and kept only
-# to be read here.
+# failure is the tree's. Anywhere else such a case passes, and
+# `sce_gate_tested` counts it and tells the runner. The output is shown in full
+# as it runs and kept only to be read here.
 #
 # A pipe, whose status is read off the suite's side of it, and not a process
 # substitution with a `wait` for the writer behind it: a `wait` that names no
@@ -262,8 +289,10 @@ sce_gate_run_suite() {
 #       runner asked for the machine-readable report the reader takes
 #       (`repro.py prepare`: ctest's JUnit, go's -json, pytest's JUnit,
 #       swift's xUnit). When it fails the commands are recorded; its status is
-#       the command's. `--first` is what a clean checkout runs before it, and
-#       `--report` a directory a Gradle test task writes its results to.
+#       the command's. When it passes, the checks its tests gave up are counted
+#       and are a skip of the gate (`_sce_gate_count_given_up`). `--first` is
+#       what a clean checkout runs before it, and `--report` a directory a
+#       Gradle test task writes its results to.
 #   sce_gate_repro_from <log> [--cwd <dir>] [--first <command>]...
 #           [--report <dir>]... [--changed <path>]... -- <command...>
 #       records from output the gate kept itself.
@@ -424,6 +453,8 @@ sce_gate_tested() {
     } || true
     if (( status != 0 )); then
         sce_gate_repro_from "$log" --dir "$dir" --since "$since" ${opts[@]+"${opts[@]}"} -- "$@"
+    else
+        _sce_gate_count_given_up "$log" "$quiet"
     fi
     return "$status"
 }
