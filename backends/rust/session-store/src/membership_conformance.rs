@@ -46,6 +46,9 @@
 //!   `without_one_person_kept`): the exchange that confirms binds the person; no later exchange
 //!   under the incarnation changes it, and the next incarnation acts for nobody unless its own
 //!   confirmation binds someone.
+//! * [`a_confirmation_ends_the_outbox_of_the_incarnation_before`]: what an instance was sent under
+//!   one incarnation is let go by the write that confirms the next one, noted for the session that
+//!   sent it, and never given to the next.
 //! * [`a_delegation_ends_its_incarnation_at_until`] (`without_condition`): from its `until`, read
 //!   against the write's own moment, a write made under the incarnation keeps nothing, an exchange
 //!   is fenced, and a sweep ends it.
@@ -221,7 +224,8 @@ pub fn a_join_offers_and_the_exchange_that_names_it_confirms(harness: &impl Memb
         admit(&store, PHONE, offered.incarnation, 1, 200),
         Admission::Confirmed {
             mark: 1,
-            ended: None
+            ended: None,
+            undelivered: 0,
         }
     );
     assert_eq!(
@@ -301,7 +305,8 @@ pub fn a_late_join_puts_no_live_member_out(harness: &impl MembershipHarness) {
         admit(&store, PHONE, late.incarnation, 1, 500),
         Admission::Confirmed {
             mark: 1,
-            ended: Some(member)
+            ended: Some(member),
+            undelivered: 0,
         },
         "the exchange that names the new offer ends the member before it"
     );
@@ -358,7 +363,8 @@ pub fn a_mark_only_rises_and_every_handle_reads_it(harness: &impl MembershipHarn
         admit(&store, PHONE, offered.incarnation, 3, 100),
         Admission::Confirmed {
             mark: 3,
-            ended: None
+            ended: None,
+            undelivered: 0,
         }
     );
     assert_eq!(
@@ -415,7 +421,8 @@ pub fn a_write_keeps_a_run_only_under_an_incarnation_the_store_holds(
         admit(&store, PHONE, next.incarnation, 1, 300),
         Admission::Confirmed {
             mark: 1,
-            ended: Some(first)
+            ended: Some(first),
+            undelivered: 0,
         }
     );
     let appends = [Append {
@@ -544,7 +551,8 @@ pub fn no_member_is_taken_past_the_bound(harness: &impl MembershipHarness) {
             .expect("judged"),
         Admission::Confirmed {
             mark: 1,
-            ended: None
+            ended: None,
+            undelivered: 0,
         },
         "a member whose lease ran out does not count"
     );
@@ -732,7 +740,8 @@ pub fn a_confirmation_binds_its_person_to_its_incarnation_alone(harness: &impl M
         admit(&store, PHONE, next.incarnation, 1, 300),
         Admission::Confirmed {
             mark: 1,
-            ended: Some(first)
+            ended: Some(first),
+            undelivered: 0,
         }
     );
     assert_eq!(
@@ -742,6 +751,143 @@ pub fn a_confirmation_binds_its_person_to_its_incarnation_alone(harness: &impl M
         None,
         "the next incarnation acts for nobody: nothing of the one before passes to it"
     );
+}
+
+/// ADR 0116, D1: "What was sent to the last one, its answers and its outbox, ends with it and is
+/// never given to the next". The write that confirms an instance's next incarnation lets go of every
+/// envelope the outbox of its name still owes, whichever machine's session sent it, notes each for
+/// its sender, which it makes due at once to be told, and closes the outbox, so the one the next
+/// incarnation opens is another and is empty. It does so as well when a sweep has removed the member
+/// before it and not yet its outbox. An exchange that confirms nothing, and a join, leave the outbox
+/// as it is. Red if a confirmation leaves the outbox standing: the person who joined at the device
+/// next reads the mail of the one before.
+pub fn a_confirmation_ends_the_outbox_of_the_incarnation_before(harness: &impl MembershipHarness) {
+    const LAST: &str = "00112233445566778899aabbccddeeff";
+    const NEXT: &str = "ffeeddccbbaa99887766554433221100";
+    fn owed(store: &impl MembershipStore) -> Option<(String, Vec<Vec<u8>>)> {
+        store
+            .outbox(PHONE)
+            .expect("reading an outbox")
+            .map(|outbox| {
+                (
+                    outbox.incarnation,
+                    outbox
+                        .entries
+                        .into_iter()
+                        .map(|entry| entry.envelope)
+                        .collect(),
+                )
+            })
+    }
+    let store = harness.handle();
+    let lease = granted(store.acquire("room", "a", 60_000, 0));
+    let first = joined_as(&store, PHONE, "n1", &delegation("alice", 50_000), 100);
+    store
+        .open_outbox(PHONE, LAST, 100)
+        .expect("the first incarnation's outbox");
+    let appends = [&b"for alice"[..], &b"for alice too"[..]].map(|envelope| Append {
+        client: PHONE,
+        incarnation: LAST,
+        sender: Some("room"),
+        envelope,
+    });
+    store
+        .write(
+            "room",
+            &Write {
+                now_ms: 200,
+                outbox: &appends,
+                ..Write::put(b"one", None, 0, lease.fence)
+            },
+        )
+        .expect("a run that sends to the instance");
+    let sent = Some((
+        LAST.to_string(),
+        vec![b"for alice".to_vec(), b"for alice too".to_vec()],
+    ));
+    assert_eq!(owed(&store), sent);
+    assert_eq!(
+        admit(&store, PHONE, first, 2, 300),
+        Admission::Current { mark: 2 }
+    );
+    let next = offer(&store, PHONE, "n2", 300);
+    assert_eq!(
+        owed(&store),
+        sent,
+        "neither the incarnation's own exchange nor a join ends its outbox"
+    );
+    assert_eq!(
+        store
+            .admit_as(
+                PHONE,
+                next.incarnation,
+                1,
+                Some(&delegation("bob", 90_000)),
+                TERMS,
+                400
+            )
+            .expect("an exchange is judged"),
+        Admission::Confirmed {
+            mark: 1,
+            ended: Some(first),
+            undelivered: 2,
+        },
+        "what the last incarnation was not given is counted"
+    );
+    let other = harness.handle();
+    assert_eq!(owed(&other), None, "the outbox ended, for every handle");
+    assert_eq!(
+        other
+            .notes("room")
+            .expect("the sender's notes")
+            .iter()
+            .map(|note| (note.client.as_str(), note.number, note.envelope.as_slice()))
+            .collect::<Vec<_>>(),
+        vec![
+            (PHONE, 1, &b"for alice"[..]),
+            (PHONE, 2, &b"for alice too"[..])
+        ],
+        "each envelope let go of is noted for the session that sent it"
+    );
+    assert_eq!(
+        other
+            .get("room")
+            .expect("reading the sender")
+            .and_then(|stored| stored.earliest_due),
+        Some(0),
+        "which is due at once, to be told"
+    );
+    store
+        .open_outbox(PHONE, NEXT, 400)
+        .expect("the next incarnation's outbox");
+    assert_eq!(
+        owed(&store),
+        Some((NEXT.to_string(), Vec::new())),
+        "the next incarnation's outbox is another one, and holds nothing of the last"
+    );
+
+    // The member before it was swept, and a process that stopped then did not end its outbox.
+    store
+        .append(&appends[..1], 500)
+        .expect("an envelope for the incarnation that stands");
+    assert_eq!(
+        store
+            .end_expired(200_000, 10)
+            .expect("a sweep past every lease")
+            .len(),
+        1
+    );
+    let late = offer(&store, PHONE, "n3", 200_000);
+    assert_eq!(
+        admit(&store, PHONE, late.incarnation, 1, 200_000),
+        Admission::Confirmed {
+            mark: 1,
+            ended: None,
+            undelivered: 1,
+        },
+        "an outbox that outlived its member's row is no more the next one's"
+    );
+    assert_eq!(owed(&store), None);
 }
 
 /// ADR 0116, D6: an incarnation that acts for a person ends at its delegation's `until`, however
@@ -1200,7 +1346,8 @@ pub fn an_offer_for_a_proof_is_confirmed_by_one_alone(harness: &impl MembershipH
             .expect("an exchange is judged"),
         Admission::Confirmed {
             mark: 1,
-            ended: None
+            ended: None,
+            undelivered: 0,
         },
         "the exchange that carries a person confirms it, within the time it was given"
     );

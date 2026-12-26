@@ -464,7 +464,8 @@ mod tests {
                 .expect("judged"),
             Proved::Judged(Admission::Confirmed {
                 mark: 1,
-                ended: None
+                ended: None,
+                undelivered: 0,
             })
         );
         let delegation = store
@@ -532,7 +533,8 @@ mod tests {
                 .expect("judged"),
             Proved::Judged(Admission::Confirmed {
                 mark: 1,
-                ended: None
+                ended: None,
+                undelivered: 0,
             }),
             "the offer stood for the proof once the port could judge it"
         );

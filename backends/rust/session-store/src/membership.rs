@@ -13,9 +13,10 @@
 //!   its offer stands is offered the same incarnation again, so an answer lost and asked for again
 //!   changes nothing. An offer replaces the one before it, and puts no member out.
 //! * **An exchange confirms.** The first exchange that names the offer makes the instance a member
-//!   under it, in one write, and ends the incarnation it had before ([`MembershipStore::admit`]).
-//!   A join that arrives late only offers, so it puts no live member out: the three-way handshake
-//!   of RFC 9293 section 3.5.
+//!   under it, in one write, and ends the incarnation it had before ([`MembershipStore::admit`]),
+//!   and the outbox kept under the member's name with it: what was sent to one incarnation is never
+//!   given to the next, which may act for another person (ADR 0116, D1). A join that arrives late
+//!   only offers, so it puts no live member out: the three-way handshake of RFC 9293 section 3.5.
 //! * **A member is leased.** Each exchange renews its lease. A member whose messages no session
 //!   kept lives `provisional_ms` past its last exchange; once a write keeps a run made under it
 //!   (`Write::under`) it lives `lease_ms` ([`Terms`]). What has run out is a member no longer,
@@ -82,8 +83,13 @@ pub enum Admission {
     Current { mark: u64 },
     /// The offer it names was confirmed by this write: the instance is a member under it, `mark`
     /// is its low-water mark, and `ended` the incarnation it held before, which the same write
-    /// ended.
-    Confirmed { mark: u64, ended: Option<u64> },
+    /// ended, and the outbox kept under its name with it: `undelivered` counts the envelopes that
+    /// outbox still owed.
+    Confirmed {
+        mark: u64,
+        ended: Option<u64>,
+        undelivered: u64,
+    },
     /// The store holds no such incarnation for the member: the exchange took nothing in.
     /// `current` is the member's incarnation, `None` when no member stands.
     Fenced { current: Option<u64> },
@@ -319,7 +325,11 @@ pub trait MembershipStore: SessionStore {
     ///   [`Terms::max_members`] ([`Admission::Full`], nothing written), the instance is a member
     ///   under it with the mark `mark` (at least 1) and a provisional lease, acting for
     ///   `delegation`'s person until its `until`, or for nobody without one; the offer is taken,
-    ///   and the member it had before is ended ([`Admission::Confirmed`]);
+    ///   and the member it had before is ended, with the outbox the store keeps for a client of its
+    ///   name: what was sent to one incarnation is never given to the next (ADR 0116, D1). Every
+    ///   envelope the outbox still owes is let go as an expiry lets one go
+    ///   ([`SessionStore::expire`]), noted for the session that sent it, and the outbox is closed
+    ///   ([`Admission::Confirmed`]);
     /// * anything else: [`Admission::Fenced`], nothing written.
     fn admit_as(
         &self,
@@ -463,13 +473,15 @@ pub(crate) mod judge {
     }
 
     impl Judged {
-        /// What the exchange is answered.
-        pub(crate) fn admission(&self) -> Admission {
+        /// What the exchange is answered, a confirmation once the outbox of the member before it
+        /// ended with `undelivered` envelopes still in it.
+        pub(crate) fn admission(&self, undelivered: u64) -> Admission {
             match self {
                 Judged::Renew { member } => Admission::Current { mark: member.mark },
                 Judged::Confirm { member, ended } => Admission::Confirmed {
                     mark: member.mark,
                     ended: *ended,
+                    undelivered,
                 },
                 Judged::Refuse(admission) => *admission,
             }
@@ -710,10 +722,10 @@ mod tests {
     fn the_members_own_incarnation_renews_it_and_raises_its_mark() {
         let held = member(7, 500);
         let judged = admit(Some(&held), None, 0, exchange(7, 9), TERMS, 400);
-        assert_eq!(judged.admission(), Admission::Current { mark: 9 });
+        assert_eq!(judged.admission(0), Admission::Current { mark: 9 });
         assert!(matches!(judged, Judged::Renew { member } if member.expires_ms == 500));
         let lower = admit(Some(&held), None, 0, exchange(7, 1), TERMS, 400);
-        assert_eq!(lower.admission(), Admission::Current { mark: 3 });
+        assert_eq!(lower.admission(0), Admission::Current { mark: 3 });
         let kept_one = Member { kept: true, ..held };
         assert!(matches!(
             admit(Some(&kept_one), None, 0, exchange(7, 1), TERMS, 400),
@@ -730,10 +742,11 @@ mod tests {
         let offered = offer(9, 450);
         let judged = admit(Some(&held), Some(&offered), 0, exchange(9, 0), TERMS, 400);
         assert_eq!(
-            judged.admission(),
+            judged.admission(2),
             Admission::Confirmed {
                 mark: 1,
-                ended: Some(7)
+                ended: Some(7),
+                undelivered: 2,
             }
         );
         let Judged::Confirm { member, .. } = judged else {
@@ -754,16 +767,16 @@ mod tests {
     fn what_the_store_does_not_hold_is_fenced() {
         let held = member(7, 500);
         assert_eq!(
-            admit(Some(&held), None, 0, exchange(6, 1), TERMS, 400).admission(),
+            admit(Some(&held), None, 0, exchange(6, 1), TERMS, 400).admission(0),
             Admission::Fenced { current: Some(7) }
         );
         assert_eq!(
-            admit(Some(&held), None, 0, exchange(7, 1), TERMS, 500).admission(),
+            admit(Some(&held), None, 0, exchange(7, 1), TERMS, 500).admission(0),
             Admission::Fenced { current: None },
             "a lease runs out at its moment"
         );
         assert_eq!(
-            admit(None, Some(&offer(9, 450)), 0, exchange(9, 1), TERMS, 450).admission(),
+            admit(None, Some(&offer(9, 450)), 0, exchange(9, 1), TERMS, 450).admission(0),
             Admission::Fenced { current: None },
             "an offer runs out at its moment"
         );
@@ -774,7 +787,7 @@ mod tests {
     #[test]
     fn no_member_is_taken_past_the_bound() {
         assert_eq!(
-            admit(None, Some(&offer(9, 450)), 2, exchange(9, 1), TERMS, 400).admission(),
+            admit(None, Some(&offer(9, 450)), 2, exchange(9, 1), TERMS, 400).admission(0),
             Admission::Full
         );
         assert!(matches!(
@@ -904,7 +917,7 @@ mod tests {
             })
         );
         assert_eq!(
-            admit(Some(&held), None, 0, exchange(7, 1), TERMS, 450).admission(),
+            admit(Some(&held), None, 0, exchange(7, 1), TERMS, 450).admission(0),
             Admission::Fenced { current: None }
         );
         assert_eq!(
@@ -1055,7 +1068,7 @@ mod tests {
             ..offer(9, 450)
         };
         assert_eq!(
-            admit(None, Some(&waiting), 0, exchange(9, 1), TERMS, 400).admission(),
+            admit(None, Some(&waiting), 0, exchange(9, 1), TERMS, 400).admission(0),
             Admission::Unproved
         );
         let bound = delegation("alice", 5_000);
@@ -1069,7 +1082,7 @@ mod tests {
             Judged::Confirm { member, .. } if member.delegation == Some(bound.clone())
         ));
         assert_eq!(
-            admit(None, Some(&waiting), 0, proved, TERMS, 450).admission(),
+            admit(None, Some(&waiting), 0, proved, TERMS, 450).admission(0),
             Admission::Fenced { current: None },
             "it waits no longer than it was offered for"
         );

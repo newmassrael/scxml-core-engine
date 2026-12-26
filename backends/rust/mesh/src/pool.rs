@@ -2121,9 +2121,13 @@ where
     /// `standing`, the store's latest answer for the member whose instance is `peer`
     /// (`MembershipStore::admit`), told to the sessions whose routers bind it (docs/adr/0113,
     /// D5 and D6): each drops the completion records below its mark, and all of them when it
-    /// stands under a later incarnation. The keys answered are the sessions to run.
+    /// stands under a later incarnation, and reads its notes: the write that confirmed that one let
+    /// go of what the outbox of the last still owed (docs/adr/0116, D1). The keys answered are the
+    /// sessions to run.
     pub fn stand(&self, peer: &str, standing: Standing) -> Vec<String> {
-        self.tell_holders(peer, || Input::Stand(peer.to_string(), standing))
+        let holders = self.tell_holders(peer, || Input::Stand(peer.to_string(), standing));
+        self.tell_sessions(holders.iter().cloned(), || Input::Notes);
+        holders
     }
 
     /// Let go of the members whose leases ended (docs/adr/0113, D4): the store removes at most a
@@ -7858,7 +7862,7 @@ mod tests {
         );
         let outboxes = pool.outboxes().expect("the pool keeps the client's outbox");
         let incarnation = outboxes
-            .open("client", "ffffffffffffffffffffffffffffffff", T0)
+            .open("client", None, "ffffffffffffffffffffffffffffffff", T0)
             .expect("the client's exchange opens its outbox");
         assert_eq!(incarnation, outbox.incarnation, "the store's incarnation");
         let carried = outboxes.response("client", 65_536).expect("an outbox held");
@@ -7905,7 +7909,7 @@ mod tests {
         );
         let outboxes = pool.outboxes().expect("the pool keeps the client's outbox");
         let incarnation = outboxes
-            .open("client", "ffffffffffffffffffffffffffffffff", T0)
+            .open("client", None, "ffffffffffffffffffffffffffffffff", T0)
             .expect("the outbox opened");
         assert_eq!(
             outboxes
@@ -8371,7 +8375,7 @@ mod tests {
         deliver(&pool, join("r1", 1));
         deliver(&pool, join("r2", 2));
         let incarnation = outboxes
-            .open("client", "ffffffffffffffffffffffffffffffff", T0)
+            .open("client", None, "ffffffffffffffffffffffffffffffff", T0)
             .expect("the outbox opened");
         assert_eq!(held(), 2);
         assert_eq!(recording.level(Gauge::OutboxDepth), held());
@@ -8685,10 +8689,9 @@ mod tests {
             )),
             "the refused write is told"
         );
-        assert_eq!(
-            outboxed_of(&store, "phone/a1").len(),
-            1,
-            "no reply left for what was not kept"
+        assert!(
+            outboxed_of(&store, "phone/a1").is_empty(),
+            "the first incarnation's outbox ended with it, and no reply left for what was not kept"
         );
 
         // Carried again with the store's latest answer, its restored session fences it.
@@ -8810,6 +8813,68 @@ mod tests {
             )),
             "what it still owed is told"
         );
+    }
+
+    /// docs/adr/0116, D1: an instance that joined again, for another person it may be, is given
+    /// nothing its last incarnation was sent, before any sweep of members ran: the confirmation let
+    /// go of what the outbox still owed, and the session that sent it is told as SCE_MESH.md section
+    /// 16.7 row 15 once the pool is told of the confirmation. Red if a confirmation leaves the outbox
+    /// standing: the next exchange carries the reply the last incarnation was owed; and if
+    /// `Pool::stand` leaves the notes unread: the session goes on as if its reply had been taken.
+    #[test]
+    fn an_instance_confirmed_again_is_given_nothing_it_was_sent_before() {
+        let (store, clock, probe) = (MemoryStore::new(), Clock::new(), Arc::new(Probe::default()));
+        let (pool, _wire) = open_pool(&store, &clock, &probe);
+        let first = joined(&store, "phone/a1", "n1", &clock);
+        pool.peer_ready("phone/a1");
+        let standing = |incarnation| Standing {
+            incarnation,
+            mark: 1,
+        };
+        let (key, taken) = pool.receive_member(
+            "phone/a1",
+            first,
+            standing(first),
+            from_instance("a1", "r1", 1),
+        );
+        pool.run(key.as_deref().expect("placed"));
+        assert_eq!(taken.fate(), Fate::Settled, "{:?}", pool.take_errors());
+        let outboxes = pool.outboxes().expect("the pool keeps the outboxes");
+        let carried = |under: u64| {
+            outboxes
+                .open("phone/a1", Some(under), &epoch_of(under), clock.at())
+                .expect("the exchange opens the outbox");
+            outboxes
+                .response("phone/a1", 65_536)
+                .expect("an outbox held")
+        };
+        assert_eq!(carried(first).first, Some(1), "the reply it is owed");
+
+        let second = joined(&store, "phone/a1", "n2", &clock);
+        let given = carried(second);
+        assert_eq!((given.first, given.body), (None, Vec::new()));
+        assert_eq!(given.incarnation, epoch_of(second), "an outbox of its own");
+
+        assert!(lock(&probe.unhandled).is_empty());
+        assert_eq!(
+            pool.stand("phone/a1", standing(second)),
+            vec!["r1".to_string()]
+        );
+        pool.run("r1");
+        assert_eq!(
+            lock(&probe.unhandled).as_slice(),
+            ["error.communication".to_string()],
+            "the session that sent the reply is told it was not taken"
+        );
+        assert!(
+            store.notes("r1").expect("the notes").is_empty(),
+            "and its write took the note"
+        );
+    }
+
+    /// The incarnation an outbox opened under the membership `incarnation` numbers in, for a test.
+    fn epoch_of(incarnation: u64) -> String {
+        alloc::format!("{incarnation:032x}")
     }
 
     /// docs/adr/0113, D4: a pool that stopped ends no member whose lease ran out, since it can
@@ -9501,9 +9566,10 @@ mod tests {
         /// docs/adr/0248, D4, and docs/adr/0113, D4: the outboxes of two members that ended
         /// together are ended one after another, and a store that goes away in between is asked for
         /// one of them. Both are ended by a later call. An instance that became a member again
-        /// meanwhile keeps what it is owed since, and is handed nothing the membership that ended
-        /// was. Red while the call waits once for each outbox, if an outbox the store was away for
-        /// is never ended, and if its end takes what a later membership is owed.
+        /// meanwhile is handed nothing the membership that ended was, which its confirmation let go
+        /// of (docs/adr/0116, D1), and keeps what it is owed since, though the later call ends the
+        /// outbox it knew before. Red while the call waits once for each outbox, if an outbox the
+        /// store was away for is never ended, and if its end takes what a later membership is owed.
         #[test]
         fn an_outbox_the_store_was_away_for_ends_later_and_takes_nothing_newer() {
             let store = Arc::new(HalfDown::default());
@@ -9523,10 +9589,18 @@ mod tests {
                 pool.run(room);
                 assert_eq!(taken.fate(), Fate::Settled, "{:?}", pool.take_errors());
             };
-            let numbers = |instance: &str| -> Vec<u64> {
-                outboxed_of(inner, instance)
-                    .into_iter()
-                    .map(|(number, _)| number)
+            // The number each request was asked under whose answer the outbox of `instance` holds.
+            let answers = |instance: &str| -> Vec<Option<u32>> {
+                let held = inner.outbox(instance).expect("the outbox read");
+                let entries = held.map(|outbox| outbox.entries).unwrap_or_default();
+                entries
+                    .iter()
+                    .map(|entry| {
+                        let envelope = Envelope::decode(&mut SceCursor::new(&entry.envelope))
+                            .expect("an envelope");
+                        let asked: Option<[u8; 16]> = envelope.invoke_id.map(Into::into);
+                        (1..=2).find(|number| asked == Some(id(0x44, *number)))
+                    })
                     .collect()
             };
             post("a1", "r1", "n1", 1);
@@ -9547,15 +9621,16 @@ mod tests {
             clock.advance(10);
             post("a1", "r1", "n3", 2);
             assert_eq!(
-                (numbers("phone/a1"), numbers("phone/b2")),
-                (vec![1, 2], vec![1])
+                (answers("phone/a1"), answers("phone/b2")),
+                (vec![Some(2)], vec![Some(1)]),
+                "a1's confirmation let go of what its ended membership was owed"
             );
 
             store.unexpired.store(false, Ordering::SeqCst);
             pool.end_members();
             assert_eq!(
-                numbers("phone/a1"),
-                [2],
+                answers("phone/a1"),
+                [Some(2)],
                 "what the member that stands is owed"
             );
             assert!(

@@ -86,6 +86,9 @@ pub struct Outboxes {
 /// One client's outbox as the process holds it.
 #[derive(Default)]
 struct Client {
+    /// The latest incarnation of its instance's membership an exchange opened the outbox under
+    /// ([`Outboxes::open`]); `None` before one, and for a client that is no instance.
+    under: Option<u64>,
     /// What the store holds, once read.
     held: Option<Held>,
     /// The places taken by what the sessions produced for the client that no write appended yet.
@@ -108,7 +111,8 @@ enum Told {
     Acknowledged { incarnation: String, through: u64 },
     /// The entries of these numbers were deleted by an expiry.
     Expired(Vec<u64>),
-    /// The outbox ended: an expiry closed it, and the client's next exchange opens another.
+    /// The outbox ended: an expiry closed it, or a later incarnation of its instance was confirmed
+    /// ([`Outboxes::stand_under`]); the client's next exchange opens another.
     Closed,
 }
 
@@ -522,10 +526,19 @@ impl Outboxes {
         }
     }
 
-    /// The outbox of `client` for its exchange: read from the store when the process holds none, or
-    /// misses an entry of it that another process appended, and opened in `incarnation` at `now_ms`
-    /// when the store holds none either. Answers the incarnation it numbers in.
-    pub fn open(&self, client: &str, incarnation: &str, now_ms: u64) -> Result<String, Failure> {
+    /// The outbox of `client` for its exchange, which an instance of an open machine makes `under`
+    /// an incarnation of its membership and any other client under none: read from the store when the
+    /// process holds none, or misses an entry of it that another process appended, or holds the one
+    /// of an incarnation before it (docs/adr/0116, D1), and opened in `incarnation` at `now_ms` when
+    /// the store holds none either. Answers the incarnation it numbers in.
+    pub fn open(
+        &self,
+        client: &str,
+        under: Option<u64>,
+        incarnation: &str,
+        now_ms: u64,
+    ) -> Result<String, Failure> {
+        self.stand_under(client, under);
         loop {
             self.ensure_held(client, true, || {
                 self.store()
@@ -540,6 +553,24 @@ impl Outboxes {
             }
             // It ended as soon as it was held, and is opened again.
         }
+    }
+
+    /// An exchange of `client` is made `under` an incarnation of its membership. The write that
+    /// confirmed it ended the outbox the store kept for the one before
+    /// ([`sce_rust_session_store::Admission::Confirmed`]), in whichever process that was, so what
+    /// this one read before is let go of, and is read of the store again: what was sent to one
+    /// incarnation is never given to the next (docs/adr/0116, D1). An incarnation before the latest
+    /// changes nothing.
+    fn stand_under(&self, client: &str, under: Option<u64>) {
+        let mut clients = lock(&self.clients);
+        let slot = clients.entry(client.to_string()).or_default();
+        if slot.under >= under {
+            return;
+        }
+        slot.under = under;
+        let before = slot.depth();
+        slot.tell(Told::Closed);
+        self.moved(before, slot.depth());
     }
 
     /// Delete from `client`'s outbox, in the store and then here, every entry numbered at most
@@ -747,8 +778,8 @@ fn lock<V>(mutex: &Mutex<V>) -> MutexGuard<'_, V> {
 mod tests {
     use super::*;
     use sce_rust_session_store::{
-        AcquireError, Append, Due, Lease, LeaseError, MemoryStore, Stored, Write, WriteError,
-        Written,
+        AcquireError, Admission, Append, Due, Lease, LeaseError, MembershipStore, MemoryStore,
+        Stored, Terms, Write, WriteError, Written,
     };
     use std::time::Duration;
 
@@ -793,7 +824,9 @@ mod tests {
     }
 
     fn open(outboxes: &Outboxes) {
-        let opened = outboxes.open(PHONE, FIRST, 0).expect("the outbox opened");
+        let opened = outboxes
+            .open(PHONE, None, FIRST, 0)
+            .expect("the outbox opened");
         assert_eq!(opened, FIRST);
     }
 
@@ -902,6 +935,65 @@ mod tests {
         outboxes.acknowledge(PHONE, FIRST, 4, 0).expect("the store");
         assert_eq!(outboxes.next_expiry_ms(), None);
         assert!(!outboxes.holds(PHONE));
+    }
+
+    /// The incarnation `store` confirmed the phone under at `now_ms`, by a join with `nonce` and the
+    /// exchange that names its offer.
+    fn confirmed(store: &MemoryStore, nonce: &str, now_ms: u64) -> u64 {
+        let terms = Terms {
+            lease_ms: RETAIN_MS,
+            provisional_ms: RETAIN_MS,
+            max_members: 1,
+        };
+        let offered = store
+            .offer(PHONE, nonce, terms.provisional_ms, now_ms)
+            .expect("a join is answered");
+        let admitted = store
+            .admit(PHONE, offered.incarnation, 1, terms, now_ms)
+            .expect("an exchange is judged");
+        assert!(
+            matches!(admitted, Admission::Confirmed { .. }),
+            "{admitted:?}"
+        );
+        offered.incarnation
+    }
+
+    /// docs/adr/0116, D1: what was sent to one incarnation of an instance is never given to the next,
+    /// which may act for another person, in the process that confirmed it and in one that held the
+    /// outbox and was told nothing. Red if `Outboxes::open` answers what the process held before the
+    /// exchange's incarnation, or `MembershipStore::admit` leaves the outbox standing.
+    #[test]
+    fn an_outbox_held_of_one_incarnation_is_not_the_next_ones() {
+        const SECOND: &str = "b2";
+        let store = MemoryStore::new();
+        let first = confirmed(&store, "n1", 0);
+        let processes = [outboxes(&store), outboxes(&store)];
+        append(&store, 1, 0);
+        for outboxes in &processes {
+            let opened = outboxes
+                .open(PHONE, Some(first), FIRST, 0)
+                .expect("the outbox opened");
+            assert_eq!(opened, FIRST);
+            assert_eq!(answered(outboxes), (Some(1), vec![1]));
+        }
+
+        let second = confirmed(&store, "n2", 10);
+        for outboxes in &processes {
+            let opened = outboxes
+                .open(PHONE, Some(second), SECOND, 10)
+                .expect("the outbox opened");
+            assert_eq!(opened, SECOND, "the next incarnation's outbox is another");
+            assert_eq!(answered(outboxes), (None, vec![]));
+        }
+
+        // What is sent from now on is the next one's, and a late exchange of the last changes
+        // nothing of what the process holds for it.
+        let sent = append(&store, 2, 20);
+        processes[0].committed(&sent.0, &sent.1, 20, false);
+        processes[0]
+            .open(PHONE, Some(first), FIRST, 20)
+            .expect("the outbox opened");
+        assert_eq!(answered(&processes[0]), (Some(1), vec![2]));
     }
 
     /// What a test has happen between the store's answer to an opening and its reader's taking it.
@@ -1049,7 +1141,7 @@ mod tests {
             assert!(expiry.closed, "nothing touched it for as long as it keeps");
         });
         let opened = outboxes
-            .open(PHONE, SECOND, RETAIN_MS + 1)
+            .open(PHONE, None, SECOND, RETAIN_MS + 1)
             .expect("the outbox opened");
         assert_eq!(opened, SECOND);
     }
