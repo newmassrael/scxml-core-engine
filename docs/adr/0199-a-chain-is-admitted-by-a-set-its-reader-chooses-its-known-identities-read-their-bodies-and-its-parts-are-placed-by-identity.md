@@ -10,6 +10,8 @@
   codec (D4; below).
 - Amended: 2026-12-17, a reader's set may refuse every entry its chain does not know (below).
 - Amended: 2026-12-17, an identity a build leaves out keeps its rank and is noted (D3; ADR 0229, D8).
+- Amended: 2026-12-27, the refusal of a set as a type parameter of the read is withdrawn for the two kinds of
+  admission a read names, and stands for a type of each set (ADR 0225, D7, ninth amendment; below).
 - Amended by: ADR 0225, D7, sixteenth amendment (2026-12-26): the site is a number on the Rust backend, and a set in
   which two chains are one number is refused on every backend; what D6 says a site holds is withdrawn, its public
   constants stand.
@@ -225,7 +227,7 @@ reserved value is `codec/chain-known-id-outside-identity`, its reason written ou
   codec that states no admission included, and a frame of several codecs would take one set for all its chains.
   The hook is already the value a read is handed per chain. Refused.
 - **The set as a type parameter of the read.** One instance of the scan per set, which ADR 0195 removed for the
-  judge. Refused.
+  judge. Refused; amended 2026-12-27, below: a read names the kind of its admission as a type, and not its set.
 - **A `CodecError` variant that carries the refused entry.** Widens every read's result (above). Refused.
 - **The body read by the entry codec's own arm.** An arm is chosen by the entry's encoding, not by its identity: a
   timestamp and a source info are both length-prefixed bytes. Refused.
@@ -444,3 +446,41 @@ the same on every backend.
 **Tests.** `a_set_may_refuse_every_entry_its_chain_does_not_know` and
 `an_admission_judges_alike_whether_it_holds_its_identities_as_bits_or_listed` of the runtime's `chain` tests, and
 `a_readers_set_may_refuse_every_entry_a_chain_does_not_know` of `forge_chain_admission_sets.rs`.
+
+## Amendment (2026-12-27): a read names the kind of its admission as a type, and no set is one
+
+A downstream consumer found that the alternatives above still refuse "the set as a type parameter of the read" while
+the Rust runtime reads by `SceCursor::read_frame_by(admission, hook, read)` with `S: Admission`, a type parameter of
+the read (ADR 0225, D7, ninth amendment as amended 2026-12-23), and a dispatch by one of its own (ADR 0202, amendment
+of 2026-12-25). Neither record said that it reversed this one.
+
+**What was refused.** A type for each set, so that a program that reads by three sets holds three instances of the
+scan of every chain. ADR 0195 (decision 2) had just made the judge of a scan a value because its type made the count
+of instances grow with the sites, and a set as a type would have made it grow with the sets.
+
+**What is there now.** `Admission` is sealed and has two types: `ByDocument`, which holds no set, and
+`BySet(&'static AdmissionSet)`, whose set is a value. So the count does not grow with the sets a document names or a
+reader makes: every set but the document's own is read by the one type `BySet`, and its walk is the shared walker,
+which judges by the set the reader carries, as decided here. This part of the refusal stands: there is no type of a
+set.
+
+**What is reversed.** The parameter is there, and it does make instances. The hook of a read is handed as
+`JudgedBy<S, H>`, so the read of a view is made once for each kind of admission named over it: a program that names
+both reads each such view by two instances, and holds the walker beside the straight read. A read whose hook names no
+admission is an instance of its own beside them, as it was before. This record refused the parameter without weighing
+that a kind can bound the count at two.
+
+**What is measured in its favour, and what is not.** The figures are the consumer's, and ADR 0225 holds them:
+
+- the straight read by the document's set, written by hand at the call site, took a get from 11,418 to 10,643
+  instructions. That is a measurement of the consumer's spike and not of this repository's code;
+- the first form of the ninth amendment, which chose the straight read by a test at run time and had no type
+  parameter, put 1.2 to 2.5 KB more in each of its images, since every hot site linked the walker in its other branch.
+  That is the measured ground for a type over a test;
+- the images whose reads name `ByDocument` are measured since, 2026-12-25, each against the consumer's older pin and
+  with every amendment between them in the figure. No image was built that differs in the type alone, so what the type
+  saves by itself is not measured;
+- what a program that names both kinds pays for the second instance of a view's read is not measured either.
+
+So the reversal rests on the cost measured of the alternative it replaced and on a bound of two that the sealed trait
+holds, and not on a measurement of the type alone. The decision and its tests are in ADR 0225, D7, ninth amendment.

@@ -19,7 +19,8 @@
 - Amended 2026-12-18 (section "Amendment of 2026-12-18" below): a body whose view is read by its value read is read
   where its place stands by that read, an arm made of it once and a gated body made present holding it, with no default
   of it made first. A body read in place keeps the default on an arm change, which safe Rust cannot drop without
-  reading the body as a value; the alternative that would is recorded, not decided.
+  reading the body as a value; the alternative that would is recorded, and was built, measured by the
+  consumer beside the decision, and not taken.
 - Amended 2026-12-22 (section "Amendment of 2026-12-22" below): a view that keeps an entry of a chain in a field of
   its own is read by its read into place, and the walk keeps each entry in its field where the place stands, through
   a borrow of it, with no array of slots copied into the fields after the walk.
@@ -323,7 +324,7 @@ reads a struct in place and an enum as a value.
   above. The declare bodies the consumer measured are such bodies: each embeds a wire expression, which makes its view
   read in place.
 
-### The alternative, recorded and not decided
+### The alternative, recorded and not taken
 
 A view is read in place where it holds a variant or an embedded body (the amendment of 2026-12-13). Reading a view
 that holds no variant, its own or in a body it embeds, by its value read instead would make the declare bodies such
@@ -332,7 +333,11 @@ with no default. It would move each such body once into its arm on every read, t
 a destination keeps frame after frame (the consumer's put, about 200 bytes, read message after message). Whether the optimiser builds the value read in the
 arm's place (LLVM's call-slot optimisation, which a `&mut` parameter and a build that does not unwind may allow) is not
 promised. It trades the time a held arm is read in for the size of an arm change, which only the consumer's image can
-weigh; it is a change of one predicate and its tests, and is left to the consumer's measurement.
+weigh; it is a change of one predicate and its tests, and was left to the consumer's measurement.
+
+It is settled since. The alternative was built on a branch of its own, and on 2026-12-18 the consumer generated its set
+by both forms, on one base, and measured its image with each. It took the decision above and moved its pin to it; the
+alternative did not land. This record holds no figure of that comparison, since none was handed to it.
 
 ### Consequences
 
