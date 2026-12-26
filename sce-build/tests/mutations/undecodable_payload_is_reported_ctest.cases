@@ -102,12 +102,10 @@ PY
 
 mutation_case "the interpreter counts the loss but never names it" <<'PY'
 edit("sce/src/runtime/StateMachine.cpp",
-     """    if (cachedExecutorImpl_->lastPayloadReading() == PayloadReading::Undecodable) {
-        ++undecodablePayloads_;
+     """        ++undecodablePayloads_;
         lastUndecodablePayloadEvent_ = event.name;
     }""",
-     """    if (cachedExecutorImpl_->lastPayloadReading() == PayloadReading::Undecodable) {
-        ++undecodablePayloads_;
+     """        ++undecodablePayloads_;
     }""")
 PY
 

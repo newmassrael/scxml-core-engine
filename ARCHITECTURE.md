@@ -1446,7 +1446,10 @@ free by then runs it, which is how an engine with no loop of its own wakes
 itself. Its raiser posts a raise from another thread rather than queue it
 (`EventRaiserImpl::ForeignEntry`). Every door is safe from any thread, so it
 hands a host no inbox handle and refuses no call; `start`, `stop` and the
-destructor, which cannot be posted, wait for a drive another thread is running
+destructor, which cannot be posted, wait for a drive another thread is running.
+A host cannot know when its scheduler's thread drives it, so what a host reads of
+it (where it is, where its run ended, what its drives recorded) is answered on any
+thread, a copy taken under the lock the drive writes it under
 (`StateMachine.h`).
 
 **The invariant.** A macrostep runs to completion: no input is observed in the

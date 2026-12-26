@@ -1159,8 +1159,11 @@ StateMachine::TransitionResult StateMachine::processEvent(const std::string &eve
         macrostepMicrostepsTaken_ = 0;
 
         // §scxml-D-microstepProcedure: what the visualizer shows belongs to this event
-        lastEnabledTransitions_.clear();
-        lastOptimalTransitions_.clear();
+        {
+            std::lock_guard<std::mutex> lock(recordMutex_);
+            lastEnabledTransitions_.clear();
+            lastOptimalTransitions_.clear();
+        }
 
         SCE_LOG_DEBUG("StateMachine: Processing event: '{}' with data: '{}' in session: '{}', sender: '{}'", eventName,
                       eventData, sessionId_, sender);
@@ -1238,7 +1241,10 @@ StateMachine::TransitionResult StateMachine::holdDelivery(const EventMetadata &e
 }
 
 StateMachine::TransitionResult StateMachine::processTakenEvent(const EventMetadata &event, bool fromExternalQueue) {
-    stats_.totalEvents++;
+    {
+        std::lock_guard<std::mutex> lock(recordMutex_);
+        stats_.totalEvents++;
+    }
 
     // W3C SCXML Test 252: an invoked session that was cancelled generates no
     // more events for its parent. The child is found by the event's sender,
@@ -1258,7 +1264,10 @@ StateMachine::TransitionResult StateMachine::processTakenEvent(const EventMetada
         const std::vector<Transition> enabled = selectTransitions(eventName);
         if (enabled.empty()) {
             SCE_LOG_DEBUG("StateMachine: No transition enabled by event '{}'", eventName);
-            stats_.failedTransitions++;
+            {
+                std::lock_guard<std::mutex> lock(recordMutex_);
+                stats_.failedTransitions++;
+            }
             TransitionResult result;
             result.success = false;
             result.fromState = getCurrentState();
@@ -1320,7 +1329,10 @@ StateMachine::TransitionResult StateMachine::processTakenEvent(const EventMetada
 }
 
 void StateMachine::bindCurrentEvent(const EventMetadata &event) {
-    currentEventData_ = event.data;
+    {
+        std::lock_guard<std::mutex> lock(recordMutex_);
+        currentEventData_ = event.data;
+    }
     if (!cachedExecutorImpl_) {
         return;
     }
@@ -1328,6 +1340,7 @@ void StateMachine::bindCurrentEvent(const EventMetadata &event) {
     // §scxml-B-2-8-1: the binding just chose a rung, and this is the only
     // moment that knows which event it belonged to.
     if (cachedExecutorImpl_->lastPayloadReading() == PayloadReading::Undecodable) {
+        std::lock_guard<std::mutex> lock(recordMutex_);
         ++undecodablePayloads_;
         lastUndecodablePayloadEvent_ = event.name;
     }
@@ -1580,8 +1593,13 @@ void StateMachine::runMainEventLoop(uint32_t alreadyTaken) {
         if (!waiting) {
             break;
         }
-        if (!externalEventBudget_.admitNext(taken, [&waiting] { return waiting; })) {
-            break;
+        {
+            // A refusal is counted with the event it left, which a host reads
+            // (`getStatistics`).
+            std::lock_guard<std::mutex> lock(recordMutex_);
+            if (!externalEventBudget_.admitNext(taken, [&waiting] { return waiting; })) {
+                break;
+            }
         }
         if (!takeNextExternalEvent()) {
             break;
@@ -1688,25 +1706,33 @@ std::optional<StateMachine::Transition> StateMachine::firstEnabledTransition(con
 void StateMachine::takeMicrostep(const std::vector<Transition> &transitions, const std::string &eventName) {
     // What the interactive visualizer shows about this microstep: everything
     // the selection found and what survived preemption, read off the
-    // configuration the transitions are about to exit.
+    // configuration the transitions are about to exit. Made first and recorded
+    // together, so a host reads all of it or none.
     const std::vector<std::string> configuration = hierarchyManager_->getActiveStates();
-    lastEnabledTransitions_.clear();
+    std::vector<TransitionDescriptorString> enabledHere;
+    enabledHere.reserve(selectionCandidates_.size());
     for (const auto &candidate : selectionCandidates_) {
-        lastEnabledTransitions_.push_back(describe(candidate, eventName, configuration));
+        enabledHere.push_back(describe(candidate, eventName, configuration));
     }
-    lastOptimalTransitions_.clear();
+    std::vector<TransitionDescriptorString> optimalHere;
+    optimalHere.reserve(transitions.size());
     for (const auto &transition : transitions) {
-        lastOptimalTransitions_.push_back(describe(transition, eventName, configuration));
+        optimalHere.push_back(describe(transition, eventName, configuration));
     }
     const Transition &last = transitions.back();
-    lastTransitionSource_ = last.source;
-    lastTransitionTarget_.clear();
+    std::string lastTarget;
     if (!last.targets.empty()) {
-        lastTransitionTarget_ =
-            last.targets.front().isHistory() ? last.targets.front().history() : last.targets.front().state();
+        lastTarget = last.targets.front().isHistory() ? last.targets.front().history() : last.targets.front().state();
     }
-    lastTransitionIndex_ = last.transitionIndex;
-    stats_.totalTransitions += static_cast<int>(transitions.size());
+    {
+        std::lock_guard<std::mutex> lock(recordMutex_);
+        lastEnabledTransitions_ = std::move(enabledHere);
+        lastOptimalTransitions_ = std::move(optimalHere);
+        lastTransitionSource_ = last.source;
+        lastTransitionTarget_ = std::move(lastTarget);
+        lastTransitionIndex_ = last.transitionIndex;
+        stats_.totalTransitions += static_cast<int>(transitions.size());
+    }
 
     std::vector<sce_transition_id_t> ids;
     ids.reserve(transitions.size());
@@ -2042,22 +2068,27 @@ void StateMachine::publishEnd(std::optional<std::string> terminalState) {
 }
 
 int StateMachine::getLastTransitionIndex() const {
+    std::lock_guard<std::mutex> lock(recordMutex_);
     return lastTransitionIndex_;
 }
 
 std::string StateMachine::getLastTransitionSource() const {
+    std::lock_guard<std::mutex> lock(recordMutex_);
     return lastTransitionSource_;
 }
 
 std::string StateMachine::getLastTransitionTarget() const {
+    std::lock_guard<std::mutex> lock(recordMutex_);
     return lastTransitionTarget_;
 }
 
 std::vector<TransitionDescriptorString> StateMachine::getLastEnabledTransitions() const {
+    std::lock_guard<std::mutex> lock(recordMutex_);
     return lastEnabledTransitions_;
 }
 
 std::vector<TransitionDescriptorString> StateMachine::getLastOptimalTransitions() const {
+    std::lock_guard<std::mutex> lock(recordMutex_);
     return lastOptimalTransitions_;
 }
 
@@ -2190,6 +2221,7 @@ bool StateMachine::isInitialStateFinal() const {
 }
 
 std::string StateMachine::getCurrentEventData() const {
+    std::lock_guard<std::mutex> lock(recordMutex_);
     return currentEventData_;
 }
 
@@ -2202,29 +2234,35 @@ std::shared_ptr<SCXMLModel> StateMachine::getModel() const {
 }
 
 StateMachine::Statistics StateMachine::getStatistics() const {
-    Statistics stats = stats_;
+    Statistics stats;
+    {
+        // What the drive records, copied in one hold of the lock it records
+        // under: every count and name below is of one moment of the run.
+        std::lock_guard<std::mutex> lock(recordMutex_);
+        stats = stats_;
+        // The eventless chain is this class's own loop, so unlike the
+        // error chain below there is no raiser to ask — the count lives here and
+        // is the only reading that separates a machine resting in a stable
+        // configuration from one this engine stopped walking.
+        stats.truncatedMacrosteps = truncatedMacrosteps_;
+        stats.lastTruncatedMacrostepState = lastTruncatedMacrostepState_;
+        // The external queue's chain is this class's own loop as well, and its
+        // arithmetic is `Core::ExternalEventBudget`'s, shared with the AOT engine.
+        stats.truncatedEventChains = externalEventBudget_.cuts();
+        stats.lastTruncatedEvent = externalEventBudget_.lastCutHead().value_or(std::string{});
+        // §scxml-B-2-8-1: counted here rather than in the executor because the
+        // executor binds one event at a time and has nowhere to keep a tally,
+        // while this is the object a host holds. The executor answers which rung
+        // the LAST binding took; `bindCurrentEvent` turns that into a count.
+        stats.undecodablePayloads = undecodablePayloads_;
+        stats.lastUndecodablePayloadEvent = lastUndecodablePayloadEvent_;
+    }
     // §scxml-3.12.2: the raiser owns the queue an error chain feeds, so it is
     // where the chain is cut and counted; this is where a host already looks.
     if (eventRaiser_) {
         stats.errorCascadeEvents = eventRaiser_->getErrorCascadeEvents();
         stats.lastErrorCascadeEvent = eventRaiser_->getLastErrorCascadeEvent();
     }
-    // The eventless chain is this class's own loop, so unlike the
-    // error chain above there is no raiser to ask — the count lives here and
-    // is the only reading that separates a machine resting in a stable
-    // configuration from one this engine stopped walking.
-    stats.truncatedMacrosteps = truncatedMacrosteps_;
-    stats.lastTruncatedMacrostepState = lastTruncatedMacrostepState_;
-    // The external queue's chain is this class's own loop as well, and its
-    // arithmetic is `Core::ExternalEventBudget`'s, shared with the AOT engine.
-    stats.truncatedEventChains = externalEventBudget_.cuts();
-    stats.lastTruncatedEvent = externalEventBudget_.lastCutHead().value_or(std::string{});
-    // §scxml-B-2-8-1: counted here rather than in the executor because the
-    // executor binds one event at a time and has nowhere to keep a tally,
-    // while this is the object a host holds. The executor answers which rung
-    // the LAST binding took; `bindCurrentEvent` turns that into a count.
-    stats.undecodablePayloads = undecodablePayloads_;
-    stats.lastUndecodablePayloadEvent = lastUndecodablePayloadEvent_;
     // §scxml-3.13: events handed to a machine that had already stopped. This
     // engine also refuses them through `TransitionResult::success`; the count
     // is what the generated engines can offer, and parity is what makes a
@@ -2331,11 +2369,15 @@ void StateMachine::recordTruncatedMacrostep() {
     // configuration left behind is not the stable one the clause promises, and
     // every other reading a host has — the current state, `isRunning()`, the
     // call returning — says the opposite.
-    ++truncatedMacrosteps_;
-    lastTruncatedMacrostepState_ = getCurrentState();
+    const std::string truncatedIn = getCurrentState();
+    {
+        std::lock_guard<std::mutex> lock(recordMutex_);
+        ++truncatedMacrosteps_;
+        lastTruncatedMacrostepState_ = truncatedIn;
+    }
     macrostepTruncated_ = true;
     SCE_LOG_ERROR("W3C SCXML: macrostep still going after {} microsteps in state '{}'; stopped taking them",
-                  MAX_MACROSTEP_MICROSTEPS, lastTruncatedMacrostepState_);
+                  MAX_MACROSTEP_MICROSTEPS, truncatedIn);
     SCE_LOG_ERROR("W3C SCXML: Check for a circular eventless transition or a <raise> that answers itself");
 }
 
@@ -2519,7 +2561,9 @@ bool StateMachine::setupJSEnvironment() {
 }
 
 void StateMachine::updateStatistics() {
-    stats_.currentState = getCurrentState();
+    std::string currentState = getCurrentState();
+    std::lock_guard<std::mutex> lock(recordMutex_);
+    stats_.currentState = std::move(currentState);
     stats_.isRunning = isRunning_.load();
 }
 

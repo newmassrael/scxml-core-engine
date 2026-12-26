@@ -155,17 +155,17 @@ PY
 
 mutation_case "the interpreter refusal is silent" <<'PY'
 edit("sce/src/runtime/StateMachine.cpp",
-     """    ++truncatedMacrosteps_;
-    lastTruncatedMacrostepState_ = getCurrentState();""",
-     """    lastTruncatedMacrostepState_ = getCurrentState();""")
+     """        ++truncatedMacrosteps_;
+        lastTruncatedMacrostepState_ = truncatedIn;""",
+     """        lastTruncatedMacrostepState_ = truncatedIn;""")
 PY
 
 # ── Interpreter: naming where it stopped ───────────────────────────
 
 mutation_case "the interpreter counts the refusal but never names the state" <<'PY'
 edit("sce/src/runtime/StateMachine.cpp",
-     """    lastTruncatedMacrostepState_ = getCurrentState();""",
-     """    lastTruncatedMacrostepState_.clear();""")
+     """        lastTruncatedMacrostepState_ = truncatedIn;""",
+     """        lastTruncatedMacrostepState_.clear();""")
 PY
 
 # ── C11: the refusal itself ────────────────────────────────────────
