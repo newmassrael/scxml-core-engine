@@ -94,6 +94,9 @@ on:
       # `tests/forge_link_events.rs` holds its trace to, and the run of a link
       # table its `tests/forge_link_dials.rs` holds its own to, byte for byte.
       - 'docs/formal/traces/**'
+      # What holds the session pool's loom models to have run, which the Rust
+      # arm's gate sources.
+      - 'scripts/lib/module_tests.sh'
   pull_request:
     branches: [ main ]
     paths:
@@ -169,6 +172,9 @@ on:
       # `tests/forge_link_events.rs` holds its trace to, and the run of a link
       # table its `tests/forge_link_dials.rs` holds its own to, byte for byte.
       - 'docs/formal/traces/**'
+      # What holds the session pool's loom models to have run, which the Rust
+      # arm's gate sources.
+      - 'scripts/lib/module_tests.sh'
   workflow_dispatch:
 
 # Re-measured 2026-09-02 over this lane's own last 25 runs: a 25.5 min median

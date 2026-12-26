@@ -21,6 +21,7 @@
 
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 source "$SCE_REPO_ROOT/scripts/lib/sce_codegen.sh"
+source "$SCE_REPO_ROOT/scripts/lib/module_tests.sh"
 
 # The queue arm's stress runs write the histories they recorded here, in the
 # JSON form every backend writes (SCE Protocol-Synthesis RFC §synth-5-P,
@@ -97,16 +98,15 @@ sce_gate_tested -- cargo test --release -p sce-rust-runtime --target-dir target/
 # since the pool is no file of its own, and are run by name
 # under the same cfg and in the same target directory as the ring's above: the
 # command the casefile `a_session_pool_decides_its_stop_with_its_table_held_rust.cases`
-# spells. A name no test answers to would pass with nothing run, so the count of
-# models that passed is read.
+# spells. A name no test answers to would pass with nothing run, so each model
+# the module declares is held to have passed (scripts/lib/module_tests.sh).
 pool_loom_log="$(mktemp)"
 sce_gate_on_exit "rm -f '$pool_loom_log'"
 sce_gate_tested --log "$pool_loom_log" -- cargo test --release -p sce-rust-mesh --target-dir target/loom \
     --config 'build.rustflags=["--cfg","loom"]' \
     --lib pool::tests::loom_models \
     || sce_gate_fail "Rust session pool loom models"
-grep -q "test result: ok. 6 passed" "$pool_loom_log" \
-    || sce_gate_fail "Rust session pool loom models: the six models did not all run"
+sce_gate_module_tests_passed "$pool_loom_log" backends/rust/mesh/src/pool.rs pool::tests::loom_models
 
 # The queue runtime under Miri and ThreadSanitizer (RFC §synth-5-P,
 # verification layer 5). Both need a nightly, and a floating `nightly` would
