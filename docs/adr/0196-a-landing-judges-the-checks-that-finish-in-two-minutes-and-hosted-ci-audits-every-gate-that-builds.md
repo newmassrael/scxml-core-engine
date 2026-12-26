@@ -584,3 +584,44 @@ the action runs by crate, target and now profile, and `a_moved_golden_names_the_
 **What was not read.** The gate as a unit: it builds the Kotlin runtime's jar besides, and its cases start as many
 compilers at once as it has cores. Its cost and its memory in the entry are the ones from before, until a landing has
 read them.
+
+## Amendment, 2026-12-27: the commit asks the same gates of what is staged
+
+Forty-seven commits of one stack spelled port 8080 in the deployment texts of tests, which `http-endpoint-ssot`
+refuses. The first to say so was the push that submitted the stack, after a clippy of the whole workspace on it, and
+the repair made that clippy run again: half an hour, for a search that takes a fifth of a second.
+
+**The commit asks what the submission asks.** `pre-commit` runs `tools/git-hooks/submission_gates.py --staged` as its
+last stage. The program is the push's, so are the gates (`at_submission` in their entries), the time all of them have
+and what is said of each. An entry that says `at_submission` is asked at both.
+
+**The index is judged, which is what the commit will hold.** Where git finds no tracked file that differs from the
+index and none it does not track, that is the checkout, and the gates run in it. Otherwise the index is written out
+into a directory of its own and git is told that this is the work tree, so the runner, which finds its tree by asking
+git, and the gates run there as they are staged. A repair nobody staged lets no commit through, and neither an edit
+nobody staged nor a file nobody added refuses one. `git commit <path>` and `git commit --all` make an index of their
+own, and that one is judged.
+
+**A gate is asked where the change can move its verdict.** To the triggers the selection now adds what the gate's unit
+reads, which is what the queue keeps its pass under. `http-endpoint-ssot` has every path for a trigger and searches
+sources, so a commit of documents asks nothing. The push selects by the same function.
+
+**Only a violation refuses,** with the gate's own words. A gate that could not run, that ended in another way or that
+was not done in time says so, as does a registry that cannot be read, and the push that submits the commit asks again.
+
+What the stage takes, read on 2026-12-27 in a warm checkout, each the median of five runs of the hook, whose other
+stages took 3 s for the first two rows and 9 s for the third:
+
+| staged | asks | over a copy of the index | in the checkout |
+|---|---|---|---|
+| a document | none | 0.2 s | 0.2 s |
+| a Go source | `http-endpoint-ssot` | 2.3 s | not read |
+| a source of the generator's printers | `http-endpoint-ssot`, `cpp-rule-set-text`, `crate-layers` | 8.4 s | 7.1 s |
+
+Writing out the index is 1.7 s for the 275 MB of it. What a commit that asks no gate waits for is Python loading the
+registry, whose compiled form the stage keeps in the checkout's git directory: the first commit of a new worktree
+compiles it, for half a second. None of the gates builds anything or needs a tool beside those `SUBMISSION_TOOLS`
+names, so a new worktree takes no longer for them.
+
+**What it does not find.** `git cherry-pick` and `git rebase` make commits without this hook, so a stack made of other
+branches' commits is judged as it is submitted.

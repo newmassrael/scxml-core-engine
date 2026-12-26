@@ -1898,6 +1898,11 @@ def followed_roots(repo_root: Path, directory: str) -> dict[str, str]:
             if manifest.startswith(f"{directory}/")}
 
 
+# What the name of a file `module_source_globs` gives ends in, where crates stand
+# in the directory it is asked of.
+MODULE_SOURCES = (".rs", "Cargo.toml")
+
+
 def module_source_globs(repo_root: Path, directory: str) -> list[str]:
     """What a reader of the crates in `directory` opens, as trigger globs: the
     workspace's manifest and that of each of them (`followed_roots`), every Rust
@@ -2792,7 +2797,7 @@ def oracle_listings(repo_root: Path, action: str) -> list[str]:
                    for path in tracked_paths(repo_root, *packages)})
 
 
-def triggers_of(repo_root: Path, spec: dict) -> list[str]:
+def triggers_of(repo_root: Path, spec: dict, changed=None) -> list[str]:
     """One gate's trigger globs, derived from its entry `spec`: its
     workflows' `paths:`, its own lists, the build context of the image it
     runs in, what it builds, what the ledgers it names enrol, what the
@@ -2810,6 +2815,11 @@ def triggers_of(repo_root: Path, spec: dict) -> list[str]:
     keep the narrowing from becoming a coverage hole: the workflow it
     narrows must actually be unfiltered (or there is nothing to narrow), and
     the gate must be left with triggers of its own (or it never runs).
+
+    `changed` is the paths a caller asks of, where it asks of no other: what
+    could reach none of them is then not derived. That is the module trees,
+    half a second for the generator's, where no path is one of
+    `MODULE_SOURCES`.
     """
     globs: list[str] = list(spec.get("local", []))
     for wf in spec.get("workflows", []):
@@ -2851,7 +2861,9 @@ def triggers_of(repo_root: Path, spec: dict) -> list[str]:
         # What the script's cargo commands read that changes what they
         # answer, where that answer is the gate's verdict.
         globs.extend(cargo_answer_globs(repo_root, spec["cargo_answered_by"]))
-    if spec.get("modules_followed_from"):
+    if spec.get("modules_followed_from") and (
+            changed is None
+            or any(path.endswith(MODULE_SOURCES) for path in changed)):
         # The manifests and sources a program that follows the module trees of
         # the crates in a directory opens ("What a reader of the crates in a
         # directory opens").

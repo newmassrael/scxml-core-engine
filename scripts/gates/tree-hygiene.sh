@@ -426,6 +426,13 @@ bash tools/git-hooks/test-prepush-gates.sh \
 bash tools/git-hooks/test-mutation-anchors-staged.sh \
     || sce_gate_fail "the commit hook's refusal of a commit that moves a mutation anchor"
 
+# A commit is asked the cheap text gates its submission would be, over what it
+# will hold and not over the checkout (pre-commit Stage 6, the `--staged` mode
+# of tools/git-hooks/submission_gates.py). The test commits through the real
+# hook on a repository it makes, with two gates of its own.
+bash tools/git-hooks/test-submission-gates-staged.sh \
+    || sce_gate_fail "the commit hook's asking of the gates a submission asks"
+
 # A commit that changes what a formal check says beside anything but documents,
 # or names no reason in a bullet `- Spec: <why>`, is refused at that commit by
 # the judge the gate `formal-isolation` runs (commit-msg,

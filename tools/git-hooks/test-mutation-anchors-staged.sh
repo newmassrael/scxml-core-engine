@@ -73,6 +73,11 @@ cp "$ROOT/scripts/mutate" "$REPO/scripts/"
 cp -R "$ROOT/scripts/lib" "$REPO/scripts/"
 cp "$ROOT/scripts/gates/lib.sh" "$ROOT/scripts/gates/mutation-cases.sh" "$REPO/scripts/gates/"
 cp -R "$ROOT/tools/git-hooks" "$REPO/tools/"
+# The gates Stage 6 asks have a test of their own (test-submission-gates-staged.sh),
+# and this repository holds nothing they read.
+for entry in "$REPO"/tools/git-hooks/gates/*.py; do
+    if grep -q '"at_submission"' "$entry"; then rm -- "$entry"; fi
+done
 # Read by scripts/lib/rust_toolchains.sh when it is sourced, which --harness does.
 cp "$ROOT/rust-toolchain.toml" "$REPO/"
 cd "$REPO"

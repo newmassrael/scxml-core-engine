@@ -4821,10 +4821,18 @@ def scripts_with_gate_ends(repo_root: Path) -> list[str]:
 # in the self-test holds it.
 #
 # Which members a push asks is what the change reaches by their own triggers
-# (`submission_selection`), the matching every selection here uses. A path no gate
-# classifies buys a landing every gate and buys nothing here: telling such a
-# path takes the triggers of every gate, about ten seconds in a process that has
-# derived none, and a member whose trigger it is not in reads nothing of it.
+# (`submission_selection`), the matching every selection here uses, with a path
+# that the member's unit reads (`unit_inputs`, what its kept pass is keyed on).
+# A trigger may be wider than that: every path selects `http-endpoint-ssot` for
+# a landing, and no document can change what its search of the sources finds. A
+# path no gate classifies buys a landing every gate and buys nothing here:
+# telling such a path takes the triggers of every gate, about ten seconds in a
+# process that has derived none, and a member whose trigger it is not in reads
+# nothing of it.
+#
+# The commit is asked the same, of what is staged: `pre-commit` runs the same
+# program with `--staged`, so the gates and the way they are chosen, timed and
+# told are these, and an entry that says `at_submission` says both.
 SUBMISSION_GATE_S = 5
 SUBMISSION_STAGE_S = 20
 SUBMISSION_APART = ("ci_only", "deps", "uses", "builds", "container", "needs",
@@ -5139,19 +5147,29 @@ def submission_failures(repo_root: Path, derived, table=None) -> list[str]:
 
 
 def submission_selection(repo_root: Path, changed: list[str], table=None) -> list[str]:
-    """The gates the push that submits an item asks of the change `changed`: each
-    member (`at_submission`) of `table`, every gate's unless given, whose own
-    trigger reaches it, the cheapest in a warm checkout first."""
+    """The gates the push that submits an item, and the commit, ask of the change
+    `changed`: each member (`at_submission`) of `table`, every gate's unless
+    given, whose own trigger reaches a path of it that the member's unit reads,
+    the cheapest in a warm checkout first."""
     table = GATES if table is None else table
-    members = {slug: spec for slug, spec in table.items() if spec.get("at_submission")}
     if not changed:
         return []
-    always, compiled = compiled_triggers(
-        {slug: trigger_globs.triggers_of(repo_root, spec)
-         for slug, spec in members.items()})
-    reached = always.union(*(reaching(compiled, path) for path in changed))
-    return sorted(reached,
-                  key=lambda slug: (members[slug]["at_submission"]["warm_s"], slug))
+    asked = []
+    for slug, spec in table.items():
+        if not spec.get("at_submission"):
+            continue
+        triggers = {slug: trigger_globs.triggers_of(repo_root, spec, changed)}
+        always, compiled = compiled_triggers(triggers)
+        reached = [path for path in changed if always or reaching(compiled, path)]
+        if not reached:
+            continue
+        inputs = unit_inputs({slug}, table, triggers,
+                             {slug: trigger_globs.reads_of(repo_root, spec)})
+        if inputs is None or any(pattern_gives(glob, path)
+                                 for path in reached for glob in inputs):
+            asked.append(slug)
+    return sorted(asked,
+                  key=lambda slug: (table[slug]["at_submission"]["warm_s"], slug))
 
 
 # ── The gates that run beside others on a machine: `beside_others` ──
@@ -17395,6 +17413,13 @@ def self_test(repo_root: Path) -> int:
     layers_manifests = {path for path in tracked_paths(repo_root)
                         if path.startswith(f"{layers_dir}/")
                         and posixpath.basename(path) == "Cargo.toml"}
+    # What names no such file is taken to select nothing here (`triggers_of`
+    # given a change), which spares a commit of documents the walk.
+    for path in trigger_globs.module_source_globs(repo_root, layers_dir):
+        if not path.endswith(trigger_globs.MODULE_SOURCES):
+            failures.append(f"{layers_gate}: its reader opens {path}, which ends in "
+                            f"none of {trigger_globs.MODULE_SOURCES}: a change of it "
+                            f"alone asks the gate of no commit")
     for path in sorted(layers_manifests ^ set(layers_followed)):
         failures.append(
             f"{layers_gate}: {path} is "
@@ -20072,21 +20097,48 @@ def self_test(repo_root: Path) -> int:
                                 f"{'nothing' if wanted is None else repr(wanted)}")
             for rel in files:
                 (held / rel).unlink()
-    # What a push asks: the members the change reaches by their own triggers,
-    # the cheapest first, and never a gate that is no member.
+    # What a push and a commit ask: the members the change reaches by their own
+    # triggers, the cheapest first, and never a gate that is no member. One that
+    # says what it reads is asked for a path among that, for its own script and
+    # entry and for the runner, and not for another its trigger reaches.
     chosen = {
         "slow": {"local": ["a/**"], "at_submission": {"warm_s": 3}},
         "quick": {"local": ["a/b/**"], "at_submission": {"warm_s": 1}},
         "every": {"local": ["**"], "at_submission": {"warm_s": 2}},
         "other": {"local": ["c/**"], "at_submission": {"warm_s": 1}},
+        "reads": {"local": ["**"], "inputs": ["a/**/*.rs", "d/"],
+                  "at_submission": {"warm_s": 4}},
         "left": {"local": ["a/**"], "not_at_submission": weighed}}
     for changed, wanted in ((["a/b/x"], ["quick", "every", "slow"]),
                             (["a/x", "z"], ["every", "slow"]),
-                            (["unclassified"], ["every"]), ([], [])):
+                            (["unclassified"], ["every"]), ([], []),
+                            (["z", "a/b/x.rs"], ["quick", "every", "slow", "reads"]),
+                            (["scripts/gates/reads.sh"], ["every", "reads"]),
+                            ([gate_table.entry_input("reads")], ["every", "reads"]),
+                            (["scripts/gate"], ["every", "reads"]),
+                            (["d/x"], ["every"])):
         found = submission_selection(repo_root, changed, chosen)
         if found != wanted:
             failures.append(f"{submitted}: a change of {changed} asks {found}, not "
                             f"{wanted}")
+    # And of the gates there are: a document asks none, so a commit of documents
+    # pays for no gate, and each member is asked for a file it reads.
+    for changed, wanted in (
+            ("docs/SCE_ACCEPTED_SUBSET.md", set()),
+            ("backends/go/tests/harness/harness.go", {"http-endpoint-ssot"}),
+            ("sce/include/events/HttpEventReceiver.h",
+             {"http-endpoint-ssot", "cpp-rule-set-text"}),
+            ("sce-build/src/lib.rs", {"http-endpoint-ssot", "crate-layers"}),
+            ("sce-build/tests/common/executable.rs",
+             {"http-endpoint-ssot", "crate-layers"}),
+            ("tools/crate-layers/layers.toml", {"crate-layers"}),
+            ("LICENSE-THIRD-PARTY.md", {"web-vendor-licenses"})):
+        if not (repo_root / changed).is_file():
+            failures.append(f"{submitted}: {changed}, which the case names, is no file")
+        found = set(submission_selection(repo_root, [changed]))
+        if found != wanted:
+            failures.append(f"{submitted}: a change of {changed} asks "
+                            f"{sorted(found)}, not {sorted(wanted)}")
 
     # a-gate-beside-others-shares-no-write ("The gates that run beside others on a
     # machine" above). Over the tree first: what each such gate's unit does is read,
