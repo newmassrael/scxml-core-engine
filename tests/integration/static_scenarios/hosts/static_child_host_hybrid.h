@@ -23,6 +23,7 @@ template <> struct ScenarioHosts<::SCE::Generated::static_child_host_hybrid::sta
         explicit FirstHost(ChildHostBook::Child &child) : child(child) {}
 
         void firstRan() override {
+            const AllocationsOf recording(Side::Host);
             child.call("first_ran");
         }
 
@@ -33,6 +34,7 @@ template <> struct ScenarioHosts<::SCE::Generated::static_child_host_hybrid::sta
         explicit SecondHost(ChildHostBook::Child &child) : child(child) {}
 
         void secondRan() override {
+            const AllocationsOf recording(Side::Host);
             child.call("second_ran");
         }
 
@@ -45,10 +47,12 @@ template <> struct ScenarioHosts<::SCE::Generated::static_child_host_hybrid::sta
         std::deque<SecondHost> seconds;
 
         FirstActions &actionsForWork0jStaticHostedFirst() override {
+            const AllocationsOf recording(Side::Host);
             return firsts.emplace_back(book.open("work", "static_hosted_first"));
         }
 
         SecondActions &actionsForWork0jStaticHostedSecond() override {
+            const AllocationsOf recording(Side::Host);
             return seconds.emplace_back(book.open("work", "static_hosted_second"));
         }
     };

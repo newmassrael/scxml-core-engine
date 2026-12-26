@@ -27,10 +27,12 @@ template <> struct ScenarioHosts<::SCE::Generated::static_child_host::static_chi
         explicit WorkerHost(ChildHostBook::Child &child) : child(child) {}
 
         void started() override {
+            const AllocationsOf recording(Side::Host);
             child.call("started");
         }
 
         void finished(uint32_t steps) override {
+            const AllocationsOf recording(Side::Host);
             child.call("finished", json::array({steps}));
         }
 
@@ -42,6 +44,7 @@ template <> struct ScenarioHosts<::SCE::Generated::static_child_host::static_chi
         std::deque<WorkerHost> workers;
 
         WorkerActions &actionsForWorker() override {
+            const AllocationsOf recording(Side::Host);
             return workers.emplace_back(book.open("worker"));
         }
     };

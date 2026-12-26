@@ -46,6 +46,7 @@
 #include "core/StatePolicyConcepts.h"
 #include "core/TracePort.h"
 #include "integration/ScenarioBytes.h"
+#include "integration/static_scenarios/AllocationCount.h"
 #include "saved/SavedState.h"
 #include "static/StaticExecutionEngine.h"
 
@@ -262,6 +263,8 @@ public:
         // failure could refuse its start (docs/adr/0096), so the start answers
         // nothing.
         static_assert(!Machine::START_MAY_BE_REFUSED, "a sce-static machine's start cannot be refused");
+        // The machine is built, so what it allocates from here on is counted (AllocationCount.h).
+        const AllocationsOf running(Side::Machine);
         static_cast<void>(machine_->initialize());
         // A machine that starts a child session in its first state has that child
         // running, and maybe ended, before any event arrives; it is read as the events
@@ -305,6 +308,7 @@ public:
 
     /// The machine's time moves on by `us` microseconds, and what that made due runs.
     void advance(std::uint64_t us) {
+        const AllocationsOf running(Side::Machine);
         machine_->advanceTimeUs(us);
     }
 
@@ -312,6 +316,7 @@ public:
     /// event's payload as JSON text, from which the machine lifts the typed fields its
     /// schema names.
     void send(const std::string &name, const std::string &data) {
+        const AllocationsOf running(Side::Machine);
         machine_->raiseExternal(name, data);
         settleRounds(*machine_);
     }
@@ -323,6 +328,7 @@ public:
         if (!children_.deliver(path, name, data)) {
             return false;
         }
+        const AllocationsOf running(Side::Machine);
         settleRounds(*machine_);
         return true;
     }
@@ -395,6 +401,7 @@ private:
         machine_->setMeshSendCallback([sent = sent_](const std::string &target, const std::string &event,
                                                      const std::string &data, const std::string &,
                                                      const std::string &) {
+            const AllocationsOf recording(Side::Host);
             json entry = {{"target", target}, {"event", event}};
             if (!data.empty()) {
                 entry["data"] = json::parse(data);
@@ -429,9 +436,11 @@ template <typename Machine> void replay(const std::string &name, ::SCE::Core::Tr
     const json deployment = scenario.contains("deployment") ? scenario.at("deployment") : json();
     Replay<Machine> machine(scenario.value("router", true), scenario.value("inputs", json::object()), deployment,
                             std::move(port));
+    reportAllocations(name, "start");
     int index = 0;
     for (const auto &step : scenario["steps"]) {
-        SCOPED_TRACE(name + " step " + std::to_string(index++) + ": " + step.value("note", std::string{}));
+        const std::string at = std::to_string(index++);
+        SCOPED_TRACE(name + " step " + at + ": " + step.value("note", std::string{}));
         // The machine is saved and restored before the step's event or time, so what the
         // step then expects is what the restored one does. What a host recorded is that
         // host's own, and a restored machine is built with a host that records from
@@ -466,6 +475,7 @@ template <typename Machine> void replay(const std::string &name, ::SCE::Core::Tr
                 machine.send(event, data);
             }
         }
+        reportAllocations(name, at);
         const auto &expect = step["expect"];
         // What the machine asked of its host in this step, and the child hosts its host
         // was asked for. Taken on every step, so that a step which states nothing does not

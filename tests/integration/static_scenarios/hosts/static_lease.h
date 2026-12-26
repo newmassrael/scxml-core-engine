@@ -25,6 +25,7 @@ template <> struct ScenarioHosts<::SCE::Generated::static_lease::static_lease> {
         std::uint64_t heard = 0;
 
         void hear() override {
+            const AllocationsOf recording(Side::Host);
             calls.push_back({{"action", "hear"}, {"args", json::array()}});
         }
 

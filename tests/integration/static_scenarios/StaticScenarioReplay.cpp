@@ -94,6 +94,7 @@ public:
     /// peer is not there, so nothing answers.
     bool send(const std::string &target, const std::string &eventName, const std::string &data, const std::string &,
               const std::string &) override {
+        const AllocationsOf recording(Side::Host);
         json entry = {{"target", target}, {"event", eventName}};
         if (!data.empty()) {
             entry["data"] = json::parse(data);
@@ -149,6 +150,7 @@ bool ChildRouters::deliver(const std::string &path, const std::string &event, co
 /// A router for a new start of `path`, which is now the session the path is running.
 std::shared_ptr<::SCE::Static::IChildMeshRouter> ChildRouters::start(const std::shared_ptr<Book> &book,
                                                                      const std::string &path) {
+    const AllocationsOf recording(Side::Host);
     auto inbox = std::make_shared<std::vector<::SCE::Common::ForwardedEvent>>();
     const int number = ++book->starts[path];
     book->running[path] = inbox;

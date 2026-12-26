@@ -616,6 +616,7 @@ if(SCE_TEST_FAMILY_STATIC_DATAMODEL)
 
 add_executable(static_datamodel_generated_cpp_test
     integration/static_scenarios/StaticScenarioReplay.cpp
+    integration/static_scenarios/AllocationCount.cpp
     integration/AStaticHttpSendTest.cpp
     integration/AStaticHostDutyTest.cpp
     integration/AStaticHostIsHandedTypedValuesTest.cpp
@@ -664,6 +665,17 @@ target_compile_definitions(static_datamodel_generated_cpp_test
 )
 
 apply_sce_test_policies(static_datamodel_generated_cpp_test)
+
+# The allocations each replayed machine makes once it is built (docs/adr/0236, D6 item 4),
+# counted by a global `operator new` of the suite's own and written to the file
+# SCE_ALLOCATION_REPORT names (integration/static_scenarios/AllocationCount.h). The gate
+# `cpp-rule-set` turns it on; every other tree runs the suite on its library's operators.
+option(SCE_COUNT_ALLOCATIONS
+    "Count the allocations of each machine the static scenario suite replays"
+    OFF)
+if(SCE_COUNT_ALLOCATIONS)
+    target_compile_definitions(static_datamodel_generated_cpp_test PRIVATE SCE_COUNT_ALLOCATIONS)
+endif()
 
 # The machines of a map and a set (docs/adr/0108): the Interpreter holds one first
 # ("Order of work", step 4), and the generator refuses them for C++ by name until its
@@ -1223,6 +1235,7 @@ add_executable(static_datamodel_trace_port_cpp_test
     integration/ATracedStaticRunSaysItsDataTest.cpp
     integration/ARunOfAScenarioIsABehaviourOfItsModelTest.cpp
     integration/static_scenarios/StaticScenarioReplay.cpp
+    integration/static_scenarios/AllocationCount.cpp
 )
 foreach(_STATIC_TRACED_MACHINE static_host_call static_overflow static_wrapping_counter)
     sce_add_state_machine(

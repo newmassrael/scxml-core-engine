@@ -30,6 +30,7 @@ struct FramesHost : ::SCE::Generated::static_deployed_frames::StaticDeployedFram
     }
 
     void txFrame(::SCE::Forge::Span<const std::uint8_t> frame) override {
+        const AllocationsOf recording(Side::Host);
         std::string digits;
         for (const std::uint8_t byte : frame) {
             char pair[3];
@@ -40,6 +41,7 @@ struct FramesHost : ::SCE::Generated::static_deployed_frames::StaticDeployedFram
     }
 
     void stopTx() override {
+        const AllocationsOf recording(Side::Host);
         calls.push_back({{"action", "stopTx"}, {"args", json::array()}});
     }
 

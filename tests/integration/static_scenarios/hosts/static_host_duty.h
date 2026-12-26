@@ -45,7 +45,8 @@ struct DutyHost : ::SCE::Generated::static_host_duty::StaticHostDutyActions {
     json calls = json::array();
 
 private:
-    void call(const std::string &action) {
+    void call(const char *action) {
+        const AllocationsOf recording(Side::Host);
         calls.push_back({{"action", action}, {"args", json::array()}});
     }
 };
