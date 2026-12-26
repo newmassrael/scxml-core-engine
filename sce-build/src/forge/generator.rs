@@ -21530,13 +21530,14 @@ fn render_codec(
             "go_admission".into(),
             go_admission::items(
                 m,
+                presenting,
+                &l,
                 imports,
                 &format!("{flag_input_params_decl}{dispatch_tag_param_decl}"),
                 &format!(
                     "{}{tag_arg}",
                     compute_flag_input_call_args(&m.flag_inputs, lang)
                 ),
-                go_printed.is_some(),
             )
             .into(),
         );

@@ -29,15 +29,23 @@ fn resources() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/resources")
 }
 
-/// The options the C11 conformance run generates with: the capacities of
-/// `tests/forge/conformance/deploy.yaml` (docs/adr/0077 §7), which bound the
-/// zbuf of an extension entry.
-fn options() -> ForgeCompileOptions {
+/// The Go module the generated packages are of, by which they import one
+/// another.
+const GO_MODULE: &str = "example.com/sce-held";
+
+/// The Python package the generated modules are of.
+const PYTHON_PACKAGE: &str = "held";
+
+/// The options the conformance run of `language` generates with: the capacities
+/// of `tests/forge/conformance/deploy.yaml` (docs/adr/0077 §7), which bound the
+/// zbuf of an extension entry, and the module a Go package is of.
+fn options(language: Language) -> ForgeCompileOptions {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/conformance/deploy.yaml");
     let deployment = sce_build::mesh::deploy::parse_deploy(&path)
         .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     ForgeCompileOptions {
         codec_capacities: deployment.codec_capacities(),
+        go_module_prefix: matches!(language, Language::Go).then(|| GO_MODULE.to_string()),
         ..ForgeCompileOptions::default()
     }
 }
@@ -205,8 +213,21 @@ const FRAMES: [(&str, &[u8], &str); 20] = [
     (ALONE, &[0x01, 0x13, 0x07], "refused 0"),
 ];
 
+/// The folder of the project `dir` that a driver of `language` reads the
+/// generated file `base` from: a Go file's is its package's, a Python file's
+/// the package's of them all.
+fn folder(dir: &Path, language: Language, base: &Path) -> PathBuf {
+    match language {
+        Language::Go => dir.join(base.file_stem().expect("a Go file has a stem")),
+        Language::Python => dir.join(PYTHON_PACKAGE),
+        Language::C11 | Language::Cpp | Language::Rust | Language::Kotlin | Language::Swift => {
+            dir.to_path_buf()
+        }
+    }
+}
+
 /// The five documents and the entry codec's, written to `dir`, and every file
-/// of each for `language`, written to `dir` beside them; answers the names of the
+/// of each for `language`, written to its [`folder`]; answers the names of the
 /// five codecs.
 fn generate(dir: &Path, language: Language) -> Vec<String> {
     for stem in ENTRY {
@@ -221,13 +242,15 @@ fn generate(dir: &Path, language: Language) -> Vec<String> {
     let names: Vec<String> = documents.into_iter().map(|(name, _)| name).collect();
     for stem in ENTRY.into_iter().chain(names.iter().map(String::as_str)) {
         let path = dir.join(format!("{stem}.scxml"));
-        let output = compile_forge_file(&path, language, &[], &options())
+        let output = compile_forge_file(&path, language, &[], &options(language))
             .unwrap_or_else(|e| panic!("{stem} generates for {language:?}: {:?}", e.error));
         for (name, code) in output.files {
             let base = Path::new(&name)
                 .file_name()
                 .expect("a generated file has a name");
-            std::fs::write(dir.join(base), code).expect("write a generated file");
+            let folder = folder(dir, language, Path::new(base));
+            std::fs::create_dir_all(&folder).expect("make the folder of a generated file");
+            std::fs::write(folder.join(base), code).expect("write a generated file");
         }
     }
     names
@@ -243,10 +266,37 @@ fn expected() -> Vec<String> {
         .collect()
 }
 
-/// `bytes` as the elements of a C or C++ array.
+/// `bytes` as the elements of an array, or of a list in Go or Python.
 fn listed(bytes: &[u8]) -> String {
     let each: Vec<String> = bytes.iter().map(|b| format!("0x{b:02x}")).collect();
     each.join(", ")
+}
+
+/// Run `command` in `dir`, which must succeed: the lines it printed.
+fn lines_of(mut command: Command, dir: &Path, what: &str) -> Vec<String> {
+    let run = command
+        .current_dir(dir)
+        .output()
+        .unwrap_or_else(|e| panic!("{what} runs: {e}"));
+    assert!(
+        run.status.success(),
+        "{what} fails:\n{}{}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    String::from_utf8_lossy(&run.stdout)
+        .lines()
+        .map(str::to_string)
+        .collect()
+}
+
+/// A path of the tree's `backends`, whole.
+fn backend(rel: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../backends")
+        .join(rel)
+        .canonicalize()
+        .unwrap_or_else(|e| panic!("{rel}: {e}"))
 }
 
 /// Run `compiler` over `source` of `dir` with `arguments` and run what it makes:
@@ -267,17 +317,7 @@ fn compile_and_run(dir: &Path, compiler: &str, source: &str, arguments: &[&str])
         "{source} does not compile against the generated code:\n{}",
         String::from_utf8_lossy(&compiled.stderr)
     );
-    let run = Command::new(&binary).output().expect("the driver runs");
-    assert!(
-        run.status.success(),
-        "{source} fails:\n{}{}",
-        String::from_utf8_lossy(&run.stdout),
-        String::from_utf8_lossy(&run.stderr)
-    );
-    String::from_utf8_lossy(&run.stdout)
-        .lines()
-        .map(str::to_string)
-        .collect()
+    lines_of(Command::new(&binary), dir, source)
 }
 
 /// The C11 reader of each frame of [`FRAMES`] by its codec.
@@ -383,11 +423,8 @@ fn a_c11_value_answers_the_entries_of_its_chain_wherever_it_holds_it() {
     let codecs = generate(dir.path(), Language::C11);
     std::fs::write(dir.path().join("driver.c"), c11_driver(&codecs)).expect("write the driver");
     let compiler = std::env::var("CC").unwrap_or_else(|_| "cc".to_string());
-    let runtimes = Path::new(env!("CARGO_MANIFEST_DIR")).join("../backends/c");
-    let includes: Vec<String> = ["forge-runtime/include", "runtime/include"]
-        .iter()
-        .map(|folder| format!("-I{}", runtimes.join(folder).display()))
-        .collect();
+    let includes = ["c/forge-runtime/include", "c/runtime/include"]
+        .map(|folder| format!("-I{}", backend(folder).display()));
     let mut arguments = vec!["-std=c11", "-Wconversion", "-Wsign-conversion"];
     arguments.extend(includes.iter().map(String::as_str));
     assert_eq!(
@@ -505,10 +542,7 @@ fn a_cpp_value_answers_the_entries_of_its_chain_wherever_it_holds_it() {
     let dir = tempfile::tempdir().expect("a scratch folder");
     let codecs = generate(dir.path(), Language::Cpp);
     std::fs::write(dir.path().join("driver.cpp"), cpp_driver(&codecs)).expect("write the driver");
-    let runtime = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../backends/cpp/forge-runtime/include")
-        .display()
-        .to_string();
+    let runtime = backend("cpp/forge-runtime/include").display().to_string();
     assert_eq!(
         compile_and_run(
             dir.path(),
@@ -518,4 +552,117 @@ fn a_cpp_value_answers_the_entries_of_its_chain_wherever_it_holds_it() {
         ),
         expected()
     );
+}
+
+/// The Go reader of each frame of [`FRAMES`] by its codec.
+fn go_driver(codecs: &[String]) -> String {
+    let mut out = String::from(
+        "package main\n\nimport (\n\t\"bytes\"\n\t\"errors\"\n\t\"fmt\"\n\t\"os\"\n\n\
+         \t\"github.com/newmassrael/sce-forge-runtime/codec\"\n\n",
+    );
+    for codec in codecs {
+        writeln!(out, "\t\"{GO_MODULE}/{codec}\"").expect("write to a string");
+    }
+    out.push_str(
+        r#")
+
+var failed bool
+
+// place says which of count entries the one kept is, as is says it of each.
+func place(count int, none bool, is func(int) bool) string {
+	if none {
+		return "-"
+	}
+	for i := 0; i < count; i++ {
+		if is(i) {
+			return fmt.Sprint(i)
+		}
+	}
+	return "is no entry of the chain"
+}
+"#,
+    );
+    for codec in codecs {
+        let class = sce_build::filters::to_pascal_case(codec.to_string());
+        write!(
+            out,
+            r#"
+func read_{codec}(at int, frame []byte) {{
+	fmt.Printf("{codec} %d: ", at)
+	cursor := codec.NewSceCursor(frame)
+	var refused codec.RefusedEntry
+	value, err := {codec}.Decode{class}Admitting(&cursor, nil, &refused)
+	if errors.Is(err, codec.ErrChainEntryRefused) {{
+		fmt.Printf("refused %d\n", refused.Entry)
+		return
+	}}
+	if err != nil || cursor.Remaining() != 0 {{
+		fmt.Printf("not read (%v)\n", err)
+		failed = true
+		return
+	}}
+	entries := value.ChainEntriesExtensions()
+	for _, entry := range entries {{
+		mark := "!"
+		if {codec}.ChainShowsExtensions(entry) {{
+			mark = ""
+		}}
+		fmt.Printf("%02x%s ", entry.Header()&0x7f, mark)
+	}}
+	marker, number := value.KeptMarker(), value.KeptNumber()
+	fmt.Printf("marker %s number %s\n",
+		place(len(entries), marker == nil, func(i int) bool {{ return entries[i] == marker }}),
+		place(len(entries), number == nil, func(i int) bool {{ return entries[i] == number }}))
+	var written []byte
+	if err := value.Encode(codec.NewBytesSink(&written)); err != nil || !bytes.Equal(written, frame) {{
+		fmt.Printf("{codec} %d encodes otherwise (%v)\n", at, err)
+		failed = true
+	}}
+}}
+"#
+        )
+        .expect("write to a string");
+    }
+    out.push_str("\nfunc main() {\n");
+    for (at, (codec, frame, _)) in FRAMES.iter().enumerate() {
+        writeln!(out, "\tread_{codec}({at}, []byte{{{}}})", listed(frame))
+            .expect("write to a string");
+    }
+    out.push_str("\tif failed {\n\t\tos.Exit(1)\n\t}\n}\n");
+    out
+}
+
+/// A Go value answers the entries of its chain wherever it holds it, and what it
+/// keeps is one of them: off the arm of the group that decides the chain with
+/// another field, where its value is printed from its plan, and off a field of
+/// its own where a chain's entries decide a group, which the template's value
+/// holds each member of apart.
+///
+/// Turns red where `chain_read` of `go_source.rs` reads a chain a group holds by a
+/// method of its own, which the value has none of.
+#[test]
+fn a_go_value_answers_the_entries_of_its_chain_wherever_it_holds_it() {
+    let Some(go) = require_or_skip("go", "build and run the Go readers of a chain") else {
+        return;
+    };
+    let dir = tempfile::tempdir().expect("a scratch folder");
+    let codecs = generate(dir.path(), Language::Go);
+    std::fs::write(
+        dir.path().join("go.mod"),
+        format!(
+            "module {GO_MODULE}\n\n\
+             go 1.23.0\n\n\
+             require github.com/newmassrael/sce-forge-runtime v0.0.0\n\n\
+             replace github.com/newmassrael/sce-forge-runtime => {}\n",
+            backend("go/forge-runtime").display()
+        ),
+    )
+    .expect("write go.mod");
+    std::fs::write(dir.path().join("main.go"), go_driver(&codecs)).expect("write the driver");
+    let mut vet = Command::new(&go);
+    vet.args(["vet", "./..."]);
+    lines_of(vet, dir.path(), "go vet");
+    let mut driver = Command::new(go);
+    driver.args(["run", "."]);
+    assert_eq!(lines_of(driver, dir.path(), "the Go driver"), expected());
 }

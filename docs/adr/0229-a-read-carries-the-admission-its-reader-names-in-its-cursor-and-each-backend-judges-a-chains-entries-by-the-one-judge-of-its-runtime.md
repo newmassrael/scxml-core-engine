@@ -195,6 +195,12 @@ entries of a list and, where the chain holds one as its place, that one where it
 reads it off each form a value holds a chain in, one overload for each, and the printer names only the arm
 (`entries_read`, `cpp_source.rs`), so a form a value gains later has its reader beside its type or does not compile.
 
+**Of the others, only Go had it, for the one group its printer writes.** A Go value printed from its plan holds a chain
+one flag decides with another field in an arm, and `ChainEntries<Chain>()` read a method it has none of; it reads the
+arm as the encode does (`chain_read`, `go_source.rs`). A codec whose gates ask what a chain holds keeps Go's template,
+and one whose chain a group holds keeps Kotlin's and Swift's, whose value holds each member of a group in a field of
+its own. Python read the arm already.
+
 ### D5. A chain placed by identity stays the Rust backend's
 
 A chain whose parts place its entries by identity (ADR 0199, D7) changes the parts, not the read: its parts hold the

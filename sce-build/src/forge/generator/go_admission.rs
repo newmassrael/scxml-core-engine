@@ -13,9 +13,10 @@
 
 use super::admission_plan::{chain_plans, set_plans, ChainPlan, KnownBody, SetPlan};
 use super::{
-    chain_identifier_masks, codec_field_local_name, filters, resolve_variant_arm_decoder,
-    ImportContext,
+    chain_identifier_masks, codec_field_local_name, filters, go_source,
+    resolve_variant_arm_decoder, ImportContext, LangCtx,
 };
+use crate::forge::encode_plan::EncodePlan;
 use crate::forge::model::CodecModel;
 use crate::generator::Language;
 
@@ -225,16 +226,17 @@ fn set_item(codec: &str, set: &SetPlan<'_, '_>) -> String {
 /// chain the entries a value holds, whether a participant's read shows an
 /// entry, and the entry each kept identity names. `params` are the parameters
 /// the decode takes after its cursor, each with a leading `, `, and `args` the
-/// same as the arguments that hand them on; `printed` says whether the value
-/// of `m` is printed from its plan (docs/adr/0081 step 4), so it holds a chain
-/// as a list of its entries' sources behind a method. Empty where no chain of
-/// `m` states one and its document names no set.
+/// same as the arguments that hand them on; `printed` is the plan of a value
+/// printed from it (docs/adr/0081 step 4), which holds a chain as a list of its
+/// entries' sources, behind a method or in an arm of a gate group. Empty where
+/// no chain of `m` states one and its document names no set.
 pub(super) fn items(
     m: &CodecModel,
+    printed: Option<&EncodePlan<'_>>,
+    l: &LangCtx,
     imports: &[ImportContext],
     params: &str,
     args: &str,
-    printed: bool,
 ) -> String {
     let chains = chain_plans(m, imports);
     let sets = set_plans(m, imports, &chains);
@@ -275,22 +277,31 @@ pub(super) fn items(
     }
     let masks = chain_identifier_masks(m, imports);
     for plan in &chains {
+        let read = printed.map(|printed| {
+            go_source::chain_read(printed, imports, l, &pascal(&m.name), plan.field)
+        });
         out.push(chain_items(
             m,
             plan,
-            printed,
+            read.as_deref(),
             masks.reads_accessor(&plan.field.id),
         ));
     }
     out.join("\n")
 }
 
-/// The items of one chain of `m` ([`items`]); `printed` as [`items`] says,
-/// and `accessor` whether an entry presents its elements through methods.
-fn chain_items(m: &CodecModel, plan: &ChainPlan<'_, '_>, printed: bool, accessor: bool) -> String {
+/// The items of one chain of `m` ([`items`]); `read` the statements that read
+/// the list a value printed from its plan holds the chain in
+/// ([`go_source::chain_read`]), `None` for a value of the template; and
+/// `accessor` whether an entry presents its elements through methods.
+fn chain_items(
+    m: &CodecModel,
+    plan: &ChainPlan<'_, '_>,
+    read: Option<&str>,
+    accessor: bool,
+) -> String {
     let field = &plan.field.id;
     let value = pascal(&m.name);
-    let member = codec_field_local_name(field, Language::Go);
     let call = if accessor { "()" } else { "" };
     let carrier = format!(
         "{}{call}",
@@ -298,22 +309,11 @@ fn chain_items(m: &CodecModel, plan: &ChainPlan<'_, '_>, printed: bool, accessor
     );
     let rules = rules_fn(field);
     let entries = entries_fn(field);
-    let gated = plan.field.present_if.is_some();
     // A value printed from its plan holds a chain as a list of its entries'
-    // sources behind a method, each a pointer to the entry its decode read; a
-    // value of the template holds it as a slice of the entries in a field of
-    // its own, whose places the entries are answered by.
-    let (entry, collect) = if printed {
-        let list = if gated {
-            format!(
-                "\t_chain, _ok := s.{member}().Get()\n\
-                 \tif !_ok {{\n\
-                 \t\treturn nil\n\
-                 \t}}\n"
-            )
-        } else {
-            format!("\t_chain := s.{member}()\n")
-        };
+    // sources, each a pointer to the entry its decode read; a value of the
+    // template holds it as a slice of the entries in a field of its own,
+    // whatever decides it, whose places the entries are answered by.
+    let (entry, collect) = if let Some(list) = read {
         let entry = format!("{}Source", plan.entry.member_type);
         (
             entry.clone(),
@@ -327,7 +327,8 @@ fn chain_items(m: &CodecModel, plan: &ChainPlan<'_, '_>, printed: bool, accessor
             ),
         )
     } else {
-        let list = if gated {
+        let member = codec_field_local_name(field, Language::Go);
+        let list = if plan.field.present_if.is_some() {
             format!(
                 "\t_chain, _ok := s.{member}.Get()\n\
                  \tif !_ok {{\n\

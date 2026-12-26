@@ -2716,6 +2716,42 @@ fn bind_group(
     }
 }
 
+/// The statements, one tab in, that read the list the value `s` of `plan`,
+/// whose struct is `struct_name`, holds its chain `field` in into `_chain`, and
+/// return `nil` where it holds none (docs/adr/0229, D4): the chain's member of
+/// the arm of the gate group that holds it (docs/adr/0065 §6 R4), or what the
+/// chain's own method presents.
+pub(super) fn chain_read(
+    plan: &EncodePlan<'_>,
+    imports: &[ImportContext],
+    l: &LangCtx,
+    struct_name: &str,
+    field: &CodecField,
+) -> String {
+    let groups = go_groups(plan, struct_name);
+    let (bound, held) = match groups.iter().find(|g| g.group.contains(&field.id)) {
+        Some(g) => {
+            let types = member_types(plan, imports, l, struct_name);
+            let bound = bind_group(l, g, &types, "s", &|id: &str| id == field.id);
+            (bound, member_local(l, &field.id))
+        }
+        None => {
+            let method = format!("s.{}()", l.codec_field_id(&field.id));
+            if field.present_if.is_none() {
+                return format!("\t_chain := {method}\n");
+            }
+            (String::new(), method)
+        }
+    };
+    indented(&format!(
+        "{bound}\
+         _chain, _ok := {held}.Get()\n\
+         if !_ok {{\n\
+         \treturn nil\n\
+         }}\n"
+    ))
+}
+
 /// The statements, unindented, that derive into `local`, a `uint64`, the
 /// value the gate at `gate` among those of the group `g` has where the value
 /// holds what [`GoGroup::read_local`] read: 1 where it holds an arm that sets
