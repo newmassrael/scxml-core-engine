@@ -1,0 +1,5 @@
+# An assignment operator, and a member that answers a reference to its object's
+# state, is called on an object that has a name: it is &-qualified. No matcher
+# reads a member's ref-qualifier, so the declaration's own text says it.
+unless-text \)\s*(const\s*)?&\s*(noexcept|=|;|\{|$)
+match cxxMethodDecl(isExpansionInMainFile(), unless(isStaticStorageClass()), unless(isImplicit()), unless(ofClass(isLambda())), returns(referenceType())).bind("finding")

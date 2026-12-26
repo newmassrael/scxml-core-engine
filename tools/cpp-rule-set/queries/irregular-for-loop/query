@@ -1,0 +1,3 @@
+# A for loop has one counter, declared, tested and stepped in its head; an
+# endless loop is while (true).
+match forStmt(isExpansionInMainFile(), anyOf(unless(hasLoopInit(declStmt(hasSingleDecl(varDecl())))), unless(hasCondition(expr())), unless(hasIncrement(expr())), hasIncrement(binaryOperator(hasOperatorName(","))))).bind("finding")

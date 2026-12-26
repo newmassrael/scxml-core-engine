@@ -1,0 +1,4 @@
+# No declaration states a linkage of its own: no extern "C", and no static at
+# namespace scope, which an unnamed namespace says.
+match linkageSpecDecl(isExpansionInMainFile()).bind("finding")
+match functionDecl(isExpansionInMainFile(), isStaticStorageClass(), unless(cxxMethodDecl())).bind("finding")

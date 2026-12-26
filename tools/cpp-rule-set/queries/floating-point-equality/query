@@ -1,0 +1,2 @@
+# No floating-point value is compared for equality.
+match binaryOperator(isExpansionInMainFile(), hasAnyOperatorName("==", "!="), hasEitherOperand(expr(hasType(realFloatingPointType())))).bind("finding")

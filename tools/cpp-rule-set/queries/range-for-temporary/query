@@ -1,0 +1,2 @@
+# A range-for reads a range that has a name, not one made in its head.
+match cxxForRangeStmt(isExpansionInMainFile(), hasRangeInit(expr(anyOf(materializeTemporaryExpr(), exprWithCleanups(has(materializeTemporaryExpr())))))).bind("finding")

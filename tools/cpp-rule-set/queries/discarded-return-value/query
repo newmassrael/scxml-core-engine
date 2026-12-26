@@ -1,0 +1,3 @@
+# The value of a call that has one is used, or cast to void with the reason
+# beside it. An operator written as one is no call here.
+match callExpr(isExpansionInMainFile(), unless(cxxOperatorCallExpr()), unless(hasType(voidType())), anyOf(hasParent(compoundStmt()), hasParent(exprWithCleanups(hasParent(compoundStmt()))), hasParent(cxxBindTemporaryExpr(hasParent(exprWithCleanups(hasParent(compoundStmt()))))))).bind("finding")

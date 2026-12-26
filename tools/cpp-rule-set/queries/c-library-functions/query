@@ -1,0 +1,6 @@
+# No function of <cstdio>, <cstring>, <cctype> or <cstdlib>'s text to number is
+# called: the runtime's own text routines stand in their place.
+match callExpr(isExpansionInMainFile(), callee(functionDecl(hasAnyName("::printf", "::fprintf", "::sprintf", "::snprintf", "::vsnprintf", "::puts", "::fputs", "::fwrite")))).bind("finding")
+match callExpr(isExpansionInMainFile(), callee(functionDecl(hasAnyName("::memcpy", "::memcmp", "::memset", "::memmove", "::strlen", "::strcmp", "::strncmp", "::strcpy", "::strchr")))).bind("finding")
+match callExpr(isExpansionInMainFile(), callee(functionDecl(hasAnyName("::isalpha", "::isalnum", "::isdigit", "::isspace", "::isxdigit", "::isprint", "::isupper", "::islower", "::tolower", "::toupper")))).bind("finding")
+match callExpr(isExpansionInMainFile(), callee(functionDecl(hasAnyName("::atoi", "::atol", "::atoll", "::atof", "::strtol", "::strtoll", "::strtoul", "::strtoull", "::strtod", "::strtof", "::strtold")))).bind("finding")

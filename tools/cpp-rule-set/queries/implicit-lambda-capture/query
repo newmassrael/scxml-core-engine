@@ -1,0 +1,2 @@
+# A lambda names each thing it captures.
+match lambdaExpr(isExpansionInMainFile(), hasAnyCapture(lambdaCapture(isImplicit()))).bind("finding")

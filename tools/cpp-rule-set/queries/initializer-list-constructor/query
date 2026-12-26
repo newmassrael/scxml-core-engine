@@ -1,0 +1,2 @@
+# No constructor takes an initializer list.
+match cxxConstructorDecl(isExpansionInMainFile(), unless(isImplicit()), hasAnyParameter(hasType(qualType(hasUnqualifiedDesugaredType(recordType(hasDeclaration(classTemplateSpecializationDecl(hasName("::std::initializer_list"))))))))).bind("finding")

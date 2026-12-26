@@ -1,0 +1,5 @@
+# A char is a character: compared with a character literal, or converted to
+# unsigned char before arithmetic. A char promoted to int for an arithmetic or
+# bitwise operation, or for a comparison with what is no character, is a number.
+match implicitCastExpr(isExpansionInMainFile(), hasCastKind("CK_IntegralCast"), hasSourceExpression(ignoringParenImpCasts(expr(hasType(qualType(hasCanonicalType(asString("char"))))).bind("finding"))), hasParent(binaryOperator(hasAnyOperatorName("+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>"))))
+match implicitCastExpr(isExpansionInMainFile(), hasCastKind("CK_IntegralCast"), hasSourceExpression(expr(hasType(qualType(hasCanonicalType(asString("char")))), unless(ignoringParens(characterLiteral()))).bind("finding")), hasParent(binaryOperator(isComparisonOperator(), hasEitherOperand(ignoringParenImpCasts(integerLiteral())))))

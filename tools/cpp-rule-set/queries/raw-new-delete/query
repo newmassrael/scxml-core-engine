@@ -1,0 +1,3 @@
+# No new and no delete, placement and class-wide forms included.
+match cxxNewExpr(isExpansionInMainFile()).bind("finding")
+match cxxDeleteExpr(isExpansionInMainFile()).bind("finding")

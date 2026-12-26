@@ -1,0 +1,2 @@
+# No variable of a function has static storage.
+match varDecl(isExpansionInMainFile(), isStaticLocal()).bind("finding")

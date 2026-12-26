@@ -1,0 +1,2 @@
+# No union.
+match recordDecl(isExpansionInMainFile(), isUnion(), unless(isImplicit())).bind("finding")

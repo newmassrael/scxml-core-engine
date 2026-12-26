@@ -744,7 +744,11 @@ COST_MEASURED: dict[str, str] = {
 # arrived when a landing came to build the generator in one copy, with two of the
 # builds the queue timed for its cost and no timing of its script. Its first run
 # reads it.
-UNMEASURED_COST_CEILING = 52
+# 52 -> 53 on 2026-12-26, the same direction: `cpp-rule-set-cases` arrived with
+# the first queries of the C++ rule set and the image they run in (docs/adr/0236),
+# with the queries timed on a workstation for its cost and no timing of its
+# script. Its first run reads it.
+UNMEASURED_COST_CEILING = 53
 
 # ── Costs that are deliberately NOT the raw stopwatch reading ─────
 #

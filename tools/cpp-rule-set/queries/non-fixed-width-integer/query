@@ -1,0 +1,4 @@
+# No declaration names an integer type whose width the target chooses: int,
+# unsigned, short, long and long long, signed or not. main answers int, as the
+# language asks.
+match typeLoc(isExpansionInMainFile(), loc(qualType(anyOf(asString("int"), asString("unsigned int"), asString("short"), asString("unsigned short"), asString("long"), asString("unsigned long"), asString("long long"), asString("unsigned long long")))), unless(hasAncestor(functionDecl(isMain())))).bind("finding")

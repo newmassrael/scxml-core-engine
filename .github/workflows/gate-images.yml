@@ -66,6 +66,7 @@ on:
     # `the-builder-builds-on-the-push-that-needs-it` in the registry's
     # self-test holds the list to every context a gate names.
     paths:
+      - 'tools/ci-images/cpp-rule-set/**'
       - 'tools/ci-images/host/**'
       - 'tools/ci-images/swift/**'
       - 'tools/interface-standard/**'

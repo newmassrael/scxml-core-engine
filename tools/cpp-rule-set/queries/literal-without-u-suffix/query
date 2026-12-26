@@ -1,0 +1,4 @@
+# An integer literal in an unsigned context carries U: one the compiler converts
+# to an unsigned type was written as a signed one.
+match implicitCastExpr(isExpansionInMainFile(), hasCastKind("CK_IntegralCast"), hasImplicitDestinationType(qualType(isUnsignedInteger())), hasSourceExpression(ignoringParens(integerLiteral(hasType(qualType(isSignedInteger()))).bind("finding"))))
+match cxxStaticCastExpr(isExpansionInMainFile(), hasDestinationType(qualType(isUnsignedInteger())), hasSourceExpression(ignoringParenImpCasts(integerLiteral(hasType(qualType(isSignedInteger()))).bind("finding"))))

@@ -1,0 +1,3 @@
+# A smart pointer is made with what it owns (std::make_unique,
+# std::make_shared), and not from a pointer held first.
+match cxxConstructExpr(isExpansionInMainFile(), hasDeclaration(cxxConstructorDecl(ofClass(hasAnyName("::std::unique_ptr", "::std::shared_ptr")))), hasArgument(0, expr(hasType(pointerType())))).bind("finding")

@@ -1,0 +1,3 @@
+# A binary operator that is symmetric is a function of its two operands and no
+# member of one.
+match cxxMethodDecl(isExpansionInMainFile(), parameterCountIs(1), unless(isImplicit()), hasAnyOverloadedOperatorName("==", "!=", "<", ">", "<=", ">=", "+", "-", "*", "/", "%", "&", "|", "^", "&&", "||")).bind("finding")

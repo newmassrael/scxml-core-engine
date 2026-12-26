@@ -1,0 +1,2 @@
+# No function is declared inside a function.
+match declStmt(isExpansionInMainFile(), has(functionDecl())).bind("finding")

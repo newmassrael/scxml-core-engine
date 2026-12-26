@@ -1,0 +1,3 @@
+# Nothing is declared in the global namespace but namespaces, and main in a
+# program of its own.
+match namedDecl(isExpansionInMainFile(), hasParent(translationUnitDecl()), unless(namespaceDecl()), unless(functionDecl(isMain())), unless(isImplicit())).bind("finding")

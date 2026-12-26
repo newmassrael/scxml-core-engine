@@ -1,0 +1,2 @@
+# The value of an assignment is not used.
+match binaryOperator(isExpansionInMainFile(), isAssignmentOperator(), unless(hasParent(compoundStmt())), unless(hasParent(forStmt()))).bind("finding")

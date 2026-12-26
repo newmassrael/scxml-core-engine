@@ -1,0 +1,6 @@
+# An operand of a logical, bitwise or shift operator that is itself a binary
+# operation stands in parentheses. A chain of one logical operator, a && b && c,
+# has no other reading and is not asked for them.
+match binaryOperation(isExpansionInMainFile(), hasOperatorName("&&"), hasEitherOperand(ignoringImplicit(binaryOperation(unless(hasOperatorName("&&"))).bind("finding"))))
+match binaryOperation(isExpansionInMainFile(), hasOperatorName("||"), hasEitherOperand(ignoringImplicit(binaryOperation(unless(hasOperatorName("||"))).bind("finding"))))
+match binaryOperation(isExpansionInMainFile(), hasAnyOperatorName("&", "|", "^", "<<", ">>"), hasEitherOperand(ignoringImplicit(binaryOperation().bind("finding"))))

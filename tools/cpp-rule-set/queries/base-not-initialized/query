@@ -1,0 +1,2 @@
+# A constructor names each base in its initializer list.
+match cxxConstructorDecl(isExpansionInMainFile(), isDefinition(), unless(isImplicit()), unless(isDefaulted()), hasAnyConstructorInitializer(cxxCtorInitializer(isBaseInitializer(), unless(isWritten())))).bind("finding")
