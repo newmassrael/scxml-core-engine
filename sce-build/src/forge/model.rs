@@ -7540,6 +7540,10 @@ pub enum AlgorithmStmt {
         then_body: Vec<AlgorithmStmt>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         else_body: Option<Vec<AlgorithmStmt>>,
+        /// Where the `<sce:else>` stands, at which a refusal of what it holds
+        /// is placed. Not part of the IR.
+        #[serde(skip)]
+        else_location: Option<crate::forge::error::SourceLocation>,
     },
     /// `<sce:while cond="..." max-iter="N">...</sce:while>`: a loop of at
     /// most `max_iter` passes (docs/adr/0169, D2). The bound is a number, a
@@ -7712,6 +7716,116 @@ impl GraphSearchStmt {
 }
 
 impl AlgorithmStmt {
+    /// Where the statement is written, as far as the model holds it: at an
+    /// attribute its element cannot do without, and at a search over a graph at
+    /// the element. None for a statement no document wrote, for a static one,
+    /// which no lane meets, and for a `<sce:return>` of no value.
+    pub fn written_at(&self) -> Option<SourceLocation> {
+        let attribute = match self {
+            AlgorithmStmt::Var { name_spelling, .. }
+            | AlgorithmStmt::RecordVar { name_spelling, .. }
+            | AlgorithmStmt::RecordFromCall { name_spelling, .. }
+            | AlgorithmStmt::UnionVar { name_spelling, .. }
+            | AlgorithmStmt::UnionCopied { name_spelling, .. } => name_spelling,
+            AlgorithmStmt::Assign {
+                target_spelling, ..
+            }
+            | AlgorithmStmt::Append {
+                target_spelling, ..
+            }
+            | AlgorithmStmt::Put {
+                target_spelling, ..
+            }
+            | AlgorithmStmt::Remove {
+                target_spelling, ..
+            }
+            | AlgorithmStmt::Clear {
+                target_spelling, ..
+            }
+            | AlgorithmStmt::Call {
+                target_spelling, ..
+            } => target_spelling,
+            AlgorithmStmt::If { cond_spelling, .. }
+            | AlgorithmStmt::While { cond_spelling, .. }
+            | AlgorithmStmt::Require { cond_spelling, .. } => cond_spelling,
+            AlgorithmStmt::Foreach {
+                source_spelling, ..
+            } => source_spelling,
+            AlgorithmStmt::Return { expr_spelling, .. } => expr_spelling,
+            AlgorithmStmt::Graph(graph) => return graph.source_location.clone(),
+            AlgorithmStmt::GraphSearch(search) => return search.source_location.clone(),
+            AlgorithmStmt::Static(_) => return None,
+        };
+        let attribute = attribute.as_ref()?;
+        Some(SourceLocation {
+            // The compile boundary names the file.
+            file: String::new(),
+            line: Some(attribute.row()),
+            col: Some(attribute.col()),
+        })
+    }
+
+    /// The statement lists this statement holds, in document order, each with
+    /// where the element stands whose content it is, when that is one within the
+    /// statement's own: a `<sce:else>`.
+    fn bodies(&self) -> Vec<(&[AlgorithmStmt], Option<&SourceLocation>)> {
+        let own = |body| (body, None);
+        match self {
+            AlgorithmStmt::If {
+                then_body,
+                else_body,
+                else_location,
+                ..
+            } => std::iter::once(own(then_body.as_slice()))
+                .chain(
+                    else_body
+                        .iter()
+                        .map(|body| (body.as_slice(), else_location.as_ref())),
+                )
+                .collect(),
+            AlgorithmStmt::While { body, .. } | AlgorithmStmt::Foreach { body, .. } => {
+                vec![own(body.as_slice())]
+            }
+            AlgorithmStmt::Static(_) => self.static_bodies().into_iter().map(own).collect(),
+            AlgorithmStmt::Var { .. }
+            | AlgorithmStmt::RecordVar { .. }
+            | AlgorithmStmt::RecordFromCall { .. }
+            | AlgorithmStmt::UnionVar { .. }
+            | AlgorithmStmt::UnionCopied { .. }
+            | AlgorithmStmt::Assign { .. }
+            | AlgorithmStmt::Append { .. }
+            | AlgorithmStmt::Put { .. }
+            | AlgorithmStmt::Remove { .. }
+            | AlgorithmStmt::Clear { .. }
+            | AlgorithmStmt::Return { .. }
+            | AlgorithmStmt::Call { .. }
+            | AlgorithmStmt::Require { .. }
+            | AlgorithmStmt::Graph(_)
+            | AlgorithmStmt::GraphSearch(_) => Vec::new(),
+        }
+    }
+
+    /// [`AlgorithmModel::too_deep_at`] where the statement at `at` is one of
+    /// `statements`, which the element at `within` holds, or one within them.
+    fn too_deep_at(
+        statements: &[AlgorithmStmt],
+        at: &SourceLocation,
+        within: Option<&SourceLocation>,
+    ) -> Option<SourceLocation> {
+        statements.iter().find_map(|statement| {
+            let own = statement.written_at();
+            let mut bodies = statement.bodies().into_iter();
+            if own.as_ref() == Some(at) {
+                let holds = bodies.any(|(body, _)| !body.is_empty());
+                let within = within.filter(|_| !holds);
+                return Some(within.unwrap_or(at).clone());
+            }
+            bodies.find_map(|(body, holder)| {
+                AlgorithmStmt::too_deep_at(body, at, holder.or(own.as_ref()))
+            })
+        })
+    }
+
     /// The statement lists a static statement holds: the body of a walk or of
     /// a build, and the statements of each arm of a shape. None for any other
     /// statement, a `<sce:give>` among them.
@@ -8085,6 +8199,18 @@ fn collect_arm_imports<'a>(stmts: &'a [AlgorithmStmt], out: &mut Vec<&'a ForgeIm
 }
 
 impl AlgorithmModel {
+    /// Where a refusal of a body that goes too deep is placed, in every language:
+    /// at the statement whose content no longer fits, as in the content of a
+    /// statechart ([`crate::model::SCXMLModel::too_deep_at`]).
+    ///
+    /// `at` is where the statement stands whose code goes past what can be read.
+    /// One that holds others is it itself, and one that holds none, a
+    /// `<sce:assign>` say, is content of the statement it stands in, or of the
+    /// `<sce:else>` it stands in.
+    pub fn too_deep_at(&self, at: &SourceLocation) -> Option<SourceLocation> {
+        AlgorithmStmt::too_deep_at(&self.body, at, None)
+    }
+
     /// Every import an arm of a `<sce:shape>` of the body holds, in the
     /// order the arms are written (docs/adr/0209, D3): what a generic that
     /// holds a static statement imports beside its document's own imports.
@@ -13654,5 +13780,63 @@ mod tests {
         assert_eq!(NumericLiteral::Float(10.0).to_source(), "10.0");
         assert_eq!(NumericLiteral::Float(-40.5).to_source(), "-40.5");
         assert_eq!(NumericLiteral::Float(1e21).to_source(), "1e21");
+    }
+
+    /// Turns red if a body that goes too deep is refused anywhere but at the
+    /// element that holds what does: a statement that holds others at itself, and
+    /// one that holds none at the statement or the `<sce:else>` it stands in.
+    #[test]
+    fn what_goes_too_deep_is_placed_at_the_statement_that_holds_it() {
+        let document = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" version="1.0" sce:kind="algorithm" name="deep">
+<sce:signature><sce:param name="a" type="uint32"/><sce:return type="uint32"/></sce:signature>
+<sce:body>
+<sce:var name="b" type="uint32" init="0"/>
+<sce:if cond="a == 1">
+<sce:assign target="b" expr="1"/>
+<sce:else>
+<sce:while cond="b == 0" max-iter="2">
+<sce:assign target="b" expr="2"/>
+</sce:while>
+<sce:assign target="b" expr="3"/>
+</sce:else>
+</sce:if>
+<sce:return expr="b"/>
+</sce:body>
+</scxml>"#;
+        let label = crate::document_source::DocumentLabel::symmetric("deep.scxml");
+        let parsed = crate::forge::parser::parse_forge_with_imports(document, label)
+            .expect("the algorithm parses")
+            .expect("it is a forge document");
+        let ForgeDocument::Algorithm(algorithm) = parsed.document else {
+            panic!("the document is an algorithm");
+        };
+        let row_of = |written: &str| {
+            let row = document.lines().position(|line| line.contains(written));
+            row.expect("a row of the document") as u32 + 1
+        };
+        let mut standing = Vec::new();
+        let mut open: Vec<&AlgorithmStmt> = algorithm.body.iter().collect();
+        while let Some(statement) = open.pop() {
+            standing.extend(statement.written_at());
+            open.extend(statement.bodies().into_iter().flat_map(|(body, _)| body));
+        }
+        for (written, statement) in [
+            ("<sce:var", "<sce:var"),
+            ("<sce:if", "<sce:if"),
+            ("expr=\"1\"", "<sce:if"),
+            ("<sce:while", "<sce:while"),
+            ("expr=\"2\"", "<sce:while"),
+            ("expr=\"3\"", "<sce:else"),
+            ("<sce:return expr", "<sce:return expr"),
+        ] {
+            let row = Some(row_of(written));
+            let at = standing.iter().find(|at| at.line == row);
+            let at = at.unwrap_or_else(|| panic!("a statement stands at {written}"));
+            assert_eq!(
+                algorithm.too_deep_at(at).and_then(|at| at.line),
+                Some(row_of(statement)),
+                "{written}"
+            );
+        }
     }
 }

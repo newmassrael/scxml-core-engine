@@ -426,6 +426,7 @@ impl<'m> Walk<'m> {
                 cond_spelling,
                 then_body,
                 else_body,
+                else_location: _,
             } => {
                 self.expression(cond, cond_spelling.as_ref(), Place::Elsewhere)?;
                 self.block(then_body)?;

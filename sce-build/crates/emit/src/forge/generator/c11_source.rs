@@ -4379,16 +4379,19 @@ fn derive_number<'e>(
                 out.push_str(&format!(
                     "    size_t {first} = 0;\n    bool {first_there} = false;\n"
                 ));
-                for (i, g) in gated.iter().enumerate() {
-                    let keyword = if i == 0 { "if" } else { "} else if" };
+                // Side by side, the first one there leaving them: an `else if`
+                // stands within the `if` before it, a level of nesting for each
+                // of them that a compiler has to read (docs/adr/0245).
+                out.push_str("    do {\n");
+                for g in &gated {
                     out.push_str(&format!(
-                        "    {keyword} ({}) {{\n        {first} = (size_t)({});\n        \
-                         {first_there} = true;\n",
+                        "        if ({}) {{\n            {first} = (size_t)({});\n            \
+                         {first_there} = true;\n            break;\n        }}\n",
                         there(g),
                         g.size
                     ));
                 }
-                out.push_str("    }\n");
+                out.push_str("    } while (0);\n");
                 for g in gated.iter().skip(1) {
                     out.push_str(&refuse_if(
                         &format!("{} && (size_t)({}) != {first}", there(g), g.size),

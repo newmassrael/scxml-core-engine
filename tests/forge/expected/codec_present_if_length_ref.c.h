@@ -111,12 +111,14 @@ static inline sce_forge_codec_status_t codec_present_if_length_ref_decode(sce_fo
      * §6 R4), opened before the members it reads in place. */
     memset(&out->flags_has_payload, 0, sizeof out->flags_has_payload);
     sce_static_bytes_32_t *_g_payload = NULL;
+    do {
     if (((((uint64_t)out->flags >> 0) & 1u) != 0)) {
         out->flags_has_payload.kind = CODEC_PRESENT_IF_LENGTH_REF_FLAGS_HAS_PAYLOAD_HAS_PAYLOAD;
         _g_payload = &out->flags_has_payload.arm.has_payload.payload;
-    } else {
-        out->flags_has_payload.kind = CODEC_PRESENT_IF_LENGTH_REF_FLAGS_HAS_PAYLOAD_NOT_HAS_PAYLOAD;
+        break;
     }
+        out->flags_has_payload.kind = CODEC_PRESENT_IF_LENGTH_REF_FLAGS_HAS_PAYLOAD_NOT_HAS_PAYLOAD;
+    } while (0);
     if ((out->flags & 0x01) != 0) {
         if (_d_payload_size > 32) {
             return SCE_FORGE_CODEC_LENGTH_OUT_OF_RANGE;

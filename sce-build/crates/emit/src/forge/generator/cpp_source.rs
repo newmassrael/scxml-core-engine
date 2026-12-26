@@ -3286,8 +3286,12 @@ impl<'p> GroupPart<'p> {
         } else {
             format!("        {holds} _g_{name}{};\n", self.default_init())
         };
+        // Side by side, the arm the gates hold leaving them: an `else if` stands
+        // within the `if` before it, a level of nesting for each arm that a
+        // compiler has to read (docs/adr/0245), and a group has an arm for each
+        // way its gates may stand.
+        out.push_str("        do {\n");
         for (i, arm) in self.arms.iter().enumerate() {
-            let keyword = if i == 0 { "if" } else { "} else if" };
             let made = if self.optional() {
                 let mut all = vec![format!("std::in_place_index<{i}>")];
                 all.extend(args(arm));
@@ -3296,14 +3300,16 @@ impl<'p> GroupPart<'p> {
                 format!("_g_{name}.emplace<{i}>({})", args(arm).join(", "))
             };
             out.push_str(&format!(
-                "        {keyword} ({}) {{\n\
+                "            if ({}) {{\n\
                  {}\
-                 \x20           {made};\n",
+                 \x20               {made};\n\
+                 \x20               break;\n\
+                 \x20           }}\n",
                 self.decode_test(arm.arm, model, l),
-                pairs_made(arm, "            ")
+                pairs_made(arm, "                ")
             ));
         }
-        out.push_str("        }\n");
+        out.push_str("        } while (false);\n");
         out
     }
 
@@ -6330,15 +6336,20 @@ fn combine(
             } else {
                 let first = format!("_f_{}", derived_local(l, element));
                 out.push_str(&format!("        std::optional<std::size_t> {first};\n"));
-                for (i, g) in gated.iter().enumerate() {
-                    let keyword = if i == 0 { "if" } else { "} else if" };
+                // Side by side, the first one there leaving them: an `else if`
+                // stands within the `if` before it, a level of nesting for each
+                // of them that a compiler has to read (docs/adr/0245).
+                out.push_str("        do {\n");
+                for g in &gated {
                     out.push_str(&format!(
-                        "        {keyword} ({}) {{\n            {first} = static_cast<std::size_t>({});\n",
+                        "            if ({}) {{\n                \
+                         {first} = static_cast<std::size_t>({});\n                \
+                         break;\n            }}\n",
                         there(g),
                         g.size
                     ));
                 }
-                out.push_str("        }\n");
+                out.push_str("        } while (false);\n");
                 if refusing {
                     for g in gated.iter().skip(1) {
                         out.push_str(&format!(
@@ -6559,11 +6570,16 @@ mod tests {
             stem,
             &code,
             "        std::optional<std::size_t> _f_span_len;\n\
-             \x20       if (_e_alpha.has_value()) {\n\
-             \x20           _f_span_len = static_cast<std::size_t>(_e_alpha->size());\n\
-             \x20       } else if (_e_beta.has_value()) {\n\
-             \x20           _f_span_len = static_cast<std::size_t>(_e_beta->size());\n\
-             \x20       }\n\
+             \x20       do {\n\
+             \x20           if (_e_alpha.has_value()) {\n\
+             \x20               _f_span_len = static_cast<std::size_t>(_e_alpha->size());\n\
+             \x20               break;\n\
+             \x20           }\n\
+             \x20           if (_e_beta.has_value()) {\n\
+             \x20               _f_span_len = static_cast<std::size_t>(_e_beta->size());\n\
+             \x20               break;\n\
+             \x20           }\n\
+             \x20       } while (false);\n\
              \x20       if ((_e_beta.has_value()) && static_cast<std::size_t>(_e_beta->size()) \
              != *_f_span_len) return ::SCE::Forge::CodecError::InconsistentSource;\n",
         );

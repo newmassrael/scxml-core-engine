@@ -1241,6 +1241,60 @@ fn load_forge_templates(
 
 // ── Public API ─────────────────────────────────────────────────
 
+/// Generate the code of a ForgeDocument in `language`, where every compiler of the
+/// language reads it ([`crate::compiler_limits`]): one whose code goes deeper than
+/// one of them does is refused, at the statement of an algorithm whose content goes
+/// past ([`AlgorithmModel::too_deep_at`]).
+///
+/// Every road from a document to its code comes through here. The functions below
+/// write the code of one language each and judge none.
+pub fn generate(
+    language: crate::generator::Language,
+    doc: &ForgeDocument,
+    template_dir: &Path,
+    imports: &[ImportContext],
+    extern_decls: &[crate::forge::model::ExternDeclaration],
+    options: &crate::ForgeCompileOptions,
+) -> Result<GeneratedOutput, ForgeError> {
+    use crate::generator::Language;
+    let write = || match language {
+        Language::Cpp => {
+            generate_cpp_with_imports_and_externs(doc, template_dir, imports, extern_decls, options)
+        }
+        Language::Kotlin => generate_kotlin_with_imports(doc, template_dir, imports, options),
+        Language::Rust => generate_rust_with_imports_and_externs(
+            doc,
+            template_dir,
+            imports,
+            extern_decls,
+            options,
+        ),
+        Language::Go => generate_go_with_imports(doc, template_dir, imports, options),
+        Language::Python => generate_python_with_imports(doc, template_dir, imports, options),
+        Language::C11 => {
+            generate_c11_with_imports_and_externs(doc, template_dir, imports, extern_decls, options)
+        }
+        Language::Swift => generate_swift_with_imports(doc, template_dir, imports, options),
+    };
+    crate::generator::read_by_its_compilers(language, write, |told, printed| {
+        let refused = ForgeError::from(crate::forge::error::GenerateError::unsupported(told));
+        let at = match doc {
+            ForgeDocument::Algorithm(algorithm) => printed
+                .and_then(|printed| printed.action)
+                .and_then(|at| algorithm.too_deep_at(&at)),
+            _ => None,
+        };
+        match at {
+            Some(at) => refused.placed(crate::forge::error::Placement {
+                line: at.line,
+                col: at.col,
+                ..Default::default()
+            }),
+            None => refused,
+        }
+    })
+}
+
 /// Generate code from a ForgeDocument for C++ using Jinja2 templates.
 pub fn generate_cpp(
     doc: &ForgeDocument,
@@ -49584,7 +49638,10 @@ fn lower_algorithm_stmt_and_check(
     };
     let mut lowered = String::new();
     lower_algorithm_stmt(s, ctx, pad, indent, proven, &mut lowered)?;
-    out.push_str(&declared_unread(s, ctx, pad, lowered));
+    out.push_str(&crate::action_code::marked(
+        || s.written_at(),
+        declared_unread(s, ctx, pad, lowered),
+    ));
     if matches!(
         s,
         AlgorithmStmt::Var { .. }
@@ -52675,6 +52732,7 @@ fn lower_algorithm_stmt(
             cond_spelling,
             then_body,
             else_body,
+            else_location: _,
         } => {
             let site = ExpressionSite::new(cond, cond_spelling.as_ref());
             let cond_lowered =

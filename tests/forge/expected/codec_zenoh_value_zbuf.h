@@ -398,11 +398,16 @@ struct CodecZenohValueZbuf {
         (void)value_len;
         (void)slice_count;
         CodecZenohValueZbufAfterShm _g_after_shm;
-        if (((after_shm & 0x01) != 0)) {
-            _g_after_shm.emplace<0>(*encoding, *_b_slices, value_len);
-        } else if (((after_shm & 0x01) == 0)) {
-            _g_after_shm.emplace<1>(*_b_value);
-        }
+        do {
+            if (((after_shm & 0x01) != 0)) {
+                _g_after_shm.emplace<0>(*encoding, *_b_slices, value_len);
+                break;
+            }
+            if (((after_shm & 0x01) == 0)) {
+                _g_after_shm.emplace<1>(*_b_value);
+                break;
+            }
+        } while (false);
         CodecZenohValueZbuf _decoded{
             /*after_shm=*/std::move(_g_after_shm),
         };

@@ -4186,7 +4186,7 @@ impl TemplateSource<'_> {
 }
 
 /// The code of what a generator writes, one text a file.
-trait WrittenCode {
+pub(crate) trait WrittenCode {
     fn code(&self) -> Vec<&str>;
 }
 
@@ -4202,19 +4202,36 @@ impl WrittenCode for GeneratedOutput {
     }
 }
 
-/// What `write` generates of `model` in `language`, which every compiler of the
-/// language reads ([`crate::compiler_limits`]): content whose code goes deeper
-/// than one of them does is refused at the element whose content goes past
-/// ([`SCXMLModel::too_deep_at`]).
-///
-/// Code does not say which element that is, so a machine that is refused is
-/// written a second time, with the code of each action marked. One that is not is
-/// written once.
-fn read_by_its_compilers<T: WrittenCode>(
+/// What `write` generates of the machine `model` in `language`
+/// ([`read_by_its_compilers`]), refused at the element whose content goes past
+/// what a compiler reads ([`SCXMLModel::too_deep_at`]).
+fn machine_read_by_its_compilers<T: WrittenCode>(
     language: Language,
     model: &SCXMLModel,
-    mut write: impl FnMut() -> Result<T, GenerateError>,
+    write: impl FnMut() -> Result<T, GenerateError>,
 ) -> Result<T, GenerateError> {
+    read_by_its_compilers(language, write, |told, printed| {
+        let at = printed.and_then(|printed| {
+            let action = model.recorded_location(printed.action.as_ref()?)?;
+            model.too_deep_at(&action, printed.elseif)
+        });
+        GenerateError::unsupported_at(told, at)
+    })
+}
+
+/// What `write` generates in `language`, where every compiler of the language
+/// reads it ([`crate::compiler_limits`]). Where one does not, `refuse` is given
+/// what is said of it and what the code that goes past was printed for, if that
+/// is known.
+///
+/// Code does not say what it was printed for, so what is refused is written a
+/// second time, with the code of each action or statement marked. What is not is
+/// written once.
+pub(crate) fn read_by_its_compilers<T: WrittenCode, E>(
+    language: Language,
+    mut write: impl FnMut() -> Result<T, E>,
+    refuse: impl FnOnce(String, Option<crate::action_code::Printed>) -> E,
+) -> Result<T, E> {
     let past = |code: &str| crate::compiler_limits::past(language, code);
     let written = write()?;
     let Some(refused) = written.code().into_iter().find_map(past) else {
@@ -4226,12 +4243,8 @@ fn read_by_its_compilers<T: WrittenCode>(
         let past = past(&code.code)?;
         code.element_at(past.at)
     });
-    let at = element.and_then(|element| {
-        let printed = elements.get(element)?;
-        let action = model.recorded_location(printed.action.as_ref()?)?;
-        model.too_deep_at(&action, printed.elseif)
-    });
-    Err(GenerateError::unsupported_at(refused.told(), at))
+    let printed = element.and_then(|element| elements.into_iter().nth(element));
+    Err(refuse(refused.told(), printed))
 }
 
 /// One backend's transition function file: the model the templates read the
@@ -4605,7 +4618,7 @@ fn readable_rust(
     bounds: &RustBounds,
     externs: &crate::forge::extern_unit::ExternUnits,
 ) -> Result<String, GenerateError> {
-    read_by_its_compilers(Language::Rust, model, || {
+    machine_read_by_its_compilers(Language::Rust, model, || {
         render_rust(env, model, options, bounds, externs)
     })
 }
@@ -5232,7 +5245,7 @@ fn readable_cpp(
     cpp_namespace_prefix: Option<&str>,
     externs: &crate::forge::extern_unit::ExternUnits,
 ) -> Result<GeneratedOutput, GenerateError> {
-    read_by_its_compilers(Language::Cpp, model, || {
+    machine_read_by_its_compilers(Language::Cpp, model, || {
         render_cpp(env, model, input_stem, cpp_namespace_prefix, externs)
     })
 }
@@ -6083,7 +6096,7 @@ fn readable_c11(
     input_stem: &str,
     c_symbol_prefix: Option<&str>,
 ) -> Result<GeneratedOutput, GenerateError> {
-    read_by_its_compilers(Language::C11, model, || {
+    machine_read_by_its_compilers(Language::C11, model, || {
         render_c11(env, model, input_stem, c_symbol_prefix)
     })
 }
@@ -6774,7 +6787,7 @@ fn readable_kotlin(
     model: &SCXMLModel,
     package_prefix: Option<&str>,
 ) -> Result<String, GenerateError> {
-    read_by_its_compilers(Language::Kotlin, model, || {
+    machine_read_by_its_compilers(Language::Kotlin, model, || {
         render_kotlin(env, model, package_prefix)
     })
 }
@@ -7423,7 +7436,7 @@ fn swift_ecmascript_cause_unlowered(
 }
 
 fn readable_swift(env: &mut Environment, model: &SCXMLModel) -> Result<String, GenerateError> {
-    read_by_its_compilers(Language::Swift, model, || render_swift(env, model))
+    machine_read_by_its_compilers(Language::Swift, model, || render_swift(env, model))
 }
 
 fn render_swift(env: &mut Environment, model: &SCXMLModel) -> Result<String, GenerateError> {
@@ -7835,7 +7848,7 @@ fn reject_python_unsupported_features(model: &SCXMLModel) -> Result<(), Generate
 }
 
 fn readable_python(env: &mut Environment, model: &SCXMLModel) -> Result<String, GenerateError> {
-    read_by_its_compilers(Language::Python, model, || render_python(env, model))
+    machine_read_by_its_compilers(Language::Python, model, || render_python(env, model))
 }
 
 fn render_python(env: &mut Environment, model: &SCXMLModel) -> Result<String, GenerateError> {
@@ -7967,7 +7980,7 @@ fn readable_go(
     model: &SCXMLModel,
     go_module_prefix: Option<&str>,
 ) -> Result<String, GenerateError> {
-    read_by_its_compilers(Language::Go, model, || {
+    machine_read_by_its_compilers(Language::Go, model, || {
         render_go(env, model, go_module_prefix)
     })
 }

@@ -134,13 +134,15 @@ static inline sce_forge_codec_status_t codec_zenoh_value_zbuf_decode(sce_forge_c
     memset(&out->after_shm, 0, sizeof out->after_shm);
     codec_zenoh_value_slice_list_4_t *_g_slices = NULL;
     sce_static_bytes_32_t *_g_value = NULL;
+    do {
     if ((after_shm != 0)) {
         out->after_shm.kind = CODEC_ZENOH_VALUE_ZBUF_AFTER_SHM_AFTER_SHM;
         _g_slices = &out->after_shm.arm.after_shm.slices;
-    } else {
+        break;
+    }
         out->after_shm.kind = CODEC_ZENOH_VALUE_ZBUF_AFTER_SHM_NOT_AFTER_SHM;
         _g_value = &out->after_shm.arm.not_after_shm.value;
-    }
+    } while (0);
     if ((after_shm & 0x01) == 0) {
         if (_d_value_len > 4294967295ULL) {
             return SCE_FORGE_CODEC_LENGTH_OUT_OF_RANGE;

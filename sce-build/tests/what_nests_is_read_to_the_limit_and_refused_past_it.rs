@@ -655,6 +655,10 @@ fn generated(document: &str, language: Language) -> Result<GeneratedOutput, Comp
     let templates = sce_build::template_registry::embedded_templates_for(language);
     // On the stack the generator works on, as every caller of it is.
     sce_build::stack::run(|| {
+        if document.contains("sce:kind=\"algorithm\"") {
+            let label = sce_build::DocumentLabel::symmetric("deep.scxml");
+            return sce_build::compile_forge_from_string(document, label, language);
+        }
         sce_build::compile_from_string_lang_typed(document, "deep.scxml", &templates, language)
     })
 }
@@ -829,6 +833,92 @@ fn an_expression_of_an_action_is_generated_as_deep_as_the_compilers_of_its_langu
     }
 }
 
+/// The algorithm `deep` whose body holds `levels` blocks within one another, of
+/// each of `kinds` in turn: a `<sce:if>`, the `<sce:else>` of one, a
+/// `<sce:while>` or a `<sce:foreach>`.
+/// Each level begins on a row of its own, the first on [`BLOCKS_BEGIN`], and
+/// assigns a number of its own on it ([`number_of`]).
+fn blocks(kinds: &[&str], levels: usize) -> String {
+    let kind = |level: usize| kinds[level % kinds.len()];
+    let opened: String = (0..levels)
+        .map(|level| {
+            let number = number_of(level);
+            let block = match kind(level) {
+                "if" => format!("<sce:if cond=\"a === {level}\">"),
+                "else" => format!(
+                    "<sce:if cond=\"a === {level}\"><sce:assign target=\"b\" expr=\"0\"/><sce:else>"
+                ),
+                "while" => format!("<sce:while cond=\"b === {level}\" max-iter=\"2\">"),
+                "foreach" => format!("<sce:foreach item=\"v{level}\" in=\"held\">"),
+                other => panic!("no block is a {other}"),
+            };
+            format!("{block}<sce:assign target=\"b\" expr=\"{number}\"/>\n")
+        })
+        .collect();
+    let closed: String = (0..levels)
+        .rev()
+        .map(|level| match kind(level) {
+            "else" => "</sce:else></sce:if>\n".to_string(),
+            block => format!("</sce:{block}>\n"),
+        })
+        .collect();
+    format!(
+        "<scxml xmlns=\"http://www.w3.org/2005/07/scxml\" xmlns:sce=\"http://sce.dev/ext\" \
+         version=\"1.0\" sce:kind=\"algorithm\" name=\"deep\">\n\
+         <sce:signature><sce:param name=\"a\" type=\"uint32\"/>\
+         <sce:param name=\"held\" type=\"list&lt;uint32&gt;[4]\"/>\
+         <sce:return type=\"uint32\"/></sce:signature>\n\
+         <sce:body><sce:var name=\"b\" type=\"uint32\" init=\"0\"/>\n\
+         {opened}{closed}<sce:return expr=\"b\"/></sce:body>\n\
+         </scxml>\n"
+    )
+}
+
+/// The row the first level of [`blocks`] begins on.
+const BLOCKS_BEGIN: usize = 4;
+
+/// The most levels of [`blocks`] a document holds: its root and its body stand
+/// around them, and what the last assigns within it. An `<sce:else>` stands in
+/// its `<sce:if>`, so a level of it is two elements.
+fn most_blocks(kinds: &[&str]) -> usize {
+    let elements = if kinds.contains(&"else") { 2 } else { 1 };
+    (DEEPEST - 3) / elements
+}
+
+/// The blocks the tests below nest.
+const BLOCKS: [&[&str]; 5] = [
+    &["if"],
+    &["else"],
+    &["while"],
+    &["foreach"],
+    &["foreach", "if", "while"],
+];
+
+/// Turns red if a level of an algorithm is lost between its document and its
+/// code, if a language takes one that no compiler of it reads and says nothing,
+/// or if the refusal is placed anywhere but at the statement whose content no
+/// longer fits.
+#[test]
+fn an_algorithm_is_generated_as_deep_as_the_compilers_of_its_language_read() {
+    for kinds in BLOCKS {
+        for &language in Language::ALL {
+            let what = format!("{language:?}, {kinds:?}");
+            let nested = |levels| blocks(kinds, levels);
+            let all = most_blocks(kinds);
+            let most = most(all, language, nested);
+            let code = code(&nested(most), language, &what);
+            for level in 0..most {
+                let number = number_of(level).to_string();
+                assert!(code.contains(&number), "{what}: level {level} of {most}");
+            }
+            if most < all {
+                let line = BLOCKS_BEGIN + most;
+                refused_for_its_compiler(&nested(most + 1), language, line, &what);
+            }
+        }
+    }
+}
+
 /// CPython reads the least of any compiler, and is asked itself.
 ///
 /// Turns red if a limit of Python's lets through what its compiler refuses.
@@ -839,28 +929,36 @@ fn python_compiles_the_deepest_content_that_is_generated_in_it() {
         return;
     };
     let dir = tempfile::tempdir().expect("a scratch directory");
+    let compile = |what: &str, all: usize, nested: &dyn Fn(usize) -> String| {
+        let most = most(all, Language::Python, nested);
+        assert!(most < all, "{what}: {most} levels");
+        let code = code(&nested(most), Language::Python, what);
+        let module = written(dir.path(), "deep_sm.py", &code);
+        let compiled = Command::new(&python)
+            .args([
+                "-I",
+                "-c",
+                "import sys; compile(open(sys.argv[1], encoding='utf-8').read(), sys.argv[1], 'exec')",
+            ])
+            .arg(&module)
+            .output()
+            .expect("python3 starts");
+        assert!(
+            compiled.status.success(),
+            "{what}: {most} levels, {}",
+            String::from_utf8_lossy(&compiled.stderr)
+        );
+    };
     for datamodel in ["sce-static", "ecmascript"] {
         for kinds in CONTENT {
             let what = format!("{datamodel}, {kinds:?}");
-            let nested = |levels| content(datamodel, kinds, levels);
-            let most = most(MOST_CONTENT, Language::Python, nested);
-            assert!(most < MOST_CONTENT, "{what}: {most} levels");
-            let code = code(&nested(most), Language::Python, &what);
-            let module = written(dir.path(), "deep_sm.py", &code);
-            let compiled = Command::new(&python)
-                .args([
-                    "-I",
-                    "-c",
-                    "import sys; compile(open(sys.argv[1], encoding='utf-8').read(), sys.argv[1], 'exec')",
-                ])
-                .arg(&module)
-                .output()
-                .expect("python3 starts");
-            assert!(
-                compiled.status.success(),
-                "{what}: {most} levels, {}",
-                String::from_utf8_lossy(&compiled.stderr)
-            );
+            compile(&what, MOST_CONTENT, &|levels| {
+                content(datamodel, kinds, levels)
+            });
         }
+    }
+    for kinds in BLOCKS {
+        let what = format!("an algorithm, {kinds:?}");
+        compile(&what, most_blocks(kinds), &|levels| blocks(kinds, levels));
     }
 }

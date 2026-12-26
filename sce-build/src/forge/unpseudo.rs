@@ -2273,6 +2273,7 @@ fn parse_stmt(line: &Line<'_>, kids: &[&Line<'_>]) -> Result<AlgorithmStmt, Pars
             // The renderer writes `else:` as a sibling line, so this
             // arm is filled by the caller's `else` handling below.
             else_body: None,
+            else_location: None,
         });
     }
     if let Some(rest) = t.strip_prefix("while ") {

@@ -180,31 +180,45 @@ static inline sce_forge_codec_status_t codec_chain_has_tagged_decode(sce_forge_c
     }
     /* The `entries_has_0x7_has_0x9_header_wide` group in the arm the kinds of the `entries` chain the
      * decode noted select (docs/adr/0065 §6 R6). */
+    do {
     if ((_has_entries_7) && (_has_entries_9) && ((((uint64_t)out->header >> 0) & 1u) != 0)) {
         out->entries_has_0x7_has_0x9_header_wide.kind = CODEC_CHAIN_HAS_TAGGED_ENTRIES_HAS_0X7_HAS_0X9_HEADER_WIDE_HAS0X7_HAS0X9_WIDE;
         out->entries_has_0x7_has_0x9_header_wide.arm.has0x7_has0x9_wide.entries = _k_entries;
-    } else if ((_has_entries_7) && (_has_entries_9) && ((((uint64_t)out->header >> 0) & 1u) == 0)) {
+        break;
+    }
+    if ((_has_entries_7) && (_has_entries_9) && ((((uint64_t)out->header >> 0) & 1u) == 0)) {
         out->entries_has_0x7_has_0x9_header_wide.kind = CODEC_CHAIN_HAS_TAGGED_ENTRIES_HAS_0X7_HAS_0X9_HEADER_WIDE_HAS0X7_HAS0X9;
         out->entries_has_0x7_has_0x9_header_wide.arm.has0x7_has0x9.entries = _k_entries;
-    } else if ((_has_entries_7) && (!_has_entries_9) && ((((uint64_t)out->header >> 0) & 1u) != 0)) {
+        break;
+    }
+    if ((_has_entries_7) && (!_has_entries_9) && ((((uint64_t)out->header >> 0) & 1u) != 0)) {
         out->entries_has_0x7_has_0x9_header_wide.kind = CODEC_CHAIN_HAS_TAGGED_ENTRIES_HAS_0X7_HAS_0X9_HEADER_WIDE_HAS0X7_WIDE;
         out->entries_has_0x7_has_0x9_header_wide.arm.has0x7_wide.entries = _k_entries;
-    } else if ((!_has_entries_7) && (_has_entries_9) && ((((uint64_t)out->header >> 0) & 1u) != 0)) {
+        break;
+    }
+    if ((!_has_entries_7) && (_has_entries_9) && ((((uint64_t)out->header >> 0) & 1u) != 0)) {
         out->entries_has_0x7_has_0x9_header_wide.kind = CODEC_CHAIN_HAS_TAGGED_ENTRIES_HAS_0X7_HAS_0X9_HEADER_WIDE_HAS0X9_WIDE;
         out->entries_has_0x7_has_0x9_header_wide.arm.has0x9_wide.entries = _k_entries;
-    } else if ((_has_entries_7) && (!_has_entries_9) && ((((uint64_t)out->header >> 0) & 1u) == 0)) {
+        break;
+    }
+    if ((_has_entries_7) && (!_has_entries_9) && ((((uint64_t)out->header >> 0) & 1u) == 0)) {
         out->entries_has_0x7_has_0x9_header_wide.kind = CODEC_CHAIN_HAS_TAGGED_ENTRIES_HAS_0X7_HAS_0X9_HEADER_WIDE_HAS0X7;
         out->entries_has_0x7_has_0x9_header_wide.arm.has0x7.entries = _k_entries;
-    } else if ((!_has_entries_7) && (_has_entries_9) && ((((uint64_t)out->header >> 0) & 1u) == 0)) {
+        break;
+    }
+    if ((!_has_entries_7) && (_has_entries_9) && ((((uint64_t)out->header >> 0) & 1u) == 0)) {
         out->entries_has_0x7_has_0x9_header_wide.kind = CODEC_CHAIN_HAS_TAGGED_ENTRIES_HAS_0X7_HAS_0X9_HEADER_WIDE_HAS0X9;
         out->entries_has_0x7_has_0x9_header_wide.arm.has0x9.entries = _k_entries;
-    } else if ((!_has_entries_7) && (!_has_entries_9) && ((((uint64_t)out->header >> 0) & 1u) != 0)) {
+        break;
+    }
+    if ((!_has_entries_7) && (!_has_entries_9) && ((((uint64_t)out->header >> 0) & 1u) != 0)) {
         out->entries_has_0x7_has_0x9_header_wide.kind = CODEC_CHAIN_HAS_TAGGED_ENTRIES_HAS_0X7_HAS_0X9_HEADER_WIDE_WIDE;
         out->entries_has_0x7_has_0x9_header_wide.arm.wide.entries = _k_entries;
-    } else {
+        break;
+    }
         out->entries_has_0x7_has_0x9_header_wide.kind = CODEC_CHAIN_HAS_TAGGED_ENTRIES_HAS_0X7_HAS_0X9_HEADER_WIDE_NEITHER;
         out->entries_has_0x7_has_0x9_header_wide.arm.neither.entries = _k_entries;
-    }
+    } while (0);
     uint8_t _d_priority = 0;
     if (_has_entries_7 || (out->header & 0x01) != 0) {
         const uint8_t *raw = sce_forge_cursor_peek(cursor, 1);

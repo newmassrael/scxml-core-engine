@@ -323,11 +323,16 @@ struct CodecChainPrevEntry {
             if (!cursor.advance(1)) return ::SCE::Forge::CodecError::NeedMoreBytes;
         }
         CodecChainPrevEntryAfterMarker _g_after_marker;
-        if (((after_marker & 0x01) != 0)) {
-            _g_after_marker.emplace<0>(*long_value);
-        } else if (((after_marker & 0x01) == 0)) {
-            _g_after_marker.emplace<1>(*short_value);
-        }
+        do {
+            if (((after_marker & 0x01) != 0)) {
+                _g_after_marker.emplace<0>(*long_value);
+                break;
+            }
+            if (((after_marker & 0x01) == 0)) {
+                _g_after_marker.emplace<1>(*short_value);
+                break;
+            }
+        } while (false);
         CodecChainPrevEntry _decoded{
             /*header=*/header,
             /*after_marker=*/_g_after_marker,

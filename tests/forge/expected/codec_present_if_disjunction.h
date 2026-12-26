@@ -251,13 +251,20 @@ struct CodecPresentIfDisjunction {
             if (!cursor.advance(2)) return ::SCE::Forge::CodecError::NeedMoreBytes;
         }
         std::optional<CodecPresentIfDisjunctionFlagsWantsAOrWantsB> _g_flags_wants_a_or_wants_b;
-        if ((((flags >> 0) & 0x1) != 0) && (((flags >> 1) & 0x1) == 0)) {
-            _g_flags_wants_a_or_wants_b.emplace(std::in_place_index<0>, *seq);
-        } else if ((((flags >> 0) & 0x1) == 0) && (((flags >> 1) & 0x1) != 0)) {
-            _g_flags_wants_a_or_wants_b.emplace(std::in_place_index<1>, *seq);
-        } else if ((((flags >> 0) & 0x1) != 0) && (((flags >> 1) & 0x1) != 0)) {
-            _g_flags_wants_a_or_wants_b.emplace(std::in_place_index<2>, *seq);
-        }
+        do {
+            if ((((flags >> 0) & 0x1) != 0) && (((flags >> 1) & 0x1) == 0)) {
+                _g_flags_wants_a_or_wants_b.emplace(std::in_place_index<0>, *seq);
+                break;
+            }
+            if ((((flags >> 0) & 0x1) == 0) && (((flags >> 1) & 0x1) != 0)) {
+                _g_flags_wants_a_or_wants_b.emplace(std::in_place_index<1>, *seq);
+                break;
+            }
+            if ((((flags >> 0) & 0x1) != 0) && (((flags >> 1) & 0x1) != 0)) {
+                _g_flags_wants_a_or_wants_b.emplace(std::in_place_index<2>, *seq);
+                break;
+            }
+        } while (false);
         CodecPresentIfDisjunction _decoded{
             /*flags=*/flags,
             /*flags_wants_a_or_wants_b=*/_g_flags_wants_a_or_wants_b,

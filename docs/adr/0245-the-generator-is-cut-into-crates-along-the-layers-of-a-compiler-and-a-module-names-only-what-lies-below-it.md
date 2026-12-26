@@ -979,6 +979,35 @@ states as a C11 machine holds.
   Lua's own reader goes 200 calls deep, so one of about 190 parentheses within one another is generated and raises
   `error.execution` at run time. That is read in Lua's source and not tried.
 
+## Amendment (2026-12-27): a component is read as a statechart is
+
+The amendment on the compilers' bounds judged the code of a statechart. The blocks of an algorithm (`<sce:if>`,
+`<sce:while>`, `<sce:foreach>`) were held to the limit of elements alone, so a body of 21 loops within one another was
+generated in Python and its interpreter refused it.
+
+**Decision.** Every road from a document to its code ends in one call (`forge::generator::generate`), and what it writes
+is read as a statechart's code is, by the same reader and to the same numbers (`compiler_limits`).
+
+- An algorithm is refused at the statement whose content no longer fits, or at the `<sce:else>` where that is the block
+  too many. The code of each statement is marked as the code of an action is.
+- A component of another kind nests nothing its author writes but expressions. Where its code goes past, it is refused
+  without a line.
+- An expression past a limit of brackets is `expression/unsupported-construct` in a component, which stands at the
+  expression, and `generate/unsupported-feature` in a statechart, which stands at the element.
+- What stands side by side is written side by side here too. Two emitters of a codec wrote an `else if` a thing: the
+  arms of a group of gated fields in C11 and C++, which are one for each way the gates may stand, and the contents that
+  share one length in C11, C++ and Kotlin.
+
+**What holds it.** `what_nests_is_read_to_the_limit_and_refused_past_it`: for each language, bodies of each block and of
+all of them, to the deepest that is generated and one level past it, and CPython compiles the deepest. The parts of a
+component stand in `what_stands_side_by_side_in_a_document_is_no_nesting` beside those of a statechart: the statements
+of an algorithm, the entries of a lookup, the outputs of a transform, the inputs of a validator, the points of an
+interpolation, the monitors of an observer, the values of an enum, and the fields, the shared lengths, the gates and
+the arms of a codec.
+
+**What it does not hold.** The other kinds of a component have no document of 300 parts in a test, among them a
+procedure, a queue, a buffer pool, a text template and a view.
+
 ## Amendment (2026-12-28): a build script links what generates, and no judge
 
 The next step after the cut that has landed, decided here and not yet built.

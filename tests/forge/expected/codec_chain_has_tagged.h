@@ -571,55 +571,72 @@ struct CodecChainHasTagged {
             return ::SCE::Forge::CodecError::TooManyElements;
         }
         CodecChainHasTaggedEntriesHas0x7Has0x9HeaderWide _g_entries_has_0x7_has_0x9_header_wide{std::in_place_index_t<7>{}};
-        if (::SCE::Forge::Detail::first_of_kind<CodecChainHasTaggedEntriesHas0x7Key>(entries).has_value() && ::SCE::Forge::Detail::first_of_kind<CodecChainHasTaggedEntriesHas0x9Key>(entries).has_value() && (((header >> 0) & 0x1) != 0)) {
-            const auto _ch_entries = ::SCE::Forge::Chain<::SCE::Forge::Span<const ::SCE::Generated::CodecChainHasTaggedEntry::CodecChainHasTaggedEntry>, ::SCE::Forge::Kinds<CodecChainHasTaggedEntriesHas0x7Key, CodecChainHasTaggedEntriesHas0x9Key>, ::SCE::Forge::Kinds<>, 3, 1>::make(_b_entries->inner());
-            if (!_ch_entries) {
-                return ::SCE::Forge::CodecError::PresentIfMismatch;
+        do {
+            if (::SCE::Forge::Detail::first_of_kind<CodecChainHasTaggedEntriesHas0x7Key>(entries).has_value() && ::SCE::Forge::Detail::first_of_kind<CodecChainHasTaggedEntriesHas0x9Key>(entries).has_value() && (((header >> 0) & 0x1) != 0)) {
+                const auto _ch_entries = ::SCE::Forge::Chain<::SCE::Forge::Span<const ::SCE::Generated::CodecChainHasTaggedEntry::CodecChainHasTaggedEntry>, ::SCE::Forge::Kinds<CodecChainHasTaggedEntriesHas0x7Key, CodecChainHasTaggedEntriesHas0x9Key>, ::SCE::Forge::Kinds<>, 3, 1>::make(_b_entries->inner());
+                if (!_ch_entries) {
+                    return ::SCE::Forge::CodecError::PresentIfMismatch;
+                }
+                _g_entries_has_0x7_has_0x9_header_wide.emplace<0>(*_ch_entries, *priority);
+                break;
             }
-            _g_entries_has_0x7_has_0x9_header_wide.emplace<0>(*_ch_entries, *priority);
-        } else if (::SCE::Forge::Detail::first_of_kind<CodecChainHasTaggedEntriesHas0x7Key>(entries).has_value() && ::SCE::Forge::Detail::first_of_kind<CodecChainHasTaggedEntriesHas0x9Key>(entries).has_value() && (((header >> 0) & 0x1) == 0)) {
-            const auto _ch_entries = ::SCE::Forge::Chain<::SCE::Forge::Span<const ::SCE::Generated::CodecChainHasTaggedEntry::CodecChainHasTaggedEntry>, ::SCE::Forge::Kinds<CodecChainHasTaggedEntriesHas0x7Key, CodecChainHasTaggedEntriesHas0x9Key>, ::SCE::Forge::Kinds<>, 3, 1>::make(_b_entries->inner());
-            if (!_ch_entries) {
-                return ::SCE::Forge::CodecError::PresentIfMismatch;
+            if (::SCE::Forge::Detail::first_of_kind<CodecChainHasTaggedEntriesHas0x7Key>(entries).has_value() && ::SCE::Forge::Detail::first_of_kind<CodecChainHasTaggedEntriesHas0x9Key>(entries).has_value() && (((header >> 0) & 0x1) == 0)) {
+                const auto _ch_entries = ::SCE::Forge::Chain<::SCE::Forge::Span<const ::SCE::Generated::CodecChainHasTaggedEntry::CodecChainHasTaggedEntry>, ::SCE::Forge::Kinds<CodecChainHasTaggedEntriesHas0x7Key, CodecChainHasTaggedEntriesHas0x9Key>, ::SCE::Forge::Kinds<>, 3, 1>::make(_b_entries->inner());
+                if (!_ch_entries) {
+                    return ::SCE::Forge::CodecError::PresentIfMismatch;
+                }
+                _g_entries_has_0x7_has_0x9_header_wide.emplace<1>(*_ch_entries, *priority);
+                break;
             }
-            _g_entries_has_0x7_has_0x9_header_wide.emplace<1>(*_ch_entries, *priority);
-        } else if (::SCE::Forge::Detail::first_of_kind<CodecChainHasTaggedEntriesHas0x7Key>(entries).has_value() && !::SCE::Forge::Detail::first_of_kind<CodecChainHasTaggedEntriesHas0x9Key>(entries).has_value() && (((header >> 0) & 0x1) != 0)) {
-            const auto _ch_entries = ::SCE::Forge::Chain<::SCE::Forge::Span<const ::SCE::Generated::CodecChainHasTaggedEntry::CodecChainHasTaggedEntry>, ::SCE::Forge::Kinds<CodecChainHasTaggedEntriesHas0x7Key>, ::SCE::Forge::Kinds<CodecChainHasTaggedEntriesHas0x9Key>, 3, 1>::make(_b_entries->inner());
-            if (!_ch_entries) {
-                return ::SCE::Forge::CodecError::PresentIfMismatch;
+            if (::SCE::Forge::Detail::first_of_kind<CodecChainHasTaggedEntriesHas0x7Key>(entries).has_value() && !::SCE::Forge::Detail::first_of_kind<CodecChainHasTaggedEntriesHas0x9Key>(entries).has_value() && (((header >> 0) & 0x1) != 0)) {
+                const auto _ch_entries = ::SCE::Forge::Chain<::SCE::Forge::Span<const ::SCE::Generated::CodecChainHasTaggedEntry::CodecChainHasTaggedEntry>, ::SCE::Forge::Kinds<CodecChainHasTaggedEntriesHas0x7Key>, ::SCE::Forge::Kinds<CodecChainHasTaggedEntriesHas0x9Key>, 3, 1>::make(_b_entries->inner());
+                if (!_ch_entries) {
+                    return ::SCE::Forge::CodecError::PresentIfMismatch;
+                }
+                _g_entries_has_0x7_has_0x9_header_wide.emplace<2>(*_ch_entries, *priority, *checksum);
+                break;
             }
-            _g_entries_has_0x7_has_0x9_header_wide.emplace<2>(*_ch_entries, *priority, *checksum);
-        } else if (!::SCE::Forge::Detail::first_of_kind<CodecChainHasTaggedEntriesHas0x7Key>(entries).has_value() && ::SCE::Forge::Detail::first_of_kind<CodecChainHasTaggedEntriesHas0x9Key>(entries).has_value() && (((header >> 0) & 0x1) != 0)) {
-            const auto _ch_entries = ::SCE::Forge::Chain<::SCE::Forge::Span<const ::SCE::Generated::CodecChainHasTaggedEntry::CodecChainHasTaggedEntry>, ::SCE::Forge::Kinds<CodecChainHasTaggedEntriesHas0x9Key>, ::SCE::Forge::Kinds<CodecChainHasTaggedEntriesHas0x7Key>, 3, 1>::make(_b_entries->inner());
-            if (!_ch_entries) {
-                return ::SCE::Forge::CodecError::PresentIfMismatch;
+            if (!::SCE::Forge::Detail::first_of_kind<CodecChainHasTaggedEntriesHas0x7Key>(entries).has_value() && ::SCE::Forge::Detail::first_of_kind<CodecChainHasTaggedEntriesHas0x9Key>(entries).has_value() && (((header >> 0) & 0x1) != 0)) {
+                const auto _ch_entries = ::SCE::Forge::Chain<::SCE::Forge::Span<const ::SCE::Generated::CodecChainHasTaggedEntry::CodecChainHasTaggedEntry>, ::SCE::Forge::Kinds<CodecChainHasTaggedEntriesHas0x9Key>, ::SCE::Forge::Kinds<CodecChainHasTaggedEntriesHas0x7Key>, 3, 1>::make(_b_entries->inner());
+                if (!_ch_entries) {
+                    return ::SCE::Forge::CodecError::PresentIfMismatch;
+                }
+                _g_entries_has_0x7_has_0x9_header_wide.emplace<3>(*_ch_entries, *priority);
+                break;
             }
-            _g_entries_has_0x7_has_0x9_header_wide.emplace<3>(*_ch_entries, *priority);
-        } else if (::SCE::Forge::Detail::first_of_kind<CodecChainHasTaggedEntriesHas0x7Key>(entries).has_value() && !::SCE::Forge::Detail::first_of_kind<CodecChainHasTaggedEntriesHas0x9Key>(entries).has_value() && (((header >> 0) & 0x1) == 0)) {
-            const auto _ch_entries = ::SCE::Forge::Chain<::SCE::Forge::Span<const ::SCE::Generated::CodecChainHasTaggedEntry::CodecChainHasTaggedEntry>, ::SCE::Forge::Kinds<CodecChainHasTaggedEntriesHas0x7Key>, ::SCE::Forge::Kinds<CodecChainHasTaggedEntriesHas0x9Key>, 3, 1>::make(_b_entries->inner());
-            if (!_ch_entries) {
-                return ::SCE::Forge::CodecError::PresentIfMismatch;
+            if (::SCE::Forge::Detail::first_of_kind<CodecChainHasTaggedEntriesHas0x7Key>(entries).has_value() && !::SCE::Forge::Detail::first_of_kind<CodecChainHasTaggedEntriesHas0x9Key>(entries).has_value() && (((header >> 0) & 0x1) == 0)) {
+                const auto _ch_entries = ::SCE::Forge::Chain<::SCE::Forge::Span<const ::SCE::Generated::CodecChainHasTaggedEntry::CodecChainHasTaggedEntry>, ::SCE::Forge::Kinds<CodecChainHasTaggedEntriesHas0x7Key>, ::SCE::Forge::Kinds<CodecChainHasTaggedEntriesHas0x9Key>, 3, 1>::make(_b_entries->inner());
+                if (!_ch_entries) {
+                    return ::SCE::Forge::CodecError::PresentIfMismatch;
+                }
+                _g_entries_has_0x7_has_0x9_header_wide.emplace<4>(*_ch_entries, *priority, *checksum);
+                break;
             }
-            _g_entries_has_0x7_has_0x9_header_wide.emplace<4>(*_ch_entries, *priority, *checksum);
-        } else if (!::SCE::Forge::Detail::first_of_kind<CodecChainHasTaggedEntriesHas0x7Key>(entries).has_value() && ::SCE::Forge::Detail::first_of_kind<CodecChainHasTaggedEntriesHas0x9Key>(entries).has_value() && (((header >> 0) & 0x1) == 0)) {
-            const auto _ch_entries = ::SCE::Forge::Chain<::SCE::Forge::Span<const ::SCE::Generated::CodecChainHasTaggedEntry::CodecChainHasTaggedEntry>, ::SCE::Forge::Kinds<CodecChainHasTaggedEntriesHas0x9Key>, ::SCE::Forge::Kinds<CodecChainHasTaggedEntriesHas0x7Key>, 3, 1>::make(_b_entries->inner());
-            if (!_ch_entries) {
-                return ::SCE::Forge::CodecError::PresentIfMismatch;
+            if (!::SCE::Forge::Detail::first_of_kind<CodecChainHasTaggedEntriesHas0x7Key>(entries).has_value() && ::SCE::Forge::Detail::first_of_kind<CodecChainHasTaggedEntriesHas0x9Key>(entries).has_value() && (((header >> 0) & 0x1) == 0)) {
+                const auto _ch_entries = ::SCE::Forge::Chain<::SCE::Forge::Span<const ::SCE::Generated::CodecChainHasTaggedEntry::CodecChainHasTaggedEntry>, ::SCE::Forge::Kinds<CodecChainHasTaggedEntriesHas0x9Key>, ::SCE::Forge::Kinds<CodecChainHasTaggedEntriesHas0x7Key>, 3, 1>::make(_b_entries->inner());
+                if (!_ch_entries) {
+                    return ::SCE::Forge::CodecError::PresentIfMismatch;
+                }
+                _g_entries_has_0x7_has_0x9_header_wide.emplace<5>(*_ch_entries);
+                break;
             }
-            _g_entries_has_0x7_has_0x9_header_wide.emplace<5>(*_ch_entries);
-        } else if (!::SCE::Forge::Detail::first_of_kind<CodecChainHasTaggedEntriesHas0x7Key>(entries).has_value() && !::SCE::Forge::Detail::first_of_kind<CodecChainHasTaggedEntriesHas0x9Key>(entries).has_value() && (((header >> 0) & 0x1) != 0)) {
-            const auto _ch_entries = ::SCE::Forge::Chain<::SCE::Forge::Span<const ::SCE::Generated::CodecChainHasTaggedEntry::CodecChainHasTaggedEntry>, ::SCE::Forge::Kinds<>, ::SCE::Forge::Kinds<CodecChainHasTaggedEntriesHas0x7Key, CodecChainHasTaggedEntriesHas0x9Key>, 3, 1>::make(_b_entries->inner());
-            if (!_ch_entries) {
-                return ::SCE::Forge::CodecError::PresentIfMismatch;
+            if (!::SCE::Forge::Detail::first_of_kind<CodecChainHasTaggedEntriesHas0x7Key>(entries).has_value() && !::SCE::Forge::Detail::first_of_kind<CodecChainHasTaggedEntriesHas0x9Key>(entries).has_value() && (((header >> 0) & 0x1) != 0)) {
+                const auto _ch_entries = ::SCE::Forge::Chain<::SCE::Forge::Span<const ::SCE::Generated::CodecChainHasTaggedEntry::CodecChainHasTaggedEntry>, ::SCE::Forge::Kinds<>, ::SCE::Forge::Kinds<CodecChainHasTaggedEntriesHas0x7Key, CodecChainHasTaggedEntriesHas0x9Key>, 3, 1>::make(_b_entries->inner());
+                if (!_ch_entries) {
+                    return ::SCE::Forge::CodecError::PresentIfMismatch;
+                }
+                _g_entries_has_0x7_has_0x9_header_wide.emplace<6>(*_ch_entries, *priority, *checksum);
+                break;
             }
-            _g_entries_has_0x7_has_0x9_header_wide.emplace<6>(*_ch_entries, *priority, *checksum);
-        } else if (!::SCE::Forge::Detail::first_of_kind<CodecChainHasTaggedEntriesHas0x7Key>(entries).has_value() && !::SCE::Forge::Detail::first_of_kind<CodecChainHasTaggedEntriesHas0x9Key>(entries).has_value() && (((header >> 0) & 0x1) == 0)) {
-            const auto _ch_entries = ::SCE::Forge::Chain<::SCE::Forge::Span<const ::SCE::Generated::CodecChainHasTaggedEntry::CodecChainHasTaggedEntry>, ::SCE::Forge::Kinds<>, ::SCE::Forge::Kinds<CodecChainHasTaggedEntriesHas0x7Key, CodecChainHasTaggedEntriesHas0x9Key>, 3, 1>::make(_b_entries->inner());
-            if (!_ch_entries) {
-                return ::SCE::Forge::CodecError::PresentIfMismatch;
+            if (!::SCE::Forge::Detail::first_of_kind<CodecChainHasTaggedEntriesHas0x7Key>(entries).has_value() && !::SCE::Forge::Detail::first_of_kind<CodecChainHasTaggedEntriesHas0x9Key>(entries).has_value() && (((header >> 0) & 0x1) == 0)) {
+                const auto _ch_entries = ::SCE::Forge::Chain<::SCE::Forge::Span<const ::SCE::Generated::CodecChainHasTaggedEntry::CodecChainHasTaggedEntry>, ::SCE::Forge::Kinds<>, ::SCE::Forge::Kinds<CodecChainHasTaggedEntriesHas0x7Key, CodecChainHasTaggedEntriesHas0x9Key>, 3, 1>::make(_b_entries->inner());
+                if (!_ch_entries) {
+                    return ::SCE::Forge::CodecError::PresentIfMismatch;
+                }
+                _g_entries_has_0x7_has_0x9_header_wide.emplace<7>(*_ch_entries, *checksum);
+                break;
             }
-            _g_entries_has_0x7_has_0x9_header_wide.emplace<7>(*_ch_entries, *checksum);
-        }
+        } while (false);
         CodecChainHasTagged _decoded{
             /*header=*/header,
             /*entries_has_0x7_has_0x9_header_wide=*/std::move(_g_entries_has_0x7_has_0x9_header_wide),

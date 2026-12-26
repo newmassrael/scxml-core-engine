@@ -108,13 +108,15 @@ static inline sce_forge_codec_status_t codec_chain_prev_entry_decode(sce_forge_c
     /* The `after_marker` group the gates the decode read select (docs/adr/0065
      * §6 R4). */
     memset(&out->after_marker, 0, sizeof out->after_marker);
+    do {
     if ((after_marker != 0)) {
         out->after_marker.kind = CODEC_CHAIN_PREV_ENTRY_AFTER_MARKER_AFTER_MARKER;
         out->after_marker.arm.after_marker.long_value = _d_long_value;
-    } else {
+        break;
+    }
         out->after_marker.kind = CODEC_CHAIN_PREV_ENTRY_AFTER_MARKER_NOT_AFTER_MARKER;
         out->after_marker.arm.not_after_marker.short_value = _d_short_value;
-    }
+    } while (0);
     return SCE_FORGE_CODEC_OK;
 }
 

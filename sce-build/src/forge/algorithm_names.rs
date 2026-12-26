@@ -102,6 +102,7 @@ fn statement(
             cond_spelling,
             then_body,
             else_body,
+            else_location: _,
         } => {
             read(cond, cond_spelling.as_ref())?;
             check(then_body, ctx, callee)?;

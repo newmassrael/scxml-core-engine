@@ -358,13 +358,20 @@ struct CodecZenohInterest {
             }
         }
         std::optional<CodecZenohInterestHeaderCurrentOrFuture> _g_header_current_or_future;
-        if ((((header >> 5) & 0x1) != 0) && (((header >> 6) & 0x1) == 0)) {
-            _g_header_current_or_future.emplace(std::in_place_index<0>, std::move(*body));
-        } else if ((((header >> 5) & 0x1) == 0) && (((header >> 6) & 0x1) != 0)) {
-            _g_header_current_or_future.emplace(std::in_place_index<1>, std::move(*body));
-        } else if ((((header >> 5) & 0x1) != 0) && (((header >> 6) & 0x1) != 0)) {
-            _g_header_current_or_future.emplace(std::in_place_index<2>, std::move(*body));
-        }
+        do {
+            if ((((header >> 5) & 0x1) != 0) && (((header >> 6) & 0x1) == 0)) {
+                _g_header_current_or_future.emplace(std::in_place_index<0>, std::move(*body));
+                break;
+            }
+            if ((((header >> 5) & 0x1) == 0) && (((header >> 6) & 0x1) != 0)) {
+                _g_header_current_or_future.emplace(std::in_place_index<1>, std::move(*body));
+                break;
+            }
+            if ((((header >> 5) & 0x1) != 0) && (((header >> 6) & 0x1) != 0)) {
+                _g_header_current_or_future.emplace(std::in_place_index<2>, std::move(*body));
+                break;
+            }
+        } while (false);
         CodecZenohInterest _decoded{
             /*header=*/header,
             /*id=*/id,

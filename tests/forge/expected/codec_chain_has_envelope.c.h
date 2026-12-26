@@ -177,15 +177,17 @@ static inline sce_forge_codec_status_t codec_chain_has_envelope_decode(sce_forge
         }
     /* The `extensions_has_0x2` group in the arm the kinds of the `extensions` chain the
      * decode noted select (docs/adr/0065 §6 R6). */
+    do {
     if ((_has_extensions_2)) {
         out->extensions_has_0x2.kind = CODEC_CHAIN_HAS_ENVELOPE_EXTENSIONS_HAS_0X2_HAS0X2;
         out->extensions_has_0x2.arm.has0x2.extensions = _k_extensions.value;
         _g_slices = &out->extensions_has_0x2.arm.has0x2.slices;
-    } else {
+        break;
+    }
         out->extensions_has_0x2.kind = CODEC_CHAIN_HAS_ENVELOPE_EXTENSIONS_HAS_0X2_NOT_HAS0X2;
         out->extensions_has_0x2.arm.not_has0x2.extensions = _k_extensions;
         _g_payload = &out->extensions_has_0x2.arm.not_has0x2.payload;
-    }
+    } while (0);
     uint64_t _d_payload_len = 0;
     if (!_has_extensions_2) {
         uint64_t _v;

@@ -121,19 +121,26 @@ static inline sce_forge_codec_status_t codec_zenoh_interest_decode(sce_forge_cur
      * §6 R4), opened before the members it reads in place. */
     memset(&out->header_current_or_future, 0, sizeof out->header_current_or_future);
     codec_zenoh_interest_body_t *_g_body = NULL;
+    do {
     if (((((uint64_t)out->header >> 5) & 1u) != 0) && ((((uint64_t)out->header >> 6) & 1u) == 0)) {
         out->header_current_or_future.present = true;
         out->header_current_or_future.value.kind = CODEC_ZENOH_INTEREST_HEADER_CURRENT_OR_FUTURE_CURRENT;
         _g_body = &out->header_current_or_future.value.arm.current.body;
-    } else if (((((uint64_t)out->header >> 5) & 1u) == 0) && ((((uint64_t)out->header >> 6) & 1u) != 0)) {
+        break;
+    }
+    if (((((uint64_t)out->header >> 5) & 1u) == 0) && ((((uint64_t)out->header >> 6) & 1u) != 0)) {
         out->header_current_or_future.present = true;
         out->header_current_or_future.value.kind = CODEC_ZENOH_INTEREST_HEADER_CURRENT_OR_FUTURE_FUTURE;
         _g_body = &out->header_current_or_future.value.arm.future.body;
-    } else if (((((uint64_t)out->header >> 5) & 1u) != 0) && ((((uint64_t)out->header >> 6) & 1u) != 0)) {
+        break;
+    }
+    if (((((uint64_t)out->header >> 5) & 1u) != 0) && ((((uint64_t)out->header >> 6) & 1u) != 0)) {
         out->header_current_or_future.present = true;
         out->header_current_or_future.value.kind = CODEC_ZENOH_INTEREST_HEADER_CURRENT_OR_FUTURE_CURRENT_FUTURE;
         _g_body = &out->header_current_or_future.value.arm.current_future.body;
+        break;
     }
+    } while (0);
     if ((out->header & 0x20) != 0 || (out->header & 0x40) != 0) {
         sce_forge_codec_status_t _st = sce_forge_codec_note_capacity(codec_zenoh_interest_body_decode(cursor, _g_body), &_over);
         if (_st != SCE_FORGE_CODEC_OK) return _st;

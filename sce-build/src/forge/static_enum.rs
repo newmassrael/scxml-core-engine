@@ -822,6 +822,7 @@ impl AlgorithmWalk<'_, '_> {
                 cond_spelling,
                 then_body,
                 else_body,
+                else_location: _,
             } => {
                 self.expect(cond, cond_spelling.as_ref(), &Slot::Scalar)?;
                 self.block(then_body)?;

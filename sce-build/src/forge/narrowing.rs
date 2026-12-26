@@ -1295,6 +1295,7 @@ impl AlgorithmWalk<'_, '_> {
                 cond_spelling,
                 then_body,
                 else_body,
+                else_location: _,
             } => {
                 let chain = Chain::of(proven, &[cond.as_str()]);
                 self.judge(
@@ -1753,6 +1754,7 @@ mod tests {
             cond_spelling: None,
             then_body,
             else_body: None,
+            else_location: None,
         }
     }
 
@@ -1882,6 +1884,7 @@ mod tests {
             cond_spelling: None,
             then_body: vec![returning()],
             else_body: Some(vec![returning()]),
+            else_location: None,
         }]));
         assert!(!always_returns(&[if_then("c", vec![returning()])]));
     }

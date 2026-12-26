@@ -640,10 +640,9 @@ fn a_length_the_value_states_is_read_only_where_its_content_is_absent() {
             "    val span_len: UByte?\n",
             "    override var span_len: UByte? = null",
             "            var _f_span_len: Int? = null\n\
-             \x20           if (_e_alpha != null) {\n\
-             \x20               _f_span_len = _e_alpha.bytes.size\n\
-             \x20           } else if (_e_beta != null) {\n\
-             \x20               _f_span_len = _e_beta.bytes.size\n\
+             \x20           when {\n\
+             \x20               _e_alpha != null -> _f_span_len = _e_alpha.bytes.size\n\
+             \x20               _e_beta != null -> _f_span_len = _e_beta.bytes.size\n\
              \x20           }\n",
             "            if (_e_beta != null && _e_beta.bytes.size != _f_span_len) {\n\
              \x20               return CodecError.InconsistentSource\n",

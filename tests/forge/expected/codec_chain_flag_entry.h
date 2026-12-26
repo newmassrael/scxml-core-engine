@@ -279,11 +279,16 @@ struct CodecChainFlagEntry {
             if (!cursor.advance(2)) return ::SCE::Forge::CodecError::NeedMoreBytes;
         }
         CodecChainFlagEntryWide _g_wide;
-        if (((wide & 0x01) != 0)) {
-            _g_wide.emplace<0>(*long_value);
-        } else if (((wide & 0x01) == 0)) {
-            _g_wide.emplace<1>(*short_value);
-        }
+        do {
+            if (((wide & 0x01) != 0)) {
+                _g_wide.emplace<0>(*long_value);
+                break;
+            }
+            if (((wide & 0x01) == 0)) {
+                _g_wide.emplace<1>(*short_value);
+                break;
+            }
+        } while (false);
         CodecChainFlagEntry _decoded{
             /*header=*/header,
             /*wide=*/_g_wide,

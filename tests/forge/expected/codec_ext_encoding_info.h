@@ -282,11 +282,16 @@ struct CodecExtEncodingInfo {
         }
         (void)schema_size;
         CodecExtEncodingInfoCombinedIdHasSchema _g_combined_id_has_schema;
-        if ((((combined_id >> 0) & 0x1) != 0)) {
-            _g_combined_id_has_schema.emplace<0>(*_b_schema);
-        } else if ((((combined_id >> 0) & 0x1) == 0)) {
-            _g_combined_id_has_schema.emplace<1>(schema_size);
-        }
+        do {
+            if ((((combined_id >> 0) & 0x1) != 0)) {
+                _g_combined_id_has_schema.emplace<0>(*_b_schema);
+                break;
+            }
+            if ((((combined_id >> 0) & 0x1) == 0)) {
+                _g_combined_id_has_schema.emplace<1>(schema_size);
+                break;
+            }
+        } while (false);
         CodecExtEncodingInfo _decoded{
             /*combined_id=*/combined_id,
             /*combined_id_has_schema=*/std::move(_g_combined_id_has_schema),

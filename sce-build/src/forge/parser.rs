@@ -18320,6 +18320,7 @@ pub(crate) fn parse_algorithm_stmt(
                 cond_spelling: AttributeSpelling::of(node, None, "cond"),
                 then_body,
                 else_body,
+                else_location: else_node.and_then(|node| forge_source_location_of(&node, doc_name)),
             })
         }
         "while" => {

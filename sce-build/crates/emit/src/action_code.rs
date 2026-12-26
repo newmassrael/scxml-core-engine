@@ -165,9 +165,11 @@ pub(crate) fn register(env: &mut Environment<'_>, language: Language) {
 
 fn register_as(env: &mut Environment<'_>, printer: Printer, given: Given) {
     env.add_function("elseif_begins", |action: Value, nth: usize| {
-        mark(Some(action), nth, |number| {
-            format!("{MARK}{BEGINS}{number}{MARK_ENDS}")
-        })
+        mark(
+            || location_of(&action),
+            nth,
+            |number| format!("{MARK}{BEGINS}{number}{MARK_ENDS}"),
+        )
         .unwrap_or_default()
     });
     let globals = Globals::new();
@@ -177,7 +179,8 @@ fn register_as(env: &mut Environment<'_>, printer: Printer, given: Given) {
             move |state: &State, template: &str| -> Result<String, Error> {
                 let within = handed(state, given, &globals)?;
                 let code = state.env().get_template(template)?.render(within)?;
-                Ok(marked(state.lookup("action"), code))
+                let at = || location_of(&state.lookup("action")?);
+                Ok(marked(at, code))
             },
         ),
         Printer::Macro { template, name } => {
@@ -191,7 +194,8 @@ fn register_as(env: &mut Environment<'_>, printer: Printer, given: Given) {
                     let begun = template.render_captured(within)?;
                     let code = begun.state().call_macro(name, &arguments)?;
                     // The action is the first a macro of actions takes.
-                    Ok::<_, Error>(marked(arguments.first().cloned(), code))
+                    let at = || location_of(arguments.first()?);
+                    Ok::<_, Error>(marked(at, code))
                 },
             );
         }
@@ -201,7 +205,8 @@ fn register_as(env: &mut Environment<'_>, printer: Printer, given: Given) {
 /// What a mark stands for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Printed {
-    /// Where the action stands, where that is recorded.
+    /// Where the action, or the statement of an algorithm, stands, where that is
+    /// recorded.
     pub(crate) action: Option<SourceLocation>,
     /// Which `<elseif>` of it begins there, from one; none is 0.
     pub(crate) elseif: usize,
@@ -229,27 +234,28 @@ pub(crate) fn marking<T>(write: impl FnOnce() -> T) -> (T, Vec<Printed>) {
     (written, MARKED.take().unwrap_or_default())
 }
 
-/// The mark `written` of a number that stands for `action`, or for its
-/// `<elseif>`, where this thread marks what it prints.
+/// The mark `written` of a number that stands for the action or the statement
+/// `at`, or for the action's `<elseif>`, where this thread marks what it prints.
 fn mark(
-    action: Option<Value>,
+    at: impl FnOnce() -> Option<SourceLocation>,
     elseif: usize,
     written: impl FnOnce(usize) -> String,
 ) -> Option<String> {
     MARKED.with_borrow_mut(|marked| {
         let printed = marked.as_mut()?;
         printed.push(Printed {
-            action: action.and_then(|action| location_of(&action)),
+            action: at(),
             elseif,
         });
         Some(written(printed.len() - 1))
     })
 }
 
-/// `code`, the code of `action`, between marks where this thread marks it.
-fn marked(action: Option<Value>, code: String) -> String {
+/// `code`, the code of the action or the statement that stands `at`, between
+/// marks where this thread marks it.
+pub(crate) fn marked(at: impl FnOnce() -> Option<SourceLocation>, code: String) -> String {
     let written = |number| format!("{MARK}{number}{MARK_ENDS}{code}{MARK}{MARK_ENDS}");
-    mark(action, 0, written).unwrap_or(code)
+    mark(at, 0, written).unwrap_or(code)
 }
 
 /// Where an action a template holds is recorded to stand.

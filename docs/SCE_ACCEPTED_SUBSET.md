@@ -3701,7 +3701,11 @@ fewer levels of content than the number says.
 
 The refusal stands at the element whose content no longer fits: the `<if>` or
 `<foreach>` that opens one block too many, and in a chain the `<elseif>` or
-the `<else>` that is one too many. What a language does not take is written
+the `<else>` that is one too many. The code of a component is read as a
+machine's is: an algorithm is refused at the `<sce:if>`, `<sce:else>`,
+`<sce:while>` or `<sce:foreach>` whose content no longer fits, and a component
+of another kind without a line. An expression past a number of brackets is
+refused as `expression/unsupported-construct` in a component. What a language does not take is written
 flatter: a chain of `<elseif>` over one value as a table the document reads,
 and content within content as a state of its own.
 

@@ -4208,15 +4208,14 @@ pub fn compile_forge_from_string(
             .map_err(|e| Located::in_file(e, label.diagnostic_label))?;
     }
 
-    let output = match language {
-        generator::Language::Cpp => forge::generator::generate_cpp(&doc, &template_base),
-        generator::Language::Kotlin => forge::generator::generate_kotlin(&doc, &template_base),
-        generator::Language::Rust => forge::generator::generate_rust(&doc, &template_base),
-        generator::Language::Go => forge::generator::generate_go(&doc, &template_base),
-        generator::Language::Python => forge::generator::generate_python(&doc, &template_base),
-        generator::Language::C11 => forge::generator::generate_c11(&doc, &template_base),
-        generator::Language::Swift => forge::generator::generate_swift(&doc, &template_base),
-    }
+    let output = forge::generator::generate(
+        language,
+        &doc,
+        &template_base,
+        &[],
+        &[],
+        &ForgeCompileOptions::default(),
+    )
     .map_err(|e| Located::in_file(e, label.diagnostic_label))?;
     Ok(output)
 }
@@ -4867,55 +4866,19 @@ pub fn compile_forge_with_deploy(
             .map_err(|e| Located::in_file(e, label.diagnostic_label))?;
     }
 
-    let output = match language {
-        generator::Language::Cpp => forge::generator::generate_cpp_with_imports_and_externs(
-            &doc,
-            &template_base,
-            &import_ctx,
-            &extern_decls,
-            &options,
-        ),
-        // Kotlin, Go and Python take the options too. They were handed the
-        // options-less entry points, so the deploy's resolutions (a queue's
-        // capacity, participants and what the deploy says of the target) never
-        // reached them and a `source="deploy"` number was refused as unresolved
-        // on exactly the three backends that could not be told.
-        generator::Language::Kotlin => forge::generator::generate_kotlin_with_imports(
-            &doc,
-            &template_base,
-            &import_ctx,
-            &options,
-        ),
-        generator::Language::Rust => forge::generator::generate_rust_with_imports_and_externs(
-            &doc,
-            &template_base,
-            &import_ctx,
-            &extern_decls,
-            &options,
-        ),
-        generator::Language::Go => {
-            forge::generator::generate_go_with_imports(&doc, &template_base, &import_ctx, &options)
-        }
-        generator::Language::Python => forge::generator::generate_python_with_imports(
-            &doc,
-            &template_base,
-            &import_ctx,
-            &options,
-        ),
-        generator::Language::C11 => forge::generator::generate_c11_with_imports_and_externs(
-            &doc,
-            &template_base,
-            &import_ctx,
-            &extern_decls,
-            &options,
-        ),
-        generator::Language::Swift => forge::generator::generate_swift_with_imports(
-            &doc,
-            &template_base,
-            &import_ctx,
-            &options,
-        ),
-    }
+    // Every language takes the options. Kotlin, Go and Python were once handed the
+    // options-less entry points, so the deploy's resolutions (a queue's
+    // capacity, participants and what the deploy says of the target) never
+    // reached them and a `source="deploy"` number was refused as unresolved
+    // on exactly the three backends that could not be told.
+    let output = forge::generator::generate(
+        language,
+        &doc,
+        &template_base,
+        &import_ctx,
+        &extern_decls,
+        &options,
+    )
     .map_err(|e| Located::in_file(e, label.diagnostic_label))?;
 
     // C5 codegen-invariant guard: `pool/cache-pre-arm-invalidate-missing-on-speculative-core`
@@ -5968,53 +5931,14 @@ pub fn compile_forge_from_parsed(
         options
     };
 
-    let output = match language {
-        generator::Language::Cpp => forge::generator::generate_cpp_with_imports_and_externs(
-            document,
-            &template_base,
-            &import_ctx,
-            &parsed.externs,
-            options,
-        ),
-        generator::Language::Kotlin => forge::generator::generate_kotlin_with_imports(
-            document,
-            &template_base,
-            &import_ctx,
-            options,
-        ),
-        generator::Language::Rust => forge::generator::generate_rust_with_imports_and_externs(
-            document,
-            &template_base,
-            &import_ctx,
-            &parsed.externs,
-            options,
-        ),
-        generator::Language::Go => forge::generator::generate_go_with_imports(
-            document,
-            &template_base,
-            &import_ctx,
-            options,
-        ),
-        generator::Language::Python => forge::generator::generate_python_with_imports(
-            document,
-            &template_base,
-            &import_ctx,
-            options,
-        ),
-        generator::Language::C11 => forge::generator::generate_c11_with_imports_and_externs(
-            document,
-            &template_base,
-            &import_ctx,
-            &parsed.externs,
-            options,
-        ),
-        generator::Language::Swift => forge::generator::generate_swift_with_imports(
-            document,
-            &template_base,
-            &import_ctx,
-            options,
-        ),
-    }
+    let output = forge::generator::generate(
+        language,
+        document,
+        &template_base,
+        &import_ctx,
+        &parsed.externs,
+        options,
+    )
     .map_err(|e| Located::in_file(e, label.diagnostic_label))?;
     // The unit above names the unit of each document this one names, which a generation
     // of its own writes: a document is refused where the backend refuses one of them,

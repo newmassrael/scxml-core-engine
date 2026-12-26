@@ -286,11 +286,16 @@ struct CodecPresentIfLengthRef {
         }
         (void)payload_size;
         CodecPresentIfLengthRefFlagsHasPayload _g_flags_has_payload;
-        if ((((flags >> 0) & 0x1) != 0)) {
-            _g_flags_has_payload.emplace<0>(*_b_payload);
-        } else if ((((flags >> 0) & 0x1) == 0)) {
-            _g_flags_has_payload.emplace<1>(payload_size);
-        }
+        do {
+            if ((((flags >> 0) & 0x1) != 0)) {
+                _g_flags_has_payload.emplace<0>(*_b_payload);
+                break;
+            }
+            if ((((flags >> 0) & 0x1) == 0)) {
+                _g_flags_has_payload.emplace<1>(payload_size);
+                break;
+            }
+        } while (false);
         CodecPresentIfLengthRef _decoded{
             /*flags=*/flags,
             /*flags_has_payload=*/std::move(_g_flags_has_payload),

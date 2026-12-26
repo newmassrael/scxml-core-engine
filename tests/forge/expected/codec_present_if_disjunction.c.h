@@ -97,19 +97,26 @@ static inline sce_forge_codec_status_t codec_present_if_disjunction_decode(sce_f
     /* The `flags_wants_a_or_wants_b` group the gates the decode read select (docs/adr/0065
      * §6 R4). */
     memset(&out->flags_wants_a_or_wants_b, 0, sizeof out->flags_wants_a_or_wants_b);
+    do {
     if (((((uint64_t)out->flags >> 0) & 1u) != 0) && ((((uint64_t)out->flags >> 1) & 1u) == 0)) {
         out->flags_wants_a_or_wants_b.present = true;
         out->flags_wants_a_or_wants_b.value.kind = CODEC_PRESENT_IF_DISJUNCTION_FLAGS_WANTS_A_OR_WANTS_B_WANTS_A;
         out->flags_wants_a_or_wants_b.value.arm.wants_a.seq = _d_seq;
-    } else if (((((uint64_t)out->flags >> 0) & 1u) == 0) && ((((uint64_t)out->flags >> 1) & 1u) != 0)) {
+        break;
+    }
+    if (((((uint64_t)out->flags >> 0) & 1u) == 0) && ((((uint64_t)out->flags >> 1) & 1u) != 0)) {
         out->flags_wants_a_or_wants_b.present = true;
         out->flags_wants_a_or_wants_b.value.kind = CODEC_PRESENT_IF_DISJUNCTION_FLAGS_WANTS_A_OR_WANTS_B_WANTS_B;
         out->flags_wants_a_or_wants_b.value.arm.wants_b.seq = _d_seq;
-    } else if (((((uint64_t)out->flags >> 0) & 1u) != 0) && ((((uint64_t)out->flags >> 1) & 1u) != 0)) {
+        break;
+    }
+    if (((((uint64_t)out->flags >> 0) & 1u) != 0) && ((((uint64_t)out->flags >> 1) & 1u) != 0)) {
         out->flags_wants_a_or_wants_b.present = true;
         out->flags_wants_a_or_wants_b.value.kind = CODEC_PRESENT_IF_DISJUNCTION_FLAGS_WANTS_A_OR_WANTS_B_WANTS_AWANTS_B;
         out->flags_wants_a_or_wants_b.value.arm.wants_awants_b.seq = _d_seq;
+        break;
     }
+    } while (0);
     return SCE_FORGE_CODEC_OK;
 }
 

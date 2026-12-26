@@ -173,6 +173,7 @@ mod tests {
                 expr_spelling: None,
             }],
             else_body: None,
+            else_location: None,
         }
     }
 
@@ -212,6 +213,7 @@ mod tests {
                 if_returning("e.kind === K.b"),
                 if_returning("e.kind === K.c"),
             ]),
+            else_location: None,
         }];
         assert!(!reaches_end(&branched, &Facts::none(), &no_case_left));
         // A test of another subject names no variant of this one.

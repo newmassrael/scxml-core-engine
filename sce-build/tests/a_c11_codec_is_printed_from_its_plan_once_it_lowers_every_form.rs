@@ -550,10 +550,13 @@ fn a_length_the_value_states_is_derived_from_the_first_content_there() {
             "    sce_optional_uint8_t (*span_len)(const void *ctx);\n",
             "    sce_optional_uint8_t span_len;\n",
             "    size_t _m_span_len = 0;\n    bool _m_span_len_there = false;\n    \
-             if (_e_alpha.present) {\n        _m_span_len = (size_t)(_e_alpha.value.len);\n        \
-             _m_span_len_there = true;\n    } else if (_e_beta.present) {\n        \
-             _m_span_len = (size_t)(_e_beta.value.len);\n        _m_span_len_there = true;\n    \
-             }\n    if (_e_beta.present && (size_t)(_e_beta.value.len) != _m_span_len) {\n        \
+             do {\n        if (_e_alpha.present) {\n            \
+             _m_span_len = (size_t)(_e_alpha.value.len);\n            \
+             _m_span_len_there = true;\n            break;\n        }\n        \
+             if (_e_beta.present) {\n            \
+             _m_span_len = (size_t)(_e_beta.value.len);\n            \
+             _m_span_len_there = true;\n            break;\n        }\n    \
+             } while (0);\n    if (_e_beta.present && (size_t)(_e_beta.value.len) != _m_span_len) {\n        \
              return SCE_FORGE_CODEC_INCONSISTENT_SOURCE;\n    }\n",
             "    const uint8_t _d_span_len = _m_span_len_there ? (uint8_t)(_m_span_len) : \
              (_e_span_len.present ? _e_span_len.value : (uint8_t)0);\n    \

@@ -523,28 +523,33 @@ struct CodecChainHasMarker {
         (void)payload_len;
         (void)slice_count;
         CodecChainHasMarkerExtensionsHas0x12 _g_extensions_has_0x12;
-        if (::SCE::Forge::Detail::first_of_kind<CodecChainHasMarkerExtensionsHas0x12Key>(extensions).has_value()) {
-            std::vector<::SCE::Generated::CodecZenohExtEntry::CodecZenohExtEntry> _rest_extensions(_b_extensions->inner().begin(), _b_extensions->inner().end());
-            const auto _at_extensions = ::SCE::Forge::Detail::first_of_kind<CodecChainHasMarkerExtensionsHas0x12Key>(_rest_extensions);
-            if (!_at_extensions) {
-                return ::SCE::Forge::CodecError::PresentIfMismatch;
-            }
-            _rest_extensions.erase(_rest_extensions.begin() + static_cast<std::ptrdiff_t>(*_at_extensions));
-            const auto _ch_extensions = ::SCE::Forge::Placed<::SCE::Forge::Span<const ::SCE::Generated::CodecZenohExtEntry::CodecZenohExtEntry>, CodecChainHasMarkerExtensionsHas0x12Key, 4>::make(::SCE::Forge::Span<const ::SCE::Generated::CodecZenohExtEntry::CodecZenohExtEntry>(_rest_extensions.data(), _rest_extensions.size()), *_at_extensions);
-            if (!_ch_extensions) {
-                return ::SCE::Forge::CodecError::TooManyElements;
-            }
-            _g_extensions_has_0x12.emplace<0>(*_ch_extensions, *_b_slices);
-        } else if (!::SCE::Forge::Detail::first_of_kind<CodecChainHasMarkerExtensionsHas0x12Key>(extensions).has_value()) {
-            std::optional<::SCE::Forge::Chain<::SCE::Forge::Span<const ::SCE::Generated::CodecZenohExtEntry::CodecZenohExtEntry>, ::SCE::Forge::Kinds<>, ::SCE::Forge::Kinds<CodecChainHasMarkerExtensionsHas0x12Key>, 4, 1>> _ch_extensions;
-            if (_b_extensions) {
-                _ch_extensions = ::SCE::Forge::Chain<::SCE::Forge::Span<const ::SCE::Generated::CodecZenohExtEntry::CodecZenohExtEntry>, ::SCE::Forge::Kinds<>, ::SCE::Forge::Kinds<CodecChainHasMarkerExtensionsHas0x12Key>, 4, 1>::make(_b_extensions->inner());
-                if (!_ch_extensions) {
+        do {
+            if (::SCE::Forge::Detail::first_of_kind<CodecChainHasMarkerExtensionsHas0x12Key>(extensions).has_value()) {
+                std::vector<::SCE::Generated::CodecZenohExtEntry::CodecZenohExtEntry> _rest_extensions(_b_extensions->inner().begin(), _b_extensions->inner().end());
+                const auto _at_extensions = ::SCE::Forge::Detail::first_of_kind<CodecChainHasMarkerExtensionsHas0x12Key>(_rest_extensions);
+                if (!_at_extensions) {
                     return ::SCE::Forge::CodecError::PresentIfMismatch;
                 }
+                _rest_extensions.erase(_rest_extensions.begin() + static_cast<std::ptrdiff_t>(*_at_extensions));
+                const auto _ch_extensions = ::SCE::Forge::Placed<::SCE::Forge::Span<const ::SCE::Generated::CodecZenohExtEntry::CodecZenohExtEntry>, CodecChainHasMarkerExtensionsHas0x12Key, 4>::make(::SCE::Forge::Span<const ::SCE::Generated::CodecZenohExtEntry::CodecZenohExtEntry>(_rest_extensions.data(), _rest_extensions.size()), *_at_extensions);
+                if (!_ch_extensions) {
+                    return ::SCE::Forge::CodecError::TooManyElements;
+                }
+                _g_extensions_has_0x12.emplace<0>(*_ch_extensions, *_b_slices);
+                break;
             }
-            _g_extensions_has_0x12.emplace<1>(_ch_extensions, *_b_payload);
-        }
+            if (!::SCE::Forge::Detail::first_of_kind<CodecChainHasMarkerExtensionsHas0x12Key>(extensions).has_value()) {
+                std::optional<::SCE::Forge::Chain<::SCE::Forge::Span<const ::SCE::Generated::CodecZenohExtEntry::CodecZenohExtEntry>, ::SCE::Forge::Kinds<>, ::SCE::Forge::Kinds<CodecChainHasMarkerExtensionsHas0x12Key>, 4, 1>> _ch_extensions;
+                if (_b_extensions) {
+                    _ch_extensions = ::SCE::Forge::Chain<::SCE::Forge::Span<const ::SCE::Generated::CodecZenohExtEntry::CodecZenohExtEntry>, ::SCE::Forge::Kinds<>, ::SCE::Forge::Kinds<CodecChainHasMarkerExtensionsHas0x12Key>, 4, 1>::make(_b_extensions->inner());
+                    if (!_ch_extensions) {
+                        return ::SCE::Forge::CodecError::PresentIfMismatch;
+                    }
+                }
+                _g_extensions_has_0x12.emplace<1>(_ch_extensions, *_b_payload);
+                break;
+            }
+        } while (false);
         CodecChainHasMarker _decoded{
             /*header=*/header,
             /*extensions_has_0x12=*/std::move(_g_extensions_has_0x12),

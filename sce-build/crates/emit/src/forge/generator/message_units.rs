@@ -62,7 +62,9 @@ pub(crate) fn render_message_units_rust(
     }
     let mut files = Vec::new();
     for (document, imports) in &units {
-        files.extend(generate_rust_with_imports(document, template_dir, imports, options)?.files);
+        let language = crate::generator::Language::Rust;
+        let unit = generate(language, document, template_dir, imports, &[], options)?;
+        files.extend(unit.files);
     }
     Ok(files)
 }

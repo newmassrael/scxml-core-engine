@@ -3840,13 +3840,12 @@ fn derive_number(
                 // The first one there, `null` where none is.
                 let first = format!("_f_{}", derived_local(l, element_id));
                 out.push_str(&format!("var {first}: Int? = null\n"));
-                for (i, g) in gated.iter().enumerate() {
-                    let keyword = if i == 0 { "if" } else { "} else if" };
-                    out.push_str(&format!(
-                        "{keyword} ({}) {{\n    {first} = {}\n",
-                        there(g),
-                        g.size
-                    ));
+                // The branches of one `when`, which stand side by side: an
+                // `else if` stands within the `if` before it, a level of nesting
+                // for each of them that kotlinc has to read (docs/adr/0245).
+                out.push_str("when {\n");
+                for g in &gated {
+                    out.push_str(&format!("    {} -> {first} = {}\n", there(g), g.size));
                 }
                 out.push_str("}\n");
                 for g in gated.iter().skip(1) {

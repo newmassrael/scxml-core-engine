@@ -372,15 +372,20 @@ struct CodecRepeatUnconditionalCount {
         }
         (void)links_len;
         CodecRepeatUnconditionalCountOptionsH _g_options_h;
-        if ((((options >> 0) & 0x1) != 0)) {
-            const auto _al_links_weights = ::SCE::Forge::Aligned<::SCE::Forge::List<::SCE::Generated::CodecRepeatElem::CodecRepeatElem, 64>, ::SCE::Forge::List<::SCE::Generated::CodecRepeatElem::CodecRepeatElem, 64>>::make(*_b_links, *_b_weights);
-            if (!_al_links_weights) {
-                return ::SCE::Forge::CodecError::TooManyElements;
+        do {
+            if ((((options >> 0) & 0x1) != 0)) {
+                const auto _al_links_weights = ::SCE::Forge::Aligned<::SCE::Forge::List<::SCE::Generated::CodecRepeatElem::CodecRepeatElem, 64>, ::SCE::Forge::List<::SCE::Generated::CodecRepeatElem::CodecRepeatElem, 64>>::make(*_b_links, *_b_weights);
+                if (!_al_links_weights) {
+                    return ::SCE::Forge::CodecError::TooManyElements;
+                }
+                _g_options_h.emplace<0>(*_al_links_weights);
+                break;
             }
-            _g_options_h.emplace<0>(*_al_links_weights);
-        } else if ((((options >> 0) & 0x1) == 0)) {
-            _g_options_h.emplace<1>(*_b_links);
-        }
+            if ((((options >> 0) & 0x1) == 0)) {
+                _g_options_h.emplace<1>(*_b_links);
+                break;
+            }
+        } while (false);
         CodecRepeatUnconditionalCount _decoded{
             /*options=*/options,
             /*options_h=*/std::move(_g_options_h),

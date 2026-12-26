@@ -186,6 +186,7 @@ static inline sce_forge_codec_status_t codec_chain_has_marker_decode(sce_forge_c
         }
     /* The `extensions_has_0x12` group in the arm the kinds of the `extensions` chain the
      * decode noted select (docs/adr/0065 §6 R6). */
+    do {
     if ((_has_extensions_18)) {
         out->extensions_has_0x12.kind = CODEC_CHAIN_HAS_MARKER_EXTENSIONS_HAS_0X12_HAS0X12;
         {
@@ -202,11 +203,12 @@ static inline sce_forge_codec_status_t codec_chain_has_marker_decode(sce_forge_c
             }
         }
         _g_slices = &out->extensions_has_0x12.arm.has0x12.slices;
-    } else {
+        break;
+    }
         out->extensions_has_0x12.kind = CODEC_CHAIN_HAS_MARKER_EXTENSIONS_HAS_0X12_NOT_HAS0X12;
         out->extensions_has_0x12.arm.not_has0x12.extensions = _k_extensions;
         _g_payload = &out->extensions_has_0x12.arm.not_has0x12.payload;
-    }
+    } while (0);
     uint64_t _d_payload_len = 0;
     if (!_has_extensions_18) {
         uint64_t _v;

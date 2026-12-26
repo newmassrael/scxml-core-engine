@@ -1634,28 +1634,38 @@ impl<'g> Group<'g> {
 
     /// The arm the gates the decode of `plan` read select, each arm's
     /// statements those `set` answers for its place: an `if` for each arm the
-    /// gates may not select, an `else` for the last where they select one
-    /// always, and nothing where they select none.
+    /// gates may not select, the statements alone of the last where they
+    /// select one always, and nothing where they select none.
+    ///
+    /// The arms stand side by side, the one selected leaving them. An `else
+    /// if` stands within the `if` before it, a level of nesting for each arm
+    /// that a compiler has to read (docs/adr/0245), and a group has an arm for
+    /// each way its gates may stand.
     fn select(&self, plan: &EncodePlan<'_>, set: impl Fn(usize) -> String) -> String {
-        let mut out = String::new();
         let last = self.arms.len() - 1;
+        // Whether the gates select the last arm where they select no other.
+        let always = self.group.absent.is_none();
+        let several = last > 0;
+        let mut out = String::from(if several { "    do {\n" } else { "" });
         for (i, arm) in self.group.arms.iter().enumerate() {
             let set = set(i);
-            let keyword = if i == 0 { "    if" } else { " else if" };
-            if i == last && self.group.absent.is_none() {
-                if i == 0 {
-                    out.push_str(&format!("    {{\n{set}    }}"));
+            if i == last && always {
+                out.push_str(&if several {
+                    set
                 } else {
-                    out.push_str(&format!(" else {{\n{set}    }}"));
-                }
+                    format!("    {{\n{set}    }}\n")
+                });
             } else {
+                let leaves = if several { "        break;\n" } else { "" };
                 out.push_str(&format!(
-                    "{keyword} ({}) {{\n{set}    }}",
+                    "    if ({}) {{\n{set}{leaves}    }}\n",
                     self.decoded_test(plan, &arm.values)
                 ));
             }
         }
-        out.push('\n');
+        if several {
+            out.push_str("    } while (0);\n");
+        }
         out
     }
 

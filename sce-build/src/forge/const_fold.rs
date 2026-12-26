@@ -1430,6 +1430,7 @@ mod tests {
                                 expr: "c << 1".into(),
                                 expr_spelling: None,
                             }]),
+                            else_location: None,
                         },
                         AlgorithmStmt::Assign {
                             target: "bit".into(),

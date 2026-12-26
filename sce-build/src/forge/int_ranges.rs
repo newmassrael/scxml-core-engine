@@ -1509,6 +1509,7 @@ impl Analysis<'_, '_> {
                 cond_spelling,
                 then_body,
                 else_body,
+                else_location: _,
             } => {
                 let tree = self.typed(cond, Some(InferredType::Bool));
                 if let Some(tree) = &tree {
@@ -3870,6 +3871,7 @@ mod tests {
             cond_spelling: None,
             then_body,
             else_body: None,
+            else_location: None,
         }
     }
 
@@ -4643,6 +4645,7 @@ mod tests {
             cond_spelling: None,
             then_body,
             else_body: Some(else_body),
+            else_location: None,
         }
     }
 

@@ -111,12 +111,14 @@ static inline sce_forge_codec_status_t codec_ext_encoding_info_decode(sce_forge_
      * §6 R4), opened before the members it reads in place. */
     memset(&out->combined_id_has_schema, 0, sizeof out->combined_id_has_schema);
     sce_static_bytes_64_t *_g_schema = NULL;
+    do {
     if (((((uint64_t)out->combined_id >> 0) & 1u) != 0)) {
         out->combined_id_has_schema.kind = CODEC_EXT_ENCODING_INFO_COMBINED_ID_HAS_SCHEMA_HAS_SCHEMA;
         _g_schema = &out->combined_id_has_schema.arm.has_schema.schema;
-    } else {
-        out->combined_id_has_schema.kind = CODEC_EXT_ENCODING_INFO_COMBINED_ID_HAS_SCHEMA_NOT_HAS_SCHEMA;
+        break;
     }
+        out->combined_id_has_schema.kind = CODEC_EXT_ENCODING_INFO_COMBINED_ID_HAS_SCHEMA_NOT_HAS_SCHEMA;
+    } while (0);
     if ((out->combined_id & 0x00000001) != 0) {
         if (_d_schema_size > 64) {
             return SCE_FORGE_CODEC_LENGTH_OUT_OF_RANGE;

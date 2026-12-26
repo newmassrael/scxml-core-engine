@@ -483,6 +483,7 @@ impl Names<'_> {
                     cond_spelling,
                     then_body,
                     else_body,
+                    else_location: _,
                 } => {
                     self.expr(cond, cond_spelling.as_ref())?;
                     self.stmts(then_body)?;

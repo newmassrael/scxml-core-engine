@@ -97,13 +97,15 @@ static inline sce_forge_codec_status_t codec_chain_flag_entry_decode(sce_forge_c
     /* The `wide` group the gates the decode read select (docs/adr/0065
      * §6 R4). */
     memset(&out->wide, 0, sizeof out->wide);
+    do {
     if ((wide != 0)) {
         out->wide.kind = CODEC_CHAIN_FLAG_ENTRY_WIDE_WIDE;
         out->wide.arm.wide.long_value = _d_long_value;
-    } else {
+        break;
+    }
         out->wide.kind = CODEC_CHAIN_FLAG_ENTRY_WIDE_NOT_WIDE;
         out->wide.arm.not_wide.short_value = _d_short_value;
-    }
+    } while (0);
     return SCE_FORGE_CODEC_OK;
 }
 

@@ -171,6 +171,7 @@ fn an_algorithm_renders_every_form_it_can_carry() {
                     expr: None,
                     expr_spelling: None,
                 }]),
+                else_location: None,
             },
             AlgorithmStmt::While {
                 cond: "crc != 0".to_string(),

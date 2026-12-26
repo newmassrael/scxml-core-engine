@@ -137,14 +137,16 @@ static inline sce_forge_codec_status_t codec_repeat_unconditional_count_decode(s
     memset(&out->options_h, 0, sizeof out->options_h);
     codec_repeat_elem_list_64_t *_g_links = NULL;
     codec_repeat_elem_list_64_t *_g_weights = NULL;
+    do {
     if (((((uint64_t)out->options >> 0) & 1u) != 0)) {
         out->options_h.kind = CODEC_REPEAT_UNCONDITIONAL_COUNT_OPTIONS_H_H;
         _g_links = &out->options_h.arm.h.links_weights.first;
         _g_weights = &out->options_h.arm.h.links_weights.second;
-    } else {
+        break;
+    }
         out->options_h.kind = CODEC_REPEAT_UNCONDITIONAL_COUNT_OPTIONS_H_NOT_H;
         _g_links = &out->options_h.arm.not_h.links;
-    }
+    } while (0);
     {
         if (_d_links_len > 64) {
             return SCE_FORGE_CODEC_TOO_MANY_ELEMENTS;
