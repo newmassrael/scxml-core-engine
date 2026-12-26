@@ -219,7 +219,9 @@ class Moves:
                 path = reference.path[1:] if reference.path[0] == "::" else reference.path
                 if path and path[0] in names and self.crate.resolve(reference.module, reference.path) is None:
                     part["links in tests" if reference.test else "links"].add(names[path[0]])
-            code = "\n".join(l for l in (self.read(source.path) or "").split("\n") if not l.lstrip().startswith("//"))
+            text = self.read(source.path) or ""
+            part["links"] |= named_in_attributes(text, names)
+            code = "\n".join(l for l in text.split("\n") if not l.lstrip().startswith("//"))
             part["features"] |= set(re.findall(r'cfg(?:_attr)?\([^\n]*?feature = "([\w-]+)"', code))
             if source.path != witness:
                 part["reads"] |= copied & set(literal.findall(code))
@@ -242,6 +244,22 @@ class Moves:
                 found |= {names[word] for before, word, after in zip(["", *words], words, words[1:])
                           if word in left and after == "::" and before not in ("::", ".")}
         return found
+
+
+def named_in_attributes(text, names):
+    """The crates of `names` that an attribute of `text` names by a path, as a list of derives does. The reader of the
+    sources passes over an attribute, for it holds no item of the crate; a manifest has to say what one links all the
+    same. A test's attribute counts as the crate's own."""
+    words = words_of(text)
+    found, depth = set(), 0
+    for i, word in enumerate(words):
+        if not depth and word == "[" and (words[i - 1] == "#" or words[i - 2:i] == ["#", "!"]):
+            depth = 1
+        elif depth:
+            depth += {"[": 1, "]": -1}.get(word, 0)
+            if word in names and words[i + 1] == "::" and words[i - 1] not in ("::", "."):
+                found.add(names[word])
+    return found
 
 
 def show(moves, dependencies, out):
@@ -312,7 +330,7 @@ CASE = {
                          "const C: &str = r#\"include_str!(\"../gone.txt\")\"#;\n"
                          "#[cfg(feature = \"wide\")]\nfn f() -> far_off::T { checkout_file!(\"data/a.json\") }\n"
                          "#[cfg(test)]\nmod tests { fn t() { only_tested::run() } }\n",
-    "p/src/high/deep.rs": "",
+    "p/src/high/deep.rs": "#[derive(Debug, only_derived::Error)]\n#[own(crate::not_linked::Rule)]\nstruct Deep;\n",
     "p/src/high/words.txt": "words",
     "p/src/bin/tool.rs": "fn main() {}\n",
     "p/src/generator_witness.rs": "\"data/a.json\"",
@@ -390,8 +408,8 @@ def self_test(crate_of, layers_of):
                             ("p/src/low.rs", 3, '.join("src")')}, left
             assert list(moves.leaving()) == [("p/src/lib.rs:3", "STAMP"), ("p/src/lib.rs:2", "high")]
             assert moves.named_in(LEDGER) == {"l/.atomic/w.json": {"p/src/high/mod.rs": 2}}
-            high = moves.linked({"far-off", "only-tested"})["high"]
-            assert high == {"links": {"far-off"}, "links in tests": {"only-tested"}, "features": {"wide"},
+            high = moves.linked({"far-off", "only-derived", "only-tested", "not-linked"})["high"]
+            assert high == {"links": {"far-off", "only-derived"}, "links in tests": {"only-tested"}, "features": {"wide"},
                             "reads": {"data/a.json"}, "of the build": set()}, high
             assert moves.linked_by_tests({"far-off", "only-tested"}) == {"only-tested"}
             show(moves, set(), io.StringIO())
