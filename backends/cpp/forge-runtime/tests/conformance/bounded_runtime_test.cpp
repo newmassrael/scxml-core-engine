@@ -271,6 +271,39 @@ template <typename Storage> void an_element_is_written_into_a_held_list_only_wit
           "a truth value is written as any element is");
 }
 
+// A list of truth values holds each as a `bool` in a row, in either storage, so it
+// is lent as a view and read by one spelling: a `std::vector<bool>` would lend none.
+template <typename Storage> void a_held_list_of_flags_is_lent_as_a_view() {
+    using Flags = ::SCE::Forge::OwnedList<bool, 12, Storage>;
+    static_assert(std::is_convertible<const Flags &, ::SCE::Forge::List<bool, 12>>::value,
+                  "it is viewed within its bound");
+    Flags flags;
+    for (int index = 0; index < 12; ++index) {
+        CHECK(flags.push((index % 3) == 0), "a flag is appended while there is room");
+    }
+    CHECK(!flags.push(true) && flags.size() == 12, "one past the bound is refused");
+    const ::SCE::Forge::List<bool, 12> view = flags;
+    CHECK(view.data() == &flags[0] && view[9] && !view[11] && view == flags, "the view reads each where it is held");
+    const Flags copy = flags;
+    CHECK(copy == flags && copy.data() != flags.data(), "a copy holds its own");
+    flags.clear();
+    CHECK(flags.empty() && copy.size() == 12 && flags.push(true) && flags.size() == 1 && flags[0],
+          "an emptied list takes flags again, and its copy keeps its own");
+    CHECK(flags.pushWritten([](bool &) {}) && flags.size() == 2 && flags[0], "one is appended to be written");
+}
+
+void a_grown_list_of_flags_is_made_of_a_vector_of_them() {
+    using Flags = ::SCE::Forge::OwnedList<bool, 3, Heap>;
+    const auto made = Flags::make(std::vector<bool>{true, false, true});
+    CHECK(made.has_value() && made->size() == 3 && (*made)[0] && !(*made)[1] && (*made)[2], "each flag is taken");
+    CHECK(!Flags::make(std::vector<bool>(4, true)).has_value(), "one more than the bound is refused");
+    ::SCE::Forge::FlagList from(2, true);
+    const ::SCE::Forge::FlagList taken = std::move(from);
+    CHECK(taken.size() == 2 && taken[1] && from.empty(), "a list handed over leaves none behind");
+    const auto held = Flags::make(::SCE::Forge::OwnedList<bool, 3, Inline>::literal({false, true}));
+    CHECK(held.has_value() && held->size() == 2 && !(*held)[0] && (*held)[1], "one held in place is copied");
+}
+
 template <typename Storage> void a_held_place_is_written_only_within_its_bound() {
     using Held = HeldText<Storage>;
     ::SCE::Forge::AlgorithmFailure fits;
@@ -713,6 +746,9 @@ int main() {
     a_value_held_in_place_is_grown_with_what_it_holds();
     an_element_is_written_into_a_held_list_only_within_its_bound<Heap>();
     an_element_is_written_into_a_held_list_only_within_its_bound<Inline>();
+    a_held_list_of_flags_is_lent_as_a_view<Heap>();
+    a_held_list_of_flags_is_lent_as_a_view<Inline>();
+    a_grown_list_of_flags_is_made_of_a_vector_of_them();
     a_held_place_is_written_only_within_its_bound<Heap>();
     a_held_place_is_written_only_within_its_bound<Inline>();
     an_append_is_held_to_its_lists_bound<Heap>();

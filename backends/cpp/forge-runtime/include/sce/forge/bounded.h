@@ -30,12 +30,12 @@
 //
 // `Storage` says where the elements lie (docs/adr/0086, section 16.12):
 // `Inline` in the value itself, an `InlineList` (sce/forge/inline_list.h) that
-// holds the bound's room and allocates nothing, and `Heap` in a `std::string` or
-// a `std::vector` that grows as elements are added. No type names one by
-// default, so every place says where what it holds lies. What a `Bounded`
-// answers does not depend on it: `make` judges the elements before it copies one,
-// so what is refused is refused at the same count, and costs no allocation,
-// whichever holds them.
+// holds the bound's room and allocates nothing, and `Heap` in a `std::string`, a
+// `std::vector` or, for `bool`, a `FlagList` (sce/forge/flag_list.h) that grows as
+// elements are added. No type names one by default, so every place says where
+// what it holds lies. What a `Bounded` answers does not depend on it: `make`
+// judges the elements before it copies one, so what is refused is refused at the
+// same count, and costs no allocation, whichever holds them.
 //
 // This mirrors the Rust runtime's `Bounded` (backends/rust/forge-runtime,
 // `bounded.rs`), so the two languages' codecs hold the same refinement, and
@@ -56,6 +56,7 @@
 #include <utility>
 #include <vector>
 
+#include "sce/forge/flag_list.h"
 #include "sce/forge/inline_list.h"
 #include "sce/forge/span.h"
 #include "sce/forge/utf8.h"
@@ -403,12 +404,6 @@ public:
         }
         if constexpr (Detail::IsInlineList<L>::value) {
             return list_.pushWritten(std::forward<F>(write));
-        } else if constexpr (std::is_same<value_type, bool>::value) {
-            // A `std::vector<bool>` holds no `bool` that a reference names.
-            bool element = false;
-            std::forward<F>(write)(element);
-            list_.push_back(element);
-            return true;
         } else {
             list_.emplace_back();
             std::forward<F>(write)(list_.back());
@@ -618,12 +613,26 @@ struct Inline {
     template <std::size_t Max> using Text = InlineText<Max>;
 };
 
+namespace Detail {
+
+/// The list that grows as elements of `T` are added and holds them in a row.
+template <typename T> struct GrownList {
+    using type = std::vector<T>;
+};
+
+/// A `std::vector<bool>` holds bits, and no `bool` a reference names.
+template <> struct GrownList<bool> {
+    using type = FlagList;
+};
+
+}  // namespace Detail
+
 /// The storage of a value whose elements are allocated as they are added, up to
 /// its bound (docs/adr/0086, section 16.12): the value itself is small whatever
 /// its bound is.
 struct Heap {
     /// The list of values of `T` it holds them in, whatever its bound.
-    template <typename T, std::size_t> using List = std::vector<T>;
+    template <typename T, std::size_t> using List = typename Detail::GrownList<T>::type;
 
     /// The text it holds, whatever its bound.
     template <std::size_t> using Text = std::string;

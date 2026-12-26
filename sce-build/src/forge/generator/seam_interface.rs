@@ -974,9 +974,8 @@ impl EntryCrossing {
     }
 
     /// Whether `scalar` is a fixed-width integer: what a list of a count an
-    /// entry takes holds, beside a text. A `bool` is none: a C++ machine
-    /// holds a list of them in a `std::vector<bool>`, which lends no array
-    /// of `bool`.
+    /// entry takes holds, beside a text. A `bool` is none: no entry takes
+    /// a list of them yet.
     pub(crate) fn integer(scalar: &SceType) -> bool {
         !matches!(scalar, SceType::Bool) && Self::plain(scalar)
     }
