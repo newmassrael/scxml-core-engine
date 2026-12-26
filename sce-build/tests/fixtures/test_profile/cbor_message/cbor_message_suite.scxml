@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0102, amendment of 2026-12-27: a suite whose system port carries
+     two CBOR codecs, bound to no consumer module, so each to the reference
+     binding of its encoding. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-suite" name="cbor_message_suite">
+  <sce:import kind="test-case" src="cbor_message_case.scxml" as="NoteCase"/>
+  <sce:execute test-case="NoteCase"/>
+</scxml>

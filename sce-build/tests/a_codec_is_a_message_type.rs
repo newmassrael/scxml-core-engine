@@ -1310,6 +1310,202 @@ fn a_configuration_of_the_octets_message_type_is_generated_or_refused_by_name() 
     }
 }
 
+/// The document `name` of the kind and attributes `attributes`, whose content is
+/// `body`, written into `dir`.
+fn document(dir: &Path, name: &str, attributes: &str, body: &str) {
+    let text = format!(
+        "<scxml xmlns=\"http://www.w3.org/2005/07/scxml\" xmlns:sce=\"http://sce.dev/ext\" \
+         version=\"1.0\" name=\"{name}\" {attributes}>{body}</scxml>"
+    );
+    std::fs::write(dir.join(format!("{name}.scxml")), text).expect("write a document");
+}
+
+/// The configuration in Rust of one system port that takes the codec `codec`
+/// of `dir` in and sends it, written into `dir` beside it, or the code and the
+/// text of its refusal.
+fn configuration_over(dir: &Path, codec: &str) -> Result<String, (String, String)> {
+    document(
+        dir,
+        "over_port",
+        "sce:kind=\"test-port-type\"",
+        &format!(
+            "<sce:import kind=\"codec\" src=\"{codec}.scxml\" as=\"Message\"/>\
+             <sce:message type=\"Message\" direction=\"inout\"/>"
+        ),
+    );
+    document(
+        dir,
+        "over_tester",
+        "sce:kind=\"test-component\" datamodel=\"sce-static\" initial=\"passing\"",
+        "<sce:import kind=\"test-port-type\" src=\"over_port.scxml\" as=\"Port\"/>\
+         <sce:test-port id=\"sut\" type=\"Port\"/>\
+         <state id=\"passing\"><transition target=\"passed\">\
+         <sce:setverdict value=\"pass\"/></transition></state><final id=\"passed\"/>",
+    );
+    document(
+        dir,
+        "over_configuration",
+        "sce:kind=\"test-configuration\"",
+        "<sce:import kind=\"test-component\" src=\"over_tester.scxml\" as=\"Tester\"/>\
+         <sce:import kind=\"test-port-type\" src=\"over_port.scxml\" as=\"Port\"/>\
+         <sce:mtc type=\"Tester\"/><sce:system-port id=\"sut\" type=\"Port\"/>\
+         <sce:map component=\"mtc\" port=\"sut\" system-port=\"sut\"/>",
+    );
+    configuration_text(dir, "over_configuration.scxml", Language::Rust)
+}
+
+/// docs/adr/0102, section 4.3 and the amendment of 2026-12-27: the door of a
+/// CBOR codec crosses each entry by its id. A codec whose decode lends its texts
+/// and byte strings is held in its owned form, one whose value lends nothing as
+/// it is; a record, a union and a list are of one type on both sides and cross
+/// whole, a record of plain data copied; an entry that may be absent crosses by
+/// the option both sides hold; and an id is spelled as each side's struct
+/// spells it.
+#[test]
+fn a_cbor_codec_crosses_a_door_of_its_own_entries() {
+    let text = configuration_text(
+        &fixtures().with_file_name("cbor_message"),
+        "cbor_message_configuration.scxml",
+        Language::Rust,
+    )
+    .unwrap_or_else(|refused| panic!("the configuration is generated: {refused:?}"));
+    for needle in [
+        "cbor_message_note::CborMessageNote::decode(&mut cursor)",
+        "value.try_into_owned_in::<::sce_forge_runtime::codec::DefaultStorage>()",
+        "cbor_message_note::CborMessageNoteOwned {",
+        "cbor_message_batch::CborMessageBatch::decode(&mut cursor)",
+        "short_memo: match &value.short_memo {",
+        "offset: value.offset,",
+        "place: value.place.clone()",
+        "marks: view.marks.clone()",
+        "gaps: view.gaps.clone()",
+    ] {
+        assert!(text.contains(needle), "`{needle}` in:\n{text}");
+    }
+}
+
+/// docs/adr/0102, amendment of 2026-12-27: the door refuses, by the entry's
+/// name, a codec that holds a value the test log writes no form of, at any
+/// depth, and says what a float is written as instead; the record view of the
+/// same codec is derived, since it is the codec's alone.
+#[test]
+fn a_codec_no_trace_writes_is_refused_by_the_entry_that_has_no_form() {
+    let dir = tempfile::tempdir().expect("a directory of the test's own");
+    let dir = dir.path();
+    let schema = "sce:kind=\"event-schema\" sce:event-name=\"load.held\"";
+    document(
+        dir,
+        "over_load",
+        schema,
+        "<datamodel><data id=\"grams\" sce:type=\"float32\" sce:direction=\"in\"/></datamodel>",
+    );
+    document(
+        dir,
+        "over_kind",
+        "sce:kind=\"enum\" sce:underlying-type=\"uint8\"",
+        "<datamodel><data id=\"variants\"><sce:variant name=\"empty\" value=\"0\"/>\
+         <sce:variant name=\"laden\" value=\"1\"/></data></datamodel>",
+    );
+    document(
+        dir,
+        "over_scale",
+        "sce:kind=\"union\"",
+        "<sce:import kind=\"enum\" src=\"over_kind.scxml\" as=\"Kind\"/>\
+         <sce:import kind=\"event-schema\" src=\"over_load.scxml\" as=\"Load\"/>\
+         <datamodel><data id=\"kind\" sce:type=\"enum:Kind\"><sce:case variant=\"empty\"/>\
+         <sce:case variant=\"laden\" record=\"Load\"/></data></datamodel>",
+    );
+    for (ty, float) in [
+        ("float64", "float64"),
+        ("optional&lt;float32&gt;", "float32"),
+        ("list&lt;float64&gt;[2]", "float64"),
+        ("record:Load", "float32"),
+        ("optional&lt;record:Load&gt;", "float32"),
+        ("list&lt;union:Scale&gt;[2]", "float32"),
+    ] {
+        document(
+            dir,
+            "over_codec",
+            "sce:kind=\"codec\" sce:encoding=\"cbor\" sce:codec-format=\"2\"",
+            &format!(
+                "<sce:import kind=\"event-schema\" src=\"over_load.scxml\" as=\"Load\"/>\
+                 <sce:import kind=\"union\" src=\"over_scale.scxml\" as=\"Scale\"/>\
+                 <datamodel><data id=\"raw\" sce:type=\"bytes\" sce:direction=\"in\"/>\
+                 <data id=\"serial\" sce:type=\"uint8\" sce:key=\"0\" sce:direction=\"out\"/>\
+                 <data id=\"weight\" sce:type=\"{ty}\" sce:key=\"1\" sce:direction=\"out\"/>\
+                 </datamodel>"
+            ),
+        );
+        let view = view_of(dir, "over_codec.scxml");
+        assert!(view.is_ok(), "{ty}: the view is derived: {view:?}");
+        let (code, text) =
+            configuration_over(dir, "over_codec").expect_err("a float has no form in the test log");
+        assert_eq!(
+            code,
+            DiagnosticCode::GenerateUnsupportedFeature.as_str(),
+            "{ty}: {text}"
+        );
+        for part in [
+            "no trace writes the field 'weight' of the record view of 'over_codec'",
+            &format!("a value of {float} has no form in the test log"),
+            "write an integer that counts a stated fraction of the unit, or a text of a stated \
+             bound",
+        ] {
+            assert!(text.contains(part), "{ty}: `{part}` in: {text}");
+        }
+    }
+}
+
+/// docs/adr/0102, amendment of 2026-12-27: the door of a content-line codec is
+/// not written yet, and is refused by that name where a port type carries one.
+#[test]
+fn a_content_line_codec_has_no_door_yet() {
+    let dir = tempfile::tempdir().expect("a directory of the test's own");
+    for entry in std::fs::read_dir(resources()).expect("the fixture directory reads") {
+        let path = entry.expect("an entry").path();
+        let name = path
+            .file_name()
+            .expect("a file")
+            .to_string_lossy()
+            .into_owned();
+        if name.contains("_content_line_") {
+            std::fs::copy(&path, dir.path().join(&name)).expect("the fixture is copied");
+        }
+    }
+    let (code, text) = configuration_over(dir.path(), "codec_content_line_records")
+        .expect_err("a content-line codec has no door yet");
+    assert_eq!(code, DiagnosticCode::GenerateUnsupportedFeature.as_str());
+    assert!(
+        text.contains(
+            "the door of a content-line codec, which 'codec_content_line_records' is, is not \
+             written yet"
+        ),
+        "{text}"
+    );
+}
+
+/// A field of a positional codec is spelled on both sides of the door as each
+/// side's struct spells it, whatever case its id is written in.
+#[test]
+fn a_door_spells_a_field_as_its_structs_do() {
+    let dir = tempfile::tempdir().expect("a directory of the test's own");
+    document(
+        dir.path(),
+        "over_codec",
+        "sce:kind=\"codec\" sce:default-endian=\"big\"",
+        "<datamodel><sce:field id=\"pageCount\" sce:type=\"uint8\" sce:byte=\"0\" \
+         sce:bit-size=\"8\"/></datamodel>",
+    );
+    let text = configuration_over(dir.path(), "over_codec")
+        .unwrap_or_else(|refused| panic!("the configuration is generated: {refused:?}"));
+    for needle in [
+        "page_count: value.page_count",
+        "page_count: view.page_count",
+    ] {
+        assert!(text.contains(needle), "`{needle}` in:\n{text}");
+    }
+}
+
 /// docs/adr/0102, amendment of 2026-12-23: a record the system ports carry
 /// under the name of an octets message type they carry too would be one name
 /// for two types in the test log, so the configuration is refused.
@@ -1317,11 +1513,7 @@ fn a_configuration_of_the_octets_message_type_is_generated_or_refused_by_name() 
 fn a_record_named_as_an_octets_message_type_is_refused() {
     let dir = tempfile::tempdir().expect("a directory of the test's own");
     let document = |name: &str, attributes: &str, body: &str| {
-        let text = format!(
-            "<scxml xmlns=\"http://www.w3.org/2005/07/scxml\" xmlns:sce=\"http://sce.dev/ext\" \
-             version=\"1.0\" name=\"{name}\" {attributes}>{body}</scxml>"
-        );
-        std::fs::write(dir.path().join(format!("{name}.scxml")), text).expect("write a document");
+        document(dir.path(), name, attributes, body);
     };
     document(
         "octets_16",

@@ -38,9 +38,8 @@
 //!   fields in the order the schema declares them, a list's bounds before its
 //!   elements, a union's case before the case's record. The first refusal of
 //!   a value is so the one the runner gives, in its words. Which types have a
-//!   form is decided by the one walk of the form (`canonical_form`), which
-//!   refuses the configuration of a record that has none, as every generator
-//!   refuses it.
+//!   form is one question (`has_form`), whose answer refuses the configuration
+//!   of a record that has none, as every generator refuses it.
 //!
 //! Each refusal is placed in the trace file, on its one line, and names the
 //! place it is about by its JSON pointer (`/inputs/0/value/code`).
@@ -57,14 +56,10 @@ use super::reach::Reached;
 use super::{read_suite, ExportError, ReadSuite};
 use crate::forge::error::{ForgeError, Located, TraceRule, ValidationError};
 use crate::forge::generator::test_tables::{self, trace_records_of};
-use crate::forge::generator::test_template_walk::{
-    canonical_form, formless, optional_out_of_place, unimported, CanonicalCase, CanonicalForm,
-};
 use crate::forge::generator::TestPortTypeImport;
 use crate::forge::model::{ForgeDocument, ForgeKind, SceType, TestSuiteModel};
-use crate::forge::value_type::{
-    Bound, ScopedEnum, ScopedRecord, ScopedUnion, TypeOf, TypeScope, ValueType,
-};
+use crate::forge::test_profile::{formless, has_form, optional_out_of_place, unimported};
+use crate::forge::value_type::{Bound, ScopedEnum, TypeOf, TypeScope, ValueType};
 
 /// Read the JSON text `text` as the canonical form of a value of `ty`, read in
 /// `scope` (docs/SCE_TEST_PROFILE.md §12.5), as the generated Rust reader of a
@@ -196,8 +191,7 @@ pub fn check_trace(
     let traced = trace_records_of(model, |alias| port_types.get(alias))
         .map_err(|e| read.refused(Located::in_file(e, document.label.clone())))?;
     for record in &traced.records {
-        canonical_form(&Unspelled, &record.row.record_type, &(), record.row.scope)
-            .map_err(configuration_refused)?;
+        has_form(&record.row.record_type, record.row.scope).map_err(configuration_refused)?;
     }
 
     for (index, input) in parsed.inputs.iter().enumerate() {
@@ -654,61 +648,4 @@ fn read_union<'v>(alias: &str, at: &Place<'v>, scope: &TypeScope) -> Result<(), 
         }
     }
     Ok(())
-}
-
-/// The direction of the walk of the canonical form that spells nothing:
-/// walked over a type, it answers whether the type has a form, in the words
-/// of the walk every generator's reader and writer take (`canonical_form`),
-/// which are the generators' refusal of a record that has none.
-struct Unspelled;
-
-impl CanonicalForm for Unspelled {
-    type At = ();
-
-    fn root(&self) -> Self::At {}
-    fn field(&self, _at: &(), _id: &str) -> Self::At {}
-    fn bound(&self, _at: &(), _prefix: &str) -> (String, ()) {
-        (String::new(), ())
-    }
-    fn case_record(&self, _bound: (), _variant: &str, _record: &str) -> Self::At {}
-    fn list_element(&self, _list: &(), _bound: ()) -> Self::At {}
-    fn optional_value(&self, _field: &(), _bound: ()) -> Self::At {}
-    fn boolean(&self, _at: &()) -> String {
-        String::new()
-    }
-    fn enumerated(&self, _at: &(), _declared: &ScopedEnum) -> String {
-        String::new()
-    }
-    fn integer(&self, _at: &(), _width: &SceType) -> String {
-        String::new()
-    }
-    fn text(&self, _at: &(), _max: &Bound) -> String {
-        String::new()
-    }
-    fn bytes(&self, _at: &(), _max: &Bound) -> String {
-        String::new()
-    }
-    fn list(&self, _at: &(), _max: &Bound, _binding: &str, _element: String) -> String {
-        String::new()
-    }
-    fn held_field(&self, _written: String) -> String {
-        String::new()
-    }
-    fn optional_field(&self, _field: &(), _binding: &str, _written: String) -> String {
-        String::new()
-    }
-    fn optional_element(&self, _element: &(), _binding: &str, _written: String) -> String {
-        String::new()
-    }
-    fn record(&self, _at: &(), _record: &ScopedRecord, _fields: Vec<(String, String)>) -> String {
-        String::new()
-    }
-    fn union(
-        &self,
-        _at: &(),
-        _union: &ScopedUnion,
-        _cases: Vec<CanonicalCase>,
-    ) -> Result<String, String> {
-        Ok(String::new())
-    }
 }

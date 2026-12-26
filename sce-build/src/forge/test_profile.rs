@@ -235,6 +235,95 @@ pub fn holds_float(ty: &ValueType) -> bool {
     }
 }
 
+// ── The form a value has in the test log ───────────────────────
+
+/// Whether a value of `ty`, read in `scope`, has a form in the test log
+/// (docs/SCE_TEST_PROFILE.md §12.5), and otherwise why it has none: the
+/// question asked of a type before a value of it is written. A record and a
+/// union are read in the scope of their own documents. The walk that writes the
+/// form (`canonical_form` of the emitter's `test_template_walk`) refuses the
+/// same types in the same words.
+pub fn has_form(ty: &ValueType, scope: &TypeScope) -> Result<(), String> {
+    match ty {
+        TypeOf::Scalar(SceType::Enum(reference)) => scope
+            .enums
+            .get(&reference.alias)
+            .map(|_| ())
+            .ok_or_else(|| unimported("enum", &reference.alias)),
+        TypeOf::Scalar(SceType::Bool)
+        | TypeOf::Text { .. }
+        | TypeOf::Regexp { .. }
+        | TypeOf::Bytes { .. } => Ok(()),
+        TypeOf::Scalar(scalar) if scalar.int_value_range().is_some() => Ok(()),
+        TypeOf::Scalar(_)
+        | TypeOf::Map { .. }
+        | TypeOf::Set { .. }
+        | TypeOf::Decimal(_)
+        | TypeOf::Inductive { .. }
+        | TypeOf::JsonObject(_) => Err(formless(ty)),
+        TypeOf::Optional { .. } => Err(optional_out_of_place(ty)),
+        TypeOf::List { elem, .. } => has_form(present(elem), scope),
+        TypeOf::Record { alias } => {
+            let record = scope
+                .records
+                .get(alias)
+                .ok_or_else(|| unimported("record", alias))?;
+            record
+                .fields
+                .iter()
+                .try_for_each(|(_, field)| has_form(present(field), &record.scope))
+        }
+        TypeOf::Union { alias } => {
+            let union = scope
+                .unions
+                .get(alias)
+                .ok_or_else(|| unimported("union", alias))?;
+            union
+                .cases
+                .iter()
+                .filter_map(|case| case.record.clone())
+                .try_for_each(|alias| has_form(&TypeOf::Record { alias }, &union.scope))
+        }
+        TypeOf::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
+    }
+}
+
+/// Why the type `<kind>:<alias>` has no form where it is read: the scope it is
+/// read in names no such type, as no document imports it under that alias.
+pub fn unimported(kind: &str, alias: &str) -> String {
+    format!("`{kind}:{alias}` names no {kind} the document imports")
+}
+
+/// Why a value of `ty` has no form in the test log
+/// (docs/SCE_TEST_PROFILE.md §12.5): it is no integer, no `bool`, no value of
+/// an enum and nothing composed of them. A float is told what to write in its
+/// place, since the form writes no fraction (docs/adr/0102, amendment of
+/// 2026-12-27).
+pub fn formless(ty: &ValueType) -> String {
+    let instead = match ty {
+        TypeOf::Scalar(scalar) if scalar.is_float() => {
+            "; write an integer that counts a stated fraction of the unit, or a text of a \
+             stated bound"
+        }
+        _ => "",
+    };
+    format!("a value of {ty} has no form in the test log{instead}")
+}
+
+/// Why a value of `ty`, which may be absent, has no form where it stands: the
+/// form writes an absent value only as a record omits a field or as a list
+/// writes `null` for an element.
+pub fn optional_out_of_place(ty: &ValueType) -> String {
+    format!(
+        "a value of {ty} has a form in the test log only as a field of a record, which omits \
+         it where it is absent, or as an element of a list, which is null where it is absent"
+    )
+}
+
+// ── Literals ───────────────────────────────────────────────────
+
 /// Whether `text` is a literal of `ty` (docs/SCE_TEST_PROFILE.md §11.4): an
 /// integer in decimal within the type's range, `true` or `false`, the name of
 /// a variant, a text within its bound, an even number of hex digits within

@@ -1117,7 +1117,10 @@ module defines are `test-profile/codec-binding` (docs/adr/0102, section 1.3). A
 backend that `codegen_matrix::CODEC_MESSAGE_BACKENDS` does not list (Rust is listed)
 generates no document whose type is a codec message type: a template of one, a
 component that uses such a template and a configuration whose system port carries one
-are `generate/unsupported-feature` on it, naming the language.
+are `generate/unsupported-feature` on it, naming the language. On Rust a configuration
+whose system port carries a codec with an entry the test log writes no form of, a float
+at any depth, or a content-line codec, is `generate/unsupported-feature` too, naming the
+entry or the codec.
 A `test-component` is held to the refusals of docs/adr/0091 §3 and
 `docs/SCE_TEST_PROFILE.md` §8.2 and §11.5 before any rule of the data model or of the
 statechart is asked of it. A native condition (`cpp:`, `kt:`) is

@@ -25,6 +25,7 @@
 
 use super::*;
 use crate::forge::expr::{wide_literal_spelling, WideLiteral};
+pub use crate::forge::test_profile::{formless, optional_out_of_place, unimported};
 use crate::forge::value_type::{
     Bound, ScopedEnum, ScopedRecord, ScopedUnion, TypeOf, TypeScope, ValueType,
 };
@@ -1823,29 +1824,6 @@ pub fn canonical_form<S: CanonicalForm>(
     })
 }
 
-/// Why the type `<kind>:<alias>` has no form where it is read: the scope it is
-/// read in names no such type, as no document imports it under that alias.
-pub fn unimported(kind: &str, alias: &str) -> String {
-    format!("`{kind}:{alias}` names no {kind} the document imports")
-}
-
-/// Why a value of the scalar `ty` has no form in the test log
-/// (docs/SCE_TEST_PROFILE.md §12.5): it is no integer, no `bool` and no value
-/// of an enum.
-pub fn formless(ty: &ValueType) -> String {
-    format!("a value of {ty} has no form in the test log")
-}
-
-/// Why a value of `ty`, which may be absent, has no form where it stands: the
-/// form writes an absent value only as a record omits a field or as a list
-/// writes `null` for an element.
-pub fn optional_out_of_place(ty: &ValueType) -> String {
-    format!(
-        "a value of {ty} has a form in the test log only as a field of a record, which omits \
-         it where it is absent, or as an element of a list, which is null where it is absent"
-    )
-}
-
 /// A backend's spelling that lowers a union whatever
 /// `codegen_matrix::UNION_BACKENDS` says, and spells everything else as the
 /// backend does: what a backend's union arm is tested through before the
@@ -1985,6 +1963,7 @@ impl<S: JoinSpelling> JoinSpelling for LowersUnions<S> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::forge::test_profile::has_form;
     use crate::forge::value_type::{Bound, ScopedCase, ScopedVariant};
 
     /// A spelling of the canonical form that keeps the default of every
@@ -2123,6 +2102,109 @@ mod tests {
                 && refused.contains("as an element of a list"),
             "{refused}"
         );
+    }
+
+    /// `has_form`, asked of a type before a value of it is written, answers as
+    /// the walk that writes the form does, in the walk's own words: for each
+    /// kind of type, alone, in a list and in a list whose elements may be
+    /// absent, and as a field of a record that may be absent.
+    #[test]
+    fn a_type_has_a_form_exactly_where_the_walk_writes_one() {
+        let named = |alias: &str| alias.to_string();
+        let mut scope = TypeScope::default();
+        scope.records.insert(
+            named("Weighed"),
+            ScopedRecord {
+                name: named("weighed"),
+                fields: vec![(named("grams"), TypeOf::Scalar(SceType::Float64))],
+                ..Default::default()
+            },
+        );
+        let case = |name: &str, value: i128, record: Option<&str>| ScopedCase {
+            variant: ScopedVariant {
+                name: named(name),
+                value,
+            },
+            record: record.map(named),
+        };
+        for (alias, held) in [("Empty", None), ("Scale", Some("Weighed"))] {
+            let union = ScopedUnion {
+                identity: String::new(),
+                name: named(alias),
+                tag: named("kind"),
+                tag_enum: named("Kind"),
+                cases: vec![case("bare", 0, None), case("held", 1, held)],
+                scope: scope.clone(),
+            };
+            scope.unions.insert(named(alias), union);
+        }
+        let formed: [ValueType; 5] = [
+            TypeOf::Scalar(SceType::Bool),
+            TypeOf::Scalar(SceType::Uint64),
+            TypeOf::Text { max: Bound::of(4) },
+            TypeOf::Bytes { max: Bound::of(4) },
+            TypeOf::Union {
+                alias: named("Empty"),
+            },
+        ];
+        let unformed: [ValueType; 7] = [
+            TypeOf::Scalar(SceType::Float32),
+            TypeOf::Scalar(SceType::Float64),
+            TypeOf::Scalar(SceType::Enum(EnumRef {
+                alias: named("Absent"),
+            })),
+            TypeOf::Record {
+                alias: named("Weighed"),
+            },
+            TypeOf::Record {
+                alias: named("Absent"),
+            },
+            TypeOf::Union {
+                alias: named("Scale"),
+            },
+            TypeOf::Union {
+                alias: named("Absent"),
+            },
+        ];
+        let every = formed
+            .iter()
+            .map(|ty| (ty, true))
+            .chain(unformed.iter().map(|ty| (ty, false)));
+        for (ty, has_one) in every {
+            let optional = TypeOf::Optional {
+                elem: Box::new(ty.clone()),
+            };
+            let list = |elem: &ValueType| TypeOf::List {
+                elem: Box::new(elem.clone()),
+                max: Bound::of(2),
+            };
+            let mut holding = scope.clone();
+            holding.records.insert(
+                named("Holding"),
+                ScopedRecord {
+                    name: named("holding"),
+                    fields: vec![(named("held"), optional.clone())],
+                    scope: scope.clone(),
+                    ..Default::default()
+                },
+            );
+            let held = TypeOf::Record {
+                alias: named("Holding"),
+            };
+            let places = [
+                (ty.clone(), has_one),
+                (list(ty), has_one),
+                (list(&optional), has_one),
+                (held, has_one),
+                (optional, false),
+            ];
+            for (place, has_one) in places {
+                let asked = has_form(&place, &holding);
+                let written = canonical_form(&Typed, &place, &Typed.root(), &holding);
+                assert_eq!(asked, written.map(|_| ()), "a value of {place}, of {ty}");
+                assert_eq!(asked.is_ok(), has_one, "a value of {place}, of {ty}");
+            }
+        }
     }
 
     /// A direction of the form that spells what the walk tells it beside the

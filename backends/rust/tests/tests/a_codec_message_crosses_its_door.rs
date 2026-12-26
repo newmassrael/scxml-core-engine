@@ -633,7 +633,7 @@ fn a_tag_or_a_flag_the_bits_cannot_carry_is_refused() {
         let mut value = stray.clone();
         change(&mut value);
         let why = refused(&message_of(ENVELOPE, value));
-        assert!(why.contains("holds more than its codec's bounds"), "{why}");
+        assert!(why.contains("is outside its codec's bounds"), "{why}");
     }
 
     let cast = decoded_as(ENVELOPE, &CAST)
@@ -650,7 +650,7 @@ fn a_tag_or_a_flag_the_bits_cannot_carry_is_refused() {
         }
         let why = refused(&message_of(ENVELOPE, value));
         assert!(
-            why.contains("holds more than its codec's bounds"),
+            why.contains("is outside its codec's bounds"),
             "{enc}: {why}"
         );
     }
@@ -663,7 +663,7 @@ fn a_tag_or_a_flag_the_bits_cannot_carry_is_refused() {
         other.mid = 0x02;
     }
     let why = refused(&message_of(BATCH, batch));
-    assert!(why.contains("holds more than its codec's bounds"), "{why}");
+    assert!(why.contains("is outside its codec's bounds"), "{why}");
 }
 
 /// docs/adr/0102, amendment of 2026-12-22: an attribute reads its tag from its
@@ -737,7 +737,7 @@ fn a_catch_all_attribute_s_tag_its_codec_cannot_carry_is_refused() {
         }
         let why = refused(&message_of(BUNDLE, value));
         assert!(
-            why.contains("holds more than its codec's bounds"),
+            why.contains("is outside its codec's bounds"),
             "{header:#04x}: {why}"
         );
     }
@@ -808,7 +808,7 @@ fn a_packed_identifier_past_its_bits_is_refused_both_ways() {
         .clone();
     value.packed_id_id = 1 << 31;
     let why = refused(&message_of(PACKED, value));
-    assert!(why.contains("holds more than its codec's bounds"), "{why}");
+    assert!(why.contains("is outside its codec's bounds"), "{why}");
 
     let refusal =
         (codec_message_configuration::CODECS.decode)(PACKED, &[0x80, 0x80, 0x80, 0x80, 0x10])
@@ -910,7 +910,7 @@ fn a_serial_or_a_code_past_its_bits_is_refused() {
         value.tally.header_serial = serial;
         let why = refused(&message_of(PARCEL, value));
         assert!(
-            why.contains("holds more than its codec's bounds"),
+            why.contains("is outside its codec's bounds"),
             "{serial:#x}: {why}"
         );
     }
@@ -918,5 +918,5 @@ fn a_serial_or_a_code_past_its_bits_is_refused() {
     let marks = value.tally.marks.as_mut().expect("the chain");
     marks.as_mut_slice()[0].header_code = 0x80;
     let why = refused(&message_of(PARCEL, value));
-    assert!(why.contains("holds more than its codec's bounds"), "{why}");
+    assert!(why.contains("is outside its codec's bounds"), "{why}");
 }

@@ -630,8 +630,8 @@ which and regenerates it, where ADR 0097 has not yet moved the tree out of the r
    Second landing 2026-12-22: the codec message type generated on Rust. Each record the record view of a codec a
    template or a port type names derives is generated as a unit `<name>_message` of the set, with the union of the
    arms and the enum of their tag (`forge/generator/message_units.rs`). The configuration's unit declares the codec
-   door of each positional codec type its system ports carry (a CBOR and a content-line codec are refused there by name
-   until steps 5c and 5d), planned once for every backend (`forge/codec_door.rs`) and spelled
+   door of each positional codec type its system ports carry (a CBOR codec has its door since step 5c, and a
+   content-line codec is refused there by name until step 5d), planned once for every backend (`forge/codec_door.rs`) and spelled
    in Rust (`forge/generator/rust_codec_door.rs`): the codec's own generated decode and encode at the default storage
    profile, and a conversion each way between the codec's value and the view's, which refuses a value past the bound
    of the other side; octets past the value are refused. A trace's octets input of a codec type is handed to the run
@@ -656,7 +656,7 @@ which and regenerates it, where ADR 0097 has not yet moved the tree out of the r
    first, then the receive side.
 
    Step 5c, **the door of a CBOR codec** (amendment of 2026-12-27), on Rust: the door and the runs of C-6 land first,
-   then C-2 through the generated codec.
+   then C-2 through the generated codec. The first of the two is built.
 
    Step 5d, **the door of a content-line codec** (the same amendment), on Rust, with its cases of C-2 and C-6.
 6. **The other six backends, one at a time**, each lifting the refusal of step 2 for itself as it lands, for every
@@ -805,8 +805,8 @@ byte.)
 - A codec named as a message type is refused by name where it would be generated: a template of one and a component
   that uses it (every backend), a configuration whose system port carries one, and the export of a suite that imports
   one. Step 3 lifted the export's refusal for a CBOR or a content-line codec, and step 5 the generators' on Rust
-  (`codegen_matrix::CODEC_MESSAGE_BACKENDS`), a configuration's for a positional codec alone (steps 5c and 5d lift the
-  rest); the other six keep it until step 6 lands on each.
+  (`codegen_matrix::CODEC_MESSAGE_BACKENDS`), a configuration's for a positional codec alone (step 5c lifted it for a
+  CBOR codec, and step 5d lifts it for a content-line one); the other six keep it until step 6 lands on each.
 - C-1 and C-3 are `sce-build/tests/a_codec_is_a_message_type.rs`. C-2 holds every decoded case of the content-line
   and CBOR codecs of `numerical_reference.json`, converted to the record view, to the reader of the canonical form a
   trace's input is read by (`trace_check::read_canonical`); the Rust codec's own decode converted to the view is
@@ -1288,7 +1288,9 @@ form and crosses; the export alone refuses it (§4.3).
 
 **The units of a view.** A record the view derives is a unit of its own (§1.1). A record, a union or an enum a document
 declares, which an entry of a CBOR codec names, has the unit its own document is generated as, and the run that writes the
-set writes it once; the units of a message are the derived ones alone.
+set writes it once; the units of a message are the derived ones alone. A test component that reads the message holds such
+a record, and every record and enum it reaches, itself or through a case of a union, as it holds one that a schema it
+imports names (ADR 0086, §1.8): it imports the record's document only to write its name.
 
 **C-2 holds a composed entry.** Of the CBOR codecs C-2 names, `codec_cbor_map` holds no record, no list and no union, and
 `codec_cbor_composed` is outside C-2 for its floats, so no composed entry was held to the independent model. The
@@ -1298,7 +1300,7 @@ record of a field of every kind a signed record may hold, a list, a nested recor
 them. C-2 takes them in step 5c, through the codec's own decode and the door.
 
 **Acceptance.** Step 5c: `sce-build/tests/a_codec_is_a_message_type.rs` holds the door of a CBOR codec, the refusal of
-each value of no form, naming its entry, the refusal of a content-line codec, and a set whose CBOR message holds a
-declared union, each unit written once; `backends/rust/tests/tests/a_codec_message_crosses_its_door.rs` holds C-6 with a
-generated CBOR codec, an optional record, a list of `optional<T>`, a list of unions and a byte string of an exact length
+each value of no form, naming its entry, and the refusal of a content-line codec;
+`sce-build/tests/generate_with_imports.rs` a set whose CBOR message holds a declared union, each unit written once;
+`backends/rust/tests/tests/a_cbor_message_crosses_its_door.rs` holds C-6 with a generated CBOR codec, an optional record, a list of `optional<T>`, a list of unions and a byte string of an exact length
 among its entries. Step 5d: the same two for each content-line codec of §4.1.

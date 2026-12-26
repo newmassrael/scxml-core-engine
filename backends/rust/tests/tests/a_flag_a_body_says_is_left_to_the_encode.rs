@@ -419,6 +419,6 @@ fn a_flag_an_arm_says_is_written_where_a_wide_carrier_holds_it() {
     long.header_serial = SERIAL_MAX + 1;
     for refused in [twice, nowhere, wide, long] {
         let why = encoded(STAMP, refused).expect_err("no frame says the value once");
-        assert!(why.contains("holds more than its codec's bounds"), "{why}");
+        assert!(why.contains("is outside its codec's bounds"), "{why}");
     }
 }
