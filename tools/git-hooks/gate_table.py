@@ -201,7 +201,7 @@ INPUTS_ARE_READS = "reads"
 # but `builds` is). A key is refused to a gate that has one and is given no
 # reads (`gate_inputs`): it would leave out what they read.
 NAMES_READS = ("builds", "searched_by", "reads_declared_by", "cargo_run_by",
-               "oracles_written_by")
+               "oracles_written_by", "modules_followed_from")
 
 # The names an entry may use for a value, and nothing else: each stands for
 # a figure or a mark whose reason is written once, above.

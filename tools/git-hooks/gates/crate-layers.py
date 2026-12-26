@@ -23,9 +23,15 @@
     "cost_s": 4,
     "summary": "no layer of the generator names one above it",
     "cache": True,
-    # The crate's Rust sources, the reader, and the file that says which module
-    # goes to which crate: the reader opens nothing else, and the workflow's
-    # filter names them.
+    # The reader and the file that says which module goes to which crate are the
+    # workflow's filter's. The sources are derived from the crate's root file,
+    # which layers.toml names as well ("What a reader of a crate's modules
+    # opens" in trigger_globs.py): lib.rs names two modules of its unit tests in
+    # sce-build/tests/common/ by path, and the reader holds a test to the layers
+    # as it does the rest. `the-crate-layers-key-holds-what-its-reader-reads` in
+    # the self-test runs the reader on a small tree and holds what it asks for
+    # to what this entry derives there.
+    "modules_followed_from": "sce-build/src/lib.rs",
     "inputs": INPUTS_ARE_TRIGGERS,
     "commits": [],
     "peak_gb": 1,

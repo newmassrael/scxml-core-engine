@@ -167,7 +167,10 @@ from trigger_globs import (  # noqa: E402
 # bx action that writes the oracles the gate's test judges by, and what that
 # action reads and writes, as bx.toml declares it, joins the gate's trigger
 # ("The oracles an action writes, judged by a gate" in trigger_globs.py, and
-# `oracle_gate_failures` below). `ignored_tests` names, by the
+# `oracle_gate_failures` below). `modules_followed_from` names the root file of
+# the crate whose modules the gate's program follows as text: the sources it
+# opens join the trigger and the manifest it looks for the key ("What a reader
+# of a crate's modules opens" there). `ignored_tests` names, by the
 # file each is in, the tests marked `#[ignore]` that the gate's script runs
 # by name with `--ignored`, since they need what only that gate has; the
 # self-test (`ignored-tests-are-run`) holds each to its file and the script
@@ -5476,27 +5479,35 @@ def unit_inputs(closure, table=None, triggers=None, reads=None):
 # under: `gate_table.py` as `python3 -I` starts it (no directory first on
 # `sys.path`; `runpy` adds none for a file), with Python's audit hook
 # writing every file the run opened and every directory it listed, one a line,
-# to the file its first argument names.
+# to the file its first argument names. The hook hears of no question about a
+# file that is not opened, and bx's trace does, so `os.stat`, `os.lstat` and
+# `os.access` are wrapped to write each as a look; `os.path` and `pathlib` ask
+# through them.
 RUN_TRACER = r"""
 import os, runpy, sys
 log, target = sys.argv[1], sys.argv[2]
 sys.argv = [target] + sys.argv[3:]
 seen, live = [], [True]
+def tell(kind, path):
+    if live[0] and isinstance(path, (str, bytes, os.PathLike)):
+        seen.append(kind + " " + os.path.abspath(os.fsdecode(path)))
 def hook(event, args):
-    if not live[0]:
-        return
     if event == "open" and isinstance(args[0], (str, bytes)):
-        seen.append("open " + os.path.abspath(os.fsdecode(args[0])))
+        tell("open", args[0])
     elif event in ("os.listdir", "os.scandir"):
-        path = args[0] if args and args[0] is not None else "."
-        if isinstance(path, (str, bytes)):
-            seen.append("list " + os.path.abspath(os.fsdecode(path)))
+        tell("list", args[0] if args and args[0] is not None else ".")
 sys.addaudithook(hook)
+def watched(ask):
+    def asked(path, *rest, **named):
+        tell("look", path)
+        return ask(path, *rest, **named)
+    return asked
+os.stat, os.lstat, os.access = map(watched, (os.stat, os.lstat, os.access))
 code = 0
 try:
     runpy.run_path(target, run_name="__main__")
 except SystemExit as exc:
-    code = exc.code if isinstance(exc.code, int) else 1
+    code = exc.code if isinstance(exc.code, int) else int(exc.code is not None)
 live[0] = False
 with open(log, "w", encoding="utf-8") as out:
     out.write("\n".join(seen))
@@ -5506,8 +5517,8 @@ sys.exit(code)
 
 def traced_run_reads(question: list[str]) -> tuple[int, list[tuple[str, str]]]:
     """The status of `gate_table.py <question>` and what its run read of this
-    checkout: `(kind, path)`, `kind` "open" or "list", the path relative to
-    the checkout `gate_table.py` belongs to."""
+    checkout, as `traced_reads` gives it, the paths relative to the checkout
+    `gate_table.py` belongs to."""
     return traced_reads(gate_table.HERE.parent.parent,
                         gate_table.HERE / "gate_table.py", question)
 
@@ -5516,8 +5527,8 @@ def traced_reads(root: Path, program: Path,
                  args: list[str]) -> tuple[int, list[tuple[str, str]]]:
     """The status of the Python program `program` run with `args` from
     `root` under `RUN_TRACER`, and what the run read of `root`: `(kind,
-    path)`, `kind` "open" or "list", the path relative to `root` ("." for
-    `root` itself)."""
+    path)`, `kind` "open", "list" or, for a path it asks after, "look", the
+    path relative to `root` ("." for `root` itself)."""
     import tempfile
 
     root = root.resolve()
@@ -5537,6 +5548,35 @@ def traced_reads(root: Path, program: Path,
             reads.append((kind, full.relative_to(root).as_posix() if full != root
                           else "."))
     return done.returncode, reads
+
+
+def reads_not_given(inputs, reads, tracked) -> list[tuple[str, str]]:
+    """What of `reads`, as `traced_reads` gives them, no pattern of `inputs`
+    gives a unit, sorted: each a read bx names as one the unit's inputs do not,
+    which makes its run in the copy no verdict (bx RFC 0020, 5.2). `tracked`
+    are the paths of the tree the run read; what is neither one of them nor a
+    directory of one is no part of the tree. A file asked after is read as one
+    opened is, since the copy holds the inputs alone; a directory asked after is
+    there where an input stands under it, and is else found by its listing or
+    its parent's."""
+    files = set(tracked)
+    folders = trigger_globs.tracked_directories(files)
+    here = trigger_globs.tracked_directories(paths_given_by(
+        sorted(files), [p for p in inputs if not p.endswith("/")]))
+
+    def gives(read) -> bool:
+        return any(pattern_gives(p, read) for p in inputs)
+
+    def given(kind, path) -> bool:
+        if path == "." or path in folders:
+            if kind == "look" and (path == "." or path in here):
+                return True
+            above = posixpath.dirname(path)
+            return gives("./" if path == "." else f"{path}/") or (
+                kind == "look" and gives(f"{above}/" if above else "./"))
+        return path not in files or gives(path)
+
+    return sorted({read for read in reads if not given(*read)})
 
 
 # A Python program a gate script runs by its path, and the words up to the end
@@ -16486,10 +16526,11 @@ def self_test(repo_root: Path) -> int:
     # enrol among them, the two cases above) and on the directories its
     # catalog generators list (`lists`). Each program its script runs by path
     # is run here under `RUN_TRACER`, and every file it opens and every
-    # directory it lists is held to the inputs of the unit. Python's audit hook
-    # sees no `stat`, so the files a catalog names, whose existence
+    # directory it lists or asks after is held to the inputs of the unit
+    # (`reads_not_given`). The files a catalog names, whose existence
     # `gen_verifies_catalog.py` asks (the W3C tests' headers), are held from
-    # the entries the program builds. Its tooling suite reads the ledgers'
+    # the entries the program builds as well, whether each is there or not. Its
+    # tooling suite reads the ledgers'
     # directories, the trees they enrol and the files the workflow names, which
     # the triggers hold; the copy bx runs the unit in is where a read beside
     # them shows.
@@ -16509,14 +16550,6 @@ def self_test(repo_root: Path) -> int:
     else:
         held_files = [glob_to_regex(p) for p in snapshot_inputs
                       if not p.endswith("/")]
-        held_trees = [glob_to_regex(p) for p in snapshot_inputs
-                      if p.endswith("/**")]
-        held_lists = {p for p in snapshot_inputs if p.endswith("/")}
-
-        def snapshot_lists(folder):
-            return (f"{folder}/" if folder != "." else "./") in held_lists or \
-                any(t.match(f"{folder}/x") for t in held_trees)
-
         named_entries = 0
         for program, args in snapshot_programs:
             _, program_reads = traced_reads(repo_root, repo_root / program, args)
@@ -16525,17 +16558,12 @@ def self_test(repo_root: Path) -> int:
                 failures.append(f"{snapshot_gate}: a run of {program} "
                                 f"{' '.join(args)} opened nothing of the tree, "
                                 f"so the check of what it reads read nothing")
-            for kind, path in program_reads:
-                if kind == "open" and not any(r.match(path) for r in held_files):
-                    failures.append(
-                        f"{snapshot_gate}: a run of {program} opens {path}, "
-                        f"which no input of its unit gives; add it to the "
-                        f"gate's trigger")
-                elif kind == "list" and not snapshot_lists(path):
-                    failures.append(
-                        f"{snapshot_gate}: a run of {program} lists {path}/, "
-                        f"which no input of its unit gives; add it to the "
-                        f"entry's `lists`")
+            for kind, path in reads_not_given(snapshot_inputs, program_reads,
+                                              tracked_now):
+                failures.append(
+                    f"{snapshot_gate}: a run of {program} reads {path} ({kind}), "
+                    f"which no input of its unit gives; add it to the "
+                    + ("entry's `lists`" if kind == "list" else "gate's trigger"))
             loaded = loaded_program(repo_root, program)
             builder = getattr(loaded[0], "build_entries", None) if loaded else None
             if builder is None:
@@ -16559,6 +16587,109 @@ def self_test(repo_root: Path) -> int:
             failures.append(f"{snapshot_gate}: no catalog of its programs named "
                             f"a file, so the check of the files they name read "
                             f"nothing")
+
+    # the-crate-layers-key-holds-what-its-reader-reads. `crate-layers` reads the
+    # sources of the generator by following its modules, and where one stands is
+    # said by a `#[path]` in a source and by nothing of the gate ("What a reader
+    # of a crate's modules opens" in trigger_globs.py). Its entry named its
+    # workflow's filter, the sources under `src/`, until the landing of
+    # 2026-12-26 lost its verdict to the first module outside it.
+    #
+    # The programs its script runs are run here under `RUN_TRACER` in a small
+    # tree made of the reader, the workflow and a crate that holds each shape: a
+    # module below another, one of the tests by a path in `tests/`, one by a path
+    # outside the package, and beside them a source no module names and a text a
+    # test compiles in, neither of which the reader opens. What they read there
+    # is held to what the gate's own entry derives of that tree. The real crate
+    # would take the reader seconds before every plan, and has no other shape:
+    # the modules its root names outside `src/` are held by their names, and the
+    # root to the one the reader starts at.
+    cases += 1
+    layers_gate = "crate-layers"
+    layers_spec = GATES[layers_gate]
+    layers_of = "tools/crate-layers"
+    layers_workflow = f".github/workflows/{layers_gate}.yml"
+    layers_sh = gate_script(repo_root, layers_gate)
+    layers_programs = python_programs_in(
+        layers_sh.read_text(encoding="utf-8") if layers_sh.is_file() else "")
+    layers_tree = {
+        path: (repo_root / path).read_text(encoding="utf-8")
+        for path in tracked_paths(repo_root, layers_of) + [layers_workflow]
+        if path.endswith((".py", ".yml"))}
+    layers_tree.update({
+        f"{layers_of}/layers.toml":
+            'root = "sce-build/src/lib.rs"\n\n[[crate]]\nname = "whole"\n'
+            'step = 1\nmodules = ["crate", "near", "named", "shared"]\n',
+        "sce-build/Cargo.toml": '[package]\nname = "sce-build"\n',
+        "sce-build/src/lib.rs":
+            'mod near;\n'
+            '#[cfg(test)]\n#[path = "../tests/common/named.rs"]\nmod named;\n'
+            '#[cfg(test)]\n#[path = "../../beside/shared.rs"]\nmod shared;\n',
+        "sce-build/src/near.rs":
+            'mod under;\n#[cfg(test)]\nmod tests {\n'
+            '    const TEXT: &str = include_str!("../../docs/words.md");\n}\n',
+        "sce-build/src/near/under.rs": "pub fn low() {}\n",
+        "sce-build/tests/common/named.rs": "pub fn held() {}\n",
+        "beside/shared.rs": "pub fn held() {}\n",
+    })
+    layers_beside = {"sce-build/tests/common/unnamed.rs": "", "docs/words.md": ""}
+    layers_read: set[tuple[str, str]] = set()
+    with tempfile.TemporaryDirectory() as scratch, fixture_git_environment():
+        layers_root = Path(scratch).resolve()
+        for path, text in {**layers_tree, **layers_beside}.items():
+            (layers_root / path).parent.mkdir(parents=True, exist_ok=True)
+            (layers_root / path).write_text(text, encoding="utf-8")
+        fixture_git(layers_root, "init", "-q")
+        fixture_git(layers_root, "add", "-A")
+        layers_triggers = trigger_globs.triggers_of(layers_root, layers_spec)
+        layers_inputs = unit_inputs(
+            {layers_gate}, {layers_gate: layers_spec},
+            {layers_gate: layers_triggers},
+            {layers_gate: trigger_globs.reads_of(layers_root, layers_spec)}) or []
+        layers_paths = sorted({**layers_tree, **layers_beside})
+        for program, args in layers_programs:
+            status, seen = traced_reads(layers_root, layers_root / program, args)
+            layers_read.update(seen)
+            asked = f"{layers_gate}: {program} {' '.join(args)}".rstrip()
+            if status != 0:
+                failures.append(f"{asked} ended {status} on the small tree of "
+                                f"this case, so not all it reads was seen")
+            for kind, path in reads_not_given(layers_inputs, seen, layers_paths):
+                failures.append(
+                    f"{asked} reads {path} ({kind}), which no input of its unit "
+                    f"gives: in the copy bx runs the unit in the reader does not "
+                    f"find it, so the run is no verdict and runs again in the "
+                    f"whole tree")
+    layers_want = {("open", path) for path in layers_tree
+                   if path.endswith((".rs", ".toml")) and "Cargo" not in path} | {
+                       ("look", "sce-build/Cargo.toml")}
+    if not layers_want <= layers_read:
+        failures.append(f"{layers_gate}: its programs were traced without reading "
+                        f"{sorted(layers_want - layers_read)}, so the check of "
+                        f"what they read read less than it says")
+    layers_given = paths_given_by(layers_paths, layers_inputs)
+    layers_selects = paths_given_by(layers_paths, layers_triggers)
+    if layers_given & set(layers_beside) or "sce-build/Cargo.toml" in layers_selects:
+        failures.append(f"{layers_gate}: it is keyed on "
+                        f"{sorted(layers_given & set(layers_beside))}, which its "
+                        f"reader opens none of, or selected by a manifest whose "
+                        f"text it does not read")
+    layers_root_file = layers_spec.get("modules_followed_from")
+    layers_toml = (repo_root / layers_of / "layers.toml").read_text(encoding="utf-8")
+    if re.findall(r'^root = "([^"]+)"', layers_toml, re.M) != [layers_root_file]:
+        failures.append(f"{layers_gate}: its entry follows the modules of "
+                        f"{layers_root_file}, and {layers_of}/layers.toml names "
+                        f"another root")
+    else:
+        for path in re.findall(
+                r'^#\[path = "(\.\./[^"]+)"\]',
+                (repo_root / layers_root_file).read_text(encoding="utf-8"), re.M):
+            path = posixpath.normpath(
+                f"{posixpath.dirname(layers_root_file)}/{path}")
+            if not any(pattern_gives(g, path) for g in triggers_now[layers_gate]):
+                failures.append(f"{layers_gate}: {layers_root_file} names the "
+                                f"module {path}, and an edit of it does not "
+                                f"select the gate that reads it")
 
     # the-plan-is-the-selection. The push used to run exactly the gates
     # `select` chose; it now hands bx the units `plan_units` makes of that
