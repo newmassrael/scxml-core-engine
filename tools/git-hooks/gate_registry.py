@@ -1048,7 +1048,11 @@ PEAK_MEASURED: dict[str, str] = {
                           "of its unit on eight cores (bx, 2026-12-25, the "
                           "second in a landing), 15,922 and 15,851 MB charged "
                           "with what the kernel can take back; 15.5 GB needed "
-                          "in the landing of 2026-12-26",
+                          "in the landing of 2026-12-26. Of the two commands its "
+                          "script runs since then, 11,078 and 8,558 MB on two "
+                          "cores, not on its unit's eight "
+                          "(scripts/measure_compile_peaks.py, bx job "
+                          "20261226T033812Z-unit-compiles-in-order-bdf036)",
 }
 
 # `parallelism` and `inputs` take their marks from `gate_table.py`, where
