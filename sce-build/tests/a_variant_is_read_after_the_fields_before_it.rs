@@ -17,6 +17,8 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod common;
+
 use sce_build::generator::Language;
 use sce_build::toolchain::require_or_skip;
 use sce_build::{compile_forge_file, ForgeCompileOptions};
@@ -167,6 +169,115 @@ fn compile_and_run(dir: &Path, compiler: &str, source: &str, arguments: &[&str])
         String::from_utf8_lossy(&compiled.stderr)
     );
     lines_of(Command::new(&binary), dir, source)
+}
+
+/// The Rust reader of the frames of [`FRAMES`], but for the calls: each frame read
+/// by its codec's value, which is encoded again, and by its view, which is not.
+const RUST_READER: &str = r#"
+use ::sce_forge_runtime::codec::{CodecError, SceCursor, VecSink};
+
+macro_rules! read {
+    ($codec:ty, $view:ty, $name:expr, $at:expr, $frame:expr) => {{
+        let frame: &[u8] = $frame;
+        let short_of = (0..frame.len() - 1)
+            .filter(|&cut| {
+                let read = <$codec>::decode(&mut SceCursor::new(&frame[..cut]));
+                matches!(read, Err(CodecError::NeedMoreBytes))
+            })
+            .count();
+        let mut cursor = SceCursor::new(frame);
+        match <$codec>::decode(&mut cursor) {
+            Ok(value) => {
+                let mut written = Vec::new();
+                let encoded = value.encode(&mut VecSink::new(&mut written)).is_ok();
+                let written: String = written.iter().map(|b| format!("{b:02x}")).collect();
+                println!(
+                    "{} {}: {short_of} short, {} left, {}",
+                    $name,
+                    $at,
+                    cursor.remaining(),
+                    if encoded { written } else { "not encoded".to_string() }
+                );
+            }
+            Err(refused) => println!("{} {}: not read ({refused:?})", $name, $at),
+        }
+        let short_of = (0..frame.len() - 1)
+            .filter(|&cut| {
+                let read = <$view>::decode(&mut SceCursor::new(&frame[..cut]));
+                matches!(read, Err(CodecError::NeedMoreBytes))
+            })
+            .count();
+        let mut cursor = SceCursor::new(frame);
+        let read = <$view>::decode(&mut cursor).map(|_| cursor.remaining());
+        println!("{} {} view: {short_of} short, {read:?} left", $name, $at);
+    }};
+}
+
+"#;
+
+/// A Rust decode reads the fields before a variant and the arm after them, as its
+/// value and as its view.
+///
+/// Turns red where `forge_rust_codec_decode_body.jinja2` reads the fields before a
+/// variant by the statements of the path the codec's layout does not take, or
+/// takes the bytes of the fields of fixed size alone, which refuses every frame
+/// whose byte string holds a byte as short.
+#[test]
+fn a_rust_variant_is_read_after_the_fields_before_it() {
+    let Some(rustc) = require_or_skip("rustc", "compile and run the Rust readers of a variant")
+    else {
+        return;
+    };
+    let options = ForgeCompileOptions {
+        views: true,
+        ..ForgeCompileOptions::default()
+    };
+    let mut driver = String::new();
+    for (stem, _, code) in generated(Language::Rust, &options) {
+        writeln!(driver, "#[allow(dead_code)]\npub mod {stem} {{\n{code}\n}}")
+            .expect("write to a string");
+    }
+    driver.push_str(RUST_READER);
+    driver.push_str("fn main() {\n");
+    for (at, (codec, frame)) in FRAMES.iter().enumerate() {
+        let class = sce_build::filters::to_pascal_case(codec.to_string());
+        writeln!(
+            driver,
+            "    read!({codec}::{class}, {codec}::{class}View, \"{codec}\", {at}, &[{}]);",
+            listed(frame)
+        )
+        .expect("write to a string");
+    }
+    driver.push_str("}\n");
+    let dir = tempfile::tempdir().expect("a scratch folder");
+    std::fs::write(dir.path().join("driver.rs"), driver).expect("write the driver");
+    let binary = dir.path().join("driver");
+    let compiled = Command::new(rustc)
+        .args(["--edition", "2021", "-D", "warnings", "driver.rs", "-o"])
+        .arg(&binary)
+        .args(common::rust_runtime::rustc_flags(
+            &dir.path().join("runtime"),
+        ))
+        .current_dir(dir.path())
+        .output()
+        .expect("rustc runs");
+    assert!(
+        compiled.status.success(),
+        "driver.rs does not compile against the generated code:\n{}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+    let both: Vec<String> = expected()
+        .into_iter()
+        .zip(FRAMES.iter().enumerate())
+        .flat_map(|(value, (at, (codec, frame)))| {
+            let view = format!("{codec} {at} view: {} short, Ok(1) left", frame.len());
+            [value, view]
+        })
+        .collect();
+    assert_eq!(
+        lines_of(Command::new(&binary), dir.path(), "driver.rs"),
+        both
+    );
 }
 
 /// The C11 reader of each frame of [`FRAMES`] by its codec.

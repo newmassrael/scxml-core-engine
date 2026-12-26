@@ -7,9 +7,10 @@ such a codec with a `<sce:variant>` after those fields were generated wrong:
   them: the code did not compile, or in Python did not run, and in C11 it compiled, left the fields as they were and
   peeked the tag off the first of them;
 - a variant after a `sce:type="bytes"` field of `sce:bit-size="length-ref"` that follows fields of fixed size. The code
-  did not compile, or in Python did not run.
+  did not compile, or in Python did not run. In Rust it compiled, and refused every frame whose byte string holds a
+  byte, as short.
 
-Swift read both and Rust the second. Every backend reads both now.
+Swift read both, and a Rust codec read by its table the second. Every backend reads both now.
 
 ## Who it concerns
 
@@ -20,4 +21,5 @@ reads and writes as it did.
 ## What to do
 
 - Regenerate. In C11, a frame of the first form that was decoded before is decoded otherwise now: the fields hold what
-  the frame says, and the tag is the bit of the byte after them.
+  the frame says, and the tag is the bit of the byte after them. In Rust, a frame of the second form that was refused
+  with `CodecError::NeedMoreBytes` is read.

@@ -96,6 +96,48 @@
         {{ field.store_rebind }}
 {%- endif %}
 {% endmacro %}
+{#- The fields of a codec laid out by position whose last is a byte string, as
+    `read_by_position` of the other backends' templates reads them: each bound to
+    its own local off the frame, which the reader still holds. The fixed head is at
+    least `min_bytes` bytes, zeros once the frame has failed (docs/adr/0128), so
+    its reads by constant offsets below it hold on either. A codec whose variant
+    follows its fields reads them so too. #}
+{% macro read_by_position(wire_fields, view_decode, min_bytes) %}
+        let raw = cursor.peek_at_least::<{{ min_bytes }}>();
+        let _frame_len = raw.len();
+{% for field in wire_fields %}
+{{ "" if loop.first else "\n" }}{{ decode_field(field, view_decode) }}
+{%- endfor %}
+{%- endmacro %}
+{#- The reader moved past what `read_by_position` read: to the end of the frame
+    where a field is its tail, whose definition forces it. Else past the bytes
+    read and no more, at least the head's: a length-ref field ends at its byte
+    plus its length, which its own local says. A frame shorter than that is
+    refused by the consume, with `NeedMoreBytes`. #}
+{% macro advance_by_position(fields, min_bytes, has_tail_fields) %}
+{% if has_tail_fields %}
+        cursor.advance(_frame_len);
+{%- else %}
+        // Stream-correct: consume only the bytes actually decoded.
+        // For each length-ref field, end = byte_off + sibling local
+        // value (the sibling let-binding ran before the payload's).
+        // Take the max across all length-ref fields; min_bytes is the
+        // lower bound. A frame shorter than that is refused by the
+        // consume, with `NeedMoreBytes`.
+        let mut _consumed: usize = {{ min_bytes }};
+{% for field in fields %}
+{% if field.is_variable and field.bit_size_kind == "length-ref" %}
+        {
+            // The bytes read, which a field past what the profile holds does
+            // not keep (docs/adr/0077 §7).
+            let _end = {{ field.byte_off }}usize + _{{ field.id }}_read;
+            if _end > _consumed { _consumed = _end; }
+        }
+{% endif %}
+{% endfor %}
+        cursor.advance(_consumed);
+{%- endif %}
+{%- endmacro %}
 {% set decode_variant_enum = struct_name ~ ('ViewVariant' if view_decode else ('VariantIn' if emit_owned else 'Variant')) %}
 {#- docs/adr/0072, amendment of 2026-12-15: an arm a build without its feature
     crosses is read by `crossing_m.read`, from `cursor`. #}
@@ -263,6 +305,11 @@
 {% endif %}
 {% endif %}
 {% endfor %}
+{% elif has_variable_fields %}
+        // Decode the prefix laid out by position, whose last field is a byte
+        // string: the variant begins where that ends.
+{{ read_by_position(wire_fields, view_decode, min_bytes) }}
+{{ advance_by_position(fields, min_bytes, has_tail_fields) }}
 {% elif wire_fields %}
         // Decode fixed prefix (RFC §synth-5-B variant primitive: fields
         // sit before the variant suffix on the wire).
@@ -612,38 +659,13 @@
         // next entry's bytes. The fixed head is at least `min_bytes`
         // bytes, zeros once the frame has failed (docs/adr/0128), so
         // its reads by constant offsets below it hold on either.
-        let raw = cursor.peek_at_least::<{{ min_bytes }}>();
-        let _frame_len = raw.len();
-{% for field in wire_fields %}
-{{ decode_field(field, view_decode) }}
-{% endfor %}
+{{ read_by_position(wire_fields, view_decode, min_bytes) }}
         let value = Self {
 {% for field in fields %}
             {{ field.id }},
 {% endfor %}
         };
-{% if has_tail_fields %}
-        cursor.advance(_frame_len);
-{% else %}
-        // Stream-correct: consume only the bytes actually decoded.
-        // For each length-ref field, end = byte_off + sibling local
-        // value (the sibling let-binding ran before the payload's).
-        // Take the max across all length-ref fields; min_bytes is the
-        // lower bound. A frame shorter than that is refused by the
-        // consume, with `NeedMoreBytes`.
-        let mut _consumed: usize = {{ min_bytes }};
-{% for field in fields %}
-{% if field.is_variable and field.bit_size_kind == "length-ref" %}
-        {
-            // The bytes read, which a field past what the profile holds does
-            // not keep (docs/adr/0077 §7).
-            let _end = {{ field.byte_off }}usize + _{{ field.id }}_read;
-            if _end > _consumed { _consumed = _end; }
-        }
-{% endif %}
-{% endfor %}
-        cursor.advance(_consumed);
-{% endif %}
+{{ advance_by_position(fields, min_bytes, has_tail_fields) }}
         value
 {% else %}
 {# The frame is a fixed count of bytes, taken as an array: its length is in
