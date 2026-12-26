@@ -1,7 +1,8 @@
 name: C++ suites, thread-safe, under ThreadSanitizer
 
-# The C++ W3C programs, the interactive suite and the BasicHTTP processor's
-# integration cases, built with SCE_THREAD_SAFE=ON and run under
+# The C++ W3C programs, the interactive suite, the BasicHTTP processor's
+# integration cases and what a host reads of an Interpreter's run while another
+# thread drives it, built with SCE_THREAD_SAFE=ON and run under
 # ThreadSanitizer (scripts/gates/cpp-thread-safe-suites.sh says why each, and
 # why in a tree of their own). The event queue's own thread-safety cases run on
 # every push, in the `cpp-thread-safe` job of cpp-suite.yml; these build the

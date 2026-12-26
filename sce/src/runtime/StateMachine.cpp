@@ -954,10 +954,11 @@ bool StateMachine::start(bool autoProcessQueuedEvents) {
 
         // §scxml-D-interpret: initialise the global data structures and the data model,
         // run the global <script>, then enter the initial configuration and set running.
+        // Where the last run ended goes before the machine says it runs.
+        publishEnd(std::nullopt);
         isRunning_ = true;
         sessionUsedByARun_ = true;
         topLevelFinalReached_ = false;
-        terminalState_.reset();
         macrostepTruncated_ = false;
         macrostepMicrostepsTaken_ = 0;
 
@@ -1835,7 +1836,8 @@ void StateMachine::enterFinalState(const std::string &finalState) {
         pendingTypedDonedataAtFinal_.reset();
         evaluateDoneData(finalState, pendingDonedataAtFinal_, pendingTypedDonedataAtFinal_);
         topLevelFinalReached_ = true;
-        terminalState_ = finalState;
+        // Where the run ended is published before the machine says it has stopped.
+        publishEnd(finalState);
         isRunning_ = false;
         SCE_LOG_INFO("StateMachine: Reached top-level final state: {}, halting processing", finalState);
         return;
@@ -2025,11 +2027,18 @@ bool StateMachine::isInFinalState() const {
     // does a <parallel> whose regions have all completed (§scxml-3.4,
     // test570): it has raised done.state, which still has to be processed. Entering one records it as
     // the terminal state, which is the whole of this answer.
+    std::lock_guard<std::mutex> lock(hierarchyManagerMutex_);
     return terminalState_.has_value();
 }
 
 std::optional<std::string> StateMachine::terminalState() const {
+    std::lock_guard<std::mutex> lock(hierarchyManagerMutex_);
     return terminalState_;
+}
+
+void StateMachine::publishEnd(std::optional<std::string> terminalState) {
+    std::lock_guard<std::mutex> lock(hierarchyManagerMutex_);
+    terminalState_ = std::move(terminalState);
 }
 
 int StateMachine::getLastTransitionIndex() const {
@@ -2127,6 +2136,12 @@ void StateMachine::restoreActiveStatesDirectly(const std::vector<std::string> &s
             engineRun_->enter(*document_, states);
         }
 
+        // An ended run comes back ended where it ended (§scxml-D-enterStates).
+        // The step records that final itself: its configuration is empty
+        // (§scxml-D-exitInterpreter), so nothing in `states` could name it.
+        // Before the running flag, as the end of a run is published.
+        terminalState_ = terminalState;
+
         // The running flag is the one the step recorded. A child that was
         // running then must come back running to receive its parent's events
         // (Test 192). One whose session had ended must come back ended: when
@@ -2147,11 +2162,6 @@ void StateMachine::restoreActiveStatesDirectly(const std::vector<std::string> &s
             treeMembership_.leave();
         }
         SCE_LOG_DEBUG("StateMachine::restoreActiveStatesDirectly: running restored as {}, mutex will release", running);
-
-        // An ended run comes back ended where it ended (§scxml-D-enterStates).
-        // The step records that final itself: its configuration is empty
-        // (§scxml-D-exitInterpreter), so nothing in `states` could name it.
-        terminalState_ = terminalState;
 
         // The configuration is the whole of the run state: a `<parallel>`'s
         // regions are its child states in that configuration, read by the
