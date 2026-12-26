@@ -1,13 +1,14 @@
 # A chain's site is a number, and one function answers its names (ADR 0225, D7, sixteenth amendment)
 
-No byte a codec reads or writes changes, and no verdict of a frame. The Rust backend moves; a set in which two chains
-come to one number is refused on every backend.
+No byte a codec reads or writes changes, and no verdict of a frame. The Rust and the C11 backend move; a set in which
+two chains come to one number is refused on every backend.
 
 ## Who it concerns
 
 A consumer of the Rust backend whose hook, or whose reading of a refused entry, names the fields of a `ChainSite`, or
-that makes one by hand. And a set of documents, on any backend, two of whose chains come to one number: at 100 chains
-that is one set in some 870,000.
+that makes one by hand. A consumer of the C11 backend that reads `refused.site` of a participant's read
+(`{codec}_decode_admitting`), or states a chain's rules by hand. And a set of documents, on any backend, two of whose
+chains come to one number: at 100 chains that is one set in some 870,000.
 
 ## What to do
 
@@ -22,6 +23,11 @@ that is one set in some 870,000.
 - **`ChainSiteRule::new` takes the site by value**, and `ChainSiteRule::site` answers it by value. The entry points
   that were handed `&'static ChainSite` are handed `ChainSite`: drop the `&` or the `*`.
 - **`SceCursor::refused()`** and its likes answer the site as they did, now the number.
+- **On C11**, `sce_forge_chain_site_t` is a `uint32_t`. In place of `strcmp(refused.site.codec, ..)` compare
+  `refused.site` with the header's `{CODEC}_{FIELD}_SITE`, or `switch` on it. For the names,
+  `{codec}_chain_site_name(site, &name)` answers whether the site is a chain of that codec and writes the two names, a
+  `sce_forge_chain_site_name_t`. `sce_forge_chain_site_eq` is gone: `==` says it. In `sce_forge_chain_rules_t` the
+  shift stands second, after the site.
 - **A build that generates its set one document at a time** and prints the module of shared bodies
   (`compile_rust_shared_bodies`) hands it every item of `GeneratedOutput::shared`, as before: the names of the chains
   are among them. Two of its chains of one number are refused there.

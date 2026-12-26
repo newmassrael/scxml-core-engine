@@ -775,11 +775,21 @@ typedef enum {
  * answers, the cursor left where the codec stopped. */
 typedef sce_forge_codec_status_t (*sce_forge_body_read_t)(sce_forge_cursor_t *cursor);
 
-/* The chain of a codec, by the codec's name and the chain's field (D6). */
+/* The chain an entry belongs to: the number of the chain among the chains of
+ * its document set (docs/adr/0225, D7, sixteenth amendment), which a caller
+ * compares, or matches in a `switch`, with the constant the chain's codec names
+ * it by, `<CODEC>_<FIELD>_SITE`. It is a number of its set and of nothing else:
+ * the generator refuses a set two of whose chains are one. It holds no
+ * address, and the names it stands for are the codec's
+ * `<codec>_chain_site_name`'s to say. */
+typedef uint32_t sce_forge_chain_site_t;
+
+/* The names a chain's site stands for: the document name of the codec that
+ * declares the chain, and the id of the chain's field. */
 typedef struct {
     const char *codec;
     const char *field;
-} sce_forge_chain_site_t;
+} sce_forge_chain_site_name_t;
 
 /* One identity a chain knows, whole, its mark among its bits (docs/adr/0199,
  * amendment of 2026-12-10): whether a second entry of it refuses the frame,
@@ -795,12 +805,13 @@ typedef struct {
  * table whose every identity a build leaves out (D3) is no empty array; the
  * range of the carrier an identity is read off, the bit that marks an entry
  * mandatory, the reserved value where the chain reserves one (`reserved_mask`
- * zero where it does not), and the byte a body starts at. */
+ * zero where it does not), and the byte a body starts at. The shift stands
+ * beside the site, which leaves no gap before an address. */
 typedef struct {
     sce_forge_chain_site_t site;
+    unsigned id_shift;
     const sce_forge_known_t *known;
     size_t known_len;
-    unsigned id_shift;
     uint64_t id_mask;
     uint64_t mandatory_mask;
     uint64_t reserved_mask;
@@ -860,30 +871,13 @@ static inline sce_forge_admission_t sce_forge_admission_init(const sce_forge_adm
     sce_forge_admission_t a;
     a.set = set != NULL ? set : sce_forge_admission_document();
     a.refused_any = false;
-    a.refused.site.codec = NULL;
-    a.refused.site.field = NULL;
+    a.refused.site = 0u;
     a.refused.entry = 0u;
     a.refused.identity = 0u;
     a.refused.mandatory = false;
     a.refused.why = SCE_FORGE_REFUSAL_UNKNOWN_MANDATORY;
     a.refused.body_status = SCE_FORGE_CODEC_OK;
     return a;
-}
-
-/* Whether two sites name one chain. */
-static inline bool sce_forge_chain_site_eq(sce_forge_chain_site_t a, sce_forge_chain_site_t b) {
-    size_t i = 0u;
-    while (a.codec[i] != '\0' && a.codec[i] == b.codec[i]) {
-        ++i;
-    }
-    if (a.codec[i] != b.codec[i]) {
-        return false;
-    }
-    i = 0u;
-    while (a.field[i] != '\0' && a.field[i] == b.field[i]) {
-        ++i;
-    }
-    return a.field[i] == b.field[i];
 }
 
 /* The identity, whole, of the entry whose identifier carrier is `carrier`. */
@@ -949,7 +943,7 @@ static inline sce_forge_codec_status_t sce_forge_chain_admit(sce_forge_admission
         } else {
             sce_forge_body_read_t read = rules->known[at].body;
             for (size_t b = 0u; b < set->bodies_len; ++b) {
-                if (set->bodies[b].id == id && sce_forge_chain_site_eq(set->bodies[b].site, rules->site)) {
+                if (set->bodies[b].id == id && set->bodies[b].site == rules->site) {
                     read = set->bodies[b].read;
                     break;
                 }

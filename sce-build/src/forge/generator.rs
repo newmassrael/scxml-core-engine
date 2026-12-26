@@ -30,7 +30,8 @@ mod c11_admission;
 pub(crate) use c11_admission::{
     entry_at_fn as c11_chain_entry_at_fn, entry_count_fn as c11_chain_entry_count_fn,
     entry_type as c11_chain_entry_type, kept_fn as c11_kept_fn, set_fn as c11_admission_set_fn,
-    shows_fn as c11_chain_shows_fn,
+    shows_fn as c11_chain_shows_fn, site_macro as c11_chain_site_macro,
+    site_name_fn as c11_chain_site_name_fn,
 };
 pub mod c11_scenario_table;
 mod c11_source;

@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
 //! The C11 printing of a chain that states which entries it admits and of the
-//! admission sets its document names (docs/adr/0229): the rules of each chain
+//! admission sets its document names (docs/adr/0229): the site of each chain, a
+//! constant (docs/adr/0225, D7, sixteenth amendment), the rules of each chain
 //! and the reads of the bodies a codec reads, each a function of the codec's
 //! header, the sets, the read of a participant, and the entry each kept
 //! identity's member names. The walk of the chain judges each entry it reads by
@@ -16,6 +17,7 @@ use super::c11_source::{held_entries, HeldEntries};
 use super::{
     c11_codec_prefix, c_feature_macro, codec_field_local_name, filters, ImportContext, LangCtx,
 };
+use crate::forge::chain_site;
 use crate::forge::encode_plan::EncodePlan;
 use crate::forge::model::CodecModel;
 use crate::generator::Language;
@@ -29,6 +31,19 @@ fn snake(name: &str) -> String {
 /// `codec`: `{codec}_{field}_rules`.
 pub(crate) fn rules_fn(codec: &str, field: &str) -> String {
     format!("{}_{}_rules", c11_codec_prefix(codec), snake(field))
+}
+
+/// The constant the header of the codec `codec` names the site of its chain
+/// `field` by (docs/adr/0225, D7, sixteenth amendment):
+/// `{CODEC}_{FIELD}_SITE`.
+pub(crate) fn site_macro(codec: &str, field: &str) -> String {
+    format!("{}_{}_SITE", c11_codec_prefix(codec), snake(field)).to_uppercase()
+}
+
+/// The function that answers the names the site of a chain of `codec` stands
+/// for: `{codec}_chain_site_name`.
+pub(crate) fn site_name_fn(codec: &str) -> String {
+    format!("{}_chain_site_name", c11_codec_prefix(codec))
 }
 
 /// The function that reads the body of an entry of the identity `id`, whole,
@@ -104,6 +119,50 @@ fn body_read_item(name: &str, body: &KnownBody<'_>, what: &str) -> String {
     )
 }
 
+/// The constant of the site of the chain of `plan`, a chain of `codec`: its
+/// number, cast to the runtime's type, which a `switch` takes as a label.
+fn site_item(codec: &str, plan: &ChainPlan<'_, '_>) -> String {
+    let field = &plan.field.id;
+    format!(
+        "/* The site of the chain `{field}`, a number of its set, by which a caller\n \
+          * names the chain of a refused entry (docs/adr/0199, D6; docs/adr/0225, D7,\n \
+          * sixteenth amendment). */\n\
+         #define {name} ((sce_forge_chain_site_t){number}u)\n",
+        name = site_macro(codec, field),
+        number = chain_site::literal(chain_site::number(codec, field)),
+    )
+}
+
+/// The function of the header of `codec` that answers the names the site of
+/// each of its `chains` stands for. A comparison for each: a header holds the
+/// few chains of one codec, and an image that calls it nowhere holds no name.
+fn site_name_item(codec: &str, chains: &[ChainPlan<'_, '_>]) -> String {
+    let answers: String = chains
+        .iter()
+        .map(|plan| {
+            let field = &plan.field.id;
+            format!(
+                "    if (site == {site}) {{\n        \
+                     name->codec = \"{codec}\";\n        \
+                     name->field = \"{field}\";\n        \
+                     return true;\n    \
+                 }}\n",
+                site = site_macro(codec, field),
+            )
+        })
+        .collect();
+    format!(
+        "/* The names the chain `site` stands for, written to `*name` where it is a\n \
+          * chain of this codec; whether it is (docs/adr/0225, D7, sixteenth\n \
+          * amendment). */\n\
+         static inline bool {name}(sce_forge_chain_site_t site, sce_forge_chain_site_name_t *name) {{\n\
+         {answers}    \
+             return false;\n\
+         }}\n",
+        name = site_name_fn(codec),
+    )
+}
+
 /// The rules of the chain of `plan`, a function of the header of `codec`.
 fn rules_item(codec: &str, plan: &ChainPlan<'_, '_>) -> String {
     let field = &plan.field.id;
@@ -140,10 +199,10 @@ fn rules_item(codec: &str, plan: &ChainPlan<'_, '_>) -> String {
          {known}        {{UINT64_MAX, false, NULL}},\n    \
              }};\n    \
              static const sce_forge_chain_rules_t rules = {{\n        \
-                 {{\"{codec}\", \"{field}\"}},\n        \
+                 {site},\n        \
+                 {id_shift}u,\n        \
                  known,\n        \
                  (sizeof known / sizeof known[0]) - 1u,\n        \
-                 {id_shift}u,\n        \
                  {id_mask:#x}u,\n        \
                  {mandatory_mask:#x}u,\n        \
                  {reserved_mask:#x}u,\n        \
@@ -154,6 +213,7 @@ fn rules_item(codec: &str, plan: &ChainPlan<'_, '_>) -> String {
          }}\n",
         carrier = plan.spans.carrier,
         name = rules_fn(codec, field),
+        site = site_macro(codec, field),
         id_shift = plan.spans.id_shift,
         id_mask = plan.spans.id_mask,
         mandatory_mask = plan.mandatory_mask(),
@@ -178,8 +238,8 @@ fn set_item(codec: &str, set: &SetPlan<'_, '_>) -> String {
         ));
         reads.push('\n');
         bodies.push_str(&format!(
-            "        {{{{\"{codec}\", \"{chain}\"}}, {id:#x}u, \"{document}\", {name}}},\n",
-            chain = body.chain,
+            "        {{{site}, {id:#x}u, \"{document}\", {name}}},\n",
+            site = site_macro(codec, body.chain),
             id = body.body.id,
             document = body.body.codec.document_name,
         ));
@@ -222,12 +282,16 @@ fn set_item(codec: &str, set: &SetPlan<'_, '_>) -> String {
 
 /// What a C11 header of `m` declares before its decode for the chains of
 /// `m` that state which entries they admit and the sets its document names
-/// (docs/adr/0229): the read of each body a codec of the document reads, the
-/// rules of each chain and each set. Empty where it states none.
+/// (docs/adr/0229): the site of each chain, the function that answers the names
+/// the sites stand for, the read of each body a codec of the document reads,
+/// the rules of each chain and each set. Empty where it states none.
 pub(super) fn items(m: &CodecModel, imports: &[ImportContext]) -> String {
     let chains = chain_plans(m, imports);
     let sets = set_plans(m, imports, &chains);
-    let mut out = Vec::new();
+    let mut out: Vec<String> = chains.iter().map(|plan| site_item(&m.name, plan)).collect();
+    if !chains.is_empty() {
+        out.push(site_name_item(&m.name, &chains));
+    }
     for plan in &chains {
         for body in &plan.bodies {
             out.push(body_read_item(

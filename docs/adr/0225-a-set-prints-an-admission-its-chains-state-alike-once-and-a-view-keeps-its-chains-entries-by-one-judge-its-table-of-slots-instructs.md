@@ -1449,8 +1449,12 @@ and a hook asks it one question, which chain this is.
   an address's, so a field that brings an address back does not compile, for every rule of every generated codec. On a
   target whose addresses are 4 bytes wide the alignment of a number is an address's, so there the assertion says
   nothing; the rule is one source on every target, so a target of 64 bits holds it for all.
-- **Which backends.** Rust. C11 and C++ hold the two texts of each chain in the rules of the chain as well, and take the
-  number by a change of their own. Go, Kotlin, Python and Swift keep the two names: no loader writes their constants.
+- **Which backends.** Rust, and C11, whose chains' rules and sets' bodies held the two texts by address too. There a
+  site is a `uint32_t` (`sce_forge_chain_site_t`), the header of the codec names it by a macro,
+  `{CODEC}_{FIELD}_SITE`, which a `switch` takes as a label, and `{codec}_chain_site_name` answers the names of the
+  chains of that codec: a C11 set has no module of its own, and a header holds the few chains of one codec, so it
+  compares the site with each. C++ holds the texts in the rules as well, and takes the number by a change of its own.
+  Go, Kotlin, Python and Swift keep the two names: no loader writes their constants.
 
 The site was a number once before in this ADR's reasons (docs/adr/0199, D6), and refused: a small integer is not unique
 across codecs generated apart, and a digest is an identity only with a probability. Both hold, and the second is why the

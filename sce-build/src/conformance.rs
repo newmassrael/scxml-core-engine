@@ -4899,6 +4899,17 @@ struct AdmissionSpelling {
     entries: EntryReader,
     shows: fn(&str, &str) -> String,
     kept: fn(&str, &str) -> String,
+    site: Option<SiteSpelling>,
+}
+
+/// How a backend whose site of a chain is a number (docs/adr/0225, D7, sixteenth
+/// amendment) names the chain of a refused entry: the constant of the chain,
+/// by its codec and its field, and the function of the codec that answers the
+/// two names the number stands for. A backend whose site is the two names has
+/// neither, and its harness compares the names.
+struct SiteSpelling {
+    constant: fn(&str, &str) -> String,
+    names: fn(&str) -> String,
 }
 
 /// What reads the entries of a chain a value holds ([`AdmissionSpelling`]),
@@ -4930,7 +4941,8 @@ const ADMISSION_REFUSALS: [&str; 5] = [
 fn admission_spelling(language: Language) -> Option<AdmissionSpelling> {
     use crate::forge::generator::{
         c11_admission_set_fn, c11_chain_entry_at_fn, c11_chain_entry_count_fn,
-        c11_chain_entry_type, c11_chain_shows_fn, c11_kept_fn, cpp_admission_set_fn,
+        c11_chain_entry_type, c11_chain_shows_fn, c11_chain_site_macro, c11_chain_site_name_fn,
+        c11_kept_fn, cpp_admission_set_fn,
         cpp_chain_entries_fn, cpp_chain_shows_fn, cpp_kept_fn, go_admission_set_fn,
         go_chain_entries_fn, go_chain_shows_fn, go_kept_fn, kotlin_admission_set_val,
         kotlin_chain_entries_fn, kotlin_chain_shows_fn, kotlin_kept_fn, python_admission_set_const,
@@ -4949,6 +4961,10 @@ fn admission_spelling(language: Language) -> Option<AdmissionSpelling> {
             },
             shows: c11_chain_shows_fn,
             kept: c11_kept_fn,
+            site: Some(SiteSpelling {
+                constant: c11_chain_site_macro,
+                names: c11_chain_site_name_fn,
+            }),
         }),
         // The C++ fragment names the codec's struct `AdmittedCodec`; a set is
         // a static member of it, handed by address.
@@ -4965,6 +4981,7 @@ fn admission_spelling(language: Language) -> Option<AdmissionSpelling> {
             entries: EntryReader::Together(|_, chain| cpp_chain_entries_fn(chain)),
             shows: |_, chain| cpp_chain_shows_fn(chain),
             kept: |_, keep| cpp_kept_fn(keep),
+            site: None,
         }),
         // The Go fragment names the codec's package by the fixture's name; a
         // set and whether the read shows an entry are functions of it, the
@@ -4982,6 +4999,7 @@ fn admission_spelling(language: Language) -> Option<AdmissionSpelling> {
             entries: EntryReader::Together(|_, chain| go_chain_entries_fn(chain)),
             shows: |codec, chain| format!("{codec}.{}", go_chain_shows_fn(chain)),
             kept: |_, keep| go_kept_fn(keep),
+            site: None,
         }),
         // The Kotlin fragment names the codec by its class; a set and whether
         // the read shows an entry are members of its companion, the entries
@@ -5011,6 +5029,7 @@ fn admission_spelling(language: Language) -> Option<AdmissionSpelling> {
                 )
             },
             kept: |_, keep| kotlin_kept_fn(keep),
+            site: None,
         }),
         // The Swift fragment names the codec by its struct; a set and whether
         // the read shows an entry are static members of it, the entries and a
@@ -5040,6 +5059,7 @@ fn admission_spelling(language: Language) -> Option<AdmissionSpelling> {
                 )
             },
             kept: |_, keep| swift_kept_fn(keep),
+            site: None,
         }),
         // The Python fragment names the codec's module by the fixture's name;
         // a set and whether the read shows an entry are a constant and a
@@ -5059,6 +5079,7 @@ fn admission_spelling(language: Language) -> Option<AdmissionSpelling> {
             entries: EntryReader::Together(|_, chain| python_chain_entries_fn(chain)),
             shows: |codec, chain| format!("{codec}.{}", python_chain_shows_fn(chain)),
             kept: |_, keep| python_kept_fn(keep),
+            site: None,
         }),
         Language::Rust => None,
     }
@@ -5173,9 +5194,16 @@ fn admission_verdict(
                      for (docs/adr/0199, D5)"
                 ));
             }
+            let (codec, chain) = (text("codec")?, text("chain")?);
             serde_json::json!({
-                "codec": text("codec")?,
-                "chain": text("chain")?,
+                "codec": codec,
+                "chain": chain,
+                "site": spelling.site.as_ref().map(|site| {
+                    serde_json::json!({
+                        "constant": (site.constant)(codec, chain),
+                        "names": (site.names)(codec),
+                    })
+                }),
                 "entry": number("entry")?,
                 "identity": number("identity")?,
                 "mandatory": refusal
@@ -7311,6 +7339,10 @@ mod tests {
             serde_json::json!({
                 "codec": "codec_admission_push",
                 "chain": "extensions",
+                "site": {
+                    "constant": "CODEC_ADMISSION_PUSH_EXTENSIONS_SITE",
+                    "names": "codec_admission_push_chain_site_name",
+                },
                 "entry": 1,
                 "identity": 67,
                 "mandatory": false,

@@ -314,8 +314,10 @@ static void test_{{ f.name }}(void) {
 {# A participant's read of each frame a codec whose chains state which entries
    they admit is stated with (docs/adr/0173 decision 5, docs/adr/0229), by the
    document's own rules (`NULL`) and by each set the document names: the read
-   refuses the entry the independent model refuses, by its chain, its place,
-   its identity, its mark and why, or reads the frame and shows of each of the
+   refuses the entry the independent model refuses, by its chain, whose site
+   is a constant of its codec that stands for the two names (docs/adr/0225, D7,
+   sixteenth amendment), by its place, its identity, its mark and why, or reads
+   the frame and shows of each of the
    codec's own chains the entries the model shows, and keeps in each kept
    identity's member the entry the model keeps there. The values are static, as
    a struct that holds a large array is too large for a stack. #}
@@ -333,9 +335,12 @@ static void test_{{ f.name }}(void) {
             const sce_forge_codec_status_t admission_st =
                 {{ f.name }}_decode_admitting(&admission_cursor, &admitted, {{ v.symbol }}, &refused);
 {% if v.refused %}
-            if (admission_st != SCE_FORGE_CODEC_CHAIN_ENTRY_REFUSED || refused.site.codec == NULL ||
-                strcmp(refused.site.codec, "{{ v.refused.codec }}") != 0 ||
-                strcmp(refused.site.field, "{{ v.refused.chain }}") != 0 || refused.entry != {{ v.refused.entry }}u ||
+            sce_forge_chain_site_name_t refused_name = {"", ""};
+            if (admission_st != SCE_FORGE_CODEC_CHAIN_ENTRY_REFUSED || refused.site != {{ v.refused.site.constant }} ||
+                {{ v.refused.site.names }}(refused.site ^ 1u, &refused_name) ||
+                !{{ v.refused.site.names }}(refused.site, &refused_name) ||
+                strcmp(refused_name.codec, "{{ v.refused.codec }}") != 0 ||
+                strcmp(refused_name.field, "{{ v.refused.chain }}") != 0 || refused.entry != {{ v.refused.entry }}u ||
                 refused.identity != {{ v.refused.identity }}u ||
                 refused.mandatory != {{ "true" if v.refused.mandatory else "false" }} ||
                 refused.why != {{ v.refused.why_symbol }}) {
