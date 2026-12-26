@@ -44,6 +44,7 @@ WORD = re.compile(
       | \d\w*+(?:\.\d\w*+)?
       | [A-Za-z_]\w*+
       | ::
+      | \.\.[.=]?
       | /\*
       | \S
     )
@@ -631,13 +632,14 @@ class Crate:
 
 
 # What a word may hold that reads like something else: a comment in a comment, a quote and a bracket in a literal, a
-# lifetime, a name spelled like a keyword, and a last line that is a comment.
+# lifetime, a name spelled like a keyword, a range, which reaches nothing through a value, and a last line that is a
+# comment.
 CASE = """// crate::a
-/* crate::b /* 'c " */ { */ fn r#type<'a>(x: &'a str) -> f64 { f('"', '\\'', b'{', b"\\"}", r##"}"# ("##); 1.5e3 }
+/* crate::b /* 'c " */ { */ fn r#type<'a>(x: &'a str) -> f64 { f('"', '\\'', b'{', b"\\"}", r##"}"# ("##); 1.5e3..=d::e }
 #[path = "a.rs"] mod d; // crate::e"""
 CASE_WORDS = ["fn", "type", "<", "'a", ">", "(", "x", ":", "&", "'a", "str", ")", "-", ">", "f64", "{", "f", "(",
-              "'\"'", ",", "'\\''", ",", "b'{'", ",", 'b"\\"}"', ",", 'r##"}"# ("##', ")", ";", "1.5e3", "}",
-              "#", "[", "path", "=", '"a.rs"', "]", "mod", "d", ";"]
+              "'\"'", ",", "'\\''", ",", "b'{'", ",", 'b"\\"}"', ",", 'r##"}"# ("##', ")", ";", "1.5e3", "..=",
+              "d", "::", "e", "}", "#", "[", "path", "=", '"a.rs"', "]", "mod", "d", ";"]
 # What the expression cannot follow is said and never read as something else.
 CASE_REFUSED = {
     "a comment nothing closes": "fn a() {} /* b",

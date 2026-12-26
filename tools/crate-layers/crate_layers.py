@@ -422,6 +422,7 @@ CASES = {
         fn by_import() { use crate::high::{deep::{self, Grouped}, Renamed as R}; deep::through(); R::new(); }
         fn by_root() { crate::Way::open(); }
         fn by_macro() { println!("{}", crate::high::IN_MACRO); }
+        fn by_range() { let _ = 0..crate::high::by_path(); Kept { shut: 0, ..crate::high::Renamed::new() } }
         fn links() { sce_far::called(Vec::<u8>::new() as ::sce_far::Rooted); }
         #[cfg(test)]
         mod tests { use crate::high::Tested; fn uses() { sce_far::tested(); } }
@@ -510,6 +511,8 @@ def self_test():
             ("by_import", "crate::high::deep::through", False),
             ("by_root", "crate::high::Door", False),
             ("by_macro", "crate::high::IN_MACRO", False),
+            ("by_range", "crate::high::by_path", False),
+            ("by_range", "crate::high::Renamed", False),
             (None, "crate::high::Tested", True),
             ("Kept", "crate::high::Kept", False),
             ("Shut", "crate::high::Shut", False),
