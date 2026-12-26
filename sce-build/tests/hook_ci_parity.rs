@@ -829,6 +829,12 @@ fn the_test_profile_keeps_debug_assertions_on() {
 /// package or for a whole profile changes what each of the two costs. So the
 /// levels of the profiles are held beside the tables, and none is stated for
 /// what runs while a build runs (`build-override`).
+///
+/// What is stated there is that it has no debug information, which cargo takes
+/// where nothing is stated only while no crate of a build script is shared with
+/// the target. The generator is linked by build scripts, so without the
+/// statement it is compiled again wherever a command shares another crate
+/// (`docs/adr/0196`, the amendment of 2026-12-26 on that table).
 #[test]
 fn every_package_of_the_generator_is_built_alike() {
     let workspace: toml::Table = read("Cargo.toml").parse().expect("Cargo.toml is TOML");
@@ -874,7 +880,11 @@ fn every_package_of_the_generator_is_built_alike() {
             .and_then(|table| table.get(key))
             .cloned()
     };
-    for (profile, level) in [("dev", None), ("test", Some(toml::Value::Integer(1)))] {
+    let without_debug: toml::Value = toml::Value::Table(expected);
+    for (profile, level, of_a_build) in [
+        ("dev", None, Some(without_debug)),
+        ("test", Some(toml::Value::Integer(1)), None),
+    ] {
         assert_eq!(
             of_profile(profile, "opt-level"),
             level,
@@ -884,10 +894,12 @@ fn every_package_of_the_generator_is_built_alike() {
         );
         assert_eq!(
             of_profile(profile, "build-override"),
-            None,
+            of_a_build,
             "[profile.{profile}.build-override] moves what a build script is compiled by, the \
-             generator among it, which cargo compiles at level 0 where nothing is stated \
-             (docs/adr/0245, the amendment of 2026-12-26)"
+             generator among it: the dev profile states that it has no debug information, so that \
+             every command finds the same crate (docs/adr/0196, the amendment of 2026-12-26 on \
+             this table), and no level, which cargo takes as 0 (docs/adr/0245, the amendment of \
+             2026-12-26); the test profile inherits both"
         );
     }
 }

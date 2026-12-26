@@ -1083,6 +1083,13 @@ PEAK_MEASURED: dict[str, str] = {
 # the features the others name, and for a test, which turns on what the
 # `[dev-dependencies]` ask for as `--examples` and `--all-targets` do.
 #
+# And only where the root manifest says what debug information the crates of a
+# build script have (`[profile.dev.build-override]`). Where it does not, cargo
+# gives them none unless the same command runs a build script for the target as
+# well, and the commands after the first do so for crates the first does not
+# compile. On 2026-12-26 they resolved the same features and the second built
+# the generator again, for another 242 s of one core.
+#
 # A command that asks for anything but named tests is read as one that checks
 # the generator, since the generator is a member of the workspace.
 (GENERATOR_HOME,) = BUILT_INPUTS["sce-codegen"][1]
@@ -1109,11 +1116,22 @@ def generators_packages(crates) -> list[str]:
                   if c == GENERATOR_HOME or c.startswith(f"{GENERATOR_HOME}/"))
 
 
-def generator_build_beside_its_check(repo_root: Path, text: str) -> list[str]:
+def states_debug_of_a_build(manifest: str) -> bool:
+    """Whether the root manifest `manifest` says what debug information a
+    build script and the crates it links are built with."""
+    table = re.search(r"^\[profile\.dev\.build-override\][ \t]*\n((?:(?!\[).*\n?)*)",
+                      manifest, re.M)
+    return table is not None and re.search(
+        r"^debug[ \t]*=", table.group(1), re.M) is not None
+
+
+def generator_build_beside_its_check(
+        repo_root: Path, text: str, manifest: str | None = None) -> list[str]:
     """Why the cargo commands of the shell script `text` can build the
     generator's library while they check it, or build it twice, a sentence
     each; empty when the first of them builds it and checks no crate of it and
-    the others find that build ("What stands beside the generator's build")."""
+    the others find that build ("What stands beside the generator's build").
+    `manifest` is the text read for the workspace's own manifest."""
     commands = [
         (found.group("kind"), found.group("args").split())
         for found in trigger_globs._CARGO_COMMAND.finditer(shell_code(text))]
@@ -1133,6 +1151,13 @@ def generator_build_beside_its_check(repo_root: Path, text: str) -> list[str]:
                 f"`cargo check --workspace` of named test targets alone, so it "
                 f"is one that checks the generator beside its build"]
     failures = []
+    if manifest is None:
+        manifest = (repo_root / "Cargo.toml").read_text(encoding="utf-8")
+    if not states_debug_of_a_build(manifest):
+        failures.append(
+            "Cargo.toml does not state `debug` in [profile.dev.build-override], "
+            "so cargo names the crates of a build script by what else a command "
+            "asks for, and the commands after the first build the generator again")
     for other_kind, other in commands[1:]:
         theirs = [other[at + 1:at + 2] for at, word in enumerate(other)
                   if word == "--features"]
@@ -16897,6 +16922,18 @@ def self_test(repo_root: Path) -> int:
         if bool(said) != (want is not None) or want and want not in " ".join(said):
             failures.append(f"built-before-checked: {script!r} gave {said}, and "
                             f"{want!r} was to be told")
+    # A manifest with no such table, with one that says something else, and with
+    # `debug` in the table after it, which is another table's.
+    for manifest, stated in (
+            ("[profile.dev]\ndebug = false\n", False),
+            ("[profile.dev.build-override]\nopt-level = 0\n\n"
+             "[profile.dev.package.sce-build]\ndebug = false\n", False),
+            ("[profile.dev.build-override]\n# why\n# debug = true\n", False),
+            ("[profile.dev.build-override]\n# why\ndebug = false\n", True)):
+        said = generator_build_beside_its_check(repo_root, compile_script, manifest)
+        if bool(said) == stated or not stated and "does not state" not in said[0]:
+            failures.append(f"built-before-checked: the manifest {manifest!r} "
+                            f"gave {said}")
 
     # the-embed-stamp's-gate-is-keyed-on-what-its-program-reads.
     # `embed-manifest-stamp` is keyed on what `scripts/embed_manifest.py`

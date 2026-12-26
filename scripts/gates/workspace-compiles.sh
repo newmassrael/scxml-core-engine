@@ -27,12 +27,15 @@
 # THE FIRST ASKS FOR ONE TEST, OF A CRATE WHOSE BUILD SCRIPT LINKS THE GENERATOR.
 # Cargo builds the generator for that build script, and nothing the test is
 # compiled with is a crate of the generator, so no check of it can start. The
-# build is the one the other commands look for, since cargo resolves the
-# features of the crates it is made of alike: from the same packages, all of
+# build is the one the other commands look for, for two reasons. Cargo resolves
+# the features of the crates it is made of alike: from the same packages, all of
 # them, from the same features, and with what the dev-dependencies ask for,
-# which a test turns on. `generator_build_beside_its_check` in
-# tools/git-hooks/gate_registry.py holds the script to each of these, and its
-# self-test runs at the commit. Any test of such a crate would do. This one's
+# which a test turns on. And the root manifest states the debug information of
+# what a build script links, which cargo would otherwise decide by what else the
+# command compiles: the second built the generator again until it did
+# (docs/adr/0196, the amendment of 2026-12-26 on that table).
+# `generator_build_beside_its_check` in tools/git-hooks/gate_registry.py holds
+# the script to each of these, and its self-test runs at the commit. Any test of such a crate would do. This one's
 # crate is the smallest of them: it depends on the runtime alone.
 #
 # The second asks for the examples as well, and not for their own sake: cargo

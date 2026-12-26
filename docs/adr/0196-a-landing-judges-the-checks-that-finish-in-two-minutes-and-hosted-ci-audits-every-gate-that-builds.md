@@ -476,6 +476,60 @@ written. The 695 s above is what the next one is set beside.
 is no reason to let it stand beside its check again: both then spend their time in the same front end, so their peaks
 come closer together, about 11.9 GB for the two, and any third compile beside them has 1.4 GB left.
 
+## Amendment, 2026-12-26: what a build script links has one form, and the root manifest states it
+
+The amendment above says that the second and the third command find the generator built, because the features of the
+crates it is made of are resolved from what is the same in all three. The features are the same and the second command
+built it again. The unit's program (`scripts/measure_compile_peaks.py`) read the three commands from an empty target
+directory with the generator in no compile cache, on six compiles at once:
+
+| command | took, s | processor time, s | the generator |
+|---|---|---|---|
+| first | 284 | 458 | built, from 65 to 248 |
+| second | 575 | 1,525 | built again, from 40 to 282, 235 s of processor time; checked beside it, from 129 to 248 |
+| third | 448 | 1,404 | checked with its tests |
+
+The second build held up all that waits for it, the trees of the build scripts and the crates that compile them, and it
+stood beside the check of the generator, 11,548 MB together. That is the meeting the command of its own was to prevent.
+
+**Why.** Cargo compiles the crates of a build script without debug information "when possible" (its reference, the
+default of `build-override`). It is possible where the command does not also compile the crate for the target. The
+run of a build script counts as such a crate: where the target needs `proc-macro2` as well, with the same features, the
+two sides share one run of its build script, and that run is the target's, with debug information. The setting is part
+of what a crate is named by, and the names of the crates it links are part of its own. So one shared run renames every
+crate above it on the build script's side, the generator last. The first command compiles nothing for the target that
+needs `proc-macro2` or `crc32fast`, and the second does. This is read off the sources of the pinned cargo
+(`rebuild_unit_graph_shared`) and agrees with what the second command compiled again. Of 194 crates without a build
+script of their own that the first had built it built 50 again. Each of the 50 links a crate that has a build script,
+and every crate that links `proc-macro2` is among them.
+
+**So the root manifest states it:** `[profile.dev.build-override]` has `debug = false`. That is the value cargo took
+already wherever nothing was shared, so the crates compiled that way keep their names and what a compile cache holds of
+them. No other command names them otherwise now: a check of one package, a lint of the workspace and a run of the
+goldens in the dev profile find the same generator wherever they resolve the same features for it.
+
+The registry's self-test holds the statement beside the other conditions of the first command, and
+`every_package_of_the_generator_is_built_alike` holds the table to this one line. It states no level (ADR 0245).
+
+**What it costs.** A crate that a build in the dev profile needs on both sides was compiled once and is compiled twice
+where it was shared, and a build script that runs for both sides runs twice. `cargo build` of `sce-codegen` has up to
+33 such crates, `syn`, `regex` and `sha2` with what they link the larger of them. A check and a lint compile a crate for the
+target in another form in any case, so they lose the shared runs alone: that of the parser's C sources and of the
+SQLite library are the long ones. The tests, whose crates are at level 1 for the target and at 0 for a build script,
+shared nothing before.
+
+**What was not taken.**
+
+- **Debug information on both sides,** which would give one form too and keep the sharing. Every crate of a build script
+  would then be compiled with it, and each of the ten build scripts that link the generator would link it.
+- **A first command that compiles for the target what the second does.** That is the second command, and the check of
+  the generator beside its build with it.
+- **One resolution of features for every command** (`resolver.feature-unification`). It is not stable in the pinned
+  cargo, and features were not what differed.
+
+Not measured when this was written: the three commands with the statement. The second is expected to end where the
+trees of the build scripts and the check of `sce-rust-tests` do, about 240 s sooner.
+
 ## Amendment, 2026-12-26: the goldens are judged in the profile `dev`
 
 `forge-goldens` ran its test in the profile every test of the workspace has, `test`, for which the root manifest asks
