@@ -17,7 +17,7 @@
 //! - [`Declaration`]: what the deployment declares, as the root states it;
 //! - [`configuration`]: what belongs to the one place the process runs in, read from one file;
 //! - [`SeamWorld`]: what a deployment implements below a seam;
-//! - [`failpoints`] (the feature of that name): the points a test stops a server at.
+//! - `failpoints` (the feature of that name): the points a test stops a server at.
 
 #![forbid(unsafe_code)]
 

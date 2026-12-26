@@ -4432,7 +4432,7 @@ impl ValueStore for SqliteStore {
         }))
     }
 
-    /// One read ([`ReadTransaction`]), so every head, the session's version and the rows are of one
+    /// One read transaction, so every head, the session's version and the rows are of one
     /// commit.
     fn owed_together(
         &self,
