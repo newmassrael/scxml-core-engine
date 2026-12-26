@@ -526,6 +526,11 @@ const REFUSALS: &[(&str, DiagnosticCode, Option<&str>)] = &[
         DiagnosticCode::ValidationAttributeRuleViolated,
         Some("float32"),
     ),
+    (
+        "refused_port_type_map_parameter_regexp.scxml",
+        DiagnosticCode::ValidationAttributeRuleViolated,
+        Some("regexp[16]"),
+    ),
     // §11.4: the template.
     (
         "refused_template_no_type.scxml",
@@ -793,6 +798,11 @@ const REFUSALS: &[(&str, DiagnosticCode, Option<&str>)] = &[
         "refused_suite_parameter_float.scxml",
         DiagnosticCode::ValidationAttributeRuleViolated,
         Some("float32"),
+    ),
+    (
+        "refused_suite_parameter_regexp.scxml",
+        DiagnosticCode::ValidationAttributeRuleViolated,
+        Some("regexp[16]"),
     ),
     (
         "refused_suite_parameter_twice.scxml",
