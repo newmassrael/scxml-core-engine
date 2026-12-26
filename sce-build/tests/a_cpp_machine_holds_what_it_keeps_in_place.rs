@@ -437,13 +437,17 @@ int main() {
 /// convert to.
 #[test]
 fn a_machine_holds_what_it_keeps_in_its_own_object() {
-    let Some(compiler) = toolchain::locate("g++") else {
-        toolchain::skipped("a_machine_holds_what_it_keeps_in_its_own_object: g++ not on PATH");
+    let (Some(compiler), Some(ar)) = (toolchain::locate("g++"), toolchain::locate("ar")) else {
+        toolchain::skipped("a_machine_holds_what_it_keeps_in_its_own_object: no g++ or no ar");
         return;
     };
     let documents = tempfile::tempdir().expect("a scratch directory");
     let out = tempfile::tempdir().expect("a directory to generate into");
     generate(documents.path(), out.path());
+    // The machine sends an event with parameters, whose data a member of the engine's
+    // compiled base writes.
+    let flags = ["-std=c++17".to_string()];
+    let base = common::cpp_engine::compiled_base(&compiler, &ar, &flags, out.path());
     let unit = out.path().join("program.cpp");
     std::fs::write(&unit, PROGRAM).expect("write the unit");
     let program = out.path().join("program");
@@ -456,13 +460,15 @@ fn a_machine_holds_what_it_keeps_in_its_own_object() {
         .arg("-I")
         .arg(out.path())
         .arg(&unit)
+        .arg(&base)
+        .arg("-pthread")
         .arg("-o")
         .arg(&program)
         .output()
         .expect("run the compiler");
     assert!(
         built.status.success(),
-        "the unit compiles against the generated files:\n{}",
+        "the unit compiles against the generated files and links:\n{}",
         String::from_utf8_lossy(&built.stderr)
     );
     let ran = Command::new(&program).output().expect("run the program");

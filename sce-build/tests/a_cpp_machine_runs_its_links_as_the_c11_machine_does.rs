@@ -289,11 +289,11 @@ fn a_generated_link_machine_reaches_sce_s_headers_and_the_standard_library_s_alo
 
 /// Each C++ driver compiles against the generation of its machine, optimized as
 /// a ctest's build is, links with nothing beside the standard library, the
-/// engine's compiled base ([`compiled_base`]) and the hosted atomics
-/// ([`hosted_atomics`]), as a deployment links it (docs/adr/0233, D1), and runs to the end the C11 lane's test of the same
-/// documents holds the machine to (Acceptance 5). The optimizer's analysis
-/// gives the warnings only it can (`-Wmaybe-uninitialized`). Red if the
-/// template spells a member a driver reaches (`openLinkKept`, `receiveStream`,
+/// engine's compiled base ([`common::cpp_engine::compiled_base`]) and the hosted
+/// atomics ([`hosted_atomics`]), as a deployment links it (docs/adr/0233, D1),
+/// and runs to the end the C11 lane's test of the same documents holds the
+/// machine to (Acceptance 5). The optimizer's analysis gives the warnings only
+/// it can (`-Wmaybe-uninitialized`). Red if the template spells a member a driver reaches (`openLinkKept`, `receiveStream`,
 /// `postKept`, the sender's signature, the link's `pump`) another way, a line
 /// of the generation or of the compiled base warns, the machine calls a function
 /// neither the headers nor the compiled base define, or a check of the driver
@@ -314,7 +314,9 @@ fn each_cpp_link_driver_runs_its_generated_machine() {
     };
     let built = tempfile::tempdir().expect("a directory to build into");
     let atomics = hosted_atomics(&cc, built.path());
-    let base = compiled_base(&compiler, &ar, built.path());
+    let mut base_flags = flags();
+    base_flags.push(OPTIMIZATION.to_string());
+    let base = common::cpp_engine::compiled_base(&compiler, &ar, &base_flags, built.path());
     let mut refused = Vec::new();
     for (documents, driver) in DRIVEN {
         let out = generate(documents, "cpp");
@@ -404,103 +406,6 @@ fn hosted_atomics(cc: &Path, into: &Path) -> PathBuf {
         String::from_utf8_lossy(&output.stderr)
     );
     object
-}
-
-/// The headers `sce_base` includes in every unit it compiles
-/// (`sce/CMakeLists.txt`), each under `sce/include`.
-const BASE_FORCED: &[&str] = &["common/ExternTemplates.h", "common/DisableStdOut.h"];
-
-/// The sources of the engine's compiled base: `SCE_BASE_SOURCES` of
-/// `sce/sce_base_sources.cmake`, the one list every build of it reads, each a
-/// path under `sce/`.
-fn base_sources() -> Vec<PathBuf> {
-    let list = std::fs::read_to_string(repository().join("sce/sce_base_sources.cmake"))
-        .expect("read the list of the compiled base");
-    let code = common::cmake_text::cmake_code(&list);
-    let (_, set) = code
-        .split_once("set(SCE_BASE_SOURCES")
-        .expect("sce/sce_base_sources.cmake sets SCE_BASE_SOURCES");
-    let (entries, _) = set
-        .split_once(')')
-        .expect("the set of SCE_BASE_SOURCES ends");
-    let sources: Vec<PathBuf> = entries
-        .split_whitespace()
-        .map(|entry| repository().join("sce").join(entry))
-        .collect();
-    assert!(
-        !sources.is_empty(),
-        "sce/sce_base_sources.cmake lists no source in SCE_BASE_SOURCES"
-    );
-    sources
-}
-
-/// The engine's compiled base as a deployment links it (docs/adr/0233, D1):
-/// every source of [`base_sources`] and the XML reader `sce_base` compiles
-/// in, each compiled by `compiler` with the flags every compile here is given,
-/// the include directories of `sce_base` and the headers it includes in every
-/// unit ([`BASE_FORCED`]), and archived by `ar` into `into`, so a link takes
-/// the members its machine calls, as it takes them from `sce_base`: the
-/// archive's path. Panics, naming each, when a source does not compile.
-fn compiled_base(compiler: &Path, ar: &Path, into: &Path) -> PathBuf {
-    let root = repository();
-    let mut sources = base_sources();
-    sources.push(common::third_party::third_party_dir("pugixml").join("src/pugixml.cpp"));
-    let includes: Vec<PathBuf> = common::cpp_engine::engine_include_dirs()
-        .into_iter()
-        .chain([
-            root.join("sce/include/common"),
-            root.join("sce/include/scripting"),
-        ])
-        .collect();
-    let mut objects = Vec::new();
-    let mut refused = Vec::new();
-    for (at, source) in sources.iter().enumerate() {
-        let object = into.join(format!("base_{at}.o"));
-        let mut command = Command::new(compiler);
-        command.args(flags());
-        for include in &includes {
-            command.arg("-I").arg(include);
-        }
-        for forced in BASE_FORCED {
-            command
-                .arg("-include")
-                .arg(root.join("sce/include").join(forced));
-        }
-        let output = command
-            .arg(source)
-            .arg(OPTIMIZATION)
-            .args(["-c", "-o"])
-            .arg(&object)
-            .output()
-            .expect("run the compiler");
-        if output.status.success() {
-            objects.push(object);
-        } else {
-            refused.push(format!(
-                "{}:\n{}",
-                source.display(),
-                String::from_utf8_lossy(&output.stderr)
-            ));
-        }
-    }
-    assert!(
-        refused.is_empty(),
-        "a source of the engine's compiled base does not compile:\n{}",
-        refused.join("\n")
-    );
-    let archive = into.join("libsce_base.a");
-    let output = Command::new(ar)
-        .arg("rcs")
-        .arg(&archive)
-        .args(&objects)
-        .output()
-        .expect("run ar");
-    assert!(
-        output.status.success(),
-        "ar does not archive the compiled base:\n{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    archive
 }
 
 /// What makes `compiler` print every inline function of a unit, so the
