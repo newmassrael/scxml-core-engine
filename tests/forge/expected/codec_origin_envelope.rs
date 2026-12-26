@@ -237,7 +237,7 @@ impl<S: CodecOriginEnvelopeStorage> CodecOriginEnvelopeIn<S> {
             }
             let _n = _len as usize;
             let raw = cursor.take_slice(_n);
-            cursor.settle(core::str::from_utf8(raw).map_err(|_| CodecError::InvalidUtf8))
+            cursor.settle(::sce_forge_runtime::codec::text_of(raw))
         };
         let note = cursor.settle(::sce_forge_runtime::codec::Bounded::new(::sce_forge_runtime::codec::FrameText::new(note)).ok_or(CodecError::LengthOutOfRange));
         let note = cursor.hold(note.store::<S, CodecOriginEnvelopeNoteField>());

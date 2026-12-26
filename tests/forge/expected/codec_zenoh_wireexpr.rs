@@ -226,7 +226,7 @@ impl<S: CodecZenohWireexprStorage> CodecZenohWireexprIn<S> {
             }
             let _n = _len as usize;
             let raw = cursor.take_slice(_n);
-            Some(cursor.settle(core::str::from_utf8(raw).map_err(|_| CodecError::InvalidUtf8)))
+            Some(cursor.settle(::sce_forge_runtime::codec::text_of(raw)))
         } else {
             None
         };

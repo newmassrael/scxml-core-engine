@@ -211,7 +211,7 @@ impl<S: CodecZenohLocatorStorage> CodecZenohLocatorIn<S> {
             }
             let _n = _len as usize;
             let raw = cursor.take_slice(_n);
-            cursor.settle(core::str::from_utf8(raw).map_err(|_| CodecError::InvalidUtf8))
+            cursor.settle(::sce_forge_runtime::codec::text_of(raw))
         };
         let locator = cursor.settle(::sce_forge_runtime::codec::Bounded::new(::sce_forge_runtime::codec::FrameText::new(locator)).ok_or(CodecError::LengthOutOfRange));
         let locator = cursor.hold(locator.store::<S, CodecZenohLocatorLocatorField>());

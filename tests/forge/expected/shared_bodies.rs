@@ -52,20 +52,30 @@ impl ::sce_forge_runtime::codec::ChainTables for SetChains {
     ];
     const ADMITS: &'static [::sce_forge_runtime::codec::ChainAdmit] = &[
         ::sce_forge_runtime::codec::ChainAdmit::new(
-            &[(0x41, ::sce_forge_runtime::codec::Repeat::Last), (0x43, ::sce_forge_runtime::codec::Repeat::Refuse)],
+            &[(0x43, ::sce_forge_runtime::codec::Repeat::Refuse)],
             ::sce_forge_runtime::codec::Span { shift: 0, mask: 0x7f },
             ::sce_forge_runtime::codec::Span::range(4, 1),
         ).ruled(&::sce_forge_runtime::codec::ChainRules::new()    .reserving(::sce_forge_runtime::codec::Span::range(5, 2), 0x3)).reading(2, 1),
+        ::sce_forge_runtime::codec::ChainAdmit::new(
+            &[(0x41, ::sce_forge_runtime::codec::Repeat::Last), (0x43, ::sce_forge_runtime::codec::Repeat::Refuse)],
+            ::sce_forge_runtime::codec::Span { shift: 0, mask: 0x7f },
+            ::sce_forge_runtime::codec::Span::range(4, 1),
+        ).ruled(&::sce_forge_runtime::codec::ChainRules::new()    .reserving(::sce_forge_runtime::codec::Span::range(5, 2), 0x3)).reading(3, 1),
         ::sce_forge_runtime::codec::ChainAdmit::new(
             &[(0x1, ::sce_forge_runtime::codec::Repeat::Last), (0x4, ::sce_forge_runtime::codec::Repeat::Last), (0x22, ::sce_forge_runtime::codec::Repeat::Last)],
             ::sce_forge_runtime::codec::Span { shift: 0, mask: 0x7f },
             ::sce_forge_runtime::codec::Span::range(4, 1),
         ).ruled(&::sce_forge_runtime::codec::ChainRules::new()    .reserving(::sce_forge_runtime::codec::Span::range(5, 2), 0x3)),
         ::sce_forge_runtime::codec::ChainAdmit::new(
+            &[(0x4, ::sce_forge_runtime::codec::Repeat::Last), (0x41, ::sce_forge_runtime::codec::Repeat::Last)],
+            ::sce_forge_runtime::codec::Span { shift: 0, mask: 0x7f },
+            ::sce_forge_runtime::codec::Span::range(4, 1),
+        ).ruled(&::sce_forge_runtime::codec::ChainRules::new()    .reserving(::sce_forge_runtime::codec::Span::range(5, 2), 0x3)).reading(7, 1),
+        ::sce_forge_runtime::codec::ChainAdmit::new(
             &[(0x1, ::sce_forge_runtime::codec::Repeat::Last), (0x41, ::sce_forge_runtime::codec::Repeat::Last)],
             ::sce_forge_runtime::codec::Span { shift: 0, mask: 0x7f },
             ::sce_forge_runtime::codec::Span::range(4, 1),
-        ).ruled(&::sce_forge_runtime::codec::ChainRules::new()    .reserving(::sce_forge_runtime::codec::Span::range(5, 2), 0x3)).reading(8, 1),
+        ).ruled(&::sce_forge_runtime::codec::ChainRules::new()    .reserving(::sce_forge_runtime::codec::Span::range(5, 2), 0x3)).reading(7, 1),
         ::sce_forge_runtime::codec::ChainAdmit::new(
             &[(0x4, ::sce_forge_runtime::codec::Repeat::Last), (0x22, ::sce_forge_runtime::codec::Repeat::Last)],
             ::sce_forge_runtime::codec::Span { shift: 0, mask: 0x7f },
@@ -75,7 +85,7 @@ impl ::sce_forge_runtime::codec::ChainTables for SetChains {
             &[(0x12, ::sce_forge_runtime::codec::Repeat::Last), (0x41, ::sce_forge_runtime::codec::Repeat::Last), (0x43, ::sce_forge_runtime::codec::Repeat::Refuse)],
             ::sce_forge_runtime::codec::Span { shift: 0, mask: 0x7f },
             ::sce_forge_runtime::codec::Span::range(4, 1),
-        ).ruled(&::sce_forge_runtime::codec::ChainRules::new()    .reserving(::sce_forge_runtime::codec::Span::range(5, 2), 0x3)).reading(10, 1),
+        ).ruled(&::sce_forge_runtime::codec::ChainRules::new()    .reserving(::sce_forge_runtime::codec::Span::range(5, 2), 0x3)).reading(9, 1),
         ::sce_forge_runtime::codec::ChainAdmit::new(
             &[(0x1, ::sce_forge_runtime::codec::Repeat::Last), (0x3, ::sce_forge_runtime::codec::Repeat::Last)],
             ::sce_forge_runtime::codec::Span { shift: 0, mask: 0x7f },
@@ -92,15 +102,15 @@ impl ::sce_forge_runtime::codec::ChainTables for SetChains {
             ::sce_forge_runtime::codec::Span::range(4, 1),
         ).ruled(&::sce_forge_runtime::codec::ChainRules::new()    .reserving(::sce_forge_runtime::codec::Span::range(5, 2), 0x3)),
         ::sce_forge_runtime::codec::ChainAdmit::new(
+            &[(0x1, ::sce_forge_runtime::codec::Repeat::Last), (0x2, ::sce_forge_runtime::codec::Repeat::Last)],
+            ::sce_forge_runtime::codec::Span { shift: 0, mask: 0x7f },
+            ::sce_forge_runtime::codec::Span::range(4, 1),
+        ).reading(5, 1),
+        ::sce_forge_runtime::codec::ChainAdmit::new(
             &[(0x1, ::sce_forge_runtime::codec::Repeat::Refuse), (0x3, ::sce_forge_runtime::codec::Repeat::Last)],
             ::sce_forge_runtime::codec::Span { shift: 0, mask: 0x7f },
             ::sce_forge_runtime::codec::Span::range(4, 1),
         ),
-        ::sce_forge_runtime::codec::ChainAdmit::new(
-            &[(0x4, ::sce_forge_runtime::codec::Repeat::Last), (0x41, ::sce_forge_runtime::codec::Repeat::Last)],
-            ::sce_forge_runtime::codec::Span { shift: 0, mask: 0x7f },
-            ::sce_forge_runtime::codec::Span::range(4, 1),
-        ).ruled(&::sce_forge_runtime::codec::ChainRules::new()    .reserving(::sce_forge_runtime::codec::Span::range(5, 2), 0x3)).reading(8, 1),
         ::sce_forge_runtime::codec::ChainAdmit::new(
             &[(0x1, ::sce_forge_runtime::codec::Repeat::Last), (0x22, ::sce_forge_runtime::codec::Repeat::Last)],
             ::sce_forge_runtime::codec::Span { shift: 0, mask: 0x7f },
@@ -122,26 +132,16 @@ impl ::sce_forge_runtime::codec::ChainTables for SetChains {
             ::sce_forge_runtime::codec::Span::range(4, 1),
         ).reading(0, 1),
         ::sce_forge_runtime::codec::ChainAdmit::new(
-            &[(0x22, ::sce_forge_runtime::codec::Repeat::Last), (0x43, ::sce_forge_runtime::codec::Repeat::Refuse)],
-            ::sce_forge_runtime::codec::Span { shift: 0, mask: 0x7f },
-            ::sce_forge_runtime::codec::Span::range(4, 1),
-        ).ruled(&::sce_forge_runtime::codec::ChainRules::new()    .reserving(::sce_forge_runtime::codec::Span::range(5, 2), 0x3)).reading(6, 1),
-        ::sce_forge_runtime::codec::ChainAdmit::new(
             &[(0x1, ::sce_forge_runtime::codec::Repeat::Last), (0x22, ::sce_forge_runtime::codec::Repeat::Refuse)],
             ::sce_forge_runtime::codec::Span { shift: 0, mask: 0x7f },
             ::sce_forge_runtime::codec::Span::range(4, 1),
         ).ruled(&::sce_forge_runtime::codec::ChainRules::new()    .reserving(::sce_forge_runtime::codec::Span::range(5, 2), 0x3)),
-        ::sce_forge_runtime::codec::ChainAdmit::new(
-            &[(0x1, ::sce_forge_runtime::codec::Repeat::Last), (0x2, ::sce_forge_runtime::codec::Repeat::Last)],
-            ::sce_forge_runtime::codec::Span { shift: 0, mask: 0x7f },
-            ::sce_forge_runtime::codec::Span::range(4, 1),
-        ).reading(4, 1),
     ];
     const PLACES: &'static [u8] = &::sce_forge_runtime::codec::places_of::<12>(&[
         &Self::ADMITS[Self::ADMIT_B27A706064145390 as usize].kept_by_rank::<2>(&[(0x4, 0), (0x43, 1)]),
         &Self::ADMITS[Self::ADMIT_BCCBB73680434C68 as usize].kept_by_rank::<3>(&[(0x1, 0), (0x22, 1), (0x43, 2)]),
         &Self::ADMITS[Self::ADMIT_DB56CB348110BE33 as usize].by_rank::<2>(&[(0x22, 0)]),
-        &Self::ADMITS[Self::ADMIT_66DE4C77C7BDFA3C as usize].kept_by_rank::<3>(&[(0x12, 0)]),
+        &Self::ADMITS[Self::ADMIT_43B8ADF922B0C361 as usize].kept_by_rank::<3>(&[(0x12, 0)]),
         &Self::ADMITS[Self::ADMIT_3EC9D27FA6E23876 as usize].kept_by_rank::<2>(&[(0x22, 0)]),
     ]);
 }
@@ -155,39 +155,39 @@ impl SetChains {
     /// The place of a chain's scan in the table of scans.
     pub const SCAN_E66935398A102169: u16 = 2;
     /// The place of what a chain admits in the table of admissions.
-    pub const ADMIT_034E106AA612F7AC: u16 = 0;
+    pub const ADMIT_0301414A173326B5: u16 = 0;
     /// The place of what a chain admits in the table of admissions.
-    pub const ADMIT_22530A14655AFB43: u16 = 1;
+    pub const ADMIT_1884ECCF0B8B576E: u16 = 1;
     /// The place of what a chain admits in the table of admissions.
-    pub const ADMIT_3654C761ED727CFA: u16 = 2;
+    pub const ADMIT_22530A14655AFB43: u16 = 2;
     /// The place of what a chain admits in the table of admissions.
-    pub const ADMIT_3EC9D27FA6E23876: u16 = 3;
+    pub const ADMIT_34C456702DD542E3: u16 = 3;
     /// The place of what a chain admits in the table of admissions.
-    pub const ADMIT_66DE4C77C7BDFA3C: u16 = 4;
+    pub const ADMIT_3B2D710654009A66: u16 = 4;
     /// The place of what a chain admits in the table of admissions.
-    pub const ADMIT_7A199FC7614ED338: u16 = 5;
+    pub const ADMIT_3EC9D27FA6E23876: u16 = 5;
     /// The place of what a chain admits in the table of admissions.
-    pub const ADMIT_8044067B7F0DA15E: u16 = 6;
+    pub const ADMIT_43B8ADF922B0C361: u16 = 6;
     /// The place of what a chain admits in the table of admissions.
-    pub const ADMIT_84A270E1A32D53E0: u16 = 7;
+    pub const ADMIT_7A199FC7614ED338: u16 = 7;
     /// The place of what a chain admits in the table of admissions.
-    pub const ADMIT_A0BED56329A06711: u16 = 8;
+    pub const ADMIT_8044067B7F0DA15E: u16 = 8;
     /// The place of what a chain admits in the table of admissions.
-    pub const ADMIT_A1617CB2292777A2: u16 = 9;
+    pub const ADMIT_84A270E1A32D53E0: u16 = 9;
     /// The place of what a chain admits in the table of admissions.
-    pub const ADMIT_AB5AD92B826655CE: u16 = 10;
+    pub const ADMIT_99C393E8AA648E9B: u16 = 10;
     /// The place of what a chain admits in the table of admissions.
-    pub const ADMIT_B27A706064145390: u16 = 11;
+    pub const ADMIT_A0BED56329A06711: u16 = 11;
     /// The place of what a chain admits in the table of admissions.
-    pub const ADMIT_BCCBB73680434C68: u16 = 12;
+    pub const ADMIT_AB5AD92B826655CE: u16 = 12;
     /// The place of what a chain admits in the table of admissions.
-    pub const ADMIT_BE9C0DB7E2EBE21D: u16 = 13;
+    pub const ADMIT_B27A706064145390: u16 = 13;
     /// The place of what a chain admits in the table of admissions.
-    pub const ADMIT_D6E1C3541AE57F23: u16 = 14;
+    pub const ADMIT_BCCBB73680434C68: u16 = 14;
     /// The place of what a chain admits in the table of admissions.
-    pub const ADMIT_DB56CB348110BE33: u16 = 15;
+    pub const ADMIT_BE9C0DB7E2EBE21D: u16 = 15;
     /// The place of what a chain admits in the table of admissions.
-    pub const ADMIT_F26D883517C7FF74: u16 = 16;
+    pub const ADMIT_DB56CB348110BE33: u16 = 16;
     /// Where a view's run of places starts in the table of places.
     pub const PLACES_10C9B6E0913E904B: u16 = 0;
     /// Where a view's run of places starts in the table of places.
@@ -195,7 +195,7 @@ impl SetChains {
     /// Where a view's run of places starts in the table of places.
     pub const PLACES_AA4DDFA3EA3A9738: u16 = 5;
     /// Where a view's run of places starts in the table of places.
-    pub const PLACES_DACFB923E86E97BE: u16 = 7;
+    pub const PLACES_D0791AACB5DA4CB2: u16 = 7;
     /// Where a view's run of places starts in the table of places.
     pub const PLACES_FC87D27B410EC0B7: u16 = 10;
 }
@@ -239,7 +239,7 @@ impl<'n, 'f: 'n> ::sce_forge_runtime::codec::KeptPlace for SetBodiesKept<'n, 'f>
 
 impl ::sce_forge_runtime::codec::ChainBodies for SetBodies {
     const CODECS: &'static [&'static str] = &["codec_bodies_byte", "codec_bodies_word", "codec_walks_origin", "codec_walks_stamp"];
-    const NUMBERS: &'static [u8] = &[0, ::sce_forge_runtime::codec::NO_PLACE, 3, 2, ::sce_forge_runtime::codec::NO_PLACE, 1, ::sce_forge_runtime::codec::NO_PLACE, 2, ::sce_forge_runtime::codec::NO_PLACE, 3, ::sce_forge_runtime::codec::NO_PLACE, 3, 2];
+    const NUMBERS: &'static [u8] = &[0, ::sce_forge_runtime::codec::NO_PLACE, 2, 3, 2, ::sce_forge_runtime::codec::NO_PLACE, 1, ::sce_forge_runtime::codec::NO_PLACE, 3, ::sce_forge_runtime::codec::NO_PLACE, 3, 2];
     const CHOSEN_BY_SETS: bool = false;
 
     type Keeps<'n, 'f: 'n> = ::sce_forge_runtime::codec::KeptBodies<'n, SetBodiesKept<'n, 'f>>;

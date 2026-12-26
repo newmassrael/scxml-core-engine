@@ -611,7 +611,7 @@ pub type CodecWalksOneCExtensionsWalk = super::codec_walks_entry::CodecWalksEntr
 /// its entries are shown to a hook at, and the places of its scan, of what
 /// it admits and of the slot and the kind its view keeps and notes the
 /// entry of each rank by, which the view's read hands the walk of its hook.
-const CODEC_WALKS_ONE_C_EXTENSIONS_SITE_RULE: ::sce_forge_runtime::codec::ChainSiteRule<::sce_forge_runtime::codec::AdmitsReading<super::shared_bodies::SetChains, super::shared_bodies::SetBodies>> = ::sce_forge_runtime::codec::ChainSiteRule::new(&CODEC_WALKS_ONE_C_EXTENSIONS_SITE, super::shared_bodies::SetChains::SCAN_E66935398A102169, ::sce_forge_runtime::codec::AdmitsReading::new(super::shared_bodies::SetChains::ADMIT_66DE4C77C7BDFA3C).placing(super::shared_bodies::SetChains::PLACES_DACFB923E86E97BE, ::sce_forge_runtime::codec::NO_PLACES));
+const CODEC_WALKS_ONE_C_EXTENSIONS_SITE_RULE: ::sce_forge_runtime::codec::ChainSiteRule<::sce_forge_runtime::codec::AdmitsReading<super::shared_bodies::SetChains, super::shared_bodies::SetBodies>> = ::sce_forge_runtime::codec::ChainSiteRule::new(&CODEC_WALKS_ONE_C_EXTENSIONS_SITE, super::shared_bodies::SetChains::SCAN_E66935398A102169, ::sce_forge_runtime::codec::AdmitsReading::new(super::shared_bodies::SetChains::ADMIT_43B8ADF922B0C361).placing(super::shared_bodies::SetChains::PLACES_D0791AACB5DA4CB2, ::sce_forge_runtime::codec::NO_PLACES));
 
 #[allow(dead_code)]
 #[repr(C)]

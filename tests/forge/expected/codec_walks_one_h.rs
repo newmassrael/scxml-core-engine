@@ -1,5 +1,5 @@
-#![doc = "SCE-MAP: codec_walks_one_h:15 :: _forge_body"]
-// SCE-MAP: codec_walks_one_h:15 :: _forge_body
+#![doc = "SCE-MAP: codec_walks_one_h:17 :: _forge_body"]
+// SCE-MAP: codec_walks_one_h:17 :: _forge_body
 
 // SCE Forge: Auto-generated from Extended SCXML (sce:kind="codec")
 // Runtime: none
@@ -611,7 +611,7 @@ pub type CodecWalksOneHExtensionsWalk = super::codec_walks_entry::CodecWalksEntr
 /// its entries are shown to a hook at, and the places of its scan, of what
 /// it admits and of the slot and the kind its view keeps and notes the
 /// entry of each rank by, which the view's read hands the walk of its hook.
-const CODEC_WALKS_ONE_H_EXTENSIONS_SITE_RULE: ::sce_forge_runtime::codec::ChainSiteRule<::sce_forge_runtime::codec::AdmitsReading<super::shared_bodies::SetChains, super::shared_bodies::SetBodies>> = ::sce_forge_runtime::codec::ChainSiteRule::new(&CODEC_WALKS_ONE_H_EXTENSIONS_SITE, super::shared_bodies::SetChains::SCAN_E66935398A102169, ::sce_forge_runtime::codec::AdmitsReading::new(super::shared_bodies::SetChains::ADMIT_D6E1C3541AE57F23));
+const CODEC_WALKS_ONE_H_EXTENSIONS_SITE_RULE: ::sce_forge_runtime::codec::ChainSiteRule<::sce_forge_runtime::codec::AdmitsReading<super::shared_bodies::SetChains, super::shared_bodies::SetBodies>> = ::sce_forge_runtime::codec::ChainSiteRule::new(&CODEC_WALKS_ONE_H_EXTENSIONS_SITE, super::shared_bodies::SetChains::SCAN_E66935398A102169, ::sce_forge_runtime::codec::AdmitsReading::new(super::shared_bodies::SetChains::ADMIT_0301414A173326B5));
 
 #[allow(dead_code)]
 #[repr(C)]
