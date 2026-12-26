@@ -2162,6 +2162,19 @@ Where the sections above are silent, the change that builds the type decides, an
    proof harness of a seam: a lane other than Rust and C11 generates no seam, C11 and C++ make no call that waits, the
    model of a pull says that its completion does not carry the page, and the harness lends an empty one. The record's
    own type is refused there by name as any schema's is.
+10. **A `null` a replayed scenario writes.** Everywhere else a `null` in a scenario is an absent value and stands only
+    where a type says one may be. No type says what stands inside an object of no schema, so a `null` there, at any
+    depth, is a value of it; the object itself is `null` only where it is optional. A member written as a byte string
+    (`{"hex": ...}`) is refused as `hex-not-bytes`, since JSON has none.
+11. **An object behind an index** (`items[i].extra`) is taken whole by no statement: an `<assign>` takes at most an element
+    of a list and nothing read past one, whatever the type it names (ADR 0099 section 5.3), and a `<param>` takes
+    nothing composed read through an index (ADR 0086 section 7.3). It is refused as `generate/unsupported-feature`,
+    naming the statement. A `<foreach>` over the list reaches it, since its item names the element: `one.extra` is taken
+    whole as a field of any record is. `member(items[i].extra, 'k')` reads one member of it where it stands.
+12. **A literal past the bounds of the object it is compared with.** The check of item 4 asks whether the literal is the
+    canonical text of a JSON value, and not whether an object of this `B`, `D` and `K` could hold it. So
+    `member(v, 'k') === '...'` with a text longer than `B`, or nested past `D`, is read, and the comparison never holds.
+    Nothing is held wrongly by it, and it is left as it is.
 
 ### Where it is built, and what holds it
 
