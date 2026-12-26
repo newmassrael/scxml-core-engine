@@ -265,29 +265,11 @@ fn the_mutation_harness_runs_the_one_case_it_is_asked_for() {
     );
 }
 
-/// Run `body` as the gate `probe`: a script `probe.sh` in `dir` that sources
-/// the gate library on its line 2, so the body starts on line 3, run from the
-/// repository root with no runner around it. Its status and its stderr.
+/// Run `body` as the gate `probe` ([`common::probe_gate::run`]), whose first
+/// line is line 3 of its script: its status and its stderr.
 fn run_probe_gate(dir: &Path, body: &str) -> (Option<i32>, String) {
-    let root = repo_root();
-    let script = dir.join("probe.sh");
-    let text = format!(
-        "#!/usr/bin/env bash\nsource '{}/scripts/gates/lib.sh'\n{body}",
-        root.display()
-    );
-    std::fs::write(&script, text).expect("write the probe gate");
-    let out = Command::new("bash")
-        .arg(&script)
-        .current_dir(&root)
-        .env_remove("SCE_GATE_REPRO_FILE")
-        .env_remove("SCE_GATE_BUILD_NOTE")
-        .env_remove("GITHUB_STEP_SUMMARY")
-        .output()
-        .expect("run the probe gate");
-    (
-        out.status.code(),
-        String::from_utf8_lossy(&out.stderr).into_owned(),
-    )
+    let ended = common::probe_gate::run(dir, body, &[]);
+    (ended.code, ended.stderr)
 }
 
 /// What ctest prints, under `-j` and `--output-on-failure`, of a test that a

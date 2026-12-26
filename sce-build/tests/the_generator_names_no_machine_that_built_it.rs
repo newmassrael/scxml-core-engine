@@ -16,6 +16,9 @@
 // it with, which this suite is run without, so the gates alone judge it.
 #![cfg(target_os = "linux")]
 
+mod common;
+
+use common::probe_gate::{self, Ended};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -26,46 +29,11 @@ fn repo_root() -> PathBuf {
         .to_path_buf()
 }
 
-/// What a probe gate ended with.
-struct Ended {
-    code: Option<i32>,
-    stdout: String,
-    stderr: String,
-}
-
-/// Run `body` as a gate that sources the gate library, with Cargo's home mapped
-/// from `home`, and with none of the variables by which a run of this suite
-/// inside a gate would answer for the gate it probes.
+/// Run `body` as the gate `probe` ([`probe_gate::run`]), with Cargo's home mapped
+/// from `home`.
 fn run_probe_gate(dir: &Path, home: &Path, body: &str) -> Ended {
-    let root = repo_root();
-    let script = dir.join("probe.sh");
-    std::fs::write(
-        &script,
-        format!("source '{}/scripts/gates/lib.sh'\n{body}", root.display()),
-    )
-    .expect("write the probe gate");
-    let mut command = Command::new("bash");
-    for name in [
-        "SCE_GATE_LANDING",
-        "SCE_REQUIRE_TOOLS",
-        "SCE_GATE_REPRO_FILE",
-        "SCE_GATE_BUILD_NOTE",
-        "SCE_GATE_SKIP_NOTE",
-        "GITHUB_STEP_SUMMARY",
-    ] {
-        command.env_remove(name);
-    }
-    let out = command
-        .arg(&script)
-        .current_dir(&root)
-        .env("SCE_CARGO_HOME_MAPPED", home)
-        .output()
-        .expect("run the probe gate");
-    Ended {
-        code: out.status.code(),
-        stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
-        stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
-    }
+    let home = home.display().to_string();
+    probe_gate::run(dir, body, &[("SCE_CARGO_HOME_MAPPED", &home)])
 }
 
 /// The status a probe ends with when the check let it go on.

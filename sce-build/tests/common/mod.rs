@@ -54,6 +54,7 @@ pub mod ledger;
 pub mod materialized;
 pub mod name_oracle;
 pub mod native_oracle;
+pub mod probe_gate;
 pub mod profile_suite;
 pub mod python_runtime;
 pub mod repository;

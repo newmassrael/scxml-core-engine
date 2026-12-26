@@ -23,6 +23,9 @@
 //     passes only where the given one was built from the tree.
 #![cfg(unix)]
 
+mod common;
+
+use common::probe_gate::{self, bash};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -33,56 +36,11 @@ fn repo_root() -> PathBuf {
         .to_path_buf()
 }
 
-/// A command run with none of the variables by which a run of this suite inside
-/// a gate would answer for the gate it probes.
-fn bash() -> Command {
-    let mut command = Command::new("bash");
-    for name in [
-        "SCE_GATE_LANDING",
-        "SCE_REQUIRE_TOOLS",
-        "SCE_GATE_REPRO_FILE",
-        "SCE_GATE_BUILD_NOTE",
-        "SCE_GATE_SKIP_NOTE",
-        "SCE_GATE_USES",
-        "GITHUB_STEP_SUMMARY",
-    ] {
-        command.env_remove(name);
-    }
-    command
-}
-
-/// Run `body` as the gate `probe`, a script in `dir` that sources the gate
-/// library, with `env` set: its status and its stderr.
+/// Run `body` as the gate `probe` ([`probe_gate::run`]): its status and its
+/// stderr.
 fn run_probe_gate(dir: &Path, body: &str, env: &[(&str, &str)]) -> (Option<i32>, String) {
-    let (code, _, stderr) = run_probe_gate_whole(dir, body, env);
-    (code, stderr)
-}
-
-/// [`run_probe_gate`] with the gate's stdout between the two, where it shows
-/// what a suite prints.
-fn run_probe_gate_whole(
-    dir: &Path,
-    body: &str,
-    env: &[(&str, &str)],
-) -> (Option<i32>, String, String) {
-    let root = repo_root();
-    let script = dir.join("probe.sh");
-    std::fs::write(
-        &script,
-        format!("source '{}/scripts/gates/lib.sh'\n{body}", root.display()),
-    )
-    .expect("write the probe gate");
-    let out = bash()
-        .arg(&script)
-        .current_dir(&root)
-        .envs(env.iter().copied())
-        .output()
-        .expect("run the probe gate");
-    (
-        out.status.code(),
-        String::from_utf8_lossy(&out.stdout).into_owned(),
-        String::from_utf8_lossy(&out.stderr).into_owned(),
-    )
+    let ended = probe_gate::run(dir, body, env);
+    (ended.code, ended.stderr)
 }
 
 /// The status a probe ends with when the library let it go on.
@@ -389,7 +347,11 @@ fn a_suite_whose_tests_gave_checks_up_is_a_skip_of_its_gate() {
         let named = note.display().to_string();
         let mut set = vec![("SCE_GATE_SKIP_NOTE", named.as_str()), (GIVES_UP, many)];
         set.extend(env);
-        let (code, stdout, stderr) = run_probe_gate_whole(dir.path(), body, &set);
+        let probe_gate::Ended {
+            code,
+            stdout,
+            stderr,
+        } = probe_gate::run(dir.path(), body, &set);
         assert_eq!(
             code,
             Some(wanted_code),
