@@ -145,7 +145,7 @@
           "properties": {
             "base": { "enum": ["string", "bytes"] },
             "bound": {
-              "description": "The most characters of a text, or the most octets of a byte string.",
+              "description": "The most bytes of the UTF-8 of a text, or the most octets of a byte string.",
               "$ref": "#/definitions/count"
             }
           }

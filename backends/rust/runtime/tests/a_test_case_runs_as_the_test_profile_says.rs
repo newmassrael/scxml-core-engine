@@ -884,6 +884,7 @@ mod test_suite_run {
         );
         TestCase {
             name: name.to_string(),
+            description: None,
             configuration: lone(component_type),
             machines: machines.factory(),
             module_parameters: Vec::new(),
@@ -934,6 +935,8 @@ mod test_suite_run {
             id: id.to_string(),
             parameter_type,
             default,
+            description: None,
+            secret: false,
         }
     }
 
@@ -952,6 +955,8 @@ mod test_suite_run {
     fn runs_the_test_cases_a_world_selects_in_the_suites_order() {
         let suite = Suite {
             name: "ordered".to_string(),
+            version: None,
+            source_hash: None,
             features: vec![feature("x", &[]), feature("y", &[])],
             module_parameters: Vec::new(),
             executes: vec![
@@ -992,6 +997,7 @@ mod test_suite_run {
         let waiting = Machines::default().with("Waiter", (idle(), idle()));
         let stuck = TestCase {
             name: "stuck".to_string(),
+            description: None,
             configuration: lone("Waiter"),
             machines: waiting.factory(),
             module_parameters: Vec::new(),
@@ -1001,6 +1007,8 @@ mod test_suite_run {
         };
         let suite = Suite {
             name: "guarded".to_string(),
+            version: None,
+            source_hash: None,
             features: Vec::new(),
             module_parameters: Vec::new(),
             executes: vec![
@@ -1038,11 +1046,14 @@ mod test_suite_run {
         let machines = Machines::default().with("Reader", reads_job(job));
         Suite {
             name: "parameters".to_string(),
+            version: None,
+            source_hash: None,
             features: Vec::new(),
             module_parameters: vec![parameter("job", UINT32, default)],
             executes: vec![execute(
                 TestCase {
                     name: "reads".to_string(),
+                    description: None,
                     configuration: lone("Reader"),
                     machines: machines.factory(),
                     module_parameters: ids(&["job"]),
@@ -1098,6 +1109,8 @@ mod test_suite_run {
         };
         let suite = Suite {
             name: "bench".to_string(),
+            version: None,
+            source_hash: None,
             features: vec![feature("retry", &[]), feature("retry-twice", &["retry"])],
             module_parameters: vec![
                 parameter(
@@ -1278,6 +1291,8 @@ mod test_suite_run {
         };
         Suite {
             name: "linking".to_string(),
+            version: None,
+            source_hash: None,
             features: Vec::new(),
             module_parameters: vec![
                 parameter(
@@ -1405,6 +1420,8 @@ mod test_suite_run {
     fn a_test_case_whose_adapter_cannot_be_made_has_no_verdict() {
         let suite = Suite {
             name: "unadapted".to_string(),
+            version: None,
+            source_hash: None,
             features: Vec::new(),
             module_parameters: Vec::new(),
             executes: ["unreachable", "stopped", "reached"]
@@ -1791,6 +1808,8 @@ mod the_test_log {
     fn suite_of(test_case: TestCase) -> Suite {
         Suite {
             name: "logged_suite".to_string(),
+            version: None,
+            source_hash: None,
             features: Vec::new(),
             module_parameters: Vec::new(),
             executes: vec![Execute {
@@ -1810,6 +1829,7 @@ mod the_test_log {
     fn a_run_writes_each_record_where_its_event_happens() {
         let suite = suite_of(TestCase {
             name: "pings_the_echo".to_string(),
+            description: None,
             configuration: pinging(),
             machines: pinging_machines().factory(),
             module_parameters: Vec::new(),

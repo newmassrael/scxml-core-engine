@@ -12,13 +12,17 @@
    (`super::<snake>`), and the feature model writes no unit, so the unit has no
    import line to leave unread. #}
 /// The test suite `{{ suite_name }}` (docs/SCE_TEST_PROFILE.md §11.8) as the runner reads it
-/// (`sce_rust_runtime::test::run_suite`): the features its test cases are selected by, each with
-/// what it requires; its module parameters, each with the type a value of it is judged by and its
-/// default, in the canonical form of that type; and each `<sce:execute>` in run order, with its
-/// test case, its guard and the selection that runs it in a world of the features.
+/// (`sce_rust_runtime::test::run_suite`): its version, and the digest of the documents this unit
+/// is generated from (docs/adr/0247, D3); the features its test cases are selected by, each with
+/// what it requires; its module parameters, each with the type a value of it is judged by, its
+/// default, in the canonical form of that type, and what its document says of it; and each
+/// `<sce:execute>` in run order, with its test case, its guard and the selection that runs it in a
+/// world of the features.
 pub fn suite() -> ::sce_rust_runtime::test::Suite {
     ::sce_rust_runtime::test::Suite {
         name: {{ name_literal }}.to_string(),
+        version: {{ version }},
+        source_hash: {{ source_hash }},
 {% if features %}
         features: vec![
 {% for feature in features %}
@@ -38,6 +42,8 @@ pub fn suite() -> ::sce_rust_runtime::test::Suite {
                 id: {{ parameter.id }}.to_string(),
                 parameter_type: {{ parameter.reader }},
                 default: {% if parameter.value is none %}None{% else %}Some({{ parameter.value }}){% endif %},
+                description: {{ parameter.description }},
+                secret: {{ parameter.secret }},
             },
 {% endfor %}
         ],
@@ -60,10 +66,13 @@ pub fn suite() -> ::sce_rust_runtime::test::Suite {
     }
 }
 
-/// The runner program of the suite `{{ suite_name }}` (docs/SCE_TTCN3_LANE.md §4): every test
-/// case the world of `--world` selects, run against its recorded input trace from
-/// `--trace-dir`, its canonical test log written to `--log-dir` (`sce_rust_runtime::test::runner`).
-/// A crate makes it a program with a binary target whose `main` calls it.
+/// The program of the suite `{{ suite_name }}` (`sce_rust_runtime::test::runner`), which a crate
+/// makes a program with a binary target whose `main` calls it. With `--managed` a test manager
+/// asks it what the suite takes and has it run one test case (docs/adr/0247); with any other
+/// command line it runs every test case the world of `--world` selects against its recorded input
+/// trace from `--trace-dir` and writes its canonical test log to `--log-dir`
+/// (docs/SCE_TTCN3_LANE.md §4). It has no system adapter: a crate whose program has one calls
+/// `runner::main_with` with [`suite`] and what makes the adapter in the place of this function.
 pub fn main() -> ::std::process::ExitCode {
     ::sce_rust_runtime::test::runner::main(&suite(), ::std::env::args().skip(1))
 }

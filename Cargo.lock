@@ -4494,6 +4494,7 @@ dependencies = [
  "env_logger",
  "getrandom 0.2.17",
  "heapless",
+ "libc",
  "log",
  "loom",
  "portable-atomic",
@@ -4502,7 +4503,16 @@ dependencies = [
  "sce-json-text",
  "sce-portable-bytes",
  "sce-rust-runtime",
+ "sce-rust-runtime-digest",
  "thiserror 2.0.18",
+]
+
+[[package]]
+name = "sce-rust-runtime-digest"
+version = "0.1.0"
+dependencies = [
+ "sha2 0.10.9",
+ "toml",
 ]
 
 [[package]]
@@ -4552,6 +4562,7 @@ version = "0.1.0"
 dependencies = [
  "sce-rust-runtime",
  "sce-rust-scenarios",
+ "serde_json",
 ]
 
 [[package]]

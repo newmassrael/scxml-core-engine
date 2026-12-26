@@ -24,7 +24,7 @@ use super::failure::{FailureClass, RunFailure, TestSystemFailure};
 use super::module_parameters::{GivenValues, ModuleParameter, ModuleParameters};
 use super::port::Duration;
 use super::recorder::RecordingAdapter;
-use super::refusal::{FeatureMisfit, Misfit, Refusal, Refusals, ValueMisfit};
+use super::refusal::{FeatureMisfit, Misfit, Refusal, Refusals, TestCaseMisfit, ValueMisfit};
 use super::run::{Configuration, FailedRun, MachineFactory, StoppedRun, TestCaseEnd, TestCaseRun};
 use super::stop::Stop;
 use super::system_adapter::{SystemAdapter, TestBed, TestBedPort};
@@ -62,6 +62,9 @@ pub fn enabled(world: &Features, feature: &str) -> bool {
 pub struct TestCase {
     /// The test case's name in the suite and in the test log.
     pub name: String,
+    /// What it is to show, in one sentence for whoever picks it: its test
+    /// purpose (docs/adr/0247, D3); none where its document says nothing.
+    pub description: Option<String>,
     /// The configuration it runs.
     pub configuration: Configuration,
     /// The machines of the configuration's component types.
@@ -91,6 +94,11 @@ impl TestCase {
             .iter()
             .flat_map(SystemPort::module_parameters)
             .collect()
+    }
+
+    /// The ids of the module parameters its components read, each once, by name.
+    pub(super) fn component_values(&self) -> BTreeSet<&str> {
+        self.module_parameters.iter().map(String::as_str).collect()
     }
 
     /// The ids of the module parameters a run of it needs a value of: those its
@@ -143,11 +151,19 @@ pub struct Execute {
 }
 
 /// A `test-suite` (§11.8): the features its test cases are selected by, its
-/// module parameters, and its test cases in run order.
+/// module parameters, and its test cases in run order; and what tells it from
+/// another of its name.
 #[derive(Clone, Default)]
 pub struct Suite {
     /// The suite's name.
     pub name: String,
+    /// The version its author gave it; none where its document gives none.
+    pub version: Option<String>,
+    /// The digest of the documents its unit was generated from (docs/adr/0094),
+    /// in lower-case hex, which tells two suites of one version and two contents
+    /// apart; none where the tables are no generator's, or the generator was
+    /// given no digest.
+    pub source_hash: Option<String>,
     /// The features of its feature model, in the model's order; none where it
     /// imports no model.
     pub features: Vec<Feature>,
@@ -166,13 +182,67 @@ pub struct CaseResult {
     pub end: TestCaseEnd,
 }
 
+impl Execute {
+    /// Whether `world` selects the test case (P11).
+    pub fn is_selected(&self, world: &Features) -> bool {
+        self.selection.is_none_or(|selects| selects(world))
+    }
+
+    /// What the system adapter of a run of it with `parameters`, ended from
+    /// outside by `stop`, is made for.
+    pub(super) fn test_bed(&self, parameters: &ModuleParameters, stop: &Stop) -> TestBed {
+        TestBed {
+            test_case: self.test_case.name.clone(),
+            ports: self.test_case.test_bed_ports(parameters),
+            stop: stop.clone(),
+        }
+    }
+
+    /// The run of it with `parameters` against `adapter`.
+    pub(super) fn run_against(
+        &self,
+        adapter: Box<dyn SystemAdapter>,
+        parameters: ModuleParameters,
+    ) -> TestCaseRun {
+        TestCaseRun::new(
+            self.test_case.configuration.clone(),
+            Arc::clone(&self.test_case.machines),
+            adapter,
+            self.guard,
+            parameters,
+        )
+        .with_codecs(self.test_case.codecs)
+    }
+}
+
 impl Suite {
     /// What of the suite `world` selects, in the suite's order (P11).
     fn selected(&self, world: &Features) -> Vec<&Execute> {
         self.executes
             .iter()
-            .filter(|execute| execute.selection.is_none_or(|selects| selects(world)))
+            .filter(|execute| execute.is_selected(world))
             .collect()
+    }
+
+    /// Each test case of the suite once, in the suite's order, as a run of it in
+    /// `world` is made: by the first `<sce:execute>` of it the world selects,
+    /// and by its first where the world selects none.
+    pub(super) fn test_cases(&self, world: &Features) -> Vec<&Execute> {
+        let mut listed: Vec<&Execute> = Vec::new();
+        for execute in &self.executes {
+            let name = &execute.test_case.name;
+            match listed
+                .iter_mut()
+                .find(|other| other.test_case.name == *name)
+            {
+                Some(other) if !other.is_selected(world) && execute.is_selected(world) => {
+                    *other = execute;
+                }
+                Some(_) => {}
+                None => listed.push(execute),
+            }
+        }
+        listed
     }
 
     /// The module parameters a run of the test cases `world` selects hands its
@@ -192,13 +262,75 @@ impl Suite {
         world: &Features,
         given: &GivenValues,
     ) -> Result<ModuleParameters, Refusals> {
+        self.judged_to_run(self.world_refused(world), &self.selected(world), given)
+    }
+
+    /// [`Suite::judged`], for the runs of the test cases `test_cases` names, as
+    /// a test manager asks for them (docs/adr/0247, D4).
+    ///
+    /// Refused with the rest, after the world: a test case `world` does not
+    /// select, and one the suite does not have. A module parameter that has
+    /// neither a value nor a default is refused where a test case named here
+    /// reads it.
+    pub fn judged_for(
+        &self,
+        world: &Features,
+        test_cases: &BTreeSet<String>,
+        given: &GivenValues,
+    ) -> Result<ModuleParameters, Refusals> {
+        let refused = |name: &str, misfit: TestCaseMisfit, detail: &str| Refusal {
+            name: name.to_string(),
+            misfit: Misfit::TestCase(misfit),
+            detail: detail.to_string(),
+        };
+        let known = self.test_cases(world);
+        let named: Vec<&Execute> = known
+            .iter()
+            .copied()
+            .filter(|execute| test_cases.contains(&execute.test_case.name))
+            .collect();
         let mut refusals = self.world_refused(world);
+        refusals.extend(
+            named
+                .iter()
+                .filter(|execute| !execute.is_selected(world))
+                .map(|execute| {
+                    refused(
+                        &execute.test_case.name,
+                        TestCaseMisfit::NotSelected,
+                        "the world does not select it",
+                    )
+                }),
+        );
+        refusals.extend(
+            test_cases
+                .iter()
+                .filter(|name| !known.iter().any(|execute| execute.test_case.name == **name))
+                .map(|name| {
+                    refused(
+                        name,
+                        TestCaseMisfit::Unknown,
+                        "the suite has no such test case",
+                    )
+                }),
+        );
+        self.judged_to_run(refusals, &named, given)
+    }
+
+    /// The judgement of `given` for runs of the test cases `to_run`, after
+    /// `refusals`, what was refused before it.
+    fn judged_to_run(
+        &self,
+        mut refusals: Vec<Refusal>,
+        to_run: &[&Execute],
+        given: &GivenValues,
+    ) -> Result<ModuleParameters, Refusals> {
         let mut parameters = ModuleParameters::default();
         for parameter in &self.module_parameters {
             match parameter.value(given) {
                 Ok(Some(value)) => parameters.set(parameter.id.clone(), value),
                 Ok(None) => {
-                    if let Some(reader) = self.reader_of(world, &parameter.id) {
+                    if let Some(reader) = reader_of(to_run, &parameter.id) {
                         refusals.push(unread(
                             &parameter.id,
                             ValueMisfit::Missing,
@@ -209,7 +341,7 @@ impl Suite {
                 Err(refusal) => refusals.push(refusal),
             }
         }
-        for id in self.undeclared(world, given) {
+        for id in self.undeclared(to_run, given) {
             refusals.push(if given.has(id) {
                 unread(
                     id,
@@ -226,6 +358,12 @@ impl Suite {
         }
         Refusals::of(refusals)?;
         Ok(parameters)
+    }
+
+    /// Refuses `world` where it is no world of the suite, everything of it that is
+    /// not at once, as [`Suite::judged`] does.
+    pub(super) fn judged_world(&self, world: &Features) -> Result<(), Refusals> {
+        Refusals::of(self.world_refused(world))
     }
 
     /// What of `world` is no world of the suite: a feature whose requirements
@@ -273,22 +411,16 @@ impl Suite {
         open.chain(unknown).collect()
     }
 
-    /// The first test case `world` selects that reads the module parameter
-    /// `id`, for a component or for its system adapter, by name.
-    fn reader_of(&self, world: &Features, id: &str) -> Option<&str> {
-        self.selected(world)
-            .into_iter()
-            .map(|execute| &execute.test_case)
-            .find(|test_case| test_case.needs().any(|needed| needed == id))
-            .map(|test_case| test_case.name.as_str())
-    }
-
     /// The module parameters the suite does not declare, by name, that `given`
-    /// gives a value or a selected test case reads. A generated suite declares
-    /// every one its test cases read, which the build has checked.
-    fn undeclared<'s>(&'s self, world: &'s Features, given: &'s GivenValues) -> BTreeSet<&'s str> {
-        self.selected(world)
-            .into_iter()
+    /// gives a value or a test case of `to_run` reads. A generated suite
+    /// declares every one its test cases read, which the build has checked.
+    fn undeclared<'s>(
+        &'s self,
+        to_run: &[&'s Execute],
+        given: &'s GivenValues,
+    ) -> BTreeSet<&'s str> {
+        to_run
+            .iter()
             .flat_map(|execute| execute.test_case.needs())
             .chain(given.names())
             .filter(|id| {
@@ -299,6 +431,16 @@ impl Suite {
             })
             .collect()
     }
+}
+
+/// The first test case of `to_run` that reads the module parameter `id`, for a
+/// component or for its system adapter, by name.
+fn reader_of<'s>(to_run: &[&'s Execute], id: &str) -> Option<&'s str> {
+    to_run
+        .iter()
+        .map(|execute| &execute.test_case)
+        .find(|test_case| test_case.needs().any(|needed| needed == id))
+        .map(|test_case| test_case.name.as_str())
 }
 
 /// The refusal of the module parameter `id`, of which no value was read.
@@ -373,7 +515,7 @@ pub fn run_suite_with_traces(
     given: &GivenValues,
 ) -> Result<Vec<CaseResult>, Refusals> {
     let ran = run_selected(suite, world, given, |test_case, _bed| {
-        let player = played(suite, test_case, &mut traces)?;
+        let player = played(suite, test_case, traces(&test_case.name))?;
         Ok((Box::new(player) as Box<dyn SystemAdapter>, ()))
     })?;
     Ok(ran.into_iter().map(|(result, _)| result).collect())
@@ -402,7 +544,7 @@ pub fn record_suite_with_traces(
     given: &GivenValues,
 ) -> Result<Vec<RecordedCase>, Refusals> {
     let ran = run_selected(suite, world, given, |test_case, _bed| {
-        let player = played(suite, test_case, &mut traces)?;
+        let player = played(suite, test_case, traces(&test_case.name))?;
         let recorder = RecordingAdapter::wrapping(Box::new(player), test_case.codecs);
         let record = recorder.record();
         Ok((Box::new(recorder) as Box<dyn SystemAdapter>, record))
@@ -421,13 +563,13 @@ pub fn record_suite_with_traces(
         .collect())
 }
 
-/// The player of the trace `traces` gives for `test_case` of `suite`, or why
-/// there is none: the trace is not given, is of another suite or test case,
-/// or does not fit the test case's configuration.
-fn played(
+/// The player of `trace`, given for `test_case` of `suite`, or why there is
+/// none: the trace is not given, is of another suite or test case, or does not
+/// fit the test case's configuration.
+pub(super) fn played(
     suite: &Suite,
     test_case: &TestCase,
-    traces: &mut impl FnMut(&str) -> Result<Trace, TraceRefusal>,
+    trace: Result<Trace, TraceRefusal>,
 ) -> Result<TraceAdapter, RunFailure> {
     let unfit = |detail: String| RunFailure {
         class: FailureClass::TraceUnfit,
@@ -435,7 +577,7 @@ fn played(
         detail,
     };
     let refused = |refusal: TraceRefusal| unfit(format!("the trace is refused: {refusal}"));
-    let trace = traces(&test_case.name).map_err(refused)?;
+    let trace = trace.map_err(refused)?;
     if trace.suite != suite.name || trace.test_case != test_case.name {
         return Err(unfit(format!(
             "the trace is of the test case '{}' of the suite '{}'",
@@ -465,21 +607,10 @@ fn run_selected<S>(
         let test_case = &execute.test_case;
         // The run's own, which its adapter has a clone of and may raise.
         let stop = Stop::new();
-        let bed = TestBed {
-            test_case: test_case.name.clone(),
-            ports: test_case.test_bed_ports(&parameters),
-            stop: stop.clone(),
-        };
+        let bed = execute.test_bed(&parameters, &stop);
         let (end, kept) = match adapter_of(test_case, &bed) {
             Ok((adapter, kept)) => {
-                let run = TestCaseRun::new(
-                    test_case.configuration.clone(),
-                    Arc::clone(&test_case.machines),
-                    adapter,
-                    execute.guard,
-                    parameters.clone(),
-                )
-                .with_codecs(test_case.codecs);
+                let run = execute.run_against(adapter, parameters.clone());
                 (run.run_unless_stopped(&stop), Some(kept))
             }
             // What a wait the stop ended answered is no failure, as it is none

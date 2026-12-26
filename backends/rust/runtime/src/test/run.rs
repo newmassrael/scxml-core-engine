@@ -37,6 +37,10 @@
 //! part of the semantics: a run with a sink writes the log it writes without
 //! one, and a run that is not stopped is the run [`TestCaseRun::run`] makes.
 //!
+//! A sink is one [`RunObserver`], the module's own word for whoever is told of a
+//! run as it goes: beside the records, of the clock that started and of what
+//! crossed the system adapter. The program a test manager starts is another.
+//!
 //! # The three ends of a run
 //!
 //! The test case ends, with its verdict; or the stop ends the run; or the test
@@ -46,10 +50,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
+use std::panic::{self, AssertUnwindSafe};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 
+use super::clock::Clock;
 use super::crossing::{Codecs, Crossing};
-use super::failure::{RunFailure, TestSystemFailure};
+use super::failure::{FailureClass, RunFailure};
 use super::module_parameters::ModuleParameters;
 use super::port::{Duration, Instant, Message, Port, Queued, UnreadableOctets};
 use super::stop::Stop;
@@ -169,12 +175,59 @@ pub struct LogRecord {
     pub detail: String,
 }
 
+/// What of its documents a test case could not be carried out by, which gives it
+/// the verdict `error` (P13).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ErrorCause {
+    /// A dynamic error, the codec failure of a value among them.
+    DynamicError,
+    /// The guard of the test case was reached (§4.11).
+    Guard,
+    /// No branch can fire and nothing is left to wait for.
+    NeverEnds,
+}
+
+impl ErrorCause {
+    /// The name a program reads the cause by.
+    pub fn name(self) -> &'static str {
+        match self {
+            ErrorCause::DynamicError => "dynamic-error",
+            ErrorCause::Guard => "guard",
+            ErrorCause::NeverEnds => "never-ends",
+        }
+    }
+}
+
+/// The error of a test case: the one its run ended by, which is the first.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TestCaseError {
+    /// Its cause.
+    pub cause: ErrorCause,
+    /// The component it is of; the MTC, where it is of the whole test case.
+    pub component: String,
+    /// Words for a person.
+    pub detail: String,
+}
+
+/// The words, after the component whose dynamic error it is; the other two
+/// causes are of the whole test case.
+impl fmt::Display for TestCaseError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.cause {
+            ErrorCause::DynamicError => write!(f, "{}: {}", self.component, self.detail),
+            ErrorCause::Guard | ErrorCause::NeverEnds => f.write_str(&self.detail),
+        }
+    }
+}
+
 /// The outcome of one test case: its verdict, the instant it ended at, the
 /// lines of its log, and its test log.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TestCaseResult {
     /// The test case verdict (P14).
     pub verdict: Verdict,
+    /// Why the verdict is [`Verdict::Error`]; none of any other.
+    pub error: Option<TestCaseError>,
     /// `NOW` when the run ended.
     pub ended_at: Instant,
     /// The lines of the run's log, for a reader.
@@ -337,6 +390,83 @@ impl std::error::Error for FailedRun {}
 /// no other, so it need not be `Sync`.
 pub type RecordSink = Box<dyn FnMut(&TestLogRecord) + Send>;
 
+/// Whoever is told of a run as it goes: what it writes and what crosses its
+/// system adapter, in the order the run makes them.
+///
+/// Every call is made on the thread that drives the run, while the run's state
+/// is held, and none inside a call of the [`SystemAdapter`]. A failure one
+/// answers is a failure of the test system: it is kept until the next boundary
+/// of a round, as that of a send is, and the first of the two stands. The
+/// adapter is asked and handed everything until then.
+pub(super) trait RunObserver: Send {
+    /// The adapter has started the clock of the run, `clock`: the first call of
+    /// a run whose test case starts, and none of one whose does not.
+    fn started(&mut self, clock: Clock);
+
+    /// The run wrote `record` into its test log.
+    fn recorded(&mut self, record: &TestLogRecord) -> Result<(), RunFailure>;
+
+    /// `crossing` came in on `system_port`, as the run takes it at `at`: each
+    /// input the adapter handed over in one answer, before the record of any.
+    fn taken(
+        &mut self,
+        at: Instant,
+        system_port: &str,
+        crossing: &Crossing,
+    ) -> Result<(), RunFailure>;
+
+    /// The adapter took `crossing`, sent to `system_port` at `at`: directly after
+    /// the record that it was sent.
+    fn sent(
+        &mut self,
+        at: Instant,
+        system_port: &str,
+        crossing: &Crossing,
+    ) -> Result<(), RunFailure>;
+
+    /// The adapter did not take `crossing`: the send of it failed, or one before
+    /// it had. In the place of [`RunObserver::sent`].
+    fn unsent(
+        &mut self,
+        at: Instant,
+        system_port: &str,
+        crossing: &Crossing,
+    ) -> Result<(), RunFailure>;
+
+    /// The run is ending because of the stop: the failure of the test system it
+    /// was raised for, or none where whoever raised it asked for the end.
+    fn stopped(&mut self) -> Option<RunFailure>;
+}
+
+/// The sink of [`TestCaseRun::with_record_sink`], which is told of the records
+/// alone.
+struct Records(RecordSink);
+
+impl RunObserver for Records {
+    fn started(&mut self, _clock: Clock) {}
+
+    fn recorded(&mut self, record: &TestLogRecord) -> Result<(), RunFailure> {
+        (self.0)(record);
+        Ok(())
+    }
+
+    fn taken(&mut self, _: Instant, _: &str, _: &Crossing) -> Result<(), RunFailure> {
+        Ok(())
+    }
+
+    fn sent(&mut self, _: Instant, _: &str, _: &Crossing) -> Result<(), RunFailure> {
+        Ok(())
+    }
+
+    fn unsent(&mut self, _: Instant, _: &str, _: &Crossing) -> Result<(), RunFailure> {
+        Ok(())
+    }
+
+    fn stopped(&mut self) -> Option<RunFailure> {
+        None
+    }
+}
+
 /// A component's machine, as the run drives it (§12.3).
 ///
 /// Generated from a `test-component`: the backend's statechart machine, with
@@ -401,13 +531,17 @@ struct RunState {
     done: BTreeSet<String>,
     removed_verdict: Verdict,
     mtc_terminated: bool,
-    error: bool,
-    /// What the adapter answered a call with that it could not carry out. From
-    /// then on it is asked nothing more, and the run ends at the next boundary
-    /// of a round.
-    failure: Option<TestSystemFailure>,
+    /// The failure of the test system the run ends by at the next boundary of a
+    /// round: the first, of the adapter or of who is told of the run.
+    failure: Option<RunFailure>,
+    /// A send failed, so the adapter is handed nothing more.
+    unhanded: bool,
     result: TestCaseResult,
-    sink: Option<RecordSink>,
+    observer: Option<Box<dyn RunObserver>>,
+    /// Whether the result holds the lines and the records of the run too. It
+    /// does not where they are told as the run goes to someone who has them
+    /// then, so that no one holds the whole of a run (docs/adr/0247, D8).
+    keeps: bool,
 }
 
 type SharedRun = Arc<Mutex<RunState>>;
@@ -447,14 +581,19 @@ impl RunState {
         let due = match answer {
             Ok(due) => due,
             Err(failure) => {
-                self.failure = Some(failure);
+                self.failed(failure.into());
                 return None;
             }
         };
+        // Each of them crossed, the ones a dynamic error keeps from being
+        // delivered among them (docs/adr/0247, D8).
+        for (system_port, crossing) in &due {
+            self.tell(|observer| observer.taken(now, system_port, crossing));
+        }
         for (system_port, crossing) in due {
             // docs/adr/0102, section 2.3: nothing more is delivered once a
             // dynamic error ended the run.
-            if self.error {
+            if self.result.error.is_some() {
                 break;
             }
             self.deliver_input(&system_port, crossing);
@@ -535,12 +674,13 @@ impl RunState {
         let input = match answer {
             Ok(input) => input,
             Err(failure) => {
-                self.failure = Some(failure);
+                self.failed(failure.into());
                 return;
             }
         };
         let Some(next) = input.into_iter().chain(until).min() else {
-            self.fail(
+            self.fail_by(
+                ErrorCause::NeverEnds,
                 MTC_NAME,
                 "no branch can fire and no instant is pending: the test case can never end"
                     .to_string(),
@@ -550,10 +690,11 @@ impl RunState {
         // An input read late may have arrived before `NOW`, which does not go
         // back (docs/adr/0247, D6).
         self.now = self.now.max(next);
-        if self.guard.is_some_and(|guard| self.now >= guard) {
-            self.fail(
+        if let Some(guard) = self.guard.filter(|guard| self.now >= *guard) {
+            self.fail_by(
+                ErrorCause::Guard,
                 MTC_NAME,
-                "the guard of the test case was reached".to_string(),
+                format!("the test case did not end within its guard of {guard} microseconds"),
             );
         }
     }
@@ -593,7 +734,7 @@ impl RunState {
     }
 
     fn ended(&self) -> bool {
-        self.mtc_terminated || self.error
+        self.mtc_terminated || self.result.error.is_some()
     }
 
     /// The MTC terminated or the run ended in error: every PTC still present is
@@ -605,7 +746,7 @@ impl RunState {
         if let Some(mtc) = self.entities.get(MTC_NAME) {
             verdict = worse(verdict, mtc.state.verdict);
         }
-        if self.error {
+        if self.result.error.is_some() {
             verdict = Verdict::Error;
         }
         self.result.verdict = verdict;
@@ -805,19 +946,44 @@ impl RunState {
         );
     }
 
-    /// Hands the adapter a message sent to `system_port`. After a failure the
-    /// adapter is handed nothing: a system under test that got the second of two
-    /// messages and not the first would have seen an exchange no test case
-    /// describes (docs/adr/0247, D8).
+    /// Hands the adapter a message sent to `system_port`. After a send that
+    /// failed the adapter is handed nothing: a system under test that got the
+    /// second of two messages and not the first would have seen an exchange no
+    /// test case describes (docs/adr/0247, D8).
     fn hand(&mut self, system_port: &str, crossing: &Crossing) {
-        if self.failure.is_some() {
-            return;
-        }
         let now = self.now;
-        let Some(adapter) = &mut self.adapter else {
+        if !self.unhanded {
+            let Some(adapter) = &mut self.adapter else {
+                return;
+            };
+            match adapter.send(system_port, crossing, now) {
+                Ok(()) => {
+                    self.tell(|observer| observer.sent(now, system_port, crossing));
+                    return;
+                }
+                Err(failure) => {
+                    self.unhanded = true;
+                    self.failed(failure.into());
+                }
+            }
+        }
+        self.tell(|observer| observer.unsent(now, system_port, crossing));
+    }
+
+    /// The test system failed. The first failure is the one the run ends by.
+    fn failed(&mut self, failure: RunFailure) {
+        self.failure.get_or_insert(failure);
+    }
+
+    /// Tells whoever is told of the run, if anyone is, by `call`.
+    fn tell(&mut self, call: impl FnOnce(&mut dyn RunObserver) -> Result<(), RunFailure>) {
+        let Some(observer) = &mut self.observer else {
             return;
         };
-        self.failure = adapter.send(system_port, crossing, now).err();
+        let told = call(observer.as_mut());
+        if let Err(failure) = told {
+            self.failed(failure);
+        }
     }
 
     fn deliver_input(&mut self, system_port: &str, crossing: Crossing) {
@@ -1002,10 +1168,20 @@ impl RunState {
 
     // ── The verdict and the log (§5, §12.5) ──────────────────────────
 
-    /// A dynamic error (P13): the run ends with `error`. The test log records
-    /// the verdict without `why`, which is this runtime's own prose.
+    /// A dynamic error (P13): the run ends with `error`.
     fn fail(&mut self, component: &str, why: String) {
-        self.error = true;
+        self.fail_by(ErrorCause::DynamicError, component, why);
+    }
+
+    /// The test case cannot be carried out as its documents say, by `cause`: the
+    /// run ends with `error`. The test log records the verdict without `why`,
+    /// which is this runtime's own prose.
+    fn fail_by(&mut self, cause: ErrorCause, component: &str, why: String) {
+        self.result.error.get_or_insert_with(|| TestCaseError {
+            cause,
+            component: component.to_string(),
+            detail: why.clone(),
+        });
         self.record(component, LogKind::Error, why);
         self.trace(TestLogEvent::VerdictSet {
             component: component.to_string(),
@@ -1014,7 +1190,11 @@ impl RunState {
         });
     }
 
+    /// A line of the run's log, at `NOW`, for a reader.
     fn record(&mut self, component: &str, kind: LogKind, detail: String) {
+        if !self.keeps {
+            return;
+        }
         self.result.log.push(LogRecord {
             at: self.now,
             component: component.to_string(),
@@ -1023,17 +1203,17 @@ impl RunState {
         });
     }
 
-    /// A record of the test log, at `NOW`: handed to the run's sink, if it has
-    /// one, and kept. The one place a record is written.
+    /// A record of the test log, at `NOW`: told to whoever is told of the run,
+    /// and kept where the run keeps them. The one place a record is written.
     fn trace(&mut self, event: TestLogEvent) {
         let record = TestLogRecord {
             at: self.now,
             event,
         };
-        if let Some(sink) = &mut self.sink {
-            sink(&record);
+        self.tell(|observer| observer.recorded(&record));
+        if self.keeps {
+            self.result.records.push(record);
         }
-        self.result.records.push(record);
     }
 }
 
@@ -1107,14 +1287,32 @@ fn round(run: &SharedRun, stop: &Stop) {
     state.advance(stop);
 }
 
+/// What `call` answers, or the failure of the test system its panic is.
+pub(super) fn caught<T>(call: impl FnOnce() -> T) -> Result<T, RunFailure> {
+    panic::catch_unwind(AssertUnwindSafe(call)).map_err(|payload| {
+        let words = payload
+            .downcast_ref::<&str>()
+            .copied()
+            .or_else(|| payload.downcast_ref::<String>().map(String::as_str));
+        RunFailure {
+            class: FailureClass::ProgramFault,
+            system_port: None,
+            detail: match words {
+                Some(words) => format!("the program stopped on a panic: {words}"),
+                None => "the program stopped on a panic".to_string(),
+            },
+        }
+    })
+}
+
 /// What ended a run ([`TestCaseEnd`]).
 enum Cause {
     /// The test case ended.
     End,
     /// The stop was raised before it did.
     Stop,
-    /// The adapter failed.
-    Failure(TestSystemFailure),
+    /// The test system failed.
+    Failure(RunFailure),
 }
 
 /// What a component's machine reads and does through the run (§12.3).
@@ -1447,10 +1645,11 @@ impl TestCaseRun {
                 done: BTreeSet::new(),
                 removed_verdict: Verdict::None,
                 mtc_terminated: false,
-                error: false,
                 failure: None,
+                unhanded: false,
                 result: TestCaseResult::default(),
-                sink: None,
+                observer: None,
+                keeps: true,
             })),
         }
     }
@@ -1508,7 +1707,18 @@ impl TestCaseRun {
     /// the record says them and why ([`MessageContent::Unreadable`]). A stop
     /// raised while the adapter answers leaves the whole answer without a record.
     pub fn with_record_sink(self, sink: RecordSink) -> Self {
-        lock(&self.run, MTC_NAME).sink = Some(sink);
+        lock(&self.run, MTC_NAME).observer = Some(Box::new(Records(sink)));
+        self
+    }
+
+    /// This run, with `observer` told of it as it goes, in place of any other,
+    /// and its end without the lines and the records that were told.
+    pub(super) fn told_to(self, observer: Box<dyn RunObserver>) -> Self {
+        {
+            let mut state = lock(&self.run, MTC_NAME);
+            state.observer = Some(observer);
+            state.keeps = false;
+        }
         self
     }
 
@@ -1541,50 +1751,110 @@ impl TestCaseRun {
     /// [`TestCaseEnd::Stopped`], and never the error or the timeout that a wait
     /// with no input would, nor the failure a wait cut short may be taken for.
     pub fn run_unless_stopped(self, stop: &Stop) -> TestCaseEnd {
-        let cause = self.drive(stop);
-        // The machines and the sink are dropped with the lock let go, since
-        // dropping either is a call into it. The sink and the adapter are taken
-        // out first, so a machine that writes to the log or sends as it is
-        // dropped hands the one no record the result does not hold, and the
-        // other nothing once the run is over.
-        let (end, released, sink, adapter) = {
-            let mut state = lock(&self.run, MTC_NAME);
-            let at = state.now;
-            let (end, released) = match cause {
-                Cause::End => {
-                    let (result, released) = state.finish();
-                    (TestCaseEnd::Ended(result), released)
-                }
-                Cause::Stop => {
-                    let (written, released) = state.leave();
-                    let run = StoppedRun {
-                        stopped_at: at,
-                        log: written.log,
-                        records: written.records,
-                    };
-                    (TestCaseEnd::Stopped(run), released)
-                }
-                Cause::Failure(failure) => {
-                    let (written, released) = state.leave();
-                    let run = FailedRun {
-                        failed_at: at,
-                        log: written.log,
-                        records: written.records,
-                        failure: failure.into(),
-                        close_failure: None,
-                    };
-                    (TestCaseEnd::Failed(run), released)
-                }
-            };
-            (end, released, state.sink.take(), state.adapter.take())
-        };
-        drop(released);
-        drop(sink);
+        let (end, adapter) = self.run_over(stop);
         // Last, once the run is over: what the close says is of the whole run.
         match adapter.map(|adapter| adapter.close()) {
             Some(Err(failure)) => end.failed_to_close(failure.into()),
             Some(Ok(())) | None => end,
         }
+    }
+
+    /// [`TestCaseRun::run_unless_stopped`], where a panic of the program is a
+    /// failure of the test system as well ([`FailureClass::ProgramFault`],
+    /// docs/adr/0247, D6): it is no answer of the adapter, which is then dropped
+    /// and not closed.
+    ///
+    /// What the run held when it panicked stands as the panic left it, so of a
+    /// failed run its records are the ones written until then. Its components'
+    /// machines are not dropped, since a machine that is dropped may call the
+    /// run. They are for a program that ends with the run.
+    pub(super) fn run_caught(self, stop: &Stop) -> TestCaseEnd {
+        let run = Arc::clone(&self.run);
+        match caught(|| self.run_over(stop)) {
+            Ok((end, adapter)) => {
+                let closed = adapter.map(|adapter| caught(|| adapter.close()));
+                match closed {
+                    Some(Err(fault)) => end.failed_to_close(fault),
+                    Some(Ok(Err(failure))) => end.failed_to_close(failure.into()),
+                    Some(Ok(Ok(()))) | None => end,
+                }
+            }
+            Err(failure) => {
+                let mut state = run.lock().unwrap_or_else(PoisonError::into_inner);
+                let written = std::mem::take(&mut state.result);
+                let adapter = state.adapter.take();
+                let failed_at = state.now;
+                drop(state);
+                let dropped = caught(|| drop(adapter));
+                TestCaseEnd::Failed(FailedRun {
+                    failed_at,
+                    log: written.log,
+                    records: written.records,
+                    failure,
+                    close_failure: dropped.err(),
+                })
+            }
+        }
+    }
+
+    /// Runs the test case until the run is over, and hands back the adapter,
+    /// which is still to be closed.
+    fn run_over(self, stop: &Stop) -> (TestCaseEnd, Option<Box<dyn SystemAdapter>>) {
+        let cause = self.drive(stop);
+        // The machines and the observer are dropped with the lock let go, since
+        // dropping either is a call into it. The observer and the adapter are
+        // taken out first, so a machine that writes to the log or sends as it is
+        // dropped tells the one of no record the result does not hold, and hands
+        // the other nothing once the run is over.
+        let (end, released, observer, adapter) = {
+            let mut state = lock(&self.run, MTC_NAME);
+            let at = state.now;
+            let failed = |written: TestCaseResult, failure: RunFailure| {
+                TestCaseEnd::Failed(FailedRun {
+                    failed_at: at,
+                    log: written.log,
+                    records: written.records,
+                    failure,
+                    close_failure: None,
+                })
+            };
+            let (end, released) = match cause {
+                Cause::End => {
+                    let (result, released) = state.finish();
+                    // The end of the test case is a record too, which whoever is
+                    // told of the run may have been the first to fail at.
+                    let end = match state.failure.take() {
+                        Some(failure) => failed(result, failure),
+                        None => TestCaseEnd::Ended(result),
+                    };
+                    (end, released)
+                }
+                Cause::Stop => {
+                    let asked_for = state
+                        .observer
+                        .as_mut()
+                        .and_then(|observer| observer.stopped());
+                    let (written, released) = state.leave();
+                    let end = match asked_for {
+                        Some(failure) => failed(written, failure),
+                        None => TestCaseEnd::Stopped(StoppedRun {
+                            stopped_at: at,
+                            log: written.log,
+                            records: written.records,
+                        }),
+                    };
+                    (end, released)
+                }
+                Cause::Failure(failure) => {
+                    let (written, released) = state.leave();
+                    (failed(written, failure), released)
+                }
+            };
+            (end, released, state.observer.take(), state.adapter.take())
+        };
+        drop(released);
+        drop(observer);
+        (end, adapter)
     }
 
     /// Runs the test case until it ends, `stop` is raised or the adapter fails,
@@ -1602,11 +1872,16 @@ impl TestCaseRun {
         if stop.is_stopped() {
             return Cause::Stop;
         }
-        if let Some(Err(failure)) = started {
-            return Cause::Failure(failure);
-        }
+        let clock = match started {
+            Some(Ok(clock)) => clock,
+            Some(Err(failure)) => return Cause::Failure(failure.into()),
+            None => unreachable!("a run has its adapter until it is over"),
+        };
         let mtc_type = {
             let mut state = lock(&self.run, MTC_NAME);
+            if let Some(observer) = &mut state.observer {
+                observer.started(clock);
+            }
             state.trace(TestLogEvent::TestCaseStarted);
             state.configuration.mtc_type.clone()
         };

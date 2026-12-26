@@ -338,6 +338,13 @@ pub struct ModuleParameter {
     /// Its default, in the canonical form of its type; none where whoever runs
     /// a test case that reads it gives it one.
     pub default: Option<Value>,
+    /// What its document says of it to the person who gives it a value
+    /// (docs/adr/0247, D12); none where it says nothing.
+    pub description: Option<String>,
+    /// Whether its document declares the value a secret, which whoever asks for
+    /// it neither shows as it is typed nor keeps in the clear. A secret has no
+    /// default.
+    pub secret: bool,
 }
 
 impl ModuleParameter {
@@ -431,6 +438,8 @@ mod tests {
             id: "p".to_string(),
             parameter_type: ty,
             default: None,
+            description: None,
+            secret: false,
         };
         let mut values = GivenValues::default();
         match given {

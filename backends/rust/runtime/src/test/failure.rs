@@ -102,6 +102,17 @@ pub enum FailureClass {
     /// another suite's or another test case's, or an input of it does not fit
     /// the test case's configuration (docs/SCE_TTCN3_LANE.md §10.2).
     TraceUnfit,
+    /// The program has no system adapter, and was given no trace to replay in
+    /// place of one.
+    AdapterMissing,
+    /// Whoever is to read what the run says did not take it, and the bound of
+    /// what may wait was reached (docs/adr/0247, D9).
+    FramesNotTaken,
+    /// While the test case ran, the test manager wrote a line that is no stop
+    /// (docs/adr/0247, D5).
+    RequestBroken,
+    /// The program met a fault of its own that its main caught: a panic.
+    ProgramFault,
 }
 
 impl FailureClass {
@@ -110,6 +121,10 @@ impl FailureClass {
         match self {
             FailureClass::Adapter(class) => class.name(),
             FailureClass::TraceUnfit => "trace-unfit",
+            FailureClass::AdapterMissing => "adapter-missing",
+            FailureClass::FramesNotTaken => "frames-not-taken",
+            FailureClass::RequestBroken => "request-broken",
+            FailureClass::ProgramFault => "program-fault",
         }
     }
 }
@@ -192,7 +207,8 @@ mod tests {
     ];
 
     /// Each class has the name the frames of a run give it
-    /// (`schemas/sce-test-run-frame.v1.schema.json`), and no two have one.
+    /// (`schemas/sce-test-run-frame.v1.schema.json`), no two have one, and the
+    /// frames name no other.
     #[test]
     fn each_class_has_the_name_the_frames_of_a_run_give_it() {
         let schema = json::parse(FRAMES).expect("the frames' schema is JSON");
@@ -206,8 +222,15 @@ mod tests {
         let classes: Vec<FailureClass> = STATED_BY_AN_ADAPTER
             .into_iter()
             .map(FailureClass::Adapter)
-            .chain([FailureClass::TraceUnfit])
+            .chain([
+                FailureClass::TraceUnfit,
+                FailureClass::AdapterMissing,
+                FailureClass::FramesNotTaken,
+                FailureClass::RequestBroken,
+                FailureClass::ProgramFault,
+            ])
             .collect();
+        assert_eq!(named.len(), classes.len(), "{named:?}");
         for (place, class) in classes.iter().enumerate() {
             let name = Value::Text(class.name().to_string());
             assert!(named.contains(&name), "{class:?} is {name:?} in no frame");

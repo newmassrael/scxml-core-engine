@@ -33,7 +33,7 @@ use super::crossing::{Codecs, Crossing};
 use super::failure::TestSystemFailure;
 use super::port::Instant;
 use super::system_adapter::SystemAdapter;
-use super::trace::{Trace, TraceMessage, TracePayload};
+use super::trace::{Trace, TraceMessage};
 
 /// What a recorder saw cross the system adapter of one run, each list in the
 /// order its messages crossed.
@@ -86,28 +86,6 @@ impl RecordingAdapter {
     pub fn record(&self) -> Record {
         Arc::clone(&self.record)
     }
-
-    /// `crossing` on the system port `port` at `at`, as the trace holds it.
-    fn message(&self, at: Instant, port: &str, crossing: &Crossing) -> TraceMessage {
-        let (message_type, payload) = match crossing {
-            Crossing::Octets { type_name, octets } => {
-                (type_name.clone(), TracePayload::Octets(octets.clone()))
-            }
-            Crossing::Value(message) => {
-                let payload = match (self.codecs.encode)(message) {
-                    Some(Ok(octets)) => TracePayload::Octets(octets),
-                    Some(Err(_)) | None => TracePayload::Value(message.canonical_value()),
-                };
-                (message.type_name().to_string(), payload)
-            }
-        };
-        TraceMessage {
-            at,
-            port: port.to_string(),
-            message_type,
-            payload,
-        }
-    }
 }
 
 /// Every call is the wrapped adapter's, and so is its answer.
@@ -123,7 +101,7 @@ impl SystemAdapter for RecordingAdapter {
         now: Instant,
     ) -> Result<(), TestSystemFailure> {
         self.inner.send(system_port, crossing, now)?;
-        let sent = self.message(now, system_port, crossing);
+        let sent = TraceMessage::crossed(now, system_port, crossing, &self.codecs);
         self.record
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -143,7 +121,7 @@ impl SystemAdapter for RecordingAdapter {
         let due = self.inner.take_inputs_due(now)?;
         let taken: Vec<TraceMessage> = due
             .iter()
-            .map(|(port, crossing)| self.message(now, port, crossing))
+            .map(|(port, crossing)| TraceMessage::crossed(now, port, crossing, &self.codecs))
             .collect();
         self.record
             .lock()
@@ -162,7 +140,7 @@ impl SystemAdapter for RecordingAdapter {
 mod tests {
     use super::*;
     use crate::json::Value;
-    use crate::test::{AdapterFailure, CodecRefusal, Message};
+    use crate::test::{AdapterFailure, CodecRefusal, Message, TracePayload};
 
     /// The canonical form of a count, as a test log writes an integer.
     fn count(value: &u32) -> Value {

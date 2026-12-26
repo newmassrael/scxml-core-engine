@@ -40451,7 +40451,9 @@ pub fn generate_rust_with_imports_and_externs(
             rust_test_tables::render_test_configuration_rust(&env, m, imports, options)?
         }
         ForgeDocument::TestCase(m) => rust_test_tables::render_test_case_rust(&env, m, imports)?,
-        ForgeDocument::TestSuite(m) => rust_test_tables::render_test_suite_rust(&env, m, imports)?,
+        ForgeDocument::TestSuite(m) => {
+            rust_test_tables::render_test_suite_rust(&env, m, imports, options)?
+        }
     };
 
     let filename = format!("{}.rs", filters::to_snake_case(doc.name().to_string()));

@@ -55,6 +55,12 @@
 //! [`record_suite_with_traces`] records a replay so, which the runner's
 //! `--record-dir` writes.
 //!
+//! The program of a suite is also one a test manager starts, a process for each
+//! test case, and talks to on its standard streams ([`runner::main_with`],
+//! docs/adr/0247): it says what the suite asks a person for, judges what it is
+//! given, runs one test case and tells each record and each message that crossed
+//! the system adapter as the run makes it, and says how the run ended.
+//!
 //! ⚠ `std` only: a run holds its components' values, queues and log on the heap.
 
 #![cfg(feature = "std")]
@@ -64,6 +70,7 @@ mod clock;
 mod crossing;
 mod failure;
 pub mod from_canonical;
+mod managed;
 mod module_parameters;
 mod port;
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
@@ -84,6 +91,10 @@ mod verdict;
 pub use clock::Clock;
 pub use crossing::{CodecRefusal, Codecs, Crossing, Decode, Encode};
 pub use failure::{AdapterFailure, FailureClass, RunFailure, TestSystemFailure};
+pub use managed::{
+    TEST_RUN_FRAME_SCHEMA_STATUS, TEST_RUN_PROTOCOL, TEST_RUN_REQUEST_SCHEMA_STATUS,
+    TEST_RUN_RUNTIME_DIGEST,
+};
 pub use module_parameters::{
     GivenValues, IntegerType, ModuleParameter, ModuleParameterType, ModuleParameterValue,
     ModuleParameters,
@@ -95,18 +106,20 @@ pub use port::{
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub use real_clock::RealClock;
 pub use recorder::{Record, Recorded, RecordingAdapter};
-pub use refusal::{FeatureMisfit, Misfit, Refusal, Refusals, ValueMisfit};
+pub use refusal::{
+    FeatureMisfit, Misfit, Refusal, Refusals, RequestMisfit, TestCaseMisfit, ValueMisfit,
+};
 pub use run::{
-    receives, ComponentContext, ComponentMachine, Configuration, Endpoint, FailedRun, LogKind,
-    LogRecord, MachineFactory, RecordSink, StoppedRun, TestCaseEnd, TestCaseResult, TestCaseRun,
-    COMPONENT_INCARNATION, MTC_NAME,
+    receives, ComponentContext, ComponentMachine, Configuration, Endpoint, ErrorCause, FailedRun,
+    LogKind, LogRecord, MachineFactory, RecordSink, StoppedRun, TestCaseEnd, TestCaseError,
+    TestCaseResult, TestCaseRun, COMPONENT_INCARNATION, MTC_NAME,
 };
 pub use stop::{Stop, StopCallback};
 pub use suite::{
     enabled, record_suite_with_traces, run_suite, run_suite_with_traces, CaseResult, Execute,
     Feature, Features, RecordedCase, Selection, Suite, TestCase,
 };
-pub use system_adapter::{SystemAdapter, TestBed, TestBedPort};
+pub use system_adapter::{AdapterFactory, SystemAdapter, TestBed, TestBedPort};
 pub use system_port::{MapParam, MapValue, PortMessage, SystemPort};
 pub use test_log::{
     MessageContent, TestLogEvent, TestLogRecord, TEST_LOG_SCHEMA, TEST_LOG_SCHEMA_STATUS,

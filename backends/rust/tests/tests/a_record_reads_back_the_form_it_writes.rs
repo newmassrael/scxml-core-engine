@@ -396,6 +396,8 @@ fn a_trace_of_every_form_replays_to_the_values_it_holds() {
     let text = trace.canonical_text();
     let suite = Suite {
         name: "forms_suite".to_string(),
+        version: None,
+        source_hash: None,
         features: Vec::new(),
         module_parameters: Vec::new(),
         executes: vec![Execute {

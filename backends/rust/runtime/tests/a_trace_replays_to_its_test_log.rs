@@ -216,11 +216,14 @@ fn factory() -> MachineFactory {
 fn suite() -> Suite {
     Suite {
         name: "traced_suite".to_string(),
+        version: None,
+        source_hash: None,
         features: Vec::new(),
         module_parameters: Vec::new(),
         executes: vec![Execute {
             test_case: TestCase {
                 name: "asks_twice".to_string(),
+                description: None,
                 configuration: configuration(),
                 machines: factory(),
                 module_parameters: Vec::new(),
@@ -454,11 +457,14 @@ fn framing(on_start: Step, on_snapshot: Step) -> MachineFactory {
 fn frame_suite(on_start: Step, on_snapshot: Step) -> Suite {
     Suite {
         name: "traced_suite".to_string(),
+        version: None,
+        source_hash: None,
         features: Vec::new(),
         module_parameters: Vec::new(),
         executes: vec![Execute {
             test_case: TestCase {
                 name: "asks_twice".to_string(),
+                description: None,
                 configuration: configuration(),
                 machines: framing(on_start, on_snapshot),
                 module_parameters: Vec::new(),

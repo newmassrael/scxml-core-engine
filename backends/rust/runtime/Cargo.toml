@@ -47,7 +47,11 @@ default = ["std", "http-send", "macrostep-diagnostics", "log"]
 # A bare-metal crate asks for nothing: `default-features = false`. Its image is
 # built for its own target by a command that selects it alone, and Cargo
 # unifies features only across the packages one command builds.
-std = ["sce-portable-bytes/alloc", "bounded-inbox", "dep:sce-json-text", "sce-json-text/alloc"]
+#
+# `libc`: the program of a test suite moves the standard streams of its process
+# out of reach of the system adapter it links (`test`, docs/adr/0247, D5), which
+# the standard library has no call for.
+std = ["sce-portable-bytes/alloc", "bounded-inbox", "dep:sce-json-text", "sce-json-text/alloc", "dep:libc"]
 
 # The bare-metal profile's inbox (docs/adr/0084): `BoundedInbox`, which a
 # deployment declares in a `static`, and `Engine::attach_inbox`, which hands
@@ -237,7 +241,12 @@ inbox-port = ["std"]
 # answers `TAKES_TRANSITIONS` false, so the engine does not ask it. A generated
 # test component's policy names both items, so its crate names this feature;
 # the component is driven by the `test` module, which needs `std`.
-test-component = ["std"]
+#
+# It is also what the program of a test suite is built with, which states the
+# digest of this runtime's sources to a test manager (docs/adr/0247, D3), so it
+# asks for the crate that takes it. A build without this feature takes none and
+# would state `unavailable`.
+test-component = ["std", "dep:sce-rust-runtime-digest"]
 
 # The record codec (`record_cbor`): a record a COSE operation signs or seals by
 # name crosses as its deterministic CBOR, and one it verified or opened is read
@@ -291,6 +300,9 @@ portable-atomic = { version = "1", default-features = false, features = ["fallba
 # delegate to it, writing into a `String`. Optional, and asked for by `std`, the profile that
 # holds the `json` module.
 sce-json-text = { path = "../json-text", optional = true }
+# The digest of the sources of this crate and of those it links, for the feature
+# `test-component` above.
+sce-rust-runtime-digest = { path = "../runtime-digest", optional = true }
 # The runtime of the generated units this crate holds (`generated`, the
 # standard engine documents), which name their portable types through it: a
 # generated unit names no crate but its runtime (docs/adr/0053, amendment of
@@ -307,6 +319,12 @@ sce-forge-runtime = { path = "../forge-runtime", default-features = false }
 # host gives the id.
 [target.'cfg(not(any(target_os = "none", all(target_arch = "wasm32", target_os = "unknown"))))'.dependencies]
 getrandom = "0.2"
+
+# The calls that move the standard streams of the program of a test suite
+# (feature `std` above). Every `std` build for such a target has the crate
+# already, through `getrandom`.
+[target.'cfg(unix)'.dependencies]
+libc = { version = "0.2", optional = true }
 
 [dev-dependencies]
 # Env-based log output during tests

@@ -565,6 +565,7 @@ mod tests {
     fn a_log_is_its_shape_suite_case_verdict_and_records() {
         let result = TestCaseResult {
             verdict: Verdict::Error,
+            error: None,
             ended_at: 0,
             log: Vec::new(),
             records: vec![

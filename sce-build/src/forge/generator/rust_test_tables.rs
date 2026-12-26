@@ -40,6 +40,14 @@ fn owned(text: &str) -> String {
     format!("{}.to_string()", literal(text))
 }
 
+/// `text` as a Rust `Option<String>`: none for what the document does not say.
+fn optional(text: Option<&str>) -> String {
+    match text {
+        None => "None".to_string(),
+        Some(text) => format!("Some({})", owned(text)),
+    }
+}
+
 /// The component the profile's runtime drives for `component`, generated
 /// beside its machine (`<Machine>Component`, docs/SCE_TEST_PROFILE.md §12.3).
 fn component_path(component: &TestComponentImport) -> String {
@@ -410,7 +418,8 @@ fn octets_types(
 
 // ── §11.7: the test case ───────────────────────────────────────
 
-/// The unit of the test case `m`: its name, and its configuration's tables.
+/// The unit of the test case `m`: its name, what it is to show, and its
+/// configuration's tables.
 pub(super) fn render_test_case_rust(
     env: &minijinja::Environment,
     m: &TestCaseModel,
@@ -422,6 +431,10 @@ pub(super) fn render_test_case_rust(
     ctx.insert("case_name".into(), m.name.clone().into());
     ctx.insert("name_literal".into(), literal(&m.name).into());
     ctx.insert(
+        "description".into(),
+        optional(m.description.as_deref()).into(),
+    );
+    ctx.insert(
         "configuration".into(),
         format!("super::{}", configuration.namespace).into(),
     );
@@ -430,14 +443,21 @@ pub(super) fn render_test_case_rust(
 
 // ── §11.8: the suite ───────────────────────────────────────────
 
-/// The unit of the test suite `m`, whose imports are `imports`: the features of
-/// its feature model, each with what it requires; its module parameters, each
-/// with its type and its default; and its test cases in run order, each with
-/// its guard and its selection.
+/// The unit of the test suite `m`, whose imports are `imports`: its version and
+/// the digest of the documents it is generated from, by which its program says
+/// to a test manager which suite it is (docs/adr/0247, D3); the features of its
+/// feature model, each with what it requires; its module parameters, each with
+/// its type, its default and what its document says of it; and its test cases in
+/// run order, each with its guard and its selection.
+///
+/// The digest is the one `options` gives the unit
+/// ([`crate::ForgeCompileOptions::source_hash`]); a run that has none writes a
+/// unit with none.
 pub(super) fn render_test_suite_rust(
     env: &minijinja::Environment,
     m: &TestSuiteModel,
     imports: &[ImportContext],
+    options: &crate::ForgeCompileOptions,
 ) -> Result<String, ForgeError> {
     let rows = module_parameter_rows(
         m,
@@ -445,8 +465,16 @@ pub(super) fn render_test_suite_rust(
         |ty, value| value_literal(ty, value).map(|held| held.canonical()),
         |ty| declared_type(ty, imports),
     )?;
-    let parameters: Vec<serde_json::Value> =
-        rows.iter().map(|row| row.json(literal(row.id))).collect();
+    let parameters: Vec<serde_json::Value> = rows
+        .iter()
+        .zip(&m.module_parameters)
+        .map(|(row, declared)| {
+            let mut held = row.json(literal(row.id));
+            held["description"] = optional(declared.description.as_deref()).into();
+            held["secret"] = declared.secret.into();
+            held
+        })
+        .collect();
     let features: Vec<serde_json::Value> = imports
         .iter()
         .flat_map(|import| &import.feature_declarations)
@@ -483,6 +511,11 @@ pub(super) fn render_test_suite_rust(
     let mut ctx = l.base_context(&m.name);
     ctx.insert("suite_name".into(), m.name.clone().into());
     ctx.insert("name_literal".into(), literal(&m.name).into());
+    ctx.insert("version".into(), optional(m.version.as_deref()).into());
+    ctx.insert(
+        "source_hash".into(),
+        optional(options.source_hash.as_deref()).into(),
+    );
     ctx.insert("features".into(), serde_json::Value::Array(features));
     ctx.insert("parameters".into(), serde_json::Value::Array(parameters));
     ctx.insert("executes".into(), serde_json::Value::Array(executes));

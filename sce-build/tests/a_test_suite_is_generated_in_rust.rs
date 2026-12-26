@@ -320,13 +320,27 @@ fn feature(name: &str, requires: &str) -> String {
 
 /// The entry of the module parameter `id` in a suite's table: its type
 /// `parameter_type`, a variant of `ModuleParameterType`, and its default, the
-/// expression of an optional.
+/// expression of an optional. Its document says nothing else of it.
 fn parameter(id: &str, parameter_type: &str, default: &str) -> String {
+    parameter_saying(id, parameter_type, default, "None", false)
+}
+
+/// The entry [`parameter`] writes, of one whose document says what it is, the
+/// expression `description` of an optional, and whether it is a `secret`.
+fn parameter_saying(
+    id: &str,
+    parameter_type: &str,
+    default: &str,
+    description: &str,
+    secret: bool,
+) -> String {
     format!(
         "::sce_rust_runtime::test::ModuleParameter {{\n                \
          id: \"{id}\".to_string(),\n                \
          parameter_type: ::sce_rust_runtime::test::ModuleParameterType::{parameter_type},\n                \
-         default: {default},\n            }},"
+         default: {default},\n                \
+         description: {description},\n                \
+         secret: {secret},\n            }},"
     )
 }
 
@@ -382,6 +396,56 @@ fn a_suite_holds_its_cases_in_order_with_guards_and_selections() {
         assert!(found > last, "the test cases are in run order: `{execute}`");
         last = found;
     }
+}
+
+/// docs/adr/0247, D3 and D12: what a test manager tells a person of a suite is
+/// in its tables: the version its author gave it, the digest of the documents
+/// its unit is generated from, where the run of the generator has one, what
+/// each module parameter is and whether it is a secret, and what a test case is
+/// to show. What a document does not say is none, and no empty text.
+#[test]
+fn a_suite_says_what_its_documents_tell_a_person() {
+    let bench = runtime_dir().with_file_name("bench");
+    let path = bench.join("bench_suite.scxml");
+    let digest = "5e".repeat(32);
+    let options = ForgeCompileOptions {
+        source_hash: Some(digest.clone()),
+        ..ForgeCompileOptions::default()
+    };
+    let output = sce_build::compile_forge_file(&path, Language::Rust, &[], &options)
+        .unwrap_or_else(|e| panic!("bench_suite generates on Rust: {e:?}"));
+    let suite = &output.files[0].1;
+    for needle in [
+        "version: Some(\"1.2.0\".to_string()),".to_string(),
+        format!("source_hash: Some(\"{digest}\".to_string()),"),
+        parameter_saying(
+            "access_key",
+            "Bytes { bound: 16 }",
+            "None",
+            "Some(\"The key the device was given.\".to_string())",
+            true,
+        ),
+        parameter_saying(
+            "answer_limit_ms",
+            &integer("Uint32"),
+            &written("integer", "500_u32"),
+            "Some(\"The longest an answer may take, in milliseconds.\".to_string())",
+            false,
+        ),
+    ] {
+        at(suite, &needle);
+    }
+    let unversioned = unit("runtime_suite");
+    for needle in ["version: None,", "source_hash: None,"] {
+        at(&unversioned, needle);
+    }
+    let described = file_at(&bench.join("answers_in_time.scxml"), "answers_in_time");
+    at(
+        &described,
+        "description: Some(\"The device answers a request within the limit while it stays in \
+         the mode it is expected in.\".to_string()),",
+    );
+    at(&unit("answers_the_job"), "description: None,");
 }
 
 /// docs/SCE_TTCN3_LANE.md §4: a suite's unit is the runner program's: its
@@ -521,21 +585,27 @@ fn a_module_parameter_has_its_type_and_the_canonical_form_of_its_default() {
 }
 
 /// §11.8, docs/adr/0247, D12: a module parameter with no default has none in the
-/// suite's table, which says what a value given for it is judged by as it says
-/// it of any other.
+/// suite's table, which says what a value given for it is judged by, what the
+/// document says it is and whether it is a secret as it says them of any other.
 #[test]
 fn a_module_parameter_with_no_default_has_none_in_the_table() {
     let dir = tempfile::tempdir().expect("a directory");
     let path = common::profile_suite::write_suite_without_defaults(dir.path(), &runtime_dir());
     let text = file_at(&path, "no_defaults");
     for needle in [
-        parameter("job", &integer("Uint32"), "None"),
+        parameter_saying(
+            "job",
+            &integer("Uint32"),
+            "None",
+            "Some(\"The job the device is asked for.\".to_string())",
+            false,
+        ),
         parameter(
             "run_label",
             "Text { bound: 8 }",
             &written("text", "\"nightly\""),
         ),
-        parameter("key", "Bytes { bound: 2 }", "None"),
+        parameter_saying("key", "Bytes { bound: 2 }", "None", "None", true),
     ] {
         assert!(
             text.contains(&needle),

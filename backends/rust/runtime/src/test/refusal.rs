@@ -2,14 +2,37 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
 //! What a run is asked with that does not fit its suite (docs/adr/0247, D4;
-//! docs/SCE_TEST_PROFILE.md §12.4): the world it is to run in and the values
-//! its module parameters are given.
+//! docs/SCE_TEST_PROFILE.md §12.4): the world it is to run in, the test cases a
+//! test manager names, and the values its module parameters are given; and what
+//! of a manager's request has not the form of one.
 //!
 //! Every such thing is refused at once, before any test case runs, so whoever
 //! asks mends all of it and asks again. Nothing of it is a verdict: no test
 //! case has run.
 
 use std::fmt;
+
+/// Why a member of a request a test manager writes is not the one its kind has
+/// (docs/adr/0247, D2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RequestMisfit {
+    /// The kind of request has no member of the name.
+    Unknown,
+    /// The kind of request has the member and the request does not.
+    Missing,
+    /// What the member holds has not the form it is written in.
+    WrongForm,
+}
+
+/// Why a test case a run is asked for does not fit the suite.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TestCaseMisfit {
+    /// The suite has no test case of the name.
+    Unknown,
+    /// The world does not select the test case (docs/SCE_TEST_PROFILE.md
+    /// §11.8).
+    NotSelected,
+}
 
 /// Why a feature of a world does not fit the suite.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,8 +65,12 @@ pub enum ValueMisfit {
 /// What a refusal is of, and why.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Misfit {
+    /// A member of a test manager's request.
+    Request(RequestMisfit),
     /// A feature of the world.
     Feature(FeatureMisfit),
+    /// A test case.
+    TestCase(TestCaseMisfit),
     /// A module parameter.
     ModuleParameter(ValueMisfit),
 }
@@ -52,7 +79,9 @@ impl Misfit {
     /// What the refusal is of, as every report of one names it.
     pub fn subject(self) -> &'static str {
         match self {
+            Misfit::Request(_) => "request",
             Misfit::Feature(_) => "feature",
+            Misfit::TestCase(_) => "test-case",
             Misfit::ModuleParameter(_) => "module-parameter",
         }
     }
@@ -60,11 +89,16 @@ impl Misfit {
     /// Why, as the word a program reads.
     pub fn reason(self) -> &'static str {
         match self {
-            Misfit::Feature(FeatureMisfit::Unknown)
+            Misfit::Request(RequestMisfit::Unknown)
+            | Misfit::Feature(FeatureMisfit::Unknown)
+            | Misfit::TestCase(TestCaseMisfit::Unknown)
             | Misfit::ModuleParameter(ValueMisfit::Unknown) => "unknown",
             Misfit::Feature(FeatureMisfit::RequirementMissing) => "requirement-missing",
-            Misfit::ModuleParameter(ValueMisfit::Missing) => "missing",
-            Misfit::ModuleParameter(ValueMisfit::WrongForm) => "wrong-form",
+            Misfit::TestCase(TestCaseMisfit::NotSelected) => "not-selected",
+            Misfit::Request(RequestMisfit::Missing)
+            | Misfit::ModuleParameter(ValueMisfit::Missing) => "missing",
+            Misfit::Request(RequestMisfit::WrongForm)
+            | Misfit::ModuleParameter(ValueMisfit::WrongForm) => "wrong-form",
             Misfit::ModuleParameter(ValueMisfit::OutOfRange) => "out-of-range",
             Misfit::ModuleParameter(ValueMisfit::TooLong) => "too-long",
             Misfit::ModuleParameter(ValueMisfit::NoSuchVariant) => "no-such-variant",
@@ -75,7 +109,8 @@ impl Misfit {
 /// One thing a run is asked with that does not fit its suite.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Refusal {
-    /// The name of the feature or of the module parameter.
+    /// The name of the member, of the feature, of the test case or of the module
+    /// parameter.
     pub name: String,
     /// What it is, and why it does not fit.
     pub misfit: Misfit,
@@ -98,8 +133,11 @@ impl fmt::Display for Refusal {
 }
 
 /// Everything a run is asked with that does not fit its suite, at least one
-/// thing: the features first and then the module parameters, each in the
-/// suite's order with what the suite does not declare after them, by name.
+/// thing: the features first, then the test cases and then the module
+/// parameters, each in the suite's order with what the suite does not declare
+/// after them, by name. Of a request that has not the form of one it is what is
+/// wrong with its form alone: the members of its kind in the order the kind has
+/// them, and after them what is no member of it, by name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Refusals(Vec<Refusal>);
 

@@ -1617,6 +1617,7 @@ inputs = [
     "rust-toolchain.toml",
     "backends/rust/*/Cargo.toml",
     "backends/rust/mesh/build.rs",
+    "backends/rust/runtime-digest/build.rs",
     "backends/rust/scenarios/build.rs",
     "backends/rust/tests/build.rs",
     "backends/rust/world/build.rs",
@@ -1644,7 +1645,7 @@ inputs = [
     "tests/server/src/lib.rs",
     "tests/server/src/main.rs",
     # one target of a package that has no library and names none, which cargo loads no workspace without
-    "backends/rust/suite-runners/src/bin/boundary_suite_runner.rs",
+    "backends/rust/suite-runners/src/bin/bench_suite_runner.rs",
     # the targets a manifest names without a path
     "backends/rust/forge-runtime/tests/an_inline_list_is_projected_onto_the_heap_in_a_stack_of_twice_its_size.rs",
     "backends/rust/mesh/examples/https_echo.rs",
@@ -1716,6 +1717,8 @@ inputs = [
     "schemas/sce-sourcemap.v1.schema.json",
     "schemas/sce-symbol-lookup.v1.schema.json",
     "schemas/sce-test-log.v1.schema.json",
+    "schemas/sce-test-run-frame.v1.schema.json",
+    "schemas/sce-test-run-request.v1.schema.json",
     "schemas/sce-test-trace.v1.schema.json",
     "schemas/sce-transition-table.v1.schema.json",
     "schemas/sce-ttcn3-types-manifest.v1.schema.json",
@@ -2272,6 +2275,7 @@ inputs = [
     "backends/rust/regexp/**",
     "backends/rust/json-text/**",
     "backends/rust/contract-observer/**",
+    "backends/rust/runtime-digest/**",
     # What `cargo test -p sce-build --features cli --test forge_conformance`
     # reads beside the list above, as the registry derives it ("What a gate's
     # cargo commands read" in tools/git-hooks/trigger_globs.py): the manifests

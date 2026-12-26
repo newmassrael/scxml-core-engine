@@ -1,13 +1,29 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
-//! The runner program of a generated suite (docs/SCE_TTCN3_LANE.md §4, §10.5):
-//! it runs every test case a world selects against its recorded input trace
-//! and writes each one's canonical test log.
+//! The program of a generated suite, which has two uses (docs/adr/0247, D1).
 //!
 //! The unit of a suite generates the program's `main` (`<suite>::main`), which
 //! hands [`main`] the suite's tables; a crate makes it a program with a one-line
-//! binary target. The command line is the same on every backend:
+//! binary target. Whoever builds a program against a real system writes that line
+//! with [`main_with`] in its place, which takes what makes the system adapter of a
+//! test case:
+//!
+//! ```text
+//! fn main() -> std::process::ExitCode {
+//!     runner::main_with(&<suite>::suite(), std::env::args().skip(1), &|bed| make(bed))
+//! }
+//! ```
+//!
+//! `--managed`, alone on the command line, is the protocol `sce-test-run.v1`: a
+//! test manager starts a process for each test case it runs, asks on its standard
+//! input and reads on its standard output, and gives the values of the suite's
+//! module parameters there, where no other process of the machine can read them.
+//!
+//! Any other command line is the lane's (docs/SCE_TTCN3_LANE.md §4, §10.5), which
+//! takes no system adapter: the program runs every test case a world selects
+//! against its recorded input trace and writes each one's canonical test log. That
+//! command line is the same on every backend:
 //!
 //! ```text
 //! <runner> --trace-dir <dir> --log-dir <dir> [--record-dir <dir>] [--world <feature>,…] [--module-parameter <id>=<value>]…
@@ -54,17 +70,23 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use super::managed;
 use super::module_parameters::GivenValues;
 use super::run::{LogKind, TestCaseEnd};
 use super::suite::{
     record_suite_with_traces, run_suite_with_traces, Features, RecordedCase, Suite,
 };
+use super::system_adapter::AdapterFactory;
 use super::trace::{Trace, TraceRefusal};
 
-/// The program's usage line.
+/// The program's usage, a line for each of its two uses.
 pub const USAGE: &str = "usage: <runner> --trace-dir <dir> --log-dir <dir> \
                          [--record-dir <dir>] [--world <feature>,...] \
-                         [--module-parameter <id>=<value>]...";
+                         [--module-parameter <id>=<value>]...\n\
+                         usage: <runner> --managed";
+
+/// The command line of a test manager.
+const MANAGED: &str = "--managed";
 
 /// What the command line asks of the runner.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -92,6 +114,9 @@ impl RunnerOptions {
         // Every option takes one value: the line is read a pair at a time.
         let args: Vec<String> = args.into_iter().collect();
         for pair in args.chunks(2) {
+            if pair[0] == MANAGED {
+                return Err(format!("{MANAGED} stands alone on the command line"));
+            }
             let [option, value] = pair else {
                 return Err(format!("{} is given no value", pair[0]));
             };
@@ -206,9 +231,45 @@ fn report(suite: &str, options: &RunnerOptions, ran: &RecordedCase) -> Result<bo
     Ok(case.verdict().is_some())
 }
 
-/// The runner program of `suite` on the command line `args`, the program's name
-/// not among them (docs/SCE_TTCN3_LANE.md §4): see the module's documentation.
+/// The program of `suite` on the command line `args`, the program's name not among
+/// them: see the module's documentation. It has no system adapter, so a test
+/// manager can have it replay a trace and nothing else.
 pub fn main(suite: &Suite, args: impl IntoIterator<Item = String>) -> ExitCode {
+    program(suite, args, None)
+}
+
+/// [`main`], of a program that runs a test case a test manager asks for against
+/// the system adapter `adapters` makes for it.
+///
+/// `adapters` is asked once for each such run, when its values are judged and
+/// before the test case starts, on the thread of the run. On Unix the standard
+/// output of the process is its standard error by then, and its standard input is
+/// at its end, for it and for each process it starts. Elsewhere the two are the
+/// protocol's still: what an adapter prints there stands among the frames, and
+/// the test manager says that the run failed.
+pub fn main_with(
+    suite: &Suite,
+    args: impl IntoIterator<Item = String>,
+    adapters: &AdapterFactory,
+) -> ExitCode {
+    program(suite, args, Some(adapters))
+}
+
+fn program(
+    suite: &Suite,
+    args: impl IntoIterator<Item = String>,
+    adapters: Option<&AdapterFactory>,
+) -> ExitCode {
+    let args: Vec<String> = args.into_iter().collect();
+    if args == [MANAGED] {
+        return managed::main(suite, adapters);
+    }
+    replay(suite, args)
+}
+
+/// The program of `suite` on a command line of the lane (docs/SCE_TTCN3_LANE.md
+/// §4).
+fn replay(suite: &Suite, args: Vec<String>) -> ExitCode {
     let options = match RunnerOptions::parse(args) {
         Ok(options) => options,
         Err(why) => {
@@ -334,6 +395,14 @@ mod tests {
                 "--seed is no option",
             ),
             (args(&["--trace-dir"]), "--trace-dir is given no value"),
+            (
+                args(&["--trace-dir", "t", "--log-dir", "l", "--managed"]),
+                "--managed stands alone",
+            ),
+            (
+                args(&["--managed", "--world", "ptcs"]),
+                "--managed stands alone",
+            ),
             (
                 args(&[
                     "--trace-dir",

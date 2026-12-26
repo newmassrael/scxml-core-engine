@@ -1034,7 +1034,8 @@ Each step is one landing or a few, and is done when its test is green.
    types, the two lists, the source-hash, and for each port a test case maps the port of its component, the message
    types of its two lists and the values its map gives; the judgement of whole values, all at once; the recorder's
    sink; `RealClock` and `Stop::on_stop`; `--managed` beside the runner's command line. The digest of the runtime's
-   sources that `generator` states, which its build does not take today. *Test:* a program linked with the scripted
+   sources that `generator` states, which a package beside the runtime takes, so that a build which writes no frame
+   does not. *Test:* a program linked with the scripted
    adapters the exchanges name is started for each exchange a suite writes, fed its `stdin.jsonl` and compared with
    its `stdout.jsonl`, all but the members of D3 that are a backend's or a day's own; an adapter that prints on the
    standard output, or starts a child that does and that reads its standard input, leaves the stream whole; an input

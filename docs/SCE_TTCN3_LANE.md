@@ -244,6 +244,12 @@ module's name, never by its file's path).
 On C11 it is `<suite>_main(argc, argv)`, over `sce/test/runner.h`, which a one-line `main` calls
 (`backends/c/tests/integration/runtime_suite_runner.c`) and which links the `sce_directory_make` of its platform tier.
 
+The program has a second use, which is no part of this lane: started with `--managed` and nothing else, it is asked by a
+test manager in another process, over its standard input and output, what the suite takes, whether values fit, or to run
+one test case (docs/adr/0247). It is in place on Rust, where a program linked with a system adapter runs the test cases
+against it (`runner::main_with`), and its usage names both; the other six runners refuse `--managed` as no option of
+theirs until each follows (docs/adr/0247, "Order").
+
 While every surface above is `pre-release`, SCE may change one in a way that is not additive, under the policy of
 `SCE_WIRE_CONTRACTS.md`. The downstream's `SCE_PIN` is what keeps it working across such a change: it moves to a new
 SCE revision only together with its own adaptation.
@@ -424,7 +430,9 @@ What is in place, on Rust:
   returns how the run of each one ended, with the canonical log of one that ended; a test case whose trace is not given,
   is of another test case, or does not fit has no verdict: the test system failed before it started (TP §12.4), naming
   why.
-  The program of §4 is the suite unit's `main`, over `sce_rust_runtime::test::runner`.
+  The program of §4 is the suite unit's `main`, over `sce_rust_runtime::test::runner`. With `--managed` the same
+  program runs one test case for a test manager against a trace the request holds, or against the system adapter it is
+  linked with (docs/adr/0247).
 - The recorder. `RecordingAdapter` (`backends/rust/runtime/src/test/recorder.rs`) wraps any system adapter, the
   player or a consumer's live one, and records what crosses it as a trace of the test case (docs/adr/0102, section 3):
   each input at the instant the run takes it, the octets of a codec type (a value handed for one as the octets the

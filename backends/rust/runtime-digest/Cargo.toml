@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+
+[package]
+name = "sce-rust-runtime-digest"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+build = "build.rs"
+description = "The digest of the sources of SCE's Rust runtime, which the program of a test suite states to a test manager (docs/adr/0247, D3). A crate of its own, so that a program that states none runs no build script for it."
+
+[lib]
+name = "sce_rust_runtime_digest"
+path = "src/lib.rs"
+
+# SHA-256, as every digest of a source this repository states.
+[build-dependencies]
+sha2.workspace = true
+
+# The digest taken again in a test, over the crates the runtime's manifest reaches.
+[dev-dependencies]
+sha2.workspace = true
+toml = "0.8"
+
+[lints]
+workspace = true

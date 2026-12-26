@@ -36,7 +36,7 @@ use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use super::clock::Clock;
-use super::crossing::Crossing;
+use super::crossing::{Codecs, Crossing};
 use super::failure::TestSystemFailure;
 use super::from_canonical::decimal;
 use super::port::Instant;
@@ -53,7 +53,7 @@ pub const TEST_TRACE_SCHEMA_STATUS: &str = "pre-release";
 
 /// The containers a message's value stands in below the trace's root: the
 /// trace, its `inputs` or `outputs`, and the message.
-const MESSAGE_WITHIN: usize = 3;
+pub(super) const MESSAGE_WITHIN: usize = 3;
 
 /// Why a trace, or a value of one, is not read: the caller's input, refused by
 /// name before anything of the run happens.
@@ -172,6 +172,54 @@ pub struct TraceMessage {
     pub message_type: String,
     /// Its value, or the octets of a codec type.
     pub payload: TracePayload,
+}
+
+impl TraceMessage {
+    /// `crossing` on the system port `system_port` at `at`, as a trace holds it:
+    /// the octets of a codec type; a value of one as the octets `codecs`, the
+    /// codec door of the test case's configuration, encodes it to, which is how
+    /// it crosses (docs/adr/0102, section 2.2); and any other value, one the
+    /// door refuses among them, in its canonical form.
+    pub(super) fn crossed(
+        at: Instant,
+        system_port: &str,
+        crossing: &Crossing,
+        codecs: &Codecs,
+    ) -> Self {
+        let (message_type, payload) = match crossing {
+            Crossing::Octets { type_name, octets } => {
+                (type_name.clone(), TracePayload::Octets(octets.clone()))
+            }
+            Crossing::Value(message) => {
+                let payload = match (codecs.encode)(message) {
+                    Some(Ok(octets)) => TracePayload::Octets(octets),
+                    Some(Err(_)) | None => TracePayload::Value(message.canonical_value()),
+                };
+                (message.type_name().to_string(), payload)
+            }
+        };
+        TraceMessage {
+            at,
+            port: system_port.to_string(),
+            message_type,
+            payload,
+        }
+    }
+
+    /// The message as the trace writes it: `at`, `port`, `type`, and its `value`
+    /// or its `octets`.
+    pub(super) fn to_value(&self) -> Value {
+        let held = match &self.payload {
+            TracePayload::Value(value) => ("value".to_string(), value.clone()),
+            TracePayload::Octets(octets) => ("octets".to_string(), Value::Text(hex_of(octets))),
+        };
+        Value::Object(vec![
+            ("at".to_string(), Value::Text(self.at.to_string())),
+            ("port".to_string(), Value::Text(self.port.clone())),
+            ("type".to_string(), Value::Text(self.message_type.clone())),
+            held,
+        ])
+    }
 }
 
 /// A recorded input trace of one test case of one suite.
@@ -349,25 +397,7 @@ impl Trace {
         let body = text.strip_suffix('\n').unwrap_or(text);
         let value = json::parse_around(body, MESSAGE_WITHIN)
             .map_err(|refused| TraceRefusal::new(format!("the trace is {refused}")))?;
-        let [schema, suite, test_case, inputs, outputs] = members(
-            &value,
-            ["schema", "suite", "test_case", "inputs", "outputs"],
-            &["outputs"],
-            "the trace",
-        )?;
-        if *required(schema) != Value::Text(TEST_TRACE_SCHEMA.to_string()) {
-            return Err(TraceRefusal::new(format!(
-                "the trace's schema is not {TEST_TRACE_SCHEMA}"
-            )));
-        }
-        let trace = Trace {
-            suite: name_of(required(suite), "the trace's suite")?,
-            test_case: name_of(required(test_case), "the trace's test case")?,
-            inputs: messages_of(required(inputs), "inputs", "input")?,
-            outputs: outputs
-                .map(|outputs| messages_of(outputs, "outputs", "output"))
-                .transpose()?,
-        };
+        let trace = Trace::of_value(&value)?;
         // A value with no canonical text, a number past the range of a double
         // among them, is a trace not written in it either: it is refused here
         // as one, never handed to `canonical_text`, which holds that a trace
@@ -380,6 +410,31 @@ impl Trace {
             ));
         }
         Ok(trace)
+    }
+
+    /// The trace `value` is, however its text was spelled: what the request of a
+    /// test manager holds (docs/adr/0247, D8). Refused as [`Trace::parse`]
+    /// refuses one, but for the spelling.
+    pub(super) fn of_value(value: &Value) -> Result<Self, TraceRefusal> {
+        let [schema, suite, test_case, inputs, outputs] = members(
+            value,
+            ["schema", "suite", "test_case", "inputs", "outputs"],
+            &["outputs"],
+            "the trace",
+        )?;
+        if *required(schema) != Value::Text(TEST_TRACE_SCHEMA.to_string()) {
+            return Err(TraceRefusal::new(format!(
+                "the trace's schema is not {TEST_TRACE_SCHEMA}"
+            )));
+        }
+        Ok(Trace {
+            suite: name_of(required(suite), "the trace's suite")?,
+            test_case: name_of(required(test_case), "the trace's test case")?,
+            inputs: messages_of(required(inputs), "inputs", "input")?,
+            outputs: outputs
+                .map(|outputs| messages_of(outputs, "outputs", "output"))
+                .transpose()?,
+        })
     }
 
     /// The trace in its one canonical text, the JSON Canonicalization Scheme,
@@ -403,25 +458,7 @@ impl Trace {
     fn canonical_value(&self) -> Value {
         let text = |text: &str| Value::Text(text.to_string());
         let messages = |messages: &[TraceMessage]| {
-            Value::Array(
-                messages
-                    .iter()
-                    .map(|message| {
-                        let held = match &message.payload {
-                            TracePayload::Value(value) => ("value".to_string(), value.clone()),
-                            TracePayload::Octets(octets) => {
-                                ("octets".to_string(), text(&hex_of(octets)))
-                            }
-                        };
-                        Value::Object(vec![
-                            ("at".to_string(), text(&message.at.to_string())),
-                            ("port".to_string(), text(&message.port)),
-                            ("type".to_string(), text(&message.message_type)),
-                            held,
-                        ])
-                    })
-                    .collect(),
-            )
+            Value::Array(messages.iter().map(TraceMessage::to_value).collect())
         };
         let mut members = vec![
             ("schema".to_string(), text(TEST_TRACE_SCHEMA)),

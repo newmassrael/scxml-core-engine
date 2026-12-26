@@ -100,6 +100,7 @@ crate.from_cargo(
         "//:backends/rust/relay-server/Cargo.toml",
         "//:backends/rust/relay-transport/Cargo.toml",
         "//backends/rust/runtime:Cargo.toml",
+        "//:backends/rust/runtime-digest/Cargo.toml",
         "//:backends/rust/scenarios/Cargo.toml",
         "//:backends/rust/seam-conformance/Cargo.toml",
         "//:backends/rust/server/Cargo.toml",

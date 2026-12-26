@@ -122,6 +122,7 @@ on:
       - 'backends/rust/regexp/**'
       - 'backends/rust/json-text/**'
       - 'backends/rust/contract-observer/**'
+      - 'backends/rust/runtime-digest/**'
       - 'sce-codegen-build/**'
       - 'backends/rust/runtime/**'
       - 'backends/rust/crypto/**'

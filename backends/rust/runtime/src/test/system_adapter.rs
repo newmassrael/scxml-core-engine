@@ -68,6 +68,11 @@ pub struct TestBedPort {
     pub values: ModuleParameters,
 }
 
+/// Makes the system adapter of one test case, or says why it cannot: what the
+/// program of a suite is given to run its test cases against a real system
+/// ([`super::runner::main_with`]).
+pub type AdapterFactory = dyn Fn(&TestBed) -> Result<Box<dyn SystemAdapter>, TestSystemFailure>;
+
 /// The SUT's side of the mapped ports.
 ///
 /// A message of an event schema crosses as its value (ADR 0091 C2); one of a

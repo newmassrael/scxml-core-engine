@@ -16728,15 +16728,16 @@ def self_test(repo_root: Path) -> int:
     with_script = cargo_reads_beside(repo_root, ["backends/rust/mesh"], False)
     if with_script != ["./", "backends/", "backends/rust/",
                        "backends/rust/mesh/**", "stdlib/mesh/**",
-                       "stdlib/rate/**", "sce-build/**", "sce-build/",
+                       "stdlib/rate/**", "backends/rust/runtime-digest/**",
+                       "sce-build/**", "sce-build/",
                        "sce-build/crates/", "sce-build/crates/formal/**",
                        "sce-build/src/**"]:
         failures.append(f"cargo-reads: a build from outside the workspace of a "
                         f"crate whose build script compiles sce-build was read "
                         f"as reading {with_script[:12]} beside what it compiles, "
-                        f"not that crate and those of the generator whole, each "
-                        f"directory above them and whole the two the script lists "
-                        f"for its documents")
+                        f"not that crate, the digest of the runtime it links and "
+                        f"those of the generator whole, each directory above them "
+                        f"and whole the two the script lists for its documents")
     for unkeyed in ("scripts/gates/license-ssot.sh", "no/such.sh"):
         if cargo_run_reads(repo_root, unkeyed) is not None:
             failures.append(f"cargo-reads: {unkeyed} runs no cargo command and "
@@ -19973,7 +19974,7 @@ def self_test(repo_root: Path) -> int:
                    "Cargo.lock", "sce-build/src/lib.rs", "sce-build/build.rs",
                    "backends/rust/tests/src/lib.rs", "tests/server/Cargo.toml",
                    "backends/rust/mesh/examples/mesh_probe.rs",
-                   "backends/rust/suite-runners/src/bin/boundary_suite_runner.rs"):
+                   "backends/rust/suite-runners/src/bin/bench_suite_runner.rs"):
         if needed not in opened:
             failures.append(f"{once}: what a build of the generator opens was "
                             f"read without {needed}")
