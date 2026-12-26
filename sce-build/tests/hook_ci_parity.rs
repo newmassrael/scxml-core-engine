@@ -1941,6 +1941,39 @@ fn every_target_the_workspace_suite_runs_is_in_exactly_one_shard() {
     assert_the_shards_are_the_suite(WORKSPACE_LANE, count, &seen, &expected);
 }
 
+/// What the gate builds of the workspace beside its `cargo test` commands is
+/// built in the profile they are built in. A crate compiled for one profile
+/// serves no other, so a `cargo build --workspace` in `dev`, its default,
+/// compiles the workspace again: on run 51775086988 of the lane, 311 s of the
+/// shard that builds the examples, most of it the generator's library.
+#[test]
+fn the_workspace_gate_builds_in_the_profile_its_suite_is_built_in() {
+    let gate = uncommented(&read(WORKSPACE_GATE)).replace("\\\n", " ");
+    let builds: Vec<&str> = gate
+        .split("cargo build ")
+        .skip(1)
+        .map(|rest| {
+            let end = rest.find(['|', '\n']).unwrap_or(rest.len());
+            rest[..end].trim()
+        })
+        .filter(|command| command.contains("--workspace"))
+        .collect();
+    assert!(
+        !builds.is_empty(),
+        "{WORKSPACE_GATE} runs no `cargo build --workspace`; the unsharded suite builds the \
+         examples, so the shard that holds them has to"
+    );
+    let apart: Vec<&&str> = builds
+        .iter()
+        .filter(|command| !command.contains("--profile test"))
+        .collect();
+    assert!(
+        apart.is_empty(),
+        "{WORKSPACE_GATE} builds the workspace in another profile than its suite is built in, \
+         which compiles every crate again: {apart:?}"
+    );
+}
+
 /// The shard helper passes its own cases: every unit in one shard, a shard
 /// keeping the order its suite gives (the regeneration's steps run in order),
 /// the same suite planned the same way, a plan the verdict reads, and the

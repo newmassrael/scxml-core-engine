@@ -156,8 +156,11 @@ if [[ -n "${SCE_WORKSPACE_SHARD:-}" ]]; then
     if (( core )); then
         sce_gate_run_suite "the workspace doc tests" \
             cargo test --workspace --features cli,sce-rust-mesh/wss ${FAIL_FAST+"${FAIL_FAST[@]}"} --doc
-        sce_gate_tested -- cargo build --workspace --features cli,sce-rust-mesh/wss --examples \
-            || sce_gate_fail "cargo build --workspace --features cli,sce-rust-mesh/wss --examples"
+        # In the profile the unsharded sweep builds them in: a build of another
+        # profile compiles the generator's library once more, for no example's
+        # sake.
+        sce_gate_tested -- cargo build --profile test --workspace --features cli,sce-rust-mesh/wss --examples \
+            || sce_gate_fail "cargo build --profile test --workspace --features cli,sce-rust-mesh/wss --examples"
         product_line_sets
     fi
     sce_gate_judged "shard $SCE_WORKSPACE_SHARD ran and passed"
