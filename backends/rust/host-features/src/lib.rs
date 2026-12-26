@@ -65,7 +65,7 @@ pub use audit::{AuditStreams, Personal, StreamPolicy};
 pub use bounds::NamedBounds;
 pub use clock::{ClockSource, Reading, ScriptedClock, SystemClock, Zone};
 pub use cose::{CoseKeys, NonceSource, ReservedKeyId, SystemNonces, TrustedKey};
-pub use exchange::{CallIdentity, ExchangePolicy, HTTP_EXCHANGE, RETRY_MAX};
+pub use exchange::{CallIdentity, ExchangePolicy, Exchanged, HTTP_EXCHANGE, RETRY_MAX};
 pub use http::{HttpRequest, HttpResponse, Transport, TransportFailure};
 pub use model::{
     ExhaustiveProvider, GenerateRequest, Generation, ModelProvider, OutcomeClass, ScriptedAnswer,
@@ -796,10 +796,10 @@ impl<T: Transport> ReferenceHost<T> {
     /// whose session another process took over completes `unavailable` and is
     /// not sent. `None` is for a session no lease is held on.
     ///
-    /// `None` for a host given no policy ([`Self::set_exchange_policy`]), which
-    /// serves no exchange. A transport that has not answered is
-    /// [`Outcome::Hold`], which leaves a world nothing to answer its body with:
-    /// one that serves worlds answers every exchange.
+    /// [`Exchanged::of`] reads the answer for the world. `None` for a host
+    /// given no policy ([`Self::set_exchange_policy`]), which serves no
+    /// exchange. A transport that has not answered is [`Outcome::Hold`]: one
+    /// that serves worlds answers every exchange.
     pub fn exchange_for(
         &mut self,
         call: &CallIdentity,

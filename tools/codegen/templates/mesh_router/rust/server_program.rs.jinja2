@@ -111,7 +111,7 @@ const BOUNDS: sce_rust_server::NamedBounds = sce_rust_server::NamedBounds {
 /// the world the server opened.
 pub struct {{ machine.pascal }}Host {
 {%- for seam in machine.seams %}
-    {{ seam.accessor }}: {{ seam.unit }}::{{ seam.caller }}<{{ seam.body_type }}, {{ seam.world_type }}, fn() -> u64>,
+    {{ seam.accessor }}: {{ seam.unit }}::{{ seam.caller }}<{{ seam.body_type }}, {% if seam.exchanges %}<{{ seam.world_type }} as sce_rust_server::ExchangingWorld>::OfSession{% else %}{{ seam.world_type }}{% endif %}, fn() -> u64>,
 {%- endfor %}
 }
 
@@ -129,7 +129,7 @@ impl {{ machine.module }}::{{ machine.pascal }}Actions for {{ machine.pascal }}H
 /// Put the machines of the server together.
 fn assemble(site: &mut Assembly) -> Result<(), Refusal> {
 {%- for seam in seams %}
-    let {{ seam.world }} = site.world::<{{ seam.world_type }}>("{{ seam.name | escape_rust }}")?;
+    let {{ seam.world }} = site.{% if seam.exchanges %}exchanging_world{% else %}world{% endif %}::<{{ seam.world_type }}>("{{ seam.name | escape_rust }}")?;
 {%- endfor %}
 {%- for machine in machines %}
 {%- set configured = machine.embedded or machine.read_from %}
@@ -150,14 +150,14 @@ fn assemble(site: &mut Assembly) -> Result<(), Refusal> {
             {{ machine.module }}::{{ machine.pascal }}Deployment::read,
         )?;
 {%- endif %}
-        site.serve::<{{ machine.module }}::{{ machine.pascal }}Policy{% if machine.seams %}<{{ machine.pascal }}Host>{% endif %}, _>(
+        site.{% if machine.exchanges %}serve_exchanging{% else %}serve{% endif %}::<{{ machine.module }}::{{ machine.pascal }}Policy{% if machine.seams %}<{{ machine.pascal }}Host>{% endif %}, _>(
             sce_rust_server::Part {
                 machine: {{ machine.peers }}::MACHINE,
                 operations: {{ machine.operations }},
                 bounds: BOUNDS,
                 waits: {{ machine.waits }},
             },
-            move |slot| {
+            move |{% if machine.exchanges %}exchange, {% endif %}slot| {
                 Ok({{ machine.module }}::{{ machine.pascal }}Policy::new_in_place(
                     slot,
 {%- if machine.seams %}
@@ -165,7 +165,7 @@ fn assemble(site: &mut Assembly) -> Result<(), Refusal> {
 {%- for seam in machine.seams %}
                         {{ seam.accessor }}: {{ seam.unit }}::{{ seam.caller }}::new(
                             <{{ seam.body_type }}>::default(),
-                            {{ seam.world }}.clone(),
+                            {% if seam.exchanges %}sce_rust_server::ExchangingWorld::of_session(&{{ seam.world }}, exchange.clone()){% else %}{{ seam.world }}.clone(){% endif %},
                             sce_rust_server::call_clock_us,
                         ),
 {%- endfor %}

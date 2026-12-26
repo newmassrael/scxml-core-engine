@@ -706,6 +706,11 @@ starts or a restore resumes as much as the root: it is handed each `SeamCall` to
 `sce_rust_host_features::SeamCallThreads`, threads of its own. A machine with no runner serving it raises
 `error.execution` where the call starts.
 
+The world of a call that waits is where another system is reached, and for one reached over HTTP the reference host's
+exchange is there for it (docs/SCE_HOST_FEATURES.md, section 5, "An exchange a seam's call makes"): a program written by
+hand calls `ReferenceHost::exchange_for` in its world, and a generated server gives a world the exchange where
+deploy.yaml says so (`servers.<name>.seams.<seam>.exchanges: true`; docs/SCE_SERVER_DEPLOY.md, section 2.6).
+
 A call that carries out the entry of a journal its machine follows says so, `sce:for="<journal>"` (ADR 0243, D6), and
 is named by the entry in place of the invocation: `["fact", store identity, position, machine, seam, operation]`, of the
 entry the session took last. Every start of the call for that entry hands the world the same identity, a restore's, the

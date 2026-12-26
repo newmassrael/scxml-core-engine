@@ -39,7 +39,8 @@ impl Transport for Reach {
     }
 }
 
-/// The host of every session of one machine, whose policy `build` writes.
+/// The host of every session of one machine, whose policy `build` writes for the tenure the session
+/// is held in.
 pub(crate) struct Sessions<B> {
     pub(crate) build: B,
     /// The reference host, for a machine whose documents ask for an operation of it.
@@ -54,14 +55,14 @@ impl<P, B> SessionHost<P> for Sessions<B>
 where
     P: PersistentPolicy + 'static,
     <P as StatePolicy>::Payload: Send,
-    B: for<'s> Fn(&'s mut MaybeUninit<P>) -> Result<&'s mut P, String> + Send + Sync,
+    B: for<'s> Fn(&Arc<Tenure>, &'s mut MaybeUninit<P>) -> Result<&'s mut P, String> + Send + Sync,
 {
     fn build_policy<'s>(
         &self,
-        _tenure: &Arc<Tenure>,
+        tenure: &Arc<Tenure>,
         slot: &'s mut MaybeUninit<P>,
     ) -> Result<&'s mut P, String> {
-        (self.build)(slot)
+        (self.build)(tenure, slot)
     }
 
     fn register(&self, tenure: &Arc<Tenure>, engine: &mut Engine<P>) {

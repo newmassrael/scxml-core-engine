@@ -2471,7 +2471,9 @@ one server), `lease: { ttl_ms, renew_every_ms }`, `store` (`clear` or
 (`first_use` or `registered`), `destinations` (`public_internet`, or a list of
 `{ url, reaching }`), `exchanges: { idempotency_window_ms, jitter_pct }`,
 `audit` (per stream `{ checkpoint_every, retain_days, personal }`), `seams`
-(per seam document `{ body, world }`, two paths of Rust types) and
+(per seam document `{ body, world }`, two paths of Rust types, and `exchanges:
+true` where the world makes outbound exchanges for calls that wait,
+docs/adr/0243, step 7) and
 `seam_threads`, each exactly when a machine of the server asks for it. None has
 a default. docs/SCE_SERVER_DEPLOY.md section 2.6 says what each one means and
 when it is written. What the deployment alone decides is refused when it is

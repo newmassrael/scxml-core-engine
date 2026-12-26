@@ -19,7 +19,7 @@ use sce_rust_crypto::Zeroizing;
 use sce_rust_host_features::destination::{AllowedDestination, DestinationPolicy, IpNetwork};
 use sce_rust_host_features::{
     CoseKeys, ExchangePolicy, NamedBounds, ReferenceHost, SeamCallThreads, Shared, StreamPolicy,
-    SystemClock, TrustedKey,
+    SystemClock, Tenure, TrustedKey,
 };
 use sce_rust_host_http::{NetworkSettings, NetworkTransport};
 use sce_rust_mesh::health::Health;
@@ -45,11 +45,12 @@ use tokio::net::TcpListener;
 use crate::clock::ServerClock;
 use crate::configuration::{Configuration, ListenerConfiguration, SecretSource, KEY_BYTES};
 use crate::declaration::{Accepts, Declaration, Destination, Destinations, KeyPinning, Listener};
+use crate::exchange::{Exchange, Hosts};
 use crate::exit::{self, Refusal};
 use crate::pace::Pace;
 use crate::pools::{ApiEdge, Edge, Kept, Outgoing, Serving, Way};
 use crate::runs::Runs;
-use crate::seam::SeamWorld;
+use crate::seam::{ExchangingWorld, SeamWorld};
 use crate::secrets;
 use crate::sessions::{Reach, Sessions};
 use crate::stores::{MachineStore, PoolStore, Stores};
@@ -189,7 +190,21 @@ impl Assembly {
 
     /// The world the seam `seam` is called over, opened from what the configuration states for it.
     pub fn world<W: SeamWorld>(&self, seam: &str) -> Result<W, Refusal> {
-        W::open(self.configuration.seams.get(seam).unwrap_or(&Value::Null)).map_err(|reason| {
+        self.opened(seam, W::open)
+    }
+
+    /// [`Self::world`] of a seam whose calls make exchanges (`exchanges: true` in its entry): what
+    /// each session's world is made of, with the exchange [`Self::serve_exchanging`] gives it.
+    pub fn exchanging_world<W: ExchangingWorld>(&self, seam: &str) -> Result<W, Refusal> {
+        self.opened(seam, W::open)
+    }
+
+    fn opened<W>(
+        &self,
+        seam: &str,
+        open: impl FnOnce(&Value) -> Result<W, String>,
+    ) -> Result<W, Refusal> {
+        open(self.configuration.seams.get(seam).unwrap_or(&Value::Null)).map_err(|reason| {
             Refusal::new(
                 exit::CONFIG,
                 format!("`/seams/{seam}` opens no world: {reason}"),
@@ -243,12 +258,62 @@ impl Assembly {
         sce_rust_runtime::Engine<P>: Send,
         B: for<'s> Fn(&'s mut MaybeUninit<P>) -> Result<&'s mut P, String> + Send + Sync + 'static,
     {
+        self.serve_in::<P, _>(part, move |_, slot| build(slot))
+    }
+
+    /// [`Self::serve`] for a machine that calls a seam whose entry writes `exchanges: true`:
+    /// `build` is given the exchange the world of the session's calls makes its exchanges by
+    /// ([`ExchangingWorld::of_session`]). As many hosts make them as calls of seams run at once
+    /// (`seam_threads`), so no call waits for another's server.
+    pub fn serve_exchanging<P, B>(&mut self, part: Part, build: B) -> Result<(), Refusal>
+    where
+        P: PersistentPolicy + 'static,
+        <P as StatePolicy>::Payload: Send,
+        sce_rust_runtime::Engine<P>: Send,
+        B: for<'s> Fn(&Exchange, &'s mut MaybeUninit<P>) -> Result<&'s mut P, String>
+            + Send
+            + Sync
+            + 'static,
+    {
+        let name = part.machine.name;
+        let (Some(calls), Some(_)) = (self.declared.seam_threads, self.declared.exchanges) else {
+            return Err(Refusal::new(
+                exit::SOFTWARE,
+                format!(
+                    "a seam of {name} makes exchanges, and the server's declaration gives no \
+                     `seam_threads` or no `exchanges`"
+                ),
+            ));
+        };
+        let store = self.stores.of(name);
+        let hosts = (0..calls.max(1))
+            .map(|_| self.reference_host(&store, part.bounds))
+            .collect::<Result<Vec<_>, Refusal>>()?;
+        let hosts = Arc::new(Hosts::new(hosts));
+        self.serve_in::<P, _>(part, move |tenure, slot| {
+            build(&Exchange::new(&hosts, tenure), slot)
+        })
+    }
+
+    /// Serve the machine of `part`, `build` writing the policy of each session for the tenure it
+    /// is held in.
+    fn serve_in<P, B>(&mut self, part: Part, build: B) -> Result<(), Refusal>
+    where
+        P: PersistentPolicy + 'static,
+        <P as StatePolicy>::Payload: Send,
+        sce_rust_runtime::Engine<P>: Send,
+        B: for<'s> Fn(&Arc<Tenure>, &'s mut MaybeUninit<P>) -> Result<&'s mut P, String>
+            + Send
+            + Sync
+            + 'static,
+    {
         let machine = part.machine;
         let store = self.stores.of(machine.name);
         let operations = part
             .operations
             .then(|| self.reference_host(&store, part.bounds))
-            .transpose()?;
+            .transpose()?
+            .map(|host| Arc::new(Mutex::new(host)));
         self.hosts.extend(operations.clone());
         let pace = Arc::new(Pace::default());
         let factory = Served::<P, _>::new(Sessions {
@@ -576,7 +641,7 @@ impl Assembly {
         &self,
         store: &Arc<dyn MachineStore>,
         bounds: NamedBounds,
-    ) -> Result<Shared<Reach>, Refusal> {
+    ) -> Result<ReferenceHost<Reach>, Refusal> {
         let reach = match &self.declared.destinations {
             None => Reach::Nowhere,
             Some(destinations) => Reach::Network(Box::new(
@@ -637,7 +702,7 @@ impl Assembly {
                 })?;
             host.set_exchange_policy(policy);
         }
-        Ok(Arc::new(Mutex::new(host)))
+        Ok(host)
     }
 
     /// The keys the configuration gives the documents, each secret read from where it is kept.

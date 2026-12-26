@@ -522,7 +522,10 @@ transient outcome is sent again. It is served on Rust (section 7).
 - **An exchange a seam's call makes** (docs/adr/0243, D1 and D6). The world of
   a seam whose operation waits hands the host the identity its engine handed it
   (Rust `CallIdentity`, `ReferenceHost::exchange_for`), and the exchange is
-  refused, kept, keyed, sent again and answered as above under that identity. A
+  refused, kept, keyed, sent again and answered as above under that identity;
+  the world reads the record's fields as an `Exchanged`. A generated server gives
+  a world the exchange by a key of its deployment (docs/SCE_SERVER_DEPLOY.md,
+  section 2.6). A
   call made for no entry of a journal is named by its invocation. One a
   follower makes for the entry it took last (`sce:for`) is named by the entry,
   the array `["fact", store identity, position, machine, seam, operation]`, so

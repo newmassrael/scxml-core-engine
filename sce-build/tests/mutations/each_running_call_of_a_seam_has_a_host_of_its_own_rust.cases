@@ -1,0 +1,36 @@
+# Mutation cases for the reference hosts the exchanges of a machine's calls are
+# made by (docs/adr/0243, step 7): each call that runs has one of its own, and
+# gives it back when it ends, in order or by a panic.
+#
+# Run with
+# `scripts/mutate sce-build/tests/mutations/each_running_call_of_a_seam_has_a_host_of_its_own_rust.cases`.
+#
+# The oracle has two calls' requests out at once and a third wait for a host,
+# and makes a call after one that panicked. The first case holds the list of
+# hosts for as long as an exchange takes, so the calls run one after another.
+# The second gives a host back only where the call did not panic.
+#
+# Anchors are literal slices of the source; an edit that moves one is
+# reported INCONCLUSIVE with the anchor quoted, never as a pass.
+
+mutation_tests -p sce-rust-server --lib exchange::
+mutation_targets backends/rust/server/src/exchange.rs
+mutation_oracles backends/rust/server/src/exchange.rs
+
+mutation_case "one exchange runs at a time" <<'PY'
+edit("backends/rust/server/src/exchange.rs",
+     r'''        let mut taken = self.take();
+''',
+     r'''        static ONE: Mutex<()> = Mutex::new(());
+        let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut taken = self.take();
+''')
+PY
+
+mutation_case "a call that panics keeps its host" <<'PY'
+edit("backends/rust/server/src/exchange.rs",
+     r'''        self.of.idle().extend(self.host.take());''',
+     r'''        self.of
+            .idle()
+            .extend(self.host.take().filter(|_| !std::thread::panicking()));''')
+PY

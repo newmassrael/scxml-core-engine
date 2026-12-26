@@ -279,6 +279,62 @@ fn transient(status: u16, keyed: bool) -> bool {
     matches!(status, 408 | 429 | 502 | 503 | 504) || (keyed && status == 409)
 }
 
+/// What became of an exchange the world of a seam made
+/// ([`ReferenceHost::exchange_for`]): the fields of the operation's result
+/// record (docs/SCE_HOST_FEATURES.md, section 5), read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Exchanged {
+    /// The failure's code; empty when a server answered, whatever its status.
+    pub error: String,
+    /// The status of the answer, 0 for a failure.
+    pub status: u16,
+    /// The header lines of the answer, one a line.
+    pub headers: String,
+    /// The body of the answer.
+    pub body: String,
+    /// How many requests were sent.
+    pub attempts: u8,
+}
+
+impl Exchanged {
+    /// What `outcome`, of an exchange, says. One the host refused to start is
+    /// the failure `invalid_argument` of no request sent. One whose transport
+    /// has not answered is `network`, no response, as an attempt whose
+    /// response was lost is, after the one request at least it sent: whether
+    /// the server applied it is not known, and a start of it again is the same
+    /// request.
+    pub fn of(outcome: Outcome) -> Self {
+        let failed = |code: &str| Self {
+            error: code.to_string(),
+            status: 0,
+            headers: String::new(),
+            body: String::new(),
+            attempts: 0,
+        };
+        let record = match outcome {
+            Outcome::Done(record) => record,
+            Outcome::Refuse(_) => return failed("invalid_argument"),
+            Outcome::Hold => {
+                return Self {
+                    attempts: 1,
+                    ..failed(TransportFailure::Network.code())
+                }
+            }
+        };
+        let record: serde_json::Value =
+            serde_json::from_str(&record).expect("the host writes its records");
+        let text = |name: &str| record[name].as_str().unwrap_or_default().to_string();
+        let number = |name: &str| record[name].as_u64().unwrap_or_default();
+        Self {
+            error: text("error"),
+            status: u16::try_from(number("status")).unwrap_or_default(),
+            headers: text("headers"),
+            body: text("body"),
+            attempts: u8::try_from(number("attempts")).unwrap_or(u8::MAX),
+        }
+    }
+}
+
 /// The identity of a call of a seam that waits, as the engine hands it to the
 /// seam's world (`sce_rust_runtime::seam_call_identity`; docs/adr/0243, D1):
 /// what a world makes its handle of the call of, and hands to

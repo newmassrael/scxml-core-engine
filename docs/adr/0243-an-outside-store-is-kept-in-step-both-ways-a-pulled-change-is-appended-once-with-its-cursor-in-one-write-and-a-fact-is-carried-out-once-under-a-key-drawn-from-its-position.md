@@ -953,6 +953,37 @@ engine, `sce-rust-mesh`'s pool, `sce-rust-session-store`'s `exchanges` and its l
    `a_call_of_a_seam_that_pulls_reads_back_with_its_stream`, `a_valid_time_field_reads_back_marked`,
    `an_operation_that_waits_and_pulls_says_so_on_its_page`.
 
+**Step 7, the worked deployment** (amended 2026-12-27: what a generated server lacked for it. `sce-rust-server`'s
+`exchange` and `seam`, `sce-build`'s `mesh::server_program`; held by
+`a_seams_world_is_given_the_exchange_where_its_entry_says_so` in `sce-gen-core` and
+`each_call_that_runs_has_a_host_and_the_next_waits_for_one` in `sce-rust-server`):
+
+1. **The deployment says that a seam's world makes exchanges.** D1 has the world call the exchange of ADR 0150 D3, and
+   a server the build generates (ADR 0238, D1) opened every world from its configuration alone, so a world had no
+   reference host to ask. `servers.<name>.seams.<seam>` takes `exchanges: true`. The generator does not decide it: a
+   seam's document says which operations wait, and what the world below them reaches is a Rust type's, which the
+   generator does not read. The key asks for what a document's own exchange asks for: `destinations:` and
+   `exchanges:` of the server, and the key-encryption key of its configuration, since the idempotency key is drawn by
+   the key ring. It is refused where no machine of the server calls an operation of the seam that waits, since an
+   exchange is made under the identity such a call has and no other.
+2. **A world that makes exchanges is a type of another kind.** It implements `ExchangingWorld`, whose `of_session` is
+   given the session's `Exchange`, and any other implements `SeamWorld`, which is given none; the root opens each by
+   what the entry says. So a world that calls the exchange where the entry does not say so cannot be written: the
+   server does not compile, and the refusal is at the line of the root that names the seam, and names the key. A check
+   when the call is made would come after the process had taken the entry the call is for.
+3. **The exchange is one session's.** The request is kept under the lease of the session that makes the call (ADR
+   0150, the amendment of 2026-12-27), so the world of a session holds the exchange of that session and not of the
+   server.
+4. **One reference host for each call that runs at once.** An exchange has its host while the other server is waited
+   for and between its attempts. With one host for a machine its calls would run one after another, each behind the
+   slowest server before it, and so would every operation its documents start. The number is the deployment's:
+   `seam_threads` is the most bodies that run at once, so the server makes that many hosts for a machine whose worlds
+   make exchanges, all at its start, and a host is always free for a call that runs. **When every thread is taken** the
+   next call waits in the order the calls were started. Nothing is refused and nothing is kept for it yet: its
+   session's saved state holds the call as running, so a restart starts it again, and its operation's `within` counts
+   from its start, so one that waited longer ends with `error.seam.timeout` and is never made. A deployment whose calls
+   wait raises `seam_threads`.
+
 **Step 8, the documents** (held by `every_document_a_record_amends_says_it_is_amended`,
 `each_record_adr_0243_amends_says_what_of_it_moved` and
 `the_documents_state_who_writes_an_observed_stream` in `sce-build`'s `forge::journal::documents`):

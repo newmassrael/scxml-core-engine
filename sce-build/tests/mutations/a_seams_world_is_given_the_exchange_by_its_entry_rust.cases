@@ -1,0 +1,52 @@
+# Mutation cases for the outbound exchange a generated server gives the world of
+# a seam (docs/adr/0243, step 7; docs/SCE_SERVER_DEPLOY.md section 2.6): the
+# seam's entry says that its world makes exchanges, and the server then holds
+# what one needs, as for a machine whose document starts one.
+#
+# Run with
+# `scripts/mutate sce-build/tests/mutations/a_seams_world_is_given_the_exchange_by_its_entry_rust.cases`.
+#
+# The oracle generates the server of a machine that calls such a seam and reads
+# its root, its configuration's schema and what it refuses. The first case takes
+# the seam out of what keeps a key ring, so the key of a request ends with the
+# process that drew it. The second and third leave the exchange's destinations
+# and its window out of what the entry asks for. The fourth takes a seam no call
+# of which has an identity to make an exchange under. The fifth writes the root
+# of such a machine as one whose worlds make none.
+#
+# Anchors are literal slices of the source; an edit that moves one is
+# reported INCONCLUSIVE with the anchor quoted, never as a pass.
+
+mutation_tests -p sce-gen-core --lib mesh::server_program
+mutation_targets sce-build/src/mesh/server_program.rs
+mutation_oracles sce-build/src/mesh/server_program.rs
+
+mutation_case "a world's exchange keeps no key ring" <<'PY'
+edit("sce-build/src/mesh/server_program.rs",
+     r'''signed || by_key_ring || exchanging,''',
+     r'''signed || by_key_ring || (signed && exchanging),''')
+PY
+
+mutation_case "a world's exchange needs no destinations" <<'PY'
+edit("sce-build/src/mesh/server_program.rs",
+     r'''started(&REQUESTS).or_else(|| exchanging.clone()),''',
+     r'''started(&REQUESTS),''')
+PY
+
+mutation_case "a world's exchange needs no window" <<'PY'
+edit("sce-build/src/mesh/server_program.rs",
+     r'''started(&REQUESTS[1..]).or_else(|| exchanging.clone()),''',
+     r'''started(&REQUESTS[1..]),''')
+PY
+
+mutation_case "a seam no call waits for makes exchanges" <<'PY'
+edit("sce-build/src/mesh/server_program.rs",
+     r'''if given.exchanges && !imported.any(|seam| seam.waits) {''',
+     r'''if given.exchanges && imported.count() == 0 {''')
+PY
+
+mutation_case "a machine whose worlds make exchanges is served as any other" <<'PY'
+edit("sce-build/src/mesh/server_program.rs",
+     r'''                .any(|seam| self.server.seams[&seam.name].exchanges),''',
+     r'''                .any(|seam| !self.server.seams.contains_key(&seam.name)),''')
+PY

@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 use sce_rust_crypto::keyring::{Keyring, MemoryKeys};
 use sce_rust_crypto::wrap::KeyEncryptionKey;
 use sce_rust_host_features::{
-    CallIdentity, ExchangePolicy, ExchangeStore, HttpRequest, HttpResponse, Invocation,
+    CallIdentity, ExchangePolicy, ExchangeStore, Exchanged, HttpRequest, HttpResponse, Invocation,
     MemoryStore, Outcome, Params, Reading, ReferenceHost, ScriptedClock, Tenure, Transport,
     TransportFailure, HTTP_EXCHANGE,
 };
@@ -681,6 +681,47 @@ fn a_call_made_for_no_entry_is_an_exchange_of_its_invocation() {
     assert_eq!(key_of(&seen[1]), key_of(&seen[0]));
     assert_eq!(world.writes(), 1);
     assert_eq!(CallIdentity::read(b"not an identity"), None);
+}
+
+/// docs/adr/0243, step 7: what the world of a seam reads of the exchange it made
+/// is the record's fields: an answer of the server's, a failure after what was
+/// sent, a request the host refused to start, and one whose transport has not
+/// answered. Red if a failure is read as an answer, which the world would hand
+/// its body as the other system's word.
+#[test]
+fn a_world_reads_the_fields_of_the_exchange_it_made() {
+    let world = World::new();
+    world.script(vec![
+        Step::Answer(201, vec![("ETag".to_string(), "\"v1\"".to_string())]),
+        Step::LoseResponse,
+        Step::StopAfterSending,
+    ]);
+    let mut host = world.host();
+    let mut made = |position: u64, retry_max: u8| {
+        let params = request("POST", "item", retry_max, true);
+        let outcome = host.exchange_for(&carrying("s-1", position, position), None, &params, None);
+        Exchanged::of(outcome.expect("a host that serves the exchange"))
+    };
+    let answered = made(1, 0);
+    assert_eq!((answered.error.as_str(), answered.status), ("", 201));
+    assert_eq!(answered.body, "answered 201");
+    assert!(answered.headers.contains("\"v1\""), "{answered:?}");
+    assert_eq!(answered.attempts, 1);
+    let nothing = |code: &str, attempts| Exchanged {
+        error: code.to_string(),
+        status: 0,
+        headers: String::new(),
+        body: String::new(),
+        attempts,
+    };
+    assert_eq!(made(2, 0), nothing("network", 1));
+    assert_eq!(made(3, 0), nothing("network", 1), "not answered");
+    assert_eq!(
+        made(4, 11),
+        nothing("invalid_argument", 0),
+        "a retry past ten"
+    );
+    assert_eq!(world.seen().len(), 3, "the refused one was not sent");
 }
 
 /// docs/adr/0150, the amendment of 2026-12-27: the request of a call is kept

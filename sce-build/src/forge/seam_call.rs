@@ -1632,6 +1632,9 @@ pub struct HostSeam {
     pub calls: String,
     /// Its checked caller, which a body and a world make.
     pub caller: String,
+    /// Whether the machine calls an operation of it that waits: such a call alone
+    /// has an identity its world makes an exchange under (docs/adr/0243, D1).
+    pub waits: bool,
 }
 
 /// The seams `model` imports, each once per import, in the order of their
@@ -1648,6 +1651,7 @@ pub(crate) fn rust_host_seams(model: &SCXMLModel) -> Vec<HostSeam> {
                 unit: crate::filters::to_snake_case(imported.seam.name.clone()),
                 calls,
                 caller: crate::forge::generator::seam_caller_type(&imported.seam.name),
+                waits: waiting_calls(model).any(|call| call.alias == imported.alias),
             }
         })
         .collect()
@@ -1656,9 +1660,14 @@ pub(crate) fn rust_host_seams(model: &SCXMLModel) -> Vec<HostSeam> {
 /// Whether a call of an operation that waits is made by an `<invoke>` of
 /// `model` (docs/adr/0243, D1).
 pub(crate) fn makes_waiting_calls(model: &SCXMLModel) -> bool {
+    waiting_calls(model).next().is_some()
+}
+
+/// The calls the `<invoke>`s of `model` make of an operation that waits.
+fn waiting_calls(model: &SCXMLModel) -> impl Iterator<Item = &SeamCallInvoke> {
     crate::forge::standard_host::host_invokes(model)
         .filter_map(|info| info.seam_call.as_deref())
-        .any(|call| call.waits)
+        .filter(|call| call.waits)
 }
 
 /// The Rust expression that makes `fault`, the `<Seam>Fault` the checked

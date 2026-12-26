@@ -165,8 +165,13 @@ pub enum PersonalForm {
 pub struct SeamPartsConfig {
     /// The body, which starts at its `Default`: a body holds no value of the deployment.
     pub body: String,
-    /// The world below it, opened from the configuration (`sce_rust_server::SeamWorld`).
+    /// The world below it, opened from the configuration (`sce_rust_server::SeamWorld`, or
+    /// `ExchangingWorld` with `exchanges`).
     pub world: String,
+    /// Whether the world makes outbound exchanges for the calls that wait (docs/adr/0243, step 7):
+    /// it is then given the reference host's for each session, and no other world has a way to one.
+    #[serde(default)]
+    pub exchanges: bool,
 }
 
 /// `destinations:` of a server.
@@ -930,6 +935,7 @@ struct SeamContext<'a> {
     /// The binding of the root its world is held in.
     world: String,
     world_type: &'a str,
+    exchanges: bool,
 }
 
 /// One seam of a machine's host.
@@ -940,6 +946,7 @@ struct HostSeamContext<'a> {
     body_type: &'a str,
     world_type: &'a str,
     world: String,
+    exchanges: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -957,6 +964,8 @@ struct MachineContext<'a> {
     read_from: Option<&'a str>,
     operations: bool,
     waits: bool,
+    /// Whether the world of a seam it calls makes exchanges.
+    exchanges: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -1070,19 +1079,27 @@ impl<'a> Declared<'a> {
             .iter()
             .find(|part| part.waits)
             .map(|part| format!("'{}' makes a call of a seam that waits", part.machine));
+        let exchanging = self
+            .server
+            .seams
+            .iter()
+            .find(|(_, given)| given.exchanges)
+            .map(|(seam, _)| format!("`seams.{seam}` makes exchanges"));
         let audited = crate::forge::audit_entry::AUDIT_APPEND;
         for (key, written, needed, idle) in [
             (
                 "destinations",
                 self.server.destinations.is_some(),
-                started(&REQUESTS),
-                "no machine of the server sends a request",
+                started(&REQUESTS).or_else(|| exchanging.clone()),
+                "no machine of the server sends a request, and none of its `seams` writes \
+                 `exchanges: true`",
             ),
             (
                 "exchanges",
                 self.server.exchanges.is_some(),
-                started(&REQUESTS[1..]),
-                "no machine of the server starts `sce-host-http-exchange`",
+                started(&REQUESTS[1..]).or_else(|| exchanging.clone()),
+                "no machine of the server starts `sce-host-http-exchange`, and none of its \
+                 `seams` writes `exchanges: true`",
             ),
             (
                 "audit",
@@ -1113,14 +1130,24 @@ impl<'a> Declared<'a> {
                 }
             }
         }
-        for name in self.server.seams.keys() {
-            if !parts
+        for (name, given) in &self.server.seams {
+            let mut imported = parts
                 .iter()
-                .any(|part| part.seams.iter().any(|seam| seam.name == *name))
-            {
+                .flat_map(|part| &part.seams)
+                .filter(|seam| seam.name == *name)
+                .peekable();
+            if imported.peek().is_none() {
                 return Err(at.refuse(
                     &["seams", name],
                     "no machine of the server imports a seam of this name",
+                ));
+            }
+            if given.exchanges && !imported.any(|seam| seam.waits) {
+                return Err(at.refuse(
+                    &["seams", name, "exchanges"],
+                    "no machine of the server calls an operation of the seam that waits \
+                     (`waits=\"true\"`), and an exchange is made under the identity only such a \
+                     call has",
                 ));
             }
         }
@@ -1173,8 +1200,10 @@ impl<'a> Declared<'a> {
             .any(|operation| {
                 standard_host::lookup(operation).is_some_and(|standard| standard.by_key_ring)
             });
+        // A world's exchange draws the key of its request by the ring, as a document's does.
+        let exchanging = self.server.seams.values().any(|given| given.exchanges);
         let asked = Asked {
-            keyring: self.server.store == StoreForm::Sealed || signed || by_key_ring,
+            keyring: self.server.store == StoreForm::Sealed || signed || by_key_ring || exchanging,
             keys: signed || uses(&KEYED),
         };
         let listeners: Vec<ListenerContext<'_>> = doors
@@ -1236,6 +1265,7 @@ impl<'a> Declared<'a> {
                 name,
                 world: world_binding(name),
                 world_type: &given.world,
+                exchanges: given.exchanges,
             })
             .collect();
         let machines: Vec<MachineContext<'_>> = parts
@@ -1336,6 +1366,7 @@ impl<'a> Declared<'a> {
                         body_type: &given.body,
                         world_type: &given.world,
                         world: world_binding(&seam.name),
+                        exchanges: given.exchanges,
                     }
                 })
                 .collect(),
@@ -1344,6 +1375,10 @@ impl<'a> Declared<'a> {
             read_from: declared.config_file.as_deref().filter(|_| part.configured),
             operations: !part.operations.is_empty(),
             waits: part.waits,
+            exchanges: part
+                .seams
+                .iter()
+                .any(|seam| self.server.seams[&seam.name].exchanges),
         }
     }
 }
@@ -1871,18 +1906,23 @@ topology:
         )
     }
 
-    /// What a machine's document asks of its server is a key the server writes, and a key no
-    /// machine asks for is refused, so what is written is what the program does. Red if a key is
-    /// left out or written unread and the root is generated.
-    #[test]
-    fn a_key_is_written_exactly_when_a_machine_asks_for_it() {
-        let refused = |server: &str, parts: &[MachinePart]| match generated(server, parts) {
+    /// The refusal of the declaration `server` for the machines `parts`.
+    fn refused_of(server: &str, parts: &[MachinePart]) -> InvalidServerPayload {
+        match generated(server, parts) {
             Err(MeshError::Deploy(refusal)) => match *refusal {
                 DeployError::InvalidServer(refusal) => *refusal,
                 other => panic!("{server}: expected InvalidServer, got {other:?}"),
             },
             other => panic!("{server}: expected InvalidServer, got {other:?}"),
-        };
+        }
+    }
+
+    /// What a machine's document asks of its server is a key the server writes, and a key no
+    /// machine asks for is refused, so what is written is what the program does. Red if a key is
+    /// left out or written unread and the root is generated.
+    #[test]
+    fn a_key_is_written_exactly_when_a_machine_asks_for_it() {
+        let refused = refused_of;
         let quiet = [part("orders", &[]), part("stock", &[])];
         generated(SERVER, &quiet).expect("a server whose machines start no operation");
         for (key, line, asking) in [
@@ -1928,6 +1968,7 @@ topology:
                 unit: "tracker".into(),
                 calls: "TrackerCalls".into(),
                 caller: "TrackerCaller".into(),
+                waits: false,
             }],
             ..part("stock", &[])
         };
@@ -1949,6 +1990,80 @@ topology:
             root.contains("site.world::<parts::Source>(\"tracker\")?"),
             "{root}"
         );
+    }
+
+    /// The world of a seam is given the exchange exactly where its entry writes `exchanges: true`
+    /// (docs/adr/0243, step 7): the root then makes each session's world of it, and the server names
+    /// where its requests go, what they are held to and, by its configuration, the key its key ring
+    /// is wrapped under. Red if the root opens such a world as one that makes none, or if a server
+    /// whose world sends requests may leave one of the three out: a request kept under a key drawn
+    /// by a ring of the process alone goes out under another after a restart, and is applied twice.
+    #[test]
+    fn a_seams_world_is_given_the_exchange_where_its_entry_says_so() {
+        let seam = |waits| {
+            [
+                part("orders", &[]),
+                MachinePart {
+                    seams: vec![HostSeam {
+                        name: "tracker".into(),
+                        accessor: "source".into(),
+                        unit: "tracker".into(),
+                        calls: "TrackerCalls".into(),
+                        caller: "TrackerCaller".into(),
+                        waits,
+                    }],
+                    waits,
+                    ..part("stock", &[])
+                },
+            ]
+        };
+        let entry = "        seams: { tracker: { body: \"parts::Pull\", world: \"parts::Source\", \
+                     exchanges: true } }\n";
+        let destinations = "        destinations: public_internet\n";
+        let exchanges = "        exchanges: { idempotency_window_ms: 1000, jitter_pct: 0 }\n";
+        let threads = "        seam_threads: 2\n";
+        let written = |lines: &[&str]| format!("{SERVER}{}", lines.concat());
+
+        let output = generated(
+            &written(&[entry, destinations, exchanges, threads]),
+            &seam(true),
+        )
+        .expect("a seam whose world makes exchanges");
+        let root = &output.files[0].1;
+        for line in [
+            "source: tracker::TrackerCaller<parts::Pull, <parts::Source as \
+             sce_rust_server::ExchangingWorld>::OfSession, fn() -> u64>",
+            "site.exchanging_world::<parts::Source>(\"tracker\")?",
+            "site.serve_exchanging::<stock_sm::StockPolicy<StockHost>, _>(",
+            "move |exchange, slot| {",
+            "sce_rust_server::ExchangingWorld::of_session(&tracker_world, exchange.clone()),",
+            "site.serve::<orders_sm::OrdersPolicy, _>(",
+            "keyring: true,",
+        ] {
+            assert!(root.contains(line), "{line} in {root}");
+        }
+        assert!(!root.contains("site.world::<"), "{root}");
+        let schema: serde_json::Value = serde_json::from_str(&output.files[1].1).expect("JSON");
+        assert!(schema["required"]
+            .as_array()
+            .expect("a list")
+            .contains(&serde_json::json!("key_encryption_key")));
+
+        for (left_out, given) in [
+            ("destinations", [entry, exchanges, threads]),
+            ("exchanges", [entry, destinations, threads]),
+        ] {
+            let refusal = refused_of(&written(&given), &seam(true));
+            assert_eq!(refusal.keys, [left_out]);
+            assert!(
+                refusal.reason.contains("`seams.tracker`"),
+                "{}",
+                refusal.reason
+            );
+        }
+        // A call that does not wait has no identity an exchange is made under.
+        let refusal = refused_of(&written(&[entry, destinations, exchanges]), &seam(false));
+        assert_eq!(refusal.keys, ["seams", "tracker", "exchanges"]);
     }
 
     /// The root names every Rust file of the set as a module, by a path where the file's stem is
