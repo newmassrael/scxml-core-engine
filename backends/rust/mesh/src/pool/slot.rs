@@ -13,7 +13,9 @@
 //! answered when the session left the table, which it leaves by itself only when its inbox holds
 //! nothing;
 //! a lease keeps the fence it was granted, a lost lease is neither written under nor renewed, and
-//! a release gives up only the lease held; and a renewal comes due when the pool wakes for it.
+//! a release gives up only the lease held; a renewal comes due when the pool wakes for it; and what
+//! a process answers from its memory is of a lease no other can have taken, whose clock reads no
+//! more than a tenth of the term ahead.
 //!
 //! Who holds which lock and when is the pool's (`crate::pool`), judged by the model
 //! `SessionPool` (docs/formal/SessionPool.tla): a post and a removal both hold the table, so no
@@ -312,6 +314,7 @@ impl KeyLease {
     #[cfg_attr(verus_only, verus_spec(
         ensures
             final(self).state == (Tenure::Held { fence, renewed_ms: now_ms }),
+            final(self).asked_ms == old(self).asked_ms,
     ))]
     pub(crate) fn granted(&mut self, fence: u64, now_ms: u64) {
         self.state = Tenure::Held {
@@ -407,6 +410,7 @@ impl KeyLease {
                 } else {
                     old(self).state
                 }),
+            final(self).asked_ms == old(self).asked_ms,
             !(old(self).state is Held) ==> *final(self) == *old(self),
     ))]
     pub(crate) fn renewed(&mut self, fence: u64, now_ms: u64) {
@@ -424,7 +428,7 @@ impl KeyLease {
     #[cfg_attr(verus_only, verus_spec(lost =>
         ensures
             lost == (old(self).state matches Tenure::Held { fence: held, .. } && held == fence),
-            lost ==> final(self).state is Lost,
+            lost ==> final(self).state is Lost && final(self).asked_ms == old(self).asked_ms,
             !lost ==> *final(self) == *old(self),
     ))]
     pub(crate) fn refused(&mut self, fence: u64) -> bool {
@@ -440,6 +444,7 @@ impl KeyLease {
     #[cfg_attr(verus_only, verus_spec(
         ensures
             final(self).state is Lost,
+            final(self).asked_ms == old(self).asked_ms,
     ))]
     pub(crate) fn lose(&mut self) {
         self.state = Tenure::Lost;
@@ -451,6 +456,7 @@ impl KeyLease {
     #[cfg_attr(verus_only, verus_spec(
         ensures
             final(self).state is Unheld,
+            final(self).asked_ms == old(self).asked_ms,
     ))]
     pub(crate) fn forget(&mut self) {
         self.state = Tenure::Unheld;
@@ -462,6 +468,7 @@ impl KeyLease {
     #[cfg_attr(verus_only, verus_spec(given =>
         ensures
             final(self).state is Unheld,
+            final(self).asked_ms == old(self).asked_ms,
             old(self).state matches Tenure::Held { fence, .. } ==> given == Some(fence),
             !(old(self).state is Held) ==> given is None,
     ))]
@@ -475,16 +482,29 @@ impl KeyLease {
 /// How much of a lease of `ttl_ms` the process that holds it answers by: nine tenths of it, rounded
 /// down. The tenth left out is how far apart the clocks of two processes of one store may read the
 /// time (docs/SCE_SERVER_DEPLOY.md, section 6).
+#[cfg_attr(verus_only, verus_verify)]
+#[cfg_attr(verus_only, verus_spec(term =>
+    ensures
+        term as int == nine_tenths(ttl_ms),
+))]
 fn safe_term(ttl_ms: u64) -> u64 {
     ttl_ms / 10 * 9 + ttl_ms % 10 * 9 / 10
 }
 
 /// What the process answers by when it writes nothing, and so asks no store whether the key is
 /// still its own (docs/adr/0238, step 8, item 18).
+#[cfg_attr(verus_only, verus_verify)]
 impl KeyLease {
     /// The store was asked for the lease of `fence`, or for its renewal, at `monotonic_ms`, and
     /// granted it: the term is counted from before it was asked, by a clock nobody sets. An answer
     /// about another fence than the one held moves nothing.
+    #[cfg_attr(verus_only, verus_spec(
+        ensures
+            final(self).state == old(self).state,
+            old(self).state matches Tenure::Held { fence: held, .. } ==> final(self).asked_ms
+                == (if held == fence { Some(monotonic_ms) } else { old(self).asked_ms }),
+            !(old(self).state is Held) ==> *final(self) == *old(self),
+    ))]
     pub(crate) fn asked_at(&mut self, fence: u64, monotonic_ms: u64) {
         if self.holds(fence) {
             self.asked_ms = Some(monotonic_ms);
@@ -496,6 +516,17 @@ impl KeyLease {
     /// term passed by either. The wall clock is the one another process takes the key by, at the
     /// moment the term ends and not after it, and the monotonic one tells a wall clock that was set
     /// back.
+    #[cfg_attr(verus_only, verus_spec(answered =>
+        ensures
+            answered == match self.state {
+                Tenure::Held { renewed_ms, .. } => match self.asked_ms {
+                    Some(asked_ms) => within_nine_tenths(renewed_ms, now_ms, ttl_ms)
+                        && within_nine_tenths(asked_ms, monotonic_ms, ttl_ms),
+                    None => false,
+                },
+                Tenure::Unheld | Tenure::Lost => false,
+            },
+    ))]
     pub(crate) fn answers(&self, now_ms: u64, monotonic_ms: u64, ttl_ms: u64) -> bool {
         match self.state {
             Tenure::Held { renewed_ms, .. } => match self.asked_ms {
@@ -522,6 +553,18 @@ spec fn when_due(renewed_ms: u64, every_ms: u64) -> int {
     } else {
         u64::MAX as int
     }
+}
+
+/// Nine tenths of a term of `ttl_ms`, rounded down.
+spec fn nine_tenths(ttl_ms: u64) -> int {
+    ttl_ms as int * 9 / 10
+}
+
+/// Less than nine tenths of a term of `ttl_ms` passed at `now_ms` since `since_ms`, both read on
+/// one clock, whose last moment ends every term.
+spec fn within_nine_tenths(since_ms: u64, now_ms: u64, ttl_ms: u64) -> bool {
+    &&& since_ms as int + nine_tenths(ttl_ms) > now_ms as int
+    &&& u64::MAX > now_ms
 }
 
 /// An inbox within the pool's bounds: no more inputs the bound counts than inputs, no more than
@@ -743,6 +786,47 @@ fn a_lost_lease_is_neither_written_nor_renewed(
     let lost = lease.is_lost();
     let given = lease.give_up();
     (written, due, lost, given)
+}
+
+/// What a process answers from its memory is of a lease no other process can have taken, as
+/// `Pool::answers_for` asks before the pool answers without a write. A store lets another owner take
+/// a key once the clock that owner gives reads the end of its lease, `ttl_ms` after it was granted or
+/// renewed (`takes_over` of the store's `rules/lease.rs`); `theirs_ms` is what that clock reads, no
+/// more than a tenth of the term ahead (docs/SCE_SERVER_DEPLOY.md, section 6). And by the monotonic
+/// clock, which nobody sets, the term has not run since the store was asked for it.
+fn an_answer_from_memory_is_of_a_lease_no_other_can_take(
+    lease: &KeyLease, now_ms: u64, monotonic_ms: u64, ttl_ms: u64, theirs_ms: Ghost<int>,
+) -> (answered: bool)
+    requires
+        theirs_ms@ * 10 <= now_ms as int * 10 + ttl_ms as int,
+    ensures
+        answered ==> (lease.state matches Tenure::Held { renewed_ms, .. }
+            && renewed_ms as int + ttl_ms as int > theirs_ms@),
+        answered ==> (lease.asked_ms matches Some(asked_ms)
+            && asked_ms as int + ttl_ms as int > monotonic_ms as int),
+{
+    lease.answers(now_ms, monotonic_ms, ttl_ms)
+}
+
+/// What a lease is answered by from its grant on, as `Pool::load` and `Pool::renew_leases` take what
+/// the store answers: the wall clock's part of the term counts from the moment the store was given,
+/// the monotonic one's from before the store was asked, and an answer about a lease given up before,
+/// however late it comes, moves neither.
+fn a_lease_is_answered_by_from_before_it_was_asked_for(
+    lease: &mut KeyLease, earlier: u64, fence: u64, granted_ms: u64, asked_ms: u64, later_ms: u64,
+    now_ms: u64, monotonic_ms: u64, ttl_ms: u64,
+) -> (answered: bool)
+    requires
+        earlier != fence,
+    ensures
+        answered == (within_nine_tenths(granted_ms, now_ms, ttl_ms)
+            && within_nine_tenths(asked_ms, monotonic_ms, ttl_ms)),
+{
+    lease.granted(fence, granted_ms);
+    lease.asked_at(fence, asked_ms);
+    lease.renewed(earlier, later_ms);
+    lease.asked_at(earlier, later_ms);
+    lease.answers(now_ms, monotonic_ms, ttl_ms)
 }
 
 }

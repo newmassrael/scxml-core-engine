@@ -379,7 +379,7 @@
       "file": "backends/rust/mesh/src/pool/slot.rs",
       "compiled_by": "backends/rust/mesh/src/pool.rs",
       "decision": "docs/adr/0115",
-      "verified": 35,
+      "verified": 40,
       "mutants": [
         {
           "breaks": "a stopping pool admits an envelope",
@@ -475,6 +475,36 @@
           "breaks": "a release gives up nothing, so the key stays leased to a process that no longer serves it",
           "from": "let given = self.fence();",
           "to": "let given = None;"
+        },
+        {
+          "breaks": "a process answers from its memory for the whole of its lease, so past the moment another process, whose clock reads a little ahead, took the key",
+          "from": "    ttl_ms / 10 * 9 + ttl_ms % 10 * 9 / 10\n",
+          "to": "    ttl_ms\n"
+        },
+        {
+          "breaks": "a process answers from its memory at the moment a clock a tenth of the term ahead reads the end of the lease, when its process may take the key",
+          "from": "now_ms < renewal_moment(renewed_ms, safe_ms)",
+          "to": "now_ms <= renewal_moment(renewed_ms, safe_ms)"
+        },
+        {
+          "breaks": "a wall clock that was set back lengthens what a process answers from its memory, for the term is not counted by the clock nobody sets",
+          "from": "now_ms < renewal_moment(renewed_ms, safe_ms)\n                        && monotonic_ms < renewal_moment(asked_ms, safe_ms)\n",
+          "to": "now_ms < renewal_moment(renewed_ms, safe_ms)\n"
+        },
+        {
+          "breaks": "a lease nobody said when the store was asked for is answered by, so for a term counted from nowhere",
+          "from": "\n                None => false,\n",
+          "to": "\n                None => true,\n"
+        },
+        {
+          "breaks": "a renewal of a lease given up since moves when the store was asked for the one granted after it, so a process answers by that one for longer than its term",
+          "from": "        if self.holds(fence) {\n            self.asked_ms = Some(monotonic_ms);",
+          "to": "        if true {\n            self.asked_ms = Some(monotonic_ms);"
+        },
+        {
+          "breaks": "a grant counts the monotonic part of the term from a moment of the wall clock, so what it is judged by never runs out",
+          "from": "            renewed_ms: now_ms,\n        };\n",
+          "to": "            renewed_ms: now_ms,\n        };\n        self.asked_ms = Some(now_ms);\n"
         }
       ]
     },
