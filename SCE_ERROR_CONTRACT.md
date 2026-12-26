@@ -608,6 +608,13 @@ holds the parameterised shape instead. A value that is not in the
 document at all is not exempt — it is not an `actual`
 ([§2.1](#21-field-semantics)).
 
+An `expression/*` record that refuses a name — one nothing declares, a
+member nothing carries, a function called with the wrong number of
+arguments, a read of a value nothing proves present — is placed at the
+name, and an `actual` it carries is the name alone: `unheard`, where
+the expression writes `(unheard) > 1`. One that refuses a value carries
+the operand as it is written, its parentheses with it.
+
 The same target replays each substitution proposal against the CLI:
 applying it must clear the record's `id`.
 

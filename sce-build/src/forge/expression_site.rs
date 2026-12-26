@@ -26,7 +26,9 @@
 //!
 //! 1. the range reads back onto the attribute as written — the refusal is
 //!    placed at the token, and the token as written becomes its `actual`
-//!    (SCE_ERROR_CONTRACT §3.1.1: `&&` is `&amp;&amp;` on that row);
+//!    (SCE_ERROR_CONTRACT §3.1.1: `&&` is `&amp;&amp;` on that row). A name is
+//!    placed as the name, without the parentheses an expression writes around
+//!    it, which the range of a value keeps;
 //! 2. it does not, or there is no range — at the attribute's first
 //!    character;
 //! 3. there is no attribute, because no document produced the model —
@@ -56,6 +58,7 @@ use std::ops::Range;
 
 use crate::attribute_spelling::{AttributeSpelling, Written};
 use crate::forge::error::{AsWritten, ExprError, ForgeError, Placement, Spanned};
+use crate::forge::expr::parse_to_ast;
 
 /// An expression as the reader decoded it, and the attribute it was read
 /// from as written — `None` for a model no document produced.
@@ -346,9 +349,32 @@ impl<'a> ExpressionSite<'a> {
             error: refusal,
             span,
         } = refusal;
+        let span = match span {
+            Some(span) if refusal.refuses_a_name() => {
+                Some(without_parentheses(self.source.trim(), span))
+            }
+            span => span,
+        };
         self.locate(span)
             .place_reporting(ForgeError::Expression(refusal))
     }
+}
+
+/// `range` of the expression `source`, without the parentheses written around
+/// the whole of it: the parser gives an operand the range of its parentheses.
+fn without_parentheses(source: &str, range: Range<usize>) -> Range<usize> {
+    let mut inner = range;
+    // The first and the last of `(a).b(c)` enclose nothing together, and what is
+    // left between them there is no expression.
+    while let Some(held) = source
+        .get(inner.clone())
+        .and_then(|text| text.strip_prefix('(')?.strip_suffix(')'))
+        .filter(|held| parse_to_ast(held).is_ok())
+    {
+        let start = inner.start + 1 + (held.len() - held.trim_start().len());
+        inner = start..start + held.trim().len();
+    }
+    inner
 }
 
 #[cfg(test)]
@@ -395,6 +421,52 @@ mod tests {
         );
         assert_eq!((at.line, at.col), (Some(1), Some(20)));
         assert_eq!(at.as_written, Some(AsWritten::Text("&lt;".into())));
+    }
+
+    /// A name in parentheses is reported as the name, at the column it begins
+    /// at; a value in parentheses is reported as it is written.
+    #[test]
+    fn a_name_in_parentheses_is_placed_at_the_name() {
+        let (_, at) = placed(
+            "<data expr=\"( (conut) ) &gt; 1\"/>",
+            unknown("conut").at(Some(0..11)),
+        );
+        assert_eq!((at.line, at.col), (Some(1), Some(16)));
+        assert_eq!(at.as_written, Some(AsWritten::Text("conut".into())));
+
+        let (_, at) = placed(
+            "<data expr=\"(on) + 1\"/>",
+            ExprError::TypeMismatch {
+                expected: "a number".into(),
+                got: "a bool".into(),
+                observed: Some("(on)".into()),
+            }
+            .at(Some(0..4)),
+        );
+        assert_eq!((at.line, at.col), (Some(1), Some(13)));
+        assert_eq!(at.as_written, Some(AsWritten::Text("(on)".into())));
+    }
+
+    /// Parentheses are left out where one pair encloses the whole range, each
+    /// pair of several and the space inside it, and nowhere else.
+    #[test]
+    fn a_range_loses_the_parentheses_around_the_whole_of_it() {
+        for (source, left) in [
+            ("conut", "conut"),
+            ("(conut)", "conut"),
+            ("( ( page.conut ) )", "page.conut"),
+            ("(pages[(n)].conut)", "pages[(n)].conut"),
+            ("(names[')'].conut)", "names[')'].conut"),
+            ("(page).conut", "(page).conut"),
+            ("(halved)(n)", "(halved)(n)"),
+        ] {
+            assert_eq!(
+                &source[without_parentheses(source, 0..source.len())],
+                left,
+                "{source}"
+            );
+        }
+        assert_eq!(without_parentheses("1 + (conut)", 4..11), 5..10);
     }
 
     /// The end of the expression is placed where it is, and nothing is

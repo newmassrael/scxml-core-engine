@@ -8707,6 +8707,43 @@ impl ExprError {
     pub(crate) fn at(self, span: Option<std::ops::Range<usize>>) -> Spanned<ExprError> {
         Spanned { error: self, span }
     }
+
+    /// Whether what `self` refuses is a name: an identifier, the path of a member
+    /// read or the name a call is made by. The record of one reports the name
+    /// alone, so an editor marks what is to be written another way; the record of
+    /// a value reports the operand as it is written, its parentheses with it
+    /// ([`crate::forge::expression_site::ExpressionSite::place`]).
+    pub(crate) fn refuses_a_name(&self) -> bool {
+        match self {
+            ExprError::UnsupportedBuiltin { .. }
+            | ExprError::PropertyNotCallable { .. }
+            | ExprError::NamespaceNotCallable { .. }
+            | ExprError::NamespaceNotAValue { .. }
+            | ExprError::UnknownIdentifier { .. }
+            | ExprError::InlineKindIsNoValue { .. }
+            | ExprError::UnknownEnumVariant { .. }
+            | ExprError::UnknownMember { .. }
+            | ExprError::MemberOfNonRecord { .. }
+            | ExprError::OptionalReadUnproven { .. }
+            | ExprError::UnionReadUnproven(_)
+            | ExprError::ArgumentCount { .. } => true,
+            ExprError::Empty { .. }
+            | ExprError::Lex { .. }
+            | ExprError::UnsupportedStringEscape { .. }
+            | ExprError::UnsupportedConstruct { .. }
+            | ExprError::LiteralNotCallable { .. }
+            | ExprError::StrictEquality { .. }
+            | ExprError::ParseMismatch { .. }
+            | ExprError::UnexpectedToken { .. }
+            | ExprError::InvalidLvalue { .. }
+            | ExprError::TypeCoercion { .. }
+            | ExprError::TypeMismatch { .. }
+            | ExprError::LiteralOutOfRange { .. }
+            | ExprError::InvalidRegexp { .. }
+            | ExprError::RegexpTooLarge { .. }
+            | ExprError::GoTernary => false,
+        }
+    }
 }
 
 /// A refusal, and the range of the expression it was raised at — the node
