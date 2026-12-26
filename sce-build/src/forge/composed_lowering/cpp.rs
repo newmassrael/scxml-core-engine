@@ -11,27 +11,32 @@
 //!
 //! Each bounded type is the forge runtime's (`sce/forge/bounded.h`), its bound
 //! and the storage `S` it holds its elements in in its type (sections 7.4 and
-//! 16.12, [`CPP_MACHINE_STORAGE`]), as the Rust row's are: a value past it is no
+//! 16.12, [`CppPlace`]), as the Rust row's are: a value past it is no
 //! value of the type, so a host cannot build one, and a copy into a place of a
 //! larger bound widens by type. Two places of one type are copied by the assignment,
 //! which copies a list by value at every depth.
 
+use std::collections::BTreeSet;
+
 use super::*;
-use crate::forge::schema_unit_type::{cpp_storage_arguments, union_holds_storage};
+use crate::forge::schema_unit_type::{
+    cpp_storage_arguments, record_holds_storage, union_holds_storage,
+};
 
 /// The namespace of the forge runtime's bounded types and checked
 /// constructions (`sce/forge/bounded.h`, `sce/forge/algorithm.h`).
 pub(crate) const CPP_FORGE: &str = "::SCE::Forge";
 
-/// The storage a generated C++ machine holds each bounded value in
-/// (docs/adr/0086, section 16.12), the last argument of each of its types: the
-/// value itself, so a machine that is built allocates nothing for what its
-/// variables hold.
+/// The storage a generated C++ machine holds each bounded value in where its
+/// deployment names no other for the place (docs/adr/0086, section 16.12), the
+/// last argument of each of its types: the value itself, so a machine that is
+/// built allocates nothing for what its variables hold.
 pub(crate) const CPP_MACHINE_STORAGE: &str = "::SCE::Forge::Inline";
 
 /// The storage a value of a C++ codec and a message of a test hold their
-/// elements in (docs/adr/0086, section 16.12): the runtime's `Heap`, a
-/// `std::string` or a `std::vector` that grows to the bound.
+/// elements in, and a place of a machine its deployment names `grown`
+/// (docs/adr/0086, section 16.12): the runtime's `Heap`, a `std::string` or a
+/// `std::vector` that grows to the bound.
 pub(crate) const CPP_GROWN_STORAGE: &str = "::SCE::Forge::Heap";
 
 /// The storage a generated C++ algorithm holds the lists, texts and byte strings
@@ -94,23 +99,165 @@ pub(crate) fn cpp_algorithm_text(max: u32) -> String {
     cpp_owned_text(max, CPP_ALGORITHM_STORAGE)
 }
 
-/// The type a C++ machine holds a list of at most `max` values held in `elem`
-/// in, every place alike (docs/adr/0086, section 7.4): a variable, a record's
-/// field and a payload's, so two places of one list type are one C++ type.
-pub(crate) fn cpp_bounded_list(elem: &str, max: u32) -> String {
-    cpp_owned_list(elem, max, CPP_MACHINE_STORAGE)
+/// How a C++ machine holds the value of a place (docs/adr/0086, section 16.12):
+/// in the machine itself, as every place of a machine whose deployment names none
+/// `grown` is, or, at every depth, in the storage that grows. The types two places
+/// of one written type are held in are one C++ type where the two are held alike
+/// (section 7.4), and otherwise two, of which the machine stores a value of either
+/// in the other by the forge runtime's `store`.
+#[derive(Debug, Clone, Copy)]
+pub struct CppPlace<'a> {
+    /// The names, as a place held in the machine itself names them, of the records
+    /// and unions of the machine that are two types, one for each storage
+    /// ([`CppTwins`]): `None` in a machine no place of which grows, whose every
+    /// value is held in one storage.
+    twice: Option<&'a BTreeSet<String>>,
+    /// Whether the place grows.
+    grown: bool,
 }
 
-/// The type a C++ machine holds a text of at most `max` bytes in, every place
-/// alike (docs/adr/0086, section 7.4).
-pub(crate) fn cpp_text_type(max: u32) -> String {
-    cpp_owned_text(max, CPP_MACHINE_STORAGE)
+impl<'a> CppPlace<'a> {
+    /// A place of a machine no place of which grows.
+    pub const IN_PLACE: CppPlace<'static> = CppPlace {
+        twice: None,
+        grown: false,
+    };
+
+    /// Whether the machine holds places of both storages, so that a value written to
+    /// a place may be held in the other one.
+    pub(crate) fn mixed(self) -> bool {
+        self.twice.is_some()
+    }
+
+    /// Whether `ty`, a type of this place's, is one of two the machine declares for
+    /// one record or union, a type for each storage.
+    pub(crate) fn is_twin(self, ty: &str) -> bool {
+        self.twice
+            .is_some_and(|twice| twice.contains(ty.strip_suffix(CPP_GROWN_SUFFIX).unwrap_or(ty)))
+    }
+
+    /// The storage each bounded value of the place names.
+    pub(crate) fn storage(self) -> &'static str {
+        if self.grown {
+            CPP_GROWN_STORAGE
+        } else {
+            CPP_MACHINE_STORAGE
+        }
+    }
+
+    /// The type of a list of at most `max` values held in `elem`, a type of the
+    /// place's.
+    pub(crate) fn list(self, elem: &str, max: u32) -> String {
+        cpp_owned_list(elem, max, self.storage())
+    }
+
+    /// The type of a text of at most `max` bytes.
+    pub(crate) fn text(self, max: u32) -> String {
+        cpp_owned_text(max, self.storage())
+    }
+
+    /// The type of a byte string of at most `max` bytes.
+    pub(crate) fn bytes(self, max: u32) -> String {
+        cpp_owned_bytes(max, self.storage())
+    }
+
+    /// The type of the record `alias` of the machine `machine`: one name for a
+    /// record that holds nothing a storage keeps, wherever it is held.
+    pub(crate) fn record(self, machine: &str, alias: &str) -> String {
+        self.named(cpp_record_name(machine, alias))
+    }
+
+    /// The type of the union the document `name` declares.
+    pub(crate) fn union(self, machine: &str, name: &str) -> String {
+        self.named(cpp_union_name(machine, name))
+    }
+
+    /// The type of the record or the union `ty` names where it is held in the
+    /// machine itself.
+    fn named(self, ty: String) -> String {
+        let twin = self.twice.is_some_and(|twice| twice.contains(&ty));
+        if self.grown && twin {
+            format!("{ty}{CPP_GROWN_SUFFIX}")
+        } else {
+            ty
+        }
+    }
 }
 
-/// The type a C++ machine holds a byte string of at most `max` bytes in,
-/// every place alike (docs/adr/0086, section 7.4).
-pub(crate) fn cpp_bytes_type(max: u32) -> String {
-    cpp_owned_bytes(max, CPP_MACHINE_STORAGE)
+/// What the name of a record or a union of a C++ machine ends in where the type
+/// holds its texts, byte strings and lists in the storage that grows and the
+/// machine holds a value of it in itself as well.
+const CPP_GROWN_SUFFIX: &str = "Grown";
+
+/// The name of the record `alias` of the C++ machine `machine`, held in the machine
+/// itself.
+fn cpp_record_name(machine: &str, alias: &str) -> String {
+    format!(
+        "{machine}{}Record",
+        crate::filters::to_pascal_case(alias.to_string())
+    )
+}
+
+/// The name of the union of the document `name`, held in the machine itself.
+fn cpp_union_name(machine: &str, name: &str) -> String {
+    format!(
+        "{machine}{}Union",
+        crate::filters::to_pascal_case(name.to_string())
+    )
+}
+
+/// The records and unions a C++ machine holds that hold a text, a byte string or a
+/// list at any depth, each under the name of the type a place held in the machine
+/// itself has: the ones that are two types in a machine some place of which grows
+/// (docs/adr/0086, section 16.12). `None` in a machine no place of which grows.
+#[derive(Debug, Clone)]
+pub struct CppTwins(Option<BTreeSet<String>>);
+
+impl CppTwins {
+    /// Those of the machine `machine`, generated from `model`.
+    pub fn of(model: &crate::model::SCXMLModel, machine: &str) -> Self {
+        if model.grown.is_empty() {
+            return Self(None);
+        }
+        let records = StatechartRecords::of(model);
+        let held = records
+            .scope
+            .records
+            .iter()
+            .filter(|(_, record)| record_holds_storage(record))
+            .map(|(alias, _)| cpp_record_name(machine, alias));
+        let unions = records
+            .unions
+            .values()
+            .filter(|union| union_holds_storage(union))
+            .map(|union| cpp_union_name(machine, &union.name));
+        Self(Some(held.chain(unions).collect()))
+    }
+
+    /// How a place of the machine holds its value; `grown` tells whether the
+    /// machine's deployment lets the place grow.
+    pub fn place(&self, grown: bool) -> CppPlace<'_> {
+        CppPlace {
+            twice: self.0.as_ref(),
+            grown,
+        }
+    }
+}
+
+/// The function a C++ machine declares beside the record `ty`, one of two types of
+/// it ([`CppPlace::is_twin`]), that stores a value of either in a place of `ty`,
+/// each of the fields `fields` by the forge runtime's `store`, which finds the
+/// function by the type of the place (docs/adr/0086, section 16.12).
+pub(crate) fn cpp_record_store<'f>(ty: &str, fields: impl IntoIterator<Item = &'f str>) -> String {
+    let stores: String = fields
+        .into_iter()
+        .map(|id| format!("    {CPP_FORGE}::store(to.{id}, from.{id});\n"))
+        .collect();
+    format!(
+        "/// Store in `to` the value `from` holds, a `{ty}` or the same record held in the \
+         other\n/// storage.\ntemplate <typename SceFrom> void sceStore({ty} &to, const SceFrom \
+         &from) {{\n{stores}}}"
+    )
 }
 
 /// The type a host of a C++ machine reads a text it holds through
@@ -145,6 +292,8 @@ pub(crate) fn cpp_held_list_view(elem: &str, max: u32) -> String {
 pub struct CppComposed<'a> {
     pub machine: &'a str,
     pub carrier: CppCarrier,
+    /// How the place the walked value is written to, or read into, holds it.
+    pub held: CppPlace<'a>,
 }
 
 /// What a C++ writer spells a composed value into: one walk of the value's
@@ -542,10 +691,10 @@ impl ComposedSpelling for CppComposed<'_> {
     // the type (section 7.4), which the reader fills and a host builds through
     // the type's own checked constructions.
     fn text_type(&self, max: u32) -> String {
-        cpp_text_type(max)
+        self.held.text(max)
     }
     fn bytes_type(&self, max: u32) -> String {
-        cpp_bytes_type(max)
+        self.held.bytes(max)
     }
     // The one C++ spelling of a value that may be absent (docs/adr/0055,
     // section 5).
@@ -553,17 +702,13 @@ impl ComposedSpelling for CppComposed<'_> {
         format!("std::optional<{elem}>")
     }
     fn list_type(&self, elem: &str, max: u32) -> String {
-        cpp_bounded_list(elem, max)
+        self.held.list(elem, max)
     }
     // The name a statechart's record variable of the same schema is held in
     // (`StaticTarget::record_type`), so a record a payload holds is the type a
     // variable holds.
     fn record_type(&self, alias: &str) -> String {
-        format!(
-            "{}{}Record",
-            self.machine,
-            crate::filters::to_pascal_case(alias.to_string())
-        )
+        self.held.record(self.machine, alias)
     }
     // Plain data by the record rule: a struct of the schema's fields in the
     // schema's order, each named as the schema names it, which is how a read
@@ -583,11 +728,17 @@ impl ComposedSpelling for CppComposed<'_> {
             .iter()
             .map(|(id, ty)| format!("    {ty} {id};\n"))
             .collect();
+        let store = if self.held.is_twin(ty) {
+            let fields = fields.iter().map(|(id, _)| id.as_str());
+            format!("\n\n{}", cpp_record_store(ty, fields))
+        } else {
+            String::new()
+        };
         format!(
             "/// SCE Accepted Subset §2.15: a `record:{alias}` value that holds a composed\n\
              /// value (docs/adr/0086), built by position in the schema's order; each\n\
              /// member's type holds its bound.\n\
-             struct {ty} {{\n{members}}};"
+             struct {ty} {{\n{members}}};{store}"
         )
     }
 
@@ -850,10 +1001,18 @@ impl ComposedSpelling for CppComposed<'_> {
     // asserts it again by its bounds, so a copy the build did not prove does
     // not compile (docs/adr/0086, section 7.4).
     fn copy_text(&self, max: u32, held: &Held) -> String {
-        format!("{}({})", cpp_text_type(max), held.text)
+        format!("{}({})", self.held.text(max), held.text)
     }
     fn copy_bytes(&self, max: u32, held: &Held) -> String {
-        format!("{}({})", cpp_bytes_type(max), held.text)
+        format!("{}({})", self.held.bytes(max), held.text)
+    }
+    // In a machine that holds places of both storages, a value of the place's
+    // type made by the runtime's `store`, whichever of the two holds the value
+    // copied (section 16.12).
+    fn copy_stored(&self, ty: &str, held: &Held) -> Option<String> {
+        self.held
+            .mixed()
+            .then(|| format!("{CPP_FORGE}::stored<{ty}>({})", held.text))
     }
     // The value is the argument of the lambda that copies it, as a writer's
     // is.
@@ -874,8 +1033,9 @@ impl ComposedSpelling for CppComposed<'_> {
     // widening, its own bound being at least that one (section 7.4).
     fn copy_list(&self, held: &Held, elem: &str, elem_ty: &str) -> String {
         format!(
-            "{CPP_FORGE}::widenedMap<{elem_ty}, {CPP_MACHINE_STORAGE}>({}, [&](const auto \
-             &{CPP_COPY_BINDING}) -> {elem_ty} {{ return {elem}; }})",
+            "{CPP_FORGE}::widenedMap<{elem_ty}, {}>({}, [&](const auto &{CPP_COPY_BINDING}) -> \
+             {elem_ty} {{ return {elem}; }})",
+            self.held.storage(),
             held.text
         )
     }
@@ -895,11 +1055,10 @@ impl ComposedSpelling for CppComposed<'_> {
     // The unit of a message holds a text, a byte string and a list as the
     // machine does, in the runtime's `OwnedText`, `OwnedBytes` and `OwnedList` of
     // one bound, but in the storage the message's type names
-    // ([`CPP_GROWN_STORAGE`]) and not in the machine's
-    // ([`CPP_MACHINE_STORAGE`]): so each is copied into the machine's own type of
-    // it, and a list, or a value that may be absent of one of them, part by
-    // part. A number and a `bool`, and one that may be absent, are one type in
-    // both.
+    // ([`CPP_GROWN_STORAGE`]) and not in the place's ([`CppPlace`]): so each is
+    // copied into the place's own type of it, and a list, or a value that may be
+    // absent of one of them, part by part. A number and a `bool`, and one that may be
+    // absent, are one type in both.
     fn unit_whole(&self, held: &Held, ty: &ValueType) -> Option<String> {
         match ty {
             ValueType::Text { max } | ValueType::Regexp { max } => {
@@ -1151,11 +1310,7 @@ impl ComposedSpelling for CppComposed<'_> {
     // the C++ row): named by the union's document, so one union is one type of
     // the machine whichever alias names it.
     fn union_type(&self, name: &str) -> String {
-        format!(
-            "{}{}Union",
-            self.machine,
-            crate::filters::to_pascal_case(name.to_string())
-        )
+        self.held.union(self.machine, name)
     }
     // The struct of the case's alternative, nested in the union's (section 7
     // items 1 and 2).
@@ -1244,13 +1399,18 @@ impl ComposedSpelling for CppComposed<'_> {
             ));
         }
         let listed: Vec<&str> = def.cases.iter().map(|case| case.ident.as_str()).collect();
+        let store = if self.held.is_twin(ty) {
+            format!("\n\n{}", cpp_union_store(def))
+        } else {
+            String::new()
+        };
         format!(
             "/// SCE Accepted Subset §2.15: a `union:{name}` value (docs/adr/0092): exactly one \
              case, held\n/// as the alternative of its own struct, built only whole from it \
              (section 7 items 2 and 3).\nstruct {ty} {{\n{alternatives}\n    ::std::variant<{}> \
              {CPP_UNION_CASES};\n\n    /// The case this value is in, as its tag names it.\n    \
              {} {}() const {{\n        switch ({CPP_UNION_CASES}.index()) {{\n{kinds}        \
-             }}\n        {CPP_UNREACHED}\n    }}\n{reads}}};",
+             }}\n        {CPP_UNREACHED}\n    }}\n{reads}}};{store}",
             listed.join(", "),
             def.tag_ty,
             def.tag_method,
@@ -1399,6 +1559,35 @@ impl ComposedSpelling for CppComposed<'_> {
             _ => format!("{holder}.{}()", cpp_place_of(&cpp_shared_read(member))),
         })
     }
+}
+
+/// The function a C++ machine declares beside the union `def`, one of two types of
+/// it, that stores a value of either in a place of it ([`cpp_record_store`]): the
+/// case the value is in, told by its alternative, which both types hold in the tag
+/// enum's order, and the case's record written where the alternative stands.
+fn cpp_union_store(def: &UnionDef) -> String {
+    let ty = &def.ty;
+    let arms: String = def
+        .cases
+        .iter()
+        .enumerate()
+        .map(|(index, case)| match &case.record {
+            Some(_) => format!(
+                "    if (const auto *held = ::std::get_if<{index}>(&from.{CPP_UNION_CASES})) \
+                 {{\n        {CPP_FORGE}::store(to.{CPP_UNION_CASES}.template emplace<{index}>()\
+                 .{CPP_CASE_VALUE}, held->{CPP_CASE_VALUE});\n        return;\n    }}\n"
+            ),
+            None => format!(
+                "    if (from.{CPP_UNION_CASES}.index() == {index}U) {{\n        \
+                 to.{CPP_UNION_CASES}.template emplace<{index}>();\n        return;\n    }}\n"
+            ),
+        })
+        .collect();
+    format!(
+        "/// Store in `to` the value `from` holds, a `{ty}` or the same union held in the \
+         other\n/// storage: its case, and the record of the case where it stands.\ntemplate \
+         <typename SceFrom> void sceStore({ty} &to, const SceFrom &from) {{\n{arms}}}"
+    )
 }
 
 /// The C++ function value that writes a value of `ty` as a saved state does (a
@@ -1578,6 +1767,7 @@ mod tests {
     const CPP: CppComposed<'static> = CppComposed {
         machine: "M",
         carrier: CppCarrier::Json,
+        held: CppPlace::IN_PLACE,
     };
 
     /// A `record:R` variable of a record that holds a composition starts at the
@@ -1853,6 +2043,7 @@ mod tests {
         let wire = CppComposed {
             machine: "M",
             carrier: CppCarrier::Wire,
+            held: CppPlace::IN_PLACE,
         };
         let write =
             |text: &str, at: Held| writer(&ty(text), None, &held, &wire, &at).expect("write");
@@ -2255,6 +2446,7 @@ mod tests {
         let wire = CppComposed {
             machine: "M",
             carrier: CppCarrier::Wire,
+            held: CppPlace::IN_PLACE,
         };
         let sent = writer(
             &ty("union:Shape"),

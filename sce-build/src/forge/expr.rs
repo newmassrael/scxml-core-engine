@@ -1574,8 +1574,9 @@ fn own_cpp_text_arguments(node: &mut TypedExpr, ctx: &TypeCtx<'_>) {
 /// ends with it, so there each arm is made a value that owns its elements.
 ///
 /// `None` where the arms are of one type as they stand: literals alone, a
-/// statechart's places declared of one type, and one optional value beside
-/// `null`. One present value beside `null` that is not viewed is made an optional
+/// statechart's places declared of one type, but for a machine that holds places
+/// in two storages ([`TypeCtx::places_in_two_storages`]), and one optional value
+/// beside `null`. One present value beside `null` that is not viewed is made an optional
 /// value where it is written ([`cpp_optional_conditional`]), but for a byte string
 /// some place holds or some call answers, which converts to no `std::vector`. A
 /// text beside a byte string is made bytes by the place the value lands in
@@ -1618,7 +1619,8 @@ fn cpp_shared_type(node: &TypedExpr, ctx: &TypeCtx<'_>) -> Option<CppShared> {
             }
         }
         [first, rest @ ..] => {
-            let place = declared(first).filter(|_| statechart);
+            let one_type = statechart && !ctx.places_in_two_storages;
+            let place = declared(first).filter(|_| one_type);
             if place.is_some() && rest.iter().all(|arm| declared(arm) == place) {
                 return None;
             }
@@ -24133,9 +24135,12 @@ mod tests {
     /// chooses between hold values of two bounds or one of them is a literal, is
     /// made a value that owns its elements where one of them is made or answered
     /// where it is written, and stands as it is where the arms are of one type
-    /// already. Red where a literal, or a text of another bound, stands beside a
-    /// place, where a place is copied that a view reads, and where a value that
-    /// ends with the conditional is viewed.
+    /// already. Two places of one declared type are viewed as well in a machine
+    /// that holds one in itself and lets another grow
+    /// ([`TypeCtx::places_in_two_storages`]), whose types differ. Red where a
+    /// literal, or a text of another bound, stands beside a place, where a place is
+    /// copied that a view reads, where a value that ends with the conditional is
+    /// viewed, and where two places of two storages stand as they are.
     #[test]
     fn cpp_gives_the_arms_of_a_conditional_of_texts_one_type() {
         use crate::forge::value_path::Place;
@@ -24259,6 +24264,31 @@ mod tests {
                 transpile_into(written, ExprTarget::Cpp, &ctx, &empty_renames(), expected)
                     .unwrap_or_else(|e| panic!("{written} lowers for C++: {e:?}"));
             assert_eq!(lowered, spelled, "`{written}`");
+        }
+        ctx.places_in_two_storages = true;
+        for (written, expected, spelled) in [
+            (
+                "flag ? label : other",
+                InferredType::Str,
+                "flag ? std::string_view(label) : std::string_view(other)",
+            ),
+            (
+                "flag ? frame : spare",
+                InferredType::Bytes,
+                "flag ? SCE::Forge::Span<const std::uint8_t>(frame) : \
+                 SCE::Forge::Span<const std::uint8_t>(spare)",
+            ),
+            // Two literals are of one type wherever the places are held.
+            (
+                "flag ? 'a' : 'bc'",
+                InferredType::Str,
+                "flag ? \"a\" : \"bc\"",
+            ),
+        ] {
+            let lowered =
+                transpile_into(written, ExprTarget::Cpp, &ctx, &empty_renames(), expected)
+                    .unwrap_or_else(|e| panic!("{written} lowers for C++: {e:?}"));
+            assert_eq!(lowered, spelled, "`{written}` over two storages");
         }
     }
 

@@ -83,7 +83,7 @@ PY
 # A composed param is written as a value the send holds, which C has none of.
 mutation_case "a composed param is written as a value" <<'PY'
 edit("sce-build/src/forge/static_lowering.rs",
-     r'''            writes: rewrites.target.composed_param_writes(),''',
+     r'''            writes: rewrites.target().composed_param_writes(),''',
      r'''            writes: false,''')
 PY
 

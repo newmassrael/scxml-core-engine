@@ -2231,6 +2231,61 @@ fn reject_principal_in_unsupported_lang(
     crate::forge::principal::refuse_backend(model, language.canonical_name())
 }
 
+/// Refuse, on a backend that reads no storage of a single place, a machine whose deployment
+/// names one (`variables.<id>.storage`, `events.<event>.storage`; docs/adr/0086, section
+/// 16.12, item 2), by the key and the backend's name, before anything of it is generated: a
+/// key that is ignored would let a deployment believe what is not so. A C++ machine holds
+/// each variable and each payload in the storage its deployment gives it; a Rust machine is
+/// one type over one storage profile, and the others hold every value where their runtime
+/// does.
+fn reject_grown_places_in_unsupported_lang(
+    model: &SCXMLModel,
+    language: Language,
+) -> Result<(), GenerateError> {
+    match language {
+        Language::Cpp => return Ok(()),
+        Language::Rust
+        | Language::Kotlin
+        | Language::Go
+        | Language::Python
+        | Language::C11
+        | Language::Swift => {}
+    }
+    let Some(key) = model.grown.named.first() else {
+        return Ok(());
+    };
+    Err(GenerateError::unsupported(format!(
+        "the deployment's `{key}` for the machine '{}' has no {} lowering: only a C++ machine \
+         holds a variable or an event's payload in a storage of its own (docs/adr/0086, section \
+         16.12). Remove the key, or generate the machine with `--lang cpp`",
+        model.name,
+        language.canonical_name(),
+    )))
+}
+
+/// Refuse a storage the deployment names for the payload of an event whose data the C++
+/// machine holds nowhere, since nothing its document writes reads it: `held` is the events it
+/// holds the payload of ([`crate::forge::generator::CppEventPayload::held`]).
+fn reject_storage_of_an_unheld_payload(
+    model: &SCXMLModel,
+    held: &std::collections::BTreeSet<String>,
+) -> Result<(), GenerateError> {
+    use crate::model::NamedPlace;
+    let unheld = model.grown.named.iter().find(|place| match place {
+        NamedPlace::Event(event) => !held.contains(event),
+        NamedPlace::Variable(_) => false,
+    });
+    let Some(key) = unheld else {
+        return Ok(());
+    };
+    Err(GenerateError::unsupported(format!(
+        "the deployment's `{key}` chooses nothing for the machine '{}': nothing its document \
+         writes reads the data of that event, so a C++ machine holds no payload of it \
+         (docs/adr/0086, section 16.12). Remove the key",
+        model.name,
+    )))
+}
+
 /// Refuse a `<finalize>` whose body holds an element the script a generated machine runs for it
 /// has no statement for, naming the element, its `<invoke>` and the backend.
 ///
@@ -5153,6 +5208,7 @@ pub fn generate_rust_within(
     reject_links_in_unsupported_lang(model, Language::Rust)?;
     reject_lent_in_unsupported_lang(model, Language::Rust)?;
     reject_principal_in_unsupported_lang(model, Language::Rust)?;
+    reject_grown_places_in_unsupported_lang(model, Language::Rust)?;
     reject_unscripted_finalize(model, Language::Rust)?;
     reject_native_conditions_in_unsupported_lang(model, "Rust")?;
     reject_native_scripts_in_unsupported_lang(model, "Rust")?;
@@ -5668,6 +5724,7 @@ pub fn generate_with_templates(
     reject_links_in_unsupported_lang(model, Language::Rust)?;
     reject_lent_in_unsupported_lang(model, Language::Rust)?;
     reject_principal_in_unsupported_lang(model, Language::Rust)?;
+    reject_grown_places_in_unsupported_lang(model, Language::Rust)?;
     reject_unscripted_finalize(model, Language::Rust)?;
     reject_native_conditions_in_unsupported_lang(model, "Rust")?;
     reject_native_scripts_in_unsupported_lang(model, "Rust")?;
@@ -6596,6 +6653,7 @@ fn render_cpp(
     reject_links_in_unsupported_lang(model, Language::Cpp)?;
     reject_lent_in_unsupported_lang(model, Language::Cpp)?;
     reject_principal_in_unsupported_lang(model, Language::Cpp)?;
+    reject_grown_places_in_unsupported_lang(model, Language::Cpp)?;
     reject_unscripted_finalize(model, Language::Cpp)?;
     reject_barrier_timeout_without_handler(model)?;
     reject_liveliness_without_handler(model)?;
@@ -6689,6 +6747,7 @@ fn render_cpp(
         &payload_events,
         &static_lowering.enums,
     );
+    reject_storage_of_an_unheld_payload(model, &payload.held)?;
     // docs/adr/0111, D1 to D3; docs/adr/0233, D4 and D5: the links the
     // document imports, from the plan every lane writes their tables from,
     // each named in the members a host reaches it by after its alias; none for
@@ -7422,6 +7481,7 @@ fn render_c11(
     reject_lent_in_unsupported_lang(model, Language::C11)?;
     reject_lent_beside_a_text_in_c11(model)?;
     reject_principal_in_unsupported_lang(model, Language::C11)?;
+    reject_grown_places_in_unsupported_lang(model, Language::C11)?;
     reject_unscripted_finalize(model, Language::C11)?;
     // Neither host refusal here: the C11 backend carries
     // `sce_host_processor_registry_t` for §scxml-6.2.5 and
@@ -8024,6 +8084,7 @@ pub fn generate_kotlin_for_engine(
     reject_links_in_unsupported_lang(model, Language::Kotlin)?;
     reject_lent_in_unsupported_lang(model, Language::Kotlin)?;
     reject_principal_in_unsupported_lang(model, Language::Kotlin)?;
+    reject_grown_places_in_unsupported_lang(model, Language::Kotlin)?;
     reject_unscripted_finalize(model, Language::Kotlin)?;
     // Neither host refusal here: the Kotlin runtime carries
     // `StateMachineEngine.registerEventProcessor` for §scxml-6.2.5 and
@@ -8055,6 +8116,7 @@ pub fn generate_kotlin_with_templates(
     reject_links_in_unsupported_lang(model, Language::Kotlin)?;
     reject_lent_in_unsupported_lang(model, Language::Kotlin)?;
     reject_principal_in_unsupported_lang(model, Language::Kotlin)?;
+    reject_grown_places_in_unsupported_lang(model, Language::Kotlin)?;
     reject_unscripted_finalize(model, Language::Kotlin)?;
     // See `generate_kotlin` above: the Kotlin backend carries both host
     // registries.
@@ -8285,6 +8347,7 @@ pub fn generate_go_for_module(
     reject_links_in_unsupported_lang(model, Language::Go)?;
     reject_lent_in_unsupported_lang(model, Language::Go)?;
     reject_principal_in_unsupported_lang(model, Language::Go)?;
+    reject_grown_places_in_unsupported_lang(model, Language::Go)?;
     reject_unscripted_finalize(model, Language::Go)?;
     // Neither host refusal here any more: the Go runtime carries
     // `Engine.RegisterEventProcessor` for §scxml-6.2.5 and
@@ -8313,6 +8376,7 @@ pub fn generate_go_with_templates(
     reject_links_in_unsupported_lang(model, Language::Go)?;
     reject_lent_in_unsupported_lang(model, Language::Go)?;
     reject_principal_in_unsupported_lang(model, Language::Go)?;
+    reject_grown_places_in_unsupported_lang(model, Language::Go)?;
     reject_unscripted_finalize(model, Language::Go)?;
     // See `generate_go` above: the Go backend carries both host registries.
     reject_native_conditions_in_unsupported_lang(model, "Go")?;
@@ -8344,6 +8408,7 @@ pub fn generate_swift(model: &SCXMLModel, template_dir: &Path) -> Result<String,
     reject_links_in_unsupported_lang(model, Language::Swift)?;
     reject_lent_in_unsupported_lang(model, Language::Swift)?;
     reject_principal_in_unsupported_lang(model, Language::Swift)?;
+    reject_grown_places_in_unsupported_lang(model, Language::Swift)?;
     reject_unscripted_finalize(model, Language::Swift)?;
     reject_swift_unsupported_features(model)?;
     let mut env = new_env();
@@ -8365,6 +8430,7 @@ pub fn generate_swift_with_templates(
     reject_links_in_unsupported_lang(model, Language::Swift)?;
     reject_lent_in_unsupported_lang(model, Language::Swift)?;
     reject_principal_in_unsupported_lang(model, Language::Swift)?;
+    reject_grown_places_in_unsupported_lang(model, Language::Swift)?;
     reject_unscripted_finalize(model, Language::Swift)?;
     reject_swift_unsupported_features(model)?;
     let mut env = new_env();
@@ -9076,6 +9142,7 @@ pub fn generate_python(model: &SCXMLModel, template_dir: &Path) -> Result<String
     reject_links_in_unsupported_lang(model, Language::Python)?;
     reject_lent_in_unsupported_lang(model, Language::Python)?;
     reject_principal_in_unsupported_lang(model, Language::Python)?;
+    reject_grown_places_in_unsupported_lang(model, Language::Python)?;
     reject_unscripted_finalize(model, Language::Python)?;
     // Neither host refusal here: the Python runtime carries
     // `Engine.register_event_processor` for §scxml-6.2.5 and
@@ -9103,6 +9170,7 @@ pub fn generate_python_with_templates(
     reject_links_in_unsupported_lang(model, Language::Python)?;
     reject_lent_in_unsupported_lang(model, Language::Python)?;
     reject_principal_in_unsupported_lang(model, Language::Python)?;
+    reject_grown_places_in_unsupported_lang(model, Language::Python)?;
     reject_unscripted_finalize(model, Language::Python)?;
     // See `generate_python` above: the Python backend carries both host
     // registries.

@@ -12680,6 +12680,10 @@ pub struct CppEventPayload {
     /// payload it fills, `scePayload`. What the coupling of a link writes
     /// beside the record of a row it makes (docs/adr/0233, D5).
     pub record_data: std::collections::BTreeMap<String, String>,
+    /// The events whose payload the machine holds, each a member of its own: what a
+    /// deployment's `events.<event>.storage` can speak of (docs/adr/0086, section
+    /// 16.12).
+    pub held: std::collections::BTreeSet<String>,
 }
 
 /// The C++ `Event` enum value spelling for an event name — the same filter the
@@ -12728,10 +12732,15 @@ fn cpp_payload_reader(f: &EntryField, into: &str) -> String {
 /// in: a text and a byte string in the runtime's type of its bound, the type a
 /// variable, a record's field and a schema unit's hold the same value in
 /// (docs/adr/0086, section 7.4), and every other value in the type of its own.
-fn cpp_entry_type(l: &LangCtx, f: &EntryField) -> String {
+/// `place` is how the machine holds the payload (section 16.12).
+fn cpp_entry_type(
+    l: &LangCtx,
+    f: &EntryField,
+    place: crate::forge::composed_lowering::CppPlace<'_>,
+) -> String {
     match f.sce_type.present_type() {
-        SceType::String => crate::forge::composed_lowering::cpp_text_type(lift_text_bound(f)),
-        SceType::Bytes => crate::forge::composed_lowering::cpp_bytes_type(lift_bytes_bound(f)),
+        SceType::String => place.text(lift_text_bound(f)),
+        SceType::Bytes => place.bytes(lift_bytes_bound(f)),
         ty @ (SceType::Uint8
         | SceType::Uint16
         | SceType::Uint32
@@ -12998,12 +13007,14 @@ const CPP_PAYLOAD_LOCAL: &str = "scePayload";
 const CPP_PAYLOAD_BOUNDS: &str = "::SCE::Common::EventPayloadBounds";
 
 /// [`CppPayloadParts`] of a schema each field of which is one entry, lifted into
-/// `payload`: each field read by the reader of its declared type.
+/// `payload`, which the machine holds as `place` says: each field read by the
+/// reader of its declared type.
 fn cpp_entry_payload(
     schema: &EntrySchema,
     l: &LangCtx,
     static_enums: &[crate::forge::static_lowering::StaticEnumType],
     payload: &str,
+    place: crate::forge::composed_lowering::CppPlace<'_>,
 ) -> CppPayloadParts {
     let mut field_lines = String::new();
     let mut params: Vec<String> = Vec::new();
@@ -13046,7 +13057,7 @@ return \"'{name}': {}\";\n        }}\n",
         }
         // An optional field is held in the one optional type over its
         // present value's (docs/adr/0055).
-        let present = cpp_entry_type(l, f);
+        let present = cpp_entry_type(l, f, place);
         let ty = match &f.sce_type {
             EntryType::Scalar(_) => present.clone(),
             EntryType::Optional { .. } => l
@@ -13117,7 +13128,8 @@ fn cpp_held_lent(id: &str) -> String {
 /// inject seam holds it to what no type holds, a list's lower count at any
 /// depth, before it builds anything, and answers the refusal (section 5.4). It
 /// takes each value that owns what it holds by reference, and copies it once,
-/// into the place the event carries it in (section 16.12).
+/// into the place the event carries it in, which holds it as `place` says
+/// (section 16.12).
 ///
 /// The static lowering declared every record and enum the payload names before
 /// the channel is built ([`crate::forge::static_lowering::lower_cpp`]), so a
@@ -13128,6 +13140,7 @@ fn cpp_composed_payload(
     event: &str,
     static_enums: &[crate::forge::static_lowering::StaticEnumType],
     payload: &str,
+    place: crate::forge::composed_lowering::CppPlace<'_>,
 ) -> CppPayloadParts {
     use crate::forge::composed_lowering::{self as composed, ComposedSpelling, RecordEnv};
     let unlowered = |why: &str| -> String {
@@ -13154,6 +13167,7 @@ fn cpp_composed_payload(
     let spelling = composed::CppComposed {
         machine: machine_name,
         carrier: composed::CppCarrier::Json,
+        held: place,
     };
     let walked = |result: Result<Vec<(String, String)>, String>| {
         result.unwrap_or_else(|why| panic!("{}", unlowered(&why)))
@@ -13265,6 +13279,7 @@ pub fn build_cpp_event_payload(
         inject_methods: String::new(),
         guard_writes: Vec::new(),
         record_data: std::collections::BTreeMap::new(),
+        held: std::collections::BTreeSet::new(),
     };
     let machine = filters::to_pascal_case(model.name.clone());
     let tag_type = format!("{machine}PayloadTag");
@@ -13315,6 +13330,10 @@ pub fn build_cpp_event_payload(
     // Primitive by construction, but for the enums a `sce-static` machine
     // declares in its own unit — see the Rust payload builder.
     let l = LangCtx::with_static_enums(crate::generator::Language::Cpp, static_enums);
+    // The payload of an event the machine's deployment lets grow is held in the
+    // storage that grows, and every other in the event and the machine themselves
+    // (docs/adr/0086, section 16.12).
+    let twins = crate::forge::composed_lowering::CppTwins::of(model, &machine);
     let mut structs = String::new();
     let mut tag_values = String::from("    None = 0,\n");
     // `mutable` mirrors the existing `pendingEvent*_` fields — the transition
@@ -13383,9 +13402,12 @@ pendingPayloadTag_ = {TAG}::None;\n",
             fills,
             data,
             refuses,
-        } = match entry_schemas.get(event) {
-            Some(schema) => cpp_entry_payload(schema, &l, static_enums, &field),
-            None => cpp_composed_payload(model, &machine, event, static_enums, &field),
+        } = {
+            let place = twins.place(model.grown.events.contains(event));
+            match entry_schemas.get(event) {
+                Some(schema) => cpp_entry_payload(schema, &l, static_enums, &field, place),
+                None => cpp_composed_payload(model, &machine, event, static_enums, &field, place),
+            }
         };
         // A field a later revision of the schema added is read out of the
         // schema's defaults where the delivery lacks it
@@ -13552,6 +13574,7 @@ enum class {tag_type} : ::std::uint8_t {{\n{tag_values}}};\n\n{structs}"
         inject_methods: inject,
         guard_writes,
         record_data,
+        held: guarded_events,
     }
 }
 

@@ -2098,8 +2098,10 @@ struct Cli {
     /// with the run's language, output directory, input root and include
     /// directories, the child read from the run's own answer and never from
     /// disk: a hybrid `<invoke>`'s stub, a candidate or `src` child staged
-    /// there (`--as-child`), and an in-line child the run's deploy placed on
-    /// a partition of its own (`--deploy <the run's deploy>`, SCE_MESH.md
+    /// there (`--as-child`, with `--deploy <the run's deploy>` where that deploy
+    /// names the storage of a value the child's machine holds, docs/adr/0086,
+    /// section 16.12), and an in-line child the run's deploy placed on a
+    /// partition of its own (`--deploy <the run's deploy>`, SCE_MESH.md
     /// §9.6.6 rule 3). After the run's own lines, each such generation is
     /// printed as `<child document>\t\t<argument>`, each further argument
     /// after another tab, followed by each file it would produce, and no
@@ -8904,9 +8906,11 @@ fn joined_reads(first: Option<DepfileEntry>, second: Option<DepfileEntry>) -> Op
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ChildGeneration {
     /// A child its parent starts in its own process (a `src` child, a
-    /// candidate, a hybrid `<invoke>`'s stub): `--as-child`, without the
-    /// deploy, which describes the run's own document.
-    InItsParentsProcess,
+    /// candidate, a hybrid `<invoke>`'s stub): `--as-child`, and without the
+    /// deploy, which describes the run's own document, unless that names the
+    /// storage of a place of the child's machine (docs/adr/0086, section 16.12),
+    /// which only a `deployed` generation holds so.
+    InItsParentsProcess { deployed: bool },
     /// An in-line child the run's deploy placed on a partition of its own
     /// (SCE_MESH.md §9.6.6 rule 3): a machine of the deploy, generated with
     /// it as the run of that partition generates it, `--deploy <the run's
@@ -8915,6 +8919,15 @@ enum ChildGeneration {
 }
 
 impl ChildGeneration {
+    /// Whether the generation is of a child its parent starts in its own
+    /// process, and whether it is given the run's deploy.
+    fn in_process_and_deployed(self) -> (bool, bool) {
+        match self {
+            Self::InItsParentsProcess { deployed } => (true, deployed),
+            Self::OnItsOwnPartition => (false, true),
+        }
+    }
+
     /// What the generation is run with beside what every generation of the
     /// build is given (the language, the output directory, the input root,
     /// the include directories, the prefixes, the formatting and the
@@ -8922,14 +8935,13 @@ impl ChildGeneration {
     /// build runs the generation the plan planned without knowing which kind
     /// it is.
     fn arguments(self, run: &GenerateArgs) -> Vec<String> {
-        match self {
-            Self::InItsParentsProcess => vec!["--as-child".to_string()],
-            Self::OnItsOwnPartition => run
-                .deploy
-                .iter()
-                .flat_map(|deploy| ["--deploy".to_string(), deploy.clone()])
-                .collect(),
-        }
+        let (in_process, deployed) = self.in_process_and_deployed();
+        let as_child = in_process.then(|| "--as-child".to_string());
+        let deploy = run.deploy.iter().filter(|_| deployed);
+        as_child
+            .into_iter()
+            .chain(deploy.flat_map(|deploy| ["--deploy".to_string(), deploy.clone()]))
+            .collect()
     }
 
     /// The generation of `document`: `run`'s arguments less what describes
@@ -8940,8 +8952,9 @@ impl ChildGeneration {
     fn of(self, document: &Path, run: &GenerateArgs, input_root: &str) -> GenerateArgs {
         let mut child = run.clone();
         child.scxml = vec![document.to_string_lossy().into_owned()];
-        child.as_child = self == Self::InItsParentsProcess;
-        if self == Self::InItsParentsProcess {
+        let (in_process, deployed) = self.in_process_and_deployed();
+        child.as_child = in_process;
+        if !deployed {
             child.deploy = None;
         }
         child.parent_stem = None;
@@ -8961,15 +8974,29 @@ impl ChildGeneration {
     }
 }
 
-/// The generations a run's report asks for: the children in its process
-/// first, then the ones on partitions of their own. One answer for a plan
-/// that plans them ([`plan_child_generations`]) and a run that generates
-/// them ([`generate_child_generations`]).
-fn child_generations_asked_by(report: &GenerateReport) -> Vec<(PathBuf, ChildGeneration)> {
-    let in_process = report
-        .child_documents
-        .iter()
-        .map(|path| (tree_key(path), ChildGeneration::InItsParentsProcess));
+/// The generations a run's report asks for, `deploy` being the run's: the
+/// children in its process first, then the ones on partitions of their own. One
+/// answer for a plan that plans them ([`plan_child_generations`]) and a run that
+/// generates them ([`generate_child_generations`]).
+fn child_generations_asked_by(
+    report: &GenerateReport,
+    deploy: Option<&crate::mesh::deploy::DeployConfig>,
+) -> Vec<(PathBuf, ChildGeneration)> {
+    let deployed = |document: &Path| {
+        deploy
+            .zip(document.file_stem())
+            .is_some_and(|(deploy, stem)| {
+                let machine = crate::model::statechart_machine_name(&stem.to_string_lossy());
+                crate::mesh::deploy_storage::names_a_place_of(deploy, &machine)
+            })
+    };
+    let in_process = report.child_documents.iter().map(|path| {
+        let deployed = deployed(path);
+        (
+            tree_key(path),
+            ChildGeneration::InItsParentsProcess { deployed },
+        )
+    });
     let on_partitions = report
         .peer_documents
         .iter()
@@ -9003,8 +9030,12 @@ fn generate_child_generations(
     let parent_stem = Path::new(document)
         .file_stem()
         .map(|stem| stem.to_string_lossy().into_owned());
+    let deploy = args
+        .deploy
+        .as_deref()
+        .map(|path| load_deploy_config(path, error_format));
     let mut pending: std::collections::VecDeque<(PathBuf, ChildGeneration)> =
-        child_generations_asked_by(report).into();
+        child_generations_asked_by(report, deploy.as_ref()).into();
     let mut generated: BTreeSet<PathBuf> = BTreeSet::new();
     let mut staged: BTreeMap<PathBuf, PathBuf> = BTreeMap::new();
     let mut read = Some(DepfileEntry::default());
@@ -9025,14 +9056,14 @@ fn generate_child_generations(
             .cloned();
         let document = staged_from.as_deref().unwrap_or(&child);
         let mut child_args = kind.of(document, args, &input_root);
-        if kind == ChildGeneration::InItsParentsProcess {
+        if child_args.as_child {
             child_args.parent_stem = parent_stem.clone();
         }
         let mut child_report = cmd_generate(child_args, error_format, &SetBodyReads::default());
         staged.extend(std::mem::take(&mut child_report.staged_children));
         read = joined_reads(read, child_report.depfile.take());
         shares.append(&mut child_report.sourcemaps);
-        pending.extend(child_generations_asked_by(&child_report));
+        pending.extend(child_generations_asked_by(&child_report, deploy.as_ref()));
     }
     (read, shares)
 }
@@ -9045,9 +9076,10 @@ fn generate_child_generations(
 ///
 /// A child's generation is the one a build runs for it ([`ChildGeneration`]):
 /// `generate <child> --as-child` for a child its parent starts in its own
-/// process ([`GenerateReport::child_documents`]), `generate <child> --deploy
-/// <the run's deploy>` for an in-line child the deploy placed on a partition
-/// of its own ([`GenerateReport::peer_documents`]), each with the run's
+/// process ([`GenerateReport::child_documents`]), with `--deploy <the run's
+/// deploy>` where that names the storage of a place of it, `generate <child>
+/// --deploy <the run's deploy>` for an in-line child the deploy placed on a
+/// partition of its own ([`GenerateReport::peer_documents`]), each with the run's
 /// language, output directory, include directories and prefixes, and the
 /// run's input root. The child is read from what the generations before it
 /// produced, held in memory (`crate::confine::with_documents`): a stub, or
@@ -9077,7 +9109,11 @@ fn plan_child_generations(
             .to_string_lossy()
             .into_owned()
     });
-    let asked_by = child_generations_asked_by;
+    let deploy = args
+        .deploy
+        .as_deref()
+        .map(|path| load_deploy_config(path, error_format));
+    let asked_by = |report: &GenerateReport| child_generations_asked_by(report, deploy.as_ref());
     // Every document a generation produced so far, for the next to read.
     fn hold(tree: &PendingTree, held: &mut BTreeMap<PathBuf, String>) {
         let documents = tree

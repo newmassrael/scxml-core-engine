@@ -60,7 +60,7 @@ mod swift;
 mod test_support;
 
 pub use c11::C11Composed;
-pub use cpp::{CppCarrier, CppComposed};
+pub use cpp::{CppCarrier, CppComposed, CppPlace, CppTwins};
 pub use ecmascript::JsComposed;
 pub use go::{GoCarrier, GoComposed};
 pub use kotlin::{KotlinCarrier, KotlinComposed};
@@ -75,11 +75,11 @@ pub(crate) use c11::{
 };
 pub(crate) use cpp::{
     cpp_algorithm_bytes, cpp_algorithm_list, cpp_algorithm_list_mapped, cpp_algorithm_text,
-    cpp_bounded_list, cpp_bytes_type, cpp_case_ident, cpp_case_read, cpp_held_bytes_view,
-    cpp_held_list_view, cpp_owned_bytes, cpp_owned_list, cpp_owned_text, cpp_raise_checks,
-    cpp_saved_field_read, cpp_text_type, cpp_union_member, cpp_unit_union_read,
-    CPP_ALGORITHM_STORAGE, CPP_CASE_VALUE, CPP_FORGE, CPP_GROWN_STORAGE, CPP_HELD_TEXT_VIEW,
-    CPP_MACHINE_STORAGE, CPP_UNION_CASES, CPP_UNION_KIND, CPP_UNIT_STORAGE, CPP_UNREACHED,
+    cpp_case_ident, cpp_case_read, cpp_held_bytes_view, cpp_held_list_view, cpp_owned_bytes,
+    cpp_owned_list, cpp_owned_text, cpp_raise_checks, cpp_record_store, cpp_saved_field_read,
+    cpp_union_member, cpp_unit_union_read, CPP_ALGORITHM_STORAGE, CPP_CASE_VALUE, CPP_FORGE,
+    CPP_GROWN_STORAGE, CPP_HELD_TEXT_VIEW, CPP_MACHINE_STORAGE, CPP_UNION_CASES, CPP_UNION_KIND,
+    CPP_UNIT_STORAGE, CPP_UNREACHED,
 };
 pub(crate) use go::{
     go_case_ident, go_case_member, go_case_read, go_raise_checks, go_union_member,
@@ -906,6 +906,15 @@ pub trait ComposedSpelling {
     fn copy_present_into(&self, value: &str, _present: &str) -> String {
         self.copy_present(value)
     }
+    /// A copy of `held`, a value the language does not copy as it reads it, into a
+    /// place the machine holds in `ty`, for a machine that holds the values of one
+    /// type in more than one way, so that `held` may be held in another one than the
+    /// place: a C++ machine some place of which its deployment lets grow
+    /// (docs/adr/0086, section 16.12). `None` for one that holds every value of a
+    /// type alike, whose copies are the ones above.
+    fn copy_stored(&self, _ty: &str, _held: &Held) -> Option<String> {
+        None
+    }
 
     /// The read of the field `field` of `held`, a value of a record as its
     /// event schema's own unit declares it, which the machine's value of the
@@ -1591,17 +1600,19 @@ pub(crate) fn plain(ty: &ValueType) -> bool {
 pub struct Copied {
     /// The copy, an expression of the place's own type ([`copier`]).
     pub value: String,
-    /// A reference to the value copied, where the machine holds it in the very
-    /// type it holds the place in and does not copy it as it reads it (a list,
+    /// The value copied, where the machine holds it in the very type it holds
+    /// the place in and does not copy it as it reads it (a list,
     /// a text, a byte string, a record, a union, or one of them that may be
     /// absent): what a target that writes such a copy where the place stands
     /// reads, so the copy reuses the storage the place holds and is never built
-    /// beside it (docs/adr/0175, D2). `None` for a value copied as it is read
-    /// and for one whose parts are converted on the way.
-    pub source: Option<String>,
+    /// beside it (docs/adr/0175, D2). A target whose copies store a value held
+    /// in either of two ways ([`ComposedSpelling::copy_stored`]) writes every one
+    /// where the place stands. `None` for a value copied as it is read and for
+    /// one whose parts are converted on the way.
+    pub source: Option<Held>,
 }
 
-/// [`copier`] of `held` into a place of `to`, with the reference a copy written
+/// [`copier`] of `held` into a place of `to`, with the value a copy written
 /// where the place stands reads ([`Copied::source`]): the one decision, by the
 /// shape of the two types, of which copy a place may take where it stands.
 #[allow(clippy::too_many_arguments)]
@@ -1625,12 +1636,32 @@ pub fn copy_of(
         spelling,
         held,
     )?;
-    let in_place =
-        !plain(from) && held_alike(from, from_within, to, to_within, records, enums, spelling)?;
+    let in_place = !plain(from)
+        && (stored(to, to_within, records, enums, spelling, held)?.is_some()
+            || held_alike(from, from_within, to, to_within, records, enums, spelling)?);
     Ok(Copied {
         value,
-        source: in_place.then(|| held.borrowed()),
+        source: in_place.then(|| held.clone()),
     })
+}
+
+/// The copy of `held` into a place of `to`, written in the scope `to_within` names,
+/// where the machine holds values of one type in more than one way
+/// ([`ComposedSpelling::copy_stored`]); `None` in every other machine, and for a
+/// value the language copies as it reads it.
+fn stored(
+    to: &ValueType,
+    to_within: Option<&str>,
+    records: &dyn RecordEnv,
+    enums: &BTreeMap<String, MachineEnum>,
+    spelling: &dyn ComposedSpelling,
+    held: &Held,
+) -> Result<Option<String>, String> {
+    if plain(to) {
+        return Ok(None);
+    }
+    let ty = machine_type(to, to_within, records, enums, spelling)?;
+    Ok(spelling.copy_stored(&ty, held))
 }
 
 /// Whether the machine holds a value of `from`, written in the scope
@@ -1668,6 +1699,9 @@ pub fn copier(
     spelling: &dyn ComposedSpelling,
     held: &Held,
 ) -> Result<String, String> {
+    if let Some(copy) = stored(to, to_within, records, enums, spelling, held)? {
+        return Ok(copy);
+    }
     if held_alike(from, from_within, to, to_within, records, enums, spelling)? {
         // A union and a record, and one that may be absent, are copied as a
         // union and a record are.
@@ -3187,6 +3221,7 @@ mod tests {
                 &CppComposed {
                     machine: "M",
                     carrier: CppCarrier::Json,
+                    held: CppPlace::IN_PLACE,
                 },
             ),
             (

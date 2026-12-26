@@ -312,6 +312,15 @@ OwnedList<typename V::value_type, Max, Storage> heldList(AlgorithmFailure &f, co
     return held<OwnedList<typename V::value_type, Max, Storage>>(f, value);
 }
 
+/// ... held in the answer itself still, to the lesser of its own bound and `Max`,
+/// the bound of the place: what a machine that holds places of both storages
+/// judges a list by before it stores each element where it stays (`store`), since
+/// the place may grow and hold its elements in the other one, and may have room
+/// for more than a statement holds.
+template <std::size_t Max, typename V> auto listWithin(AlgorithmFailure &f, const V &value) {
+    return heldList<(V::most < Max) ? V::most : Max, Inline>(f, value);
+}
+
 /// The append of a `may-fail` algorithm to a list or a byte string it builds
 /// (SCE_FORGE.md §4.12): `value` appended where `list` holds fewer than its
 /// bound, which its type states, and a capacity failure recorded in `f`, with

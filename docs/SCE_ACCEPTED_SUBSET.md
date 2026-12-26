@@ -10244,15 +10244,26 @@ a list are held in the type of their bound, `OwnedText<N, Inline>`,
 `OwnedBytes<N, Inline>` and `OwnedList<T, N, Inline>` (docs/adr/0086, sections 7.4
 and 16.12): their elements lie in the machine itself, in the room of the bound, so
 a machine that runs allocates none of them and is as large as the bounds it
-declares. The machine alone grows a list; an append checks the room first and
-computes its value into a local, so a full list or a failed value leaves it as it
-was and ends the block, and a `<foreach>` walks a list where it is held, or, where
-its body writes the list, a copy made when the loop began (`sceCopy`, and the
-runtime's `ListWalk` where the document names the position). A record is a plain struct, `<Machine><Alias>Record`, whose
-fields are the schema's in the schema's order; a value is built whole by
-designated initializers, a field is assigned in place after the same
-check-then-write rule as any other target, and a record item of a `<foreach>` is
-read field by field. An enum is a scoped enumeration
+declares. A deployment that names a variable, or the payload of an event, `grown`
+(`machines.<m>.variables.<id>.storage`, `machines.<m>.events.<event>.storage`,
+SCE_MESH.md) has the machine hold that one place as `Heap` at every depth,
+allocated as it is filled and held to the same bound: a record or a union that
+place names and that holds a collection is a type of its own there, called by its
+name and `Grown`, and a value that passes between a place of the one storage and
+one of the other is copied by its elements. Every run and every trace is the same
+whatever a deployment names
+(`sce-build/tests/a_deployment_lets_single_places_of_a_cpp_machine_grow.rs`); a
+backend that reads neither key refuses it by name (`generate/unsupported-feature`),
+and a name the document has no such place for is `mesh/deploy-storage-invalid`.
+The machine alone grows a list; an append checks the room first and computes its
+value into a local, so a full list or a failed value leaves it as it was and ends
+the block, and a `<foreach>` walks a list where it is held, or, where its body
+writes the list, a copy made when the loop began (`sceCopy`, and the runtime's
+`ListWalk` where the document names the position). A record is a plain struct,
+`<Machine><Alias>Record`, whose fields are the schema's in the schema's order; a
+value is built whole by designated initializers, a field is assigned in place
+after the same check-then-write rule as any other target, and a record item of a
+`<foreach>` is read field by field. An enum is a scoped enumeration
 (`<Machine><Alias>Enum`, over the enum document's own carrier, each variant
 holding the value the document gives it) declared in the machine's unit, with
 `sceLogName(value)` answering the name the document gives a value — what a
@@ -16164,6 +16175,7 @@ Codes that the author can avoid by writing a better SCXML /
 | `mesh/deploy-config-missing` | Mesh Deploy |
 | `mesh/deploy-config-unknown` | Mesh Deploy |
 | `mesh/deploy-config-invalid` | Mesh Deploy |
+| `mesh/deploy-storage-invalid` | Mesh Deploy |
 | `mesh/deploy-invalid-receipt` | Mesh Deploy |
 | `mesh/deploy-receipt-without-persistence` | Mesh Deploy |
 | `mesh/deploy-invalid-store-binding` | Mesh Deploy |

@@ -962,6 +962,71 @@ impl ConfigSource {
     }
 }
 
+/// The key of a machine entry that names the storage of single places
+/// (docs/adr/0086, section 16.1, item 2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StorageSection {
+    /// `variables:`, by the `id` of the variable's `<data>`.
+    Variables,
+    /// `events:`, by the name of the event whose payload it speaks of.
+    Events,
+}
+
+impl StorageSection {
+    /// The key as deploy.yaml spells it.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Variables => "variables",
+            Self::Events => "events",
+        }
+    }
+
+    /// The places the section may name, as a refusal names them.
+    fn places(self) -> &'static str {
+        match self {
+            Self::Variables => "variable of the machine's document that holds",
+            Self::Events => "event of the machine's document whose payload holds",
+        }
+    }
+}
+
+/// What a machine cannot follow of a storage its deployment names for one of its
+/// places ([`DeployError::StorageInvalid`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StorageFault {
+    /// The key names no place of the machine's document that holds a text, a byte
+    /// string or a list. `declared` is every place of its section that does;
+    /// `candidates` those of them the deployment does not name yet.
+    NoPlace {
+        declared: Vec<String>,
+        candidates: Vec<String>,
+    },
+    /// The place is let grow on a platform of `class: mcu`, whose machines allocate
+    /// nothing.
+    GrownOnMcu,
+}
+
+impl StorageFault {
+    /// What a refusal says of `place`, a key of `section`.
+    fn sentence(&self, section: StorageSection, place: &str) -> String {
+        let key = section.key();
+        match self {
+            Self::NoPlace { declared, .. } => format!(
+                "`{key}.{place}.storage` names no {} a text, a byte string or a list (those that \
+                 do: {}), so there is nothing whose storage it chooses. Name one that does, or \
+                 remove the key",
+                section.places(),
+                declared_values(declared)
+            ),
+            Self::GrownOnMcu => format!(
+                "`{key}.{place}.storage` is `grown`, and a machine on a platform of `class: mcu` \
+                 allocates nothing. Write `fixed`, or place the machine on a platform of another \
+                 class"
+            ),
+        }
+    }
+}
+
 /// The values a document declares, as a refusal lists them: each in
 /// backticks, or `none` for a document that declares none.
 fn declared_values(declared: &[String]) -> String {
@@ -1568,6 +1633,20 @@ pub enum DeployError {
         place: ConfigSource,
         pointer: String,
         reason: String,
+    },
+
+    /// A storage a machine's deployment names for one of its places that the machine
+    /// cannot follow (docs/adr/0086, sections 16.1 and 16.12): `place`, a key of
+    /// `section`, names nothing of the machine's document that holds what a storage
+    /// keeps, or is let grow where a machine allocates nothing. Judged against the
+    /// machine's document, when the deployment is applied to it: a key nothing
+    /// follows would let a deployment believe what is not so.
+    #[error("machine '{machine}': {}.", fault.sentence(*section, place))]
+    StorageInvalid {
+        machine: String,
+        section: StorageSection,
+        place: String,
+        fault: StorageFault,
     },
 
     /// A `retry:` section on a transport binding violates the
@@ -3540,6 +3619,20 @@ impl DeployError {
                 match crate::mesh::deploy_config::first_token(pointer) {
                     Some(value) if *place == ConfigSource::Inline => at.key(&value),
                     _ => at,
+                }
+            }
+            // The name of a place there is none of; the storage itself where the place
+            // is one and cannot be kept in it.
+            Self::StorageInvalid {
+                machine,
+                section,
+                place,
+                fault,
+            } => {
+                let at = P::machine(machine).key(section.key()).key(place);
+                match fault {
+                    StorageFault::NoPlace { .. } => at,
+                    StorageFault::GrownOnMcu => at.key("storage"),
                 }
             }
             Self::InvalidRetryPolicy {
@@ -5669,6 +5762,39 @@ fn deploy_fields(e: &DeployError) -> DiagnosticPayload {
                 reason.clone(),
             ],
         },
+        // The name no place answers to is `actual`, and the places the deployment
+        // does not name yet the closed set it can become, as a `config:` key is;
+        // a storage the platform keeps none in is `actual`, and `fixed` the one other.
+        DeployError::StorageInvalid {
+            machine,
+            section,
+            place,
+            fault,
+        } => {
+            let (actual, candidates, slug) = match fault {
+                StorageFault::NoPlace { candidates, .. } => {
+                    (place.clone(), candidates.clone(), "no-place")
+                }
+                StorageFault::GrownOnMcu => (
+                    "grown".to_string(),
+                    vec!["fixed".to_string()],
+                    "grown-on-mcu",
+                ),
+            };
+            DiagnosticPayload {
+                code: DiagnosticCode::MeshDeployStorageInvalid,
+                stage: Stage::MeshDeploy,
+                actual: Some(actual),
+                expected: None,
+                fix: (!candidates.is_empty()).then_some(Fix::ReplaceOneOf { candidates }),
+                key_fragments: vec![
+                    machine.clone(),
+                    section.key().to_string(),
+                    place.clone(),
+                    slug.to_string(),
+                ],
+            }
+        }
         DeployError::InvalidRetryPolicy {
             machine,
             target,

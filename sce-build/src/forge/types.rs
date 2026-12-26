@@ -1956,6 +1956,11 @@ pub struct TypeCtx<'a> {
     /// stands for bytes and any other text is refused by name
     /// ([`crate::forge::expr`]'s `land_strings_in_bytes_slot`).
     pub texts_stand_as_bytes: bool,
+    /// Whether two places declared of one type may be of two types in the target's
+    /// language, as those of a C++ machine are whose deployment lets some place of it
+    /// grow and holds every other in the machine itself (docs/adr/0086, section
+    /// 16.12). False everywhere else, where a declared type is held in one.
+    pub places_in_two_storages: bool,
     /// Whether an operation on 32-bit reals is rounded to binary32 where it is
     /// made, by the target that holds a real in a double — Python and the
     /// Interpreter's ECMAScript, whose `float` and `Number` are binary64. True
@@ -2369,6 +2374,7 @@ impl<'a> TypeCtx<'a> {
             regexps: HashMap::new(),
             join_buffers: None,
             texts_stand_as_bytes: false,
+            places_in_two_storages: false,
             rounds_to_single: true,
             record_text: std::collections::HashSet::new(),
             limits: HashMap::new(),

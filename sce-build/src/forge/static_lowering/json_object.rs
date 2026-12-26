@@ -118,7 +118,7 @@ pub(super) fn absent_copy(
     else {
         return Ok(None);
     };
-    let target = rewrites.target;
+    let target = rewrites.target();
     let refused = |why: String| {
         GenerateError::unsupported(format!(
             "<assign location=\"{location}\" expr=\"null\">: {why} ({JSON_OBJECT_LANDING})"

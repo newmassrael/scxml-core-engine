@@ -96,8 +96,8 @@ PY
 # the local the loop bound under the target's spelling.
 mutation_case "a record item is handed to an algorithm as written" <<'PY'
 edit("sce-build/src/forge/static_lowering.rs",
-     "                    None if arg.code == 'i' => self.target.expr_target().local_spelling(key),\n",
-     "                    None if false && arg.code == 'i' => self.target.expr_target().local_spelling(key),\n")
+     "                    None if arg.code == 'i' => self.target().expr_target().local_spelling(key),\n",
+     "                    None if false && arg.code == 'i' => self.target().expr_target().local_spelling(key),\n")
 PY
 
 # An expression reads a local as written while the loop binds it under the

@@ -33,11 +33,6 @@
 namespace SCE::Forge {
 namespace Detail {
 
-/// Whether `T` is a `std::optional` of something.
-template <typename T> struct IsOptional : std::false_type {};
-
-template <typename T> struct IsOptional<std::optional<T>> : std::true_type {};
-
 /// The type `x ?? d` answers where `x` holds a `T`: `T` itself, and the plain
 /// text or byte string a machine's or an algorithm's bounded text or byte
 /// string holds (`OwnedText`, `OwnedBytes`; docs/adr/0086, section 7.4), so a

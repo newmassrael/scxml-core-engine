@@ -1490,6 +1490,7 @@ references against a real document and drift silently.
 | `mesh/deploy-stage-pool-not-declared` | `mesh-deploy` | `replace_one_of` | SCE Protocol-Synthesis RFC §5.E |
 | `mesh/deploy-stage-pool-transport-mismatch` | `mesh-deploy` | `remove_fields` | SCE Protocol-Synthesis RFC §5.E |
 | `mesh/deploy-stage-pool-wrong-kind` | `mesh-deploy` | `replace_one_of` | SCE Protocol-Synthesis RFC §5.E |
+| `mesh/deploy-storage-invalid` | `mesh-deploy` | `replace_one_of` | ADR 0086 §16.12 |
 | `mesh/deploy-subscribable-audience-not-open` | `mesh-deploy` | no | ADR 0152 D1 |
 | `mesh/deploy-subscribable-not-durable` | `mesh-deploy` | no | ADR 0152 D9 |
 | `mesh/deploy-subscribable-unsigned` | `mesh-deploy` | no | ADR 0152 D3 |

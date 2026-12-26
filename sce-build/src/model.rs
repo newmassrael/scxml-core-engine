@@ -5605,6 +5605,49 @@ pub struct BlockPositions {
     pub actions: Vec<usize>,
 }
 
+/// The places of a machine its deployment lets grow (docs/adr/0086, section
+/// 16.12, item 2): what each holds is allocated as it is filled, up to its bound,
+/// and every other place holds what it holds in the machine itself.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GrownPlaces {
+    /// The variables, by the `id` of their `<data>`: those a deployment's
+    /// `variables.<id>.storage` names `grown`.
+    pub variables: BTreeSet<String>,
+    /// The events whose payload grows, by the name of the event: those a
+    /// deployment's `events.<event>.storage` names `grown`.
+    pub events: BTreeSet<String>,
+    /// Each place whose storage the deployment names, whichever it names: what a
+    /// backend that reads none refuses by the key, so that no deployment believes a
+    /// choice nothing follows.
+    pub named: Vec<NamedPlace>,
+}
+
+/// A place of a machine whose storage its deployment names ([`GrownPlaces::named`]),
+/// written as the key that names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NamedPlace {
+    /// A variable, by the `id` of its `<data>`.
+    Variable(String),
+    /// The payload of an event, by the event's name.
+    Event(String),
+}
+
+impl std::fmt::Display for NamedPlace {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Variable(id) => write!(f, "variables.{id}.storage"),
+            Self::Event(event) => write!(f, "events.{event}.storage"),
+        }
+    }
+}
+
+impl GrownPlaces {
+    /// Whether no place of the machine grows.
+    pub fn is_empty(&self) -> bool {
+        self.variables.is_empty() && self.events.is_empty()
+    }
+}
+
 /// W3C SCXML: Complete state machine model
 #[derive(Debug, Clone, Serialize, Default)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -5987,6 +6030,15 @@ pub struct SCXMLModel {
     #[serde(skip)]
     #[cfg_attr(test, schemars(skip))]
     pub stack_budget: Option<u64>,
+
+    /// docs/adr/0086, section 16.12: the variables and the event payloads the
+    /// deployment that places this machine lets grow, which a C++ machine holds
+    /// in storage that is allocated as they are filled and not in the machine
+    /// itself. Set beside [`Self::platform_class`], never by parsing, and empty
+    /// with no deployment. Not serialized, as [`Self::principal_proved`] is not.
+    #[serde(skip)]
+    #[cfg_attr(test, schemars(skip))]
+    pub grown: GrownPlaces,
 
     /// `<scxml sce:transition-table="emit">`: the generated machine carries
     /// its own transitions as constant data (`docs/SCE_TRANSITION_TABLE.md`,
@@ -7550,6 +7602,34 @@ impl SCXMLModel {
     /// [`Self::content_blocks`], for a pass that rewrites what it finds.
     pub fn content_blocks_mut(&mut self) -> Vec<ContentBlockMut<'_>> {
         content_blocks_mut(&mut self.states, &mut self.history_states)
+    }
+
+    /// `change` of every child this document carries whose machine a run that
+    /// generates it writes ([`ScxmlInvokeInfo::carries_a_child_written_with_its_parent`]),
+    /// at any depth, a child before the children it starts, each with the name of its
+    /// machine; up to the first refusal.
+    pub fn change_written_children<E>(
+        &mut self,
+        change: &impl Fn(&str, &mut SCXMLModel) -> Result<(), E>,
+    ) -> Result<(), E> {
+        for invoke in self
+            .states
+            .values_mut()
+            .flat_map(|state| &mut state.invokes)
+        {
+            let info = match invoke {
+                Invoke::Scxml(info) if info.carries_a_child_written_with_its_parent() => info,
+                Invoke::Scxml(_)
+                | Invoke::Hybrid(_)
+                | Invoke::MeshRpc(_)
+                | Invoke::Unsupported(_) => continue,
+            };
+            if let Some(child) = info.inline_child.as_deref_mut() {
+                change(&info.common.child_name, child)?;
+                child.change_written_children(change)?;
+            }
+        }
+        Ok(())
     }
 
     /// Whether an expression of this document reads the dotted `path`, such as

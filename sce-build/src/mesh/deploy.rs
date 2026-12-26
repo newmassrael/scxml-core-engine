@@ -3124,6 +3124,26 @@ impl std::fmt::Display for ZenohMode {
     }
 }
 
+/// What a deployment says of one place of a machine, a variable or the payload of an
+/// event (docs/adr/0086, section 16.1, item 2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlaceConfig {
+    /// The storage that holds what the place holds.
+    pub storage: PlaceStorage,
+}
+
+/// The storage a deployment chooses for one place (docs/adr/0086, sections 16.1 and
+/// 16.12): over the bound of the place's type, which neither changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PlaceStorage {
+    /// The machine itself, with room for the bound.
+    Fixed,
+    /// The heap, allocated as the place is filled, up to the bound.
+    Grown,
+}
+
 /// Machine-level configuration (one state machine instance).
 ///
 /// `deny_unknown_fields` catches typos like `soruce:` at parse time.
@@ -3313,6 +3333,27 @@ pub struct MachineConfig {
     /// value for it to supply, and cannot see the file's content.
     #[serde(default)]
     pub config_file: Option<String>,
+    /// Where a C++ machine keeps the value of single variables of its document
+    /// (docs/adr/0086, sections 16.1 and 16.12), by the `id` of the `<data>` that
+    /// declares each. Checked against the document when the deployment is applied to
+    /// it ([`crate::mesh::deploy_storage::grown_places`]), and refused by name by a
+    /// backend that reads none.
+    ///
+    /// ```yaml
+    /// machines:
+    ///   calendar:
+    ///     source: calendar.scxml
+    ///     variables:
+    ///       rows: { storage: grown }
+    ///     events:
+    ///       rows_read: { storage: grown }
+    /// ```
+    #[serde(default)]
+    pub variables: BTreeMap<String, PlaceConfig>,
+    /// Where a C++ machine keeps the payload of single events, by the event's name:
+    /// what [`Self::variables`] is for a variable.
+    #[serde(default)]
+    pub events: BTreeMap<String, PlaceConfig>,
     /// The machine is checkpointed by its host core (SCE_MESH.md section 10.11; docs/adr/0109,
     /// D10). Checked against the other end of every durable binding by [`validate_receipt`], and
     /// against the machine's document, which must have a saved state, where it is generated.
@@ -9417,6 +9458,15 @@ impl DeployConfig {
         }
         self.find_machine_name_by_source(machine)
             .unwrap_or_else(|| machine.to_string())
+    }
+
+    /// What this deployment states of the machine a statechart whose parse names it
+    /// `machine` is generated as ([`Self::machine_key_for`]), by its key: `None` for
+    /// a document that is no machine of it.
+    pub fn machine_entry_for(&self, machine: &str) -> Option<(String, &MachineConfig)> {
+        let key = self.machine_key_for(machine);
+        let entry = self.device_for_machine(&key)?.machines.get(&key)?;
+        Some((key, entry))
     }
 }
 

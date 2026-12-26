@@ -33,7 +33,7 @@
 use std::collections::BTreeMap;
 
 use crate::forge::composed_lowering::{
-    self as composed, ComposedSpelling, CppCarrier, CppComposed, MachineEnum, RecordEnv,
+    self as composed, ComposedSpelling, CppCarrier, CppComposed, CppTwins, MachineEnum, RecordEnv,
 };
 use crate::forge::error::GenerateError;
 use crate::forge::link_dial::{LinkKindContext, LinkTableContext};
@@ -251,10 +251,7 @@ pub fn machine_links(
         .iter()
         .map(|e| (e.alias.clone(), e.machine_enum()))
         .collect();
-    let spelling = CppComposed {
-        machine,
-        carrier: CppCarrier::Json,
-    };
+    let twins = CppTwins::of(model, machine);
     let mut kinds = Vec::with_capacity(table.kinds.len());
     let mut includes: Vec<String> = Vec::new();
     for context in table.kinds {
@@ -293,6 +290,12 @@ pub fn machine_links(
                      record its row makes is held in"
                 ))
             })?;
+            // The record is made in the types the event's payload is held in.
+            let spelling = CppComposed {
+                machine,
+                carrier: CppCarrier::Json,
+                held: twins.place(model.grown.events.contains(event)),
+            };
             rows.push(
                 row(
                     model,

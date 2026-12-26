@@ -14228,6 +14228,9 @@ pub enum DeployMutationStage {
     /// The child sessions the deploy names, against the `<invoke>` sites of
     /// the machine's document (SCE_MESH.md, Child Sessions in Mesh).
     ChildSessions,
+    /// The storage the deploy names for single places of the machine, against
+    /// the places its document has (docs/adr/0086, section 16.12).
+    PlaceStorage,
 }
 
 impl DeployMutationStage {
@@ -14240,6 +14243,7 @@ impl DeployMutationStage {
             Self::PartitionContext => "Partition context injection error: ",
             Self::EventQueueCapacity => "Event-queue capacity injection error: ",
             Self::ChildSessions => "Child session check error: ",
+            Self::PlaceStorage => "Place storage check error: ",
         }
     }
 }
@@ -14341,11 +14345,25 @@ pub fn apply_deploy_model_mutations(
         mesh::principal::proves_person(&cfg.machine_key_for(&model.name), &cfg);
     // docs/adr/0086, section 16.3: the deployment chooses where the machine
     // keeps its collections, by the class of the platform it places it on.
-    let key = cfg.machine_key_for(&model.name);
-    let platform = cfg
-        .device_for_machine(&key)
-        .and_then(|device| device.machines.get(&key))
-        .and_then(|machine| machine.platform.as_ref());
+    let entry = cfg.machine_entry_for(&model.name).map(|(_, entry)| entry);
+    // docs/adr/0086, section 16.12: ... or lets one place of the machine grow, a
+    // variable or the payload of an event, checked against the document that
+    // declares it; and of each child the document carries, which the run of this
+    // machine writes and the deployment names under the child's own.
+    let grow = |machine: &str, model: &mut SCXMLModel| -> Result<(), mesh::error::DeployError> {
+        if let Some((key, entry)) = cfg.machine_entry_for(machine) {
+            model.grown = mesh::deploy_storage::grown_places(&key, entry, model)?;
+        }
+        Ok(())
+    };
+    let name = model.name.clone();
+    grow(&name, model)
+        .and_then(|()| model.change_written_children(&grow))
+        .map_err(|source| DeployMutationError {
+            stage: DeployMutationStage::PlaceStorage,
+            source: source.into(),
+        })?;
+    let platform = entry.and_then(|machine| machine.platform.as_ref());
     model.platform_class = platform.map(|platform| platform.class);
     // docs/adr/0086, section 16.11: the stack the platform gives the threads
     // that run the machine, which no value it holds whole in a frame passes.

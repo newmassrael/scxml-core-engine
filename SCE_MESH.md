@@ -3192,6 +3192,22 @@ topology:
                                              # place. With none the budget is 2 MiB, the stack of a thread a
                                              # hosted Rust program spawns (ADR 0086 section 16.11)
 
+        # Where a C++ machine keeps single values of its document (ADR 0086 sections
+        # 16.1 and 16.12). Optional. A C++ machine holds each text, byte string and
+        # list in itself, in the room of its bound; one named `grown` here is
+        # allocated as it is filled, up to the same bound, with everything in it.
+        # `variables:` names a <data> by its id, `events:` an event whose payload the
+        # machine holds. The places of a child a machine starts are named under the
+        # child's own entry, which its parent's run reads. Refused by name: a name
+        # the document has no such place for, and `grown` on a machine of
+        # `platform.class: mcu`, which allocates nothing (mesh/deploy-storage-invalid);
+        # and either key for a machine generated in another language, or for an event
+        # whose data nothing in the document reads (generate/unsupported-feature).
+        variables:
+          <variable id>: { storage: fixed | grown }  # `fixed` is what a machine does with no key
+        events:
+          <event name>: { storage: fixed | grown }
+
         # Per-machine scheduler descriptor (RFC §5.K, Phase A2). Optional.
         # `kind: cooperative` REQUIRES `worker_stack_budget` — the cooperative
         # worker drains `<send>` queues in a fixed stack frame and a missing

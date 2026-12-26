@@ -336,6 +336,18 @@ template <typename Storage> void a_held_place_is_written_only_within_its_bound()
     CHECK(!answered.failed() && taken.size() == 2 && taken[1] == 2, "one of a larger bound is held where it fits");
     const auto more = ::SCE::Forge::Checked::heldList<2, Storage>(answered, Answered::literal({1, 2, 3}));
     CHECK(answered.failed() && more.empty(), "and refused whole where it does not");
+
+    // Judged for a place that may hold it otherwise, it stays in the answer.
+    using Judged = ::SCE::Forge::OwnedList<std::uint16_t, 2, Inline>;
+    ::SCE::Forge::AlgorithmFailure judged;
+    const auto within = ::SCE::Forge::Checked::listWithin<2>(judged, Answered::literal({1, 2}));
+    static_assert(std::is_same<decltype(within), const Judged>::value, "held to the place's bound, in place");
+    CHECK(!judged.failed() && within.size() == 2, "a list within the place's bound is answered");
+    static_assert(std::is_same<decltype(::SCE::Forge::Checked::listWithin<9000>(judged, Answered::literal({1}))),
+                               Answered>::value,
+                  "and takes no more room than its own bound for a place of a larger one");
+    const auto beyond = ::SCE::Forge::Checked::listWithin<2>(judged, Answered::literal({1, 2, 3}));
+    CHECK(judged.failed() && beyond.empty(), "and one past it is refused whole");
 }
 
 // An append to an algorithm's list takes the element while the list holds
@@ -590,6 +602,68 @@ void a_byte_string_that_may_be_absent_is_read_as_its_bytes() {
     CHECK(!::SCE::Forge::optionalBytes(std::nullopt).has_value(), "and none is absent");
 }
 
+// A record as a generated machine declares it, a type for each storage and the
+// function that stores one of either in it, found by the type of the place.
+template <typename Storage> struct HeldRecord {
+    std::uint16_t count;
+    HeldText<Storage> name;
+    std::optional<HeldBytes<Storage>> tag;
+    ::SCE::Forge::OwnedList<HeldText<Storage>, 2, Storage> names;
+};
+
+template <typename Storage, typename From> void sceStore(HeldRecord<Storage> &to, const From &from) {
+    ::SCE::Forge::store(to.count, from.count);
+    ::SCE::Forge::store(to.name, from.name);
+    ::SCE::Forge::store(to.tag, from.tag);
+    ::SCE::Forge::store(to.names, from.names);
+}
+
+template <typename Storage> bool holds(const HeldRecord<Storage> &record, std::uint16_t count, const char *name) {
+    return record.count == count && record.name == name && record.tag.has_value() && record.tag->size() == 2 &&
+           record.names.size() == 1 && record.names[0] == name;
+}
+
+template <typename To, typename From> void a_value_is_stored_in_a_place_of_either_storage() {
+    HeldRecord<From> beta{7, HeldText<From>::literal("beta"), HeldBytes<From>::literal({1, 2}), {}};
+    CHECK(beta.names.push(beta.name), "a record is made in one storage");
+    HeldRecord<To> record{};
+    ::SCE::Forge::store(record, beta);
+    CHECK(holds(record, 7, "beta"), "a record is stored field by field, whatever each field is");
+
+    ::SCE::Forge::OwnedList<HeldRecord<From>, 2, From> two;
+    CHECK(two.push(beta) && two.push(beta), "two records are held");
+    ::SCE::Forge::OwnedList<HeldRecord<To>, 3, To> list;
+    CHECK(list.push(record) && list.push(record) && list.push(record), "a place holds three others");
+    ::SCE::Forge::store(list, two);
+    CHECK(list.size() == 2 && holds(list[0], 7, "beta") && holds(list[1], 7, "beta"),
+          "a list takes one of a tighter bound, and holds no other element");
+
+    std::optional<HeldRecord<To>> optional;
+    ::SCE::Forge::store(optional, beta);
+    CHECK(optional.has_value() && holds(*optional, 7, "beta"), "an optional place takes a present value");
+    ::SCE::Forge::store(optional, std::optional<HeldRecord<From>>());
+    CHECK(!optional.has_value(), "and one that is absent");
+    ::SCE::Forge::store(optional, std::optional<HeldRecord<From>>(beta));
+    CHECK(optional.has_value() && holds(*optional, 7, "beta"), "and one that may be and is not");
+    ::SCE::Forge::store(optional, std::nullopt);
+    CHECK(!optional.has_value(), "and none");
+
+    ::SCE::Forge::OwnedText<8, To> wider = ::SCE::Forge::OwnedText<8, To>::literal("longest");
+    ::SCE::Forge::store(wider, beta.name);
+    CHECK(wider == "beta", "a text takes one of a tighter bound");
+    CHECK(holds(::SCE::Forge::stored<HeldRecord<To>>(beta), 7, "beta"), "and a value is made of one of either");
+}
+
+// A value of the place's own type that is handed over brings what it allocated.
+void a_value_handed_over_is_not_copied() {
+    using Held = ::SCE::Forge::OwnedBytes<4, Heap>;
+    Held from = Held::literal({1, 2});
+    const std::uint8_t *const allocated = from.data();
+    Held place = Held::literal({9});
+    ::SCE::Forge::store(place, std::move(from));
+    CHECK(place.data() == allocated && place.size() == 2, "the place holds the very bytes");
+}
+
 // A walk that names each position goes over the list as it stood when the walk began,
 // whatever is appended to the list meanwhile.
 template <typename Storage> void a_walk_reads_the_list_as_it_stood() {
@@ -762,6 +836,11 @@ int main() {
     a_held_text_is_ordered_by_its_bytes<Inline>();
     a_default_of_a_text_outlives_what_computes_it();
     a_byte_string_that_may_be_absent_is_read_as_its_bytes();
+    a_value_is_stored_in_a_place_of_either_storage<Heap, Inline>();
+    a_value_is_stored_in_a_place_of_either_storage<Inline, Heap>();
+    a_value_is_stored_in_a_place_of_either_storage<Heap, Heap>();
+    a_value_is_stored_in_a_place_of_either_storage<Inline, Inline>();
+    a_value_handed_over_is_not_copied();
     a_walk_reads_the_list_as_it_stood<Heap>();
     a_walk_reads_the_list_as_it_stood<Inline>();
     a_list_is_taken_whole_from_an_answer();

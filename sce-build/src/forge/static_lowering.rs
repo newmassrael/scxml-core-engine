@@ -22,7 +22,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::filters;
-use crate::forge::composed_lowering::rust_map_type;
+use crate::forge::composed_lowering::{rust_map_type, Held};
 use crate::forge::delay_count::DelayUnit;
 use crate::forge::error::GenerateError;
 use crate::forge::expr::{
@@ -2280,6 +2280,11 @@ pub struct LiftStatement<'a> {
     pub refusal: &'a str,
     pub refusal_alias: &'a str,
     pub refusal_schema: &'a EntrySchema,
+    /// The target that spells the types `refusal` holds its record in. The statement
+    /// writes two places, and a deployment may let the one grow and not the other
+    /// ([`StaticTarget::grown`]), so the target handed the statement, that of
+    /// `location`, does not say them.
+    pub refusal_target: &'a dyn StaticTarget,
     /// Every enum the machine holds, by the name it holds each by
     /// ([`SCXMLModel::held_enums`]).
     pub enums: &'a std::collections::BTreeMap<String, EnumModel>,
@@ -3319,7 +3324,7 @@ pub trait StaticTarget {
     fn assign_present_bytes_field(&self, target: &str, field: &str, value: &str) -> Option<String> {
         self.assign_present_field(target, field, value)
     }
-    /// [`Self::assign_present_field`] of a copy of the value `source` refers to,
+    /// [`Self::assign_present_field`] of a copy of the value `source`,
     /// a value of the field's very type that the target does not copy as it reads
     /// it ([`crate::forge::composed_lowering::Copied::source`]): written where the
     /// field of the present record stands, so it keeps the storage it holds and no
@@ -3330,7 +3335,7 @@ pub trait StaticTarget {
         &self,
         _target: &str,
         _field: &str,
-        _source: &str,
+        _source: &Held,
     ) -> Option<String> {
         None
     }
@@ -3924,7 +3929,7 @@ pub trait StaticTarget {
     /// what is lowered refuses by name before the walk
     /// ([`crate::forge::event_schema_check::ComposedLowering`]).
     fn composed_spelling<'a>(
-        &self,
+        &'a self,
         _machine: &'a str,
     ) -> Option<Box<dyn crate::forge::composed_lowering::ComposedSpelling + 'a>> {
         None
@@ -3937,7 +3942,7 @@ pub trait StaticTarget {
     /// value, which the one decision of what is lowered refuses by name before
     /// the walk ([`crate::forge::event_schema_check::ComposedLowering::sends`]).
     fn composed_send_spelling<'a>(
-        &self,
+        &'a self,
         _machine: &'a str,
     ) -> Option<Box<dyn crate::forge::composed_lowering::ComposedSpelling + 'a>> {
         None
@@ -4320,6 +4325,22 @@ pub trait StaticTarget {
     /// string variable keeps on every backend, so that a machine holds the same
     /// value wherever it runs.
     fn bounded_string(&self, value: &str, capacity: u32) -> String;
+    /// [`Self::bounded_string`] of `value`, held as the place whose type for it is
+    /// `ty` holds a text of at most `capacity` bytes ([`Self::record_string_runtime`]):
+    /// what an optional place's present text is made by. By default `ty` is the one
+    /// type the bound says; a target that names the type of what it makes names this
+    /// one.
+    fn bounded_string_in(&self, _ty: &str, value: &str, capacity: u32) -> String {
+        self.record_string_runtime(capacity, &self.bounded_string(value, capacity))
+    }
+    /// The type a child's variable `variable` holds a text in, as the slot its parent
+    /// hands it a value through names it (§scxml-6.4.1), for a target whose child
+    /// holds it in one of two types, chosen by a deployment of its own that its parent
+    /// does not read (docs/adr/0086, section 16.12). `None` where the bound alone says
+    /// the type, which is the default.
+    fn seed_type(&self, _variable: &str) -> Option<String> {
+        None
+    }
     /// [`Self::bounded_string`] for `value`, an owned byte string, held to
     /// `capacity` bytes: the bound a `bytes` variable keeps on every backend
     /// (docs/adr/0005, decision 2).
@@ -4416,6 +4437,30 @@ pub trait StaticTarget {
     /// which is the default.
     fn write_held(&self, _place: HeldPlace<'_>, _value: &str, _held: HeldValue) -> Option<String> {
         None
+    }
+    /// The target of the places the machine's deployment lets grow, whose values are
+    /// held in other types than those of every other place of the machine, this
+    /// target's (docs/adr/0086, section 16.12): what the declarations of such a
+    /// place, and each statement that writes it, are spelled by. `None` for a
+    /// machine whose places are all held alike.
+    fn grown(&self) -> Option<&dyn StaticTarget> {
+        None
+    }
+    /// The statement that writes `value` into `place`, one that holds a value the
+    /// language does not copy as it reads it (a record, a union, a list, or one of
+    /// them, a text or a byte string that may be absent), `value` being of the
+    /// place's type: the plain assignment of the place by default, and, for a target
+    /// whose machine holds places of one type in two ways ([`Self::grown`]), the
+    /// store of a value held in either. `None` where [`Self::assign_present_field`]
+    /// answers none.
+    fn write_whole(&self, place: HeldPlace<'_>, value: &str) -> Option<String> {
+        match place {
+            HeldPlace::Place(place) => Some(self.assign(place, value)),
+            HeldPlace::Field { record, field } => Some(self.assign_field(record, field, value)),
+            HeldPlace::PresentField { record, field } => {
+                self.assign_present_field(record, field, value)
+            }
+        }
     }
     /// `target = value`.
     fn assign(&self, target: &str, value: &str) -> String;
@@ -4526,18 +4571,17 @@ pub trait StaticTarget {
     /// Replace field `field` of the record at `target` with `value`.
     fn assign_field(&self, target: &str, field: &str, value: &str) -> String;
     /// The statement that makes the variable `target` hold a copy of the value
-    /// `source` refers to, a value of the variable's very type that the target
-    /// does not copy as it reads it
-    /// ([`crate::forge::composed_lowering::Copied::source`]): written where the
+    /// `source`, a value of the variable's very type that the target does not
+    /// copy as it reads it ([`crate::forge::composed_lowering::Copied::source`]): written where the
     /// variable stands, so it keeps the storage it holds and no copy of the
     /// whole value is built beside it (docs/adr/0175, D2). `None` for a target
     /// whose copy is a value it assigns ([`Self::assign`]).
-    fn assign_copy(&self, _target: &str, _source: &str) -> Option<String> {
+    fn assign_copy(&self, _target: &str, _source: &Held) -> Option<String> {
         None
     }
     /// [`Self::assign_copy`] into field `field` of the record at `target`
     /// ([`Self::assign_field`]).
-    fn assign_field_copy(&self, _target: &str, _field: &str, _source: &str) -> Option<String> {
+    fn assign_field_copy(&self, _target: &str, _field: &str, _source: &Held) -> Option<String> {
         None
     }
     /// A target that rewrites the document itself rather than a model it
@@ -8474,7 +8518,12 @@ impl StaticTarget for RustTarget<'_> {
     // A copy into a field of the present record is written where the field stands,
     // through the same `proven_mut` place, by `Clone::clone_from`, as a field of a
     // record variable takes one ([`Self::assign_field_copy`]).
-    fn assign_present_field_copy(&self, target: &str, field: &str, source: &str) -> Option<String> {
+    fn assign_present_field_copy(
+        &self,
+        target: &str,
+        field: &str,
+        source: &Held,
+    ) -> Option<String> {
         self.assign_copy(
             &crate::forge::rust_optional::proven_field_place(target, field),
             source,
@@ -8942,10 +8991,10 @@ impl StaticTarget for RustTarget<'_> {
     // An assignment of the place it is read out of would move the value out of
     // a borrow, and one of a clone would hold the whole value, at its bound, in
     // the frame of the statement (docs/adr/0175, D2).
-    fn assign_copy(&self, target: &str, source: &str) -> Option<String> {
-        Some(format!("{target}.clone_from({source});"))
+    fn assign_copy(&self, target: &str, source: &Held) -> Option<String> {
+        Some(format!("{target}.clone_from({});", source.borrowed()))
     }
-    fn assign_field_copy(&self, target: &str, field: &str, source: &str) -> Option<String> {
+    fn assign_field_copy(&self, target: &str, field: &str, source: &Held) -> Option<String> {
         self.assign_copy(&format!("{target}.{field}"), source)
     }
     // A text and a byte string are written where the place stands, by the
@@ -10801,6 +10850,7 @@ fn lowering_ctx<'a>(
     let mut ctx = scope.ctx(paths, enums);
     target.hand_call_storage(scope, machine, &mut ctx);
     ctx.map_units = map_units.clone();
+    ctx.places_in_two_storages = target.grown().is_some();
     // docs/adr/0108, D8: each call of an algorithm that takes its caller's
     // seed, or returns a map, by its alias and by each name a rewrite gives a
     // call of it, is handed the one the machine keeps for its algorithms
@@ -11257,7 +11307,7 @@ fn nested_append(
     lower_bounded: &dyn Fn(&str, InferredType) -> Result<Receiving, GenerateError>,
 ) -> Result<String, GenerateError> {
     use crate::forge::value_type::ValueType;
-    let target = rewrites.target;
+    let target = rewrites.target();
     let list = action.location.trim();
     let element = format!("<sce:append target=\"{list}\">");
     let unlowered = |why: &str| GenerateError::unsupported(format!("{element}: {why}"));
@@ -11395,7 +11445,7 @@ fn append_policy_not_lowered(action: &Action, lang: &str) -> GenerateError {
 /// target that raises it itself; empty where the document names no such event.
 fn append_overflow(rewrites: &Rewrites<'_>, list: &str, capacity: u32) -> String {
     if rewrites.raises_error {
-        rewrites.target.raise_execution_error(
+        rewrites.target().raise_execution_error(
             rewrites.machine,
             "assignmentFailed",
             &format!(
@@ -11420,7 +11470,7 @@ fn nested_clear(
     lower: &dyn Fn(&str, InferredType) -> Result<Receiving, GenerateError>,
     lower_bounded: &dyn Fn(&str, InferredType) -> Result<Receiving, GenerateError>,
 ) -> Result<String, GenerateError> {
-    let target = rewrites.target;
+    let target = rewrites.target();
     let held = action.location.trim();
     let element = format!("<sce:clear target=\"{held}\">");
     let unlowered = |why: &str| GenerateError::unsupported(format!("{element}: {why}"));
@@ -11499,7 +11549,7 @@ fn place_shape(steps: &[crate::forge::type_ctx::PlaceStep]) -> String {
 /// the document names no such event.
 fn absent_key(rewrites: &Rewrites<'_>, element: &str) -> String {
     if rewrites.raises_error {
-        rewrites.target.raise_execution_error(
+        rewrites.target().raise_execution_error(
             rewrites.machine,
             "expressionFailed",
             &format!("{element}: a key of its place is not one its map holds"),
@@ -11540,7 +11590,7 @@ fn map_part(
     lower_bounded: &dyn Fn(&str, InferredType) -> Result<Receiving, GenerateError>,
 ) -> Result<Receiving, GenerateError> {
     use crate::forge::value_type::ValueType;
-    let target = rewrites.target;
+    let target = rewrites.target();
     let written = written.trim();
     // docs/adr/0108, D6 item 4: a record or a value of an enum the map holds in
     // its unit's type is built from the machine's value it is given, as a call's
@@ -12795,14 +12845,17 @@ fn optional_places(
     variables: &[crate::model::Variable],
     records: &std::collections::BTreeMap<String, EntrySchema>,
     target: &dyn StaticTarget,
+    grown: &BTreeSet<String>,
     machine: &str,
 ) -> OptionalPlaces {
-    let place = |elem: &SceType, bound: Option<u32>| optional_place(target, machine, elem, bound);
     let mut places = OptionalPlaces::new();
     for var in variables {
         let Some(value_type) = var.value_type.as_ref() else {
             continue;
         };
+        let target = target_of(target, grown, &var.id);
+        let place =
+            |elem: &SceType, bound: Option<u32>| optional_place(target, machine, elem, bound);
         if let Some(elem) = value_type.optional_elem().and_then(|e| e.scalar()) {
             places.insert(var.id.clone(), place(elem, var.capacity()));
         }
@@ -12845,6 +12898,7 @@ fn optional_record_places(
     variables: &[crate::model::Variable],
     records: &std::collections::BTreeMap<String, EntrySchema>,
     target: &dyn StaticTarget,
+    grown: &BTreeSet<String>,
     machine: &str,
 ) -> OptionalRecordPlaces {
     variables
@@ -12857,11 +12911,26 @@ fn optional_record_places(
                 OptionalRecordPlace {
                     alias: alias.to_string(),
                     schema,
-                    present: target.record_type(machine, alias),
+                    present: target_of(target, grown, &var.id).record_type(machine, alias),
                 },
             ))
         })
         .collect()
+}
+
+/// The target that spells `place`, a variable by its id or the payload of an event
+/// by its name: the one of the places the machine's deployment lets grow
+/// ([`StaticTarget::grown`]) where `grown`, those it names, holds it, and `target`
+/// otherwise.
+fn target_of<'t>(
+    target: &'t dyn StaticTarget,
+    grown: &BTreeSet<String>,
+    place: &str,
+) -> &'t dyn StaticTarget {
+    target
+        .grown()
+        .filter(|_| grown.contains(place))
+        .unwrap_or(target)
 }
 
 /// The record variable and the field `location` names, when it is a field of a
@@ -12880,7 +12949,7 @@ fn field_location<'l>(location: &'l str, rewrites: &Rewrites<'_>) -> Option<(&'l
 }
 
 /// How the value a place is written holds: as it is, a text held to its bound,
-/// or a byte string held to its bound ([`write_field`], [`write_place`]).
+/// or a byte string held to its bound ([`write_place`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum FieldValue {
     Plain,
@@ -12977,8 +13046,9 @@ impl HeldValue {
     }
 }
 
-/// A place a text or a byte string is written into where it stands
-/// ([`StaticTarget::write_held`]).
+/// A place as a statement writes it: a text or a byte string into it where it
+/// stands ([`StaticTarget::write_held`]), or a value of more parts than a scalar
+/// ([`StaticTarget::write_whole`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HeldPlace<'a> {
     /// A place the walk spelled whole: a variable, as the machine reaches it
@@ -13005,7 +13075,7 @@ fn write_held_place(
     value: &str,
     held: HeldValue,
 ) -> String {
-    let target = rewrites.target;
+    let target = rewrites.target();
     let location = location.trim();
     let field = field_location(location, rewrites).map(|(var, field)| {
         (
@@ -13038,42 +13108,16 @@ fn write_held_place(
     })
 }
 
-/// The statement that writes `value` into `field` (as [`StaticTarget::record_field`]
-/// spells it) of the record variable, or of the present value of the optional
-/// record variable, `var`, which the machine reaches as `name`: the target's own
-/// spelling of each kind of field. `None` for an optional record on a target with
-/// no spelling for one, which `lower` refuses by name before it is asked.
-fn write_field(
-    rewrites: &Rewrites<'_>,
-    var: &str,
-    name: &str,
-    field: &str,
-    value: &str,
-    kind: FieldValue,
-) -> Option<String> {
-    let target = rewrites.target;
-    if rewrites.optional_records.contains_key(var) {
-        return match kind {
-            FieldValue::Plain => target.assign_present_field(name, field, value),
-            FieldValue::Text => target.assign_present_string_field(name, field, value),
-            FieldValue::Bytes => target.assign_present_bytes_field(name, field, value),
-        };
-    }
-    Some(match kind {
-        FieldValue::Plain => target.assign_field(name, field, value),
-        FieldValue::Text => target.assign_string_field(name, field, value),
-        FieldValue::Bytes => target.assign_bytes_field(name, field, value),
-    })
-}
-
 /// The statement that writes `value` into `location`, the place an action
 /// names: a field of a record variable, or of the present value of an optional
-/// record variable ([`field_location`]), through [`write_field`] on the record
-/// the machine reaches by its variable's name, whatever the record's schema
-/// holds; any other place, a variable, by the target's assignment of the name the
-/// machine reaches it by. The one spelling of a written place, so no two
+/// record variable ([`field_location`]), on the record the machine reaches by its
+/// variable's name, whatever the record's schema holds; any other place, a
+/// variable, by the name the machine reaches it by; each by the target's own
+/// spelling of the kind of value it holds, one of more parts than a scalar by
+/// [`StaticTarget::write_whole`]. The one spelling of a written place, so no two
 /// statements that write one can spell it apart (a whole path is no name the
-/// machine reaches anything by).
+/// machine reaches anything by). Empty for an optional record on a target with no
+/// spelling for one, which `lower` refuses by name before it is asked.
 fn write_place(
     rewrites: &Rewrites<'_>,
     renames: &HashMap<&str, &str>,
@@ -13081,27 +13125,44 @@ fn write_place(
     value: &str,
     kind: FieldValue,
 ) -> String {
-    let target = rewrites.target;
+    let target = rewrites.target();
     let location = location.trim();
-    match field_location(location, rewrites) {
-        Some((var, field)) => write_field(
-            rewrites,
-            var,
+    let whole = rewrites.holds_whole(location);
+    let field = field_location(location, rewrites).map(|(var, field)| {
+        (
+            rewrites.optional_records.contains_key(var),
             renames.get(var).copied().unwrap_or(var),
-            &target.record_field(field.trim()),
-            value,
-            kind,
+            target.record_field(field.trim()),
         )
-        .unwrap_or_default(),
+    });
+    match &field {
+        Some((true, record, field)) => match kind {
+            FieldValue::Plain if whole => {
+                target.write_whole(HeldPlace::PresentField { record, field }, value)
+            }
+            FieldValue::Plain => target.assign_present_field(record, field, value),
+            FieldValue::Text => target.assign_present_string_field(record, field, value),
+            FieldValue::Bytes => target.assign_present_bytes_field(record, field, value),
+        },
+        Some((false, record, field)) => match kind {
+            FieldValue::Plain if whole => {
+                target.write_whole(HeldPlace::Field { record, field }, value)
+            }
+            FieldValue::Plain => Some(target.assign_field(record, field, value)),
+            FieldValue::Text => Some(target.assign_string_field(record, field, value)),
+            FieldValue::Bytes => Some(target.assign_bytes_field(record, field, value)),
+        },
         None => {
             let name = renames.get(location).copied().unwrap_or(location);
             match kind {
-                FieldValue::Plain => target.assign(name, value),
-                FieldValue::Text => target.assign_string(name, value),
-                FieldValue::Bytes => target.assign_bytes(name, value),
+                FieldValue::Plain if whole => target.write_whole(HeldPlace::Place(name), value),
+                FieldValue::Plain => Some(target.assign(name, value)),
+                FieldValue::Text => Some(target.assign_string(name, value)),
+                FieldValue::Bytes => Some(target.assign_bytes(name, value)),
             }
         }
     }
+    .unwrap_or_default()
 }
 
 /// `copied`, a copy into `location` of what the place `path` holds, as it is
@@ -13153,9 +13214,9 @@ fn write_copy(
     location: &str,
     copy: &crate::forge::composed_lowering::Copied,
 ) -> String {
-    let target = rewrites.target;
+    let target = rewrites.target();
     let location = location.trim();
-    let in_place = copy.source.as_deref().and_then(|source| {
+    let in_place = copy.source.as_ref().and_then(|source| {
         match field_location(location, rewrites) {
             Some((var, field)) => {
                 let name = renames.get(var).copied().unwrap_or(var);
@@ -13898,11 +13959,26 @@ pub fn lower(
         lists: list_vars,
         strings: string_vars,
         bytes: bytes_vars,
-        optionals: optional_places(variables, &held_records, target, machine),
-        optional_records: optional_record_places(variables, &held_records, target, machine),
+        optionals: optional_places(
+            variables,
+            &held_records,
+            target,
+            &model.grown.variables,
+            machine,
+        ),
+        optional_records: optional_record_places(
+            variables,
+            &held_records,
+            target,
+            &model.grown.variables,
+            machine,
+        ),
         machine,
         raises_error: model.events.contains("error.execution"),
-        target,
+        held_target: target,
+        grown_target: target.grown(),
+        grown_variables: &model.grown.variables,
+        writes_grown: std::cell::Cell::new(false),
         scope: &scope,
         payload_schema: Default::default(),
         payload_place: Default::default(),
@@ -14059,6 +14135,10 @@ pub fn lower(
             .collect();
         let renames = renames(&init_names, None, target);
         for var in variables {
+            // A variable the deployment lets grow is declared, and starts, in the
+            // types of the target of such places (docs/adr/0086, section 16.12).
+            let target = target_of(target, &model.grown.variables, &var.id);
+            declarations.target = target;
             // A value the deployment supplies has no initial value of the
             // document's: the machine is built from it (docs/adr/0109, D12).
             if var.from_deployment {
@@ -14771,6 +14851,7 @@ pub fn lower(
                 open: None,
             });
         }
+        declarations.target = target;
     }
     // The name a host reads each published field through, asked once the
     // fields are declared: a target whose member is not the reader says so.
@@ -15155,7 +15236,9 @@ pub fn lower(
             // A payload whose schema holds a composition rides the typed channel
             // too, held in the types the walks spell (docs/adr/0086).
             if composed_payloads.contains_key(event) {
+                declarations.target = target_of(target, &model.grown.events, event);
                 declare_composed_payload(&mut declarations, model, event)?;
+                declarations.target = target;
                 reads_a_composed_payload = true;
             }
             continue;
@@ -18854,7 +18937,16 @@ struct Rewrites<'m> {
     optional_records: OptionalRecordPlaces,
     machine: &'m str,
     raises_error: bool,
-    target: &'m dyn StaticTarget,
+    /// The target of every place of the machine but those its deployment lets grow,
+    /// and the one of those ([`StaticTarget::grown`]), which [`Self::target`] answers
+    /// one of.
+    held_target: &'m dyn StaticTarget,
+    grown_target: Option<&'m dyn StaticTarget>,
+    /// The variables the deployment lets grow ([`crate::model::GrownPlaces`]).
+    grown_variables: &'m BTreeSet<String>,
+    /// Whether the statement being lowered writes a place of one of
+    /// [`Self::grown_variables`] ([`Self::writing`]).
+    writes_grown: std::cell::Cell<bool>,
     /// The document's scope, which rewrites a call that hands an algorithm a record
     /// or a list ([`StaticScope::rewrite_state_calls`]).
     scope: &'m StaticScope,
@@ -19037,7 +19129,63 @@ struct Rewrites<'m> {
     graphs: std::cell::RefCell<BTreeMap<String, LoweredGraph>>,
 }
 
-impl Rewrites<'_> {
+/// The statement being lowered writes a variable, for as long as this lives
+/// ([`Rewrites::writing`]): a statement nested in it writes its own.
+struct Writing<'r> {
+    writes_grown: &'r std::cell::Cell<bool>,
+    outer: bool,
+}
+
+impl Drop for Writing<'_> {
+    fn drop(&mut self) {
+        self.writes_grown.set(self.outer);
+    }
+}
+
+impl<'m> Rewrites<'m> {
+    /// The target that spells what the statement being lowered writes: the one of the
+    /// places the deployment lets grow where it writes one of them, and of every
+    /// other place otherwise.
+    fn target(&self) -> &'m dyn StaticTarget {
+        match self.grown_target {
+            Some(grown) if self.writes_grown.get() => grown,
+            Some(_) | None => self.held_target,
+        }
+    }
+
+    /// Whether the place `location` names, a variable or a field of the record or of
+    /// the present record one holds, holds a value of more parts than a scalar
+    /// ([`crate::forge::composed_lowering::plain`]), which a statement writes by
+    /// [`StaticTarget::write_whole`]. A place this build does not type holds none.
+    fn holds_whole(&self, location: &str) -> bool {
+        let variable = location.split(['.', '[']).next().unwrap_or_default();
+        self.scope
+            .variables
+            .iter()
+            .find(|declared| declared.id == variable)
+            .and_then(crate::forge::value_path::variable_place)
+            .and_then(|root| {
+                crate::forge::value_path::resolve(
+                    Some(&self.type_scope),
+                    |name| (name == variable).then_some(&root),
+                    location,
+                )
+            })
+            .is_some_and(|place| !crate::forge::composed_lowering::plain(&place.ty))
+    }
+
+    /// The statement lowered while the answer lives writes `location`, a variable or
+    /// a place in one, empty for a statement that writes none.
+    fn writing(&self, location: &str) -> Writing<'_> {
+        let variable = location.trim().split(['.', '[']).next().unwrap_or_default();
+        Writing {
+            writes_grown: &self.writes_grown,
+            outer: self
+                .writes_grown
+                .replace(self.grown_variables.contains(variable)),
+        }
+    }
+
     /// The machine's type for the enum the variable `outcome` holds a value
     /// of, and the name of the document that declares its variants: what a
     /// statement that writes what it did there spells each variant by
@@ -19057,7 +19205,7 @@ impl Rewrites<'_> {
                 _ => None,
             })?;
         let document = self.held_enums.get(&alias)?.name.clone();
-        Some((self.target.enum_type(self.machine, &alias)?, document))
+        Some((self.target().enum_type(self.machine, &alias)?, document))
     }
 
     /// `action`, lowered, followed by the statement that builds each view the
@@ -19089,7 +19237,7 @@ impl Rewrites<'_> {
         if rebuilds.is_empty() {
             return Ok(());
         }
-        let lang = self.target.name();
+        let lang = self.target().name();
         let unkept = || {
             GenerateError::unsupported(format!(
                 "<{}> writes a table of a view the machine holds, which {lang} has no \
@@ -19102,7 +19250,7 @@ impl Rewrites<'_> {
         }
         let calls = rebuilds
             .iter()
-            .map(|rebuild| self.target.rebuild_view(rebuild))
+            .map(|rebuild| self.target().rebuild_view(rebuild))
             .collect::<Option<Vec<String>>>()
             .ok_or_else(unkept)?
             .join("\n");
@@ -19222,7 +19370,7 @@ impl Rewrites<'_> {
         value: Receiving,
     ) -> Receiving {
         match self.held_value(location, written, ctx) {
-            Some(held) => held.hold(self.target, value),
+            Some(held) => held.hold(self.target(), value),
             None => value,
         }
     }
@@ -19275,7 +19423,7 @@ impl Rewrites<'_> {
     /// computes it, so the place is never written while the value still reads
     /// it.
     fn written_apart(&self, location: &str, written: &str) -> bool {
-        if !self.target.writes_held_in_place() {
+        if !self.target().writes_held_in_place() {
             return false;
         }
         let root = location
@@ -19330,13 +19478,13 @@ impl Rewrites<'_> {
     fn measured(&self, element: &str, measure: TextBound) -> Result<Option<u64>, GenerateError> {
         match measure {
             TextBound::Bounded(bytes) => Ok(Some(bytes)),
-            TextBound::Unbounded(why) if self.target.sizes_sent_data() => {
+            TextBound::Unbounded(why) if self.target().sizes_sent_data() => {
                 Err(GenerateError::unsupported(format!(
                     "{element}: {}; a {} machine holds what it writes in storage the build \
                      sizes, so every value it writes needs a bound the build knows \
                      (docs/adr/0086, section 8.6 (c))",
                     why.why,
-                    self.target.name()
+                    self.target().name()
                 )))
             }
             TextBound::Unbounded(_) => Ok(None),
@@ -19380,7 +19528,8 @@ impl Rewrites<'_> {
         let rewrite = self.rewrite_state_calls(expr).ok()?;
         let coded = rewrite.calls.first()?;
         Some((
-            self.target.state_adapter_name(self.machine, callee, coded),
+            self.target()
+                .state_adapter_name(self.machine, callee, coded),
             ret,
         ))
     }
@@ -19417,7 +19566,7 @@ impl Rewrites<'_> {
         let (copy, alias) = match ctx.value_of(name)?.ty {
             crate::forge::value_type::ValueType::Record { alias } => {
                 let copy = match self.schemas.get(&alias) {
-                    Some(schema) => self.target.record_copy(read, schema),
+                    Some(schema) => self.target().record_copy(read, schema),
                     None => read.to_string(),
                 };
                 (copy, alias)
@@ -19436,8 +19585,8 @@ impl Rewrites<'_> {
             | crate::forge::value_type::ValueType::JsonObject(_)
             | crate::forge::value_type::ValueType::Inductive { .. } => return None,
         };
-        let own = self.target.record_type(self.machine, &alias);
-        Some(self.target.unit_crossed(&unit.back, &own, &copy))
+        let own = self.target().record_type(self.machine, &alias);
+        Some(self.target().unit_crossed(&unit.back, &own, &copy))
     }
 
     /// The calls of `text` that hand an algorithm a record or a list, found in the
@@ -19486,7 +19635,7 @@ impl Rewrites<'_> {
                     // A loop's record item is no field of the machine: it is
                     // the local the loop binds, under the spelling every local
                     // of the target takes ([`ExprTarget::local_spelling`]).
-                    None if arg.code == 'i' => self.target.expr_target().local_spelling(key),
+                    None if arg.code == 'i' => self.target().expr_target().local_spelling(key),
                     None => key.to_string(),
                 };
                 // ... and one a walk binds where a map holds it, in the type the
@@ -19497,7 +19646,7 @@ impl Rewrites<'_> {
                     Some(crossed) if arg.code == 'i' => crossed,
                     _ => held,
                 };
-                self.target.state_argument(self.machine, arg, &held)
+                self.target().state_argument(self.machine, arg, &held)
             })
             .collect();
         let adapters: Vec<String> = rewrite
@@ -19509,7 +19658,8 @@ impl Rewrites<'_> {
                     .state_call(coded)
                     .and_then(|call| self.scope.value_callee(&call.alias))
                     .expect("a rewrite names a call of a callee with a value signature");
-                self.target.state_adapter_name(self.machine, callee, coded)
+                self.target()
+                    .state_adapter_name(self.machine, callee, coded)
             })
             .collect();
         let mut local = renames.clone();
@@ -19534,7 +19684,7 @@ impl Rewrites<'_> {
         renames: &HashMap<&str, &str>,
         slot: InferredType,
     ) -> Result<Receiving, Refusal> {
-        let target = self.target.expr_target();
+        let target = self.target().expr_target();
         self.with_state_calls(text, ctx, renames, |text, renames| {
             transpile_into_owned(text, target, ctx, renames, slot)
         })
@@ -19557,7 +19707,7 @@ impl Rewrites<'_> {
             slot.unwrap_optional(),
             InferredType::Str | InferredType::Bytes
         );
-        if !(text_slot && self.target.copies_bounded_text()) {
+        if !(text_slot && self.target().copies_bounded_text()) {
             return self.owned(text, ctx, renames, slot);
         }
         self.lent(text, ctx, renames, slot)
@@ -19578,7 +19728,7 @@ impl Rewrites<'_> {
         renames: &HashMap<&str, &str>,
         slot: InferredType,
     ) -> Result<Receiving, Refusal> {
-        let target = self.target.expr_target();
+        let target = self.target().expr_target();
         self.with_state_calls(text, ctx, renames, |text, renames| {
             if slot.is_optional() {
                 transpile_into_receiving(text, target, ctx, renames, slot)
@@ -19597,7 +19747,7 @@ impl Rewrites<'_> {
         ctx: &crate::forge::types::TypeCtx<'_>,
         renames: &HashMap<&str, &str>,
     ) -> Result<Receiving, Refusal> {
-        let target = self.target.expr_target();
+        let target = self.target().expr_target();
         self.with_state_calls(text, ctx, renames, |text, renames| {
             transpile_into_lent(text, target, ctx, renames)
         })
@@ -19612,7 +19762,7 @@ impl Rewrites<'_> {
         renames: &HashMap<&str, &str>,
         slot: InferredType,
     ) -> Result<Receiving, Refusal> {
-        let target = self.target.expr_target();
+        let target = self.target().expr_target();
         self.with_state_calls(text, ctx, renames, |text, renames| {
             transpile_into_receiving(text, target, ctx, renames, slot)
         })
@@ -19698,11 +19848,22 @@ pub struct CppTarget<'a> {
     /// document (`extern_unit::statechart_units`). `None` for a target that
     /// only spells ([`target_for`]) and for a machine generated with none.
     externs: Option<&'a crate::forge::extern_unit::ExternUnits>,
+    /// How the machine holds each place this target spells: in itself, or, for
+    /// the target of the places its deployment lets grow, in storage that grows
+    /// (docs/adr/0086, section 16.12).
+    held: crate::forge::composed_lowering::CppPlace<'a>,
+    /// The target of the places the machine's deployment lets grow, where it lets
+    /// any ([`StaticTarget::grown`]).
+    grown: Option<&'a CppTarget<'a>>,
 }
 
 /// The C++ target of a machine generated with no unit named by its path, and
 /// of every spelling asked of the lane outside a machine's generation.
-const CPP_TARGET: CppTarget<'static> = CppTarget { externs: None };
+const CPP_TARGET: CppTarget<'static> = CppTarget {
+    externs: None,
+    held: crate::forge::composed_lowering::CppPlace::IN_PLACE,
+    grown: None,
+};
 
 /// The name a C++ lambda binds the present value of an optional value to
 /// ([`StaticTarget::optional_map`], [`StaticTarget::wire_optional`]): a name no
@@ -19795,7 +19956,9 @@ impl CppTarget<'_> {
             let member = self.payload_accessor(&template.event);
             let copies: String = copies
                 .iter()
-                .map(|(id, value)| format!("    {member}.{id} = {value};\n"))
+                .map(|(id, value)| {
+                    format!("    {}\n", self.store(&format!("{member}.{id}"), value))
+                })
                 .collect();
             format!(
                 "{copies}    pendingPayloadTag_ = {machine}PayloadTag::{};\n",
@@ -19817,13 +19980,48 @@ impl CppTarget<'_> {
     /// records and answers the empty list, which the statement never writes.
     /// The algorithm's list is held to the algorithm's bound
     /// ([`crate::forge::composed_lowering::cpp_algorithm_list`]), and this one to
-    /// the variable's, as on every target whatever its lists do.
-    fn held_list(value: &str, capacity: u32) -> String {
-        use crate::forge::composed_lowering::{CPP_FORGE, CPP_MACHINE_STORAGE};
-        format!(
-            "{CPP_FORGE}::Checked::heldList<{capacity}, {CPP_MACHINE_STORAGE}>(\
-             sce_failure_, {value})"
-        )
+    /// the variable's, as on every target whatever its lists do. In a machine that
+    /// holds places of both storages it stays in the answer, held to the bound, until
+    /// the statement stores it where it stays ([`Self::store`]): a record of it is
+    /// one the machine holds in itself, whatever the variable's are.
+    fn held_list(&self, value: &str, capacity: u32) -> String {
+        use crate::forge::composed_lowering::CPP_FORGE;
+        if self.held.mixed() {
+            format!("{CPP_FORGE}::Checked::listWithin<{capacity}>(sce_failure_, {value})")
+        } else {
+            format!(
+                "{CPP_FORGE}::Checked::heldList<{capacity}, {}>(sce_failure_, {value})",
+                self.held.storage()
+            )
+        }
+    }
+
+    /// The statement that stores `value` in `place`, a place of the machine that holds
+    /// more than a scalar: its assignment, or, in a machine that holds places of both
+    /// storages, the runtime's `store` of a value held in either (docs/adr/0086,
+    /// section 16.12).
+    fn store(&self, place: &str, value: &str) -> String {
+        if self.held.mixed() {
+            format!(
+                "{}::store({place}, {value});",
+                crate::forge::composed_lowering::CPP_FORGE
+            )
+        } else {
+            self.assign(place, value)
+        }
+    }
+
+    /// The composed values this target spells, written into `carrier`.
+    fn composed<'m>(
+        &'m self,
+        machine: &'m str,
+        carrier: crate::forge::composed_lowering::CppCarrier,
+    ) -> crate::forge::composed_lowering::CppComposed<'m> {
+        crate::forge::composed_lowering::CppComposed {
+            machine,
+            carrier,
+            held: self.held,
+        }
     }
 
     /// `value` held in `ty`, the bounded type of the place it is written to,
@@ -20043,8 +20241,15 @@ impl StaticTarget for CppTarget<'_> {
     fn optional_none(&self, present: &str) -> Option<String> {
         Some(format!("{}()", self.optional_type(present)?))
     }
+    // A record or a union held in two types is lifted out of either of them.
     fn optional_some(&self, present: &str, value: &str) -> Option<String> {
-        Some(format!("{}({value})", self.optional_type(present)?))
+        let ty = self.optional_type(present)?;
+        Some(if self.held.is_twin(present) {
+            let forge = crate::forge::composed_lowering::CPP_FORGE;
+            format!("{forge}::stored<{ty}>({value})")
+        } else {
+            format!("{ty}({value})")
+        })
     }
     // The present value is bound by a lambda the runtime calls only where the
     // value is present (`SCE::Forge::mapPresent`); it captures the statement's
@@ -20105,10 +20310,47 @@ impl StaticTarget for CppTarget<'_> {
     fn assign_present_field(&self, target: &str, field: &str, value: &str) -> Option<String> {
         Some(format!("(*{target}).{field} = {value};"))
     }
+    fn grown(&self) -> Option<&dyn StaticTarget> {
+        self.grown.map(|grown| -> &dyn StaticTarget { grown })
+    }
+    // A value of more parts than a scalar is stored where the place stands, whichever
+    // storage holds it, in a machine that holds places of both ([`CppTarget::store`]).
+    fn write_whole(&self, place: HeldPlace<'_>, value: &str) -> Option<String> {
+        Some(match place {
+            HeldPlace::Place(place) => self.store(place, value),
+            HeldPlace::Field { record, field } => self.store(&format!("{record}.{field}"), value),
+            HeldPlace::PresentField { record, field } => {
+                self.store(&format!("(*{record}).{field}"), value)
+            }
+        })
+    }
+    fn assign_list(&self, target: &str, value: &str) -> String {
+        self.store(target, value)
+    }
+    fn assign_list_field(&self, target: &str, field: &str, value: &str) -> String {
+        self.store(&format!("{target}.{field}"), value)
+    }
+    // In such a machine a copy of what a place holds is stored from where it stands,
+    // with none of the place's type made beside it. In any other the two are one type,
+    // and the copy is the value the place is assigned.
+    fn assign_copy(&self, target: &str, source: &Held) -> Option<String> {
+        self.held.mixed().then(|| self.store(target, &source.text))
+    }
+    fn assign_field_copy(&self, target: &str, field: &str, source: &Held) -> Option<String> {
+        self.assign_copy(&format!("{target}.{field}"), source)
+    }
+    fn assign_present_field_copy(
+        &self,
+        target: &str,
+        field: &str,
+        source: &Held,
+    ) -> Option<String> {
+        self.assign_copy(&format!("(*{target}).{field}"), source)
+    }
     // The list the adapter answers, of the algorithm's bound, held in the
     // variable's `OwnedList` ([`CppTarget::held_list`]).
     fn state_list_within(&self, _adapter: &str, value: &str, capacity: u32) -> String {
-        Self::held_list(value, capacity)
+        self.held_list(value, capacity)
     }
     fn schema_import(&self, schema_name: &str) -> Option<String> {
         Some(self.unit_include(schema_name))
@@ -20229,6 +20471,18 @@ impl StaticTarget for CppTarget<'_> {
         let mut declarations = Vec::new();
         let mut prelude = String::new();
         let mut arguments = Vec::new();
+        // An argument of a type the machine declares twice, once for each storage, is
+        // taken in the one the place it is read from has (docs/adr/0086, section
+        // 16.12): the adapter is a template over it, and what it hands the algorithm
+        // is made field by field of either.
+        let mut either: Vec<String> = Vec::new();
+        let mut lent = |ty: &str, index: usize| -> Option<String> {
+            self.held.is_twin(ty).then(|| {
+                let parameter = format!("SceP{index}");
+                either.push(format!("typename {parameter}"));
+                parameter
+            })
+        };
         for (index, param) in spec.params.iter().enumerate() {
             let name = format!("p{index}");
             match param {
@@ -20303,7 +20557,8 @@ impl StaticTarget for CppTarget<'_> {
                             filters::to_event_variant(event.to_string())
                         )
                     } else {
-                        machine_record(alias)
+                        let machine = machine_record(alias);
+                        lent(&machine, index).unwrap_or(machine)
                     };
                     declarations.push(format!("const {held} &{name}"));
                     arguments.push(record_of(
@@ -20332,8 +20587,17 @@ impl StaticTarget for CppTarget<'_> {
                         // Asked once before it is bound, so a record this target
                         // cannot cross refuses the adapter.
                         present(CPP_PRESENT)?;
-                        declarations
-                            .push(format!("const {} &{name}", self.optional_type(&machine)?));
+                        // `null` is no place, and is absent in either type.
+                        let held = if *code == 'o' {
+                            lent(&machine, index)
+                        } else {
+                            None
+                        };
+                        let held = match held {
+                            Some(held) => held,
+                            None => self.optional_type(&machine)?,
+                        };
+                        declarations.push(format!("const {held} &{name}"));
                         arguments.push(self.optional_map(&name, &machine, &|held| {
                             Receiving::cannot_fail(present(held).unwrap_or_default())
                         })?);
@@ -20346,7 +20610,7 @@ impl StaticTarget for CppTarget<'_> {
                                 filters::to_event_variant(event.to_string())
                             )
                         } else {
-                            machine
+                            lent(&machine, index).unwrap_or(machine)
                         };
                         declarations.push(format!("const {held} &{name}"));
                         arguments.push(self.optional_some(&algorithm, &present(&name)?)?);
@@ -20378,11 +20642,14 @@ impl StaticTarget for CppTarget<'_> {
                     ..
                 } => {
                     use crate::forge::composed_lowering::CPP_FORGE;
-                    declarations.push(format!(
-                        "const {CPP_FORGE}::List<{}, {}> {name}",
-                        machine_record(alias),
-                        lent_list_bound(spec, index)
-                    ));
+                    let machine = machine_record(alias);
+                    declarations.push(match lent(&machine, index) {
+                        Some(held) => format!("const {held} &{name}"),
+                        None => format!(
+                            "const {CPP_FORGE}::List<{machine}, {}> {name}",
+                            lent_list_bound(spec, index)
+                        ),
+                    });
                     let algorithm = algorithm_record(alias)?;
                     prelude.push_str(&format!(
                         "    const auto a{index} = {};\n",
@@ -20412,8 +20679,17 @@ impl StaticTarget for CppTarget<'_> {
                         },
                     )?;
                     let unit = spec.algorithm_union(union)?;
-                    declarations.push(format!("const {machine} &{name}"));
-                    arguments.push(cpp_union_crossing(&machine, &unit, &name, &cases));
+                    match lent(&machine, index) {
+                        Some(held) => {
+                            declarations.push(format!("const {held} &{name}"));
+                            let held = format!("typename {held}");
+                            arguments.push(cpp_union_crossing(&held, &unit, &name, &cases));
+                        }
+                        None => {
+                            declarations.push(format!("const {machine} &{name}"));
+                            arguments.push(cpp_union_crossing(&machine, &unit, &name, &cases));
+                        }
+                    }
                 }
                 _ => return None,
             }
@@ -20423,14 +20699,7 @@ impl StaticTarget for CppTarget<'_> {
                 self.enum_type(spec.machine, &reference.alias)?
             }
             // The machine's own struct, which the adapter builds case by case.
-            StaticSlot::Union(union) => {
-                use crate::forge::composed_lowering::ComposedSpelling;
-                crate::forge::composed_lowering::CppComposed {
-                    machine: spec.machine,
-                    carrier: crate::forge::composed_lowering::CppCarrier::Json,
-                }
-                .union_type(&union.document)
-            }
+            StaticSlot::Union(union) => self.held.union(spec.machine, &union.document),
             StaticSlot::Scalar(ty) if plain_scalar(ty) => self.scalar_type(ty),
             // A text is answered in the type the algorithm returns it in, held in
             // the answer itself (docs/adr/0086, section 16.12).
@@ -20516,12 +20785,17 @@ impl StaticTarget for CppTarget<'_> {
             })
         };
         let call = format!("{}({})", spec.call, arguments.join(", "));
+        let template = if either.is_empty() {
+            String::new()
+        } else {
+            format!("template <{}>\n", either.join(", "))
+        };
         // A list of numbers is the machine's own type already, so the algorithm's
         // answer, its failure in it, is the adapter's, built where the caller
         // holds it and copied nowhere.
         if let (true, Some(StaticSlot::ScalarList(_))) = (spec.callee.may_fail, &value.ret) {
             return Some(format!(
-                "inline SCE::Forge::AlgorithmResult<{returned_type}> {}({}) {{\n{prelude}    return {call};\n}}",
+                "{template}inline SCE::Forge::AlgorithmResult<{returned_type}> {}({}) {{\n{prelude}    return {call};\n}}",
                 spec.name,
                 declarations.join(", ")
             ));
@@ -20529,14 +20803,14 @@ impl StaticTarget for CppTarget<'_> {
         Some(if spec.callee.may_fail {
             let result = format!("SCE::Forge::AlgorithmResult<{returned_type}>");
             format!(
-                "inline {result} {}({}) {{\n{prelude}    const auto r = {call};\n    if (!r.ok()) {{\n        return {result}::failure(r.error());\n    }}\n    return {result}::success({});\n}}",
+                "{template}inline {result} {}({}) {{\n{prelude}    const auto r = {call};\n    if (!r.ok()) {{\n        return {result}::failure(r.error());\n    }}\n    return {result}::success({});\n}}",
                 spec.name,
                 declarations.join(", "),
                 converted("r.value()")?
             )
         } else {
             format!(
-                "inline {returned_type} {}({}) {{\n{prelude}    const auto r = {call};\n    return {};\n}}",
+                "{template}inline {returned_type} {}({}) {{\n{prelude}    const auto r = {call};\n    return {};\n}}",
                 spec.name,
                 declarations.join(", "),
                 converted("r")?
@@ -20606,37 +20880,28 @@ impl StaticTarget for CppTarget<'_> {
     // One spelling of a record's type, whether a variable or a composed value
     // holds it.
     fn record_type(&self, machine: &str, alias: &str) -> String {
-        use crate::forge::composed_lowering::{ComposedSpelling, CppCarrier, CppComposed};
-        CppComposed {
-            machine,
-            carrier: CppCarrier::Json,
-        }
-        .record_type(alias)
+        self.held.record(machine, alias)
     }
     // The runtime's `EventPayloadValue` reads each constructor of a composed
     // payload, and its writers write the JSON the inject seam carries as the
     // event's `data` (docs/adr/0086, section 7.1, the C++ row).
     fn composed_spelling<'a>(
-        &self,
+        &'a self,
         machine: &'a str,
     ) -> Option<Box<dyn crate::forge::composed_lowering::ComposedSpelling + 'a>> {
-        Some(Box::new(crate::forge::composed_lowering::CppComposed {
-            machine,
-            carrier: crate::forge::composed_lowering::CppCarrier::Json,
-        }))
+        use crate::forge::composed_lowering::CppCarrier;
+        Some(Box::new(self.composed(machine, CppCarrier::Json)))
     }
     // The walks of `composed_spelling`, each writer writing the `ScriptValue`
     // every param of a `<send>` is held in (`wire_value`) until the engine's
     // `EventDataHelper::buildEventDataJson` writes them as one JSON object
     // (docs/adr/0086, section 5.3).
     fn composed_send_spelling<'a>(
-        &self,
+        &'a self,
         machine: &'a str,
     ) -> Option<Box<dyn crate::forge::composed_lowering::ComposedSpelling + 'a>> {
-        Some(Box::new(crate::forge::composed_lowering::CppComposed {
-            machine,
-            carrier: crate::forge::composed_lowering::CppCarrier::Wire,
-        }))
+        use crate::forge::composed_lowering::CppCarrier;
+        Some(Box::new(self.composed(machine, CppCarrier::Wire)))
     }
     // Plain data by the record rule: a struct of the schema's fields in the
     // schema's order, which a value is built from by position in that order
@@ -20657,12 +20922,8 @@ impl StaticTarget for CppTarget<'_> {
                 // variable of the same type is ([`Self::string_storage`]).
                 let present = match (field.sce_type.present_type(), field.max_size) {
                     (SceType::Enum(reference), _) => enum_types[&reference.alias].clone(),
-                    (SceType::String, Some(bound)) => {
-                        crate::forge::composed_lowering::cpp_text_type(bound)
-                    }
-                    (SceType::Bytes, Some(bound)) => {
-                        crate::forge::composed_lowering::cpp_bytes_type(bound)
-                    }
+                    (SceType::String, Some(bound)) => self.held.text(bound),
+                    (SceType::Bytes, Some(bound)) => self.held.bytes(bound),
                     (other, _) => crate::forge::generator::cpp_type(other).to_string(),
                 };
                 // An optional field is held in the optional type over its
@@ -20676,8 +20937,24 @@ impl StaticTarget for CppTarget<'_> {
                 format!("    {field_ty} {};\n", self.record_field(&field.id))
             })
             .collect();
+        let store = if self.held.is_twin(ty) {
+            let fields: Vec<String> = schema
+                .fields
+                .iter()
+                .map(|field| self.record_field(&field.id))
+                .collect();
+            format!(
+                "\n\n{}",
+                crate::forge::composed_lowering::cpp_record_store(
+                    ty,
+                    fields.iter().map(String::as_str)
+                )
+            )
+        } else {
+            String::new()
+        };
         format!(
-            "/// SCE Accepted Subset §2.15: a `record:{alias}` datamodel value.\nstruct {ty} {{\n{fields}}};"
+            "/// SCE Accepted Subset §2.15: a `record:{alias}` datamodel value.\nstruct {ty} {{\n{fields}}};{store}"
         )
     }
     // A machine's saved state is a unit of its own, which a deployment that does
@@ -20933,10 +21210,9 @@ impl StaticTarget for CppTarget<'_> {
     fn bounded_list(&self, elem: &SceType, capacity: Option<u32>) -> BoundedList {
         let capacity = capacity.expect("a list variable declares its bound where it is read");
         BoundedList {
-            ty: crate::forge::composed_lowering::cpp_bounded_list(
-                crate::forge::generator::cpp_type(elem),
-                capacity,
-            ),
+            ty: self
+                .held
+                .list(crate::forge::generator::cpp_type(elem), capacity),
             def: None,
             empty: self.list_empty(),
         }
@@ -20944,7 +21220,7 @@ impl StaticTarget for CppTarget<'_> {
     fn bounded_record_list(&self, record: &str, capacity: Option<u32>) -> BoundedList {
         let capacity = capacity.expect("a list variable declares its bound where it is read");
         BoundedList {
-            ty: crate::forge::composed_lowering::cpp_bounded_list(record, capacity),
+            ty: self.held.list(record, capacity),
             def: None,
             empty: self.list_empty(),
         }
@@ -20955,18 +21231,23 @@ impl StaticTarget for CppTarget<'_> {
     // any spelling (a literal, a `std::string`, a text of another bound) is
     // copied as the text it is.
     fn bounded_string(&self, value: &str, capacity: u32) -> String {
-        Self::held(
-            &crate::forge::composed_lowering::cpp_text_type(capacity),
-            value,
-        )
+        Self::held(&self.held.text(capacity), value)
+    }
+    fn bounded_string_in(&self, ty: &str, value: &str, _capacity: u32) -> String {
+        Self::held(ty, value)
+    }
+    // The slot is a member of the struct `seed` the template declares where the child
+    // starts (`invoke_methods.jinja2`), so its type is read off it.
+    fn seed_type(&self, variable: &str) -> Option<String> {
+        Some(format!(
+            "typename decltype(seed.{})::value_type",
+            self.field_name(variable)
+        ))
     }
     // ... and a byte string into the place's own `OwnedBytes`: a variable's,
     // a record's field, or one a payload carried, under that place's bound.
     fn bounded_bytes(&self, value: &str, capacity: u32) -> String {
-        Self::held(
-            &crate::forge::composed_lowering::cpp_bytes_type(capacity),
-            value,
-        )
+        Self::held(&self.held.bytes(capacity), value)
     }
     // ... and a text proven to fit (docs/adr/0133) through the runtime's
     // construction that records no failure, since none can happen.
@@ -20974,7 +21255,7 @@ impl StaticTarget for CppTarget<'_> {
         let forge = crate::forge::composed_lowering::CPP_FORGE;
         format!(
             "{forge}::Proven::held<{}>({value})",
-            crate::forge::composed_lowering::cpp_text_type(capacity)
+            self.held.text(capacity)
         )
     }
     // A literal whose length the compiler judges against the bound where it is
@@ -20989,9 +21270,9 @@ impl StaticTarget for CppTarget<'_> {
     ) -> Option<Result<String, String>> {
         let bytes = matches!(elem, SceType::Bytes);
         let ty = if bytes {
-            crate::forge::composed_lowering::cpp_bytes_type(bound)
+            self.held.bytes(bound)
         } else {
-            crate::forge::composed_lowering::cpp_text_type(bound)
+            self.held.text(bound)
         };
         Some(
             crate::forge::expr::cpp_literal_elements(written, bytes)
@@ -21014,7 +21295,7 @@ impl StaticTarget for CppTarget<'_> {
     // forge runtime's.
     fn string_storage(&self, capacity: u32, init: &str) -> Option<StringStorage> {
         Some(StringStorage {
-            ty: crate::forge::composed_lowering::cpp_text_type(capacity),
+            ty: self.held.text(capacity),
             def: String::new(),
             init: init.to_string(),
             view: crate::forge::composed_lowering::CPP_HELD_TEXT_VIEW.to_string(),
@@ -21024,7 +21305,7 @@ impl StaticTarget for CppTarget<'_> {
     // bound.
     fn bytes_storage(&self, capacity: u32, init: &str) -> Option<StringStorage> {
         Some(StringStorage {
-            ty: crate::forge::composed_lowering::cpp_bytes_type(capacity),
+            ty: self.held.bytes(capacity),
             def: String::new(),
             init: init.to_string(),
             view: crate::forge::composed_lowering::cpp_held_bytes_view(capacity),
@@ -21036,7 +21317,7 @@ impl StaticTarget for CppTarget<'_> {
     // An algorithm's list is the one it answers, of its own bound; the machine's
     // own is the `OwnedList` of its variable ([`CppTarget::held_list`]).
     fn list_within(&self, value: &str, capacity: u32, _symbol: &str, _elem: &SceType) -> String {
-        Self::held_list(value, capacity)
+        self.held_list(value, capacity)
     }
     // The count is the engine's the action is handed, and the id the engine's
     // own `std::string`, which the variable's `OwnedText` copies through its
@@ -21183,11 +21464,13 @@ impl StaticTarget for CppTarget<'_> {
         // The refusal, as a record of the standard refusal document.
         let (code_alias, _) = lift.refusal_code()?;
         let code_ty = self.enum_type(lift.machine, code_alias)?;
-        let refusal_ty = self.record_type(lift.machine, lift.refusal_alias);
-        // The record's path is held in the `OwnedText` of its bound
-        // (docs/adr/0086, section 7.4); the runtime holds every pointer to
-        // `path_bound` bytes, so the text fits.
-        let path_ty = crate::forge::composed_lowering::cpp_text_type(path_bound);
+        let refusal_ty = lift
+            .refusal_target
+            .record_type(lift.machine, lift.refusal_alias);
+        // The record's path is held in the text type of its bound the refusal's
+        // place holds it in (docs/adr/0086, sections 7.4 and 16.12); the runtime
+        // holds every pointer to `path_bound` bytes, so the text fits.
+        let path_ty = lift.refusal_target.string_storage(path_bound, "")?.ty;
         let path = format!("{path_ty}::make(sceRefusal.pointer()).value_or({path_ty}{{}})");
         let members = lift.refusal_members(
             self,
@@ -21205,8 +21488,8 @@ impl StaticTarget for CppTarget<'_> {
             "{{ {lifted_ty} sceLifted{{}}; const {COMMON}::EventPayloadRefusal sceRefusal = {call}; \
              if (sceRefusal.empty()) {{ {write} {absent} }} else {{ {refused} }} }}",
             write = self.assign(lift.location, &lifted),
-            absent = self.assign(lift.refusal, &self.optional_none(&refusal_ty)?),
-            refused = self.assign(
+            absent = self.store(lift.refusal, &self.optional_none(&refusal_ty)?),
+            refused = self.store(
                 lift.refusal,
                 &self.optional_some(&refusal_ty, &refusal_record)?
             ),
@@ -21230,12 +21513,22 @@ impl StaticTarget for CppTarget<'_> {
         overflow: &str,
         failed: &str,
     ) -> String {
+        // An element held in the other storage is stored where it stays in the list
+        // ([`Self::store`]).
+        let pushed = if self.held.mixed() {
+            format!(
+                "{target}.pushWritten([&sce_value](auto &sceElement) {{ {} }})",
+                self.store("sceElement", "sce_value")
+            )
+        } else {
+            format!("{target}.push(sce_value)")
+        };
         format!(
             "([&]() -> bool {{ [[maybe_unused]] SCE::Forge::AlgorithmFailure sce_failure_; \
              if ({target}.size() >= {capacity}) {{ {overflow} return true; }} \
              auto sce_value = {value}; \
              if (sce_failure_.failed()) {{ {failed} return true; }} \
-             if (!{target}.push(sce_value)) {{ {overflow} return true; }} return false; }})()"
+             if (!{pushed}) {{ {overflow} return true; }} return false; }})()"
         )
     }
     fn clear(&self, target: &str) -> String {
@@ -21856,7 +22149,7 @@ fn owns_a_buffer(schema: &EntrySchema) -> bool {
 /// Rewrite `model` — a clone the C++ backend renders — so every expression of
 /// a `sce-static` document is native C++.
 pub fn lower_cpp(model: &mut SCXMLModel, machine: &str) -> Result<StaticLowering, GenerateError> {
-    lower(model, machine, &CPP_TARGET)
+    lower_cpp_held(model, machine, None)
 }
 
 /// [`lower_cpp`] for a machine whose build names the units of `externs` by their
@@ -21866,13 +22159,29 @@ pub fn lower_cpp_naming(
     machine: &str,
     externs: &crate::forge::extern_unit::ExternUnits,
 ) -> Result<StaticLowering, GenerateError> {
-    lower(
-        model,
-        machine,
-        &CppTarget {
-            externs: Some(externs),
-        },
-    )
+    lower_cpp_held(model, machine, Some(externs))
+}
+
+/// The one lowering of a C++ machine: by the target of a machine that holds every
+/// place in itself, or, where its deployment lets some grow, by the two targets of
+/// one that holds places of both storages (docs/adr/0086, section 16.12).
+fn lower_cpp_held(
+    model: &mut SCXMLModel,
+    machine: &str,
+    externs: Option<&crate::forge::extern_unit::ExternUnits>,
+) -> Result<StaticLowering, GenerateError> {
+    let twins = crate::forge::composed_lowering::CppTwins::of(model, machine);
+    let grown = CppTarget {
+        externs,
+        held: twins.place(true),
+        grown: None,
+    };
+    let target = CppTarget {
+        externs,
+        held: twins.place(false),
+        grown: (!model.grown.is_empty()).then_some(&grown),
+    };
+    lower(model, machine, &target)
 }
 
 /// The check of each unit of `externs` that `imports`, the import lines of a
@@ -21886,6 +22195,7 @@ pub fn cpp_extern_checks(
 ) -> Vec<String> {
     let target = CppTarget {
         externs: Some(externs),
+        ..CPP_TARGET
     };
     externs
         .iter()
@@ -28787,7 +29097,7 @@ impl StaticTarget for CTarget {
     // One spelling for a read and a send: the writer writes the JSON a send
     // carries as it writes the JSON the inject seam carries.
     fn composed_send_spelling<'a>(
-        &self,
+        &'a self,
         machine: &'a str,
     ) -> Option<Box<dyn crate::forge::composed_lowering::ComposedSpelling + 'a>> {
         self.composed_spelling(machine)
@@ -34236,7 +34546,7 @@ fn payload_enum_reads(
 /// a list's bound is.
 fn execution_failure(rewrites: &Rewrites<'_>, construct: &str) -> String {
     if rewrites.raises_error {
-        rewrites.target.raise_execution_error(
+        rewrites.target().raise_execution_error(
             rewrites.machine,
             "expressionFailed",
             &format!("{construct}: an integer operation overflowed or failed"),
@@ -34375,7 +34685,7 @@ fn lower_snapshot_branch(
     renames: &HashMap<&str, &str>,
     rewrites: &Rewrites<'_>,
 ) -> Result<(), GenerateError> {
-    let target = rewrites.target;
+    let target = rewrites.target();
     let lang = target.name();
     let unspelled = |what: &str| {
         GenerateError::unsupported(format!(
@@ -34460,7 +34770,7 @@ fn received_composed(
 ) -> Result<Vec<(String, String)>, String> {
     use crate::forge::composed_lowering::{self as composed, RecordEnv};
     use crate::forge::value_type::ValueType;
-    let target = rewrites.target;
+    let target = rewrites.target();
     let binding = target.received_binding().ok_or_else(|| {
         "the statement taking the branch binds no value of the message to make the machine's \
          value from"
@@ -34515,17 +34825,12 @@ fn redirect_stores(
     if redirects.is_empty() {
         return Ok(Vec::new());
     }
-    let target = rewrites.target;
-    let binding = target.received_binding().ok_or_else(|| {
+    let binding = rewrites.target().received_binding().ok_or_else(|| {
         "the statement taking the branch binds no value of the message to read a part of"
             .to_string()
     })?;
-    let (Some(names), Some(spelling)) = (
-        rewrites.composed.as_ref(),
-        target.composed_spelling(rewrites.machine),
-    ) else {
-        return Err("it spells no composed value (docs/adr/0086, section 7.3)".to_string());
-    };
+    let unspelled = || "it spells no composed value (docs/adr/0086, section 7.3)".to_string();
+    let names = rewrites.composed.as_ref().ok_or_else(unspelled)?;
     let place = ctx
         .value_of(crate::forge::event_schema_check::EVENT_DATA_PATH)
         .ok_or_else(|| "`_event.data` names no record this build typed".to_string())?;
@@ -34538,6 +34843,11 @@ fn redirect_stores(
     let documents = held_enum_documents(rewrites);
     let mut stores = Vec::with_capacity(redirects.len());
     for redirect in redirects {
+        let _writing = rewrites.writing(&redirect.variable);
+        let target = rewrites.target();
+        let spelling = target
+            .composed_spelling(rewrites.machine)
+            .ok_or_else(unspelled)?;
         let path: Vec<UnitStep<'_>> = redirect
             .path
             .iter()
@@ -34612,7 +34922,7 @@ fn crossed_from_unit(
     rewrites: &Rewrites<'_>,
 ) -> Result<(), String> {
     use crate::forge::composed_lowering::{self as composed, RecordEnv};
-    let target = rewrites.target;
+    let target = rewrites.target();
     rewrites
         .composed_defs
         .borrow_mut()
@@ -34658,7 +34968,7 @@ fn test_template_args(
     renames: &HashMap<&str, &str>,
     rewrites: &Rewrites<'_>,
 ) -> Result<Vec<String>, GenerateError> {
-    let target = rewrites.target;
+    let target = rewrites.target();
     let lang = target.name();
     let unlowered = |arg: &str, why: String| {
         GenerateError::unsupported(format!("`{arg}` has no {lang} lowering: {why}"))
@@ -34715,7 +35025,7 @@ fn test_template_enum_imports(model: &SCXMLModel, rewrites: &Rewrites<'_>) -> BT
             rewrites
                 .held_enums
                 .get(&alias)
-                .and_then(|enum_model| rewrites.target.enum_import(&enum_model.name))
+                .and_then(|enum_model| rewrites.target().enum_import(&enum_model.name))
         })
         .collect()
 }
@@ -34796,7 +35106,7 @@ fn lower_delay_us(
     renames: &HashMap<&str, &str>,
     rewrites: &Rewrites<'_>,
 ) -> Result<(Receiving, bool), GenerateError> {
-    let target = rewrites.target;
+    let target = rewrites.target();
     let lang = target.name();
     let refused = |r: Refusal| {
         GenerateError::unsupported(format!("`{written}` has no {lang} lowering: {}", r.error))
@@ -34849,7 +35159,10 @@ fn lower_action(
     // (docs/adr/0175, D11). The blocks an `<if>` or a `<foreach>` nests run
     // after its own expressions are read, and open their own statements.
     ctx.open_statement();
-    let target = rewrites.target;
+    // What the statement writes is spelled by the target of the place it writes, and
+    // what a statement nested in it writes by that of its own.
+    let _writing = rewrites.writing(&action.location);
+    let target = rewrites.target();
     let lang = target.name();
     // What a statement writes lands in a place that owns it (a variable, a
     // record's field, a list's element), so a `string` is made owned on the way
@@ -35160,6 +35473,7 @@ fn lower_action(
             {
                 let slot = crate::forge::expr::infer_expr_type(&action.location, ctx)
                     .unwrap_or(InferredType::Unknown);
+                let whole = !crate::forge::composed_lowering::plain(&field.ty);
                 // A member written where it stands takes the value as it is,
                 // held to the member's bound there (docs/adr/0175, amendment of
                 // 2026-12-09).
@@ -35231,6 +35545,9 @@ fn lower_action(
                             Some(held) => target
                                 .write_held(HeldPlace::Place(place), v, held)
                                 .unwrap_or_else(|| target.assign(place, &held.bounded(target, v))),
+                            None if whole => target
+                                .write_whole(HeldPlace::Place(place), v)
+                                .unwrap_or_default(),
                             None => target.assign(place, v),
                         }
                     }
@@ -36233,7 +36550,7 @@ fn lower_action(
                     // ... and is handed the storage the target holds for the
                     // call, as one that returns a value is (docs/adr/0108, D4
                     // "Storage", [`StaticTarget::hand_call_storage`]).
-                    rewrites.target.hand_call_storage(
+                    rewrites.target().hand_call_storage(
                         rewrites.scope,
                         rewrites.machine,
                         &mut statement_ctx,
@@ -36697,6 +37014,10 @@ fn lower_action(
                 refusal: renames.get(refusal).copied().unwrap_or(refusal),
                 refusal_alias: &refusal_place.alias,
                 refusal_schema: &refusal_place.schema,
+                refusal_target: {
+                    let _writing = rewrites.writing(refusal);
+                    rewrites.target()
+                },
                 enums: &rewrites.held_enums,
             };
             action.native_code = target
@@ -37436,7 +37757,7 @@ fn lower_action(
 /// and a record that owns a buffer are lent where the map holds them.
 fn walk_copies(rewrites: &Rewrites<'_>, at: &crate::forge::value_path::Place) -> bool {
     use crate::forge::value_type::ValueType;
-    let target = rewrites.target;
+    let target = rewrites.target();
     match &at.ty {
         ValueType::Scalar(_) => true,
         ValueType::Record { alias } => rewrites.schemas.get(alias).is_some_and(|schema| {
@@ -37502,7 +37823,7 @@ impl EntryBinding {
         use crate::forge::type_ctx::LoopVariables;
         use crate::forge::value_path::Place;
         use crate::forge::value_type::ValueType;
-        let target = rewrites.target;
+        let target = rewrites.target();
         let record_of = |at: &Place| match &at.ty {
             ValueType::Record { alias } => Some(alias.clone()),
             ValueType::Scalar(_)
@@ -37669,7 +37990,7 @@ fn graph_vertex(
     rewrites: &Rewrites<'_>,
 ) -> Result<String, GenerateError> {
     use crate::forge::value_type::ValueType;
-    let lang = rewrites.target.name();
+    let lang = rewrites.target().name();
     let refused = |text: &str, refusal: Refusal| {
         GenerateError::unsupported(format!(
             "`{text}` has no {lang} lowering: {}",
@@ -37732,7 +38053,7 @@ fn lower_graph(
     rewrites: &Rewrites<'_>,
 ) -> Result<LoweredGraph, GenerateError> {
     use crate::forge::graph::{ENTRY_KEY, ENTRY_ROW, GRAPH_ELEMENT};
-    let target = rewrites.target;
+    let target = rewrites.target();
     let lang = target.name();
     let element = format!("<sce:{GRAPH_ELEMENT} id=\"{}\">", decl.id);
     let unlowered = |why: &str| GenerateError::unsupported(format!("{element}: {why}"));
@@ -37869,7 +38190,7 @@ fn lower_graph_statement(
     rewrites: &Rewrites<'_>,
 ) -> Result<bool, GenerateError> {
     use crate::forge::graph::ResultRole;
-    let target = rewrites.target;
+    let target = rewrites.target();
     let lang = target.name();
     let Some(statement) = action.graph_statement.clone() else {
         return Ok(false);
@@ -38029,7 +38350,7 @@ fn lower_map_foreach(
 ) -> Result<bool, GenerateError> {
     use crate::forge::value_path::Place;
     use crate::forge::value_type::ValueType;
-    let target = rewrites.target;
+    let target = rewrites.target();
     let lang = target.name();
     let construct = format!("<foreach array=\"{map}\">");
     let place = crate::forge::expr::written_place(map)
@@ -38212,7 +38533,7 @@ fn map_walk_unit_reads(
     at: &crate::forge::value_path::Place,
 ) -> Vec<(String, String)> {
     use crate::forge::value_type::ValueType;
-    let target = rewrites.target;
+    let target = rewrites.target();
     let Some(unit) = ctx.map_units.of_value(&at.ty) else {
         return Vec::new();
     };
@@ -38306,7 +38627,7 @@ fn walked_place(
     renames: &HashMap<&str, &str>,
     rewrites: &Rewrites<'_>,
 ) -> Result<WalkedList, GenerateError> {
-    let target = rewrites.target;
+    let target = rewrites.target();
     let lang = target.name();
     let refused =
         |why: String| GenerateError::unsupported(format!("<foreach array=\"{list}\">{why}"));
@@ -38540,7 +38861,7 @@ fn whole_call_into_place(written: &str, rewrites: &Rewrites<'_>) -> bool {
 /// fail. The one copy a whole composed value is written into a place by, a list
 /// variable ([`whole_list_copy`]) and a field of a record variable
 /// ([`composed_field_copy`]) alike. A copy of the place's very type is answered
-/// with the reference a target that writes it where the place stands reads
+/// with the value a target that writes it where the place stands reads
 /// ([`write_copy`]), but for a value read out of the place it is written to.
 ///
 /// Refused by name, `what` naming the value, for a target that spells no composed
@@ -38559,7 +38880,7 @@ fn place_copy(
 ) -> Result<crate::forge::composed_lowering::Copied, GenerateError> {
     use crate::forge::composed_lowering as composed;
     let location = action.location.trim();
-    let target = rewrites.target;
+    let target = rewrites.target();
     let lang = target.name();
     let refused = |why: String| {
         GenerateError::unsupported(format!(
@@ -38625,7 +38946,7 @@ fn record_field_copy(
     let Some((path, from)) = record_field_place(ctx, written) else {
         return Ok(None);
     };
-    let target = rewrites.target;
+    let target = rewrites.target();
     let refused = |why: String| {
         GenerateError::unsupported(format!("{construct} of `{}`: {why}", written.trim()))
     };
@@ -38696,8 +39017,8 @@ impl WholeKind {
 /// record variable whose schema holds a composition, takes whole
 /// ([`whole_composed_copy`]).
 struct WholeCopy {
-    /// The copy, an expression of the variable's own type, with the reference
-    /// a copy written where the variable stands reads ([`write_copy`]).
+    /// The copy, an expression of the variable's own type, with the value a
+    /// copy written where the variable stands reads ([`write_copy`]).
     copied: crate::forge::composed_lowering::Copied,
     /// The variable's type, where the copy reads a list's element at an index,
     /// which fails for an index outside the list (docs/adr/0099, section 5.3):
@@ -38791,7 +39112,7 @@ fn whole_composed_copy(
             return Ok(None);
         }
     }
-    let target = rewrites.target;
+    let target = rewrites.target();
     let noun = kind.noun();
     let refused = |why: String| {
         GenerateError::unsupported(format!(
@@ -38962,7 +39283,7 @@ fn union_field_place(
     let Some((union, _)) = crate::forge::value_path::union_of(ctx.value_scope, &place) else {
         return Ok(None);
     };
-    let target = rewrites.target;
+    let target = rewrites.target();
     let refused = |why: String| {
         GenerateError::unsupported(format!(
             "<assign location=\"{location}\">: {why} (docs/adr/0092, section 6.1 item 6)"
@@ -39036,8 +39357,7 @@ fn place_text(
     renames: &HashMap<&str, &str>,
     target: &dyn StaticTarget,
     spelling: &dyn crate::forge::composed_lowering::ComposedSpelling,
-) -> Result<crate::forge::composed_lowering::Held, String> {
-    use crate::forge::composed_lowering::Held;
+) -> Result<Held, String> {
     use crate::forge::value_type::ValueType;
     let payload = crate::forge::event_schema_check::EVENT_DATA_PATH;
     let (base, root, rest) = match path.strip_prefix(payload) {
@@ -39114,7 +39434,7 @@ fn optional_whole_value(
     rewrites: &Rewrites<'_>,
     construct: &str,
 ) -> Result<Receiving, GenerateError> {
-    let target = rewrites.target;
+    let target = rewrites.target();
     let lang = target.name();
     // A present text is held to the place's bound, so it is lowered as a
     // bounded place takes it ([`Rewrites::bounded_value`]).
@@ -39133,9 +39453,7 @@ fn optional_whole_value(
         (SceType::Bytes, Some(bound)) => {
             target.record_bytes_runtime(bound, &target.bounded_bytes(value, bound))
         }
-        (_, Some(bound)) => {
-            target.record_string_runtime(bound, &target.bounded_string(value, bound))
-        }
+        (_, Some(bound)) => target.bounded_string_in(&place.present, value, bound),
         (_, None) => value.to_string(),
     };
     if is_null_literal(expr) {
@@ -39201,7 +39519,7 @@ fn lower_optional_assign(
     renames: &HashMap<&str, &str>,
     rewrites: &Rewrites<'_>,
 ) -> Result<(), GenerateError> {
-    let target = rewrites.target;
+    let target = rewrites.target();
     let location = action.location.trim().to_string();
     let construct = format!("<assign location='{location}'>");
     let optional = InferredType::Optional(crate::forge::types::OptionalElem::of(&place.elem));
@@ -39255,7 +39573,7 @@ fn lower_optional_record_assign(
     renames: &HashMap<&str, &str>,
     rewrites: &Rewrites<'_>,
 ) -> Result<(), GenerateError> {
-    let target = rewrites.target;
+    let target = rewrites.target();
     let lang = target.name();
     let location = action.location.trim().to_string();
     let construct = format!("<assign location='{location}'>");
@@ -39360,7 +39678,11 @@ fn lower_optional_record_assign(
         .get(location.as_str())
         .copied()
         .unwrap_or(location.as_str());
-    let write = |v: &str| target.assign(name, v);
+    let write = |v: &str| {
+        target
+            .write_whole(HeldPlace::Place(name), v)
+            .unwrap_or_default()
+    };
     let optional_ty = target.optional_type(&place.present).unwrap_or_default();
     (action.native_code, action.native_fails) = if value.can_fail {
         (
@@ -39416,12 +39738,12 @@ fn lower_element_fields(
         return Err(GenerateError::unsupported(format!(
             "`{record} = {list}[{index}]`: some fields of the record are copied by a statement \
              that can fail and some by one that cannot, which {} has no way to run in order",
-            rewrites.target.name()
+            rewrites.target().name()
         )));
     }
     let can_fail = fails.first().copied().unwrap_or(false);
     action.native_code = if can_fail {
-        rewrites.target.in_sequence(&statements)
+        rewrites.target().in_sequence(&statements)
     } else {
         statements.join("\n")
     };
@@ -39662,7 +39984,7 @@ fn lower_wire_value(
     if param.is_static_literal || written.trim().is_empty() {
         return Ok(None);
     }
-    let target = rewrites.target;
+    let target = rewrites.target();
     let lang = target.name();
     // What the author wrote, and where: a `<param>` and its value, or the
     // `<content expr>` whose record holds the pair as a field, never a param the
@@ -39688,7 +40010,7 @@ fn lower_wire_value(
             fails: composed.fails,
             json: place_measure
                 .unwrap_or_else(|| unbounded_value(written, "names no place a type bounds")),
-            writes: rewrites.target.composed_param_writes(),
+            writes: rewrites.target().composed_param_writes(),
             send_least: composed.least,
             send_held: composed.held,
         }));
@@ -39937,7 +40259,7 @@ fn composed_wire_value(
     else {
         return Ok(None);
     };
-    let target = rewrites.target;
+    let target = rewrites.target();
     let lang = target.name();
     let at = param.location();
     let refused = |why: String| {
@@ -40198,7 +40520,7 @@ fn literal_text_as_bytes(
     if param.static_value.is_ascii() {
         return Ok(());
     }
-    let target = rewrites.target;
+    let target = rewrites.target();
     if target.lowers_host_action_arguments() {
         let view = crate::forge::static_datamodel::WireParam::of_param(param);
         let refused = |why: String| {
@@ -40241,10 +40563,10 @@ fn note_content_record<'p>(
     pairs: impl Iterator<Item = (&'p str, &'p str)>,
     rewrites: &Rewrites<'_>,
 ) {
-    if !rewrites.target.lowers_host_action_arguments() {
+    if !rewrites.target().lowers_host_action_arguments() {
         return;
     }
-    let Some(composed) = rewrites.target.composed_send_spelling(rewrites.machine) else {
+    let Some(composed) = rewrites.target().composed_send_spelling(rewrites.machine) else {
         return;
     };
     let fields: Vec<(String, String)> = pairs
@@ -40269,7 +40591,7 @@ fn composed_writes_unlowered(
         return Err(GenerateError::unsupported(format!(
             "{construct}: a composed value carried there has no {} lowering yet; a <send>'s \
              <param> carries one (docs/adr/0086, section 7.3)",
-            rewrites.target.name()
+            rewrites.target().name()
         )));
     }
     Ok(())
@@ -40289,7 +40611,7 @@ fn lower_host_request_strings(
     renames: &HashMap<&str, &str>,
     rewrites: &Rewrites<'_>,
 ) -> Result<(), GenerateError> {
-    let target = rewrites.target;
+    let target = rewrites.target();
     let lang = target.name();
     let lower = |written: &str,
                  attribute: &str,
@@ -40344,7 +40666,7 @@ fn lower_invoke_idlocation(
     if location.is_empty() {
         return Ok(());
     }
-    let target = rewrites.target;
+    let target = rewrites.target();
     let Some(id) = target.generated_invoke_id() else {
         return Err(GenerateError::unsupported(format!(
             "an <invoke idlocation> under datamodel=\"sce-static\" has no {} lowering yet",
@@ -40377,7 +40699,7 @@ fn lower_mesh_request(
     renames: &HashMap<&str, &str>,
     rewrites: &Rewrites<'_>,
 ) -> Result<(), GenerateError> {
-    let target = rewrites.target;
+    let target = rewrites.target();
     if let crate::model::MeshRpcTarget::SrcExpr { srcexpr } = &info.target {
         let lang = target.name();
         let value = rewrites
@@ -40478,7 +40800,7 @@ fn lower_child_argument(
     renames: &HashMap<&str, &str>,
     rewrites: &Rewrites<'_>,
 ) -> Result<(), GenerateError> {
-    let target = rewrites.target;
+    let target = rewrites.target();
     let lang = target.name();
     let (written, spelling) = if param.expr.trim().is_empty() {
         (param.location.clone(), param.location_spelling.clone())
@@ -40509,7 +40831,9 @@ fn lower_child_argument(
             .flatten();
         let place = OptionalPlace {
             elem: elem.clone(),
-            present: optional_present(target, rewrites.machine, elem, bound),
+            present: bound
+                .and_then(|_| target.seed_type(&param.name))
+                .unwrap_or_else(|| optional_present(target, rewrites.machine, elem, bound)),
             bound,
         };
         let construct = format!("<param name=\"{}\"> `{written}`", param.name);
@@ -40543,7 +40867,13 @@ fn lower_child_argument(
     // would be (§scxml-4.9): past it the value fails as any other does, is
     // left out, and the child starts with the one its `<data>` gave it.
     let (seed, fails) = match (held, variable.and_then(|v| v.capacity())) {
-        (SceType::String, Some(capacity)) => (target.bounded_string(&value.text, capacity), true),
+        (SceType::String, Some(capacity)) => (
+            match target.seed_type(&param.name) {
+                Some(ty) => target.bounded_string_in(&ty, &value.text, capacity),
+                None => target.bounded_string(&value.text, capacity),
+            },
+            true,
+        ),
         _ => (value.text, value.can_fail),
     };
     // Where the value is written, for a backend that runs the document's own
@@ -40575,7 +40905,7 @@ fn lower_hybrid_invoke(
     renames: &HashMap<&str, &str>,
     rewrites: &Rewrites<'_>,
 ) -> Result<(), GenerateError> {
-    let target = rewrites.target;
+    let target = rewrites.target();
     let lang = target.name();
     if !target.lowers_hybrid_invoke() {
         return Err(GenerateError::unsupported(format!(
@@ -40633,7 +40963,7 @@ fn lower_nested(
     renames: &HashMap<&str, &str>,
     rewrites: &Rewrites<'_>,
 ) -> Result<bool, GenerateError> {
-    let target = rewrites.target;
+    let target = rewrites.target();
     let mut reads_payload = false;
     // Each condition of an `<if>` chain is read where every earlier one is
     // false, each block where its own is true besides, and the `<else>` where

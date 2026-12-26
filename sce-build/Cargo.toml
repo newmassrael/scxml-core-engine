@@ -2269,6 +2269,14 @@ name = "a_cpp_schema_unit_is_held_in_the_storage_its_holder_names"
 path = "tests/a_cpp_schema_unit_is_held_in_the_storage_its_holder_names.rs"
 required-features = ["cli"]
 
+# A deployment lets single variables and payloads of a C++ machine grow
+# (docs/adr/0086, section 16.12). It runs `sce-codegen` over a set of machines, so it
+# carries the `cli` gate.
+[[test]]
+name = "a_deployment_lets_single_places_of_a_cpp_machine_grow"
+path = "tests/a_deployment_lets_single_places_of_a_cpp_machine_grow.rs"
+required-features = ["cli"]
+
 # A Swift machine reads a composed payload at any depth and sends a composed
 # value by its name, as the Rust, Kotlin, Go, Python and C++ machines do
 # (docs/adr/0086, sections 5.2 and 6). It runs `sce-codegen`, so it carries the

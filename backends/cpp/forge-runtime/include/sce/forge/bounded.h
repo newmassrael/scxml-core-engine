@@ -71,12 +71,29 @@ inline constexpr std::size_t kUnbounded = SIZE_MAX;
 
 template <typename L, std::size_t Max, std::size_t Min = 0> class Bounded;
 
+/// Store in `to`, a place of a machine, the value `from` holds, held in either
+/// storage: defined below, once both are.
+template <typename To, typename From> void store(To &to, const From &from);
+
 namespace Detail {
 
 /// Whether `T` is a `Bounded`.
 template <typename T> struct IsBounded : std::false_type {};
 
 template <typename L, std::size_t Max, std::size_t Min> struct IsBounded<Bounded<L, Max, Min>> : std::true_type {};
+
+/// Whether `T` is a `std::optional` of something.
+template <typename T> struct IsOptional : std::false_type {};
+
+template <typename T> struct IsOptional<std::optional<T>> : std::true_type {};
+
+/// Whether a list `L` and a list `L2` hold the values of one type of a machine in
+/// two storages: elements of two class types, a record's of either storage, which
+/// `store` takes one of into the other. A text and a byte string are no such pair.
+template <typename L, typename L2>
+struct HoldInTwoStorages : std::bool_constant<!std::is_same<typename L::value_type, typename L2::value_type>::value &&
+                                              std::is_class<typename L::value_type>::value &&
+                                              std::is_class<typename L2::value_type>::value> {};
 
 /// Whether `L` makes a list of `n` copies of a value: a list that owns its
 /// elements, which can then hold the fewest a lower bound admits. The count is
@@ -194,10 +211,10 @@ struct IsBoundedWithin<Bounded<L, Max2, Min2>, Max, Min> : WithinBounds<Max, Min
 /// a function that takes a `const std::vector<T> &` handed a grown list, a
 /// `std::string` made of a grown text. Only a list that owns its elements is
 /// lent so; a view converts to another view by its constructor, and what reads a
-/// place of either storage takes a view of it. The conversion is a base's and not a member template of
-/// `Bounded`, since a conversion function template that yields a reference
-/// is not deduced where a `std::string` is copy-initialized from it by every
-/// compiler: GCC refuses `std::string s = text;` through one.
+/// place of either storage takes a view of it. The conversion is a base's and not
+/// a member template of `Bounded`, since a conversion function template that
+/// yields a reference is not deduced where a `std::string` is copy-initialized
+/// from it by every compiler: GCC refuses `std::string s = text;` through one.
 template <typename Derived, typename L, bool Lends> class LendsItsList {};
 
 template <typename Derived, typename L> class LendsItsList<Derived, L, true> {
@@ -402,13 +419,7 @@ public:
         if (size() >= Max) {
             return false;
         }
-        if constexpr (Detail::IsInlineList<L>::value) {
-            return list_.pushWritten(std::forward<F>(write));
-        } else {
-            list_.emplace_back();
-            std::forward<F>(write)(list_.back());
-            return true;
-        }
+        return appendWritten(std::forward<F>(write));
     }
 
     /// Append every element of `elements`, each taken as an element of the list,
@@ -516,6 +527,20 @@ public:
         }
     }
 
+    /// ... of a list whose elements are held in the other storage, each stored
+    /// where it stays (`store`), with none made on the way.
+    template <typename L2, std::size_t Max2, std::size_t Min2, typename M = L,
+              std::enable_if_t<Detail::WithinBounds<Max, Min, Max2, Min2>::value && Detail::MakesCopies<M>::value &&
+                                   Detail::HoldInTwoStorages<M, L2>::value,
+                               int> = 0>
+    void hold(const Bounded<L2, Max2, Min2> &other) {
+        list_.clear();
+        for (const auto &element : other) {
+            // The bounds of `other` say that there is room for each.
+            static_cast<void>(appendWritten([&element](value_type &held) { Forge::store(held, element); }));
+        }
+    }
+
     /// Hold no element: what a machine's `<sce:clear>` does to a list, which
     /// then takes up to `Max` elements again. Only a list whose bounds admit
     /// none has it.
@@ -548,6 +573,18 @@ private:
 
     constexpr Bounded(Checked, L list) noexcept(std::is_nothrow_move_constructible<L>::value)
         : list_(std::move(list)) {}
+
+    /// Append an element that `write` writes where it stays, in a list that has
+    /// room for one, and answer whether it had.
+    template <typename F> bool appendWritten(F &&write) {
+        if constexpr (Detail::IsInlineList<L>::value) {
+            return list_.pushWritten(std::forward<F>(write));
+        } else {
+            list_.emplace_back();
+            std::forward<F>(write)(list_.back());
+            return true;
+        }
+    }
 
     /// Whether `list` lies within the bounds, and is well-formed UTF-8 where it
     /// is a text.
@@ -687,8 +724,9 @@ OwnedList<T, Max, Storage> widenedMap(const Bounded<L, Max, Min> &from, F &&map)
 
 /// A walk of a list as it stood when the walk began, with the position of each
 /// element, counted from zero: what a machine's `<foreach>` that names the
-/// position walks, where a statement of its body writes the list it walks. It holds its own copy of the list, in the
-/// storage the list has, so nothing the body writes moves it. A list the body writes no part of is walked where it is
+/// position walks, where a statement of its body writes the list it walks. It
+/// holds its own copy of the list, in the storage the list has, so nothing the
+/// body writes moves it. A list the body writes no part of is walked where it is
 /// held, and needs none.
 template <typename L> class ListWalk {
 public:
@@ -748,6 +786,56 @@ auto grown(const std::optional<T> &value) -> std::optional<std::decay_t<decltype
         return std::nullopt;
     }
     return std::decay_t<decltype(grown(std::declval<const T &>()))>(grown(*value));
+}
+
+// A machine whose deployment lets a place grow holds that place in the storage
+// that grows and every other in place (docs/adr/0086, section 16.12), so a value
+// may be held in one and written to the other. The two are types of one value at
+// one bound, or at a wider one of the place's.
+
+/// Store in `to`, a place of a machine, the value `from` holds, a value of the
+/// place's type held in either storage, whose bounds lie within the place's: every
+/// text, byte string and list is copied to where it stays, at every depth, with
+/// none made on the way, and what `to` held before is held no more. An optional
+/// place takes a value that may be absent, a present one, and `std::nullopt`. A
+/// record and a union are the machine's own types, one for each storage, and it
+/// declares beside each the `sceStore` that takes the other, found by the type of
+/// `to`. `from` is no part of `to`, nor `to` of `from`.
+template <typename To, typename From> void store(To &to, const From &from) {
+    if constexpr (std::is_same<To, From>::value) {
+        to = from;
+    } else if constexpr (Detail::IsBounded<To>::value) {
+        to.hold(from);
+    } else if constexpr (std::is_same<From, std::nullopt_t>::value) {
+        to.reset();
+    } else if constexpr (Detail::IsOptional<From>::value) {
+        if (from.has_value()) {
+            Forge::store(to, *from);
+        } else {
+            to.reset();
+        }
+    } else if constexpr (Detail::IsOptional<To>::value) {
+        Forge::store(to.has_value() ? *to : to.emplace(), from);
+    } else if constexpr (std::is_assignable<To &, const From &>::value) {
+        to = from;
+    } else {
+        sceStore(to, from);
+    }
+}
+
+/// ... a value of the place's very type that nothing else holds, handed over: what
+/// it allocated is the place's.
+template <typename To> void store(To &to, To &&from) {
+    to = std::move(from);
+}
+
+/// `from`, a value held in either storage, as a `To` made by `store`: what a
+/// machine writes where an expression is to be of the type a place of the other
+/// storage has.
+template <typename To, typename From> To stored(const From &from) {
+    To to{};
+    Forge::store(to, from);
+    return to;
 }
 
 /// Two lists of one count (docs/adr/0065 §6 R5): a codec that writes one number

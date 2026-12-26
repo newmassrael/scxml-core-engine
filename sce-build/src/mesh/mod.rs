@@ -16,6 +16,7 @@ pub mod codegen;
 pub mod deploy;
 pub mod deploy_config;
 pub mod deploy_marks;
+pub mod deploy_storage;
 pub mod distributability;
 pub mod error;
 pub mod external;

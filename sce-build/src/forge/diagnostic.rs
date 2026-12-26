@@ -4196,6 +4196,11 @@ pub enum DiagnosticCode {
     /// or a file for a machine that reads none.
     #[serde(rename = "mesh/deploy-config-invalid")]
     MeshDeployConfigInvalid,
+    /// A storage a machine's deployment names for a place of it that the machine
+    /// cannot follow (docs/adr/0086, sections 16.1 and 16.12): no such place, or
+    /// `grown` on a platform whose machines allocate nothing.
+    #[serde(rename = "mesh/deploy-storage-invalid")]
+    MeshDeployStorageInvalid,
     #[serde(rename = "mesh/deploy-invalid-retry-policy")]
     MeshDeployInvalidRetryPolicy,
     #[serde(rename = "mesh/deploy-invalid-auth-policy")]
@@ -5876,6 +5881,7 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         MeshDeployConfigMissing,
         MeshDeployConfigUnknown,
         MeshDeployConfigInvalid,
+        MeshDeployStorageInvalid,
         MeshDeployInvalidReceipt,
         MeshDeployReceiptWithoutPersistence,
         // ADR 0182, D1: a store binding that cannot join its two machines
@@ -6990,6 +6996,9 @@ impl DiagnosticCode {
                 Some("ADR 0109 D12")
             }
 
+            // ── Where a machine keeps one place (docs/adr/0086, 16.12) ──
+            MeshDeployStorageInvalid => Some("ADR 0086 §16.12"),
+
             // ── An open set of instances (docs/adr/0113, D2 and D7) ──
             MeshDeployInvalidInstances | MeshCodegenOpenInstancesUnsupported => Some("ADR 0113 D7"),
             MeshTopologyOpenMachineNamedLiterally => Some("ADR 0113 D2"),
@@ -8051,6 +8060,7 @@ impl DiagnosticCode {
             | MeshDeployConfigMissing
             | MeshDeployConfigUnknown
             | MeshDeployConfigInvalid
+            | MeshDeployStorageInvalid
             | MeshDeployInvalidReceipt
             | MeshDeployReceiptWithoutPersistence
             | MeshDeployInvalidStoreBinding
@@ -8950,6 +8960,7 @@ impl DiagnosticCode {
             MeshDeployConfigMissing => "mesh/deploy-config-missing",
             MeshDeployConfigUnknown => "mesh/deploy-config-unknown",
             MeshDeployConfigInvalid => "mesh/deploy-config-invalid",
+            MeshDeployStorageInvalid => "mesh/deploy-storage-invalid",
             MeshDeployInvalidRetryPolicy => "mesh/deploy-invalid-retry-policy",
             MeshDeployInvalidAuthPolicy => "mesh/deploy-invalid-auth-policy",
             MeshDeployDiscoveryNotSupported => "mesh/deploy-discovery-not-supported",
@@ -25500,6 +25511,23 @@ mod tests {
                 r#"{"v":1,"id":"fnv1a:9b47b798a4e78ba3","code":"mesh/deploy-config-invalid","stage":"mesh-deploy","spec":"ADR 0109 D12","message":"machine 'calendar': `config` at '/limits/max_rows': is -1, below the least uint32 (0).","actual":"config/limits/max_rows"}"#,
             ),
             (
+                // docs/adr/0086, section 16.12: a storage named for a place the
+                // machine's document has none of, beside `label`, named: `rows` is
+                // the name the key can become.
+                "mesh/deploy-storage-invalid",
+                DeployError::StorageInvalid {
+                    machine: "calendar".into(),
+                    section: crate::mesh::error::StorageSection::Variables,
+                    place: "rowz".into(),
+                    fault: crate::mesh::error::StorageFault::NoPlace {
+                        declared: vec!["rows".into(), "label".into()],
+                        candidates: vec!["rows".into()],
+                    },
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:ba992f2e47a65fc3","code":"mesh/deploy-storage-invalid","stage":"mesh-deploy","spec":"ADR 0086 §16.12","message":"machine 'calendar': `variables.rowz.storage` names no variable of the machine's document that holds a text, a byte string or a list (those that do: `rows`, `label`), so there is nothing whose storage it chooses. Name one that does, or remove the key.","actual":"rowz","fix":{"kind":"replace_one_of","candidates":["rows"]}}"#,
+            ),
+            (
                 "mesh/deploy-invalid-retry-policy",
                 DeployError::InvalidRetryPolicy {
                     machine: "throttle".into(),
@@ -27834,6 +27862,9 @@ mod tests {
             // The values a machine's document declares that its `config:`
             // does not give yet: a closed set the unknown key names one of.
             | MeshDeployConfigUnknown
+            // The places of a machine's document whose storage its deployment
+            // does not name yet, or the one storage its platform keeps.
+            | MeshDeployStorageInvalid
             | MeshTopologyMachineNotFound
             | MeshTopologySubscriptionSourceUnbound
             | MeshCodegenUnsupportedLanguage
@@ -30750,6 +30781,7 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | MeshDeployConfigMissing
             | MeshDeployConfigUnknown
             | MeshDeployConfigInvalid
+            | MeshDeployStorageInvalid
             | MeshDeployInvalidReceipt
             | MeshDeployReceiptWithoutPersistence
             | MeshDeployInvalidStoreBinding
