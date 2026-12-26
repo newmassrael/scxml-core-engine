@@ -50,7 +50,8 @@
 //! machine to that. With the machine's document in hand,
 //! a byte string written as a text, and `{"hex": ...}` where the machine declares no
 //! byte string, are found at their place. A record whose one field is named `hex`
-//! could not be told from a byte string, so a scenario states none.
+//! could not be told from a byte string, so a scenario states none, and no object of
+//! that one member inside a JSON object of no schema either.
 //!
 //! # The deployment
 //!
@@ -995,10 +996,19 @@ pub enum Holds {
         tag: String,
         cases: BTreeMap<String, Holds>,
     },
+    /// A JSON object of no schema (docs/adr/0163, "Amendment (2026-12-25)", A1),
+    /// never absent: an object, each member of it [`Self::Json`].
+    JsonObject,
+    /// A value inside a [`Self::JsonObject`], at any depth of it: any JSON value,
+    /// `null` among them, since no type says what stands there.
+    Json,
 }
 
 /// What a union's tag holds: a value of its enum, never absent.
 static TAG: Holds = Holds::Present;
+
+/// What a member of a JSON object of no schema holds, and all below it.
+static INSIDE: Holds = Holds::Json;
 
 /// A type whose place [`Holds`] cannot read: an alias the scope the type is
 /// read in does not hold. The parser reads every import of a document it reads
@@ -1078,10 +1088,8 @@ impl Holds {
             ValueType::Scalar(_)
             | ValueType::Text { .. }
             | ValueType::Regexp { .. }
-            | ValueType::Decimal(_)
-            // docs/adr/0163, "Amendment (2026-12-25)", A6: the object itself,
-            // whose members no type names, so nothing under it is judged.
-            | ValueType::JsonObject(_) => Self::Present,
+            | ValueType::Decimal(_) => Self::Present,
+            ValueType::JsonObject(_) => Self::JsonObject,
             ValueType::Bytes { .. } => Self::Bytes,
             ValueType::Optional { elem } => Self::Optional(Box::new(Self::of_type(elem, scope)?)),
             ValueType::List { elem, .. } => Self::List(Box::new(Self::of_type(elem, scope)?)),
@@ -1195,9 +1203,9 @@ impl Holds {
                 AlgorithmValueType::Scalar(_)
                 | AlgorithmValueType::Text { .. }
                 | AlgorithmValueType::Regexp { .. }
-                | AlgorithmValueType::Decimal(_)
-                | AlgorithmValueType::JsonObject(_),
+                | AlgorithmValueType::Decimal(_),
             ) => Self::Present,
+            Some(AlgorithmValueType::JsonObject(_)) => Self::JsonObject,
             Some(AlgorithmValueType::Bytes { .. }) => Self::Bytes,
             Some(AlgorithmValueType::List { elem, .. }) => match elem.record_alias() {
                 Some(alias) => Self::List(Box::new(record(alias)?)),
@@ -1221,6 +1229,7 @@ impl Holds {
                 Self::Optional(Box::new(match &**elem {
                     AlgorithmValueType::Union { alias } => union(alias)?,
                     AlgorithmValueType::Bytes { .. } => Self::Bytes,
+                    AlgorithmValueType::JsonObject(_) => Self::JsonObject,
                     other @ (AlgorithmValueType::Scalar(_)
                     | AlgorithmValueType::Text { .. }
                     | AlgorithmValueType::Regexp { .. }
@@ -1231,7 +1240,6 @@ impl Holds {
                     | AlgorithmValueType::Set { .. }
                     | AlgorithmValueType::Decimal(_)
                     | AlgorithmValueType::Param { .. }
-                    | AlgorithmValueType::JsonObject(_)
                     | AlgorithmValueType::Inductive { .. }) => match other.record_alias() {
                         Some(alias) => record(alias)?,
                         None => Self::Present,
@@ -1294,9 +1302,25 @@ impl Holds {
         }
     }
 
+    /// What the value of an expression of type `ty` holds: `null` where it is
+    /// optional, and a JSON object of no schema as one. A place that holds a value
+    /// of a declared type is read by that type ([`Self::of_type`]), which says
+    /// more.
+    fn of_expression(ty: crate::forge::types::InferredType) -> Self {
+        use crate::forge::types::{InferredType, OptionalElem};
+        match ty {
+            InferredType::JsonObject => Self::JsonObject,
+            InferredType::Optional(OptionalElem::JsonObject) => {
+                Self::Optional(Box::new(Self::JsonObject))
+            }
+            other if other.is_optional() => Self::optional(),
+            _ => Self::Present,
+        }
+    }
+
     /// Whether `null` stands here.
     fn admits_null(&self) -> bool {
-        matches!(self, Self::Optional(_))
+        matches!(self, Self::Optional(_) | Self::Json)
     }
 
     /// What a present value of this holds: what stands inside an optional
@@ -1331,12 +1355,13 @@ impl Holds {
     }
 
     /// What the member `name` of `object`, a value of this, holds: a record's
-    /// field ([`Self::field`]), a union's tag, or a field of the case the
-    /// union's tag names.
+    /// field ([`Self::field`]), a union's tag, a field of the case the union's
+    /// tag names, or any member of a JSON object of no schema.
     fn member(&self, name: &str, object: &Map<String, Value>) -> Option<&Self> {
         match self.present() {
             Self::Union { tag, .. } if tag == name => Some(&TAG),
             Self::Union { .. } => self.case_of(object).and_then(|case| case.field(name)),
+            Self::JsonObject | Self::Json => Some(&INSIDE),
             _ => self.field(name),
         }
     }
@@ -1357,10 +1382,12 @@ impl Holds {
             && cases.values().any(|other| other.field(name).is_some())
     }
 
-    /// What an element of a value of this holds, when this is a list.
+    /// What an element of a value of this holds, when this is a list, or an array
+    /// inside a JSON object of no schema, which itself is no array.
     fn element(&self) -> Option<&Self> {
         match self.present() {
             Self::List(element) => Some(element.as_ref()),
+            Self::Json => Some(&INSIDE),
             _ => None,
         }
     }
@@ -2170,8 +2197,8 @@ fn unheld_nulls(value: &Value, holds: &[&Holds], below: String, out: &mut Vec<St
 /// holds (`variables`); any other expression is typed as the statechart's judge
 /// types it, and carries `null` when it is of an optional type
 /// (`due`, `item.due`, `flag ? due : null`) and not when it is of another
-/// (`due ?? 0`). A content written as text carries that text, which no type
-/// declares optional.
+/// (`due ?? 0`), and a JSON object of no schema is held as one (`item.extra`). A
+/// content written as text carries that text, which no type declares optional.
 fn done_data(model: &crate::model::SCXMLModel, variables: &BTreeMap<String, Holds>) -> Vec<Holds> {
     use crate::forge::type_ctx::{StaticEnum, StaticEnumSpelling, StaticScope};
     let scope = StaticScope::of(model);
@@ -2189,15 +2216,9 @@ fn done_data(model: &crate::model::SCXMLModel, variables: &BTreeMap<String, Hold
         if let Some(holds) = variables.get(written) {
             return holds.clone();
         }
-        let optional = ctx.as_ref().is_some_and(|ctx| {
-            crate::forge::expr::infer_expr_type(written, ctx)
-                .is_ok_and(crate::forge::types::InferredType::is_optional)
-        });
-        if optional {
-            Holds::optional()
-        } else {
-            Holds::Present
-        }
+        ctx.as_ref()
+            .and_then(|ctx| crate::forge::expr::infer_expr_type(written, ctx).ok())
+            .map_or(Holds::Present, Holds::of_expression)
     };
     model
         .states
@@ -3137,6 +3158,94 @@ mod tests {
         assert_eq!(
             found,
             vec![("null-not-optional", "/steps/1/data/items/due".to_string())]
+        );
+    }
+
+    /// Inside a JSON object of no schema (docs/adr/0163, "Amendment (2026-12-25)",
+    /// A1) every JSON value stands, `null` among them, at any depth and in arrays;
+    /// the object itself is `null` only where it is optional, and an array in its
+    /// place is none. `{"hex": ...}` is refused inside one too: a driver has no type
+    /// in hand and would hand it as a byte string. Red if a `null` a member holds is
+    /// read as an absent value.
+    #[test]
+    fn a_null_inside_an_object_of_no_schema_is_a_value_of_it() {
+        use crate::forge::model::AlgorithmValueType;
+        use crate::forge::types::{InferredType, OptionalElem};
+        use crate::forge::value_type::{TypeScope, ValueType, WrittenType};
+        const OBJECT: &str = "json_object[64, depth 4, members 8]";
+        let optional = format!("optional<{OBJECT}>");
+        let of_field = |text: &str| {
+            let ty: ValueType = WrittenType::read(text).unwrap().bounded().unwrap();
+            Holds::of_type(&ty, &TypeScope::default()).expect("the type names no alias")
+        };
+        let of_variable = |text: &str| {
+            let ty: AlgorithmValueType = WrittenType::read(text).unwrap();
+            Holds::of_variable(Some(&ty), &BTreeMap::new(), &TypeScope::default())
+                .expect("the type names no alias")
+        };
+        let absent_or_one = Holds::Optional(Box::new(Holds::JsonObject));
+        assert_eq!(of_field(OBJECT), Holds::JsonObject);
+        assert_eq!(of_field(&optional), absent_or_one);
+        assert_eq!(of_variable(OBJECT), Holds::JsonObject);
+        assert_eq!(of_variable(&optional), absent_or_one);
+        assert_eq!(
+            Holds::of_expression(InferredType::JsonObject),
+            Holds::JsonObject
+        );
+        assert_eq!(
+            Holds::of_expression(InferredType::Optional(OptionalElem::JsonObject)),
+            absent_or_one
+        );
+        assert_eq!(
+            Holds::of_expression(InferredType::Optional(OptionalElem::Str)),
+            Holds::optional()
+        );
+        assert_eq!(Holds::of_expression(InferredType::Str), Holds::Present);
+
+        let machine = MachineFacts {
+            name: "m".to_string(),
+            variables: [
+                ("held".to_string(), of_variable(&optional)),
+                (
+                    "item".to_string(),
+                    Holds::Record([("extra".to_string(), of_field(OBJECT))].into()),
+                ),
+            ]
+            .into(),
+            names: ["sent".to_string()].into(),
+            events: vec!["sent".to_string()],
+            payloads: [(
+                "sent".to_string(),
+                Holds::Record([("extra".to_string(), of_field(OBJECT))].into()),
+            )]
+            .into(),
+            ..MachineFacts::default()
+        };
+        let fits = json!({"machine": "m", "steps": [
+            {"event": "sent", "data": {"extra": {"x": null, "y": [null, {"z": null}], "w": "t"}},
+             "expect": {"variables": {"held": null, "item": {"extra": {"x": null}}}}},
+            {"event": "sent", "data": {"extra": {}},
+             "expect": {"variables": {"held": {"y": [[null]]}, "item": {"extra": {}}}}}
+        ]});
+        assert_eq!(machine_problems(&fits, &machine), Vec::new());
+        let refused = json!({"machine": "m", "steps": [
+            {"event": "sent", "data": {"extra": null},
+             "expect": {"variables": {"held": {"x": {"hex": "00"}}, "item": {"extra": null}}}},
+            {"event": "sent", "data": {"extra": [null]},
+             "expect": {"variables": {"held": {"hex": "00"}}}}
+        ]});
+        let found = machine_problems(&refused, &machine);
+        let mut at: Vec<(&str, &str)> = found.iter().map(|p| (p.path.as_str(), p.code)).collect();
+        at.sort_unstable();
+        assert_eq!(
+            at,
+            vec![
+                ("/steps/0/data/extra", "null-not-optional"),
+                ("/steps/0/expect/variables/held/x", "hex-not-bytes"),
+                ("/steps/0/expect/variables/item/extra", "null-not-optional"),
+                ("/steps/1/data/extra/0", "null-not-optional"),
+                ("/steps/1/expect/variables/held", "hex-not-bytes"),
+            ]
         );
     }
 
