@@ -390,9 +390,8 @@ topology:
 /// Every line of `doc` keeps its number.
 fn served(doc: &str) -> String {
     let imports = r#"<sce:import kind="event-schema" src="sce:std/http/http_request.scxml" as="HttpRequest"/><sce:import kind="event-schema" src="sce:std/http/http_answer.scxml" as="HttpAnswer"/><sce:import kind="event-schema" src="sce:std/json/json_node.scxml" as="JsonNode"/>"#;
-    let nothing =
-        r#"<data id="nothing" sce:type="list&lt;record:JsonNode&gt;[http_answer_nodes=16384]"/>"#;
-    let answers = r##"<transition event="service.request.http" type="internal"><send target="#requester" event="service.response.http"><param name="status" expr="204"/><param name="body" expr="nothing"/></send></transition>"##;
+    let nothing = r#"<data id="nothing" sce:type="list&lt;record:JsonNode&gt;[http_answer_nodes=16384]"/><data id="none" sce:type="optional&lt;string[128]&gt;" expr="null"/>"#;
+    let answers = r##"<transition event="service.request.http" type="internal"><send target="#requester" event="service.response.http"><param name="status" expr="204"/><param name="entity_tag" expr="none"/><param name="location" expr="none"/><param name="media_type" expr="none"/><param name="body" expr="nothing"/></send></transition>"##;
     doc.replace("\n  <datamodel>", &format!("{imports}\n  <datamodel>"))
         .replace("\n  </datamodel>", &format!("{nothing}\n  </datamodel>"))
         .replace("\n  </state>", &format!("{answers}\n  </state>"))

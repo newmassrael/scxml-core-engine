@@ -22,12 +22,12 @@ use super::deploy::{BindingConfig, DeployConfig, MachineConfig};
 use super::error::DeployError;
 use super::target::TargetId;
 use super::topology::{
-    check_listen_endpoint, check_positive_u32, collect_transition_events, event_matches_any,
-    https_rates, render_yaml_value, trusted_proxies, HttpsRates, SendActionSummary, TransportState,
+    addressed_target, check_listen_endpoint, check_positive_u32, collect_transition_events,
+    event_matches_any, https_rates, render_yaml_value, trusted_proxies, HttpsRates, TransportState,
     HTTPS_DEFAULT_MAX_BODY_BYTES,
 };
 use crate::forge::value_type::{ScopedRecord, TypeOf, ValueType};
-use crate::model::SCXMLModel;
+use crate::model::{Action, SCXMLModel};
 
 /// The binding's name in deploy.yaml (`transport:`).
 pub const TRANSPORT: &str = "http_api";
@@ -460,12 +460,12 @@ fn in_order(machine: &MachineConfig) -> Vec<(&TargetId, &BindingConfig)> {
 /// How much a request's record holds in this build, for a machine whose document serves the
 /// `http_api` bindings the deployment gives it; `None` for a machine that has none. Refused, as
 /// [`DeployError::InvalidHttpApiBinding`], where the document does not speak them: it takes no
-/// [`REQUEST_EVENT`] of [`REQUEST_RECORD`], answers by no [`ANSWER_EVENT`] of [`ANSWER_RECORD`], or
-/// sends the client another event, which no exchange of HTTP would carry.
+/// [`REQUEST_EVENT`] of [`REQUEST_RECORD`], answers by no [`ANSWER_EVENT`] of [`ANSWER_RECORD`],
+/// leaves a field of that record out of an answer, which the server would refuse each time, or sends
+/// the client another event, which no exchange of HTTP would carry.
 pub fn check_document(
     machine: &str,
     entry: Option<&MachineConfig>,
-    summary: &SendActionSummary,
     model: &SCXMLModel,
 ) -> Result<Option<HttpRequestBounds>, DeployError> {
     let doors: Vec<&TargetId> = entry
@@ -509,18 +509,34 @@ pub fn check_document(
         ));
     }
     let request = record(REQUEST_EVENT, REQUEST_RECORD).map_err(|reason| refuse(first, reason))?;
-    record(ANSWER_EVENT, ANSWER_RECORD).map_err(|reason| refuse(first, reason))?;
+    let answer = record(ANSWER_EVENT, ANSWER_RECORD).map_err(|reason| refuse(first, reason))?;
+    let sends = model.sends();
     // Only a written target reaches a client: a pool keeps machines that are saved, whose data
     // model declares every route a computed target may take and takes no peer among them.
     for target in &doors {
         let mut answers = false;
-        for (_, event) in summary.target_events.iter().filter(|(to, _)| to == *target) {
-            if event != ANSWER_EVENT {
+        for (state, send) in &sends {
+            if addressed_target(&send.target).as_ref() != Some(*target) {
+                continue;
+            }
+            if send.event != ANSWER_EVENT {
                 return Err(refuse(
                     target,
                     format!(
-                        "its document sends '{}' the event `{event}`, and a client is sent nothing \
+                        "its document sends '{}' the event `{}`, and a client is sent nothing \
                          but the answer to its request, `{ANSWER_EVENT}`",
+                        target.as_str(),
+                        send.event
+                    ),
+                ));
+            }
+            if let Some(field) = left_out(send, answer) {
+                return Err(refuse(
+                    target,
+                    format!(
+                        "its document answers '{}' in the state `{state}` without the field \
+                         `{field}`, and an answer gives every field of `{ANSWER_RECORD}`: one that \
+                         has no value is `null`, as a variable of its type holds it",
                         target.as_str()
                     ),
                 ));
@@ -541,6 +557,22 @@ pub fn check_document(
     Ok(Some(HttpRequestBounds::of(request).unwrap_or_else(|| {
         unreachable!("{REQUEST_RECORD} states each bound the server reads")
     })))
+}
+
+/// The first field of `answer` that `send` leaves out: a record's data holds each of its fields,
+/// one without a value as `null` (docs/adr/0055, section 4), and what reads it takes no other. A
+/// `<content expr>` leaves none out, since the static data model holds the record it names to the
+/// schema of the event whole.
+fn left_out<'a>(send: &Action, answer: &'a ScopedRecord) -> Option<&'a str> {
+    if !send.contentexpr.is_empty() {
+        return None;
+    }
+    let given = send.payload_pairs(None);
+    answer
+        .fields
+        .iter()
+        .map(|(name, _)| name.as_str())
+        .find(|name| !given.iter().any(|pair| pair.name == *name))
 }
 
 #[cfg(test)]

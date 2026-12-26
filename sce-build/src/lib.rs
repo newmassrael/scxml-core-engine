@@ -15473,7 +15473,6 @@ pub fn compile_mesh_transport(
     let http_request = mesh::http_api::check_document(
         &effective_machine_name,
         device.and_then(|d| d.machines.get(&effective_machine_name)),
-        &summary,
         model,
     )?;
 

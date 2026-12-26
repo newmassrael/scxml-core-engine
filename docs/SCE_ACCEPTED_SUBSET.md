@@ -2217,8 +2217,10 @@ another binding of the device accepts on, over this transport or `https`; and, w
 machine is generated with its deployment, a document that has no transition for
 `service.request.http`, whose schema of it is not `sce:std/http/http_request.scxml` or of
 `service.response.http` not `sce:std/http/http_answer.scxml`, that sends the target
-another event, or that answers it nothing. A `<invoke type="sce:mesh-rpc">` that may
-reach the client is refused as over every binding that holds no request
+another event, that answers it nothing, or that leaves a field of the record out of an
+answer (a header the answer has none of is given as `null`, which a variable of the
+field's type holds). A `<invoke type="sce:mesh-rpc">` that may reach the client is
+refused as over every binding that holds no request
 (`mesh/topology-request-over-one-way-binding`), and `deadline_ms:` on it
 (`mesh/deploy-deadline-on-one-way-binding`). The Rust backend generates the machine: its
 peer table carries the keys, and how much of a request the record holds in that build.
