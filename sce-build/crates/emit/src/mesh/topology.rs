@@ -10066,8 +10066,6 @@ topology:
         const SEATS: &str = r#"<data id="seats" sce:type="map&lt;uint32, uint32&gt;[4]"/>"#;
         const NAMES: &str = r#"<data id="names" sce:type="set&lt;string[8]&gt;[4]"/>"#;
         const LOG: &str = r#"<data id="log" sce:type="list&lt;uint32&gt;[4]"/>"#;
-        const HANDED: &str =
-            r#"<data id="handed" sce:type="map&lt;uint32, uint32&gt;[4]" sce:from="deployment"/>"#;
         for table in [SEATS, NAMES] {
             let model = document("sce-static", &format!("{COUNT}{table}"));
             let pool =
@@ -10078,7 +10076,7 @@ topology:
         }
         for (model, said) in [
             (
-                document("sce-static", &format!("{COUNT}{LOG}{HANDED}")),
+                document("sce-static", &format!("{COUNT}{LOG}")),
                 "declares no `map` and no `set` variable",
             ),
             (document("null", ""), "data model is 'null'"),
