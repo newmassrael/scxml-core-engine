@@ -95,14 +95,14 @@ impl PooledStore for SealedFile {
         Sealed::new(self.file.open(machine), self.keys.clone())
     }
 
-    /// A sealed store keeps no values: they would be written in the clear.
     fn keeps(&self) -> &'static [StorePart] {
-        &[StorePart::Members, StorePart::Queues, StorePart::Journal]
+        &StorePart::EVERY
     }
 
     fn stores(&self, handle: Arc<Sealed<SqliteStore>>, queues: Arc<Queues>) -> PoolStores {
         PoolStores::of(handle)
             .members()
+            .values()
             .queues(queues)
             .journal()
             .into()
@@ -120,7 +120,7 @@ fn every_combination_is_served_from_a_file_as_it_is_killed() {
 }
 
 #[test]
-fn every_combination_a_sealed_file_keeps_is_served_from_it_as_it_is_killed() {
+fn every_combination_is_served_from_a_sealed_file_as_it_is_killed() {
     kit::every_combination_serves_as_it_is_killed(&sealed_file);
 }
 

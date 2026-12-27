@@ -45,12 +45,19 @@ const LAYOUT_1_WITH_A_SESSION: &str = "
 ";
 
 /// The layout this build writes, which a file of an earlier one is brought to when it is opened.
-const LAYOUT: i64 = 24;
+const LAYOUT: i64 = 25;
 
 /// What each layout brought a file to, undone in a file this build made, the latest layout first:
 /// undoing every one after a layout leaves the file as a build of that layout left it
 /// ([`left_by_layout`]). A layout that is not here is undone with the one before it.
-const UNDONE: [(i64, &str); 18] = [
+const UNDONE: [(i64, &str); 19] = [
+    // What a sealing store gives beside a row of a published value and beside the names of a
+    // subscription (ADR 0109, D8).
+    (
+        25,
+        "ALTER TABLE value_rows DROP COLUMN sealed_key; ALTER TABLE value_rows DROP \
+         COLUMN sealed; ALTER TABLE subscriptions DROP COLUMN sealed;",
+    ),
     // The rows of the tables of sessions (ADR 0249, D3).
     (24, "DROP TABLE session_rows; DROP TABLE session_tables;"),
     // The credential in the row of a member and of an offer (ADR 0113, D4, amended 2026-12-27).
@@ -2206,11 +2213,7 @@ mod values {
         };
         let address = [9_u8; 32];
         let blobs = [address];
-        let rows = [Row {
-            key: b"a",
-            bytes: b"one",
-            blobs: &blobs,
-        }];
+        let rows = [Row::new(b"a", b"one", &blobs)];
         let values = [ValueWrite {
             of: room,
             edit: Edit::Start {
@@ -2256,16 +2259,175 @@ mod values {
                 version: written,
                 first: written,
                 after: None,
-                rows: vec![ValueRow {
-                    key: b"a".to_vec(),
-                    version: written,
-                    bytes: b"one".to_vec(),
-                    blobs: vec![address],
-                }],
+                rows: vec![ValueRow::new(
+                    b"a".to_vec(),
+                    written,
+                    b"one".to_vec(),
+                    vec![address],
+                )],
                 last: true,
             })
         );
         assert_eq!(reopened.held(&address).expect("a read"), 1);
+    }
+}
+
+/// ADR 0109, D8: what seals a published value's row and a subscription's names, from layout 25.
+mod sealed_columns {
+    use rusqlite::Connection;
+    use sce_rust_session_store::{
+        Cursor, Edit, Markers, MembershipStore, Named, Owed, Published, Row, SessionStore,
+        SqliteStore, Subscribing, SubscriptionStore, Terms, ValueRow, ValueStore, ValueWrite,
+        Write, LATEST_MOMENT,
+    };
+
+    use super::{left_by_layout, LAYOUT};
+    use crate::common::Scratch;
+
+    const TERMS: Terms = Terms {
+        lease_ms: 60_000,
+        provisional_ms: 60_000,
+        max_members: 4,
+    };
+
+    const BOARD: Published<'static> = Published {
+        value: "board",
+        viewer: "",
+    };
+
+    const NAMED: Named<'static> = Named::new("rooms", "r1", "board", "");
+
+    /// The write of the edit `edit` of the board of the session `r1` at `version`.
+    fn wrote(store: &SqliteStore, version: u64, fence: u64, edit: Edit<'_>) -> u64 {
+        let values = [ValueWrite { of: BOARD, edit }];
+        store
+            .write(
+                "r1",
+                &Write {
+                    values: &values,
+                    now_ms: 1_000,
+                    ..Write::put(b"state", None, version, fence)
+                },
+            )
+            .expect("a write of the board")
+            .version
+    }
+
+    /// The rows of the board of the session `r1`, whole.
+    fn board(store: &SqliteStore) -> Vec<ValueRow> {
+        match store.owed("r1", BOARD, Cursor::Nothing, 8).expect("a read") {
+            Some(Owed::Page {
+                rows, last: true, ..
+            }) => rows,
+            owed => panic!("the board is one page: {owed:?}"),
+        }
+    }
+
+    /// A file of layout 24, and one of layout 23 or 22, is brought to this build's layout when it is
+    /// opened, in place: the rows of its changelogs and its subscriptions are kept, each with
+    /// nothing beside it, and what seals a row and a subscription is then kept in it, there when
+    /// the file is opened again. Red if the upgrade adds no column, or loses a row or a
+    /// subscription.
+    #[test]
+    fn a_file_of_layout_24_is_brought_to_this_layout_and_keeps_what_seals_a_row() {
+        for layout in [24, 23, 22] {
+            brought_from(layout);
+        }
+    }
+
+    /// A file this build made, left as a build of layout `left` left it, brought to this build's.
+    fn brought_from(left: i64) {
+        let scratch = Scratch::new(&format!("sealed-columns-{left}"));
+        let (incarnation, fence, first) = {
+            let store = SqliteStore::open(scratch.database()).expect("making the store");
+            let offered = store
+                .offer("phone/a1", "n", TERMS.provisional_ms, 0)
+                .expect("a join");
+            store
+                .admit("phone/a1", offered.incarnation, 1, TERMS, 0)
+                .expect("a confirmation");
+            assert_eq!(
+                store
+                    .subscribe("phone/a1", offered.incarnation, 1, NAMED, 4, 10)
+                    .expect("a subscribe"),
+                Subscribing::Made
+            );
+            let lease = store.acquire("r1", "a", LATEST_MOMENT, 0).expect("a lease");
+            let first = wrote(
+                &store,
+                0,
+                lease.fence,
+                Edit::Start {
+                    generation: &[5; 16],
+                    rows: &[Row::new(b"a", b"one", &[])],
+                },
+            );
+            (offered.incarnation, lease.fence, first)
+        };
+        left_by_layout(&scratch, left);
+        let kept = ValueRow::new(b"a".to_vec(), first, b"one".to_vec(), Vec::new());
+        let sealed = Row {
+            sealed_key: b"a key's record",
+            sealed: b"a value's record",
+            ..Row::new(b"b", b"two", &[])
+        };
+        let named = Named {
+            sealed: b"a subscription's record",
+            ..NAMED
+        };
+        let second = {
+            let store = SqliteStore::open(scratch.database()).expect("opening an earlier file");
+            let layout: i64 = Connection::open(scratch.database())
+                .expect("a second connection")
+                .pragma_query_value(None, "user_version", |row| row.get(0))
+                .expect("its layout");
+            assert_eq!(
+                layout, LAYOUT,
+                "the file of layout {left} was brought to this build's layout"
+            );
+            assert_eq!(board(&store), [kept.clone()]);
+            let live = store
+                .subscriptions("phone/a1", incarnation, 20)
+                .expect("a read");
+            assert_eq!(live.len(), 1);
+            assert_eq!(live[0].named(), NAMED);
+            assert_eq!(
+                store
+                    .subscribe("phone/a1", incarnation, 2, named, 4, 30)
+                    .expect("a subscribe"),
+                Subscribing::Made
+            );
+            wrote(
+                &store,
+                first,
+                fence,
+                Edit::Change {
+                    rows: &[sealed],
+                    removed: &[],
+                    markers: Markers {
+                        tombstones: 1,
+                        retention_ms: 1,
+                    },
+                },
+            )
+        };
+        let reopened = SqliteStore::open(scratch.database()).expect("opening the file again");
+        assert_eq!(
+            board(&reopened),
+            [
+                kept,
+                ValueRow {
+                    sealed_key: b"a key's record".to_vec(),
+                    sealed: b"a value's record".to_vec(),
+                    ..ValueRow::new(b"b".to_vec(), second, b"two".to_vec(), Vec::new())
+                },
+            ]
+        );
+        let live = reopened
+            .subscriptions("phone/a1", incarnation, 40)
+            .expect("a read");
+        assert_eq!(live.len(), 2);
+        assert_eq!(live[1].named(), named);
     }
 }
 
@@ -2367,12 +2529,7 @@ mod subscriptions {
         max_members: 4,
     };
 
-    const BOARD: Named<'static> = Named {
-        machine: "rooms",
-        key: "r1",
-        value: "board",
-        viewer: "",
-    };
+    const BOARD: Named<'static> = Named::new("rooms", "r1", "board", "");
 
     /// A file of layout 16 is brought to this build's layout when it is opened, in place, its
     /// members kept, and a subscription of one is then kept in it, there when the file is opened

@@ -265,11 +265,7 @@ impl Run {
             .iter()
             .zip(present)
             .filter(|(_, row)| *row == 1)
-            .map(|(key, _)| StoreRow {
-                key,
-                bytes: ROW,
-                blobs: &[],
-            })
+            .map(|(key, _)| StoreRow::new(key, ROW, &[]))
             .collect();
         self.keep(Edit::Start {
             generation: &generation,
@@ -288,11 +284,7 @@ impl Run {
             .iter()
             .zip(before.iter().zip(present))
             .filter(|(_, (was, now))| **was == 0 && *now == 1)
-            .map(|(key, _)| StoreRow {
-                key,
-                bytes: ROW,
-                blobs: &[],
-            })
+            .map(|(key, _)| StoreRow::new(key, ROW, &[]))
             .collect();
         let removed: Vec<&[u8]> = KEYS
             .iter()

@@ -5,9 +5,10 @@
 //! [`values`](crate::values)).
 //!
 //! The contract is the documentation of [`ValueStore`] and of [`Write::values`]; these functions
-//! are that documentation as histories with the answers a store must give. The two stores of this
-//! crate run them (`tests/every_value_store_keeps_one_contract.rs`), and a store written elsewhere
-//! runs the same functions from its own `#[test]`s, as with [`crate::conformance`].
+//! are that documentation as histories with the answers a store must give, whatever order it fixed
+//! for the keys. The two stores of this crate run them
+//! (`tests/every_value_store_keeps_one_contract.rs`), and a store written elsewhere runs the same
+//! functions from its own `#[test]`s, as with [`crate::conformance`].
 //!
 //! * [`a_value_is_kept_with_its_session_one_changelog_per_value_and_viewer`]: a write starts a
 //!   changelog with its whole value, read from its first key, and each value and each viewer of a
@@ -28,6 +29,12 @@
 //! * [`a_session_is_owed_at_one_version_and_a_last_page_is_caught_up`]: the changelogs of a
 //!   session read together are read at one version, and a reset's last page comes with what
 //!   changed since its first.
+//! * [`a_row_held_through_a_reset_is_read_by_one_page_of_it`]: the keys have one order, which
+//!   the store fixes, so a row held from a reset's first page to its last is read once, whatever
+//!   writes add, change and remove between two pages.
+//! * [`what_seals_a_row_is_kept_beside_it_and_replaced_from_what_it_holds`]: what a store that
+//!   wraps another gives beside a row is kept with it, moves nothing, and is replaced from what it
+//!   is alone, as a re-seal pass does.
 //! * [`a_changelog_started_again_has_a_new_generation_and_ends_what_it_held`]: a start in place of
 //!   a changelog and a drop end what it held, and a change of no changelog is refused.
 //! * [`a_row_holds_a_grant_of_each_blob_it_names`] (ADR 0153, D3 and D4): a row's grants are
@@ -40,12 +47,14 @@
 //!
 //! [`Write::values`]: crate::Write::values
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use crate::batch::{Batched, Committed};
 use crate::journal_conformance::Fault;
 use crate::outbox::Write;
 use crate::values::{
     Address, CaughtUp, Changelog, Cursor, Edit, Generation, Markers, Owed, Owing, Published,
-    Removed, Row, ValueRow, ValueStore, ValueWrite,
+    Removed, Row, RowPlace, SealedRow, ValueRow, ValueStore, ValueWrite,
 };
 use crate::{Conflict, Lease, SessionStore, Stored, WriteError, LATEST_MOMENT};
 
@@ -95,11 +104,7 @@ fn lease(store: &impl SessionStore, key: &str) -> Lease {
 
 /// A row of `key` holding `bytes`, naming no blob.
 fn row<'a>(key: &'a [u8], bytes: &'a [u8]) -> Row<'a> {
-    Row {
-        key,
-        bytes,
-        blobs: &[],
-    }
+    Row::new(key, bytes, &[])
 }
 
 /// The start of the changelog `of` in `generation` with `rows`.
@@ -153,23 +158,86 @@ fn keep(
 
 /// A row as a read answers it, naming no blob.
 fn kept(key: &[u8], version: u64, bytes: &[u8]) -> ValueRow {
-    ValueRow {
-        key: key.to_vec(),
-        version,
-        bytes: bytes.to_vec(),
-        blobs: Vec::new(),
-    }
+    ValueRow::new(key.to_vec(), version, bytes.to_vec(), Vec::new())
 }
 
 /// A marker as a read answers it.
 fn marker(key: &[u8], version: u64) -> Removed {
-    Removed {
-        key: key.to_vec(),
-        version,
+    Removed::new(key.to_vec(), version)
+}
+
+/// `rows` in the order of their versions, as the changes since a version are read, and then of
+/// their keys' bytes, whatever order of the keys the store fixed.
+fn by_version(mut rows: Vec<ValueRow>) -> Vec<ValueRow> {
+    assert!(
+        rows.is_sorted_by_key(|row| row.version),
+        "rows read out of the order of their versions: {rows:?}"
+    );
+    rows.sort_by(|a, b| (a.version, &a.key).cmp(&(b.version, &b.key)));
+    rows
+}
+
+/// `removed`, as [`by_version`] orders rows.
+fn markers_by_version(mut removed: Vec<Removed>) -> Vec<Removed> {
+    assert!(
+        removed.is_sorted_by_key(|marker| marker.version),
+        "markers read out of the order of their versions: {removed:?}"
+    );
+    removed.sort_by(|a, b| (a.version, &a.key).cmp(&(b.version, &b.key)));
+    removed
+}
+
+/// `owed`, its rows and markers in an order of the kit's own: the order of the keys is the
+/// store's, and [`a_row_held_through_a_reset_is_read_by_one_page_of_it`] holds it to one.
+fn told(owed: Owed) -> Owed {
+    match owed {
+        Owed::Changes {
+            generation,
+            version,
+            from,
+            rows,
+            removed,
+        } => Owed::Changes {
+            generation,
+            version,
+            from,
+            rows: by_version(rows),
+            removed: markers_by_version(removed),
+        },
+        Owed::Page {
+            generation,
+            version,
+            first,
+            after,
+            mut rows,
+            last,
+        } => {
+            rows.sort_by(|a, b| a.key.cmp(&b.key));
+            Owed::Page {
+                generation,
+                version,
+                first,
+                after,
+                rows,
+                last,
+            }
+        }
     }
 }
 
-/// What the changelog `of` of `key` owes `cursor`, a page of at most `limit` rows.
+/// `owing`, as [`told`] orders it.
+fn told_together(owing: Owing) -> Owing {
+    Owing {
+        owed: told(owing.owed),
+        caught_up: owing.caught_up.map(|caught| CaughtUp {
+            rows: by_version(caught.rows),
+            removed: markers_by_version(caught.removed),
+        }),
+    }
+}
+
+/// What the changelog `of` of `key` owes `cursor`, a page of at most `limit` rows, its rows
+/// ordered as [`told`] orders them.
 fn owed_of(
     store: &impl ValueStore,
     key: &str,
@@ -177,7 +245,23 @@ fn owed_of(
     cursor: Cursor<'_>,
     limit: usize,
 ) -> Option<Owed> {
-    store.owed(key, of, cursor, limit).expect("a read")
+    store
+        .owed(key, of, cursor, limit)
+        .expect("a read")
+        .map(told)
+}
+
+/// The keys of the value `ROOM` of `key`, in the order the store fixed.
+fn keys_in_order(store: &impl ValueStore, key: &str) -> Vec<Vec<u8>> {
+    match store
+        .owed(key, ROOM, Cursor::Nothing, usize::MAX)
+        .expect("a read")
+    {
+        Some(Owed::Page {
+            rows, last: true, ..
+        }) => rows.into_iter().map(|row| row.key).collect(),
+        other => panic!("the whole value was asked for in one page: {other:?}"),
+    }
 }
 
 /// What the value `ROOM` of `key` owes a client that holds it whole at `version` of `FIRST`.
@@ -194,27 +278,36 @@ fn since(store: &impl ValueStore, key: &str, version: u64) -> Option<Owed> {
     )
 }
 
+/// The cursor of a client that read a reset of `FIRST`, begun at `first`, through the key `after`.
+fn reading(first: u64, after: &[u8]) -> Cursor<'_> {
+    Cursor::Reading {
+        generation: &FIRST,
+        first,
+        after,
+    }
+}
+
 /// The changes `from` a version up to `version`, of `FIRST`.
 fn changes(version: u64, from: u64, rows: Vec<ValueRow>, removed: Vec<Removed>) -> Option<Owed> {
-    Some(Owed::Changes {
+    Some(told(Owed::Changes {
         generation: FIRST,
         version,
         from,
         rows,
         removed,
-    })
+    }))
 }
 
 /// A reset's first page of `generation`, read at `version`, holding `rows`, the last.
 fn reset(generation: Generation, version: u64, rows: Vec<ValueRow>) -> Option<Owed> {
-    Some(Owed::Page {
+    Some(told(Owed::Page {
         generation,
         version,
         first: version,
         after: None,
         rows,
         last: true,
-    })
+    }))
 }
 
 /// The changelog `of` of `key`.
@@ -241,7 +334,7 @@ fn seen(store: &impl ValueStore, key: &str, of: Published<'_>) -> Seen {
 }
 
 /// A write starts a changelog with its whole value, each row at the write's version, which is its
-/// floor; its value is read from the first key, in key order. Each value and each viewer of a
+/// floor; its value is read from the first key. Each value and each viewer of a
 /// session keeps a changelog of its own, and an equal value of another session is another's.
 pub fn a_value_is_kept_with_its_session_one_changelog_per_value_and_viewer(
     harness: &impl ValueHarness,
@@ -289,7 +382,7 @@ pub fn a_value_is_kept_with_its_session_one_changelog_per_value_and_viewer(
             version,
             vec![kept(b"a", version, b"one"), kept(b"b", version, b"two")]
         ),
-        "a value is read from its first key, in key order"
+        "a value is read from its first key, whole"
     );
     assert_eq!(
         owed_of(&store, "k", alice, Cursor::Nothing, PAGE),
@@ -463,14 +556,7 @@ pub fn one_write_keeps_the_state_and_the_changelog_or_neither(harness: &impl Val
         viewer: "",
     };
     let blobs = [A];
-    let rows = [
-        Row {
-            key: b"r",
-            bytes: b"first",
-            blobs: &blobs,
-        },
-        row(b"s", b"kept"),
-    ];
+    let rows = [Row::new(b"r", b"first", &blobs), row(b"s", b"kept")];
     let mut version = keep(
         &store,
         "k",
@@ -575,11 +661,7 @@ pub fn one_write_keeps_the_state_and_the_changelog_or_neither(harness: &impl Val
         .collect();
     let blobs = [B];
     let store = harness.handle();
-    let first_rows = [Row {
-        key: &keys[0],
-        bytes: b"row",
-        blobs: &blobs,
-    }];
+    let first_rows = [Row::new(&keys[0], b"row", &blobs)];
     version = keep(
         &store,
         "k",
@@ -597,11 +679,7 @@ pub fn one_write_keeps_the_state_and_the_changelog_or_neither(harness: &impl Val
             viewer: "",
         };
         let before = (seen(&store, "k", ROOM), changelog(&store, "k", started));
-        let kept_rows = [Row {
-            key: &keys[at + 1],
-            bytes: b"row",
-            blobs: &blobs,
-        }];
+        let kept_rows = [Row::new(&keys[at + 1], b"row", &blobs)];
         let removed: [&[u8]; 1] = [&keys[at]];
         let started_rows = [row(b"a", b"started")];
         let values = [
@@ -926,60 +1004,58 @@ pub fn a_version_below_the_floor_is_answered_as_a_reset(harness: &impl ValueHarn
         &[start(ROOM, &FIRST, &rows)],
         1_000,
     );
+    // `k(1)` to `k(5)`: the keys in the order the store fixed.
+    let at = keys_in_order(&store, "k");
+    let k = |n: usize| at[n - 1].as_slice();
     let page = |cursor: Cursor<'_>, limit: usize| owed_of(&store, "k", ROOM, cursor, limit);
     assert_eq!(
         page(Cursor::Nothing, 2),
-        Some(Owed::Page {
+        Some(told(Owed::Page {
             generation: FIRST,
             version: v1,
             first: v1,
             after: None,
-            rows: vec![kept(b"k1", v1, b"1"), kept(b"k2", v1, b"1")],
+            rows: vec![kept(k(1), v1, b"1"), kept(k(2), v1, b"1")],
             last: false,
-        })
+        }))
     );
     assert_eq!(
         page(Cursor::Nothing, 0),
-        Some(Owed::Page {
+        Some(told(Owed::Page {
             generation: FIRST,
             version: v1,
             first: v1,
             after: None,
-            rows: vec![kept(b"k1", v1, b"1")],
+            rows: vec![kept(k(1), v1, b"1")],
             last: false,
-        }),
+        })),
         "a page of no row would never move on"
     );
-    let reading = |first: u64, after: &'static [u8]| Cursor::Reading {
-        generation: &FIRST,
-        first,
-        after,
-    };
     assert_eq!(
-        page(reading(v1, b"k2"), 2),
-        Some(Owed::Page {
+        page(reading(v1, k(2)), 2),
+        Some(told(Owed::Page {
             generation: FIRST,
             version: v1,
             first: v1,
-            after: Some(b"k2".to_vec()),
-            rows: vec![kept(b"k3", v1, b"1"), kept(b"k4", v1, b"1")],
+            after: Some(k(2).to_vec()),
+            rows: vec![kept(k(3), v1, b"1"), kept(k(4), v1, b"1")],
             last: false,
-        })
+        }))
     );
     assert_eq!(
-        page(reading(v1, b"k4"), 2),
-        Some(Owed::Page {
+        page(reading(v1, k(4)), 2),
+        Some(told(Owed::Page {
             generation: FIRST,
             version: v1,
             first: v1,
-            after: Some(b"k4".to_vec()),
-            rows: vec![kept(b"k5", v1, b"1")],
+            after: Some(k(4).to_vec()),
+            rows: vec![kept(k(5), v1, b"1")],
             last: true,
-        })
+        }))
     );
 
     // A removal kept as a marker is in no page; the reset goes on under the floor it keeps.
-    let k1: [&[u8]; 1] = [b"k1"];
+    let k1: [&[u8]; 1] = [k(1)];
     let v2 = keep(
         &store,
         "k",
@@ -991,31 +1067,31 @@ pub fn a_version_below_the_floor_is_answered_as_a_reset(harness: &impl ValueHarn
     );
     assert_eq!(
         page(Cursor::Nothing, 1),
-        Some(Owed::Page {
+        Some(told(Owed::Page {
             generation: FIRST,
             version: v2,
             first: v2,
             after: None,
-            rows: vec![kept(b"k2", v1, b"1")],
+            rows: vec![kept(k(2), v1, b"1")],
             last: false,
-        }),
+        })),
         "a page carried a marker"
     );
     assert_eq!(
-        page(reading(v1, b"k2"), 1),
-        Some(Owed::Page {
+        page(reading(v1, k(2)), 1),
+        Some(told(Owed::Page {
             generation: FIRST,
             version: v2,
             first: v1,
-            after: Some(b"k2".to_vec()),
-            rows: vec![kept(b"k3", v1, b"1")],
+            after: Some(k(2).to_vec()),
+            rows: vec![kept(k(3), v1, b"1")],
             last: false,
-        }),
+        })),
         "a reset whose first page is at the floor goes on"
     );
 
     // A marker dropped by the count raises the floor past v1.
-    let k2: [&[u8]; 1] = [b"k2"];
+    let k2: [&[u8]; 1] = [k(2)];
     let v3 = keep(
         &store,
         "k",
@@ -1034,9 +1110,9 @@ pub fn a_version_below_the_floor_is_answered_as_a_reset(harness: &impl ValueHarn
         3_000,
     );
     let whole = vec![
-        kept(b"k3", v1, b"1"),
-        kept(b"k4", v1, b"1"),
-        kept(b"k5", v1, b"1"),
+        kept(k(3), v1, b"1"),
+        kept(k(4), v1, b"1"),
+        kept(k(5), v1, b"1"),
     ];
     assert_eq!(
         changelog(&store, "k", ROOM).map(|held| held.floor),
@@ -1058,7 +1134,7 @@ pub fn a_version_below_the_floor_is_answered_as_a_reset(harness: &impl ValueHarn
             "a version below the floor, at a marker the count dropped",
         ),
         (
-            reading(v1, b"k2"),
+            reading(v1, k(2)),
             "a reset whose first page is below the floor",
         ),
         (
@@ -1118,8 +1194,11 @@ pub fn a_session_is_owed_at_one_version_and_a_last_page_is_caught_up(harness: &i
         &[start(ROOM, &FIRST, &rows), start(OTHER, &SECOND, &board)],
         1_000,
     );
-    let k3: [&[u8]; 1] = [b"k3"];
-    let changed = [row(b"k1", b"2")];
+    // `k(1)` to `k(3)`: the keys in the order the store fixed.
+    let at = keys_in_order(&store, "k");
+    let k = |n: usize| at[n - 1].as_slice();
+    let k3: [&[u8]; 1] = [k(3)];
+    let changed = [row(k(1), b"2")];
     let v2 = keep(
         &store,
         "k",
@@ -1129,10 +1208,14 @@ pub fn a_session_is_owed_at_one_version_and_a_last_page_is_caught_up(harness: &i
         &[change(ROOM, &changed, &k3, KEPT)],
         2_000,
     );
-    let together =
-        |asked: &[(Published<'static>, Cursor<'static>)], limit: usize| -> Vec<Option<Owing>> {
-            store.owed_together("k", asked, limit).expect("a read")
-        };
+    let together = |asked: &[(Published<'_>, Cursor<'_>)], limit: usize| -> Vec<Option<Owing>> {
+        store
+            .owed_together("k", asked, limit)
+            .expect("a read")
+            .into_iter()
+            .map(|owing| owing.map(told_together))
+            .collect()
+    };
 
     // A client holding the board whole at v1, and reading a reset of the room begun at v1 whose
     // next page is its last: both read at v2, the last page caught up from v1.
@@ -1150,7 +1233,7 @@ pub fn a_session_is_owed_at_one_version_and_a_last_page_is_caught_up(harness: &i
                 Cursor::Reading {
                     generation: &FIRST,
                     first: v1,
-                    after: b"k1",
+                    after: k(1),
                 },
             ),
             (ABSENT, Cursor::Nothing),
@@ -1175,13 +1258,13 @@ pub fn a_session_is_owed_at_one_version_and_a_last_page_is_caught_up(harness: &i
                     generation: FIRST,
                     version: v2,
                     first: v1,
-                    after: Some(b"k1".to_vec()),
-                    rows: vec![kept(b"k2", v1, b"1")],
+                    after: Some(k(1).to_vec()),
+                    rows: vec![kept(k(2), v1, b"1")],
                     last: true,
                 },
                 caught_up: Some(CaughtUp {
-                    rows: vec![kept(b"k1", v2, b"2")],
-                    removed: vec![marker(b"k3", v2)],
+                    rows: vec![kept(k(1), v2, b"2")],
+                    removed: vec![marker(k(3), v2)],
                 }),
             }),
             None,
@@ -1198,7 +1281,7 @@ pub fn a_session_is_owed_at_one_version_and_a_last_page_is_caught_up(harness: &i
             Cursor::Reading {
                 generation: &FIRST,
                 first: v1,
-                after: b"k1",
+                after: k(1),
             },
             PAGE,
         )
@@ -1220,21 +1303,329 @@ pub fn a_session_is_owed_at_one_version_and_a_last_page_is_caught_up(harness: &i
     let whole = together(&[(ROOM, Cursor::Nothing)], PAGE);
     assert_eq!(
         whole,
-        vec![Some(Owing {
+        vec![Some(told_together(Owing {
             owed: Owed::Page {
                 generation: FIRST,
                 version: v2,
                 first: v2,
                 after: None,
-                rows: vec![kept(b"k1", v2, b"2"), kept(b"k2", v1, b"1")],
+                rows: vec![kept(k(1), v2, b"2"), kept(k(2), v1, b"1")],
                 last: true,
             },
             caught_up: Some(CaughtUp {
                 rows: Vec::new(),
                 removed: Vec::new(),
             }),
-        })]
+        }))]
     );
+}
+
+/// A reset of `ROOM` of `key` read to its end, a page of `limit` rows at a time: the pages' rows in
+/// the order read, and what the last was caught up with. Before each page after the first,
+/// `between` is given the key that page starts after.
+fn read_through(
+    store: &impl ValueStore,
+    key: &str,
+    limit: usize,
+    mut between: impl FnMut(&[u8]),
+) -> (Vec<ValueRow>, CaughtUp) {
+    let mut read: Vec<ValueRow> = Vec::new();
+    let mut begun: Option<u64> = None;
+    loop {
+        let after = read.last().map(|row| row.key.clone());
+        let cursor = match (&after, begun) {
+            (Some(after), Some(first)) => {
+                between(after);
+                reading(first, after)
+            }
+            _ => Cursor::Nothing,
+        };
+        let owing = store
+            .owed_together(key, &[(ROOM, cursor)], limit)
+            .expect("a read")
+            .pop()
+            .flatten()
+            .expect("the changelog is held");
+        let Owed::Page {
+            first,
+            after: through,
+            rows,
+            last,
+            ..
+        } = owing.owed
+        else {
+            panic!("a reset was answered with changes: {:?}", owing.owed);
+        };
+        assert_eq!(through, after, "the page starts where the one before ended");
+        assert_eq!(
+            *begun.get_or_insert(first),
+            first,
+            "the reset was begun again"
+        );
+        assert!(
+            !rows.is_empty() || last,
+            "a page of no row that is not the last"
+        );
+        read.extend(rows);
+        if last {
+            return (read, owing.caught_up.expect("a last page is caught up"));
+        }
+    }
+}
+
+/// The order of the keys is one the store fixes, whatever it is: a row held from a reset's first
+/// page to its last is read by exactly one of its pages, though before a page a write adds rows on
+/// both sides of the place read to, removes some and changes some; no key is read twice; the rows
+/// held throughout are read in the order a read of the whole value gives them; and the pages, with
+/// what the last was caught up with, are the value as it stands.
+pub fn a_row_held_through_a_reset_is_read_by_one_page_of_it(harness: &impl ValueHarness) {
+    /// Before how many of the reset's pages a write is made.
+    const WRITES: usize = 6;
+    let store = harness.handle();
+    let held = lease(&store, "k");
+    let standing: Vec<Vec<u8>> = (0..12)
+        .map(|at| format!("{at:02}-stands").into_bytes())
+        .collect();
+    let going: Vec<Vec<u8>> = (0..WRITES)
+        .map(|at| format!("{at:02}-goes").into_bytes())
+        .collect();
+    let rows: Vec<Row<'_>> = standing
+        .iter()
+        .chain(&going)
+        .map(|key| row(key, b"first"))
+        .collect();
+    let mut version = keep(
+        &store,
+        "k",
+        b"first",
+        0,
+        held.fence,
+        &[start(ROOM, &FIRST, &rows)],
+        1_000,
+    );
+
+    let mut turn = 0;
+    let mut added: Vec<Vec<u8>> = Vec::new();
+    // How many rows were added before the place the reset was read to, and after it.
+    let mut sides = (0, 0);
+    let (read, caught) = read_through(&store, "k", 2, |after| {
+        if turn == WRITES {
+            return;
+        }
+        // The rows the write before added go, but for the one the reset was read to, whose place
+        // tells the two sides apart.
+        let mut gone = std::mem::take(&mut added);
+        gone.push(going[turn].clone());
+        let removed: Vec<&[u8]> = gone
+            .iter()
+            .map(Vec::as_slice)
+            .filter(|key| *key != after)
+            .collect();
+        added = (0..26)
+            .map(|at| format!("{:02}-added-{turn}-{at}", at % 13).into_bytes())
+            .collect();
+        let rows: Vec<Row<'_>> = added
+            .iter()
+            .map(|key| row(key, b"added"))
+            .chain([row(&standing[turn], b"changed")])
+            .collect();
+        turn += 1;
+        version = keep(
+            &store,
+            "k",
+            b"changed",
+            version,
+            held.fence,
+            &[change(ROOM, &rows, &removed, KEPT)],
+            2_000,
+        );
+        let order = keys_in_order(&store, "k");
+        let place = order
+            .iter()
+            .position(|key| key == after)
+            .expect("the row the reset was read to stands");
+        let before = order[..place]
+            .iter()
+            .filter(|key| added.contains(key))
+            .count();
+        sides = (sides.0 + before, sides.1 + added.len() - before);
+    });
+    assert_eq!(turn, WRITES, "the reset ended before every write was made");
+    assert!(
+        sides.0 > 0 && sides.1 > 0,
+        "rows were added on one side of the place read to alone: {sides:?}"
+    );
+
+    let stand = |keys: Vec<Vec<u8>>| -> Vec<Vec<u8>> {
+        keys.into_iter()
+            .filter(|key| standing.contains(key))
+            .collect()
+    };
+    let keys: Vec<Vec<u8>> = read.iter().map(|row| row.key.clone()).collect();
+    assert_eq!(
+        stand(keys.clone()),
+        stand(keys_in_order(&store, "k")),
+        "the rows held through the reset, each read once, in the one order of the keys"
+    );
+    let apart: BTreeSet<&Vec<u8>> = keys.iter().collect();
+    assert_eq!(apart.len(), keys.len(), "a key was read by two pages");
+
+    let mut value: BTreeMap<Vec<u8>, Vec<u8>> =
+        read.into_iter().map(|row| (row.key, row.bytes)).collect();
+    for marker in caught.removed {
+        value.remove(&marker.key);
+    }
+    for row in caught.rows {
+        value.insert(row.key, row.bytes);
+    }
+    let whole: BTreeMap<Vec<u8>, Vec<u8>> =
+        match owed_of(&store, "k", ROOM, Cursor::Nothing, usize::MAX) {
+            Some(Owed::Page { rows, .. }) => {
+                rows.into_iter().map(|row| (row.key, row.bytes)).collect()
+            }
+            other => panic!("the whole value was asked for in one page: {other:?}"),
+        };
+    assert_eq!(
+        value, whole,
+        "the reset's pages, and over them what its last was caught up with"
+    );
+}
+
+/// What a store that wraps another gives beside a row's key and its value (ADR 0109, D8) is
+/// answered with them, and moves nothing: a row given again with the bytes it holds keeps what was
+/// given with them, a marker keeps what was given with its key and nothing of its value, and every
+/// row and marker is listed, a page at a time, and its records are replaced from what they are
+/// alone, its version, its bytes and its grants kept.
+pub fn what_seals_a_row_is_kept_beside_it_and_replaced_from_what_it_holds(
+    harness: &impl ValueHarness,
+) {
+    let store = harness.handle();
+    let held = lease(&store, "k");
+    let blobs = [A];
+    let sealed = |key: &'static [u8], bytes: &'static [u8], beside: [&'static [u8]; 2]| Row {
+        sealed_key: beside[0],
+        sealed: beside[1],
+        ..Row::new(key, bytes, &blobs)
+    };
+    let first = [
+        sealed(b"a", b"1", [b"k1", b"v1"]),
+        sealed(b"b", b"1", [b"k2", b"v2"]),
+        sealed(b"c", b"1", [b"k3", b"v3"]),
+    ];
+    let v1 = keep(
+        &store,
+        "k",
+        b"1",
+        0,
+        held.fence,
+        &[start(ROOM, &FIRST, &first)],
+        1_000,
+    );
+    // `a` is given again with its bytes and other records, `b` is changed, `c` removed.
+    let second = [
+        sealed(b"a", b"1", [b"k4", b"v4"]),
+        sealed(b"b", b"2", [b"k5", b"v5"]),
+    ];
+    let gone: [&[u8]; 1] = [b"c"];
+    let v2 = keep(
+        &store,
+        "k",
+        b"2",
+        v1,
+        held.fence,
+        &[change(ROOM, &second, &gone, KEPT)],
+        2_000,
+    );
+    let answered = |a: [&[u8]; 2], b: [&[u8]; 2], c: &[u8]| {
+        (
+            reset(
+                FIRST,
+                v2,
+                vec![
+                    ValueRow {
+                        sealed_key: a[0].to_vec(),
+                        sealed: a[1].to_vec(),
+                        ..ValueRow::new(b"a".to_vec(), v1, b"1".to_vec(), vec![A])
+                    },
+                    ValueRow {
+                        sealed_key: b[0].to_vec(),
+                        sealed: b[1].to_vec(),
+                        ..ValueRow::new(b"b".to_vec(), v2, b"2".to_vec(), vec![A])
+                    },
+                ],
+            ),
+            vec![Removed {
+                sealed_key: c.to_vec(),
+                ..marker(b"c", v2)
+            }],
+        )
+    };
+    let read = || {
+        let removed = match since(&store, "k", v1) {
+            Some(Owed::Changes { removed, .. }) => removed,
+            other => panic!("a version the changelog knows: {other:?}"),
+        };
+        (owed_of(&store, "k", ROOM, Cursor::Nothing, PAGE), removed)
+    };
+    assert_eq!(
+        read(),
+        answered([b"k1", b"v1"], [b"k5", b"v5"], b"k3"),
+        "what each row and marker was given beside them"
+    );
+
+    // Listed two at a time: every row and marker once, each with what it was given.
+    let mut listed: Vec<RowPlace> = Vec::new();
+    loop {
+        let page = store.value_rows_after(listed.last(), 2).expect("a listing");
+        assert!(page.len() <= 2, "a page past what was asked");
+        if page.is_empty() {
+            break;
+        }
+        listed.extend(page);
+    }
+    let of = |place: &RowPlace| store.sealed_value_row(place).expect("a read");
+    let mut found: Vec<(SealedRow, RowPlace)> = listed
+        .into_iter()
+        .map(|place| (of(&place).expect("a place the store listed"), place))
+        .collect();
+    found.sort_by(|a, b| a.0.key.cmp(&b.0.key));
+    let told = |key: &[u8], value: &[u8]| SealedRow {
+        key: key.to_vec(),
+        value: value.to_vec(),
+    };
+    assert_eq!(
+        found
+            .iter()
+            .map(|(sealed, _)| sealed.clone())
+            .collect::<Vec<_>>(),
+        [told(b"k1", b"v1"), told(b"k3", b""), told(b"k5", b"v5")]
+    );
+
+    // Replaced from what it holds, and from nothing else.
+    let (a, c) = (&found[0].1, &found[1].1);
+    let replace = |place: &RowPlace, held: SealedRow, sealed: SealedRow| {
+        store
+            .reseal_value_row(place, &held, &sealed)
+            .expect("a replacement")
+    };
+    for other in [told(b"k1", b"v4"), told(b"k4", b"v1"), told(b"k1", b"")] {
+        assert!(!replace(a, other, told(b"k6", b"v6")), "from other records");
+    }
+    let nowhere = RowPlace {
+        key: b"of no row".to_vec(),
+        ..a.clone()
+    };
+    assert_eq!(of(&nowhere), None);
+    assert!(!replace(&nowhere, told(b"", b""), told(b"k6", b"v6")));
+    assert_eq!(read(), answered([b"k1", b"v1"], [b"k5", b"v5"], b"k3"));
+    assert!(replace(a, told(b"k1", b"v1"), told(b"k6", b"v6")));
+    assert!(replace(c, told(b"k3", b""), told(b"k7", b"")));
+    assert_eq!(
+        read(),
+        answered([b"k6", b"v6"], [b"k5", b"v5"], b"k7"),
+        "the records replaced, and the versions, the bytes and the grants kept"
+    );
+    assert_eq!(grants(&store, &A), 2);
 }
 
 /// A start in place of a changelog gives it its new generation and its new value, at the floor of
@@ -1353,18 +1744,7 @@ pub fn a_row_holds_a_grant_of_each_blob_it_names(harness: &impl ValueHarness) {
     };
     let both = [B, A];
     let one = [A];
-    let rows = [
-        Row {
-            key: b"a",
-            bytes: b"1",
-            blobs: &both,
-        },
-        Row {
-            key: b"b",
-            bytes: b"1",
-            blobs: &one,
-        },
-    ];
+    let rows = [Row::new(b"a", b"1", &both), Row::new(b"b", b"1", &one)];
     let v1 = keep(
         &store,
         "k",
@@ -1397,11 +1777,7 @@ pub fn a_row_holds_a_grant_of_each_blob_it_names(harness: &impl ValueHarness) {
     );
 
     let now = [C];
-    let changed = [Row {
-        key: b"a",
-        bytes: b"2",
-        blobs: &now,
-    }];
+    let changed = [Row::new(b"a", b"2", &now)];
     let b: [&[u8]; 1] = [b"b"];
     let values = [change(ROOM, &changed, &b, KEPT)];
     assert!(store
@@ -1437,11 +1813,7 @@ pub fn a_row_holds_a_grant_of_each_blob_it_names(harness: &impl ValueHarness) {
         )
     );
 
-    let alices = [Row {
-        key: b"x",
-        bytes: b"1",
-        blobs: &now,
-    }];
+    let alices = [Row::new(b"x", b"1", &now)];
     let v3 = keep(
         &store,
         "k",

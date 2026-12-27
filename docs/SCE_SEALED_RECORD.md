@@ -11,12 +11,15 @@ Amended by: ADR 0113 (D4, D5): the members of an open machine, their row in sect
 Amended by: ADR 0116 (D7): the person a member's incarnation acts for, its row in section 3 and its re-seal pass in
 section 4; who a fact of the journal was said for, inside its record (section 3); (D5): what a fact of the journal was
 decided having read, inside its record (section 3).
+Amended by: ADR 0152 (D2, D3): the changelogs of the values a session publishes and the subscriptions to them, their
+entries in section 2, their rows in section 3 and their re-seal passes in section 4.
 Amended by: ADR 0249 (D7): the rows of a session's tables, their row in section 3; what binds them to their session's
 record, section 5; the digest key of each sealing key and what a re-seal pass does with the rows, section 4.
 
 A server keeps its sessions (ADR 0107) with its durable clients' outboxes (ADR 0109, D10), its credentials (D3), its
-keys (D7), its key-value feature's values (D13), its audit log (D14), its event journal (ADR 0114) and the members of its
-open machines with the person each acts for (ADR 0113, ADR 0116) in a store. SCE_MESH.md
+keys (D7), its key-value feature's values (D13), its audit log (D14), its event journal (ADR 0114), the members of its
+open machines with the person each acts for (ADR 0113, ADR 0116) and the values its sessions publish with the
+subscriptions to them (ADR 0152) in a store. SCE_MESH.md
 section 10.11 asks a host to store a checkpoint encrypted at rest under its own key, since the saved state in it holds
 a document's values in the clear. A **sealing store** does that over any store: every value it writes is a sealed
 record, and every key it finds a row by is kept as a keyed digest of the key, its **entry**. This document fixes the
@@ -56,11 +59,18 @@ A row is found by its **entry**, never by its key:
 
 - a key that is text (a session's key, a client's name, a key's id, a generation's identity) is entered as the
   lowercase hexadecimal of the HMAC-SHA-256 of its UTF-8 bytes under the store's **index key**: 64 characters;
-- a token's digest (the SHA-256 of its text, D3) is entered as the 32 bytes of its HMAC-SHA-256 under the index key.
+- a token's digest (the SHA-256 of its text, D3) is entered as the 32 bytes of its HMAC-SHA-256 under the index key;
+- the key of a published value's row (ADR 0152, D2), which is bytes, is entered as the 32 bytes of the HMAC-SHA-256
+  under the index key of the CBOR array `[machine: text, session: text, value: text, viewer: text, key: bytes]`, whose
+  `session` and `viewer` are the entries of the session's key and of the viewer, a viewer that is the empty text left
+  so: equal keys of two changelogs have two entries. The row's bytes are kept as their **digest**, made alike of the
+  same five items and the bytes as a sixth, a byte string, so that a store that never sees the bytes still tells a row
+  that did not change. The address of a blob the bytes name, which whoever holds the blob can make, is entered as the
+  32 bytes of the HMAC-SHA-256 of the CBOR array `[address: bytes]`.
 
 A key that names a person, or is a bearer value, is then never in the clear on the medium; the key itself is inside
 the sealed value. The entry of a key is the same in every process that holds the index key, and a store lists its
-rows (a session store's `due_before`) by their entries.
+rows (a session store's `due_before`, the pages of a published value) by their entries.
 
 ## 3. What each store seals
 
@@ -83,10 +93,17 @@ the store named in the second column with the row's entry:
 | Members of an open machine (`MembershipStore`, ADR 0113) | none: no record | the entry of the member's name, by which a write made under its incarnation names it too, and by which a member that ran out is answered (`member_entry`); the entry of the credential the name is held by (`credential_entry`) | none | the incarnation, the low-water mark, the lease's expiry and length and whether a write kept it; an offer's incarnation, expiry and the nonce of the join it answers, a value the instance drew |
 | Entries of the event journal (`JournalStore`, ADR 0114) | `journal` | for a session's stream, the entry of its machine's name, a colon, the entry of its key, a colon and the position in decimal; for an observed stream, the entry of its name, a colon and the position | `[kind: uint, first: text, second: text, schema: text, revision: uint, data: bytes]`, and `valid_ms: int` as a seventh item for a fact with a valid time; for a fact said for a person (ADR 0116, D7) eight items, the seventh `valid_ms` or `null` and the eighth `[instance: text, issuer: text, subject: text, proved_ms: uint, method: text]`; for a fact decided having read the journals its session follows (ADR 0116, D5) nine items, the seventh `valid_ms` or `null`, the eighth the person or `null` and the ninth `[[journal: text, through: uint], ...]` in the order the write gave them; `kind` is 0 for a session's entry, whose `first` and `second` are its machine and its key, and 1 for an observed one, whose are the stream's name and the origin id | the position and the recorded moment, the stream's entries and the entry of an origin id, and the horizon; the wrapped store's schema is empty, its revision 0, and it holds no valid time, no one a fact was said for and nothing a fact was decided having read; a reader's mark (`keep_read`, ADR 0114 D4) is kept under the entry of the reader's name, its position in the clear |
 | The person of a member's incarnation (`MembershipStore`, ADR 0116 D7) | `member_delegations` | the entry of the member's name, a colon and the incarnation in decimal | `[issuer: text, subject: text, proved_ms: uint, method: text, sealed: bytes]` | the entry of the member's name, its incarnation, mark and lease, the delegation's `until`; the person's subject is the entry of the issuer's length in decimal, a colon, the issuer and the subject, which a revocation and a renewal match; its issuer and method are empty and its moment 0 |
+| Keys of the rows of a published value (`ValueStore`, ADR 0152 D2) | `value_keys` | the CBOR array `[machine: text, session: text, value: text, viewer: text, entry: bytes]` of the changelog's names, its session and its viewer as their entries, and the row's entry | `[key: bytes, sealed: bytes]`, `sealed` what the write gave beside the key, empty unless its writer is itself a sealing store | the names of the machine and of the value, the session's entry and the viewer's, the generation, the floor and the version; for a removal's marker, which keeps this record alone, the moment of the removal |
+| Values of those rows (`ValueStore`, ADR 0152 D2) | `value_rows` | as the key's | `[bytes: bytes, blobs: [address: bytes, ...], sealed: bytes]` | the digest of the bytes and the entries of the addresses (section 2). The digest is the row's own, so the medium shows that a row was given a value it held before, and not that two rows hold one value; an address has one entry, which the grants of a blob are counted by, so the medium shows which rows name one blob, and not which |
+| Subscriptions to published values (`SubscriptionStore`, ADR 0152 D3) | `subscriptions` | the incarnation that made it and its number, each as an unsigned 64-bit big-endian integer | `[machine: text, key: text, value: text, viewer: text, sealed: bytes]` | the incarnation, the number, the names of the machine and of the value, the entries of the session's key and of the viewer |
 
 A journal entry's position is given inside the transaction that writes it, so its record is made there. A store that
 holds no valid time cannot order by one: an answer as of a moment over a sealed journal opens every entry of the
 stream at or below the position asked, for each page (`backends/rust/crypto/src/sealed/journal.rs`).
+
+What a record of a published value's row opens to is held to the row it was read from: its key to the row's entry, its
+bytes to the digest and its addresses to their entries, and a subscription's names to those it is kept under. One that
+differs is refused as a record that does not open is.
 
 A generation of a key is kept under the entry of its identity, naming the entry of its key. What the wrapped store
 keeps in the clear is what it compares or sets: a write's version and fence, the index of dues, a revocation, a key's
@@ -113,9 +130,11 @@ the digest key of each; a retired key still opens what it sealed, and a retired 
 writes every row sealed under any other key again through the store's ordinary write: a session's versioned and
 fenced put, under a lease the pass takes and gives back (a session another process holds is left for a later pass;
 `Sealed::reseal_sessions`); a pin's, a token's, a value's, an outbox envelope's, a note's, an audit entry's, a
-checkpoint signature's, a journal entry's, a queued envelope's or a person's replacement from the bytes it read, every
-other column kept, so a row another process changed in between is left (`reseal_credentials`, `reseal_values`,
-`reseal_outboxes`, `reseal_audit`, `reseal_journal`, `reseal_members`, `reseal_queues`); a key's rewrap (`reseal_keys`). An audit row keeps its chain, which is over the entry the record holds and not over the record, so a
+checkpoint signature's, a journal entry's, a queued envelope's, a person's, a published row's or a subscription's replacement from the
+bytes it read, every other column kept, so a row another process changed in between is left (`reseal_credentials`,
+`reseal_values`, `reseal_outboxes`, `reseal_audit`, `reseal_journal`, `reseal_members`, `reseal_queues`,
+`reseal_changelogs`, `reseal_subscriptions`); a key's rewrap (`reseal_keys`). `reseal_sessions` and
+`reseal_changelogs` are of the machine the store's handle names, and are run for each. An audit row keeps its chain, which is over the entry the record holds and not over the record, so a
 re-sealed stream verifies as before. Once every pass leaves nothing and refuses nothing, no row names the retired
 key, and it may be destroyed with its digest key.
 

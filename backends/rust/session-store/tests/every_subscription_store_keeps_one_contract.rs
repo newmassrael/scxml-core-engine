@@ -17,6 +17,7 @@ macro_rules! kit {
                 no_subscription_is_made_past_the_bound,
                 subscriptions_end_with_their_incarnation,
                 every_handle_reads_the_subscriptions,
+                what_seals_a_subscription_is_kept_beside_it_and_replaced_from_what_it_holds,
             ]
         );
     };

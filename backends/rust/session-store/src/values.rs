@@ -30,8 +30,20 @@
 //! exactly when the state that made it is, and a restart keeps every version; a removal of the
 //! session drops each of its changelogs. What a subscriber is owed for the cursor its client holds
 //! is read in one transaction ([`ValueStore::owed`]): the rows and markers above a version it
-//! holds whole, or a page of a reset, read in key order, which the client continues by the key it
-//! ended at (Kubernetes' list read in chunks, continued by a token its client holds).
+//! holds whole, or a page of a reset, which the client continues by the key it ended at
+//! (Kubernetes' list read in chunks, continued by a token its client holds).
+//!
+//! **The keys of a changelog have one order, which the store fixes**: every read of the store
+//! answers by it, whatever keys are kept or removed between two reads, and it says nothing of what
+//! the keys mean (a store that keeps them in the clear orders them by their bytes, one that seals
+//! them by their entries). So a row the changelog holds from a reset's first page to its last is
+//! read by exactly one of its pages, whatever rows are added, changed or removed before the place
+//! the reset is read to, or after it.
+//!
+//! A store that wraps another and seals what it keeps (ADR 0109, D8) gives it a row under the
+//! entry of its key, with a digest of its bytes to compare and the records of both beside them
+//! ([`Row::sealed_key`], [`Row::sealed`]). A re-seal pass writes the records again
+//! ([`ValueStore::reseal_value_row`]).
 //!
 //! [`Write::values`]: crate::Write::values
 
@@ -60,15 +72,36 @@ pub struct Published<'a> {
 /// One row a write keeps: its key, its bytes, and the addresses of the blobs its value names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Row<'a> {
-    /// The row's key, as bytes the store orders by: a view's result key, a map's entry key, or the
-    /// empty key of a value that is one row.
+    /// The row's key: a view's result key, a map's entry key, or the empty key of a value that is
+    /// one row. In a store that wraps another, the entry of the key.
     pub key: &'a [u8],
     /// The row's value, as its deterministic bytes (ADR 0101). The store does not read them, but
-    /// compares them with the bytes it holds.
+    /// compares them with the bytes it holds. In a store that wraps another, a digest of them that
+    /// is the same for the same bytes, since two records of one value are not.
     pub bytes: &'a [u8],
     /// The address of each blob the value names, in the order of the fields that name them: the
     /// row holds a grant of each.
     pub blobs: &'a [Address],
+    /// What a store that wraps another and seals what it keeps (ADR 0109, D8) keeps the row's key
+    /// in, sealed; empty for a row given in the clear. It is kept with the key, for its marker too,
+    /// and no store compares it.
+    pub sealed_key: &'a [u8],
+    /// What such a store keeps the row's value in, sealed; empty for a row given in the clear. It
+    /// is written with the bytes, kept while they are, and ends with them.
+    pub sealed: &'a [u8],
+}
+
+impl<'a> Row<'a> {
+    /// The row of `key` holding `bytes`, which name the blobs at `blobs`, in the clear.
+    pub const fn new(key: &'a [u8], bytes: &'a [u8], blobs: &'a [Address]) -> Self {
+        Self {
+            key,
+            bytes,
+            blobs,
+            sealed_key: &[],
+            sealed: &[],
+        }
+    }
 }
 
 /// How long a changelog keeps its removal markers (ADR 0152, D8). Neither has a default: both are
@@ -141,6 +174,25 @@ pub struct ValueRow {
     pub bytes: Vec<u8>,
     /// The addresses of the blobs it names, in the order its write gave them.
     pub blobs: Vec<Address>,
+    /// The bytes its write gave with its key ([`Row::sealed_key`]).
+    pub sealed_key: Vec<u8>,
+    /// The bytes its write gave with its value ([`Row::sealed`]).
+    pub sealed: Vec<u8>,
+}
+
+impl ValueRow {
+    /// The row of `key` holding `bytes` since `version`, naming the blobs at `blobs`, in the
+    /// clear.
+    pub fn new(key: Vec<u8>, version: u64, bytes: Vec<u8>, blobs: Vec<Address>) -> Self {
+        Self {
+            key,
+            version,
+            bytes,
+            blobs,
+            sealed_key: Vec::new(),
+            sealed: Vec::new(),
+        }
+    }
 }
 
 /// A removal's marker, as a read answers it: the key removed and the version of its removal.
@@ -148,6 +200,50 @@ pub struct ValueRow {
 pub struct Removed {
     pub key: Vec<u8>,
     pub version: u64,
+    /// The bytes the write that kept the key gave with it ([`Row::sealed_key`]).
+    pub sealed_key: Vec<u8>,
+}
+
+impl Removed {
+    /// The marker of `key`, removed at `version`, in the clear.
+    pub fn new(key: Vec<u8>, version: u64) -> Self {
+        Self {
+            key,
+            version,
+            sealed_key: Vec::new(),
+        }
+    }
+}
+
+/// Where a key of a changelog is kept, as a re-seal pass finds it
+/// ([`ValueStore::value_rows_after`]): each name as the store keeps it.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct RowPlace {
+    /// The key of the session, of this handle's machine.
+    pub session: String,
+    pub value: String,
+    pub viewer: String,
+    /// The key of the row or of the marker.
+    pub key: Vec<u8>,
+}
+
+impl RowPlace {
+    /// Which changelog of its session it is in.
+    pub fn of(&self) -> Published<'_> {
+        Published {
+            value: &self.value,
+            viewer: &self.viewer,
+        }
+    }
+}
+
+/// What a store that wraps another keeps beside a key of a changelog ([`Row::sealed_key`],
+/// [`Row::sealed`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SealedRow {
+    pub key: Vec<u8>,
+    /// Empty for a marker, which keeps nothing of the value removed.
+    pub value: Vec<u8>,
 }
 
 /// What a client says it holds of a value (ADR 0152, D3).
@@ -174,7 +270,7 @@ pub enum Cursor<'a> {
 pub enum Owed {
     /// What changed since the version `from` the client holds whole, up to `version`, the session's
     /// version the read was made at: every row whose version is above `from`, and every marker,
-    /// each in the order of their versions and of their keys within one.
+    /// each in the order of their versions and in the store's order of their keys within one.
     Changes {
         generation: Generation,
         version: u64,
@@ -183,8 +279,8 @@ pub enum Owed {
         removed: Vec<Removed>,
     },
     /// A page of a reset, read at `version`, the session's version, of the reset whose first page
-    /// was read at `first`: its rows in key order after `after` (from the first key when it is
-    /// `None`), and whether it is the last. A page never carries a marker.
+    /// was read at `first`: its rows in the store's order of their keys after `after` (from the
+    /// first key when it is `None`), and whether it is the last. A page never carries a marker.
     Page {
         generation: Generation,
         version: u64,
@@ -198,7 +294,8 @@ pub enum Owed {
 /// What changed in a changelog since the version a reset's first page was read at, up to the
 /// version its last page was read at: with the reset's pages, the value at that version (ADR 0152,
 /// D4; DBLog's catching up from the first chunk's position). Every row whose version is above the
-/// first page's, and every marker, in the order of their versions and of their keys within one.
+/// first page's, and every marker, in the order of their versions and in the store's order of their
+/// keys within one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CaughtUp {
     pub rows: Vec<ValueRow>,
@@ -268,6 +365,30 @@ pub trait ValueStore: SessionStore {
     /// How many rows of the changelogs the store holds name the blob at `address`: the grants
     /// the changelogs hold of it, each a root that keeps its bytes (ADR 0153, D4).
     fn held(&self, address: &Address) -> Result<u64, Failure>;
+
+    /// Up to `limit` keys of the changelogs of every session of this handle's machine, rows and
+    /// markers, after `after` (from the first when it is `None`), in an order the store fixes, each
+    /// by the names the store keeps it under. A re-seal pass goes through them.
+    fn value_rows_after(
+        &self,
+        after: Option<&RowPlace>,
+        limit: usize,
+    ) -> Result<Vec<RowPlace>, Failure>;
+
+    /// What the row or the marker at `place` was given beside its key and its value, or `None` if
+    /// the store holds neither there.
+    fn sealed_value_row(&self, place: &RowPlace) -> Result<Option<SealedRow>, Failure>;
+
+    /// Replace what the row or the marker at `place` was given beside its key and its value with
+    /// `sealed` when it is `held`, and answer whether it did: `false`, writing nothing, when the
+    /// place holds nothing or another, as after a write that changed or removed the row. The key,
+    /// its version, its bytes and its grants are kept, so no subscriber is owed anything for it.
+    fn reseal_value_row(
+        &self,
+        place: &RowPlace,
+        held: &SealedRow,
+        sealed: &SealedRow,
+    ) -> Result<bool, Failure>;
 }
 
 /// Why a store refused the values of a write, writing nothing of it.

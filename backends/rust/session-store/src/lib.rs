@@ -229,7 +229,7 @@ pub use tables::{
 pub use tenure::{Operation, Tenure};
 pub use values::{
     Address, CaughtUp, Changelog, Cursor, Edit, Generation, Markers, NoValues, Owed, Owing,
-    Published, Removed, Row, ValueRow, ValueStore, ValueWrite, ValuesRefused,
+    Published, Removed, Row, RowPlace, SealedRow, ValueRow, ValueStore, ValueWrite, ValuesRefused,
 };
 
 /// A store that keeps the subscriptions of the members of open machines and the changelogs of the

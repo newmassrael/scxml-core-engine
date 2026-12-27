@@ -7,8 +7,8 @@ use super::*;
 use sce_rust_session_store::{
     Address, Admission, Appended, AsOf, AsOfCursor, AsOfError, Changelog, Cursor, Ended, Exchange,
     Expiry, Join, Joined, JournalPage, Membership, Named, Note, Observation, Outbox, Owing,
-    PersonKey, Queue, QueueName, QueuePage, QueueStore, Renewal, Revocation, RevokedMember, Stream,
-    Subscribing, Subscription, SubscriptionStore, Terms,
+    PersonKey, Queue, QueueName, QueuePage, QueueStore, Renewal, Revocation, RevokedMember,
+    RowPlace, SealedRow, Stream, Subscribing, Subscription, SubscriptionStore, Terms,
 };
 
 /// What another thread does while a journal is read.
@@ -256,6 +256,25 @@ impl SubscriptionStore for HalfDown {
     ) -> Result<Vec<Subscription>, Failure> {
         self.inner.subscriptions(member, incarnation, now_ms)
     }
+
+    fn subscribed_after(
+        &self,
+        after: Option<(u64, u64)>,
+        limit: usize,
+    ) -> Result<Vec<(u64, Subscription)>, Failure> {
+        self.inner.subscribed_after(after, limit)
+    }
+
+    fn reseal_subscription(
+        &self,
+        incarnation: u64,
+        number: u64,
+        held: &[u8],
+        sealed: &[u8],
+    ) -> Result<bool, Failure> {
+        self.inner
+            .reseal_subscription(incarnation, number, held, sealed)
+    }
 }
 
 impl ValueStore for HalfDown {
@@ -277,6 +296,27 @@ impl ValueStore for HalfDown {
 
     fn held(&self, address: &Address) -> Result<u64, Failure> {
         self.inner.held(address)
+    }
+
+    fn value_rows_after(
+        &self,
+        after: Option<&RowPlace>,
+        limit: usize,
+    ) -> Result<Vec<RowPlace>, Failure> {
+        self.inner.value_rows_after(after, limit)
+    }
+
+    fn sealed_value_row(&self, place: &RowPlace) -> Result<Option<SealedRow>, Failure> {
+        self.inner.sealed_value_row(place)
+    }
+
+    fn reseal_value_row(
+        &self,
+        place: &RowPlace,
+        held: &SealedRow,
+        sealed: &SealedRow,
+    ) -> Result<bool, Failure> {
+        self.inner.reseal_value_row(place, held, sealed)
     }
 }
 

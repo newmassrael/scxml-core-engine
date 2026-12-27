@@ -581,10 +581,9 @@ A machine is served by one server, a server's machines are of one device, and pr
 says it, with `class: ap`; `class: mcu` is refused. A server takes a machine's peers over `https`, another system's client over `http_api` (SCE_MESH.md
 section 23), each on an address of its own, and other machines over the store. One address leads to one machine, whose
 `https` bindings on it name one `authenticator`, one `sign` and one `fresh_ms`. A server keeps one pin of a client's name, so a client proves its name to all the machines of a server by
-`install` or to all of them by `key`, beside any it proves it to by `bearer` or `mtls`. A machine that publishes values
-(`subscribable:`) is served from a store left clear, since a sealed store does not keep values yet. Beside that a machine
-may be all a deployment declares of one at once: bound over the store, accepting an open machine, keeping a journal,
-following one and publishing values.
+`install` or to all of them by `key`, beside any it proves it to by `bearer` or `mtls`. A machine may be all a
+deployment declares of one at once, over a store left clear or a sealed one: bound over the store, accepting an open
+machine, keeping a journal, following one and publishing values (`subscribable:`).
 
 The pools of two servers may meet in one store, when both configurations name its one file: a view in one then follows
 the journal a machine of the other writes, and a machine bound to another over the store sends to it there.
@@ -826,8 +825,8 @@ with `SqliteStore::open(path)`, which makes the file when it is not there.
 - **Many saves and many leases at a stop** (ADR 0248, D6). `Pool::stop` saves up to 250 sessions in one transaction and
   gives their leases back in the next (`SessionStore::release_many`), each lease judged alone. Section 4.1 says when it
   ends.
-- **Its layout.** The database's `user_version` names the layout, `24` today. A file of layout `1` to `23` is brought to
-  `24` when it is opened, in one transaction, its sessions, leases, keys, credentials, outboxes, values, audit log,
+- **Its layout.** The database's `user_version` names the layout, `25` today. A file of layout `1` to `24` is brought to
+  `25` when it is opened, in one transaction, its sessions, leases, keys, credentials, outboxes, values, audit log,
   journal and members kept; layout 12 keeps a session by its machine and its key (ADR 0114, D2), and the sessions of an
   earlier file are the one machine's the empty name stands for, which `SqliteStore::open` gives a handle of; layout 13
   keeps who each fact of the journal was said for (ADR 0116, D7), and an entry of an earlier file was said for nobody;
@@ -846,9 +845,11 @@ with `SqliteStore::open(path)`, which makes the file when it is not there.
   layout 23 keeps the credential an instance's name is held by in the row of its offer and of its membership (ADR 0113,
   D4), and one of an earlier file is held by the pin its first exchange wrote until its next exchange is taken in;
   layout 24 keeps the tables of a session by their rows, beside its state (ADR 0249, D6), and a session of an earlier
-  file has its tables in its state until its machine writes them by rows.
+  file has its tables in its state until its machine writes them by rows;
+  layout 25 keeps what a sealing store kept beside a published value's row and beside a subscription (ADR 0109, D8), and
+  a row and a subscription of an earlier file have nothing beside them.
   A file of a layout this build does not know, or one that holds tables the store did not make, is refused. A later
-  build that changes the layout makes a rollback to an earlier build refuse the file: a build before layout 24 refuses
+  build that changes the layout makes a rollback to an earlier build refuse the file: a build before layout 25 refuses
   a file this one opened.
 - **The tables of a session** (ADR 0249, D3, D4 and D6). A session may keep a table, a `map` or a `set` its document
   declares, by its rows beside its state, so that a write costs what it moved and not what the session holds. What a
@@ -899,8 +900,8 @@ with `SqliteStore::open(path)`, which makes the file when it is not there.
   its row, and every key (a session's key, a client's name, a key's id, a token's digest) is kept as its **entry**,
   the HMAC-SHA-256 of the key under the store's index key. The sealed store is the one handed to `Pool::new`, to the
   server's authenticator and to the host (`ReferenceHost::with_kv_store`, `set_credentials`, `set_audit_store`, and
-  its key ring's store): it is a `SessionStore`, a `CredentialStore`, a `KeyStore`, a `KvStore`, an `AuditStore` and
-  a `JournalStore`, as the file is, so one `Arc` of it serves the pool, the authenticator and each store the host
+  its key ring's store): it is a `SessionStore`, a `CredentialStore`, a `KeyStore`, a `KvStore`, an `AuditStore`,
+  a `JournalStore`, a `QueueStore`, a `MembershipStore` and a `PublishingStore`, as the file is, so one `Arc` of it serves the pool, the authenticator and each store the host
   takes by `Arc`, and the key ring, which owns its store, takes a handle of its own (section 3.2). A store opened
   without the sealing keys reads every row as a record it cannot open; a record moved to another row, changed by a byte, or read under
   another key is refused (`Failure`), and the pool answers that session's requests as it answers a store that
@@ -908,7 +909,8 @@ with `SqliteStore::open(path)`, which makes the file when it is not there.
 - **What the file shows.** Every value is a record, and every key an entry; in the clear are what the store compares
   or sets: a session's machine, version, earliest due and lease (owner, fence, expiry), a token's revocation, a key's
   use, algorithm, creation and state, an outbox's incarnation and numbers, a value's version, the audit log's
-  sequences, moments and chain, and the journal's positions and recorded moments (the table below). The index key
+  sequences, moments and chain, the journal's positions and recorded moments, and the names, versions and generations of
+  the values the sessions publish (the table below). The index key
   (`index:sealed`), the sealing keys (`sealing:<hex>`) and the digest key of each (`digest:<hex>`) are rows of the
   `keys` table wrapped under the key-encryption key, the one thing the sealed store keeps as it is given.
 - **Rotation.** `SealingKeys::rotate(&keyring, now_ms, &mut SystemRandom)` makes a new sealing key with its digest key
@@ -921,7 +923,9 @@ with `SqliteStore::open(path)`, which makes the file when it is not there.
   checkpoint's signature, each row's sequence, moment and chain kept, so a reader verifies the stream as before;
   `Sealed::reseal_journal()`, every journal entry's data, its position and its moments kept, so no answer changes;
   `Sealed::reseal_queues()`, every envelope a store binding's queue holds (ADR 0182), its position, its moment and its
-  keys' entries kept; and `Sealed::reseal_keys()`, never beside a rotation of the key-encryption key. Each writes a row
+  keys' entries kept; `Sealed::reseal_changelogs()`, every row and every removal's marker of the values the sessions of
+  this handle's machine publish, so it is run for each machine, versions kept, so no subscriber is owed anything for it;
+  `Sealed::reseal_subscriptions()`, every member's subscription; and `Sealed::reseal_keys()`, never beside a rotation of the key-encryption key. Each writes a row
   again by the store's replacement from the bytes it read, so a row another process changed or deleted in between is
   left, not overwritten. Each answers `Resealed`: rows written again (`resealed`), rows `left` (run the pass again
   later), rows `refused` (they do not open: changed on the medium, or sealed under a key the process was not given).
@@ -954,9 +958,9 @@ value; a column the last column does not name is kept in the clear, since the st
 | 12, a session by its machine and its key, and the journal's readers (ADR 0114, D2 and D4) | `sessions` and `leases` keyed by `machine` and `session`, the rows of an earlier file under the empty `machine`; `outbox_notes` and `outbox_entries` gain `machine`, that of the session a note is for or an entry was sent by; `journal_readers` (`reader`, `position`), how far each reader of the journal has taken in every entry it reads, which only rises | `machine` kept as the handle names it, and a session's record bound to it (`docs/SCE_SEALED_RECORD.md` section 3); a reader's `reader` an entry |
 | 13, who a fact of the journal was said for (ADR 0116, D7) | `journal_entries` gains `actor_instance`, `actor_issuer`, `actor_subject`, `actor_proved_ms` and `actor_method`: the instance whose event the run that said the fact took in and the person its incarnation acted for, all five or none; none for an observed entry and for an entry of an earlier file | all five null: who a fact was said for is inside the entry's `data` record |
 | 14, what a fact of the journal was decided having read (ADR 0116, D5) | `journal_reads` (`position`, `n`, `journal`, `through`): for the entry at `position`, the `n`th journal its session follows, in the order the write gave them, and the position of the last entry of it the session had taken in when its run said the fact; none for an observed entry and for an entry of an earlier file | no row: what a fact was decided having read is inside the entry's `data` record |
-| 15, the changelogs of the values a session publishes (ADR 0152, D2) | `value_logs` (`log`, `machine`, `session`, `value`, `viewer`, `generation`, `floor`, `changed`, `dropped_early`), a changelog's head by its session, its value and its viewer; `value_rows` (`log`, `key`, `version`, `bytes`, `removed_ms`), a key of a changelog, its bytes or, for a removal's marker, none and the moment of the removal; `value_blobs` (`log`, `key`, `n`, `address`), the blobs a row names, in the order its write gave them, found by their address (ADR 0153, D4); none for an earlier file | no row: a sealed store refuses a write that gives values (`NoValues`), so no changelog is kept, sealed or in the clear |
+| 15, the changelogs of the values a session publishes (ADR 0152, D2) | `value_logs` (`log`, `machine`, `session`, `value`, `viewer`, `generation`, `floor`, `changed`, `dropped_early`), a changelog's head by its session, its value and its viewer; `value_rows` (`log`, `key`, `version`, `bytes`, `removed_ms`), a key of a changelog, its bytes or, for a removal's marker, none and the moment of the removal; `value_blobs` (`log`, `key`, `n`, `address`), the blobs a row names, in the order its write gave them, found by their address (ADR 0153, D4); none for an earlier file | `session` and `viewer` entries, an empty `viewer` as it is; `key` and `bytes` keyed digests of the changelog's names with the key, and with the key and the bytes, by which the store finds a row and tells one that did not change; `address` the keyed digest of the address; `machine`, `value` and the rest in the clear; the key, the bytes and the addresses themselves are in the records of layout 25 |
 | 16, the queues of store bindings and the store's identity (ADR 0182, D1 to D3, D6) | `store_identity` (`id`, `identity`): sixteen random bytes in hexadecimal, drawn by the transaction that makes the layout and moved by no write; `queue_heads` (`sender`, `receiver`, `issued`, `mark`), a queue's last position given and the position through which its receiving machine took its rows in; `queue_rows` (`sender`, `receiver`, `position`, `sending_key`, `key`, `at_ms`, `envelope`), a row not yet taken in, deleted when the mark passes it; none for an earlier file | `sending_key` and `key` are entries; `envelope` is a record of the sending key, the receiving key and the envelope (`STORE_QUEUE`), bound to the queue and the position; the machines' names and the identity are in the clear |
-| 17, the subscriptions of members (ADR 0152, D3 and D8) | `subscriptions` (`incarnation`, `number`, `machine`, `session`, `value`, `viewer`), a live subscription by the incarnation that made it and the number it was given, naming the session, the value and the viewer; `subscription_heads` (`incarnation`, `highest`), the highest number an incarnation made, which outlives the subscriptions it counts; both deleted where the incarnation ends; none for an earlier file | none: a subscription names a value and holds none of it, and the store compares each column it keeps |
+| 17, the subscriptions of members (ADR 0152, D3 and D8) | `subscriptions` (`incarnation`, `number`, `machine`, `session`, `value`, `viewer`), a live subscription by the incarnation that made it and the number it was given, naming the session, the value and the viewer; `subscription_heads` (`incarnation`, `highest`), the highest number an incarnation made, which outlives the subscriptions it counts; both deleted where the incarnation ends; none for an earlier file | `session` and `viewer` entries, an empty `viewer` as it is; the names themselves are in the record of layout 25 |
 | 18, the version of an observed change (ADR 0243, D3) | `journal_entries` gains `version`, the version the source stated of an observed change, empty where it stated none, for a session's entry and for an entry of an earlier file; an observed entry is one per `name`, `origin` and `version` | `version` an entry, empty where the source stated none, and the version itself inside the entry's `data` record |
 | 19, the incarnation of an invocation's identity (ADR 0150, D6) | `kv_first_results` and `audit_identities` keyed by `session`, `incarnation`, `invoke` and `start`: `incarnation` the 16 bytes of the session's root, empty for a session that holds none and for a row of an earlier file | `incarnation` in the clear, random bytes that name no one |
 | 20, the request each outbound exchange keeps (ADR 0150, D6) | `exchange_requests` (`session`, `incarnation`, `invoke`, `start`, `request`, `kept_ms`), the request an invocation's first attempt was about to send and the moment of the host's clock it was kept at, under the invocation's identity; deleted by the write of the session that keeps the invocation's end, or removes the session; none for an earlier file | `session` and `invoke` entries, `request` a record bound to the identity; `incarnation`, `start` and `kept_ms` in the clear |
@@ -964,6 +968,7 @@ value; a column the last column does not name is kept in the clear, since the st
 | 22, the request a call made for the entry of a journal keeps (ADR 0243, D6) | `fact_requests` (`store`, `position`, `machine`, `seam`, `operation`, `request`, `kept_ms`), the request the first attempt of a follower's call for the entry at `position` was about to send and the moment of the host's clock it was kept at, by the store's identity, the entry, the follower's `machine` and the operation called; deleted by the write of the follower's session that takes a later entry of the journal, or removes the session; none for an earlier file | `request` a record bound to the identity; the identity and `kept_ms` in the clear, names the deployment gives and a position |
 | 23, the credential an instance's name is held by (ADR 0113, D4) | `members` and `member_offers` gain `credential`: the thumbprint of the key, or the digest of the installation secret, the instance's join brought, kept for as long as the row is; null where the name is proved by something else, and in a row of an earlier file | `credential` an entry |
 | 24, the tables a session keeps by their rows (ADR 0249, D6) | `session_tables` (`number`, `machine`, `session`, `name`, `standing`, `fence`), the number a table of a session is given by the write that puts it whole, never given again; `standing` 0 where the session finds the table by it, 1 while rows are staged under it and 2 once nobody has them and they are to be deleted, and `fence` that of the lease it was given under; `session_rows` (`number`, `key`, `place`, `value`), the rows of a table by its number, each an entry's key, its place in the table's order and its value; none for an earlier file | `session` and `key` entries, `value` a record; `machine`, a table's `name` and `place` in the clear; the rows are bound to the session's record (`docs/SCE_SEALED_RECORD.md` section 5) |
+| 25, what seals a published value's row and a subscription (ADR 0109, D8) | `value_rows` gains `sealed_key` and `sealed`, what the write that keeps a row gives beside its key, which a removal's marker keeps, and beside its bytes, which end with them; `subscriptions` gains `sealed`, what the subscriber's write gives beside the names; empty in a store left clear and for a row of an earlier file | each a record: of the row's key, of its bytes and its blobs' addresses, and of a subscription's names, bound to the row or the subscription |
 
 Every moment is milliseconds since the Unix epoch.
 

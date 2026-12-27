@@ -31,7 +31,9 @@ use sce_rust_session_store::membership_conformance::{self, MembershipHarness};
 use sce_rust_session_store::outbound_credential_conformance::{self, OutboundCredentialHarness};
 use sce_rust_session_store::outbox_conformance;
 use sce_rust_session_store::queue_conformance::{self, QueueHarness};
+use sce_rust_session_store::subscription_conformance::{self, SubscriptionHarness};
 use sce_rust_session_store::table_conformance::{self, TableHarness};
+use sce_rust_session_store::value_conformance::{self, ValueHarness};
 use sce_rust_session_store::{
     Admission, Append, Conflict, CredentialStore, KeyRow, KeyState, KeyStore, KeyUse,
     MembershipStore, MemoryCredentials, MemoryKeys, MemoryStore, PinStore, SessionStore,
@@ -475,6 +477,40 @@ impl TableHarness for SealedOnSqlite {
     }
 }
 
+/// The changelogs are kept by the sessions' writes, and the subscriptions beside the members whose
+/// incarnations made them: one store serves the kits.
+impl ValueHarness for SealedInMemory {
+    type Store = Sealed<MemoryStore>;
+
+    fn handle(&self) -> Sealed<MemoryStore> {
+        Sealed::new(self.sessions.clone(), first_keys())
+    }
+}
+
+impl ValueHarness for SealedOnSqlite {
+    type Store = Sealed<SqliteStore>;
+
+    fn handle(&self) -> Sealed<SqliteStore> {
+        self.sealed()
+    }
+}
+
+impl SubscriptionHarness for SealedInMemory {
+    type Store = Sealed<MemoryStore>;
+
+    fn handle(&self) -> Sealed<MemoryStore> {
+        Sealed::new(self.sessions.clone(), first_keys())
+    }
+}
+
+impl SubscriptionHarness for SealedOnSqlite {
+    type Store = Sealed<SqliteStore>;
+
+    fn handle(&self) -> Sealed<SqliteStore> {
+        self.sealed()
+    }
+}
+
 /// A test per function of a kit, each on a store of its own the harness `$made` makes.
 macro_rules! kit {
     ($kit:ident, $made:ident, [$($case:ident),* $(,)?]) => {
@@ -563,6 +599,578 @@ mod outbox_on_sqlite {
             a_batch_appends_and_acknowledges_item_by_item,
         ]
     );
+}
+
+mod published_in_memory {
+    use super::value_conformance;
+    kit!(
+        value_conformance,
+        in_memory,
+        [
+            a_value_is_kept_with_its_session_one_changelog_per_value_and_viewer,
+            a_write_refused_for_its_fence_or_its_version_changes_no_row_of_a_value,
+            one_write_keeps_the_state_and_the_changelog_or_neither,
+            what_is_owed_after_a_version_is_exactly_the_rows_and_markers_above_it,
+            a_marker_is_dropped_past_its_time_and_past_the_count_and_the_floor_follows,
+            a_version_below_the_floor_is_answered_as_a_reset,
+            a_session_is_owed_at_one_version_and_a_last_page_is_caught_up,
+            a_row_held_through_a_reset_is_read_by_one_page_of_it,
+            what_seals_a_row_is_kept_beside_it_and_replaced_from_what_it_holds,
+            a_changelog_started_again_has_a_new_generation_and_ends_what_it_held,
+            a_row_holds_a_grant_of_each_blob_it_names,
+            a_restart_keeps_every_version,
+        ]
+    );
+}
+
+mod published_on_sqlite {
+    use super::value_conformance;
+    kit!(
+        value_conformance,
+        on_sqlite,
+        [
+            a_value_is_kept_with_its_session_one_changelog_per_value_and_viewer,
+            a_write_refused_for_its_fence_or_its_version_changes_no_row_of_a_value,
+            one_write_keeps_the_state_and_the_changelog_or_neither,
+            what_is_owed_after_a_version_is_exactly_the_rows_and_markers_above_it,
+            a_marker_is_dropped_past_its_time_and_past_the_count_and_the_floor_follows,
+            a_version_below_the_floor_is_answered_as_a_reset,
+            a_session_is_owed_at_one_version_and_a_last_page_is_caught_up,
+            a_row_held_through_a_reset_is_read_by_one_page_of_it,
+            what_seals_a_row_is_kept_beside_it_and_replaced_from_what_it_holds,
+            a_changelog_started_again_has_a_new_generation_and_ends_what_it_held,
+            a_row_holds_a_grant_of_each_blob_it_names,
+            a_restart_keeps_every_version,
+        ]
+    );
+}
+
+mod subscriptions_in_memory {
+    use super::subscription_conformance;
+    kit!(
+        subscription_conformance,
+        in_memory,
+        [
+            a_number_is_made_once,
+            a_number_at_or_below_the_highest_is_never_made_again,
+            no_subscription_is_made_past_the_bound,
+            subscriptions_end_with_their_incarnation,
+            every_handle_reads_the_subscriptions,
+            what_seals_a_subscription_is_kept_beside_it_and_replaced_from_what_it_holds,
+        ]
+    );
+}
+
+mod subscriptions_on_sqlite {
+    use super::subscription_conformance;
+    kit!(
+        subscription_conformance,
+        on_sqlite,
+        [
+            a_number_is_made_once,
+            a_number_at_or_below_the_highest_is_never_made_again,
+            no_subscription_is_made_past_the_bound,
+            subscriptions_end_with_their_incarnation,
+            every_handle_reads_the_subscriptions,
+            what_seals_a_subscription_is_kept_beside_it_and_replaced_from_what_it_holds,
+        ]
+    );
+}
+
+/// ADR 0152, D2 and D3, under ADR 0109, D8: the values a session publishes and the subscriptions to
+/// them, kept with nothing of them in the clear, each record bound to its row, and moved to the
+/// active key by a re-seal pass that owes no subscriber anything.
+mod published_sealed {
+    use sce_rust_crypto::sealed::{record_key_id, Resealed, Sealed};
+    use sce_rust_session_store::{
+        Cursor, Edit, Markers, Named, Owed, Owing, Published, Row, RowPlace, SealedRow,
+        SessionStore, SqliteStore, Subscribing, Subscription, SubscriptionStore, Terms, ValueStore,
+        ValueWrite, Write, LATEST_MOMENT,
+    };
+
+    use super::{keys_of, on_sqlite, SealedOnSqlite, ID_1, ID_2, KEY_1, KEY_2};
+
+    const BOARD_OF_ALICE: Published<'static> = Published {
+        value: "board",
+        viewer: "viewer-alice",
+    };
+    const GENERATION: [u8; 16] = [7; 16];
+    const BLOB: [u8; 32] = *b"the-address-of-a-blob-of-alice-1";
+    const MEMBER: &str = "phone/a1";
+    const TERMS: Terms = Terms {
+        lease_ms: 60_000,
+        provisional_ms: 60_000,
+        max_members: 4,
+    };
+
+    fn rooms(harness: &SealedOnSqlite) -> Sealed<SqliteStore> {
+        Sealed::new(
+            SqliteStore::open(harness.0.database())
+                .expect("opening the store")
+                .of_machine("rooms"),
+            super::first_keys(),
+        )
+    }
+
+    /// The session `key` keeps the board of alice with three rows, then changes one and removes one:
+    /// the version of each write.
+    fn published(store: &impl SessionStore, key: &str) -> [u64; 2] {
+        let lease = store.acquire(key, "a", LATEST_MOMENT, 0).expect("a lease");
+        let blobs = [BLOB];
+        let mut version = 0;
+        let mut keep = |edit: Edit<'_>| {
+            let values = [ValueWrite {
+                of: BOARD_OF_ALICE,
+                edit,
+            }];
+            version = store
+                .write(
+                    key,
+                    &Write {
+                        values: &values,
+                        now_ms: 1_000,
+                        ..Write::put(b"state", None, version, lease.fence)
+                    },
+                )
+                .expect("a write that gives values")
+                .version;
+            version
+        };
+        let first = keep(Edit::Start {
+            generation: &GENERATION,
+            rows: &[
+                Row::new(b"card-of-alice", b"the text of alice", &blobs),
+                Row::new(b"card-of-bob", b"the text of bob", &[]),
+                Row::new(b"card-of-carol", b"the text of carol", &[]),
+            ],
+        });
+        let second = keep(Edit::Change {
+            rows: &[
+                Row::new(b"card-of-alice", b"the text of alice", &blobs),
+                Row::new(b"card-of-bob", b"another text of bob", &[]),
+            ],
+            removed: &[b"card-of-carol"],
+            markers: Markers {
+                tombstones: 8,
+                retention_ms: LATEST_MOMENT,
+            },
+        });
+        [first, second]
+    }
+
+    /// What a client that held the board at `from` is owed of the session `key`, and the whole
+    /// board, their rows and markers by their keys.
+    fn board(store: &impl ValueStore, key: &str, from: u64) -> Vec<Owing> {
+        let whole = Cursor::Whole {
+            generation: &GENERATION,
+            version: from,
+        };
+        store
+            .owed_together(
+                key,
+                &[(BOARD_OF_ALICE, whole), (BOARD_OF_ALICE, Cursor::Nothing)],
+                8,
+            )
+            .expect("a read")
+            .into_iter()
+            .map(|owing| owing.expect("the changelog is held"))
+            .collect()
+    }
+
+    /// Alice's instance joined and subscribed to the board of `key`.
+    fn subscribed(store: &impl SubscriptionStore, key: &str) -> u64 {
+        let offered = store
+            .offer(MEMBER, "n", TERMS.provisional_ms, 0)
+            .expect("a join");
+        store
+            .admit(MEMBER, offered.incarnation, 1, TERMS, 0)
+            .expect("a confirmation");
+        let named = Named::new("rooms", key, BOARD_OF_ALICE.value, BOARD_OF_ALICE.viewer);
+        assert_eq!(
+            store
+                .subscribe(MEMBER, offered.incarnation, 1, named, 4, 10)
+                .expect("a subscribe"),
+            Subscribing::Made
+        );
+        offered.incarnation
+    }
+
+    fn held(store: &impl SubscriptionStore, incarnation: u64) -> Vec<Subscription> {
+        store
+            .subscriptions(MEMBER, incarnation, 20)
+            .expect("a read")
+    }
+
+    /// Every row and marker the wrapped store keeps, with its records.
+    fn kept(store: &Sealed<SqliteStore>) -> Vec<(RowPlace, SealedRow)> {
+        store
+            .inner()
+            .value_rows_after(None, 100)
+            .expect("a listing")
+            .into_iter()
+            .map(|place| {
+                let sealed = store
+                    .inner()
+                    .sealed_value_row(&place)
+                    .expect("a read")
+                    .expect("a listed row");
+                (place, sealed)
+            })
+            .collect()
+    }
+
+    /// The file holds neither the session's key, nor a viewer, a row's key, its value or the
+    /// address of its blob, in the changelog or in the subscription, and none of a value that was
+    /// changed or removed under them; a handle that holds the keys answers all of it, and the
+    /// wrapped store told the row given again with its bytes apart from the one that changed. Red
+    /// if the wrapped store is given a name or a value as it was written, or compares the records.
+    #[test]
+    fn a_file_read_without_the_key_holds_none_of_what_is_published() {
+        let harness = on_sqlite("published-medium");
+        let store = rooms(&harness);
+        let [first, second] = published(&store, "room-of-alice");
+        let incarnation = subscribed(&store, "room-of-alice");
+        drop(store);
+        let medium = harness.0.every_byte();
+        for clear in [
+            &b"room-of-alice"[..],
+            b"viewer-alice",
+            b"card-of-",
+            b"the text of",
+            b"another text of",
+            &BLOB,
+        ] {
+            assert!(
+                !medium.windows(clear.len()).any(|window| window == clear),
+                "{} is in the clear on the medium",
+                String::from_utf8_lossy(clear)
+            );
+        }
+
+        let store = rooms(&harness);
+        let owing = board(&store, "room-of-alice", first);
+        let Owed::Changes { rows, removed, .. } = &owing[0].owed else {
+            panic!("a version the changelog knows: {:?}", owing[0]);
+        };
+        assert_eq!(
+            rows.iter()
+                .map(|row| (row.key.as_slice(), row.version, row.bytes.as_slice()))
+                .collect::<Vec<_>>(),
+            [(&b"card-of-bob"[..], second, &b"another text of bob"[..])],
+            "a row given again with the bytes it holds is owed to no one"
+        );
+        assert_eq!(removed.len(), 1);
+        assert_eq!(removed[0].key, b"card-of-carol");
+        assert_eq!(store.held(&BLOB).expect("a read"), 1);
+        assert_eq!(
+            store.inner().held(&BLOB).expect("a read"),
+            0,
+            "the wrapped store holds the grant under the address's entry"
+        );
+        let live = held(&store, incarnation);
+        assert_eq!(live.len(), 1);
+        assert_eq!(
+            live[0].named(),
+            Named::new("rooms", "room-of-alice", "board", "viewer-alice")
+        );
+    }
+
+    /// Equal bytes kept in two rows give the wrapped store two digests, whichever of the names of a
+    /// row tells the two apart: the key, the viewer, the value, the session or the machine. So the
+    /// file shows no two rows to hold one value. The digest is the row's own and stays while its
+    /// bytes do. Red if any of the five is left out of what the digest is made of.
+    #[test]
+    fn equal_bytes_of_two_rows_have_two_digests() {
+        let harness = on_sqlite("published-digests");
+        let board = |viewer| Published {
+            value: "board",
+            viewer,
+        };
+        let places: [(&str, &str, Published<'_>, &[u8]); 7] = [
+            ("rooms", "k", board("alice"), b"a"),
+            ("rooms", "k", board("alice"), b"b"),
+            ("rooms", "k", board("bob"), b"a"),
+            ("rooms", "k", board(""), b"a"),
+            (
+                "rooms",
+                "k",
+                Published {
+                    value: "seats",
+                    viewer: "alice",
+                },
+                b"a",
+            ),
+            ("rooms", "other", board("alice"), b"a"),
+            ("halls", "k", board("alice"), b"a"),
+        ];
+        let kept = || -> Vec<Vec<u8>> {
+            places
+                .iter()
+                .map(|(machine, session, of, key)| {
+                    let store = Sealed::new(
+                        SqliteStore::open(harness.0.database())
+                            .expect("opening the store")
+                            .of_machine(machine),
+                        super::first_keys(),
+                    );
+                    let lease = store
+                        .acquire(session, "a", LATEST_MOMENT, 0)
+                        .expect("a lease");
+                    let version = SessionStore::get(&store, session)
+                        .expect("a read")
+                        .map_or(0, |stored| stored.version);
+                    // Each row in a changelog started anew, so that one is read alone.
+                    let rows = [Row::new(key, b"one value of all", &[])];
+                    let values = [ValueWrite {
+                        of: *of,
+                        edit: Edit::Start {
+                            generation: &GENERATION,
+                            rows: &rows,
+                        },
+                    }];
+                    store
+                        .write(
+                            session,
+                            &Write {
+                                values: &values,
+                                now_ms: 1_000,
+                                ..Write::put(b"state", None, version, lease.fence)
+                            },
+                        )
+                        .expect("a write that gives a value");
+                    let viewer = match of.viewer {
+                        "" => String::new(),
+                        viewer => store.digest_of(viewer),
+                    };
+                    let under = Published {
+                        value: of.value,
+                        viewer: &viewer,
+                    };
+                    let owed = store
+                        .inner()
+                        .owed(&store.digest_of(session), under, Cursor::Nothing, 8)
+                        .expect("a read of the wrapped store");
+                    let Some(Owed::Page { rows, .. }) = owed else {
+                        panic!("the wrapped store holds the changelog: {owed:?}");
+                    };
+                    assert_eq!(rows.len(), 1);
+                    rows[0].bytes.clone()
+                })
+                .collect()
+        };
+        let digests = kept();
+        for (at, digest) in digests.iter().enumerate() {
+            for (other, of_other) in digests.iter().enumerate().skip(at + 1) {
+                assert_ne!(
+                    digest, of_other,
+                    "{:?} and {:?} show that they hold one value",
+                    places[at], places[other]
+                );
+            }
+        }
+        assert_eq!(kept(), digests, "the same bytes of the same row");
+    }
+
+    /// A row's records moved, in the wrapped store, to another row of the changelog, to the equal
+    /// row of another session, or a key's to a value's, do not open there. Red if a record is bound
+    /// to less than its changelog and its row.
+    #[test]
+    fn a_record_moved_to_another_row_does_not_open() {
+        let harness = on_sqlite("published-moved");
+        let store = rooms(&harness);
+        published(&store, "k");
+        published(&store, "other");
+        let rows: Vec<(RowPlace, SealedRow)> = kept(&store)
+            .into_iter()
+            .filter(|(place, sealed)| {
+                place.session == store.digest_of("k") && !sealed.value.is_empty()
+            })
+            .collect();
+        let (at, own) = rows[0].clone();
+        let entries = |place: &RowPlace| (place.value.clone(), place.key.clone());
+        let elsewhere: Vec<(RowPlace, SealedRow)> = kept(&store)
+            .into_iter()
+            .filter(|(place, sealed)| {
+                place.session == store.digest_of("other") && !sealed.value.is_empty()
+            })
+            .collect();
+        assert!(
+            elsewhere
+                .iter()
+                .all(|(place, _)| entries(place) != entries(&at)),
+            "an equal key of two sessions has two entries"
+        );
+        let given = |sealed: SealedRow| {
+            let before = store
+                .inner()
+                .sealed_value_row(&at)
+                .expect("a read")
+                .expect("the row");
+            assert!(store
+                .inner()
+                .reseal_value_row(&at, &before, &sealed)
+                .expect("a replacement in the wrapped store"));
+            store.owed_together("k", &[(BOARD_OF_ALICE, Cursor::Nothing)], 8)
+        };
+        for (moved, why) in [
+            (rows[1].1.clone(), "both records of another row"),
+            (
+                SealedRow {
+                    key: rows[1].1.key.clone(),
+                    ..own.clone()
+                },
+                "the record of another row's key",
+            ),
+            (
+                SealedRow {
+                    value: rows[1].1.value.clone(),
+                    ..own.clone()
+                },
+                "the record of another row's value",
+            ),
+            (
+                SealedRow {
+                    key: own.value.clone(),
+                    value: own.key.clone(),
+                },
+                "the two records in each other's place",
+            ),
+            (
+                elsewhere[0].1.clone(),
+                "the records of another session's row",
+            ),
+            (
+                elsewhere[1].1.clone(),
+                "the records of another session's row",
+            ),
+        ] {
+            assert!(given(moved).is_err(), "{why} opened");
+        }
+        assert!(given(own).is_ok(), "the row's own records open");
+
+        let incarnation = subscribed(&store, "k");
+        assert_eq!(
+            store
+                .subscribe(
+                    MEMBER,
+                    incarnation,
+                    2,
+                    Named::new("rooms", "other", "board", "viewer-alice"),
+                    4,
+                    10
+                )
+                .expect("a subscribe"),
+            Subscribing::Made
+        );
+        let live = store
+            .inner()
+            .subscribed_after(None, 8)
+            .expect("the wrapped store's subscriptions");
+        assert!(store
+            .inner()
+            .reseal_subscription(incarnation, 1, &live[0].1.sealed, &live[1].1.sealed)
+            .expect("a replacement in the wrapped store"));
+        assert!(
+            store.subscriptions(MEMBER, incarnation, 20).is_err(),
+            "the record of another subscription opened"
+        );
+    }
+
+    /// Both passes move every record of the handle's machine to the active key, a marker's too, and
+    /// owe no subscriber anything: what the changelog and the subscriptions answer is what they
+    /// answered. A row written between a pass's read and its replacement is left as it was written,
+    /// another machine's rows are its own handle's to move, and the new key alone then opens all.
+    #[test]
+    fn a_reseal_pass_moves_every_published_row_and_subscription_to_the_active_key() {
+        let harness = on_sqlite("published-reseal");
+        let store = rooms(&harness);
+        let [first, _] = published(&store, "k");
+        let incarnation = subscribed(&store, "k");
+        let halls = Sealed::new(
+            SqliteStore::open(harness.0.database())
+                .expect("opening the store")
+                .of_machine("halls"),
+            super::first_keys(),
+        );
+        published(&halls, "k");
+        let before = (board(&store, "k", first), held(&store, incarnation));
+        let (stale_at, stale) = kept(&store).remove(0);
+
+        store.set_keys(keys_of(ID_2, &[(ID_1, KEY_1), (ID_2, KEY_2)]));
+        assert_eq!(
+            store.reseal_changelogs().expect("a pass"),
+            Resealed {
+                resealed: 3,
+                left: 0,
+                refused: 0,
+            },
+            "two rows and a marker, and none of another machine's"
+        );
+        assert_eq!(
+            store.reseal_subscriptions().expect("a pass"),
+            Resealed {
+                resealed: 1,
+                left: 0,
+                refused: 0,
+            }
+        );
+        let moved = kept(&store);
+        assert_eq!(moved.len(), 3);
+        assert_eq!(
+            moved
+                .iter()
+                .filter(|(_, sealed)| sealed.value.is_empty())
+                .count(),
+            1,
+            "the marker keeps nothing of the value removed"
+        );
+        for (_, sealed) in &moved {
+            assert_eq!(record_key_id(&sealed.key).expect("a record"), ID_2);
+            if !sealed.value.is_empty() {
+                assert_eq!(record_key_id(&sealed.value).expect("a record"), ID_2);
+            }
+        }
+        for (_, sealed) in kept(&halls) {
+            assert_eq!(record_key_id(&sealed.key).expect("a record"), ID_1);
+        }
+        assert!(
+            !store
+                .inner()
+                .reseal_value_row(&stale_at, &stale, &stale)
+                .expect("a replacement from the records before the pass"),
+            "a change made in between is not overwritten"
+        );
+        assert_eq!(
+            store.reseal_changelogs().expect("a second pass"),
+            Resealed::default()
+        );
+        assert_eq!(
+            store.reseal_subscriptions().expect("a second pass"),
+            Resealed::default()
+        );
+        store.set_keys(keys_of(ID_2, &[(ID_2, KEY_2)]));
+        assert_eq!(
+            (board(&store, "k", first), held(&store, incarnation)),
+            before,
+            "the new key alone opens all of it, and nothing is owed for the pass"
+        );
+        assert_eq!(
+            store.reseal_changelogs().expect("a pass with one key"),
+            Resealed::default()
+        );
+        halls.set_keys(keys_of(ID_2, &[(ID_2, KEY_2)]));
+        assert_eq!(
+            halls
+                .reseal_changelogs()
+                .expect("a pass without the old key"),
+            Resealed {
+                resealed: 0,
+                left: 0,
+                refused: 3,
+            },
+            "what does not open is counted and left"
+        );
+    }
 }
 
 /// ADR 0113, D4 and D5, under ADR 0109, D8: a member of an open machine is kept under the entry of
@@ -3039,62 +3647,16 @@ fn a_reseal_pass_moves_every_envelope_and_audit_record_to_the_active_key() {
     );
 }
 
-/// ADR 0152, D2, under ADR 0109, D8: no record of the sealing store seals a changelog's row, so a
-/// write that gives values is refused whole, as a store that keeps no changelog refuses it: the
-/// wrapped store keeps neither the session's state nor a row. Red if the sealing store hands the
-/// wrapped store the rows in the clear.
-#[test]
-fn a_write_that_gives_values_is_refused_by_the_sealing_store() {
-    use sce_rust_session_store::{Edit, Published, Row, ValueStore, ValueWrite};
-
-    let inner = MemoryStore::new();
-    let sealed = Sealed::new(inner.clone(), first_keys());
-    let lease = sealed
-        .acquire("k", "p", 60_000, 0)
-        .expect("a lease on a free key");
-    let room = Published {
-        value: "room",
-        viewer: "",
-    };
-    let rows = [Row {
-        key: b"a",
-        bytes: b"a value in the clear",
-        blobs: &[],
-    }];
-    let values = [ValueWrite {
-        of: room,
-        edit: Edit::Start {
-            generation: &[7; 16],
-            rows: &rows,
-        },
-    }];
-    assert!(
-        matches!(
-            sealed.write(
-                "k",
-                &Write {
-                    values: &values,
-                    ..Write::put(b"state", None, 0, lease.fence)
-                }
-            ),
-            Err(WriteError::Failed(_))
-        ),
-        "a write that gives values through the sealing store"
-    );
-    assert_eq!(SessionStore::get(&sealed, "k").expect("a read"), None);
-    let entry = sealed.digest_of("k");
-    assert_eq!(SessionStore::get(&inner, &entry).expect("a read"), None);
-    assert_eq!(inner.changelog(&entry, room).expect("a read"), None);
-    assert_eq!(inner.changelog("k", room).expect("a read"), None);
-}
-
 /// ADR 0248, D4: a batch is decided item by item by the sealing store as by the one it wraps. A
-/// write it refuses to seal is refused alone, in its place, and the ones before and after it are
-/// kept; so a session whose write is refused each time does not hold up the ones that share its
-/// batch. Red if the batch fails whole, or if an answer is another item's.
+/// write that is refused, here for the change of a changelog never started, is refused alone, in its
+/// place, and the ones before and after it are kept; so a session whose write is refused each time
+/// does not hold up the ones that share its batch. Red if the batch fails whole, or if an answer is
+/// another item's.
 #[test]
-fn a_write_the_sealing_store_refuses_leaves_the_others_of_its_batch() {
-    use sce_rust_session_store::{Batched, Committed, Edit, FailureKind, Published, ValueWrite};
+fn a_write_refused_under_the_sealing_store_leaves_the_others_of_its_batch() {
+    use sce_rust_session_store::{
+        Batched, Committed, Edit, FailureKind, Markers, Published, ValueWrite,
+    };
 
     let sealed = Sealed::new(MemoryStore::new(), first_keys());
     let values = [ValueWrite {
@@ -3102,9 +3664,13 @@ fn a_write_the_sealing_store_refuses_leaves_the_others_of_its_batch() {
             value: "room",
             viewer: "",
         },
-        edit: Edit::Start {
-            generation: &[7; 16],
+        edit: Edit::Change {
             rows: &[],
+            removed: &[],
+            markers: Markers {
+                tombstones: 1,
+                retention_ms: 1,
+            },
         },
     }];
     let batch = ["first", "refused", "last"].map(|key| {

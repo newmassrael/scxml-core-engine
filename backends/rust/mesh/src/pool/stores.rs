@@ -93,11 +93,12 @@ impl PoolStores {
     pub(super) fn missing_for(&self, machine: &Machine) -> Vec<StorePart> {
         StorePart::EVERY
             .into_iter()
-            .filter(|part| part.needed_by(machine) && !self.keep(*part))
+            .filter(|part| part.needed_by(machine) && !self.keeps(*part))
             .collect()
     }
 
-    fn keep(&self, part: StorePart) -> bool {
+    /// Whether `part` was named of the store.
+    pub fn keeps(&self, part: StorePart) -> bool {
         match part {
             StorePart::Members => self.members.is_some(),
             StorePart::Values => self.values.is_some(),

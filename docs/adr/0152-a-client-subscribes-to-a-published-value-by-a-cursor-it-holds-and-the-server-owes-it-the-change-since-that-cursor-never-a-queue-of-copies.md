@@ -209,7 +209,7 @@ The four values §8.1 reserves are taken by four patterns of the envelope:
 | Value | Pattern | Direction | What it carries |
 |---|---|---|---|
 | 10 | `ValueSubscribe` | client to server | a subscription's number, the value it names and the cursor the client holds of it (D3); or, with no value, the number of one to end |
-| 11 | `ValueReset` | server to client | one page of one value: its generation, the version of the session it was read at, the version the reset's first page was read at, the key range it covers, its rows in key order, and whether it is the last |
+| 11 | `ValueReset` | server to client | one page of one value: its generation, the version of the session it was read at, the version the reset's first page was read at, the key range it covers, its rows in the one order the publisher's store keeps the keys in, and whether it is the last |
 | 12 | `ValueChange` | server to client | one unit of one session (below): the version of the session it brings the client to, and for each value it moves, the version it moves it from, the rows changed and the keys removed between them |
 | 13 | `ValueEnd` | server to client | that a subscription ended, and why, one of a closed set: ended by the client, refused (no audience admits it, the binding does not sign, a bound of D8, a number used before), the value gone |
 
@@ -545,18 +545,25 @@ Step 3, the store (2026-11-29), each fork decided by the textbook where the reco
    and is answered with a reset, as one below the floor or of another generation is.
 6. **What is owed is read in one transaction** (`ValueStore::owed`), at the session's version: to a whole cursor the
    rows and markers above it, in the order of their versions and of their keys within one; to a reset's cursor the
-   store still knows, its next page; otherwise a reset's first page. A page is read in key order, holds at most what is
-   asked and at least one row when one remains, so a reset always moves on, and never holds a marker.
+   store still knows, its next page; otherwise a reset's first page. A page is read in one order of keys the store fixes and
+   says nothing of (that of the keys' bytes in the stores of `sce-rust-session-store`, that of their entries under a
+   sealing store), holds at most what is asked and at least one row when one remains, so a reset always moves on, and
+   never holds a marker. A row held from a reset's first page to its last is read by exactly one of its pages, whatever
+   rows were added or removed before or after the key it goes on from in between. The model rests on no order:
+   `Subscriptions.tla` numbers the keys by a fixed enumeration.
 7. **A row keeps the addresses of the blobs it names**, in the order its value names them, given by the write that
    keeps the row and ended by the write that changes or removes it, starts its changelog again or drops it, and by the
    removal of its session; `ValueStore::held` answers how many rows hold a grant of an address. The handle of each
    grant and the count a blob's row keeps (ADR 0153, D3 and D4) are ADR 0153's store, whose layout follows this
    record's (layout 15 of `SqliteStore`) and counts these grants among a blob's roots.
-8. **The sealing store refuses a write that gives values** (`NoValues`), as a store that keeps no changelog does,
-   rather than hand the wrapped store a row in the clear: `docs/SCE_SEALED_RECORD.md` section 3 has no record for a
-   changelog's row. A deployment that seals its store therefore keeps no changelog until a record seals one, which is
-   owed before the server of step 5 writes values through a sealed store. The committer (ADR 0109, D15) carries the
-   values of each write it holds.
+8. **The sealing store keeps a changelog sealed** (2026-12-27; until then it refused a write that gives values, as a
+   store that keeps none does with `NoValues`). The wrapped store is given an entry for a row's key and a keyed digest
+   for its bytes, which are all it compares, and keeps two records beside them, of the key and of the value with its
+   blobs' addresses (`docs/SCE_SEALED_RECORD.md`, sections 2 and 3; layout 25 of `SqliteStore`). A digest beside a
+   record was chosen over sealing inside the store's transaction, as a credential's row and a delegation's are kept:
+   the store tells a row that did not change without a key, and a removal's marker keeps the record of its key, which
+   a subscriber is told. A subscription's session and viewer are entries with a record beside them. The committer (ADR
+   0109, D15) carries the values of each write it holds.
 
 Step 4, the build (2026-12-09).
 

@@ -6214,11 +6214,7 @@ mod tests {
             0,
             Edit::Start {
                 generation: &[1; 16],
-                rows: &[Row {
-                    key: ONE_ROW,
-                    bytes: &[0x01],
-                    blobs: &[],
-                }],
+                rows: &[Row::new(ONE_ROW, &[0x01], &[])],
             },
         );
         let (offer, confirmed) = publishing.joined(&[subscribe(Cursor::Nothing)]);
@@ -6274,11 +6270,7 @@ mod tests {
                 b"2",
                 first,
                 Edit::Change {
-                    rows: &[Row {
-                        key: ONE_ROW,
-                        bytes: &[0x02],
-                        blobs: &[],
-                    }],
+                    rows: &[Row::new(ONE_ROW, &[0x02], &[])],
                     removed: &[],
                     markers: Markers {
                         tombstones: 8,

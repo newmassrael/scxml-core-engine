@@ -160,11 +160,7 @@ pub(crate) fn rows_of(planned: &[Planned]) -> Vec<Vec<Row<'_>>> {
         .map(|plan| {
             plan.row
                 .iter()
-                .map(|bytes| Row {
-                    key: ONE_ROW,
-                    bytes,
-                    blobs: &[],
-                })
+                .map(|bytes| Row::new(ONE_ROW, bytes, &[]))
                 .collect()
         })
         .collect()
@@ -319,21 +315,13 @@ mod tests {
             writes[0].edit,
             Edit::Start {
                 generation: &[7; 16],
-                rows: &[Row {
-                    key: ONE_ROW,
-                    bytes: &[1],
-                    blobs: &[],
-                }],
+                rows: &[Row::new(ONE_ROW, &[1], &[])],
             }
         );
         assert_eq!(
             writes[1].edit,
             Edit::Change {
-                rows: &[Row {
-                    key: ONE_ROW,
-                    bytes: &[2],
-                    blobs: &[],
-                }],
+                rows: &[Row::new(ONE_ROW, &[2], &[])],
                 removed: &[],
                 markers: MEMBERS.markers(),
             }

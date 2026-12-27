@@ -7,12 +7,10 @@
 //! of `[key, state, digests]`, what binds the rows as module `tables` says. Its version, earliest due and lease are the wrapped store's, which
 //! compares and orders them. What its write appends to an outbox is sealed as module `outbox`
 //! says, the facts it appends to the journal as module `journal` says, and the envelopes it queues
-//! over store bindings (ADR 0182) as module `queue` says, in the same write. The
+//! over store bindings (ADR 0182) as module `queue` says, and the values of its changelogs (ADR
+//! 0152, D2) as module `values` says, in the same write. The
 //! members a write names the incarnations of (ADR 0113, D5) are named by their entries, as module
-//! `membership` keeps them, and so are the persons whose delegations it ends (ADR 0238, step 8). A
-//! write that gives the values of a session's changelogs (ADR 0152, D2) is refused, as a store that
-//! keeps none refuses it (`NoValues`): no record of this store seals a changelog's row, and the
-//! wrapped store is never handed one in the clear.
+//! `membership` keeps them, and so are the persons whose delegations it ends (ADR 0238, step 8).
 
 use sce_forge_runtime::cbor::{
     read_array_len, read_bytes, read_text, write_array_head, write_bytes, write_text,
@@ -20,9 +18,9 @@ use sce_forge_runtime::cbor::{
 use sce_forge_runtime::codec::CodecError;
 use sce_rust_session_store::{
     AcquireError, Append, Appended, Batched, Change, Committed, Decided, Due, Enqueue, Expiry,
-    Fact, Failure, FailureKind, HeldLease, Journal, KeptIdentity, Lease, LeaseError, Loaded,
-    NoValues, Note, Observed, Outbox, PersonKey, SessionStore, Stage, Staged, Stored, TableRow,
-    TableRows, TableWrite, Under, Write, WriteError, Written,
+    Fact, Failure, FailureKind, HeldLease, Journal, KeptIdentity, Lease, LeaseError, Loaded, Note,
+    Observed, Outbox, PersonKey, SessionStore, Stage, Staged, Stored, TableRow, TableRows,
+    TableWrite, Under, ValueWrite, Write, WriteError, Written,
 };
 use zeroize::Zeroizing;
 
@@ -31,6 +29,7 @@ use super::membership::person_named;
 use super::outbox::SealedAppend;
 use super::queue::SealedEnqueue;
 use super::tables::{Digests, OfSession, SealedTable};
+use super::values::{GivenRows, SealedValues};
 use super::{decoded, encoded, Resealed, SealError, Sealed, STORE_SESSIONS};
 use crate::cose::put;
 
@@ -80,16 +79,16 @@ fn session_of(plaintext: &[u8]) -> Result<OpenSession, SealError> {
     })
 }
 
-/// A write as the wrapped store keeps it: the entry of its session's key, the session's record
-/// when it keeps one, its appends sealed (module `outbox`), the facts it appends to the journal and
-/// the changes of other systems it observes (ADR 0243, D2), each to be sealed at its position
-/// (module `journal`), the envelopes it queues, to be sealed at
-/// theirs (module `queue`), the entries of the sessions a removal ends, as the wrapped store keeps
-/// their identities (module `kv`), the operations the session is done with, by the identities it
-/// keeps their requests under (module `exchanges`), the incarnations the write was made under,
-/// each with its member's entry, the entries of the persons whose delegations it ends (module
-/// `membership`), and the rows of the tables it moves with what binds them once it is kept
-/// (module `tables`).
+/// A write as the wrapped store keeps it: the entry of its session's key, the session's record when
+/// it keeps one, its appends sealed (module `outbox`), the facts it appends to the journal and the
+/// changes of other systems it observes (ADR 0243, D2), each to be sealed at its position (module
+/// `journal`), the envelopes it queues, to be sealed at theirs (module `queue`), the values it
+/// gives its changelogs (module `values`), the entries of the sessions a removal ends, as the
+/// wrapped store keeps their identities (module `kv`), the operations the session is done with, by
+/// the identities it keeps their requests under (module `exchanges`), the incarnations the write
+/// was made under, each with its member's entry, the entries of the persons whose delegations it
+/// ends (module `membership`), and the rows of the tables it moves with what binds them once it is
+/// kept (module `tables`).
 struct SealedWrite<'s, S> {
     entry: String,
     record: Option<Vec<u8>>,
@@ -97,6 +96,7 @@ struct SealedWrite<'s, S> {
     journal: Option<SealedJournal<'s, S>>,
     observed: Vec<SealedObserved<'s, S>>,
     queue: Vec<SealedEnqueue<'s, S>>,
+    values: Vec<SealedValues<'s>>,
     ended: Vec<String>,
     over: Vec<KeptIdentity>,
     under: Vec<(String, u64)>,
@@ -132,6 +132,21 @@ impl<S: SessionStore> SealedWrite<'_, S> {
         self.queue.iter().map(SealedEnqueue::given).collect()
     }
 
+    /// The rows and the removed keys of each edit of a changelog the wrapped store is given.
+    fn value_rows(&self) -> Vec<GivenRows<'_>> {
+        self.values.iter().map(SealedValues::rows).collect()
+    }
+
+    /// The edits of the session's changelogs the wrapped store is given, of `rows`, what
+    /// [`Self::value_rows`] answered.
+    fn values<'a>(&'a self, rows: &'a [GivenRows<'a>]) -> Vec<ValueWrite<'a>> {
+        self.values
+            .iter()
+            .zip(rows)
+            .map(|(held, rows)| held.given(rows))
+            .collect()
+    }
+
     /// The entries of the sessions a removal ends.
     fn ended(&self) -> Vec<&str> {
         self.ended.iter().map(String::as_str).collect()
@@ -161,10 +176,10 @@ impl<S: SessionStore> SealedWrite<'_, S> {
         self.tables.iter().map(SealedTable::given).collect()
     }
 
-    /// The write the wrapped store is given: `write`, with the session's record, `appends`, `facts`,
-    /// `observed`, `queue`, `ended`, `over`, `under`, `revoked` and `tables` in place of what it
-    /// names in the clear. What binds the rows is in the session's record, and the wrapped store
-    /// binds nothing.
+    /// The write the wrapped store is given: `write`, with the session's record, `appends`,
+    /// `facts`, `observed`, `queue`, `values`, `ended`, `over`, `under`, `revoked` and `tables` in
+    /// place of what it names in the clear. What binds the rows is in the session's record, and the
+    /// wrapped store binds nothing.
     fn given<'a>(&'a self, write: &Write<'a>, held: Held<'a>) -> Write<'a> {
         let change = match (write.change, &self.record) {
             (Change::Keep { earliest_due, .. }, Some(record)) => Change::Keep {
@@ -182,6 +197,7 @@ impl<S: SessionStore> SealedWrite<'_, S> {
             }),
             observed: held.observed,
             queue: held.queue,
+            values: held.values,
             sessions: held.ended,
             over: &self.over,
             under: held.under,
@@ -201,6 +217,7 @@ struct Held<'a> {
     facts: &'a [Fact<'a>],
     observed: &'a [Observed<'a>],
     queue: &'a [Enqueue<'a>],
+    values: &'a [ValueWrite<'a>],
     ended: &'a [&'a str],
     under: &'a [Under<'a>],
     revoked: &'a [PersonKey<'a>],
@@ -224,7 +241,8 @@ enum SealedItem<'a, S> {
     },
 }
 
-/// `held`, each lease under its key's name in the wrapped store, which `named` holds in their order.
+/// `held`, each lease under its key's name in the wrapped store, which `named` holds in their
+/// order.
 fn leases_named<'a>(held: &[HeldLease<'_>], named: &'a [String]) -> Vec<HeldLease<'a>> {
     held.iter()
         .zip(named)
@@ -259,9 +277,6 @@ impl<S: SessionStore> Sealed<S> {
         key: &'a str,
         write: &Write<'a>,
     ) -> Result<SealedWrite<'a, S>, Failure> {
-        if !write.values.is_empty() {
-            return Err(Failure::refused(NoValues));
-        }
         let entry = self.digest_of(key);
         let binding = self.session_binding(&entry);
         let session = OfSession {
@@ -283,6 +298,7 @@ impl<S: SessionStore> Sealed<S> {
                 .map(|journal| self.seal_journal(key, journal)),
             observed: self.seal_observed(write.observed)?,
             queue: self.seal_queue(key, write.queue),
+            values: self.seal_values(&entry, write.values)?,
             ended: write
                 .sessions
                 .iter()
@@ -592,6 +608,8 @@ impl<S: SessionStore> SessionStore for Sealed<S> {
         let facts = sealed.facts();
         let observed = sealed.observed();
         let queue = sealed.enqueued();
+        let rows = sealed.value_rows();
+        let values = sealed.values(&rows);
         let ended = sealed.ended();
         let under = sealed.unders();
         let revoked = sealed.revoked();
@@ -601,6 +619,7 @@ impl<S: SessionStore> SessionStore for Sealed<S> {
             facts: &facts,
             observed: &observed,
             queue: &queue,
+            values: &values,
             ended: &ended,
             under: &under,
             revoked: &revoked,
@@ -663,6 +682,21 @@ impl<S: SessionStore> SessionStore for Sealed<S> {
                 SealedItem::Acknowledge { .. } => Vec::new(),
             })
             .collect();
+        let rows: Vec<Vec<GivenRows<'_>>> = sealed
+            .iter()
+            .map(|item| match item {
+                SealedItem::Write { held, .. } => held.value_rows(),
+                SealedItem::Acknowledge { .. } => Vec::new(),
+            })
+            .collect();
+        let values: Vec<Vec<ValueWrite<'_>>> = sealed
+            .iter()
+            .zip(&rows)
+            .map(|(item, rows)| match item {
+                SealedItem::Write { held, .. } => held.values(rows),
+                SealedItem::Acknowledge { .. } => Vec::new(),
+            })
+            .collect();
         let ended: Vec<Vec<&str>> = sealed
             .iter()
             .map(|item| match item {
@@ -704,6 +738,7 @@ impl<S: SessionStore> SessionStore for Sealed<S> {
                             facts: &facts[at],
                             observed: &observed[at],
                             queue: &queues[at],
+                            values: &values[at],
                             ended: &ended[at],
                             under: &under[at],
                             revoked: &revoked[at],

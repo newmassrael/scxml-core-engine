@@ -2,8 +2,7 @@
 
 A server of `servers:` was refused (`mesh/deploy-invalid-server`) for a machine that is bound to another over the store
 and also accepts an open machine or publishes values (`subscribable:`). Both are taken now, and with them a journal the
-machine keeps or follows: one machine may be all of these at once. A sealed store still refuses a machine that publishes
-values, since it does not keep them yet; a machine that publishes none is served from it with all the rest.
+machine keeps or follows: one machine may be all of these at once, over a store left clear or a sealed one.
 
 ## Who it concerns
 

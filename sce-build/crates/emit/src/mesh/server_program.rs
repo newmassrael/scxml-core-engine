@@ -671,7 +671,7 @@ pub fn validate(cfg: &DeployConfig) -> Result<(), DeployError> {
                 ));
             }
             validate_numbers(&at, server)?;
-            validate_machines(&at, cfg, device, server, &mut served)?;
+            validate_machines(&at, device, server, &mut served)?;
             validate_parts(&at, server)?;
         }
     }
@@ -762,7 +762,6 @@ fn validate_numbers(at: &Place<'_>, server: &ServerProgramConfig) -> Result<(), 
 
 fn validate_machines<'a>(
     at: &Place<'a>,
-    cfg: &DeployConfig,
     device: &'a DeviceConfig,
     server: &'a ServerProgramConfig,
     served: &mut BTreeMap<&'a str, &'a str>,
@@ -892,16 +891,6 @@ fn validate_machines<'a>(
                 }
                 Some(_) => {}
             }
-        }
-        let publishes = machine
-            .subscribable
-            .as_ref()
-            .is_some_and(|values| !values.is_empty());
-        if publishes && server.store == StoreForm::Sealed {
-            return Err(refuse(format!(
-                "'{name}' publishes values (`subscribable:`), and a sealed store does not keep \
-                 values yet"
-            )));
         }
         if reads.is_none() && over_store {
             reads = Some(format!("'{name}' is bound over the store"));
@@ -2254,8 +2243,8 @@ topology:
     }
 
     /// One machine may be bound over the store, accept an open machine, publish values and keep a
-    /// journal, and its server is one server of them all. Red if two of the four are refused
-    /// together; a sealed store keeps no values, and is refused for them alone.
+    /// journal, and its server is one server of them all, over a store left clear or a sealed one.
+    /// Red if two of the four are refused together, or one of them for the form of the store.
     #[test]
     fn a_machine_bound_over_the_store_accepts_an_open_machine_and_publishes() {
         let joined = |store: &str, values: &str| {
@@ -2298,18 +2287,13 @@ topology:
         let values = "        subscribable:
           - { value: board, audience: [phone], tombstones: 64, tombstone_retention_ms: 600000 }
 ";
-        parse_deploy_str(&joined("clear", values)).expect("one machine of all four");
-        let unsubscribed = joined("sealed", "").replace(", max_subscriptions: 4", "");
-        parse_deploy_str(&unsubscribed).expect("a sealed store of all but the values");
-        let refused = refusal(&joined("sealed", values));
-        assert_eq!(refused.value.as_deref(), Some("rooms"));
-        assert!(
-            refused
-                .reason
-                .contains("a sealed store does not keep values yet"),
-            "{}",
-            refused.reason
-        );
+        for store in ["clear", "sealed"] {
+            parse_deploy_str(&joined(store, values))
+                .unwrap_or_else(|error| panic!("one machine of all four, {store}: {error}"));
+            let unsubscribed = joined(store, "").replace(", max_subscriptions: 4", "");
+            parse_deploy_str(&unsubscribed)
+                .unwrap_or_else(|error| panic!("all but the values, {store}: {error}"));
+        }
     }
 
     /// A server keeps one pin of a name, so a peer proves its name to all its machines by one of

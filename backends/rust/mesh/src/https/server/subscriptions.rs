@@ -285,12 +285,7 @@ impl Subscriptions {
                 end(&mut judged, ValueEndReason::NotInAudience)?;
                 continue;
             };
-            let named = Named {
-                machine: self.machine,
-                key: &key,
-                value: value.value,
-                viewer: "",
-            };
+            let named = Named::new(self.machine, &key, value.value, "");
             let answer = store
                 .subscribe(subscriber, incarnation, number, named, bound, now_ms)
                 .map_err(|_| Refused::Store)?;
@@ -625,12 +620,7 @@ mod tests {
     }
 
     fn row(key: &[u8], version: u64, bytes: &[u8]) -> ValueRow {
-        ValueRow {
-            key: key.to_vec(),
-            version,
-            bytes: bytes.to_vec(),
-            blobs: Vec::new(),
-        }
+        ValueRow::new(key.to_vec(), version, bytes.to_vec(), Vec::new())
     }
 
     fn wire_row(key: &[u8], bytes: &[u8]) -> Row {

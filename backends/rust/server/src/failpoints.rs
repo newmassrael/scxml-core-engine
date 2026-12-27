@@ -31,9 +31,10 @@ use sce_rust_session_store::{
     Change, Changelog, Committed, Conflict, Cursor, Decided, Due, Ended, Exchange, Expiry, Fact,
     Failure, HeldLease, Join, Joined, JournalPage, JournalStore, Lease, LeaseError, Loaded,
     Membership, MembershipStore, Named, Note, Observation, Outbox, Owing, PersonKey, Published,
-    Queue, QueueName, QueuePage, QueueStore, Renewal, Revocation, RevokedMember, SessionStore,
-    Stage as StagedPiece, Staged, Stored, Stream, Subscribing, Subscription, SubscriptionStore,
-    TableRow, TableRows, Terms, ValueStore, Write, WriteError, Written,
+    Queue, QueueName, QueuePage, QueueStore, Renewal, Revocation, RevokedMember, RowPlace,
+    SealedRow, SessionStore, Stage as StagedPiece, Staged, Stored, Stream, Subscribing,
+    Subscription, SubscriptionStore, TableRow, TableRows, Terms, ValueStore, Write, WriteError,
+    Written,
 };
 
 use crate::exit::{self, Refusal};
@@ -1008,6 +1009,25 @@ impl<S: SubscriptionStore> SubscriptionStore for Watched<S> {
     ) -> Result<Vec<Subscription>, Failure> {
         self.reach().subscriptions(member, incarnation, now_ms)
     }
+
+    fn subscribed_after(
+        &self,
+        after: Option<(u64, u64)>,
+        limit: usize,
+    ) -> Result<Vec<(u64, Subscription)>, Failure> {
+        self.reach().subscribed_after(after, limit)
+    }
+
+    fn reseal_subscription(
+        &self,
+        incarnation: u64,
+        number: u64,
+        held: &[u8],
+        sealed: &[u8],
+    ) -> Result<bool, Failure> {
+        self.reach()
+            .reseal_subscription(incarnation, number, held, sealed)
+    }
 }
 
 impl<S: ValueStore> ValueStore for Watched<S> {
@@ -1026,6 +1046,27 @@ impl<S: ValueStore> ValueStore for Watched<S> {
 
     fn held(&self, address: &Address) -> Result<u64, Failure> {
         self.reach().held(address)
+    }
+
+    fn value_rows_after(
+        &self,
+        after: Option<&RowPlace>,
+        limit: usize,
+    ) -> Result<Vec<RowPlace>, Failure> {
+        self.reach().value_rows_after(after, limit)
+    }
+
+    fn sealed_value_row(&self, place: &RowPlace) -> Result<Option<SealedRow>, Failure> {
+        self.reach().sealed_value_row(place)
+    }
+
+    fn reseal_value_row(
+        &self,
+        place: &RowPlace,
+        held: &SealedRow,
+        sealed: &SealedRow,
+    ) -> Result<bool, Failure> {
+        self.reach().reseal_value_row(place, held, sealed)
     }
 }
 

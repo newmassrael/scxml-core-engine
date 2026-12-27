@@ -6,8 +6,8 @@
   `valueReset` (docs/adr/0152, D4): server to client, one page of one value
   of a subscription. Its generation, the version of the session it was read
   at, the version the reset's first page was read at, the key range it covers
-  (after `after`, or from the first key, through `through`), its rows in key
-  order, and whether it is the last.
+  (after `after`, or from the first key, through `through`), its rows in the
+  one order the publisher's store keeps the keys in, and whether it is the last.
 
   A key is the deterministic CBOR array of its columns: a view's result key, a
   map's entry key, or the empty array of a value that is one row. `rows` holds

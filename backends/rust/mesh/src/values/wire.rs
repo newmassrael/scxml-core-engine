@@ -9,7 +9,7 @@
 //! * **A key** is the deterministic CBOR array of its columns; the one row of a value that is one
 //!   row has the empty array, [`super::ONE_ROW`].
 //! * **A row** is the CBOR array of two byte strings, its key and its value's deterministic CBOR,
-//!   and **rows** are the array of them, in key order.
+//!   and **rows** are the array of them, in the order the publisher's store keeps the keys in.
 //! * **A move** is the CBOR array of four items: the number of the subscription, the version it
 //!   moves the value from, the rows changed since, as an array of rows, and the keys removed since,
 //!   as an array of byte strings. **Moves** are the array of them.
@@ -123,7 +123,7 @@ pub struct Reset {
     pub after: Option<Vec<u8>>,
     /// The last key the page covers; `None` for a page of no row.
     pub through: Option<Vec<u8>>,
-    /// Its rows, in key order.
+    /// Its rows, in the order the publisher's store keeps their keys in.
     pub rows: Vec<Row>,
     /// Whether it is the reset's last page.
     pub last: bool,

@@ -292,13 +292,7 @@ impl Suite {
         let start: Vec<Vec<u8>> = VALUES.iter().map(|_| row(0)).collect();
         let rows: Vec<[Row<'_>; 1]> = start
             .iter()
-            .map(|bytes| {
-                [Row {
-                    key: ONE_ROW,
-                    bytes,
-                    blobs: &[],
-                }]
-            })
+            .map(|bytes| [Row::new(ONE_ROW, bytes, &[])])
             .collect();
         let edits: Vec<ValueWrite<'_>> = VALUES
             .iter()
@@ -644,11 +638,7 @@ fn removed(value: &str) -> ValueWrite<'_> {
 
 /// The one row of a value holding `id`, for an edit: `bytes` is `row(id)`.
 fn one_row(bytes: &[u8]) -> [Row<'_>; 1] {
-    [Row {
-        key: ONE_ROW,
-        bytes,
-        blobs: &[],
-    }]
+    [Row::new(ONE_ROW, bytes, &[])]
 }
 
 /// docs/adr/0152, step 5: 200 instances no list names, each subscribed to five values, are each
@@ -664,11 +654,7 @@ fn a_value_reaches_every_subscriber_within_the_hold() {
     suite.told_within(0..CLIENTS, &every(0), Duration::from_secs(60));
 
     let bytes = row(1);
-    let rows = [Row {
-        key: ONE_ROW,
-        bytes: &bytes,
-        blobs: &[],
-    }];
+    let rows = [Row::new(ONE_ROW, &bytes, &[])];
     suite.write(&[changed(VALUES[0], &rows)]);
     let took = suite.told_within(0..CLIENTS, &[(VALUES[0], 1)], HOLD);
     assert!(took < HOLD, "{took:?}");
@@ -694,11 +680,7 @@ fn a_subscriber_that_stops_polling_delays_no_other() {
     suite.told_within(GONE..GONE + LIVE, &every(0), Duration::from_secs(30));
 
     let bytes = row(2);
-    let rows = [Row {
-        key: ONE_ROW,
-        bytes: &bytes,
-        blobs: &[],
-    }];
+    let rows = [Row::new(ONE_ROW, &bytes, &[])];
     let writing = Instant::now();
     suite.write(&[changed(VALUES[2], &rows)]);
     assert!(

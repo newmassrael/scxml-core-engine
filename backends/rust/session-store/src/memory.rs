@@ -42,7 +42,7 @@ use crate::tables::{
 use crate::values::rules::{self as value_rules, Reading};
 use crate::values::{
     Address, CaughtUp, Changelog, Cursor, Edit, Generation, Owed, Owing, Published, Removed, Row,
-    ValueRow, ValueStore, ValueWrite,
+    RowPlace, SealedRow, ValueRow, ValueStore, ValueWrite,
 };
 use crate::{
     moment, AcquireError, Due, Failure, HeldLease, Lease, LeaseError, SessionStore, Stored,
@@ -108,18 +108,38 @@ struct LogHead {
     dropped_early: u64,
 }
 
-/// A key of a changelog: the version at which it last changed, and its row or its removal's marker.
+/// A key of a changelog: the version at which it last changed, what was given with the key in a
+/// store that seals it ([`Row::sealed_key`]), and its row or its removal's marker.
 #[derive(Clone)]
 struct HeldRow {
     version: u64,
+    sealed_key: Vec<u8>,
     kept: Kept,
+}
+
+impl HeldRow {
+    /// What was given beside the key and its value.
+    fn sealed(&self) -> SealedRow {
+        SealedRow {
+            key: self.sealed_key.clone(),
+            value: match &self.kept {
+                Kept::Row { sealed, .. } => sealed.clone(),
+                Kept::Removed { .. } => Vec::new(),
+            },
+        }
+    }
 }
 
 /// What a key of a changelog holds.
 #[derive(Clone)]
 enum Kept {
-    /// A row: its bytes and the addresses of the blobs it names.
-    Row { bytes: Vec<u8>, blobs: Vec<Address> },
+    /// A row: its bytes, the addresses of the blobs it names, and what was given with them in a
+    /// store that seals them ([`Row::sealed`]).
+    Row {
+        bytes: Vec<u8>,
+        blobs: Vec<Address>,
+        sealed: Vec<u8>,
+    },
     /// A removal's marker, written at `removed_ms`.
     Removed { removed_ms: u64 },
 }
@@ -1037,9 +1057,11 @@ impl Records {
             place,
             HeldRow {
                 version,
+                sealed_key: row.sealed_key.to_vec(),
                 kept: Kept::Row {
                     bytes: row.bytes.to_vec(),
                     blobs: row.blobs.to_vec(),
+                    sealed: row.sealed.to_vec(),
                 },
             },
         );
@@ -1050,25 +1072,19 @@ impl Records {
     /// it holds a row of it; whether it did.
     fn remove_row(&mut self, log: u64, key: &[u8], version: u64, now_ms: u64) -> bool {
         let place = (log, key.to_vec());
-        let Some(held) = self
+        let Some(row) = self
             .value_rows
-            .get(&place)
+            .get_mut(&place)
             .filter(|held| matches!(held.kept, Kept::Row { .. }))
-            .map(|held| held.version)
         else {
             return false;
         };
+        let held = std::mem::replace(&mut row.version, version);
+        row.kept = Kept::Removed {
+            removed_ms: moment(now_ms),
+        };
         self.value_versions.remove(&(log, held, key.to_vec()));
         self.value_versions.insert((log, version, key.to_vec()));
-        self.value_rows.insert(
-            place,
-            HeldRow {
-                version,
-                kept: Kept::Removed {
-                    removed_ms: moment(now_ms),
-                },
-            },
-        );
         true
     }
 
@@ -1241,23 +1257,42 @@ impl Records {
         };
         for (version, key, row) in self.by_version(log, above) {
             match &row.kept {
-                Kept::Row { bytes, blobs } => rows.push(ValueRow {
+                Kept::Row {
+                    bytes,
+                    blobs,
+                    sealed,
+                } => rows.push(ValueRow {
                     key: key.clone(),
                     version,
                     bytes: bytes.clone(),
                     blobs: blobs.clone(),
+                    sealed_key: row.sealed_key.clone(),
+                    sealed: sealed.clone(),
                 }),
                 Kept::Removed { .. } => removed.push(Removed {
                     key: key.clone(),
                     version,
+                    sealed_key: row.sealed_key.clone(),
                 }),
             }
         }
         (rows, removed)
     }
 
-    /// A page of the rows of the changelog `log` after `after`, or from its first key, in key
-    /// order, of at most `limit` rows ([`value_rules::page_rows`]), and whether it is the last.
+    /// The key of a changelog kept at `place`, a session of `machine`.
+    fn row_at(&mut self, machine: &str, place: &RowPlace) -> Option<&mut HeldRow> {
+        let named = (
+            session(machine, &place.session),
+            place.value.clone(),
+            place.viewer.clone(),
+        );
+        let log = self.value_logs.get(&named)?.log;
+        self.value_rows.get_mut(&(log, place.key.clone()))
+    }
+
+    /// A page of the rows of the changelog `log` after `after`, or from its first key, in the
+    /// order of the keys' bytes, of at most `limit` rows ([`value_rules::page_rows`]), and whether
+    /// it is the last.
     fn page_of(&self, log: u64, after: Option<&[u8]>, limit: usize) -> (Vec<ValueRow>, bool) {
         let taken = value_rules::page_rows(limit);
         let from = match after {
@@ -1269,11 +1304,17 @@ impl Records {
             .range((from, Bound::Unbounded))
             .take_while(|((held, _), _)| *held == log)
             .filter_map(|((_, key), row)| match &row.kept {
-                Kept::Row { bytes, blobs } => Some(ValueRow {
+                Kept::Row {
+                    bytes,
+                    blobs,
+                    sealed,
+                } => Some(ValueRow {
                     key: key.clone(),
                     version: row.version,
                     bytes: bytes.clone(),
                     blobs: blobs.clone(),
+                    sealed_key: row.sealed_key.clone(),
+                    sealed: sealed.clone(),
                 }),
                 Kept::Removed { .. } => None,
             })
@@ -2565,6 +2606,7 @@ impl SubscriptionStore for MemoryStore {
                     key: named.key.to_string(),
                     value: named.value.to_string(),
                     viewer: named.viewer.to_string(),
+                    sealed: named.sealed.to_vec(),
                 },
             );
         }
@@ -2611,6 +2653,40 @@ impl SubscriptionStore for MemoryStore {
             .range((incarnation, 0)..=(incarnation, u64::MAX))
             .map(|(_, held)| held.clone())
             .collect())
+    }
+
+    fn subscribed_after(
+        &self,
+        after: Option<(u64, u64)>,
+        limit: usize,
+    ) -> Result<Vec<(u64, Subscription)>, Failure> {
+        let from = after.map_or(Bound::Unbounded, Bound::Excluded);
+        Ok(self
+            .records()
+            .subscriptions
+            .range((from, Bound::Unbounded))
+            .take(limit)
+            .map(|((incarnation, _), held)| (*incarnation, held.clone()))
+            .collect())
+    }
+
+    fn reseal_subscription(
+        &self,
+        incarnation: u64,
+        number: u64,
+        held: &[u8],
+        sealed: &[u8],
+    ) -> Result<bool, Failure> {
+        let mut records = self.records();
+        let Some(live) = records
+            .subscriptions
+            .get_mut(&(incarnation, number))
+            .filter(|live| live.sealed == held)
+        else {
+            return Ok(false);
+        };
+        live.sealed = sealed.to_vec();
+        Ok(true)
     }
 }
 
@@ -2683,5 +2759,71 @@ impl ValueStore for MemoryStore {
             .values()
             .filter(|row| matches!(&row.kept, Kept::Row { blobs, .. } if blobs.contains(address)))
             .count() as u64)
+    }
+
+    /// In the order of the sessions' keys, the values, the viewers and the keys.
+    fn value_rows_after(
+        &self,
+        after: Option<&RowPlace>,
+        limit: usize,
+    ) -> Result<Vec<RowPlace>, Failure> {
+        let records = self.records();
+        let from = after.map_or_else(
+            || (self.session(""), String::new(), String::new()),
+            |after| {
+                (
+                    self.session(&after.session),
+                    after.value.clone(),
+                    after.viewer.clone(),
+                )
+            },
+        );
+        Ok(records
+            .value_logs
+            .range(from..)
+            .take_while(|(((machine, _), _, _), _)| *machine == self.machine)
+            .flat_map(|(((_, key), value, viewer), head)| {
+                records
+                    .value_rows
+                    .range((head.log, Vec::new())..)
+                    .take_while(move |((log, _), _)| *log == head.log)
+                    .map(move |((_, row), _)| RowPlace {
+                        session: key.clone(),
+                        value: value.clone(),
+                        viewer: viewer.clone(),
+                        key: row.clone(),
+                    })
+            })
+            .filter(|place| after.is_none_or(|after| place > after))
+            .take(limit)
+            .collect())
+    }
+
+    fn sealed_value_row(&self, place: &RowPlace) -> Result<Option<SealedRow>, Failure> {
+        Ok(self
+            .records()
+            .row_at(&self.machine, place)
+            .map(|row| row.sealed()))
+    }
+
+    fn reseal_value_row(
+        &self,
+        place: &RowPlace,
+        held: &SealedRow,
+        sealed: &SealedRow,
+    ) -> Result<bool, Failure> {
+        let mut records = self.records();
+        let Some(row) = records
+            .row_at(&self.machine, place)
+            .filter(|row| row.sealed() == *held)
+        else {
+            return Ok(false);
+        };
+        row.sealed_key.clone_from(&sealed.key);
+        match &mut row.kept {
+            Kept::Row { sealed: kept, .. } => kept.clone_from(&sealed.value),
+            Kept::Removed { .. } => {}
+        }
+        Ok(true)
     }
 }

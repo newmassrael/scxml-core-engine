@@ -51,25 +51,8 @@ pub(crate) struct Pooled {
 }
 
 impl Pooled {
-    /// What both forms of the store keep, of `handle`.
-    fn sealed<S>(handle: S, queues: &Arc<Queues>) -> Self
-    where
-        S: JournalStore + QueueStore + MembershipStore + 'static,
-    {
-        let handle = Arc::new(handle);
-        Self {
-            stores: PoolStores::of(Arc::clone(&handle))
-                .members()
-                .queues(Arc::clone(queues))
-                .journal()
-                .into(),
-            members: handle,
-        }
-    }
-
-    /// What a store in the clear keeps, of `handle`: the values the sessions publish too, which a
-    /// sealed one keeps none of.
-    fn clear<S>(handle: S, queues: &Arc<Queues>) -> Self
+    /// What either form of the store keeps, of `handle`.
+    fn over<S>(handle: S, queues: &Arc<Queues>) -> Self
     where
         S: JournalStore + QueueStore + PublishingStore + 'static,
     {
@@ -169,17 +152,17 @@ impl Stores {
             None => {
                 #[cfg(feature = "failpoints")]
                 if let Some(points) = watched {
-                    return Pooled::clear(Watched::over(file, points), queues);
+                    return Pooled::over(Watched::over(file, points), queues);
                 }
-                Pooled::clear(file, queues)
+                Pooled::over(file, queues)
             }
             Some(keys) => {
                 let sealed = Sealed::new(file, keys.clone());
                 #[cfg(feature = "failpoints")]
                 if let Some(points) = watched {
-                    return Pooled::sealed(Watched::over(sealed, points), queues);
+                    return Pooled::over(Watched::over(sealed, points), queues);
                 }
-                Pooled::sealed(sealed, queues)
+                Pooled::over(sealed, queues)
             }
         }
     }
@@ -205,6 +188,7 @@ mod tests {
     use super::*;
     use crate::testing::Scratch;
     use sce_rust_crypto::keyring::Purpose;
+    use sce_rust_mesh::pool::StorePart;
     use sce_rust_session_store::{KeyUse, SessionStore, Write};
 
     const NOW: u64 = 1_700_000_000_000;
@@ -250,6 +234,27 @@ mod tests {
             for (machine, state) in [("orders", &b"order"[..]), ("stock", &b"units"[..])] {
                 let held = of_pool(&stores, machine).get("k").expect("a read");
                 assert_eq!(held.expect("a session").state, state, "{machine}");
+            }
+        }
+    }
+
+    /// A machine's pool is given every part a machine may need, of a store left clear and of a
+    /// sealed one. Red if either form leaves one out, and a machine that needs it is then refused
+    /// when its server starts.
+    #[test]
+    fn a_pool_is_given_every_part_of_either_form_of_the_store() {
+        let scratch = Scratch::new("stores-parts");
+        for (file, sealed) in [("clear.db", false), ("sealed.db", true)] {
+            let stores = Stores::open(&scratch.path(file), sealed, wrapping(7), NOW)
+                .unwrap_or_else(|refusal| panic!("{file}: {refusal:?}"));
+            let pooled = stores.pooled(
+                "orders",
+                &Queues::new(),
+                #[cfg(feature = "failpoints")]
+                None,
+            );
+            for part in StorePart::EVERY {
+                assert!(pooled.stores.keeps(part), "{file} is given no {part:?}");
             }
         }
     }

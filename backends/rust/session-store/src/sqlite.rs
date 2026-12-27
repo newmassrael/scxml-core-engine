@@ -48,7 +48,7 @@ use crate::tables::{self, Loaded, Stage, Staged, TableChange, TableRow, TableRow
 use crate::values::rules::{self as value_rules, Reading};
 use crate::values::{
     Address, CaughtUp, Changelog, Cursor, Edit, Generation, Owed, Owing, Published, Removed, Row,
-    ValueRow, ValueStore, ValueWrite, ValuesRefused,
+    RowPlace, SealedRow, ValueRow, ValueStore, ValueWrite, ValuesRefused,
 };
 use crate::{
     moment, AcquireError, Due, Failure, FailureKind, HeldLease, Lease, LeaseError, SessionStore,
@@ -67,7 +67,7 @@ use turns::{Asks, Turn, Turns};
 /// The layout this store writes, kept in the database's `user_version`; a database of a layout a
 /// later build wrote is refused rather than read as this one, and one of an earlier layout is
 /// brought to this one when it is opened, in one transaction.
-const LAYOUT_VERSION: i64 = 24;
+const LAYOUT_VERSION: i64 = 25;
 
 /// The tables of layout 1. A session's state, version and earliest due are one row, so
 /// that the index of dues, which SQLite keeps in the transaction that writes the row, cannot
@@ -611,6 +611,16 @@ const LAYOUT_24: &str = "
     );
 ";
 
+/// What layout 25 adds to layout 24: what a store that wraps this one and seals what it keeps (ADR
+/// 0109, D8) gives beside a key of a changelog ([`Row::sealed_key`]), beside its value
+/// ([`Row::sealed`]) and beside the names of a subscription ([`Named::sealed`]), each empty for what
+/// was given in the clear and for a row of an earlier layout.
+const LAYOUT_25: &str = "
+    ALTER TABLE value_rows ADD COLUMN sealed_key BLOB NOT NULL DEFAULT x'';
+    ALTER TABLE value_rows ADD COLUMN sealed BLOB NOT NULL DEFAULT x'';
+    ALTER TABLE subscriptions ADD COLUMN sealed BLOB NOT NULL DEFAULT x'';
+";
+
 /// A session store in one SQLite database file.
 ///
 /// The database is in WAL mode, so that reads go on while a write is made, with
@@ -921,10 +931,10 @@ fn end_read(connection: &Connection) -> rusqlite::Result<()> {
 /// the database is waited for `within` at most.
 fn lay_out(file: &mut SharedFile, within: Duration) -> Result<(), Failure> {
     // Each layout's additions, in order: layout `n` is the first `n` of them.
-    const ADDITIONS: [&str; 24] = [
+    const ADDITIONS: [&str; 25] = [
         LAYOUT_1, LAYOUT_2, LAYOUT_3, LAYOUT_4, LAYOUT_5, LAYOUT_6, LAYOUT_7, LAYOUT_8, LAYOUT_9,
         LAYOUT_10, LAYOUT_11, LAYOUT_12, LAYOUT_13, LAYOUT_14, LAYOUT_15, LAYOUT_16, LAYOUT_17,
-        LAYOUT_18, LAYOUT_19, LAYOUT_20, LAYOUT_21, LAYOUT_22, LAYOUT_23, LAYOUT_24,
+        LAYOUT_18, LAYOUT_19, LAYOUT_20, LAYOUT_21, LAYOUT_22, LAYOUT_23, LAYOUT_24, LAYOUT_25,
     ];
     let transaction = file.begin(within)?;
     let layout: i64 = transaction.pragma_query_value(None, "user_version", |row| row.get(0))?;
@@ -1780,7 +1790,7 @@ fn subscription_of(
 ) -> rusqlite::Result<Option<Subscription>> {
     connection
         .prepare_cached(
-            "SELECT machine, session, value, viewer FROM subscriptions \
+            "SELECT machine, session, value, viewer, sealed FROM subscriptions \
              WHERE incarnation = ?1 AND number = ?2",
         )?
         .query_row((incarnation, number), |row| {
@@ -1790,6 +1800,7 @@ fn subscription_of(
                 key: row.get(1)?,
                 value: row.get(2)?,
                 viewer: row.get(3)?,
+                sealed: row.get(4)?,
             })
         })
         .optional()
@@ -4294,9 +4305,12 @@ struct LogHead {
 /// The columns of a changelog's head as SQLite gives them, before its generation is read.
 type LogColumns = (i64, Vec<u8>, u64, u64, u64);
 
-/// The columns of a key of a changelog as SQLite gives them: its key, its version, and its bytes,
-/// none for a removal's marker.
-type KeyedColumns = (Vec<u8>, u64, Option<Vec<u8>>);
+/// The columns of a key of a changelog as SQLite gives them: its key, its version, its bytes, none
+/// for a removal's marker, and what was given beside its key and its value.
+type KeyedColumns = (Vec<u8>, u64, Option<Vec<u8>>, Vec<u8>, Vec<u8>);
+
+/// The columns of [`KeyedColumns`], in their order.
+const KEYED: &str = "key, version, bytes, sealed_key, sealed";
 
 /// A generation as a column holds it, refused when it is not 16 bytes long: a row this build did
 /// not write.
@@ -4459,10 +4473,11 @@ fn keep_value_row(
     }
     connection
         .prepare_cached(
-            "INSERT OR REPLACE INTO value_rows (log, key, version, bytes, removed_ms) \
-             VALUES (?1, ?2, ?3, ?4, NULL)",
+            "INSERT OR REPLACE INTO value_rows \
+             (log, key, version, bytes, removed_ms, sealed_key, sealed) \
+             VALUES (?1, ?2, ?3, ?4, NULL, ?5, ?6)",
         )?
-        .execute((log, row.key, version, row.bytes))?;
+        .execute((log, row.key, version, row.bytes, row.sealed_key, row.sealed))?;
     connection
         .prepare_cached("DELETE FROM value_blobs WHERE log = ?1 AND key = ?2")?
         .execute((log, row.key))?;
@@ -4485,7 +4500,7 @@ fn remove_value_row(
 ) -> rusqlite::Result<bool> {
     let removed = connection
         .prepare_cached(
-            "UPDATE value_rows SET version = ?3, bytes = NULL, removed_ms = ?4 \
+            "UPDATE value_rows SET version = ?3, bytes = NULL, removed_ms = ?4, sealed = x'' \
              WHERE log = ?1 AND key = ?2 AND bytes IS NOT NULL",
         )?
         .execute((log, key, version, moment(now_ms)))?;
@@ -4938,42 +4953,56 @@ fn value_blobs_of(connection: &Connection, log: i64, key: &[u8]) -> Result<Vec<A
     columns.into_iter().map(address_of).collect()
 }
 
-/// The keys of the changelog `log` `statement` reads with `params`, each with its version and its
-/// bytes, none for a marker.
+/// The keys of the changelog `log` `statement` reads with `params`, each with its version, its
+/// bytes, none for a marker, and what was given beside them ([`KEYED`]).
 fn keyed_of(
     statement: &mut rusqlite::CachedStatement<'_>,
     params: impl rusqlite::Params,
 ) -> rusqlite::Result<Vec<KeyedColumns>> {
     statement
-        .query_map(params, |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .query_map(params, |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+            ))
+        })?
         .collect()
 }
 
 /// The rows and markers of the changelog `log` whose version is above `from`, in the order of
-/// their versions and of their keys within one.
+/// their versions and of their keys' bytes within one.
 fn changes_since(
     connection: &Connection,
     log: i64,
     from: u64,
 ) -> Result<(Vec<ValueRow>, Vec<Removed>), Failure> {
     let keyed = keyed_of(
-        &mut connection.prepare_cached(
-            "SELECT key, version, bytes FROM value_rows \
+        &mut connection.prepare_cached(&format!(
+            "SELECT {KEYED} FROM value_rows \
              WHERE log = ?1 AND version > ?2 ORDER BY version, key",
-        )?,
+        ))?,
         (log, from),
     )?;
     let mut rows = Vec::new();
     let mut removed = Vec::new();
-    for (key, version, bytes) in keyed {
+    for (key, version, bytes, sealed_key, sealed) in keyed {
         match bytes {
             Some(bytes) => rows.push(ValueRow {
                 blobs: value_blobs_of(connection, log, &key)?,
                 key,
                 version,
                 bytes,
+                sealed_key,
+                sealed,
             }),
-            None => removed.push(Removed { key, version }),
+            None => removed.push(Removed {
+                key,
+                version,
+                sealed_key,
+            }),
         }
     }
     Ok((rows, removed))
@@ -5008,29 +5037,31 @@ fn owing_of(
                 let asked = i64::try_from(taken.saturating_add(1)).unwrap_or(i64::MAX);
                 let keyed = match after {
                     Some(after) => keyed_of(
-                        &mut connection.prepare_cached(
-                            "SELECT key, version, bytes FROM value_rows \
+                        &mut connection.prepare_cached(&format!(
+                            "SELECT {KEYED} FROM value_rows \
                              WHERE log = ?1 AND key > ?2 AND bytes IS NOT NULL \
                              ORDER BY key LIMIT ?3",
-                        )?,
+                        ))?,
                         (held.log, after, asked),
                     )?,
                     None => keyed_of(
-                        &mut connection.prepare_cached(
-                            "SELECT key, version, bytes FROM value_rows \
+                        &mut connection.prepare_cached(&format!(
+                            "SELECT {KEYED} FROM value_rows \
                              WHERE log = ?1 AND bytes IS NOT NULL ORDER BY key LIMIT ?2",
-                        )?,
+                        ))?,
                         (held.log, asked),
                     )?,
                 };
                 let last = keyed.len() <= taken;
                 let mut rows = Vec::with_capacity(taken.min(keyed.len()));
-                for (key, version, bytes) in keyed.into_iter().take(taken) {
+                for (key, version, bytes, sealed_key, sealed) in keyed.into_iter().take(taken) {
                     rows.push(ValueRow {
                         blobs: value_blobs_of(connection, held.log, &key)?,
                         key,
                         version,
                         bytes: bytes.unwrap_or_default(),
+                        sealed_key,
+                        sealed,
                     });
                 }
                 let caught_up = if last {
@@ -5091,7 +5122,7 @@ impl SubscriptionStore for SqliteStore {
             transaction
                 .prepare_cached(
                     "INSERT INTO subscriptions (incarnation, number, machine, session, value, \
-                     viewer) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                     viewer, sealed) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                 )?
                 .execute((
                     incarnation,
@@ -5100,6 +5131,7 @@ impl SubscriptionStore for SqliteStore {
                     named.key,
                     named.value,
                     named.viewer,
+                    named.sealed,
                 ))?;
         }
         transaction.commit()?;
@@ -5142,7 +5174,7 @@ impl SubscriptionStore for SqliteStore {
             return Ok(Vec::new());
         }
         let mut statement = connection.prepare_cached(
-            "SELECT number, machine, session, value, viewer FROM subscriptions \
+            "SELECT number, machine, session, value, viewer, sealed FROM subscriptions \
              WHERE incarnation = ?1 ORDER BY number",
         )?;
         let rows = statement.query_map((incarnation,), |row| {
@@ -5152,9 +5184,62 @@ impl SubscriptionStore for SqliteStore {
                 key: row.get(2)?,
                 value: row.get(3)?,
                 viewer: row.get(4)?,
+                sealed: row.get(5)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<Subscription>>>()?)
+    }
+
+    fn subscribed_after(
+        &self,
+        after: Option<(u64, u64)>,
+        limit: usize,
+    ) -> Result<Vec<(u64, Subscription)>, Failure> {
+        let connection = self.reading()?;
+        // An incarnation is a number of the store's counter, which begins at 1, so no
+        // subscription is at or before the pair of zeros. Written out rather than as a row value,
+        // as in `invocations_after`.
+        let (incarnation, number) = after.unwrap_or((0, 0));
+        let mut statement = connection.prepare_cached(
+            "SELECT incarnation, number, machine, session, value, viewer, sealed \
+             FROM subscriptions \
+             WHERE incarnation > ?1 OR (incarnation = ?1 AND number > ?2) \
+             ORDER BY incarnation, number LIMIT ?3",
+        )?;
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let rows = statement.query_map((incarnation, number, limit), |row| {
+            Ok((
+                row.get(0)?,
+                Subscription {
+                    number: row.get(1)?,
+                    machine: row.get(2)?,
+                    key: row.get(3)?,
+                    value: row.get(4)?,
+                    viewer: row.get(5)?,
+                    sealed: row.get(6)?,
+                },
+            ))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<(u64, Subscription)>>>()?)
+    }
+
+    fn reseal_subscription(
+        &self,
+        incarnation: u64,
+        number: u64,
+        held: &[u8],
+        sealed: &[u8],
+    ) -> Result<bool, Failure> {
+        let mut connection = self.writing()?;
+        let transaction = begin(&mut connection)?;
+        let changed = transaction
+            .prepare_cached(
+                "UPDATE subscriptions SET sealed = ?4 \
+                 WHERE incarnation = ?1 AND number = ?2 AND sealed = ?3",
+            )?
+            .execute((incarnation, number, held, sealed))?;
+        transaction.commit()?;
+        Ok(changed == 1)
     }
 }
 
@@ -5206,6 +5291,111 @@ impl ValueStore for SqliteStore {
             )?
             .query_row((address.as_slice(),), |row| row.get(0))?;
         Ok(held)
+    }
+
+    /// In the order of the sessions' keys, the values, the viewers and the keys, each by its bytes:
+    /// the changelogs by their index, and the keys of each by its own.
+    fn value_rows_after(
+        &self,
+        after: Option<&RowPlace>,
+        limit: usize,
+    ) -> Result<Vec<RowPlace>, Failure> {
+        let connection = self.reading()?;
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let read = |row: &rusqlite::Row<'_>| {
+            Ok(RowPlace {
+                session: row.get(0)?,
+                value: row.get(1)?,
+                viewer: row.get(2)?,
+                key: row.get(3)?,
+            })
+        };
+        let places = match after {
+            // Written out rather than as a row value, as in `invocations_after`.
+            Some(after) => connection
+                .prepare_cached(
+                    "SELECT l.session, l.value, l.viewer, r.key \
+                     FROM value_logs AS l CROSS JOIN value_rows AS r ON r.log = l.log \
+                     WHERE l.machine = ?1 AND l.session >= ?2 AND (l.session > ?2 OR \
+                     (l.session = ?2 AND (l.value > ?3 OR \
+                     (l.value = ?3 AND (l.viewer > ?4 OR \
+                     (l.viewer = ?4 AND r.key > ?5)))))) \
+                     ORDER BY l.session, l.value, l.viewer, r.key LIMIT ?6",
+                )?
+                .query_map(
+                    (
+                        &self.machine,
+                        &after.session,
+                        &after.value,
+                        &after.viewer,
+                        after.key.as_slice(),
+                        limit,
+                    ),
+                    read,
+                )?
+                .collect::<rusqlite::Result<Vec<RowPlace>>>()?,
+            None => connection
+                .prepare_cached(
+                    "SELECT l.session, l.value, l.viewer, r.key \
+                     FROM value_logs AS l CROSS JOIN value_rows AS r ON r.log = l.log \
+                     WHERE l.machine = ?1 \
+                     ORDER BY l.session, l.value, l.viewer, r.key LIMIT ?2",
+                )?
+                .query_map((&self.machine, limit), read)?
+                .collect::<rusqlite::Result<Vec<RowPlace>>>()?,
+        };
+        Ok(places)
+    }
+
+    fn sealed_value_row(&self, place: &RowPlace) -> Result<Option<SealedRow>, Failure> {
+        let connection = self.reading()?;
+        let Some(log) = value_log_of(&connection, &self.machine, &place.session, place.of())?
+        else {
+            return Ok(None);
+        };
+        let sealed = connection
+            .prepare_cached(
+                "SELECT sealed_key, sealed FROM value_rows WHERE log = ?1 AND key = ?2",
+            )?
+            .query_row((log.log, place.key.as_slice()), |row| {
+                Ok(SealedRow {
+                    key: row.get(0)?,
+                    value: row.get(1)?,
+                })
+            })
+            .optional()?;
+        Ok(sealed)
+    }
+
+    fn reseal_value_row(
+        &self,
+        place: &RowPlace,
+        held: &SealedRow,
+        sealed: &SealedRow,
+    ) -> Result<bool, Failure> {
+        let mut connection = self.writing()?;
+        let transaction = begin(&mut connection)?;
+        let Some(log) = value_log_of(&transaction, &self.machine, &place.session, place.of())?
+        else {
+            return Ok(false);
+        };
+        // A marker keeps nothing of the value it removed, whatever the replacement says.
+        let changed = transaction
+            .prepare_cached(
+                "UPDATE value_rows \
+                 SET sealed_key = ?5, sealed = CASE WHEN bytes IS NULL THEN x'' ELSE ?6 END \
+                 WHERE log = ?1 AND key = ?2 AND sealed_key = ?3 AND sealed = ?4",
+            )?
+            .execute((
+                log.log,
+                place.key.as_slice(),
+                held.key.as_slice(),
+                held.value.as_slice(),
+                sealed.key.as_slice(),
+                sealed.value.as_slice(),
+            ))?;
+        transaction.commit()?;
+        Ok(changed == 1)
     }
 }
 

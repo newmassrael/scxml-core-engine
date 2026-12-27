@@ -20,6 +20,9 @@
 //!   by a later confirmation, by its lease or by a revocation, holds no subscription and makes
 //!   none.
 //! * [`every_handle_reads_the_subscriptions`]: what one handle made another reads.
+//! * [`what_seals_a_subscription_is_kept_beside_it_and_replaced_from_what_it_holds`]: what a store
+//!   that wraps another gives beside the names is kept, tells no two subscriptions apart, and is
+//!   replaced from what it is alone, as a re-seal pass does.
 //!
 //! Each function needs a harness whose store holds nothing when it starts. The clock is the one
 //! the functions give; nothing here waits on time. A failed expectation panics, as a test's does.
@@ -51,20 +54,10 @@ const PHONE: &str = "phone/a1";
 const MAX: u64 = 4;
 
 /// The value `board` of the session `r1` of the machine `rooms`.
-const BOARD: Named<'static> = Named {
-    machine: "rooms",
-    key: "r1",
-    value: "board",
-    viewer: "",
-};
+const BOARD: Named<'static> = Named::new("rooms", "r1", "board", "");
 
 /// The value `tasks` of the same session.
-const TASKS: Named<'static> = Named {
-    machine: "rooms",
-    key: "r1",
-    value: "tasks",
-    viewer: "",
-};
+const TASKS: Named<'static> = Named::new("rooms", "r1", "tasks", "");
 
 /// The incarnation `member` is a member under once a join with `nonce` at `now_ms` and the
 /// exchange that names its offer at the same moment confirmed it.
@@ -134,6 +127,7 @@ pub fn a_number_is_made_once(harness: &impl SubscriptionHarness) {
                 key: "r1".to_string(),
                 value: "board".to_string(),
                 viewer: String::new(),
+                sealed: Vec::new(),
             },
             Subscription {
                 number: 3,
@@ -141,6 +135,7 @@ pub fn a_number_is_made_once(harness: &impl SubscriptionHarness) {
                 key: "r1".to_string(),
                 value: "tasks".to_string(),
                 viewer: String::new(),
+                sealed: Vec::new(),
             },
         ]
     );
@@ -262,4 +257,82 @@ pub fn every_handle_reads_the_subscriptions(harness: &impl SubscriptionHarness) 
         .unsubscribe(PHONE, incarnation, 1, 40)
         .expect("an end"));
     assert!(numbers(&writer, incarnation, 50).is_empty());
+}
+
+/// What a store that wraps another gives beside a subscription's names (ADR 0109, D8) is answered
+/// with them, and is no part of what the subscription names: a repeat that gives other bytes is the
+/// one held, with the bytes it holds. The live subscriptions of every member are listed in the order
+/// of their incarnations and numbers, a page at a time, and the bytes of one are replaced from what
+/// they are alone.
+pub fn what_seals_a_subscription_is_kept_beside_it_and_replaced_from_what_it_holds(
+    harness: &impl SubscriptionHarness,
+) {
+    let store = harness.handle();
+    let sealed = |bytes: &'static [u8]| Named {
+        sealed: bytes,
+        ..BOARD
+    };
+    let first = joined(&store, PHONE, "n1", 0);
+    let other = joined(&store, "phone/a2", "n2", 0);
+    assert_eq!(
+        subscribe(&store, first, 1, sealed(b"one"), 10),
+        Subscribing::Made
+    );
+    assert_eq!(subscribe(&store, first, 2, BOARD, 10), Subscribing::Made);
+    assert_eq!(
+        store
+            .subscribe("phone/a2", other, 1, sealed(b"of another"), MAX, 10)
+            .expect("a subscribe is judged"),
+        Subscribing::Made
+    );
+    assert_eq!(
+        subscribe(&store, first, 1, sealed(b"again"), 20),
+        Subscribing::Held,
+        "other bytes beside the same names"
+    );
+    let beside = |number: u64| {
+        store
+            .subscriptions(PHONE, first, 30)
+            .expect("a read")
+            .into_iter()
+            .find(|held| held.number == number)
+            .map(|held| held.sealed)
+    };
+    assert_eq!(beside(1).as_deref(), Some(b"one".as_slice()));
+    assert_eq!(beside(2).as_deref(), Some(b"".as_slice()));
+
+    let mut listed: Vec<(u64, u64, Vec<u8>)> = Vec::new();
+    loop {
+        let after = listed
+            .last()
+            .map(|(incarnation, number, _)| (*incarnation, *number));
+        let page = store.subscribed_after(after, 2).expect("a listing");
+        assert!(page.len() <= 2, "a page past what was asked");
+        if page.is_empty() {
+            break;
+        }
+        listed.extend(
+            page.into_iter()
+                .map(|(incarnation, held)| (incarnation, held.number, held.sealed)),
+        );
+    }
+    let mut every = vec![
+        (first, 1, b"one".to_vec()),
+        (first, 2, Vec::new()),
+        (other, 1, b"of another".to_vec()),
+    ];
+    every.sort();
+    assert_eq!(listed, every);
+
+    let replace = |number: u64, held: &[u8]| {
+        store
+            .reseal_subscription(first, number, held, b"two")
+            .expect("a replacement")
+    };
+    assert!(!replace(1, b"again"), "from bytes it does not hold");
+    assert!(!replace(3, b""), "a number that is not live");
+    assert_eq!(beside(1).as_deref(), Some(b"one".as_slice()));
+    assert!(replace(1, b"one"));
+    assert_eq!(beside(1).as_deref(), Some(b"two".as_slice()));
+    assert_eq!(numbers(&store, first, 40), vec![1, 2]);
 }

@@ -369,6 +369,8 @@ struct HeldRow {
     key: Vec<u8>,
     bytes: Vec<u8>,
     blobs: Vec<Address>,
+    sealed_key: Vec<u8>,
+    sealed: Vec<u8>,
 }
 
 impl HeldRow {
@@ -379,6 +381,8 @@ impl HeldRow {
                 key: row.key.to_vec(),
                 bytes: row.bytes.to_vec(),
                 blobs: row.blobs.to_vec(),
+                sealed_key: row.sealed_key.to_vec(),
+                sealed: row.sealed.to_vec(),
             })
             .collect()
     }
@@ -389,6 +393,8 @@ impl HeldRow {
             key: &self.key,
             bytes: &self.bytes,
             blobs: &self.blobs,
+            sealed_key: &self.sealed_key,
+            sealed: &self.sealed,
         }
     }
 }
@@ -2039,15 +2045,11 @@ mod tests {
         let blobs = [address];
         let rows = [
             Row {
-                key: b"a",
-                bytes: b"one",
-                blobs: &blobs,
+                sealed_key: b"the key's record",
+                sealed: b"the value's record",
+                ..Row::new(b"a", b"one", &blobs)
             },
-            Row {
-                key: b"b",
-                bytes: b"two",
-                blobs: &[],
-            },
+            Row::new(b"b", b"two", &[]),
         ];
         let removed: [&[u8]; 1] = [b"b"];
         let values = [
@@ -2097,10 +2099,14 @@ mod tests {
                 first: written.version,
                 after: None,
                 rows: vec![ValueRow {
-                    key: b"a".to_vec(),
-                    version: written.version,
-                    bytes: b"one".to_vec(),
-                    blobs: vec![address],
+                    sealed_key: b"the key's record".to_vec(),
+                    sealed: b"the value's record".to_vec(),
+                    ..ValueRow::new(
+                        b"a".to_vec(),
+                        written.version,
+                        b"one".to_vec(),
+                        vec![address],
+                    )
                 }],
                 last: true,
             })

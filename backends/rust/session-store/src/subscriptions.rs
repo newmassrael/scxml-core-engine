@@ -40,6 +40,31 @@ pub struct Named<'a> {
     pub key: &'a str,
     pub value: &'a str,
     pub viewer: &'a str,
+    /// What a store that wraps another and seals what it keeps (ADR 0109, D8) keeps the names in,
+    /// sealed, where the key and the viewer are entries; empty for names given in the clear. No
+    /// store compares it ([`Self::is_named_by`]).
+    pub sealed: &'a [u8],
+}
+
+impl<'a> Named<'a> {
+    /// The value `value` of `viewer`, of the session `key` of `machine`, named in the clear.
+    pub const fn new(machine: &'a str, key: &'a str, value: &'a str, viewer: &'a str) -> Self {
+        Self {
+            machine,
+            key,
+            value,
+            viewer,
+            sealed: &[],
+        }
+    }
+
+    /// Whether `other` names the same value: the machine, the key, the value and the viewer.
+    pub fn is_named_by(&self, other: &Named<'_>) -> bool {
+        self.machine == other.machine
+            && self.key == other.key
+            && self.value == other.value
+            && self.viewer == other.viewer
+    }
 }
 
 /// A live subscription, as the store holds it.
@@ -51,6 +76,8 @@ pub struct Subscription {
     pub key: String,
     pub value: String,
     pub viewer: String,
+    /// The bytes its subscribe gave beside the names ([`Named::sealed`]).
+    pub sealed: Vec<u8>,
 }
 
 impl Subscription {
@@ -61,6 +88,7 @@ impl Subscription {
             key: &self.key,
             value: &self.value,
             viewer: &self.viewer,
+            sealed: &self.sealed,
         }
     }
 }
@@ -117,6 +145,27 @@ pub trait SubscriptionStore: MembershipStore {
         incarnation: u64,
         now_ms: u64,
     ) -> Result<Vec<Subscription>, Failure>;
+
+    /// Up to `limit` live subscriptions of every member, each with its incarnation, in the order
+    /// of their incarnations and of their numbers within one, after the one `after` names (its
+    /// incarnation and its number), or from the first when it is `None`. A re-seal pass goes
+    /// through them.
+    fn subscribed_after(
+        &self,
+        after: Option<(u64, u64)>,
+        limit: usize,
+    ) -> Result<Vec<(u64, Subscription)>, Failure>;
+
+    /// Replace the [`Subscription::sealed`] bytes of the subscription numbered `number` of
+    /// `incarnation` with `sealed` when they are `held`, every other field kept, and answer whether
+    /// it did: `false`, writing nothing, when none is live under the number or it holds others.
+    fn reseal_subscription(
+        &self,
+        incarnation: u64,
+        number: u64,
+        held: &[u8],
+        sealed: &[u8],
+    ) -> Result<bool, Failure>;
 }
 
 /// The decisions of the subscriptions, written once for every store, as the crate's rules of the
@@ -155,7 +204,7 @@ pub(crate) mod rules {
             return refused(Subscribing::Fenced);
         }
         if let Some(held) = held {
-            return refused(if held.named() == named {
+            return refused(if held.named().is_named_by(&named) {
                 Subscribing::Held
             } else {
                 Subscribing::Used
