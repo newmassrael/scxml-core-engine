@@ -64,6 +64,8 @@
     # in the unit's argv (`--change-set`), so a kept pass is the same commits'.
     # Its unit asks bx for the tree's commit and its history (`commit` in the
     # plan), since a copy of the files alone has no range to read.
+    # No inputs: the head it judges is one of those ids, and names every file of the
+    # tree, so a key over fewer files would tell no two runs apart that this one does.
     "cache": True,
     "inputs": None,
     "commits": ["CHANGES"],

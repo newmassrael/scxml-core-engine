@@ -741,4 +741,10 @@ CI's, with `ci_only` and why, or it runs on the machine, with what bx.toml gives
 What is given up: the generator `formal-isolation` runs with is linked with the libxml2 of each machine, where it was
 the image's. It reads commits and manifests and validates no document, so no answer of it comes from that library.
 
-**Not measured yet**: both units in a landing. The first landing without them says what the image cost.
+**Measured in the first landing after it** (2026-12-28, 57 commits): `formal-isolation` ran 359 s, where it had run 472 in
+the landing before, in the image. So the image was no more than a third of it, and the entry's estimate is 3. Read in the
+code, the judge started a process of git for each configuration of the models manifest and each commit, some 6,700 of
+them, before it looked at what a commit changes. 3 of the 57 changed a module, which is what a configuration is read
+for. Since then a range is read by three processes, however many commits it has, and a configuration for a commit that
+changes a module. The gate and the judge each end with a line of the seconds of their parts. Which part the 359 s were
+is not known: the first landing with those lines says it.

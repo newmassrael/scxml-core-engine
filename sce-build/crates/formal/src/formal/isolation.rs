@@ -75,10 +75,13 @@
 //! `docs/formal/proofs.json` and `docs/formal/seams.json` unless the caller names
 //! others.
 
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::LazyLock;
+use std::time::{Duration, Instant};
 
 use regex::Regex;
 use serde_json::Value;
@@ -189,8 +192,67 @@ pub enum Failure {
 }
 
 /// The commits of one checkout, read through git.
+///
+/// What a file held at a commit is asked of one process however many are asked,
+/// and what each commit of a range changes is one process's answer too: a process
+/// a question cost a landing of 57 commits about 7,000 of them.
 pub struct Repository {
     root: PathBuf,
+    /// The process that gives files, started by the first question.
+    files: RefCell<Option<Files>>,
+    /// The processes of git started.
+    started: Cell<usize>,
+    /// The files asked for.
+    asked: Cell<usize>,
+}
+
+/// A running `git cat-file --batch`: a name in, what it names out.
+struct Files {
+    process: Child,
+    /// None once it is to end.
+    names: Option<ChildStdin>,
+    answers: BufReader<ChildStdout>,
+}
+
+impl Files {
+    /// The file `name` (`<commit>:<path>`) names, or None where it names none.
+    /// `name` holds no line break, which ends a question.
+    fn ask(&mut self, name: &str) -> std::io::Result<Option<String>> {
+        let ended = || std::io::Error::other("it ended before it answered");
+        let names = self.names.as_mut().ok_or_else(ended)?;
+        names.write_all(format!("{name}\n").as_bytes())?;
+        names.flush()?;
+        let mut said = String::new();
+        if self.answers.read_line(&mut said)? == 0 {
+            return Err(ended());
+        }
+        // `<object> <type> <size>` and the object, or the name again and why
+        // there is none.
+        let said = said.trim_end_matches('\n');
+        let mut words = said.rsplitn(3, ' ');
+        let (last, kind) = (words.next().unwrap_or(""), words.next().unwrap_or(""));
+        let Ok(size) = last.parse::<usize>() else {
+            return Ok(None);
+        };
+        let mut object = vec![0; size + 1];
+        self.answers.read_exact(&mut object)?;
+        object.pop();
+        Ok((kind == "blob").then(|| String::from_utf8_lossy(&object).into_owned()))
+    }
+}
+
+impl Drop for Files {
+    fn drop(&mut self) {
+        // It ends where its questions do.
+        self.names = None;
+        let _ = self.process.wait();
+    }
+}
+
+/// A commit of a range, and the paths it changes.
+struct Commit {
+    id: String,
+    changed: Vec<String>,
 }
 
 impl Repository {
@@ -198,12 +260,16 @@ impl Repository {
     pub fn new(root: &Path) -> Self {
         Self {
             root: root.to_path_buf(),
+            files: RefCell::new(None),
+            started: Cell::new(0),
+            asked: Cell::new(0),
         }
     }
 
     /// git in the work tree, and not in a repository the environment names: a
     /// hook runs with `GIT_DIR` set to the repository it was called for.
     fn command(&self, args: &[&str]) -> Command {
+        self.started.set(self.started.get() + 1);
         let mut command = Command::new("git");
         command
             .current_dir(&self.root)
@@ -230,14 +296,43 @@ impl Repository {
     }
 
     /// A file as `commit` holds it, or None.
-    fn show(&self, commit: &str, path: &str) -> Option<String> {
-        let done = self
-            .command(&["show", &format!("{commit}:{path}")])
-            .output()
-            .ok()?;
-        done.status
-            .success()
-            .then(|| String::from_utf8_lossy(&done.stdout).into_owned())
+    fn show(&self, commit: &str, path: &str) -> Result<Option<String>, String> {
+        self.asked.set(self.asked.get() + 1);
+        let name = format!("{commit}:{path}");
+        // A line break ends a question of the process the others are asked of.
+        if name.contains('\n') {
+            let done = self
+                .command(&["cat-file", "blob", &name])
+                .output()
+                .map_err(|e| format!("git cat-file: {e}"))?;
+            return Ok(done
+                .status
+                .success()
+                .then(|| String::from_utf8_lossy(&done.stdout).into_owned()));
+        }
+        let failed = |e: std::io::Error| format!("git cat-file --batch, asked {name}: {e}");
+        let mut files = self.files.borrow_mut();
+        if files.is_none() {
+            let mut process = self
+                .command(&["cat-file", "--batch"])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .map_err(failed)?;
+            let names = process.stdin.take();
+            let answers = BufReader::new(process.stdout.take().expect("its output is a pipe"));
+            *files = Some(Files {
+                process,
+                names,
+                answers,
+            });
+        }
+        files
+            .as_mut()
+            .expect("the process was started above")
+            .ask(&name)
+            .map_err(failed)
     }
 
     /// A file as `commit` holds it, or None where it holds none: a commit git
@@ -276,6 +371,70 @@ impl Repository {
             .filter(|path| !path.is_empty())
             .map(str::to_string)
             .collect())
+    }
+
+    /// Each commit of `ranges` with the paths it changes, oldest first in each
+    /// range, a commit two ranges share once.
+    fn read(&self, ranges: &[String]) -> Result<Vec<Commit>, String> {
+        let mut seen: BTreeSet<String> = BTreeSet::new();
+        let mut commits: Vec<Commit> = Vec::new();
+        for range in ranges {
+            for id in self.commits(range)? {
+                if seen.insert(id.clone()) {
+                    commits.push(Commit {
+                        id,
+                        changed: Vec::new(),
+                    });
+                }
+            }
+        }
+        if commits.is_empty() {
+            return Ok(commits);
+        }
+        let failed = |e: std::io::Error| format!("git diff-tree --stdin: {e}");
+        let mut process = self
+            .command(&[
+                "diff-tree",
+                "--stdin",
+                "--name-only",
+                "--no-renames",
+                "-r",
+                "-z",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(failed)?;
+        let mut ids = process.stdin.take().expect("its input is a pipe");
+        let asked: String = commits.iter().map(|c| format!("{}\n", c.id)).collect();
+        // Written beside the reading: git answers before it has every question,
+        // and a pipe holds only so much of either.
+        let (written, done) = std::thread::scope(|scope| {
+            let writer = scope.spawn(move || ids.write_all(asked.as_bytes()));
+            let done = process.wait_with_output();
+            (writer.join(), done)
+        });
+        let done = done.map_err(failed)?;
+        if !done.status.success() {
+            return Err(format!(
+                "git diff-tree --stdin: {}",
+                String::from_utf8_lossy(&done.stderr).trim()
+            ));
+        }
+        written
+            .expect("the writer of the commits does not panic")
+            .map_err(failed)?;
+        // A commit's id, then its paths; one that changes nothing is not said.
+        let answer = String::from_utf8_lossy(&done.stdout);
+        let mut of = 0;
+        for word in answer.split('\0').filter(|word| !word.is_empty()) {
+            match commits[of..].iter().position(|commit| commit.id == word) {
+                Some(further) => of += further,
+                None => commits[of].changed.push(word.to_string()),
+            }
+        }
+        Ok(commits)
     }
 
     pub(crate) fn message(&self, commit: &str) -> Result<String, String> {
@@ -787,17 +946,32 @@ fn file_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
+impl Commit {
+    /// Whether it changes a module beside the models manifest, whose directory
+    /// is `formal`.
+    fn changes_a_module(&self, formal: &str) -> bool {
+        self.changed.iter().any(|path| is_module(path, formal))
+    }
+}
+
+/// Whether `path` is a module beside the models manifest, whose directory is
+/// `formal`.
+fn is_module(path: &str, formal: &str) -> bool {
+    path.starts_with(formal) && path.ends_with(".tla")
+}
+
 /// What is wrong with one commit, each as one line; none when it isolates what
 /// it changes of a check.
 fn judged_commit(
     repository: &Repository,
     declared: &Declared,
-    commit: &str,
+    judged: &Commit,
 ) -> Result<Vec<String>, String> {
+    let commit = &judged.id;
     let parent = format!("{commit}^");
-    let models_text = repository.show(&parent, &declared.models);
-    let proofs_text = repository.show(&parent, &declared.proofs);
-    let seams_text = repository.show(&parent, &declared.seams);
+    let models_text = repository.show(&parent, &declared.models)?;
+    let proofs_text = repository.show(&parent, &declared.proofs)?;
+    let seams_text = repository.show(&parent, &declared.seams)?;
     if models_text.is_none() && proofs_text.is_none() && seams_text.is_none() {
         return Ok(Vec::new());
     }
@@ -811,16 +985,19 @@ fn judged_commit(
     let mut assumed: BTreeSet<String> = BTreeSet::new();
     let mut configured: BTreeSet<String> = BTreeSet::new();
     let mut lemmas: BTreeSet<String> = BTreeSet::new();
+    // What a configuration says is asked of a module alone, and few commits
+    // change one.
+    let changes_a_module = judged.changes_a_module(&formal);
     for model in listed(&models, "models") {
         let module = shown(model.get("module"));
-        for run in listed(model, "runs") {
+        for run in listed(model, "runs").iter().filter(|_| changes_a_module) {
             let Some(config) = run.get("config").and_then(Value::as_str) else {
                 continue;
             };
             if run.get("expect").and_then(Value::as_str) != Some("holds") {
                 continue;
             }
-            if let Some(text) = repository.show(&parent, &format!("{formal}{config}")) {
+            if let Some(text) = repository.show(&parent, &format!("{formal}{config}"))? {
                 checked
                     .entry(module.clone())
                     .or_default()
@@ -933,11 +1110,11 @@ fn judged_commit(
 
     let mut spec: Vec<String> = Vec::new();
     let mut beside: Vec<String> = Vec::new();
-    for path in repository.changed(commit)? {
-        let old = repository.show(&parent, &path);
-        let new = repository.show(commit, &path);
+    for path in &judged.changed {
+        let old = repository.show(&parent, path)?;
+        let new = repository.show(commit, path)?;
         let new_text = new.as_deref().unwrap_or("");
-        let module = Path::new(&path)
+        let module = Path::new(path)
             .file_stem()
             .and_then(|stem| stem.to_str())
             .unwrap_or("");
@@ -945,11 +1122,11 @@ fn judged_commit(
             // What is new says nothing less than before. A new file of code is
             // still beside.
             if !path.starts_with("docs/") {
-                beside.push(path);
+                beside.push(path.clone());
             }
             continue;
         };
-        if path == declared.models {
+        if *path == declared.models {
             let (less, moved) = models_changed(
                 &loaded(Some(&old)),
                 &loaded(new.as_deref()),
@@ -957,13 +1134,13 @@ fn judged_commit(
             );
             spec.extend(less);
             beside.extend(moved);
-        } else if path == declared.proofs {
+        } else if *path == declared.proofs {
             spec.extend(proofs_changed(
                 &loaded(Some(&old)),
                 &loaded(new.as_deref()),
                 file_name(&declared.proofs),
             ));
-        } else if path == declared.seams {
+        } else if *path == declared.seams {
             spec.extend(seams_changed(
                 &loaded(Some(&old)),
                 &loaded(new.as_deref()),
@@ -974,7 +1151,7 @@ fn judged_commit(
             if new.is_none() || content(&old) != content(new_text) {
                 spec.push(format!("{path}: a seam an implementation is held to"));
             }
-        } else if path.starts_with(&formal) && path.ends_with(".tla") {
+        } else if is_module(path, &formal) {
             if assumed.contains(module) {
                 if layout_free(&uncommented(&old)) != layout_free(&uncommented(new_text)) {
                     spec.push(format!("{path}: what a theorem assumes"));
@@ -1025,7 +1202,7 @@ fn judged_commit(
                 spec.push(format!("{path}: no longer checks {name}"));
             }
             if bounds != now {
-                if configured.contains(&path) {
+                if configured.contains(path) {
                     spec.push(format!("{path}: what a theorem assumes"));
                 } else {
                     beside.push(format!("{path}: what it explores"));
@@ -1046,7 +1223,7 @@ fn judged_commit(
                 beside.push(format!("{path}: its code"));
             }
         } else if !(path.starts_with("docs/") && path.ends_with(".md")) {
-            beside.push(path);
+            beside.push(path.clone());
         }
     }
 
@@ -1091,25 +1268,28 @@ pub fn judged_ranges(
     declared: &Declared,
     ranges: &[String],
 ) -> Result<Vec<Refusal>, String> {
-    let mut seen: BTreeSet<String> = BTreeSet::new();
+    judged_commits(repository, declared, &repository.read(ranges)?)
+}
+
+/// The commits of `commits` the judge refuses, in their order.
+fn judged_commits(
+    repository: &Repository,
+    declared: &Declared,
+    commits: &[Commit],
+) -> Result<Vec<Refusal>, String> {
     let mut refused = Vec::new();
-    for range in ranges {
-        for commit in repository.commits(range)? {
-            if !seen.insert(commit.clone()) {
-                continue;
-            }
-            let problems = judged_commit(repository, declared, &commit)?;
-            if problems.is_empty() {
-                continue;
-            }
-            let message = repository.message(&commit)?;
-            let subject = message.lines().next().unwrap_or("");
-            let short = commit.get(..11).unwrap_or(commit.as_str());
-            refused.push(Refusal {
-                commit: format!("{short} {subject}"),
-                problems,
-            });
+    for commit in commits {
+        let problems = judged_commit(repository, declared, commit)?;
+        if problems.is_empty() {
+            continue;
         }
+        let message = repository.message(&commit.id)?;
+        let subject = message.lines().next().unwrap_or("");
+        let short = commit.id.get(..11).unwrap_or(commit.id.as_str());
+        refused.push(Refusal {
+            commit: format!("{short} {subject}"),
+            problems,
+        });
     }
     Ok(refused)
 }
@@ -1180,7 +1360,8 @@ fn assumptions_held(
 /// each range takes on trust (`assumptions_held`). Each refused commit's lines
 /// and each assumption refused go to `report`, and the judge leaves with every
 /// refusal: `formal/isolation` for the commits, `formal/assumption-grew` for
-/// a range.
+/// a range. What each part of the judgement took is told whatever it came to,
+/// so that a slow one says where it was slow.
 pub fn check(
     root: &Path,
     declared: &Declared,
@@ -1188,9 +1369,12 @@ pub fn check(
     report: &mut Report<'_>,
 ) -> Result<(), Failure> {
     let repository = Repository::new(root);
-    let mut refusals: Vec<FormalError> = isolated(&repository, declared, ranges, report)?
-        .into_iter()
-        .collect();
+    let mut took = Took::default();
+    let mut refusals: Vec<FormalError> =
+        isolated(&repository, declared, ranges, &mut took, report)?
+            .into_iter()
+            .collect();
+    let premises = Instant::now();
     #[cfg(not(target_arch = "wasm32"))]
     for range in ranges {
         let refused =
@@ -1208,10 +1392,40 @@ pub fn check(
         }
         refusals.extend(refused);
     }
+    took.premises = premises.elapsed();
+    (report.detail)(&took.said(&repository));
     match refusals.len() {
         0 => Ok(()),
         1 => Err(Failure::Refused(refusals.remove(0))),
         _ => Err(Failure::Refused(FormalError::Judged { refusals })),
+    }
+}
+
+/// What the parts of one judgement took.
+#[derive(Default)]
+struct Took {
+    commits: usize,
+    /// Those of them that change a module, for which every configuration is read.
+    of_modules: usize,
+    reading: Duration,
+    judging: Duration,
+    premises: Duration,
+}
+
+impl Took {
+    fn said(&self, repository: &Repository) -> String {
+        format!(
+            "formal isolation took {:.1} s to read {} commit(s) and what each changes, {:.1} s to \
+             judge them, {} of a module, and {:.1} s to hold what they take on trust: {} file(s) \
+             asked for and {} process(es) of git",
+            self.reading.as_secs_f64(),
+            self.commits,
+            self.judging.as_secs_f64(),
+            self.of_modules,
+            self.premises.as_secs_f64(),
+            repository.asked.get(),
+            repository.started.get(),
+        )
     }
 }
 
@@ -1222,9 +1436,21 @@ fn isolated(
     repository: &Repository,
     declared: &Declared,
     ranges: &[String],
+    took: &mut Took,
     report: &mut Report<'_>,
 ) -> Result<Option<FormalError>, Failure> {
-    let refused = judged_ranges(repository, declared, ranges).map_err(Failure::Unreadable)?;
+    let started = Instant::now();
+    let commits = repository.read(ranges).map_err(Failure::Unreadable)?;
+    took.reading = started.elapsed();
+    took.commits = commits.len();
+    let formal = declared.formal();
+    took.of_modules = commits
+        .iter()
+        .filter(|commit| commit.changes_a_module(&formal))
+        .count();
+    let started = Instant::now();
+    let refused = judged_commits(repository, declared, &commits).map_err(Failure::Unreadable)?;
+    took.judging = started.elapsed();
     let range = ranges.join(" ");
     if refused.is_empty() {
         (report.out)(&format!(
@@ -1349,8 +1575,16 @@ mod tests {
         }
 
         fn judged(&self, message: &str) -> String {
+            self.judged_by(&self.declared, message)
+        }
+
+        fn judged_by(&self, declared: &Declared, message: &str) -> String {
             let commit = self.commit(message);
-            judged_commit(&self.repository, &self.declared, &commit)
+            let commit = Commit {
+                changed: self.repository.changed(&commit).expect("it is read"),
+                id: commit,
+            };
+            judged_commit(&self.repository, declared, &commit)
                 .expect("the commit is read")
                 .join("\n")
         }
@@ -1847,10 +2081,7 @@ mod tests {
         f.put("formal/proofs.json", PROOFS);
         f.commit("feat: Elsewhere");
         f.swap("formal/M.tla", "x < 3", "x < 9");
-        let commit = f.commit(PLAIN);
-        let found = judged_commit(&f.repository, &declared, &commit)
-            .expect("the commit is read")
-            .join("\n");
+        let found = f.judged_by(&declared, PLAIN);
         assert!(found.contains("formal/M.tla: Safe"), "{found}");
     }
 
@@ -1867,6 +2098,113 @@ mod tests {
             judged_ranges(&f.repository, &f.declared, &ranges).expect("the ranges are read");
         assert_eq!(refused.len(), 1, "{refused:?}");
         assert!(refused[0].commit.ends_with(" feat: First"), "{refused:?}");
+    }
+
+    /// Turns red if a commit costs a process of git, or if what the
+    /// configurations say is read for a commit that changes no module: a landing
+    /// of 57 commits, 3 of them of a module, read 118 configurations for each.
+    #[test]
+    fn a_range_is_read_by_as_many_processes_however_long_it_is() {
+        let f = Fixture::new();
+        let base = f.commit_head();
+        let counted = |range: String| {
+            let repository = Repository::new(f.root());
+            let commits = repository.read(&[range]).expect("the range is read");
+            let refused =
+                judged_commits(&repository, &f.declared, &commits).expect("they are judged");
+            assert!(refused.is_empty(), "{refused:?}");
+            (
+                commits.len(),
+                repository.asked.get(),
+                repository.started.get(),
+            )
+        };
+        f.put("code.rs", "0");
+        f.commit(PLAIN);
+        // The three manifests, and the file before and after.
+        let (one, asked, started) = counted(format!("{base}..HEAD"));
+        assert_eq!((one, asked), (1, 5));
+        for text in ["1", "2", "3", "4", "5"] {
+            f.put("code.rs", text);
+            f.commit(PLAIN);
+        }
+        assert_eq!(counted(format!("{base}..HEAD")), (6, 30, started));
+        // A module is judged by what its configurations check, one here.
+        let code = f.commit_head();
+        f.swap("docs/formal/M.tla", "x' = x", "x' = x + 1");
+        f.commit(PLAIN);
+        assert_eq!(counted(format!("{code}..HEAD")), (1, 6, started));
+    }
+
+    /// What each commit of a range changes is its own, whatever the paths are
+    /// named and where one changes nothing. Turns red if the answer for a range is
+    /// told apart otherwise than the answer for each commit.
+    #[test]
+    fn each_commit_of_a_range_has_its_own_changes() {
+        let f = Fixture::new();
+        let base = f.commit_head();
+        f.put("one file.rs", "a");
+        f.put("lines\nof one name.rs", "a");
+        let first = f.commit(PLAIN);
+        f.repository
+            .git(&["commit", "-q", "--no-verify", "--allow-empty", "-m", PLAIN])
+            .expect("git commits");
+        f.remove("one file.rs");
+        f.put("other.rs", "b");
+        let last = f.commit(PLAIN);
+        let commits = f
+            .repository
+            .read(&[format!("{base}..HEAD")])
+            .expect("the range is read");
+        assert_eq!(commits.len(), 3);
+        for commit in &commits {
+            let alone = f.repository.changed(&commit.id).expect("it is read");
+            assert_eq!(commit.changed, alone, "{}", commit.id);
+        }
+        assert_eq!(commits[0].id, first);
+        assert_eq!(commits[0].changed, ["lines\nof one name.rs", "one file.rs"]);
+        assert!(commits[1].changed.is_empty());
+        assert_eq!(commits[2].changed, ["one file.rs", "other.rs"]);
+        let shown = |path: &str| f.repository.show(&last, path).expect("git answers");
+        assert_eq!(shown("lines\nof one name.rs").as_deref(), Some("a"));
+        assert_eq!(shown("other.rs").as_deref(), Some("b"));
+        assert_eq!(shown("one file.rs"), None);
+        assert_eq!(shown("lines\nof no file"), None);
+        // A directory is no file, and the question after it is answered.
+        assert_eq!(shown("docs"), None);
+        assert_eq!(shown("docs/formal/M.cfg").as_deref(), Some(CONFIG));
+    }
+
+    /// Turns red if a judgement does not say what each of its parts took.
+    #[test]
+    fn a_judgement_says_where_its_time_went() {
+        let f = Fixture::new();
+        let base = f.commit_head();
+        f.put("code.rs", "0");
+        f.commit(PLAIN);
+        let mut told: Vec<String> = Vec::new();
+        check(
+            f.root(),
+            &f.declared,
+            &[format!("{base}..HEAD")],
+            &mut Report {
+                out: &mut |_line: &str| {},
+                detail: &mut |line: &str| told.push(line.to_string()),
+            },
+        )
+        .expect("nothing is refused");
+        let [line] = told.as_slice() else {
+            panic!("one line is told: {told:?}");
+        };
+        for part in [
+            " s to read 1 commit(s)",
+            " s to judge them, 0 of a module",
+            " s to hold what they take on trust",
+            "5 file(s) asked for",
+            "process(es) of git",
+        ] {
+            assert!(line.contains(part), "{part:?} in {line:?}");
+        }
     }
 
     #[test]

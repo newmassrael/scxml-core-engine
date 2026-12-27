@@ -36,10 +36,16 @@ read -r -a RANGES <<<"$SCE_GATE_CHANGE_RANGES"
 if [[ -z "${LIBXML2:-}" ]] && ! pkg-config --exists libxml-2.0 2>/dev/null; then
     sce_gate_cannot_run "this machine has no libxml2 that pkg-config finds (libxml-2.0), which sce-codegen is linked with. A build machine has it as the package libxml2-dev, one of the packages bx.toml declares for [platform.linux]; anywhere else: apt-get install libxml2-dev pkg-config, or brew install libxml2 pkg-config (README.md)"
 fi
+# What the unit's account names is one figure, so the gate says what it is made
+# of: this line, and the one the judge tells of its own parts.
+started=$SECONDS
 codegen="$(sce_gate_codegen)" \
     || sce_gate_fail "could not provide sce-codegen, which judges the commits"
+found=$SECONDS
 status=0
 "$codegen" formal isolation "${RANGES[@]}" || status=$?
+printf 'formal-isolation: %d s to have the generator, %d s for its judgement\n' \
+    "$((found - started))" "$((SECONDS - found))"
 case "$status" in
     0) ;;
     20) sce_gate_cannot_run "the commits of ${RANGES[*]} could not be read: is the history there?" ;;
