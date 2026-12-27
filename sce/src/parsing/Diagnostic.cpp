@@ -14,13 +14,7 @@
 #include <utility>
 #include <vector>
 
-// `SCE_RUNTIME_SOURCE_DIGEST`, written at build time by
-// `sce/cmake/SourceDigest.cmake` into a directory only this source is given
-// (see the digest block of `sce/CMakeLists.txt`). A build of these sources
-// outside that project has no such header, and its records say `unavailable`.
-#if __has_include("SceRuntimeSourceDigest.h")
-#include "SceRuntimeSourceDigest.h"
-#endif
+#include "common/SourceDigest.h"
 
 namespace SCE::parsing {
 
@@ -99,27 +93,14 @@ std::string computeFnv1aDiagnosticId(std::string_view code, std::string_view sta
 // subtype's fixture stayed green. One assembly point makes the required
 // set a property of this function rather than of whoever remembered.
 //
-// `generator` is the digest of the sources this library was built from (the
-// files under `sce/`), so two builds of the same sources stamp the same value
-// whatever commit they were made at, and an edit to any of them moves it. It
-// is never the commit: a commit compiled into this file made every commit a
-// new library when no source had changed. `unavailable` when the build could
-// not take the digest, the value the schema's pattern allows beside one, and
-// the honest answer rather than a fabricated one.
+// `generator` is the digest of the sources this library was built from
+// (SCE::sourceDigest()). It is never the commit: a commit compiled into this
+// file made every commit a new library when no source had changed.
 nlohmann::ordered_json beginDiagnosticRecord(std::string_view code, std::string_view stage, const std::string &id) {
-#ifdef SCE_RUNTIME_SOURCE_DIGEST
-    constexpr std::string_view kGenerator = SCE_RUNTIME_SOURCE_DIGEST;
-#else
-    // Reached when this translation unit is compiled without the header
-    // the `sce_runtime` target generates for it. Fabricating a digest
-    // would put a wrong producer on the wire.
-    constexpr std::string_view kGenerator = "unavailable";
-#endif
-
     nlohmann::ordered_json out;
     out["v"] = 1;
     out["id"] = id;
-    out["generator"] = std::string{kGenerator};
+    out["generator"] = std::string{sourceDigest()};
     out["code"] = std::string{code};
     out["stage"] = std::string{stage};
     return out;

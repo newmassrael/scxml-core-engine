@@ -693,22 +693,24 @@ target_include_directories(sce_runtime
 # Force include DisableStdOut.h for sce_runtime source files only
 sce_force_include(sce_runtime PRIVATE common/DisableStdOut.h)
 
-# Identity of the C++ diagnostic producer: the digest of the sources this
-# library is built from, which `src/parsing/Diagnostic.cpp` stamps as
-# `generator` on every record it emits.
+# Identity of the C++ runtime: the digest of the sources it is built from, which
+# `src/common/SourceDigest.cpp` answers (`SCE::sourceDigest()`) and every
+# record this side writes for a program names as its `generator`: a diagnostic
+# (`src/parsing/Diagnostic.cpp`) and the first frame for a test manager
+# (`include/test/managed/Frame.h`).
 #
-# `schemas/sce-diagnostic.v1.schema.json` requires that field, and
-# `include/parsing/Diagnostic.h` declares this side conforms to that schema
-# field-for-field. The value is a SHA-256 of every file under this directory
-# (`sce/`), keyed by its path relative to it, so it is a function of the
-# sources alone: two builds of the same sources stamp the same value whatever
-# commit, checkout or machine they were made at, and an edit to any of them
-# moves it. It was the commit until 2026-11, and that made every commit a new
-# `Diagnostic.cpp` object, a new library and a relink of every program linking
-# it, with no source changed; the git refs it watched also re-ran this
-# configure on every commit. The third-party trees this library compiles are
-# pinned by the superproject's submodule records, which the digest does not
-# read: reading them needs git and the commit, the dependency this replaced.
+# `schemas/sce-diagnostic.v1.schema.json` and
+# `schemas/sce-test-run-frame.v1.schema.json` require that field. The value is
+# a SHA-256 of every file under this directory (`sce/`), keyed by its path
+# relative to it, so it is a function of the sources alone: two builds of the
+# same sources stamp the same value whatever commit, checkout or machine they
+# were made at, and an edit to any of them moves it. It was the commit until
+# 2026-11, and that made every commit a new object, a new library and a relink
+# of every program linking it, with no source changed; the git refs it watched
+# also re-ran this configure on every commit. The third-party trees this library
+# compiles are pinned by the superproject's submodule records, which the digest
+# does not read: reading them needs git and the commit, the dependency this
+# replaced.
 #
 # Taken at build time, not at configure time: a configure-time digest would
 # have to re-run the configure on every edit of any source. The listing is
@@ -718,11 +720,12 @@ sce_force_include(sce_runtime PRIVATE common/DisableStdOut.h)
 # header only when the digest moves, so an edit that leaves it where it was
 # recompiles nothing (Ninja re-reads the header's time after the command).
 #
-# The header goes to a directory only `Diagnostic.cpp` is given, so no other
-# translation unit of the target depends on it. Compiled without it (outside
-# this project) the file answers `unavailable`, which the schema allows; the
-# test `DiagnosticWire.GeneratorStampIsTheSourceDigestOfThisBuild` is what
-# tells that apart from a build here that lost the header.
+# The header goes to a directory only `SourceDigest.cpp` is given, so no other
+# translation unit depends on it. The file is of `sce_base`, which the program of
+# a generated test suite links with no interpreter. Compiled without the header
+# (outside this project) it answers `unavailable`, which the schemas allow; the
+# test `DiagnosticWire.GeneratorStampIsTheSourceDigestOfThisBuild` is what tells
+# that apart from a build here that lost the header.
 set(_SCE_DIGEST_DIR "${CMAKE_CURRENT_BINARY_DIR}/source_digest")
 set(_SCE_DIGEST_HEADER "${_SCE_DIGEST_DIR}/SceRuntimeSourceDigest.h")
 set(_SCE_DIGEST_LISTING "${_SCE_DIGEST_DIR}/inputs.txt")
@@ -764,11 +767,11 @@ add_custom_command(
         -D "SCE_DIGEST_HEADER=${_SCE_DIGEST_HEADER}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/SourceDigest.cmake"
     DEPENDS ${_sce_digest_paths} "${_SCE_DIGEST_LISTING}"
-    COMMENT "Taking the digest of the sources of the C++ diagnostic producer"
+    COMMENT "Taking the digest of the sources of the C++ runtime"
     VERBATIM
 )
-target_sources(sce_runtime PRIVATE "${_SCE_DIGEST_HEADER}")
-set_source_files_properties(src/parsing/Diagnostic.cpp PROPERTIES
+target_sources(sce_base PRIVATE "${_SCE_DIGEST_HEADER}")
+set_source_files_properties(src/common/SourceDigest.cpp PROPERTIES
     INCLUDE_DIRECTORIES "${_SCE_DIGEST_DIR}")
 
 # sce_runtime links sce_scripting (which transitively provides sce_base → sce_core)

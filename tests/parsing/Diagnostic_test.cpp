@@ -1739,14 +1739,13 @@ TEST(SCXMLParserBoundary, TopLevelScriptMustSpecifyExactlyOneOfSrcOrBody) {
 // of these sources outside their CMake project, so every schema-shaped
 // assertion in this file accepts it. That acceptance is exactly what makes
 // the value unable to police itself: when the stamp's definition was first
-// attached to `sce_base` — which does not compile `Diagnostic.cpp` — it
-// was simply missing here, `beginDiagnosticRecord` took its fallback
-// branch, and all 65 tests passed while every record on the wire claimed
-// an unidentifiable producer.
+// attached to a target that did not compile the file reading it, it was
+// simply missing here, the fallback was taken, and all 65 tests passed while
+// every record on the wire claimed an unidentifiable producer.
 //
 // This test is the one place that knows something the schema cannot: this
 // suite is built by the project that generates the digest header for
-// `Diagnostic.cpp`, so `unavailable` means the header stopped reaching it
+// `SourceDigest.cpp`, so `unavailable` means the header stopped reaching it
 // rather than that there was nothing to digest. A commit is refused too:
 // the stamp names the sources, and a commit compiled into the library made
 // every commit a new library.
@@ -1757,7 +1756,7 @@ TEST(DiagnosticWire, GeneratorStampIsTheSourceDigestOfThisBuild) {
     const auto generator = j.at("generator").get<std::string>();
     EXPECT_NE(generator, "unavailable") << "this suite is built by the project that writes the digest header, so "
                                            "`unavailable` means SceRuntimeSourceDigest.h is not reaching "
-                                           "src/parsing/Diagnostic.cpp — see the digest block of sce/CMakeLists.txt";
+                                           "src/common/SourceDigest.cpp — see the digest block of sce/CMakeLists.txt";
     EXPECT_TRUE(std::regex_match(generator, std::regex{R"(^[0-9a-f]{64}$)"}))
         << "generator '" << generator << "' is not a SHA-256 in lowercase hex";
 }

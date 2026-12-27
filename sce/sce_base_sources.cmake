@@ -10,6 +10,10 @@ set(SCE_BASE_SOURCES
     src/common/EventDataHelper.cpp
     src/common/GuardUtils.cpp
     src/common/Logger.cpp
+    # Which SCE this is, as the records of a runtime name it. The in-tree build
+    # gives it the header it reads (the digest block of sce/CMakeLists.txt); a
+    # build of the sources elsewhere has none, and it then says `unavailable`.
+    src/common/SourceDigest.cpp
     src/common/UniqueIdGenerator.cpp
     src/common/Uuid.cpp
     # RFC 3986 percent-encoding. common/IOProcessorHelper.h and
