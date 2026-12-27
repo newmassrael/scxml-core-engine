@@ -1761,28 +1761,13 @@ impl ChainAdmit {
     pub fn known_body<'e, B: ChainBodies>(
         &self,
         reader: &SceReader<'_>,
-        entry_of: (ChainSite, u64),
+        (site, carrier): (ChainSite, u64),
         rank: Option<u32>,
         entry: &'e [u8],
     ) -> Option<KnownBody<'e>> {
         let (Some(rank), Some(set)) = (rank, reader.admission()) else {
             return None;
         };
-        self.known_body_by::<B>(set, entry_of, rank, entry)
-    }
-
-    /// [`Self::known_body`] of the entry of the rank `rank`, whose read is
-    /// judged by `set`: what it answers once the reader is asked for its set,
-    /// and all of it where the set is a constant, that of a read by the
-    /// document's own set read in place ([`body_step_in_place`]).
-    #[inline(always)]
-    fn known_body_by<'e, B: ChainBodies>(
-        &self,
-        set: &AdmissionSet,
-        (site, carrier): (ChainSite, u64),
-        rank: u32,
-        entry: &'e [u8],
-    ) -> Option<KnownBody<'e>> {
         let id = self.identity(carrier);
         // A set that names no body, as nearly every set, is asked nothing; one
         // that names one is asked out of line, and compares no name of a codec.
@@ -2786,8 +2771,8 @@ impl<T: ChainTables, B> Admits for AdmitsReading<T, B> {
 /// hot path does there, one entry, of that identity, and the last. A read by
 /// the document's own set ([`ByDocument`]) reads that entry where the site
 /// stands, by one turn of the walk every road takes (`read_entry`), its
-/// identity, its rank and the codec of its body constants of the site. Every
-/// other frame, and a build that leaves the identity out, is read by the
+/// identity and its rank constants of the site, and its body by the step every
+/// road calls. Every other frame, and a build that leaves the identity out, is read by the
 /// straight read every site of the admission shares
 /// (`walk_chain_by_document`), and a read by a set named at run time
 /// ([`BySet`]), or by a hook that names no admission, by the walker every site
@@ -3057,56 +3042,6 @@ fn body_step_keeping<'f, B, H>(
     }
 }
 
-/// [`body_step_keeping`] of an entry read where its site stands
-/// ([`SoleLast`]) by the document's own set ([`ByDocument`]): the same body,
-/// by the same codec, judged, shown and kept alike, and read in place, since
-/// there the admission, the entry's carrier and so the number of the codec are
-/// constants: of the `match` on the number the arm of that codec is left, and
-/// of the finding of the body where it starts. That codec's read stays the one
-/// function it is, and what a body is refused for is recorded by the one every
-/// walk calls (docs/adr/0225, D7, fifteenth amendment).
-///
-/// The document's set names no codec of a body, so the body is read by the one
-/// its chain's document names, whose view the place holds.
-#[inline(always)]
-fn body_step_in_place<'f, B, H>(
-    admit: &ChainAdmit,
-    reader: &mut SceReader<'f>,
-    hook: &mut H,
-    entry_of: (ChainSite, u64),
-    rank: Option<u32>,
-    entry: &'f [u8],
-    keeps: &mut <B as ChainBodies>::Keeps<'_, 'f>,
-) where
-    B: ChainBodiesShown<'f, H>,
-    H: ?Sized,
-{
-    let Some(rank) = rank.filter(|_| <B as ChainBodies>::READS) else {
-        return;
-    };
-    let set = &AdmissionSet::DOCUMENT;
-    let Some(known) = admit.known_body_by::<B>(set, entry_of, rank, entry) else {
-        return;
-    };
-    let place = keeps.place(known.id);
-    let read = if <B as ChainBodiesShown<'f, H>>::SHOWN {
-        B::read(
-            reader,
-            hook,
-            (entry_of.0, known.id),
-            known.number,
-            known.body,
-            known.refuse_unread,
-            place,
-        )
-    } else {
-        judge_body_by::<B>(&known, known.number, place)
-    };
-    if let Err(refused) = read {
-        admit.record_refusal(reader, entry_of.0, known.id, refused);
-    }
-}
-
 /// The body step of an entry whose hook looks at no body of its set
 /// ([`body_step`]): the body found by its admission ([`ChainAdmit::known_body`]),
 /// read as a frame of its own by the codec of its number among the bodies of
@@ -3156,17 +3091,6 @@ pub fn judge_entry_body<'f, B: ChainBodies>(
 /// ([`keep_by_document`]), so an image none of whose sets names one holds it
 /// in the first alone.
 fn judge_body<'n, 'f: 'n, B: ChainBodies>(
-    known: &KnownBody<'f>,
-    number: u8,
-    place: Option<&mut KeptPlaceOf<'n, 'f, B>>,
-) -> Result<(), RefusedFor> {
-    judge_body_by::<B>(known, number, place)
-}
-
-/// The body of [`judge_body`], held in place there and where an entry is read
-/// in place, whose number is a constant ([`body_step_in_place`]).
-#[inline(always)]
-fn judge_body_by<'n, 'f: 'n, B: ChainBodies>(
     known: &KnownBody<'f>,
     number: u8,
     place: Option<&mut KeptPlaceOf<'n, 'f, B>>,
@@ -4208,9 +4132,11 @@ where
 ///
 /// Where the entry is the one its site reads in place
 /// ([`sealed::Sealed::SOLE_LAST`]), it is read by the walk's read in place
-/// ([`ListWalkWith::read_into_in_place`]) and its body in place too
-/// ([`body_step_in_place`]); elsewhere by the read of the walk's scan and by the
-/// step out of line every walk shares ([`body_step_keeping`]).
+/// ([`ListWalkWith::read_into_in_place`]); elsewhere by the read of the walk's
+/// scan. Its body is read by the step every walk shares
+/// ([`body_step_keeping`]), wherever the entry is: the codec's read, its
+/// verdict and the keep of its view stand once in an image, out of line
+/// (docs/adr/0225, D7, fifteenth amendment, amended 2026-12-27).
 #[inline(always)]
 fn read_entry<'f, W, H, A, S, const K: usize>(
     reader: &mut SceReader<'f>,
@@ -4277,16 +4203,15 @@ where
         let bytes = reader.since(at);
         if let Some(admit) = admission {
             let (entry_of, rank) = ((site, carrier), admitted.rank.map(Rank::get));
-            let bodies = &mut keep.bodies;
-            if <A as sealed::Sealed>::SOLE_LAST {
-                body_step_in_place::<A::Bodies, H>(
-                    admit, reader, hook, entry_of, rank, bytes, bodies,
-                );
-            } else {
-                body_step_keeping::<A::Bodies, H>(
-                    admit, reader, hook, entry_of, rank, bytes, bodies,
-                );
-            }
+            body_step_keeping::<A::Bodies, H>(
+                admit,
+                reader,
+                hook,
+                entry_of,
+                rank,
+                bytes,
+                &mut keep.bodies,
+            );
             if reader.failed() {
                 return None;
             }
@@ -8564,8 +8489,7 @@ mod tests {
     /// its walker judges, where `SoleLast::begins` takes a frame whose first
     /// entry is of another identity or declares another entry, where
     /// `read_sole_last` counts an entry the frame is refused at or reads on
-    /// after the last, or where `body_step_in_place` reads a body otherwise than
-    /// `body_step_keeping`.
+    /// after the last, or where the body of its entry is read by none.
     #[test]
     fn a_chain_of_one_identity_read_in_place_answers_what_the_walker_answers() {
         let mut judged = (0u32, 0u32);
@@ -8654,15 +8578,15 @@ mod tests {
     /// reads the last entry in place: the walker calls the judgement of the
     /// entry, no straight read does, and the one in place alone reads the rank
     /// by one comparison, where the others call the one count of it
-    /// (docs/adr/0225, D7, twelfth amendment), and the body where it stands,
-    /// where the others call the body step once (fifteenth amendment); each asks the entry's bytes once,
+    /// (docs/adr/0225, D7, twelfth amendment); each calls the body step once
+    /// (fifteenth amendment, amended 2026-12-27), asks the entry's bytes once,
     /// and closes the chain with no call. A count of calls and of asks, not of
     /// instructions (`crate::calls`).
     ///
     /// Turns red where a site that reads its last entry in place walks by the
     /// admission every site shares and not by its own (`SoleLast`), where a
     /// straight read out of line is taken for one in place, or where the body of
-    /// a last entry read in place is read by the step out of line.
+    /// a last entry read in place is read by another step than every body.
     #[test]
     fn a_chain_of_one_identity_makes_this_many_calls() {
         use crate::calls::{take, Body};
@@ -8712,7 +8636,7 @@ mod tests {
         );
         assert_eq!(
             walked(last, true),
-            [0, 0, 1, 0, 1, 0],
+            [0, 0, 1, 1, 1, 0],
             "straight, the last entry in place"
         );
     }

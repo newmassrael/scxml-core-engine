@@ -57,7 +57,8 @@
 - Amended: 2026-12-26 (D7, fifteenth amendment: the site of a chain its build names reads the chain's one last entry
   in place, before the walk its set shares, and holds no loop; a name asks for a chain that knows one identity, and
   reaches the arms read by one body with the named one; at a downstream consumer's request to read a chain of one
-  entry in place for the bytes of one entry).
+  entry in place for the bytes of one entry). Amended 2026-12-27: the body of that entry is judged by the step every
+  walk calls, and no longer where the entry is read.
 - Amended: 2026-12-26 (D7, sixteenth amendment: a chain's site is a number, the digest of its two names, held by the
   rule by value, so no constant of a chain holds an address; a set two of whose chains are one number is refused on
   every backend, and one function answers the names; at a downstream consumer's request to have the relocated data of
@@ -1375,6 +1376,18 @@ the two and the walker answering alike.
   `{Codec}HeldWalk`, by which the form held in place of a hot codec held its loop, is read by a chain whose scan reads
   its rule as a type of its own and by no other: the door the eleventh amendment left open is closed. The body of the
   entry is read and judged where the entry is, by the arm of its codec.
+
+  *Amended 2026-12-27: the body is judged by the one step, out of line, every walk calls.* The entry itself, its
+  identity and its flag are read at the site as before; the body its identity names is read and judged by the step the
+  set's walks call for each entry (`judge_entry_body`), so `read_entry` holds one form of it. An image that names a
+  chain holds the walk its set shares as well, for every other frame, and with it that step, so the judgement at the
+  site was a second copy of code the image had. What it bought and what it cost, on an image with no heap that reads
+  the nine arms of a declaration and names one undeclaration's chain (x86_64, `opt-level = 3`, fat LTO): the copy was
+  346 bytes, and a whole read of that undeclaration with its one entry took 467 instructions with it and takes 512
+  without it. The entry read in place had won 59 instructions, from the 526 of the loop in place that a name gave
+  before; the copy was 45 of them, and 14 are left. The downstream consumer whose images these figures stand for takes
+  no build that grows, and counts instructions within that, so the bytes decide. The copy is not kept as a choice of a
+  build here: it would be one, made by the build that names the chain, where an image has the bytes to give.
 - **A name asks for a chain that knows one identity.** One that knows two has no entry to name, and one that knows none
   shows none. The loop in place was what a name of such a chain gave, and it is not given in another form under the same
   name. `codegen/inline-chain-not-walkable` refuses it before a file is written and says how many identities the chain
