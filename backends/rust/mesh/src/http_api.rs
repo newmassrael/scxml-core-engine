@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
-//! The door of `http_api` (SCE_MESH.md section 23; docs/adr/0238, "Decided while building step 8"):
+//! The door of `http_api` (SCE_MESH.md §mesh-23; docs/adr/0238, "Decided while building step 8"):
 //! the server by which a system that is no machine asks a machine, over HTTP, in the machine's own
 //! protocol.
 //!
@@ -83,7 +83,8 @@ pub const ANSWER_EVENT: &str = "service.response.http";
 /// Why a lock of the door cannot be poisoned.
 const HELD: &str = "the requests that wait are never left mid-update";
 
-/// What a door is served by: deploy.yaml's keys of the binding, and the server's own bounds.
+/// What a door is served by: deploy.yaml's keys of the binding (SCE_MESH.md §mesh-23.2), and the
+/// server's own bounds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DoorSettings {
     /// The client, by the name the machine's document answers it under: the binding's target
@@ -646,7 +647,7 @@ impl Shared {
     }
 
     /// Ask the machine `request`, and wait for what it says; or the door's own refusal, in the order
-    /// SCE_MESH.md section 23.4 gives. A request without a token learns only whether the path is
+    /// SCE_MESH.md §mesh-23.4 gives. A request without a token learns only whether the path is
     /// one the door serves: nothing of the bounds of the record behind it.
     async fn ask(&self, request: Request<Incoming>, came: Came) -> Result<Said, Refusal> {
         let front = &self.front;
@@ -819,7 +820,8 @@ impl Head {
         })
     }
 
-    /// The data of the event the machine takes the request as, taken in at `at` with `body`.
+    /// The data of the event the machine takes the request as (SCE_MESH.md §mesh-23.1), taken in at
+    /// `at` with `body`.
     fn data(self, at: u64, body: &[u8], bounds: &HttpRequestBounds) -> String {
         let (body_read, nodes) = body_of(body, bounds);
         let texts = |texts: Vec<String>| Value::Array(texts.into_iter().map(Value::Text).collect());

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+//
+// SCE-VERIFIES: mesh-23.1
 
 //! An endpoint another system's provisioning client writes accounts and groups into by SCIM 2.0
 //! (docs/adr/0238, step 8; RFC 7643 and RFC 7644): the library's machine

@@ -138,6 +138,14 @@
       ]
     },
     {
+      "file": "sce-build/tests/an_http_api_is_served_by_a_document_that_answers_its_requests.rs",
+      "section_ids": [
+        "mesh-23",
+        "mesh-23.2",
+        "mesh-23.3"
+      ]
+    },
+    {
       "file": "sce-build/tests/mesh_causal_cpp_codegen.rs",
       "section_ids": [
         "mesh-10.12"
@@ -458,6 +466,26 @@
       "file": "tests/mesh/test_mesh_zenoh_server_timeout.cpp",
       "section_ids": [
         "mesh-9.5.1"
+      ]
+    },
+    {
+      "file": "tests/server/tests/a_provisioning_client_writes_accounts_and_groups.rs",
+      "section_ids": [
+        "mesh-23.1"
+      ]
+    },
+    {
+      "file": "tests/server/tests/an_api_answers_what_one_write_kept.rs",
+      "section_ids": [
+        "mesh-23",
+        "mesh-23.1"
+      ]
+    },
+    {
+      "file": "tests/server/tests/an_api_refuses_what_no_document_can_judge.rs",
+      "section_ids": [
+        "mesh-23.2",
+        "mesh-23.4"
       ]
     }
   ]

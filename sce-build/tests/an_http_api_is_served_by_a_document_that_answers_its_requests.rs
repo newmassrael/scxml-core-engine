@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 //
+// SCE-VERIFIES: mesh-23 mesh-23.2 mesh-23.3
+//
 // The HTTP API binding (`transport: http_api`, docs/adr/0238, step 8; SCE_MESH.md section 23): a
 // client that is not SCE's asks a machine by the library's record of a request and is answered by
 // its record of an answer. The build writes the binding and how much of a request the machine's

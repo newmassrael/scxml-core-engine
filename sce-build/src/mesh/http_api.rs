@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 //
 //! The HTTP API binding, `transport: http_api` (docs/adr/0238, "Decided while building step 8",
-//! items 2, 3 and 17; SCE_MESH.md section 23): the machine's own protocol over HTTP, spoken by a
+//! items 2, 3 and 17; SCE_MESH.md §mesh-23): the machine's own protocol over HTTP, spoken by a
 //! client that is not SCE's.
 //!
 //! The binding's peer is the client, which is no machine of the deployment. What a request holds is
@@ -168,6 +168,8 @@ fn held_record<'r>(record: &'r ScopedRecord, held: &ValueType) -> Option<(&'r Sc
 ///   - `max_body_bytes`: a positive integer;
 ///   - `answer_ms`: a positive integer that fits a u32;
 ///   - `rate` and `trusted_proxies`: as on an `https` binding, of the limiters [`LIMITERS`] names.
+///
+/// The keys and their defaults are SCE_MESH.md §mesh-23.2's.
 pub(super) fn check_fields(extra: &HashMap<String, Value>) -> Result<(), (&'static str, String)> {
     type Check = fn(&Value) -> Result<(), String>;
     let checks: [(&'static str, Check); 7] = [
@@ -313,7 +315,7 @@ fn is_door(binding: &BindingConfig) -> bool {
 }
 
 /// Refuse, as [`DeployError::InvalidHttpApiBinding`], a binding of this transport the deployment
-/// around it leaves nothing to serve:
+/// around it leaves nothing to serve (SCE_MESH.md §mesh-23.3):
 ///
 /// * on a machine that is no keyed pool, whose store keeps what a client was told;
 /// * whose peer is a machine of the deployment, which speaks a binding of SCE's own;
@@ -462,7 +464,7 @@ fn in_order(machine: &MachineConfig) -> Vec<(&TargetId, &BindingConfig)> {
 /// [`DeployError::InvalidHttpApiBinding`], where the document does not speak them: it takes no
 /// [`REQUEST_EVENT`] of [`REQUEST_RECORD`], answers by no [`ANSWER_EVENT`] of [`ANSWER_RECORD`],
 /// leaves a field of that record out of an answer, which the server would refuse each time, or sends
-/// the client another event, which no exchange of HTTP would carry.
+/// the client another event, which no exchange of HTTP would carry (SCE_MESH.md §mesh-23.3).
 pub fn check_document(
     machine: &str,
     entry: Option<&MachineConfig>,

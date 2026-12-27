@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+//
+// SCE-VERIFIES: mesh-23 mesh-23.1
 
 //! A machine that speaks its own protocol to another system's client over HTTP (docs/adr/0238,
 //! step 8): the register (tests/server/documents/register.scxml), served by the program the

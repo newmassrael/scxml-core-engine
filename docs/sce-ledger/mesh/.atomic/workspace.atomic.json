@@ -4104,31 +4104,101 @@
     "mesh-23": {
       "title": "HTTP API Binding",
       "parent_doc": "mesh",
-      "decision_status": "active"
+      "decision_status": "active",
+      "bindings": [
+        {
+          "file": "backends/rust/mesh/src/http_api.rs",
+          "kind": "implements"
+        },
+        {
+          "file": "sce-build/src/mesh/http_api.rs",
+          "kind": "implements"
+        },
+        {
+          "file": "sce-build/tests/an_http_api_is_served_by_a_document_that_answers_its_requests.rs",
+          "kind": "verifies"
+        },
+        {
+          "file": "tests/server/tests/an_api_answers_what_one_write_kept.rs",
+          "kind": "verifies"
+        }
+      ]
     },
     "mesh-23.1": {
       "title": "What the Machine Takes and Says",
       "parent_doc": "mesh",
       "parent_section": "mesh-23",
-      "decision_status": "active"
+      "decision_status": "active",
+      "bindings": [
+        {
+          "file": "backends/rust/mesh/src/http_api.rs",
+          "kind": "implements"
+        },
+        {
+          "file": "tests/server/tests/an_api_answers_what_one_write_kept.rs",
+          "kind": "verifies"
+        },
+        {
+          "file": "tests/server/tests/a_provisioning_client_writes_accounts_and_groups.rs",
+          "kind": "verifies"
+        }
+      ]
     },
     "mesh-23.2": {
       "title": "Keys",
       "parent_doc": "mesh",
       "parent_section": "mesh-23",
-      "decision_status": "active"
+      "decision_status": "active",
+      "bindings": [
+        {
+          "file": "sce-build/src/mesh/http_api.rs",
+          "kind": "implements"
+        },
+        {
+          "file": "backends/rust/mesh/src/http_api.rs",
+          "kind": "implements"
+        },
+        {
+          "file": "sce-build/tests/an_http_api_is_served_by_a_document_that_answers_its_requests.rs",
+          "kind": "verifies"
+        },
+        {
+          "file": "tests/server/tests/an_api_refuses_what_no_document_can_judge.rs",
+          "kind": "verifies"
+        }
+      ]
     },
     "mesh-23.3": {
       "title": "What a Build Refuses",
       "parent_doc": "mesh",
       "parent_section": "mesh-23",
-      "decision_status": "active"
+      "decision_status": "active",
+      "bindings": [
+        {
+          "file": "sce-build/src/mesh/http_api.rs",
+          "kind": "implements"
+        },
+        {
+          "file": "sce-build/tests/an_http_api_is_served_by_a_document_that_answers_its_requests.rs",
+          "kind": "verifies"
+        }
+      ]
     },
     "mesh-23.4": {
       "title": "What the Server Answers by Itself",
       "parent_doc": "mesh",
       "parent_section": "mesh-23",
-      "decision_status": "active"
+      "decision_status": "active",
+      "bindings": [
+        {
+          "file": "backends/rust/mesh/src/http_api.rs",
+          "kind": "implements"
+        },
+        {
+          "file": "tests/server/tests/an_api_refuses_what_no_document_can_judge.rs",
+          "kind": "verifies"
+        }
+      ]
     },
     "mesh-3": {
       "title": "Three Abstraction Axes",

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+//
+// SCE-VERIFIES: mesh-23.2 mesh-23.4
 
 //! What a server answers a client of HTTP by itself, without telling the machine (SCE_MESH.md
 //! section 23.4): every request of its table a client can make, asked of the program the generator

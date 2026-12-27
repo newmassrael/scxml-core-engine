@@ -44,6 +44,10 @@ on:
       - 'tests/mesh/**'
       - 'tests/w3c/dist/**'
       - 'sce-build/tests/mesh_*.rs'
+      - 'sce-build/tests/an_http_api_is_served_by_a_document_that_answers_its_requests.rs'
+      - 'tests/server/tests/a_provisioning_client_writes_accounts_and_groups.rs'
+      - 'tests/server/tests/an_api_answers_what_one_write_kept.rs'
+      - 'tests/server/tests/an_api_refuses_what_no_document_can_judge.rs'
       # The rest of the generator's TEST_TREES, so a marker in any file it
       # reads reaches the guard.
       - 'backends/kotlin/mesh/src/commonTest/kotlin/com/sce/mesh/*.kt'
@@ -85,6 +89,10 @@ on:
       - 'tests/mesh/**'
       - 'tests/w3c/dist/**'
       - 'sce-build/tests/mesh_*.rs'
+      - 'sce-build/tests/an_http_api_is_served_by_a_document_that_answers_its_requests.rs'
+      - 'tests/server/tests/a_provisioning_client_writes_accounts_and_groups.rs'
+      - 'tests/server/tests/an_api_answers_what_one_write_kept.rs'
+      - 'tests/server/tests/an_api_refuses_what_no_document_can_judge.rs'
       # The rest of the generator's TEST_TREES, so a marker in any file it
       # reads reaches the guard.
       - 'backends/kotlin/mesh/src/commonTest/kotlin/com/sce/mesh/*.kt'

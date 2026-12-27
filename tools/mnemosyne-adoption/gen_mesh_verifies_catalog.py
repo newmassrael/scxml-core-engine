@@ -77,6 +77,10 @@ REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 # The child-session tests (SCE_MESH.md §21) are one file per engine, named
 # here and not by their directories: each sits among tests of the engine that
 # have nothing to do with Mesh, and a directory glob would enrol them as well.
+#
+# The HTTP API binding's (SCE_MESH.md §23) are named one by one for the same reason:
+# what its build writes and refuses, and what its server does over a socket, run as the
+# program of a deployment.
 TEST_TREES = (
     "backends/rust/tests/tests/a_child_session_is_given_its_mesh_router_by_its_parent.rs",
     "backends/python/tests/integration/static_datamodel/test_a_child_session_is_given_its_mesh_router_by_its_parent.py",
@@ -86,6 +90,10 @@ TEST_TREES = (
     "tests/mesh/*.cpp",
     "tests/mesh/*.h",
     "sce-build/tests/mesh_*.rs",
+    "sce-build/tests/an_http_api_is_served_by_a_document_that_answers_its_requests.rs",
+    "tests/server/tests/a_provisioning_client_writes_accounts_and_groups.rs",
+    "tests/server/tests/an_api_answers_what_one_write_kept.rs",
+    "tests/server/tests/an_api_refuses_what_no_document_can_judge.rs",
     # The Rust host core's own tests, by their directory and no deeper.
     "backends/rust/mesh/tests/*.rs",
     "tests/w3c/dist/*.cpp",
