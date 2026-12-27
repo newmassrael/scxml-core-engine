@@ -4,7 +4,7 @@
 //! A keyed pool that follows journals (docs/adr/0114, D4; its protocol is
 //! docs/formal/EventJournal.tla, `Follow` with `CursorAtomic`).
 //!
-//! The pool reads the journal of its store ([`Pool::follow_from`]) in the order of its positions,
+//! The pool reads the journal of its store ([`KeptIn::journal`](super::KeptIn::journal)) in the order of its positions,
 //! up to the horizon, and hands each entry of a journal its machine follows ([`Follows`]) to the
 //! session the entry's key field names, or to the one session of a pool that keeps one
 //! ([`KeyFrom::One`], whose key is the empty key), as an external event of the entry's event,
@@ -55,7 +55,6 @@
 
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
-use std::sync::Arc;
 
 use sce_rust_runtime::{EventMetadata, EventOrigin, EventType};
 use sce_rust_session_store::{Failure, JournalEntry as StoredEntry, JournalStore, StreamName};
@@ -208,19 +207,11 @@ where
     T: Transport + 'static,
     E: Environment + Clone + 'static,
 {
-    /// This pool, reading the journals its machine follows (deploy.yaml's `follows:`) from
-    /// `journal`, the store that keeps them: the one the followed machines' pools write, or a
-    /// handle on it. The host then calls [`Self::follow`] on its schedule.
-    pub fn follow_from(mut self, journal: Arc<dyn JournalStore>) -> Self {
-        self.journal = Some(journal);
-        self
-    }
-
     /// Read on in the journals the machine follows and hand each entry to the session its key
     /// names (module `reader` says what makes each entry take effect once): first what was handed
     /// and lost, then up to [`FOLLOW_PAGE`] entries past the last one read, and keep the reader's
-    /// mark in the store once it rose. The keys answered are the sessions to run. A pool given no
-    /// journal, or that follows none, or that is stopping, reads nothing.
+    /// mark in the store once it rose. The keys answered are the sessions to run. A pool that
+    /// follows none, or that is stopping, reads nothing.
     pub fn follow(&self) -> Vec<String> {
         let Some(journal) = self.journal.clone() else {
             return Vec::new();

@@ -29,7 +29,7 @@ use sce_rust_mesh::inbound::Delivery;
 use sce_rust_mesh::peers::{
     FollowedEntry, Follows, Instances, KeyFrom, Machine, Peer, PeerLink, Sessions,
 };
-use sce_rust_mesh::pool::{Pool, PoolConfig};
+use sce_rust_mesh::pool::{Pool, PoolConfig, PoolStores};
 use sce_rust_mesh::router::{PeerConfig, Responders};
 use sce_rust_mesh::served::{Served, SessionHost};
 use sce_rust_runtime::json::Value;
@@ -243,12 +243,12 @@ impl World {
                 renew_every_ms: LEASE_MS / 2,
             },
             Served::new(Telling),
-            Arc::new(self.store.of_machine(TELLER)),
+            PoolStores::of(Arc::new(self.store.of_machine(TELLER))).journal(),
             Silent,
             self.clock.clone(),
+            sce_rust_metrics::none(),
         )
-        .unwrap_or_else(|error| panic!("a pooled machine: {error:?}"))
-        .follow_from(Arc::new(self.store.clone()));
+        .unwrap_or_else(|error| panic!("a pooled machine: {error:?}"));
         pool.peer_ready("client");
         pool
     }

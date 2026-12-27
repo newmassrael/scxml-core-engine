@@ -9,9 +9,9 @@
 //! [`every_way_a_session_is_let_go_unsaved_hands_its_entries_again_in_order`] runs each
 //! [`LetGo`] there is.
 
-use super::asking::Outage;
+use super::failing::HalfDown;
 use super::following::{follow_all, view_of, views_machine, Viewers, CLOSES};
-use super::half_down::{open_pool_over, HalfDown};
+use super::half_down::open_pool_over;
 use super::reading::say;
 use super::*;
 
@@ -23,12 +23,11 @@ fn open_views() -> Machine {
     }
 }
 
-/// What one test's processes share: the store of every machine, the views' handle on it, which
-/// fails what a test has it fail, and the journal the views read.
+/// What one test's processes share: the store of every machine, and the views' handle on it, which
+/// fails what a test has it fail.
 struct Views {
     store: MemoryStore,
     kept: Arc<HalfDown>,
-    journal: Arc<Outage>,
     clock: Clock,
 }
 
@@ -41,10 +40,6 @@ impl Views {
                 inner: store.of_machine("views"),
                 ..HalfDown::default()
             }),
-            journal: Arc::new(Outage {
-                inner: store.clone(),
-                ..Outage::default()
-            }),
             store,
             clock: Clock::new(),
         };
@@ -56,7 +51,7 @@ impl Views {
     }
 
     fn pool(&self, owner: &str) -> Pool<Viewers, Wire, Clock> {
-        Pool::with_members(
+        Pool::new(
             open_views(),
             PoolConfig {
                 owner: owner.to_string(),
@@ -64,12 +59,12 @@ impl Views {
                 renew_every_ms: 3_000,
             },
             Viewers::default(),
-            Arc::clone(&self.kept) as Arc<dyn MembershipStore>,
+            PoolStores::of(Arc::clone(&self.kept)).members().journal(),
             Wire::default(),
             self.clock.clone(),
+            sce_rust_metrics::none(),
         )
         .unwrap_or_else(|error| panic!("a pooled machine: {error:?}"))
-        .follow_from(self.journal.clone())
     }
 
     /// Have the teller of r1 say `facts`, its client's envelopes numbered from `first`.
@@ -240,7 +235,7 @@ fn an_entry_read_as_its_session_is_let_go_waits_for_the_one_lost() {
     views.say(3, &["c"]);
     views.fails(&views.kept.unremoved, true);
     let runs = Arc::clone(&pool);
-    *lock(&views.journal.meanwhile) = Some(Box::new(move || {
+    *lock(&views.kept.meanwhile) = Some(Box::new(move || {
         runs.run("r1");
     }));
     pool.follow();

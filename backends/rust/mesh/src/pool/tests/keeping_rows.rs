@@ -276,8 +276,7 @@ fn directories(
     store: &Arc<Flaky>,
     clock: &Clock,
 ) -> (Pool<Directories, Wire, Clock>, Wire) {
-    let shared: Arc<dyn SessionStore> = Arc::clone(store) as Arc<dyn SessionStore>;
-    sessions_of(Directories(build), "p1", shared, clock)
+    sessions_of(Directories(build), "p1", Arc::clone(store), clock)
 }
 
 /// The answer of a directory with `n` people.

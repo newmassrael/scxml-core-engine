@@ -77,6 +77,8 @@ pub mod outbox;
 pub mod page;
 pub mod peers;
 pub mod pool;
+#[cfg(feature = "conformance")]
+pub mod pool_conformance;
 pub mod queues;
 pub mod reconnect;
 pub mod relay;

@@ -190,12 +190,12 @@ pub(super) fn deciders(
             renew_every_ms: 3_000,
         },
         Deciders,
-        Arc::new(store.of_machine("deciders")),
+        PoolStores::of(Arc::new(store.of_machine("deciders"))).journal(),
         wire.clone(),
         clock.clone(),
+        sce_rust_metrics::none(),
     )
-    .unwrap_or_else(|error| panic!("a pooled machine: {error:?}"))
-    .follow_from(Arc::new(store.clone()));
+    .unwrap_or_else(|error| panic!("a pooled machine: {error:?}"));
     pool.peer_ready("client");
     (pool, wire)
 }

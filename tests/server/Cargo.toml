@@ -39,6 +39,8 @@ sce-rust-tls = { path = "../../backends/rust/tls" }
 sce-rust-crypto = { path = "../../backends/rust/crypto" }
 # The reference store, SQLite in WAL mode, which every scenario keeps its sessions in.
 sce-rust-session-store = { path = "../../backends/rust/session-store" }
+# What a pool reports to, which a scenario that builds one itself gives it (docs/adr/0109, D16).
+sce-rust-metrics = { path = "../../backends/rust/metrics" }
 # The saved state a session is kept as, and the host-processor shapes a machine sends with.
 # `record-cbor`: the generated machines verify and open a note by name, which they read with the
 # runtime's record codec (docs/adr/0109, D9).

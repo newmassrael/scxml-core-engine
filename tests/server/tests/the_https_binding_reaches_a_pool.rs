@@ -38,7 +38,7 @@ use sce_rust_mesh::inbound::Delivery;
 use sce_rust_mesh::link::{deliver, LinkEvent};
 use sce_rust_mesh::outbound::RetryPolicy;
 use sce_rust_mesh::peers::EdgeRates;
-use sce_rust_mesh::pool::{Pool, PoolConfig};
+use sce_rust_mesh::pool::{Pool, PoolConfig, PoolStores};
 use sce_rust_mesh::reconnect::Backoff;
 use sce_rust_mesh::router::{PeerConfig, Responders, Router};
 use sce_rust_mesh::rpc::MESH_EVENT_PARAM;
@@ -250,9 +250,10 @@ impl Served {
                 renew_every_ms: 300_000,
             },
             Ledgers::default(),
-            Arc::clone(&store) as Arc<dyn SessionStore>,
+            PoolStores::of(Arc::clone(&store)),
             server.transport(),
             WallClock::default(),
+            sce_rust_metrics::none(),
         )
         .unwrap_or_else(|error| panic!("a pooled machine: {error:?}"));
         assert!(pool.set(served).is_ok(), "the pool is set once");

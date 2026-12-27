@@ -20,7 +20,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Instant;
 
-use sce_rust_mesh::pool::{Pool, PoolConfig};
+use sce_rust_mesh::pool::{Pool, PoolConfig, PoolStores};
 use sce_rust_session_store::{
     AcquireError, Batched, Decided, Due, Failure, Lease, LeaseError, SessionStore, SqliteStore,
     Stored, Write, WriteError, Written,
@@ -114,9 +114,10 @@ fn run(clients: u64, requests: u64) -> Measured {
             renew_every_ms: 300_000,
         },
         Ledgers::default(),
-        Arc::clone(&store) as Arc<dyn SessionStore>,
+        PoolStores::of(Arc::clone(&store)),
         recording.clone(),
         WallClock::default(),
+        sce_rust_metrics::none(),
     )
     .unwrap_or_else(|error| panic!("a pooled machine: {error:?}"));
     pool.peer_ready(CLIENT);

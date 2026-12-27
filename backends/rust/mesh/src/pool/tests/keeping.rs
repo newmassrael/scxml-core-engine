@@ -239,9 +239,10 @@ fn posters(
             store: store.of_machine(POSTER),
             bodies: Arc::clone(&bodies),
         },
-        Arc::new(store.of_machine(POSTER)),
+        PoolStores::of(Arc::new(store.of_machine(POSTER))),
         Wire::default(),
         clock.clone(),
+        sce_rust_metrics::none(),
     )
     .unwrap_or_else(|error| panic!("a pooled machine: {error:?}"));
     pool.peer_ready("client");

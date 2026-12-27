@@ -6,7 +6,9 @@
 //! refuses (docs/adr/0248, D4).
 
 use super::*;
-use sce_rust_session_store::{Appended, Expiry};
+use sce_rust_session_store::{
+    Appended, AsOf, AsOfCursor, AsOfError, Expiry, JournalPage, Observation, Stream,
+};
 
 /// How long a call waits for a store that is away, on the pool's clock. No store's number: it tells
 /// one wait from two.
@@ -160,6 +162,60 @@ impl SessionStore for Fickle {
     }
 }
 
+/// The journal of it, which answers while it is away: what waits for it is counted by the calls
+/// that write.
+impl JournalStore for Fickle {
+    fn store_identity(&self) -> Result<String, Failure> {
+        self.inner.store_identity()
+    }
+
+    fn after(&self, position: u64, limit: usize) -> Result<JournalPage, Failure> {
+        JournalStore::after(&self.inner, position, limit)
+    }
+
+    fn stream(&self, stream: Stream<'_>, after: u64, limit: usize) -> Result<JournalPage, Failure> {
+        self.inner.stream(stream, after, limit)
+    }
+
+    fn position_at(&self, ms: u64) -> Result<u64, Failure> {
+        self.inner.position_at(ms)
+    }
+
+    fn as_of(
+        &self,
+        stream: Stream<'_>,
+        as_of: &AsOf,
+        after: AsOfCursor,
+        limit: usize,
+    ) -> Result<JournalPage, AsOfError> {
+        self.inner.as_of(stream, as_of, after, limit)
+    }
+
+    fn observe(
+        &self,
+        name: &str,
+        origin: &str,
+        version: &[u8],
+        fact: &Fact<'_>,
+        now_ms: u64,
+    ) -> Result<Observation, Failure> {
+        self.inner.observe(name, origin, version, fact, now_ms)
+    }
+
+    fn reseal_journaled(&self, position: u64, held: &[u8], data: &[u8]) -> Result<bool, Failure> {
+        self.inner.reseal_journaled(position, held, data)
+    }
+
+    fn read_through(&self, reader: &str) -> Result<u64, Failure> {
+        self.inner.read_through(reader)
+    }
+
+    fn keep_read(&self, reader: &str, position: u64) -> Result<u64, Failure> {
+        self.answers()?;
+        self.inner.keep_read(reader, position)
+    }
+}
+
 /// A pool of `machine` over a [`Fickle`] store that holds each of `rooms` in memory, saved, each a
 /// millisecond more idle than the next; what it reports, and the clock.
 struct Held {
@@ -177,7 +233,7 @@ impl Held {
         let (pool, wire, recording) = pool_recorded(
             machine,
             "p1",
-            Arc::clone(&store) as Arc<dyn SessionStore>,
+            Arc::clone(&store),
             &clock,
             &Arc::new(Probe::default()),
         );
@@ -575,7 +631,7 @@ fn the_one_session_is_started_once_the_store_is_back() {
     let clock = Clock::new();
     let store = Fickle::over(MemoryStore::new(), &clock);
     let probe = Arc::new(Probe::default());
-    let shared = Arc::clone(&store) as Arc<dyn SessionStore>;
+    let shared = Arc::clone(&store);
     let (pool, _) = pool_of(ONE_ROOM, "p1", shared, &clock, &probe);
     store.leaves_at_read.store(true, Ordering::SeqCst);
     assert!(pool.due().is_empty(), "the store did not say");

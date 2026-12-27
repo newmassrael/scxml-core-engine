@@ -48,12 +48,10 @@ mod host {
     };
     use sce_rust_mesh::https::LinkEvent;
     use sce_rust_mesh::peers::instance_of;
-    use sce_rust_mesh::pool::{Pool, PoolConfig};
+    use sce_rust_mesh::pool::{Pool, PoolConfig, PoolStores};
     use sce_rust_mesh::served::{Served, SessionHost};
     use sce_rust_runtime::Engine;
-    use sce_rust_session_store::{
-        MembershipStore, MemoryStore, PublishingStore, Revocation, Tenure,
-    };
+    use sce_rust_session_store::{MembershipStore, MemoryStore, Revocation, Tenure};
     use tokio::net::TcpListener;
 
     /// The freshness step every request is held to, as the echo server's.
@@ -211,7 +209,7 @@ mod host {
         .expect("a server");
         let store = Arc::new(MemoryStore::new());
         server.keep_members(Arc::clone(&store) as Arc<dyn MembershipStore>, &KIT);
-        let pool = Pool::publishing(
+        let pool = Pool::new(
             KIT,
             PoolConfig {
                 owner: "kit".to_string(),
@@ -219,11 +217,12 @@ mod host {
                 renew_every_ms: 300_000,
             },
             Served::new(Kit),
-            Arc::clone(&store) as Arc<dyn PublishingStore>,
+            PoolStores::of(Arc::clone(&store)).members().values(),
             server.transport(),
             Clock {
                 started: Instant::now(),
             },
+            sce_rust_metrics::none(),
         )
         .unwrap_or_else(|error| panic!("the pool of kit: {error:?}"));
         let pool = Arc::new(pool);

@@ -27,16 +27,16 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use sce_rust_session_store::{
-    AcquireError, Admission, Append, Appended, AsOf, AsOfCursor, AsOfError, Batched, Change,
-    Committed, Conflict, Decided, Due, Ended, Exchange, Expiry, Fact, Failure, HeldLease, Join,
-    Joined, JournalPage, JournalStore, Lease, LeaseError, Loaded, Membership, MembershipStore,
-    Note, Observation, Outbox, PersonKey, Queue, QueueName, QueuePage, QueueStore, Renewal,
-    Revocation, RevokedMember, SessionStore, Stage as StagedPiece, Staged, Stored, Stream,
-    TableRow, TableRows, Terms, Write, WriteError, Written,
+    AcquireError, Address, Admission, Append, Appended, AsOf, AsOfCursor, AsOfError, Batched,
+    Change, Changelog, Committed, Conflict, Cursor, Decided, Due, Ended, Exchange, Expiry, Fact,
+    Failure, HeldLease, Join, Joined, JournalPage, JournalStore, Lease, LeaseError, Loaded,
+    Membership, MembershipStore, Named, Note, Observation, Outbox, Owing, PersonKey, Published,
+    Queue, QueueName, QueuePage, QueueStore, Renewal, Revocation, RevokedMember, SessionStore,
+    Stage as StagedPiece, Staged, Stored, Stream, Subscribing, Subscription, SubscriptionStore,
+    TableRow, TableRows, Terms, ValueStore, Write, WriteError, Written,
 };
 
 use crate::exit::{self, Refusal};
-use crate::stores::PoolStore;
 
 /// The environment variable that has a program watched.
 pub const VARIABLE: &str = "SCE_SERVER_FAILPOINTS";
@@ -537,41 +537,34 @@ impl Failpoints {
     }
 }
 
-/// `store` as a watched server reaches it, or as it is when nobody watches.
-pub(crate) fn watching(
-    watched: &Option<Arc<Failpoints>>,
-    store: Arc<dyn PoolStore>,
-) -> Arc<dyn PoolStore> {
-    match watched {
-        None => store,
-        Some(points) => Arc::new(Watched {
-            store,
-            points: Arc::clone(points),
-        }),
-    }
-}
-
-/// A pool's store, watched.
-struct Watched {
-    store: Arc<dyn PoolStore>,
+/// A pool's store, watched: every contract it keeps, it keeps watched.
+pub(crate) struct Watched<S> {
+    store: S,
     points: Arc<Failpoints>,
 }
 
-impl Watched {
+impl<S> Watched<S> {
+    pub(crate) fn over(store: S, points: &Arc<Failpoints>) -> Self {
+        Self {
+            store,
+            points: Arc::clone(points),
+        }
+    }
+
     /// The store, once a call that writes no session may reach it.
-    fn reach(&self) -> &dyn PoolStore {
+    fn reach(&self) -> &S {
         drop(self.points.pass(Call::Other));
-        &*self.store
+        &self.store
     }
 
     /// The store, once a write of the sessions `keys` may reach it.
-    fn reach_to_write<'a>(&self, keys: impl Iterator<Item = &'a str>) -> &dyn PoolStore {
+    fn reach_to_write<'a>(&self, keys: impl Iterator<Item = &'a str>) -> &S {
         self.points.pass_write(keys);
-        &*self.store
+        &self.store
     }
 }
 
-impl SessionStore for Watched {
+impl<S: SessionStore> SessionStore for Watched<S> {
     fn machine(&self) -> &str {
         self.store.machine()
     }
@@ -808,7 +801,7 @@ impl SessionStore for Watched {
 
 /// The queues of the machines a server serves bound to each other over its store
 /// (docs/adr/0182): a reader's mark may halt before or after it is kept, durably.
-impl QueueStore for Watched {
+impl<S: QueueStore> QueueStore for Watched<S> {
     fn identity(&self) -> Result<String, Failure> {
         self.reach().identity()
     }
@@ -854,7 +847,7 @@ impl QueueStore for Watched {
     }
 }
 
-impl JournalStore for Watched {
+impl<S: JournalStore> JournalStore for Watched<S> {
     fn store_identity(&self) -> Result<String, Failure> {
         self.reach().store_identity()
     }
@@ -905,7 +898,7 @@ impl JournalStore for Watched {
     }
 }
 
-impl MembershipStore for Watched {
+impl<S: MembershipStore> MembershipStore for Watched<S> {
     fn offer_as(
         &self,
         member: &str,
@@ -974,6 +967,68 @@ impl MembershipStore for Watched {
     }
 }
 
+/// The subscriptions and the values of a pool that publishes: a value is written by the checkpoint
+/// that made it, so its points are the checkpoint's.
+impl<S: SubscriptionStore> SubscriptionStore for Watched<S> {
+    fn subscribe(
+        &self,
+        member: &str,
+        incarnation: u64,
+        number: u64,
+        named: Named<'_>,
+        max_subscriptions: u64,
+        now_ms: u64,
+    ) -> Result<Subscribing, Failure> {
+        self.reach().subscribe(
+            member,
+            incarnation,
+            number,
+            named,
+            max_subscriptions,
+            now_ms,
+        )
+    }
+
+    fn unsubscribe(
+        &self,
+        member: &str,
+        incarnation: u64,
+        number: u64,
+        now_ms: u64,
+    ) -> Result<bool, Failure> {
+        self.reach()
+            .unsubscribe(member, incarnation, number, now_ms)
+    }
+
+    fn subscriptions(
+        &self,
+        member: &str,
+        incarnation: u64,
+        now_ms: u64,
+    ) -> Result<Vec<Subscription>, Failure> {
+        self.reach().subscriptions(member, incarnation, now_ms)
+    }
+}
+
+impl<S: ValueStore> ValueStore for Watched<S> {
+    fn changelog(&self, key: &str, of: Published<'_>) -> Result<Option<Changelog>, Failure> {
+        self.reach().changelog(key, of)
+    }
+
+    fn owed_together(
+        &self,
+        key: &str,
+        asked: &[(Published<'_>, Cursor<'_>)],
+        limit: usize,
+    ) -> Result<Vec<Option<Owing>>, Failure> {
+        self.reach().owed_together(key, asked, limit)
+    }
+
+    fn held(&self, address: &Address) -> Result<u64, Failure> {
+        self.reach().held(address)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -989,7 +1044,11 @@ mod tests {
     /// A store watched, and what the watch said.
     fn watched(
         halt: Option<Halt>,
-    ) -> (Arc<dyn PoolStore>, Arc<Failpoints>, mpsc::Receiver<Report>) {
+    ) -> (
+        Arc<Watched<MemoryStore>>,
+        Arc<Failpoints>,
+        mpsc::Receiver<Report>,
+    ) {
         let (said, reports) = mpsc::channel();
         let said = Mutex::new(said);
         let points = Arc::new(Failpoints::new(
@@ -1001,11 +1060,16 @@ mod tests {
                     .send(report.clone());
             }),
         ));
-        let store = watching(&Some(Arc::clone(&points)), Arc::new(MemoryStore::new()));
+        let store = Arc::new(Watched::over(MemoryStore::new(), &points));
         (store, points, reports)
     }
 
-    fn put(store: &dyn PoolStore, key: &str, version: u64, fence: u64) -> Result<u64, WriteError> {
+    fn put(
+        store: &dyn SessionStore,
+        key: &str,
+        version: u64,
+        fence: u64,
+    ) -> Result<u64, WriteError> {
         store
             .write(key, &Write::put(b"state", None, version, fence))
             .map(|written| written.version)

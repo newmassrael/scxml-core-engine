@@ -103,7 +103,7 @@ fn holding(rooms: &[String]) -> (Arc<Noted>, Clock, Pool<Rooms, Wire, Clock>, Wi
     let (store, clock) = (Arc::new(Noted::default()), Clock::new());
     let (pool, wire) = pool_over(
         "p1",
-        Arc::clone(&store) as Arc<dyn SessionStore>,
+        Arc::clone(&store),
         &clock,
         &Arc::new(Probe::default()),
     );

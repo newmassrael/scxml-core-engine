@@ -232,12 +232,12 @@ fn carriers_with(
             made: Arc::clone(&made),
             bodies: Arc::clone(bodies),
         },
-        Arc::new(store.of_machine(CARRIER)),
+        PoolStores::of(Arc::new(store.of_machine(CARRIER))).journal(),
         Wire::default(),
         clock.clone(),
+        sce_rust_metrics::none(),
     )
-    .unwrap_or_else(|error| panic!("a pooled machine: {error:?}"))
-    .follow_from(Arc::new(store.clone()));
+    .unwrap_or_else(|error| panic!("a pooled machine: {error:?}"));
     pool.peer_ready("client");
     (pool, made)
 }

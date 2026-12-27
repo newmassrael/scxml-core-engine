@@ -360,7 +360,7 @@ a check is evaluated at a snapshot at least as fresh as the one the content's zo
 11. **What is refused.** A position above the journal's horizon, which the pool reads from its store as the request
     arrives: nothing at or below the horizon can still become visible, so no answer told a position above it, and the
     reader would never pass it. It is answered `InvalidArgument`, as a request whose key cannot be read is, and so is
-    a field that holds no unsigned integer; a pool given no journal (`Pool::follow_from`) answers `InternalError`;
+    a field that holds no unsigned integer; a machine asked at a position is pooled only with its journal (ADR 0107, D3, amended);
     anything that is no request is told to the host (`PoolError::Unpositioned`).
 12. **A stop.** A stopping pool reads no further, so what still waits is answered `Unavailable` and carried again
     (ADR 0109, D10), and the stop does not wait for it until its deadline.
@@ -458,7 +458,6 @@ What was missing, read from the tree:
 |---|---|---|
 | A position above the horizon, from a machine bound over the store | the sending session | `error.communication`, `sendRefused`, `status` `invalidArgument` |
 | Data with no unsigned integer in the field, or in a codec the pool does not read | the sending session | the same |
-| A pool given no journal (`Pool::follow_from`) | the sending session | the same, `status` `internalError` |
 | A store that does not answer its horizon | the host | `PoolError::Store`; the envelope is read again |
 | No place for the notice | the sending session, once its window is full | `error.communication`, `backpressureDrop`; the envelope is read again |
 | The same positions on `https` and the other bindings | the client, or the host | as item 11 above says; nothing changes |

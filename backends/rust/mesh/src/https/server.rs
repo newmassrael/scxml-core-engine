@@ -1170,7 +1170,7 @@ impl HttpsServer {
     }
 
     /// Bind the instances of the open machines `machine` is bound to (docs/adr/0113, D4) by their
-    /// memberships in `store`, the store its pool keeps its sessions in (`Pool::with_members`):
+    /// memberships in `store`, the store its pool keeps its sessions in (`KeptIn::members`):
     /// a join is offered an incarnation (`ETag`), an exchange that names one (`If-Match`) is
     /// admitted under it or fenced (`412`), and one past the machine's `max_instances` is shed.
     /// Given once, before the server serves; a second call is ignored.

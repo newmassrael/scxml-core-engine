@@ -135,7 +135,10 @@ const TELLERS: Machine = Machine {
 };
 
 /// A pool of [`TELLERS`] kept in `store`, its links up.
-pub(super) fn tellers(store: Arc<dyn SessionStore>, clock: &Clock) -> Pool<Tellers, Wire, Clock> {
+pub(super) fn tellers(
+    store: Arc<impl SessionStore + 'static>,
+    clock: &Clock,
+) -> Pool<Tellers, Wire, Clock> {
     let pool = Pool::new(
         TELLERS,
         PoolConfig {
@@ -144,9 +147,10 @@ pub(super) fn tellers(store: Arc<dyn SessionStore>, clock: &Clock) -> Pool<Telle
             renew_every_ms: 3_000,
         },
         Tellers,
-        store,
+        PoolStores::of(store),
         Wire::default(),
         clock.clone(),
+        sce_rust_metrics::none(),
     )
     .unwrap_or_else(|error| panic!("a pooled machine: {error:?}"));
     pool.peer_ready("client");
@@ -236,7 +240,7 @@ fn a_fact_whose_write_failed_is_appended_once_by_the_next() {
         failing: AtomicBool::new(true),
         ..Flaky::default()
     });
-    let pool = tellers(Arc::clone(&store) as Arc<dyn SessionStore>, &clock);
+    let pool = tellers(Arc::clone(&store), &clock);
     let key = pool
         .receive("client", told("r1", "say", "first", 1))
         .expect("placed");
@@ -295,9 +299,10 @@ fn a_pool_refuses_a_store_that_keeps_another_machines_sessions() {
             renew_every_ms: 3_000,
         },
         Tellers,
-        Arc::new(store.of_machine("rooms")),
+        PoolStores::of(Arc::new(store.of_machine("rooms"))),
         Wire::default(),
         clock.clone(),
+        sce_rust_metrics::none(),
     );
     assert!(
         matches!(
@@ -423,7 +428,7 @@ fn said_by(instance: &str, room: &str, fact: &str, n: u32, number: u32) -> Vec<u
 #[test]
 fn a_fact_said_under_an_ended_incarnation_is_dropped_with_its_run() {
     let (store, clock) = (MemoryStore::new(), Clock::new());
-    let pool = Pool::with_members(
+    let pool = Pool::new(
         OPEN_TELLERS,
         PoolConfig {
             owner: "p1".to_string(),
@@ -431,9 +436,10 @@ fn a_fact_said_under_an_ended_incarnation_is_dropped_with_its_run() {
             renew_every_ms: 3_000,
         },
         Tellers,
-        Arc::new(store.clone()),
+        PoolStores::of(Arc::new(store.clone())).members(),
         Wire::default(),
         clock.clone(),
+        sce_rust_metrics::none(),
     )
     .unwrap_or_else(|error| panic!("a pooled machine: {error:?}"));
     let first = joined(&store, "phone/a1", "n1", &clock);
@@ -492,43 +498,4 @@ fn a_fact_said_under_an_ended_incarnation_is_dropped_with_its_run() {
         Ok(2),
         "the state that said them"
     );
-}
-
-/// docs/adr/0113, D4, with docs/adr/0114, D2: a pool of a machine bound to an open machine keeps
-/// its sessions and its members through a handle of its own machine, as any pool does, and
-/// refuses one that keeps another machine's. Red if `Pool::with_members` skips the check of the
-/// handle's machine that `Pool::new` makes.
-#[test]
-fn a_pool_with_members_refuses_a_store_that_keeps_another_machines_sessions() {
-    let (store, clock) = (MemoryStore::new(), Clock::new());
-    let config = || PoolConfig {
-        owner: "p1".to_string(),
-        lease_ttl_ms: LEASE_TTL_MS,
-        renew_every_ms: 3_000,
-    };
-    let refused = Pool::with_members(
-        OPEN_TELLERS,
-        config(),
-        Tellers,
-        Arc::new(store.of_machine("rooms")),
-        Wire::default(),
-        clock.clone(),
-    );
-    assert!(
-        matches!(
-            refused,
-            Err(PoolConfigError::StoreOfAnotherMachine { ref machine, ref store })
-                if machine == "tellers" && store == "rooms"
-        ),
-        "a pool with members over another machine's sessions"
-    );
-    assert!(Pool::with_members(
-        OPEN_TELLERS,
-        config(),
-        Tellers,
-        Arc::new(store.of_machine("tellers")),
-        Wire::default(),
-        clock,
-    )
-    .is_ok());
 }

@@ -224,7 +224,7 @@ const BOARDS: Machine = Machine {
 /// transport it sends through.
 pub(super) fn boards(
     owner: &str,
-    store: Arc<dyn SessionStore>,
+    store: Arc<impl SessionStore + 'static>,
     clock: &Clock,
 ) -> (Pool<Boards, Wire, Clock>, Wire) {
     sessions_of(Boards, owner, store, clock)
@@ -234,7 +234,7 @@ pub(super) fn boards(
 pub(super) fn sessions_of<F: SessionFactory<Wire, Clock>>(
     factory: F,
     owner: &str,
-    store: Arc<dyn SessionStore>,
+    store: Arc<impl SessionStore + 'static>,
     clock: &Clock,
 ) -> (Pool<F, Wire, Clock>, Wire) {
     let wire = Wire::default();
@@ -246,9 +246,10 @@ pub(super) fn sessions_of<F: SessionFactory<Wire, Clock>>(
             renew_every_ms: 3_000,
         },
         factory,
-        store,
+        PoolStores::of(store),
         wire.clone(),
         clock.clone(),
+        sce_rust_metrics::none(),
     )
     .unwrap_or_else(|error| panic!("a pooled machine: {error:?}"));
     pool.peer_ready("requester");

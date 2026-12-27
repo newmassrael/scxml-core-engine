@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use sce_rust_mesh::pool::{Pool, PoolConfig, PoolError};
+use sce_rust_mesh::pool::{Pool, PoolConfig, PoolError, PoolStores};
 use sce_rust_session_store::{
     AtPosition, Fact, FactData, Failure, Journal, SessionStore, SqliteStore, Write, LATEST_MOMENT,
 };
@@ -178,9 +178,10 @@ fn a_write_that_waits_holds_up_no_read_and_no_renewal() {
             renew_every_ms: 1,
         },
         Ledgers::default(),
-        Arc::clone(&store) as Arc<dyn SessionStore>,
+        PoolStores::of(Arc::clone(&store)),
         recording.clone(),
         WallClock::default(),
+        sce_rust_metrics::none(),
     )
     .unwrap_or_else(|error| panic!("a pooled machine: {error:?}"));
     pool.peer_ready(CLIENT);

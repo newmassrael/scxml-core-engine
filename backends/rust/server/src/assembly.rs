@@ -28,8 +28,8 @@ use sce_rust_mesh::https::server::{
     Authenticator, HttpsServer, KeyPins, Listening, PinStore, ServerSettings, StoredTokens,
 };
 use sce_rust_mesh::https::signature::ResponseSigner;
-use sce_rust_mesh::peers::{HttpsAuthenticator, Machine, PeerLink};
-use sce_rust_mesh::pool::{Pool, PoolConfig, PoolConfigError};
+use sce_rust_mesh::peers::{HttpsAuthenticator, Machine};
+use sce_rust_mesh::pool::{Pool, PoolConfig, PoolConfigError, StorePart};
 use sce_rust_mesh::queues::Queues;
 use sce_rust_mesh::served::Served;
 use sce_rust_mesh::tls::ServerConfig;
@@ -54,7 +54,7 @@ use crate::runs::Runs;
 use crate::seam::{ExchangingWorld, SeamWorld};
 use crate::secrets;
 use crate::sessions::{Reach, Sessions};
-use crate::stores::{MachineStore, PoolStore, Stores};
+use crate::stores::{MachineStore, Stores};
 
 /// One machine as the generated root gives it to its server.
 #[derive(Debug, Clone, Copy)]
@@ -387,81 +387,22 @@ impl Assembly {
             renew_every_ms: self.declared.renew_every_ms,
         };
         let (clock, metrics) = (self.clock, Arc::clone(&self.metrics));
-        let over_store = machine
-            .peers
-            .iter()
-            .any(|peer| matches!(peer.link, PeerLink::Store { .. }));
-        let publishes = machine
-            .sessions
-            .is_some_and(|sessions| !sessions.subscribable.is_empty());
-        let kept: Arc<dyn PoolStore> = store;
-        // A pool that publishes writes its values through a store of its own, which no point is
-        // wrapped around: a program asked to be watched there would say less than it did.
-        #[cfg(feature = "failpoints")]
-        if publishes && self.watched.is_some() {
-            return Err(Refusal::new(
-                exit::CONFIG,
-                format!(
-                    "{} publishes values, and no failpoint is on their store: unset {}",
-                    machine.name,
-                    crate::failpoints::VARIABLE
-                ),
-            ));
-        }
-        #[cfg(feature = "failpoints")]
-        let kept = crate::failpoints::watching(&self.watched, kept);
-        let pool = if over_store {
-            Pool::over_store(
-                machine,
-                config,
-                factory,
-                kept.clone(),
-                Arc::clone(&self.queues),
-                outgoing,
-                clock,
-                metrics,
-            )
-        } else if publishes {
-            let values = self.stores.publishing(machine.name).ok_or_else(|| {
-                Refusal::new(
-                    exit::SOFTWARE,
-                    format!(
-                        "{} publishes values, which a sealed store does not keep",
-                        machine.name
-                    ),
-                )
-            })?;
-            Pool::observed_publishing(machine, config, factory, values, outgoing, clock, metrics)
-        } else if machine.open_peers.is_empty() {
-            Pool::observed(
-                machine,
-                config,
-                factory,
-                kept.clone(),
-                outgoing,
-                clock,
-                metrics,
-            )
-        } else {
-            Pool::observed_with_members(
-                machine,
-                config,
-                factory,
-                kept.clone(),
-                outgoing,
-                clock,
-                metrics,
-            )
-        }
+        let kept = self.stores.pooled(
+            machine.name,
+            &self.queues,
+            #[cfg(feature = "failpoints")]
+            self.watched.as_ref(),
+        );
+        let pool = Pool::new(
+            machine,
+            config,
+            factory,
+            kept.stores,
+            outgoing,
+            clock,
+            metrics,
+        )
         .map_err(|error| not_pooled(machine.name, &error))?;
-        let follows = machine
-            .sessions
-            .is_some_and(|sessions| !sessions.follows.journals.is_empty());
-        let pool = if follows {
-            pool.follow_from(kept.clone())
-        } else {
-            pool
-        };
 
         // A client of the `http_api` binding holds no link: an answer goes back on the exchange its
         // request came in on, so nothing the machine says to it waits for a client to appear.
@@ -475,7 +416,7 @@ impl Assembly {
                         server.keep_outboxes(Arc::clone(outboxes));
                     }
                     if !machine.open_peers.is_empty() {
-                        server.keep_members(kept.clone(), &machine);
+                        server.keep_members(Arc::clone(&kept.members), &machine);
                     }
                     if let Some(values) = pool.values() {
                         server.keep_subscriptions(Arc::clone(values), &machine);
@@ -486,7 +427,7 @@ impl Assembly {
             }
             self.doors.push(Door { listen, server });
         }
-        if over_store {
+        if StorePart::Queues.needed_by(&machine) {
             let woken = Arc::clone(&pace);
             self.queues
                 .watch(machine.name, Arc::new(move |_: &str| woken.queued()));
@@ -759,7 +700,7 @@ impl Assembly {
 
 fn not_pooled(machine: &str, error: &PoolConfigError) -> Refusal {
     // The build judged the machine's table, so what is left is the store's: its identity did not
-    // answer, or it is the one of another server.
+    // answer, it is the one of another server, or its form keeps less than the machine needs.
     Refusal::new(
         exit::SOFTWARE,
         format!("the pool of {machine} was not made: {error:?}"),

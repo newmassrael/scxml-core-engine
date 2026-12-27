@@ -83,6 +83,8 @@ sce-rust-host-features = { path = "../host-features" }
 # journal in, in memory, for the test of a call that waits made by a pooled
 # session (docs/adr/0243, D1 and D2).
 sce-rust-session-store = { path = "../session-store", default-features = false }
+# What a keyed pool reports to (docs/adr/0109, D16), which each of these tests' pools is given.
+sce-rust-metrics = { path = "../metrics" }
 # The key ring two processes of one deployment share, which the idempotency key
 # of a fact carried out is drawn from (docs/adr/0243, D6).
 sce-rust-crypto = { path = "../crypto" }

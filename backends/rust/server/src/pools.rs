@@ -538,7 +538,7 @@ mod tests {
     use sce_rust_mesh::generated::payload_codec::PayloadCodec;
     use sce_rust_mesh::inbound::Delivery;
     use sce_rust_mesh::peers::{Follows, Instances, KeyFrom, Machine, Peer, PeerLink, Sessions};
-    use sce_rust_mesh::pool::{PoolConfig, SessionEndpoint, SessionMachine};
+    use sce_rust_mesh::pool::{PoolConfig, PoolStores, SessionEndpoint, SessionMachine};
     use sce_rust_mesh::router::{PeerConfig, Responders};
     use sce_rust_runtime::json::{self, Value};
     use sce_rust_runtime::saved_state::{
@@ -767,7 +767,7 @@ mod tests {
     }
 
     /// The pool of [`REMINDERS`] a server keeps in `store`, on the clock a server gives it.
-    fn kept(store: Arc<dyn SessionStore>, made: &Made) -> Kept<Reminders> {
+    fn kept(store: Arc<impl SessionStore + 'static>, made: &Made) -> Kept<Reminders> {
         let pool = Pool::new(
             REMINDERS,
             PoolConfig {
@@ -776,13 +776,14 @@ mod tests {
                 renew_every_ms: 20_000,
             },
             Reminders(Arc::clone(made)),
-            store,
+            PoolStores::of(store),
             Outgoing {
                 ways: Vec::new(),
                 #[cfg(feature = "failpoints")]
                 watched: None,
             },
             ServerClock::new(),
+            sce_rust_metrics::none(),
         )
         .expect("a pooled machine");
         Kept {
@@ -950,7 +951,7 @@ mod tests {
     #[test]
     fn an_exchange_waits_once_for_a_store_that_is_away() {
         let (store, sends) = (Arc::new(Leaving::default()), Made::default());
-        let kept = kept(Arc::clone(&store) as Arc<dyn SessionStore>, &sends);
+        let kept = kept(Arc::clone(&store), &sends);
         let ready = || LinkEvent::Ready(CLIENT.to_string());
         // An envelope for each of three sessions, each of which makes a send of it at once.
         let for_each = |n: u8| -> Vec<LinkEvent> {

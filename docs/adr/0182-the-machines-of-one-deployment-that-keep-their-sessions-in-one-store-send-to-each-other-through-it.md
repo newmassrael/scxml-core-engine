@@ -464,9 +464,10 @@ What building steps 4 to 11 decided that the decisions above leave open, each wi
    receiving machine's document by `topology::store_peer_pools`, the resolution that machine's own build makes, so the
    two ends cannot key one envelope two ways. The key is read by the one function the pool reads a received envelope's
    key with (`sce_rust_mesh::key`), moved out of the pool for both to call.
-9. **A pool bound over the store is made by a constructor of its own** (step 7). `Pool::over_store` takes the machine's
-   `QueueStore` and a `Queues` the pools of one process share, and `Pool::new` refuses a machine with a store peer
-   (`PoolConfigError::NoQueues`), as it refuses one bound to an open machine. The check of D1 that the two handles are
+9. **A pool bound over the store is given its queues as it is made** (step 7; amended by ADR 0107, D3, of 2026-12-27,
+   which gave every pool one constructor). `KeptIn::queues` takes the machine's `QueueStore` and a `Queues` the pools of
+   one process share, and `Pool::new` refuses a machine with a store peer that was not given them
+   (`PoolConfigError::Missing`), as it refuses one bound to an open machine. The check of D1 that the two handles are
    of one store is made there, before anything runs: the first pool joins the `Queues` to its store's identity, and a
    pool given a handle of another store, or of one that does not answer its identity, is refused as
    `PoolConfigError::StoreNotJoined`, a configuration error rather than a `PoolError` of a running pool.

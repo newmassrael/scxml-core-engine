@@ -138,12 +138,7 @@ impl SessionStore for Timed {
 
 /// The pool of the process `p1` over `store`, on `clock`.
 fn renewing_pool(store: &Arc<Timed>, clock: &Clock) -> (Pool<Rooms, Wire, Clock>, Wire) {
-    pool_over(
-        "p1",
-        Arc::clone(store) as Arc<dyn SessionStore>,
-        clock,
-        &Arc::new(Probe::default()),
-    )
+    pool_over("p1", Arc::clone(store), clock, &Arc::new(Probe::default()))
 }
 
 /// When each lease the pool holds comes due for renewal by the pool's own clock of it, in the order

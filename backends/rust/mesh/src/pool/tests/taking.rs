@@ -235,7 +235,7 @@ fn takers_of(
     metrics: &Arc<Recording>,
     factory: Takers,
 ) -> Pool<Takers, Wire, Clock> {
-    let pool = Pool::observed(
+    let pool = Pool::new(
         TAKERS,
         PoolConfig {
             owner: "p1".to_string(),
@@ -243,13 +243,12 @@ fn takers_of(
             renew_every_ms: 3_000,
         },
         factory,
-        Arc::new(store.of_machine("takers")),
+        PoolStores::of(Arc::new(store.of_machine("takers"))).journal(),
         Wire::default(),
         clock.clone(),
         metrics.clone(),
     )
-    .unwrap_or_else(|error| panic!("a pooled machine: {error:?}"))
-    .follow_from(Arc::new(store.clone()));
+    .unwrap_or_else(|error| panic!("a pooled machine: {error:?}"));
     pool.peer_ready("client");
     pool
 }

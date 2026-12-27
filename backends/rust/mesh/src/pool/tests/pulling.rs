@@ -174,7 +174,7 @@ const PULLERS: Machine = Machine {
 };
 
 /// A pool of [`PULLERS`] kept in `store`, its links up.
-fn pullers(store: Arc<dyn SessionStore>, clock: &Clock) -> Pool<Pullers, Wire, Clock> {
+fn pullers(store: Arc<impl SessionStore + 'static>, clock: &Clock) -> Pool<Pullers, Wire, Clock> {
     let pool = Pool::new(
         PULLERS,
         PoolConfig {
@@ -183,9 +183,10 @@ fn pullers(store: Arc<dyn SessionStore>, clock: &Clock) -> Pool<Pullers, Wire, C
             renew_every_ms: 3_000,
         },
         Pullers,
-        store,
+        PoolStores::of(store),
         Wire::default(),
         clock.clone(),
+        sce_rust_metrics::none(),
     )
     .unwrap_or_else(|error| panic!("a pooled machine: {error:?}"));
     pool.peer_ready("client");

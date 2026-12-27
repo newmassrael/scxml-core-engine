@@ -27,7 +27,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use sce_rust_mesh::pool::{Pool, PoolConfig};
+use sce_rust_mesh::pool::{Pool, PoolConfig, PoolStores};
 use sce_rust_session_store::{
     AcquireError, Due, Failure, HeldLease, Lease, LeaseError, SessionStore, SqliteStore, Stored,
     Write, WriteError, Written,
@@ -289,9 +289,10 @@ fn passes(place: Place, sessions: u64, together: bool, within: Duration) -> Vec<
             renew_every_ms: 1,
         },
         Ledgers::default(),
-        Arc::clone(&store) as Arc<dyn SessionStore>,
+        PoolStores::of(Arc::clone(&store)),
         Recording::default(),
         WallClock::default(),
+        sce_rust_metrics::none(),
     )
     .unwrap_or_else(|error| panic!("a pooled machine: {error:?}"));
     pool.peer_ready(CLIENT);

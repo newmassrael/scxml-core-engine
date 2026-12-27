@@ -28,7 +28,7 @@ use sce_rust_mesh::generated::pattern_kind::PatternKind;
 use sce_rust_mesh::generated::payload_codec::PayloadCodec;
 use sce_rust_mesh::inbound::Delivery;
 use sce_rust_mesh::peers::{Follows, Instances, KeyFrom, Machine, Peer, PeerLink, Sessions};
-use sce_rust_mesh::pool::{Pool, PoolConfig};
+use sce_rust_mesh::pool::{Pool, PoolConfig, PoolStores};
 use sce_rust_mesh::router::{PeerConfig, Responders};
 use sce_rust_mesh::served::{Served, SessionHost};
 use sce_rust_runtime::{Engine, SeamCall, SeamCallCancel, SeamCallRunner};
@@ -306,9 +306,10 @@ fn watched_over(owner: &str, store: MemoryStore, clock: Clock) -> Watched {
             runner: runner.clone(),
             woken: Arc::clone(&woken),
         }),
-        Arc::new(store.of_machine(WATCHER)),
+        PoolStores::of(Arc::new(store.of_machine(WATCHER))),
         Silent,
         clock.clone(),
+        sce_rust_metrics::none(),
     )
     .unwrap_or_else(|error| panic!("a pooled machine: {error:?}"));
     pool.peer_ready("client");

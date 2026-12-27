@@ -12,6 +12,8 @@ use sce_rust_crypto::random::SystemRandom;
 use sce_rust_crypto::sealed::{Sealed, SealingKeys};
 use sce_rust_crypto::wrap::KeyEncryptionKey;
 use sce_rust_crypto::Zeroizing;
+use sce_rust_mesh::pool::PoolStores;
+use sce_rust_mesh::queues::Queues;
 use sce_rust_session_store::{
     AuditStore, CredentialStore, ExchangeStore, JournalStore, KvStore, MembershipStore,
     OutboundCredentialStore, PublishingStore, QueueStore, SqliteStore,
@@ -19,23 +21,69 @@ use sce_rust_session_store::{
 
 use crate::configuration::KEY_BYTES;
 use crate::exit::{self, Refusal};
+#[cfg(feature = "failpoints")]
+use crate::failpoints::{Failpoints, Watched};
 
-/// What a pool keeps its sessions in, over one machine's handle: the sessions with their outboxes,
-/// their journal, their queues and their members.
-pub(crate) trait PoolStore: JournalStore + QueueStore + MembershipStore {}
-
-impl<S: JournalStore + QueueStore + MembershipStore + ?Sized> PoolStore for S {}
-
-/// Every contract of the store both of its forms keep, over one machine's handle: what its pool
-/// keeps and what its host keeps.
+/// What a machine's host and the server's doors keep in the store, over one machine's handle: the
+/// journal among it, whose entries the host reads for a document that asks for them.
 pub(crate) trait MachineStore:
-    PoolStore + KvStore + AuditStore + CredentialStore + ExchangeStore + OutboundCredentialStore
+    JournalStore + KvStore + AuditStore + CredentialStore + ExchangeStore + OutboundCredentialStore
 {
 }
 
 impl<S> MachineStore for S where
-    S: PoolStore + KvStore + AuditStore + CredentialStore + ExchangeStore + OutboundCredentialStore
+    S: JournalStore
+        + KvStore
+        + AuditStore
+        + CredentialStore
+        + ExchangeStore
+        + OutboundCredentialStore
 {
+}
+
+/// What the pool of one machine is given of the store.
+pub(crate) struct Pooled {
+    /// Every part of a pool's store the server's keeps, over the machine's one handle: which of
+    /// them the machine needs is the pool's to judge ([`PoolStores`]).
+    pub(crate) stores: PoolStores,
+    /// The same handle, for the doors that judge the machine's instances by it.
+    pub(crate) members: Arc<dyn MembershipStore>,
+}
+
+impl Pooled {
+    /// What both forms of the store keep, of `handle`.
+    fn sealed<S>(handle: S, queues: &Arc<Queues>) -> Self
+    where
+        S: JournalStore + QueueStore + MembershipStore + 'static,
+    {
+        let handle = Arc::new(handle);
+        Self {
+            stores: PoolStores::of(Arc::clone(&handle))
+                .members()
+                .queues(Arc::clone(queues))
+                .journal()
+                .into(),
+            members: handle,
+        }
+    }
+
+    /// What a store in the clear keeps, of `handle`: the values the sessions publish too, which a
+    /// sealed one keeps none of.
+    fn clear<S>(handle: S, queues: &Arc<Queues>) -> Self
+    where
+        S: JournalStore + QueueStore + PublishingStore + 'static,
+    {
+        let handle = Arc::new(handle);
+        Self {
+            stores: PoolStores::of(Arc::clone(&handle))
+                .members()
+                .values()
+                .queues(Arc::clone(queues))
+                .journal()
+                .into(),
+            members: handle,
+        }
+    }
 }
 
 /// The key the store's keys are wrapped under, as every key ring over the store is given it.
@@ -98,7 +146,8 @@ impl Stores {
         })
     }
 
-    /// The handle that keeps the sessions of `machine`.
+    /// The handle of what `machine`'s host keeps, and of what the doors share under the name of no
+    /// machine.
     pub(crate) fn of(&self, machine: &str) -> Arc<dyn MachineStore> {
         let file = self.file.of_machine(machine);
         match &self.sealing {
@@ -107,12 +156,31 @@ impl Stores {
         }
     }
 
-    /// The handle that keeps the sessions of `machine` beside the values they publish, which a
-    /// sealed store keeps none of: `None` for one.
-    pub(crate) fn publishing(&self, machine: &str) -> Option<Arc<dyn PublishingStore>> {
+    /// What the pool of `machine` keeps its sessions in, joined to the store bindings of the server
+    /// by `queues`.
+    pub(crate) fn pooled(
+        &self,
+        machine: &str,
+        queues: &Arc<Queues>,
+        #[cfg(feature = "failpoints")] watched: Option<&Arc<Failpoints>>,
+    ) -> Pooled {
+        let file = self.file.of_machine(machine);
         match &self.sealing {
-            None => Some(Arc::new(self.file.of_machine(machine))),
-            Some(_) => None,
+            None => {
+                #[cfg(feature = "failpoints")]
+                if let Some(points) = watched {
+                    return Pooled::clear(Watched::over(file, points), queues);
+                }
+                Pooled::clear(file, queues)
+            }
+            Some(keys) => {
+                let sealed = Sealed::new(file, keys.clone());
+                #[cfg(feature = "failpoints")]
+                if let Some(points) = watched {
+                    return Pooled::sealed(Watched::over(sealed, points), queues);
+                }
+                Pooled::sealed(sealed, queues)
+            }
         }
     }
 
@@ -145,6 +213,18 @@ mod tests {
         Some(Zeroizing::new([byte; KEY_BYTES]))
     }
 
+    /// What `machine`'s pool keeps its sessions in.
+    fn of_pool(stores: &Stores, machine: &str) -> Arc<dyn MembershipStore> {
+        stores
+            .pooled(
+                machine,
+                &Queues::new(),
+                #[cfg(feature = "failpoints")]
+                None,
+            )
+            .members
+    }
+
     /// One session of `machine` kept under a lease of its own.
     fn keep(store: &dyn SessionStore, key: &str, state: &[u8]) {
         let lease = store
@@ -164,11 +244,11 @@ mod tests {
         for round in 0..2 {
             let stores = Stores::open(&scratch.path("s.db"), false, None, NOW).expect("a store");
             if round == 0 {
-                keep(&*stores.of("orders"), "k", b"order");
-                keep(&*stores.of("stock"), "k", b"units");
+                keep(&*of_pool(&stores, "orders"), "k", b"order");
+                keep(&*of_pool(&stores, "stock"), "k", b"units");
             }
             for (machine, state) in [("orders", &b"order"[..]), ("stock", &b"units"[..])] {
-                let held = SessionStore::get(&*stores.of(machine), "k").expect("a read");
+                let held = of_pool(&stores, machine).get("k").expect("a read");
                 assert_eq!(held.expect("a session").state, state, "{machine}");
             }
         }
@@ -184,11 +264,10 @@ mod tests {
         let id = {
             let stores = Stores::open(&path, true, wrapping(7), NOW).expect("a sealed store");
             keep(
-                &*stores.of("orders"),
+                &*of_pool(&stores, "orders"),
                 "a-key-in-the-clear",
                 b"a-state-in-the-clear",
             );
-            assert!(stores.publishing("orders").is_none(), "it keeps no values");
             stores
                 .keyring()
                 .expect("a key ring")
@@ -209,7 +288,9 @@ mod tests {
             .expect("another key opens nothing");
         assert_eq!(refused.status(), exit::CONFIG);
         let again = Stores::open(&path, true, wrapping(7), NOW).expect("the store again");
-        let held = SessionStore::get(&*again.of("orders"), "a-key-in-the-clear").expect("a read");
+        let held = of_pool(&again, "orders")
+            .get("a-key-in-the-clear")
+            .expect("a read");
         assert_eq!(held.expect("a session").state, b"a-state-in-the-clear");
         again
             .keyring()

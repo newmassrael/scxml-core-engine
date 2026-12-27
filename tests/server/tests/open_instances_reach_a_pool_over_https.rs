@@ -10,7 +10,7 @@
 //!
 //! The server is the binding's server (`HttpsServer`) keeping the members in the pool's own
 //! store (`HttpsServer::keep_members`), in front of the ledger served as a keyed pool with
-//! members (`Pool::with_members`); its host hands the pool each envelope an instance's exchange
+//! members (`KeptIn::members`); its host hands the pool each envelope an instance's exchange
 //! carried with the judgement of the edge (`Pool::receive_member`) and runs the session it names
 //! before the exchange is answered. The client is the test, which writes each exchange as an
 //! instance's dialing side does: a join with its nonce, then each request under `If-Match` with
@@ -46,7 +46,9 @@ use sce_rust_mesh::https::{Credential, HttpsFailure, JOINING_HEADER, JOINING_PRO
 use sce_rust_mesh::inbound::Delivery;
 use sce_rust_mesh::link::{deliver, LinkEvent};
 use sce_rust_mesh::peers::{Machine, Members, OpenPeer, Peer};
-use sce_rust_mesh::pool::{Pool, PoolConfig, SessionEndpoint, SessionFactory, SessionMachine};
+use sce_rust_mesh::pool::{
+    Pool, PoolConfig, PoolStores, SessionEndpoint, SessionFactory, SessionMachine,
+};
 use sce_rust_mesh::reconnect::Backoff;
 use sce_rust_mesh::router::{PeerConfig, Responders, Router};
 use sce_rust_mesh::rpc::MESH_EVENT_PARAM;
@@ -220,7 +222,7 @@ impl Served {
         )
         .expect("the server's mailbox incarnation");
         server.keep_members(Arc::clone(&store) as Arc<dyn MembershipStore>, &machine);
-        let served = Pool::with_members(
+        let served = Pool::new(
             machine,
             PoolConfig {
                 owner: "server".to_string(),
@@ -228,9 +230,10 @@ impl Served {
                 renew_every_ms: 300_000,
             },
             Ledgers::default(),
-            Arc::clone(&store) as Arc<dyn MembershipStore>,
+            PoolStores::of(Arc::clone(&store)).members(),
             server.transport(),
             WallClock::default(),
+            sce_rust_metrics::none(),
         )
         .unwrap_or_else(|error| panic!("a pooled machine: {error:?}"));
         let served = Arc::new(served);
@@ -632,7 +635,7 @@ fn an_instance_acts_for_the_person_its_proof_bound_in_the_pools_session() {
             person_ttl_ms: 600_000,
         },
     );
-    let witnessed = Pool::with_members(
+    let witnessed = Pool::new(
         machine,
         PoolConfig {
             owner: "server".to_string(),
@@ -642,9 +645,10 @@ fn an_instance_acts_for_the_person_its_proof_bound_in_the_pools_session() {
         Witnesses {
             seen: Arc::clone(&seen),
         },
-        Arc::clone(&store) as Arc<dyn MembershipStore>,
+        PoolStores::of(Arc::clone(&store)).members(),
         server.transport(),
         WallClock::default(),
+        sce_rust_metrics::none(),
     )
     .unwrap_or_else(|error| panic!("a pooled machine: {error:?}"));
     if let Some(outboxes) = witnessed.outboxes() {

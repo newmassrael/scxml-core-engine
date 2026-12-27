@@ -48,6 +48,7 @@ wasm-bindgen = "0.2"
 # under the feature `browser`, which this crate's tests drive on the host.
 sce-rust-mesh = { path = "../../../mesh", features = ["https", "browser"] }
 sce-rust-session-store = { path = "../../../session-store", default-features = false }
+sce-rust-metrics = { path = "../../../metrics" }
 sce-rust-crypto = { path = "../../../crypto" }
 tokio = { version = "1", default-features = false, features = ["net", "rt", "rt-multi-thread", "time"] }
 base64 = { version = "0.22", default-features = false, features = ["alloc"] }

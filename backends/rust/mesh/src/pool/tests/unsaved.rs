@@ -9,7 +9,7 @@ use super::*;
 /// A pool of the rooms over `store`, in a process that starts under the name every other of these
 /// tests' has.
 fn pool_on(store: &Arc<Flaky>, clock: &Clock) -> (Pool<Rooms, Wire, Clock>, Wire) {
-    let shared: Arc<dyn SessionStore> = Arc::clone(store) as Arc<dyn SessionStore>;
+    let shared = Arc::clone(store);
     pool_over("p1", shared, clock, &Arc::new(Probe::default()))
 }
 

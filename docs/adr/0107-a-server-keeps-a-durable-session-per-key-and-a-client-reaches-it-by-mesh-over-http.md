@@ -29,6 +29,8 @@
   judged alone (D3 and D6 there), and a failure says whether the store was away or refused what it was asked (D4).
 - Amended by: ADR 0248 (D5), in D5 and D6: over `https` a request for a key another process holds is answered `503`, and
   its client is told of no failure, since its binding brings the request again.
+- Amended 2026-12-27 (D3): a pool is made by one constructor, given its one store as each part of it the machine needs,
+  and no combination of the parts is refused.
 - Amends, once accepted (each amended document gains an "Amended by: ADR 0107" line in the landing that moves it):
   - `SCE_MESH.md` §10.5 (a duplicate of a request is answered with the reply the first one produced, D4), §10.11
     (built in the Rust host core, D5), §14 (a keyed session pool on a host core, D3), §19 (the host core stops
@@ -185,6 +187,22 @@ one at a time in arrival order and sessions of different keys run in parallel.
 This is the host-core counterpart of §14's server pool, with an open set of keys instead of a declared list. A limit
 that one key's requests must respect, such as how many members a key admits, is therefore a rule inside one session
 and needs no lock: run to completion (§scxml-3.13) serialises its requests.
+
+**One store, given as its parts** (amended 2026-12-27). What a machine needs kept beside its sessions came to the pool
+one record at a time: the members of open machines (ADR 0113), the journals it follows (ADR 0114), the values it
+publishes (ADR 0152) and the queues of its store bindings (ADR 0182). Each had brought a constructor, seven in all, and a
+machine that needed two of them had none, though every store keeps all in one write. A pool is made by `Pool::new` alone:
+
+- `PoolStores::of(store)` takes the one handle the sessions are kept in, and `members()`, `values()`, `queues(..)` and
+  `journal()` name what else it keeps. Each asks the handle for the contract it names, so a store that does not keep a
+  part is refused where the program is compiled, and two parts are never two stores: a checkpoint, what it sent, what it
+  published and the incarnations it was made under are one write or none.
+- What a machine needs is read from its table by `StorePart::needed_by` alone. A pool given a part its machine does not
+  need does nothing of it, so a program gives every part its store keeps; one not given a part it needs is refused
+  (`PoolConfigError::Missing`), by every part that is missing and not the first.
+- No combination of the parts is refused, and none is one nobody ran: the kit `sce_rust_mesh::pool_conformance` serves a
+  machine with each of them, killed at every step, over every store
+  (`tests/server/tests/a_pool_serves_every_combination_of_the_parts_its_store_keeps.rs`).
 
 ### D4. Every effect that crosses a session's boundary is keyed, and a repeat is answered with the first answer
 

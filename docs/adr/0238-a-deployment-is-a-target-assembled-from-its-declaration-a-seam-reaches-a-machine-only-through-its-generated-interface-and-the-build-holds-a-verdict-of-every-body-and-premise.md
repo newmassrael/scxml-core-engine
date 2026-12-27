@@ -131,8 +131,8 @@ No. What is built, and what is not:
   the server from the declaration (`sce-codegen generate --deploy deploy.yaml -l rust` with the option step 7 names),
   and the target compiles it as a `rust_binary` with the generated machines, the Rust host core and the bodies.
 - The composition root holds every row of `docs/SCE_SERVER_DEPLOY.md` section 1, each a function of the declaration:
-  the store opened and sealed under its key ring, one handle per machine; each pool by `Pool::new` or, bound over the
-  store, `Pool::over_store` with the one `Queues` of that store; `Pool::follow_from` for a machine that follows; the
+  the store opened and sealed under its key ring, one handle per machine; each pool by `Pool::new`, given every part its
+  store keeps (ADR 0107, D3), the one `Queues` of that store and its journal among them; the
   `https` server with its authenticator, signing key and TLS; the clock loop (`due`, `renew_leases`, `evict_idle`,
   `tick`, `expire`, `end_members`, `follow`, `read_queues`, sleeping until `next_wake_ms`, and the watcher of
   `Queues::watch`); the reference host with its stores, transport, destination policy and named bounds; the metrics

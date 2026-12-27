@@ -1523,7 +1523,7 @@ pub fn lookup(transport: &str) -> Option<&'static TransportDescriptor> {
     // session its receiving key names (D3). Both ends are keyed pools of one device
     // (`deploy::validate_store_bindings`), so only the Rust host core, whose `pool` module keeps
     // one, carries it: its pool appends what a session sends with the session's checkpoint and
-    // reads the queues it is bound by (`sce_rust_mesh::pool`, `Pool::over_store`).
+    // reads the queues it is bound by (`sce_rust_mesh::pool`, `KeptIn::queues`).
     static STORE: TransportDescriptor = TransportDescriptor {
         served_by: TransportService::HOST_CORE,
         // A `<send>` of any event, a keyed pool's requests (`service.request.*`, which

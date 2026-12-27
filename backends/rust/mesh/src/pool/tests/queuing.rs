@@ -88,7 +88,7 @@ fn over_store(
     probe: &Arc<Probe>,
 ) -> (Pool<Rooms, Wire, Clock>, Wire) {
     let wire = Wire::default();
-    let pool = Pool::over_store(
+    let pool = Pool::new(
         machine,
         PoolConfig {
             owner: owner.to_string(),
@@ -98,8 +98,7 @@ fn over_store(
         Rooms {
             probe: Arc::clone(probe),
         },
-        Arc::new(store.of_machine(machine.name)),
-        Arc::clone(queues),
+        PoolStores::of(Arc::new(store.of_machine(machine.name))).queues(Arc::clone(queues)),
         wire.clone(),
         clock.clone(),
         sce_rust_metrics::none(),
@@ -355,8 +354,7 @@ fn a_durable_append_wakes_the_receiving_machines_watcher() {
 
 /// docs/adr/0182, D1: a machine bound over the store is pooled only with the store's queues, and a
 /// pool given a handle of another store than the one the process joined is refused before it sends
-/// anything. Red if `Pool::new` pools a machine bound over the store, or `Pool::over_store` takes
-/// any store.
+/// anything. Red if `StorePart::needed_by` leaves the queues out, or `Pool::new` takes any store.
 #[test]
 fn a_pool_bound_over_the_store_joins_one_store() {
     let (clock, probe) = (Clock::new(), Arc::new(Probe::default()));
@@ -370,12 +368,13 @@ fn a_pool_bound_over_the_store_joins_one_store() {
         Rooms {
             probe: Arc::clone(&probe),
         },
-        Arc::new(MemoryStore::new().of_machine("lobby")),
+        PoolStores::of(Arc::new(MemoryStore::new().of_machine("lobby"))),
         Wire::default(),
         clock.clone(),
+        sce_rust_metrics::none(),
     );
     assert!(
-        matches!(refused, Err(PoolConfigError::NoQueues { ref machine }) if machine == "lobby"),
+        matches!(refused, Err(PoolConfigError::Missing { ref machine, ref parts }) if machine == "lobby" && *parts == [StorePart::Queues]),
         "{:?}",
         refused.err()
     );
@@ -383,7 +382,7 @@ fn a_pool_bound_over_the_store_joins_one_store() {
     let queues = Queues::new();
     let (first, other) = (MemoryStore::new(), MemoryStore::new());
     let _joined = over_store(LOBBY, "p1", &first, &queues, &clock, &probe);
-    let refused = Pool::over_store(
+    let refused = Pool::new(
         STORE_ROOMS,
         PoolConfig {
             owner: "p1".to_string(),
@@ -393,8 +392,7 @@ fn a_pool_bound_over_the_store_joins_one_store() {
         Rooms {
             probe: Arc::clone(&probe),
         },
-        Arc::new(other.of_machine("rooms")),
-        Arc::clone(&queues),
+        PoolStores::of(Arc::new(other.of_machine("rooms"))).queues(Arc::clone(&queues)),
         Wire::default(),
         clock.clone(),
         sce_rust_metrics::none(),

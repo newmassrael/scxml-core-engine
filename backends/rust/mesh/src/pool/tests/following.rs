@@ -179,12 +179,12 @@ pub(super) fn views(
             renew_every_ms: 3_000,
         },
         Viewers::default(),
-        Arc::new(store.of_machine("views")),
+        PoolStores::of(Arc::new(store.of_machine("views"))).journal(),
         Wire::default(),
         clock.clone(),
+        sce_rust_metrics::none(),
     )
     .unwrap_or_else(|error| panic!("a pooled machine: {error:?}"))
-    .follow_from(Arc::new(store.clone()))
 }
 
 /// Make the tellers of `store` say `said`, each a room and a fact, in order.
@@ -283,12 +283,12 @@ fn a_reader_that_needs_room_waits_for_a_store_once() {
             renew_every_ms: 3_000,
         },
         Viewers::default(),
-        Arc::clone(&kept) as Arc<dyn SessionStore>,
+        PoolStores::of(Arc::clone(&kept)).journal(),
         Wire::default(),
         clock.clone(),
+        sce_rust_metrics::none(),
     )
-    .unwrap_or_else(|error| panic!("a pooled machine: {error:?}"))
-    .follow_from(Arc::new(store.clone()));
+    .unwrap_or_else(|error| panic!("a pooled machine: {error:?}"));
     let handed = pool.follow();
     assert_eq!(
         handed,
@@ -595,9 +595,10 @@ fn note(store: &MemoryStore, clock: &Clock, noted: &[(u32, &str)]) {
             renew_every_ms: 3_000,
         },
         Clerks,
-        Arc::new(store.of_machine("clerks")),
+        PoolStores::of(Arc::new(store.of_machine("clerks"))),
         Wire::default(),
         clock.clone(),
+        sce_rust_metrics::none(),
     )
     .unwrap_or_else(|error| panic!("a pooled machine: {error:?}"));
     pool.peer_ready("client");
@@ -783,12 +784,12 @@ fn ledger(store: &MemoryStore, clock: &Clock) -> Pool<Overviews, Wire, Clock> {
             renew_every_ms: 3_000,
         },
         Overviews,
-        Arc::new(store.of_machine("ledger")),
+        PoolStores::of(Arc::new(store.of_machine("ledger"))).journal(),
         Wire::default(),
         clock.clone(),
+        sce_rust_metrics::none(),
     )
-    .unwrap_or_else(|error| panic!("a pooled machine: {error:?}"))
-    .follow_from(Arc::new(store.clone()));
+    .unwrap_or_else(|error| panic!("a pooled machine: {error:?}"));
     pool.peer_ready("client");
     pool
 }

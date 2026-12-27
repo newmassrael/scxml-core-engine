@@ -2,8 +2,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
 //! What the keyed pools of one process that are bound to each other over the store share
-//! (docs/adr/0182). A program makes one [`Queues`] and gives it to every pool it builds with
-//! [`Pool::over_store`](crate::pool::Pool::over_store):
+//! (docs/adr/0182). A program makes one [`Queues`] and names it with the store of every pool it
+//! builds ([`KeptIn::queues`](crate::pool::KeptIn::queues)):
 //!
 //! - **One store** (D1). The first pool joins it to its store, and a pool given a handle of another
 //!   store is refused before anything is sent, since what one pool appends to a queue another

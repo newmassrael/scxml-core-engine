@@ -15,10 +15,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use sce_rust_mesh::generated::pattern_kind::PatternKind;
-use sce_rust_mesh::pool::{Pool, PoolConfig};
+use sce_rust_mesh::pool::{Pool, PoolConfig, PoolStores};
 use sce_rust_mesh::served::{Served, SessionHost};
 use sce_rust_runtime::Engine;
-use sce_rust_session_store::{MemoryStore, SessionStore, Tenure};
+use sce_rust_session_store::{MemoryStore, Tenure};
 use sce_server_suite::clock::WallClock;
 use sce_server_suite::ledger::{key_data, pooled, CLIENT, PIPE};
 use sce_server_suite::machines::generated::server_answers_later_sm::ServerAnswersLaterPolicy;
@@ -62,9 +62,10 @@ fn process(owner: &str, store: &Arc<MemoryStore>) -> (AnswersPool, Recording) {
             renew_every_ms: 300_000,
         },
         Served::new(Bare),
-        Arc::clone(store) as Arc<dyn SessionStore>,
+        PoolStores::of(Arc::clone(store)),
         recording.clone(),
         WallClock::default(),
+        sce_rust_metrics::none(),
     )
     .unwrap_or_else(|error| panic!("a pooled machine: {error:?}"));
     pool.peer_ready(CLIENT);

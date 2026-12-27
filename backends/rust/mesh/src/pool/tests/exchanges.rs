@@ -151,7 +151,7 @@ fn answers_the_store_does_not_keep_withhold_the_acknowledgement() {
     let (pool, wire) = pool_of(
         rooms_durable(16, 600_000),
         "p1",
-        Arc::clone(&store) as Arc<dyn SessionStore>,
+        Arc::clone(&store),
         &clock,
         &probe,
     );

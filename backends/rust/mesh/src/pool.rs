@@ -104,7 +104,7 @@
 //! (`SessionStore::machine`), or of a store that keeps one machine.
 //!
 //! A pool whose machine follows journals (deploy.yaml's `follows:`, docs/adr/0114,
-//! D4) reads them from the store it is given ([`Pool::follow_from`]) when the
+//! D4) reads them from its store ([`KeptIn::journal`]) when the
 //! host calls [`Pool::follow`], and hands each entry to the session its key
 //! field names; each session keeps the position it took in of each journal in
 //! its checkpoint, so an entry handed again takes effect once (module
@@ -118,8 +118,8 @@
 //! sent to, which tells the session that sent it (module `queue`).
 //!
 //! A machine bound to an open machine (docs/adr/0113), whose instances no
-//! deployment lists, is pooled with the store that keeps their members
-//! ([`Pool::with_members`]). Its edge judges each exchange of an instance by
+//! deployment lists, is pooled with the members its store keeps
+//! ([`KeptIn::members`]). Its edge judges each exchange of an instance by
 //! the member's incarnation and low-water mark and hands the envelope on with
 //! that judgement ([`Pool::receive_member`]); the session that runs it judges
 //! it again by its completion records, and the write that keeps its checkpoint
@@ -171,7 +171,7 @@
 //! (module `staging`).
 //!
 //! The pool reports what it does through the metrics port its committer
-//! reports to (docs/adr/0109, D16; [`Pool::observed`]): the sessions it holds
+//! reports to (docs/adr/0109, D16; [`Pool::new`]): the sessions it holds
 //! in memory, each one it loads, restores and evicts, each envelope it sheds
 //! and why, and each lease renewal the store refused. [`Pool::health`] says
 //! whether it takes work in, whether a stop is going on, and whether its store
@@ -248,9 +248,8 @@ use sce_rust_runtime::{Follower, ObservedChange, Principal, RevokedPerson};
 use sce_rust_session_store::{
     AcquireError, Actor, Append, Appended, Change, Conflict, Due, Ended, Enqueue, Expired, Fact,
     FactData, Failure, FailureKind, Held, HeldLease, Journal, JournalStore, KeptIdentity,
-    LeaseError, MembershipStore, Observed, OperationIdentity, PersonKey, Published,
-    PublishingStore, QueueStore, Read, SessionStore, TableWrite, Tenure, Under, Write, WriteError,
-    Written, LATEST_MOMENT,
+    LeaseError, MembershipStore, Observed, OperationIdentity, PersonKey, Published, Read,
+    SessionStore, TableWrite, Tenure, Under, Write, WriteError, Written, LATEST_MOMENT,
 };
 use sha2::{Digest, Sha256};
 
@@ -268,7 +267,6 @@ use crate::inbound::ConfigError;
 use crate::key;
 use crate::outbox::Outboxes;
 use crate::peers::{instance_of, KeyFrom, Machine, PeerLink, Sessions};
-use crate::queues::Queues;
 use crate::router::{payload_text, within, RouterError, Standing};
 use crate::values::{self, Planned, PublishedValues, Writing};
 use slot::{Door, Full, KeyLease};
@@ -277,9 +275,11 @@ mod follow;
 mod queue;
 mod reader;
 mod staging;
+mod stores;
 
 pub use follow::{FOLLOW_PAGE, FOLLOW_WINDOW, JOURNAL_ORIGIN_TYPE};
 pub use queue::{QUEUE_PAGE, QUEUE_WINDOW};
+pub use stores::{KeptIn, PoolStores, StorePart};
 
 /// The most saved sessions one call of [`Pool::due`] loads, and how many sessions the first read
 /// of the store's index of what comes due lists ([`Pool::listed_due`]).
@@ -510,19 +510,15 @@ pub enum PoolConfigError {
     },
     /// A session's router could not be built from the machine.
     Router(ConfigError),
-    /// The machine is bound to an open machine (docs/adr/0113), whose members the pool keeps in
-    /// its store and lets go when their leases end: it is pooled by [`Pool::with_members`].
-    NoMembers { machine: String },
-    /// The machine is bound to a keyed pool over the store (docs/adr/0182, D1), whose queues the
-    /// pool appends to and reads in its store: it is pooled by [`Pool::over_store`].
-    NoQueues { machine: String },
+    /// The machine needs its store to keep `parts` beside its sessions, all it needs and was not
+    /// given ([`StorePart::needed_by`]).
+    Missing {
+        machine: String,
+        parts: Vec<StorePart>,
+    },
     /// The store the pool was given is not the one the pools of the process bound over the store
     /// joined, or did not answer its identity (docs/adr/0182, D1), for `reason`.
     StoreNotJoined { machine: String, reason: String },
-    /// The machine's sessions publish values to subscribers (docs/adr/0152, D1), whose
-    /// changelogs the pool keeps in its store beside its members' subscriptions: it is pooled by
-    /// [`Pool::publishing`].
-    NoValues { machine: String },
 }
 
 /// What went wrong that only the host can act on. None of it reaches a
@@ -600,7 +596,7 @@ pub enum PoolError {
     /// An envelope for `key` that is not a request, dropped for the position of the journals the
     /// machine follows it carries in the field `sessions.position_from` names (docs/adr/0116,
     /// D5), for `reason`: it is no position, it is above the journal's horizon, which no answer
-    /// told, or the pool reads no journal. A request is answered with a failure status instead.
+    /// told. A request is answered with a failure status instead.
     Unpositioned {
         key: String,
         event: String,
@@ -1200,15 +1196,6 @@ impl<M, T, E> Slot<M, T, E> {
     }
 }
 
-/// The stores a pool is built over: the one its sessions are kept in, and the same store as the
-/// one that keeps members and as the one that keeps the changelogs of published values, when it
-/// does.
-type Stores = (
-    Arc<dyn SessionStore>,
-    Option<Arc<dyn MembershipStore>>,
-    Option<Arc<dyn PublishingStore>>,
-);
-
 /// A session in memory.
 struct Live<M, T, E> {
     machine: M,
@@ -1634,8 +1621,9 @@ where
     renewing: sync::Mutex<()>,
     /// Where each pass that ended at a store that was away goes on.
     left_off: Mutex<LeftOff>,
-    /// The store the journals the machine follows are read from
-    /// ([`Pool::follow_from`], docs/adr/0114, D4), and what its reader holds.
+    /// The store the journals the machine follows are read from ([`KeptIn::journal`],
+    /// docs/adr/0114, D4), and what its reader holds; `None` for a machine that follows none and
+    /// is asked at no position of one.
     journal: Option<Arc<dyn JournalStore>>,
     reader: sync::Mutex<reader::Reader<follow::Entry>>,
     /// The reader's mark as the store last kept it (docs/adr/0116, D5): every entry at or below it
@@ -1645,7 +1633,7 @@ where
     /// The envelopes that wait for the reader, each by the position it carries and the key of
     /// its session, which [`Pool::follow`] answers once the mark passed the position.
     awaiting: sync::Mutex<BTreeSet<(u64, String)>>,
-    /// The queues of the machine's store bindings (docs/adr/0182; [`Pool::over_store`]); `None`
+    /// The queues of the machine's store bindings (docs/adr/0182; [`KeptIn::queues`]); `None`
     /// for a machine bound over no store.
     queue_side: Option<queue::QueueSide>,
 }
@@ -1656,229 +1644,47 @@ where
     T: Transport + 'static,
     E: Environment + Clone + 'static,
 {
-    /// A pool of the sessions of `machine`, whose deployment declares
-    /// `sessions:`, built by `factory`, kept in `store`, sending through
-    /// `transport` and reading the clock and drawing ids from `environment`.
-    /// Each session's checkpoint is written to `store` under the key's lease,
-    /// through a committer of the pool's own over `store` (docs/adr/0109,
-    /// D15), whose leader waits `sessions.commit_delay_us` before it takes a
-    /// batch.
+    /// A pool of the sessions of `machine`, whose deployment declares `sessions:`, built by
+    /// `factory`, kept in `stores`, sending through `transport` and reading the clock and drawing
+    /// ids from `environment`. Each session's checkpoint is written under the key's lease, through
+    /// a committer of the pool's own (docs/adr/0109, D15), whose leader waits
+    /// `sessions.commit_delay_us` before it takes a batch. What the pool, its committer and its
+    /// durable clients' outboxes do is reported to `metrics` (D16); a host that reads none gives
+    /// `sce_rust_metrics::none()`.
+    ///
+    /// `stores` is one store, named as each part of it the host gives the pool
+    /// ([`PoolStores::of`]). Any of the parts go together, since one write keeps what a session
+    /// made of each; a machine that needs a part it was not given is refused with all it lacks
+    /// ([`PoolConfigError::Missing`]), and a part its table states nothing of is left alone.
     pub fn new(
         machine: Machine,
         config: PoolConfig,
         factory: F,
-        store: Arc<dyn SessionStore>,
-        transport: T,
-        environment: E,
-    ) -> Result<Self, PoolConfigError> {
-        Self::observed(
-            machine,
-            config,
-            factory,
-            store,
-            transport,
-            environment,
-            sce_rust_metrics::none(),
-        )
-    }
-
-    /// [`Self::new`], reporting what the pool, its committer and its
-    /// durable clients' outboxes do to `metrics` (docs/adr/0109, D16).
-    ///
-    /// Refused for a machine bound to an open machine, whose members the pool keeps:
-    /// [`Self::with_members`] pools it.
-    pub fn observed(
-        machine: Machine,
-        config: PoolConfig,
-        factory: F,
-        store: Arc<dyn SessionStore>,
+        stores: impl Into<PoolStores>,
         transport: T,
         environment: E,
         metrics: Arc<dyn Metrics>,
     ) -> Result<Self, PoolConfigError> {
-        if !machine.open_peers.is_empty() {
-            return Err(PoolConfigError::NoMembers {
-                machine: machine.name.to_string(),
-            });
-        }
-        refuse_store_bindings(&machine)?;
-        Self::assemble(
-            machine,
-            config,
-            factory,
-            (store, None, None),
-            transport,
-            environment,
-            metrics,
-        )
-    }
-
-    /// [`Self::new`] for a machine that may be bound to open machines (docs/adr/0113): their
-    /// members are kept in `store`, the one the sessions are kept in, so that a write made under
-    /// an incarnation is judged in its own transaction (D5), and the pool lets go of what its
-    /// sessions hold of a member whose lease ended ([`Self::end_members`]).
-    pub fn with_members(
-        machine: Machine,
-        config: PoolConfig,
-        factory: F,
-        store: Arc<dyn MembershipStore>,
-        transport: T,
-        environment: E,
-    ) -> Result<Self, PoolConfigError> {
-        Self::observed_with_members(
-            machine,
-            config,
-            factory,
-            store,
-            transport,
-            environment,
-            sce_rust_metrics::none(),
-        )
-    }
-
-    /// [`Self::with_members`], reporting to `metrics` as [`Self::observed`] does.
-    pub fn observed_with_members(
-        machine: Machine,
-        config: PoolConfig,
-        factory: F,
-        store: Arc<dyn MembershipStore>,
-        transport: T,
-        environment: E,
-        metrics: Arc<dyn Metrics>,
-    ) -> Result<Self, PoolConfigError> {
-        refuse_store_bindings(&machine)?;
-        let sessions: Arc<dyn SessionStore> = store.clone();
-        Self::assemble(
-            machine,
-            config,
-            factory,
-            (sessions, Some(store), None),
-            transport,
-            environment,
-            metrics,
-        )
-    }
-
-    /// [`Self::with_members`] for a machine whose sessions publish values to the instances of
-    /// the open machines it is bound to (docs/adr/0152): each value's changelog is kept in
-    /// `store`, the one the sessions, their members and the members' subscriptions are kept in,
-    /// and written by the write that keeps the checkpoint that made it (D2). The server that
-    /// answers the subscribers reads them from [`Self::values`].
-    pub fn publishing(
-        machine: Machine,
-        config: PoolConfig,
-        factory: F,
-        store: Arc<dyn PublishingStore>,
-        transport: T,
-        environment: E,
-    ) -> Result<Self, PoolConfigError> {
-        Self::observed_publishing(
-            machine,
-            config,
-            factory,
-            store,
-            transport,
-            environment,
-            sce_rust_metrics::none(),
-        )
-    }
-
-    /// [`Self::publishing`], reporting to `metrics` as [`Self::observed`] does.
-    pub fn observed_publishing(
-        machine: Machine,
-        config: PoolConfig,
-        factory: F,
-        store: Arc<dyn PublishingStore>,
-        transport: T,
-        environment: E,
-        metrics: Arc<dyn Metrics>,
-    ) -> Result<Self, PoolConfigError> {
-        let sessions: Arc<dyn SessionStore> = store.clone();
-        let members: Arc<dyn MembershipStore> = store.clone();
-        Self::assemble(
-            machine,
-            config,
-            factory,
-            (sessions, Some(members), Some(store)),
-            transport,
-            environment,
-            metrics,
-        )
-    }
-
-    /// [`Self::observed`] for a machine bound to keyed pools over the store (docs/adr/0182, D1),
-    /// its sessions kept in `store`, which keeps the queues of those bindings too: what a session
-    /// sends a peer bound over the store is appended to the queue of the two by the write that
-    /// keeps the checkpoint that sent it (D2), and [`Self::read_queues`] hands each session what
-    /// its peers' sessions queued for it (D3). `queues` is what the pools of the process bound
-    /// over one store share ([`Queues`]): a store whose identity is not the one they joined is
-    /// refused, as one that does not answer it is.
-    ///
-    /// Refused for a machine bound to an open machine, as [`Self::observed`] refuses one.
-    #[allow(clippy::too_many_arguments)]
-    pub fn over_store(
-        machine: Machine,
-        config: PoolConfig,
-        factory: F,
-        store: Arc<dyn QueueStore>,
-        queues: Arc<Queues>,
-        transport: T,
-        environment: E,
-        metrics: Arc<dyn Metrics>,
-    ) -> Result<Self, PoolConfigError> {
-        if !machine.open_peers.is_empty() {
-            return Err(PoolConfigError::NoMembers {
-                machine: machine.name.to_string(),
-            });
-        }
-        queue::join(&*store, &queues).map_err(|reason| PoolConfigError::StoreNotJoined {
-            machine: machine.name.to_string(),
-            reason,
-        })?;
-        let sessions: Arc<dyn SessionStore> = store.clone();
-        let mut pool = Self::assemble(
-            machine,
-            config,
-            factory,
-            (sessions, None, None),
-            transport,
-            environment,
-            metrics,
-        )?;
-        pool.queue_side = Some(queue::QueueSide {
-            store,
-            queues,
-            readers: sync::Mutex::new(BTreeMap::new()),
-        });
-        Ok(pool)
-    }
-
-    /// The pool of `machine` over `stores`: the store its sessions are kept in, and the same
-    /// store as the one that keeps members, and as the one that keeps the changelogs of the
-    /// values its sessions publish, when it does.
-    fn assemble(
-        machine: Machine,
-        config: PoolConfig,
-        factory: F,
-        stores: Stores,
-        transport: T,
-        environment: E,
-        metrics: Arc<dyn Metrics>,
-    ) -> Result<Self, PoolConfigError> {
-        let (store, members, published) = stores;
         let Some(sessions) = machine.sessions else {
             return Err(PoolConfigError::NotPooled {
                 machine: machine.name.to_string(),
             });
         };
-        // docs/adr/0152, D2: a value's changelog is written with the checkpoint of its session,
-        // in a store that keeps both; one the pool cannot write would leave its subscribers
-        // owed nothing.
-        if !sessions.subscribable.is_empty() && published.is_none() {
-            return Err(PoolConfigError::NoValues {
+        let stores: PoolStores = stores.into();
+        let parts = stores.missing_for(&machine);
+        if !parts.is_empty() {
+            return Err(PoolConfigError::Missing {
                 machine: machine.name.to_string(),
+                parts,
             });
         }
+        let PoolStores {
+            sessions: store,
+            members,
+            values,
+            queues,
+            journal,
+        } = stores.for_machine(&machine);
         // docs/adr/0114, D2: a store whose handle keeps a named machine's
         // sessions keeps this machine's, or another's would be written.
         if !store.machine().is_empty() && store.machine() != machine.name {
@@ -1894,6 +1700,12 @@ where
             });
         }
         machine.router().map_err(PoolConfigError::Router)?;
+        if let Some((store, queues)) = &queues {
+            queue::join(&**store, queues).map_err(|reason| PoolConfigError::StoreNotJoined {
+                machine: machine.name.to_string(),
+                reason,
+            })?;
+        }
         let committer = Arc::new(Committer::observed(
             Arc::clone(&store),
             Duration::from_micros(sessions.commit_delay_us),
@@ -1924,12 +1736,16 @@ where
             renewing: sync::Mutex::new(()),
             extents: staging::Extents::SHARED,
             left_off: Mutex::new(LeftOff::default()),
-            journal: None,
+            journal,
             reader: sync::Mutex::new(reader::Reader::new()),
             read_mark: sync::AtomicU64::new(0),
             awaiting: sync::Mutex::new(BTreeSet::new()),
-            queue_side: None,
-            values: published.map(|store| Arc::new(PublishedValues::new(store))),
+            queue_side: queues.map(|(store, queues)| queue::QueueSide {
+                store,
+                queues,
+                readers: sync::Mutex::new(BTreeMap::new()),
+            }),
+            values: values.map(|store| Arc::new(PublishedValues::new(store))),
         })
     }
 
@@ -1968,7 +1784,7 @@ where
 
     /// The changelogs of the values the sessions publish (docs/adr/0152, D2), which the server
     /// that answers their subscribers reads and is woken by (`HttpsServer::keep_subscriptions`);
-    /// `None` for a pool that was not built by [`Self::publishing`].
+    /// `None` for a pool whose sessions publish none.
     pub fn values(&self) -> Option<&Arc<PublishedValues>> {
         self.values.as_ref()
     }
@@ -3112,9 +2928,11 @@ where
     /// The position of the journals the machine follows that `envelope` carries in the field
     /// `sessions.position_from` names (docs/adr/0116, D5): `None` for a pool that names none, or
     /// an envelope whose data has no such field or holds `null` in it; or why it carries none the
-    /// pool can read.
-    fn position_of(&self, envelope: &Envelope<'_>) -> Result<Option<u64>, String> {
-        let Some(field) = self.sessions.position_from else {
+    /// pool can read. A machine that names one is pooled with the journal it is a position of
+    /// ([`StorePart::Journal`]).
+    fn position_of(&self, envelope: &Envelope<'_>) -> Result<Option<AskedAt<'_>>, String> {
+        let (Some(field), Some(journal)) = (self.sessions.position_from, self.journal.as_deref())
+        else {
             return Ok(None);
         };
         let text = payload_text(envelope).map_err(|codec| {
@@ -3123,25 +2941,21 @@ where
         if text.is_empty() {
             return Ok(None);
         }
-        position_in(&text, field)
+        let position = position_in(&text, field)?;
+        Ok(position.map(|position| AskedAt { position, journal }))
     }
 
-    /// What an envelope that carries `position` of the journals the machine follows waits for
+    /// What an envelope asked at `asked`, a position of the journals the machine follows, waits for
     /// (docs/adr/0116, D5): nothing when it carries none, or one the reader's mark has passed; the
     /// position, when it is at or below the journal's horizon, which the reader reaches. Refused
     /// when it is above the horizon: nothing at or below the horizon can still become visible, so
     /// a position above it was told by no answer, and the reader would never pass it; and when the
-    /// pool reads no journal (`Pool::follow_from`), or the store did not answer its horizon.
-    fn waits_for(&self, position: Option<u64>) -> Result<Option<u64>, Refusal> {
-        let Some(position) = position.filter(|position| *position > self.read_mark()) else {
+    /// store did not answer its horizon.
+    fn waits_for(&self, asked: Option<AskedAt<'_>>) -> Result<Option<u64>, Refusal> {
+        let Some(AskedAt { position, journal }) =
+            asked.filter(|asked| asked.position > self.read_mark())
+        else {
             return Ok(None);
-        };
-        let Some(journal) = &self.journal else {
-            return Err(Refusal::new(
-                RpcStatus::InternalError,
-                "the pool reads no journal (`Pool::follow_from`), so it passes no position of one"
-                    .to_string(),
-            ));
         };
         // The horizon, which every read answers: past the last position there is, no entry.
         match journal.after(u64::MAX, 0) {
@@ -5721,6 +5535,13 @@ fn remove_slot<M, T, E>(table: &mut Table<M, T, E>, slot: &Slot<M, T, E>) {
 /// The most characters of what is no position a refusal quotes it in: twice those of the last one.
 const QUOTED_DIGITS: usize = 40;
 
+/// What an envelope is asked at (docs/adr/0116, D5): a position of the journals its receiver
+/// follows, and the store that keeps them.
+struct AskedAt<'a> {
+    position: u64,
+    journal: &'a dyn JournalStore,
+}
+
 /// The position of a journal the field `field` of `text`, a JSON object, holds
 /// (docs/adr/0116, D5): `None` when it has no such field or holds `null` in it; refused when it
 /// holds anything but an unsigned integer that fits a position. The field is a `uint64`, which a
@@ -5766,22 +5587,6 @@ fn enqueues_of(outgoing: &[checkpoint::Append]) -> Vec<Enqueue<'_>> {
             envelope: FactData::Bytes(&outgoing.envelope),
         })
         .collect()
-}
-
-/// Refuse `machine` when it is bound to a keyed pool over the store, which only
-/// [`Pool::over_store`] pools (docs/adr/0182, D1): what its sessions send such a peer is appended
-/// to a queue of the pool's store, and nothing else would append it.
-fn refuse_store_bindings(machine: &Machine) -> Result<(), PoolConfigError> {
-    if machine
-        .peers
-        .iter()
-        .any(|peer| matches!(peer.link, PeerLink::Store { .. }))
-    {
-        return Err(PoolConfigError::NoQueues {
-            machine: machine.name.to_string(),
-        });
-    }
-    Ok(())
 }
 
 /// The request `envelope` is, if it is one.
@@ -5876,6 +5681,7 @@ mod tests {
     mod carrying;
     mod dropping;
     mod exchanges;
+    mod failing;
     mod following;
     mod journal;
     mod keeping;
@@ -5888,6 +5694,7 @@ mod tests {
     mod revoking;
     mod stopping;
     mod taking;
+    mod together;
     mod unsaved;
     mod unwritten;
 
@@ -6520,7 +6327,7 @@ mod tests {
     /// A pool of [`ROOMS`] as [`pool`] makes one, kept in `store`.
     fn pool_over(
         owner: &str,
-        store: Arc<dyn SessionStore>,
+        store: Arc<impl SessionStore + 'static>,
         clock: &Clock,
         probe: &Arc<Probe>,
     ) -> (Pool<Rooms, Wire, Clock>, Wire) {
@@ -6532,7 +6339,7 @@ mod tests {
     fn pool_of(
         machine: Machine,
         owner: &str,
-        store: Arc<dyn SessionStore>,
+        store: Arc<impl SessionStore + 'static>,
         clock: &Clock,
         probe: &Arc<Probe>,
     ) -> (Pool<Rooms, Wire, Clock>, Wire) {
@@ -6543,7 +6350,7 @@ mod tests {
     fn pool_with(
         machine: Machine,
         owner: &str,
-        store: Arc<dyn SessionStore>,
+        store: Arc<impl SessionStore + 'static>,
         clock: &Clock,
         probe: &Arc<Probe>,
         wire: Wire,
@@ -6558,9 +6365,10 @@ mod tests {
             Rooms {
                 probe: Arc::clone(probe),
             },
-            store,
+            PoolStores::of(store),
             wire.clone(),
             clock.clone(),
+            sce_rust_metrics::none(),
         )
         .unwrap_or_else(|error| panic!("a pooled machine: {error:?}"));
         pool.peer_ready("client");
@@ -6617,17 +6425,18 @@ mod tests {
     /// number of 32 bits.
     const PUBLISHING: Machine = Machine {
         sessions: Some(Sessions {
-            subscribable: &[crate::peers::Subscribable {
-                value: "members",
-                audience: &["client"],
-                tombstones: 4,
-                tombstone_retention_ms: 60_000,
-                record: r#"{"uint":32}"#,
-            }],
+            subscribable: PUBLISHED,
             ..ROOMS_SESSIONS
         }),
         ..ROOMS
     };
+    const PUBLISHED: &[crate::peers::Subscribable] = &[crate::peers::Subscribable {
+        value: "members",
+        audience: &["client"],
+        tombstones: 4,
+        tombstone_retention_ms: 60_000,
+        record: r#"{"uint":32}"#,
+    }];
 
     /// docs/adr/0152, D2: a machine whose sessions publish values is pooled only where their
     /// changelogs are kept, and refused by name elsewhere. Red if `Pool::new` builds a pool that
@@ -6645,13 +6454,19 @@ mod tests {
             Rooms {
                 probe: Arc::clone(&probe),
             },
-            Arc::new(store),
+            PoolStores::of(Arc::new(store)),
             Wire::default(),
             clock,
+            sce_rust_metrics::none(),
         );
         match built {
-            Err(PoolConfigError::NoValues { machine }) => assert_eq!(machine, "rooms"),
-            Err(other) => panic!("expected NoValues, got {other:?}"),
+            Err(PoolConfigError::Missing { machine, parts }) => {
+                assert_eq!(
+                    (machine.as_str(), parts),
+                    ("rooms", vec![StorePart::Values])
+                );
+            }
+            Err(other) => panic!("expected the values missing, got {other:?}"),
             Ok(_) => panic!("a publishing machine pooled where its values are not kept"),
         }
     }
@@ -6666,7 +6481,7 @@ mod tests {
     fn a_publishing_pool_writes_each_value_with_the_checkpoint_that_made_it() {
         use sce_rust_session_store::{Cursor, Owed};
         let (store, clock, probe) = (MemoryStore::new(), Clock::new(), Arc::new(Probe::default()));
-        let pool = Pool::publishing(
+        let pool = Pool::new(
             PUBLISHING,
             PoolConfig {
                 owner: "p1".to_string(),
@@ -6676,9 +6491,10 @@ mod tests {
             Rooms {
                 probe: Arc::clone(&probe),
             },
-            Arc::new(store.clone()),
+            PoolStores::of(Arc::new(store.clone())).members().values(),
             Wire::default(),
             clock.clone(),
+            sce_rust_metrics::none(),
         )
         .unwrap_or_else(|error| panic!("a publishing pool: {error:?}"));
         pool.peer_ready("client");
@@ -6953,14 +6769,7 @@ mod tests {
         let (clock, probe) = (Clock::new(), Arc::new(Probe::default()));
         let wire = Wire::default();
         let store = Arc::new(Committing::over(MemoryStore::new(), &wire));
-        let (pool, wire) = pool_with(
-            ROOMS,
-            "p1",
-            Arc::clone(&store) as Arc<dyn SessionStore>,
-            &clock,
-            &probe,
-            wire,
-        );
+        let (pool, wire) = pool_with(ROOMS, "p1", Arc::clone(&store), &clock, &probe, wire);
         let pool = Arc::new(pool);
         let runs: Vec<_> = (0..KEYS)
             .map(|n| {
@@ -7403,7 +7212,7 @@ mod tests {
     #[test]
     fn a_session_listed_by_an_entry_apart_from_its_key_is_woken_by_its_key() {
         let (inner, clock, probe) = (MemoryStore::new(), Clock::new(), Arc::new(Probe::default()));
-        let store: Arc<dyn SessionStore> = Arc::new(IndexedApart {
+        let store = Arc::new(IndexedApart {
             inner: inner.clone(),
         });
         let (pool, wire) = pool_over("p1", store, &clock, &probe);
@@ -7517,7 +7326,7 @@ mod tests {
             inner: MemoryStore::new(),
             armed: AtomicBool::new(false),
         });
-        let shared: Arc<dyn SessionStore> = Arc::clone(&store) as Arc<dyn SessionStore>;
+        let shared = Arc::clone(&store);
         let (first, first_wire) = pool_over("p1", Arc::clone(&shared), &clock, &probe);
         deliver(
             &first,
@@ -8116,7 +7925,7 @@ mod tests {
             failing: AtomicBool::new(true),
             ..Flaky::default()
         });
-        let shared: Arc<dyn SessionStore> = Arc::clone(&store) as Arc<dyn SessionStore>;
+        let shared = Arc::clone(&store);
         let (pool, wire) = pool_over("p1", shared, &clock, &probe);
 
         deliver(&pool, join("r1", 1));
@@ -8164,7 +7973,7 @@ mod tests {
             failing: AtomicBool::new(true),
             ..Flaky::default()
         });
-        let shared: Arc<dyn SessionStore> = Arc::clone(&store) as Arc<dyn SessionStore>;
+        let shared = Arc::clone(&store);
         let (pool, wire) = pool_over("p1", shared, &clock, &probe);
 
         let (key, first) = pool.receive_with_receipt("client", join("r1", 1));
@@ -8697,12 +8506,7 @@ mod tests {
             inner: MemoryStore::new(),
             pool: Mutex::new(None),
         });
-        let (pool, _wire) = pool_over(
-            "p1",
-            Arc::clone(&store) as Arc<dyn SessionStore>,
-            &clock,
-            &probe,
-        );
+        let (pool, _wire) = pool_over("p1", Arc::clone(&store), &clock, &probe);
         deliver(
             &pool,
             from_client("remind", r#"{"room":"r1","after_ms":5000}"#, 1, false),
@@ -8726,7 +8530,7 @@ mod tests {
 
     #[test]
     fn a_machine_not_pooled_or_a_renewal_not_below_the_lease_is_refused() {
-        let store: Arc<dyn SessionStore> = Arc::new(MemoryStore::new());
+        let store = Arc::new(MemoryStore::new());
         let config = PoolConfig {
             owner: "p1".to_string(),
             lease_ttl_ms: 1_000,
@@ -8739,9 +8543,10 @@ mod tests {
                 Rooms {
                     probe: Arc::new(Probe::default()),
                 },
-                Arc::clone(&store),
+                PoolStores::of(Arc::clone(&store)),
                 Wire::default(),
                 Clock::new(),
+                sce_rust_metrics::none(),
             )
             .err()
         };
@@ -8780,13 +8585,13 @@ mod tests {
     fn pool_recorded(
         machine: Machine,
         owner: &str,
-        store: Arc<dyn SessionStore>,
+        store: Arc<impl SessionStore + 'static>,
         clock: &Clock,
         probe: &Arc<Probe>,
     ) -> (Pool<Rooms, Wire, Clock>, Wire, Arc<Recording>) {
         let recording = Arc::new(Recording::new());
         let wire = Wire::default();
-        let pool = Pool::observed(
+        let pool = Pool::new(
             machine,
             PoolConfig {
                 owner: owner.to_string(),
@@ -8796,7 +8601,7 @@ mod tests {
             Rooms {
                 probe: Arc::clone(probe),
             },
-            store,
+            PoolStores::of(store),
             wire.clone(),
             clock.clone(),
             Arc::clone(&recording) as Arc<dyn Metrics>,
@@ -9049,13 +8854,8 @@ mod tests {
             inner: MemoryStore::new(),
             failing: AtomicBool::new(false),
         });
-        let (pool, wire, recording) = pool_recorded(
-            ROOMS,
-            "p1",
-            Arc::clone(&store) as Arc<dyn SessionStore>,
-            &clock,
-            &probe,
-        );
+        let (pool, wire, recording) =
+            pool_recorded(ROOMS, "p1", Arc::clone(&store), &clock, &probe);
         assert_eq!(
             pool.health(),
             Health {
@@ -9159,7 +8959,7 @@ mod tests {
         probe: &Arc<Probe>,
     ) -> (Pool<Rooms, Wire, Clock>, Wire) {
         let wire = Wire::default();
-        let pool = Pool::with_members(
+        let pool = Pool::new(
             OPEN_ROOMS,
             PoolConfig {
                 owner: "p1".to_string(),
@@ -9169,9 +8969,10 @@ mod tests {
             Rooms {
                 probe: Arc::clone(probe),
             },
-            Arc::new(store.clone()),
+            PoolStores::of(Arc::new(store.clone())).members(),
             wire.clone(),
             clock.clone(),
+            sce_rust_metrics::none(),
         )
         .unwrap_or_else(|error| panic!("a pooled machine: {error:?}"));
         pool.peer_ready("client");
@@ -9858,34 +9659,9 @@ mod tests {
     /// A pool whose machine is bound to an open machine, over a store of which one kind of call
     /// fails while the others are answered.
     mod half_down {
+        use super::failing::HalfDown;
         use super::*;
-        use sce_rust_session_store::{
-            Address, Admission, Appended, Changelog, Cursor, Ended, Exchange, Expiry, Join, Joined,
-            Membership, Named, Note, Outbox, Owed, Owing, PersonKey, Renewal, Revocation,
-            RevokedMember, Subscribing, Subscription, SubscriptionStore, Terms,
-        };
-
-        /// A store that answers every call as `inner` does but the reading of a membership while
-        /// `unread` is set, the save of a session while `unsaved` is, its removal while
-        /// `unremoved` is, the giving back of a lease while `unreleased` is, the sweep of members
-        /// while `unswept` is and the reading of a changelog while `unlisted` is, each of which
-        /// then fails as a medium that is down fails it. What `swept` holds is done to `inner`
-        /// once, after a sweep's write and before the sweep answers, as another process or another
-        /// thread does something then.
-        #[derive(Default)]
-        pub(super) struct HalfDown {
-            pub(super) inner: MemoryStore,
-            pub(super) unread: AtomicBool,
-            pub(super) unsaved: AtomicBool,
-            pub(super) unremoved: AtomicBool,
-            pub(super) unreleased: AtomicBool,
-            pub(super) unswept: AtomicBool,
-            pub(super) swept: Mutex<Option<Meanwhile>>,
-            pub(super) unlisted: AtomicBool,
-        }
-
-        /// What is done to a store while a call of it goes on.
-        type Meanwhile = Box<dyn FnOnce(&MemoryStore) + Send>;
+        use sce_rust_session_store::{Cursor, Owed};
 
         /// A pool of [`OPEN_ROOMS`] over `store`, which keeps the members of `phone` too.
         pub(super) fn open_pool_over(
@@ -9893,7 +9669,7 @@ mod tests {
             clock: &Clock,
             probe: &Arc<Probe>,
         ) -> Pool<Rooms, Wire, Clock> {
-            let pool = Pool::with_members(
+            let pool = Pool::new(
                 OPEN_ROOMS,
                 PoolConfig {
                     owner: "p1".to_string(),
@@ -9903,285 +9679,14 @@ mod tests {
                 Rooms {
                     probe: Arc::clone(probe),
                 },
-                Arc::clone(store) as Arc<dyn MembershipStore>,
+                PoolStores::of(Arc::clone(store)).members(),
                 Wire::default(),
                 clock.clone(),
+                sce_rust_metrics::none(),
             )
             .unwrap_or_else(|error| panic!("a pooled machine: {error:?}"));
             pool.peer_ready("client");
             pool
-        }
-
-        impl SessionStore for HalfDown {
-            fn machine(&self) -> &str {
-                self.inner.machine()
-            }
-
-            fn get(&self, key: &str) -> Result<Option<Stored>, Failure> {
-                self.inner.get(key)
-            }
-
-            fn write(&self, key: &str, write: &Write<'_>) -> Result<Written, WriteError> {
-                let fails = match write.change {
-                    Change::Keep { .. } => &self.unsaved,
-                    Change::Remove => &self.unremoved,
-                };
-                if fails.load(Ordering::SeqCst) {
-                    return Err(WriteError::Failed(Failure::new("the medium is down")));
-                }
-                self.inner.write(key, write)
-            }
-
-            fn due_before(&self, ms: u64, limit: usize) -> Result<Vec<Due>, Failure> {
-                self.inner.due_before(ms, limit)
-            }
-
-            fn indexed(&self, key: &str) -> String {
-                self.inner.indexed(key)
-            }
-
-            fn key_of(&self, indexed: &str) -> Result<Option<String>, Failure> {
-                self.inner.key_of(indexed)
-            }
-
-            fn indexed_after(
-                &self,
-                after: Option<&str>,
-                limit: usize,
-            ) -> Result<Vec<String>, Failure> {
-                self.inner.indexed_after(after, limit)
-            }
-
-            fn acquire(
-                &self,
-                key: &str,
-                owner: &str,
-                ttl_ms: u64,
-                now_ms: u64,
-            ) -> Result<Lease, AcquireError> {
-                self.inner.acquire(key, owner, ttl_ms, now_ms)
-            }
-
-            fn renew(
-                &self,
-                key: &str,
-                fence: u64,
-                ttl_ms: u64,
-                now_ms: u64,
-            ) -> Result<Lease, LeaseError> {
-                self.inner.renew(key, fence, ttl_ms, now_ms)
-            }
-
-            fn release(&self, key: &str, fence: u64) -> Result<(), LeaseError> {
-                if self.unreleased.load(Ordering::SeqCst) {
-                    return Err(LeaseError::Failed(Failure::new("the medium is down")));
-                }
-                self.inner.release(key, fence)
-            }
-
-            fn append(
-                &self,
-                appends: &[Append<'_>],
-                now_ms: u64,
-            ) -> Result<Vec<Option<Appended>>, Failure> {
-                self.inner.append(appends, now_ms)
-            }
-
-            fn outbox(&self, client: &str) -> Result<Option<Outbox>, Failure> {
-                self.inner.outbox(client)
-            }
-
-            fn open_outbox(
-                &self,
-                client: &str,
-                incarnation: &str,
-                now_ms: u64,
-            ) -> Result<Outbox, Failure> {
-                self.inner.open_outbox(client, incarnation, now_ms)
-            }
-
-            fn acknowledge(
-                &self,
-                client: &str,
-                incarnation: &str,
-                through: u64,
-                now_ms: u64,
-            ) -> Result<u64, Failure> {
-                self.inner.acknowledge(client, incarnation, through, now_ms)
-            }
-
-            fn expire(
-                &self,
-                client: &str,
-                before_ms: u64,
-                limit: usize,
-            ) -> Result<Expiry, Failure> {
-                self.inner.expire(client, before_ms, limit)
-            }
-
-            fn notes(&self, key: &str) -> Result<Vec<Note>, Failure> {
-                self.inner.notes(key)
-            }
-
-            fn outbox_clients_after(
-                &self,
-                after: Option<&str>,
-                limit: usize,
-            ) -> Result<Vec<String>, Failure> {
-                self.inner.outbox_clients_after(after, limit)
-            }
-        }
-
-        impl MembershipStore for HalfDown {
-            fn offer_as(
-                &self,
-                member: &str,
-                join: &Join<'_>,
-                ttl_ms: u64,
-                now_ms: u64,
-            ) -> Result<Joined, Failure> {
-                self.inner.offer_as(member, join, ttl_ms, now_ms)
-            }
-
-            fn admit_as(
-                &self,
-                member: &str,
-                exchange: &Exchange<'_>,
-                terms: Terms,
-                now_ms: u64,
-            ) -> Result<Admission, Failure> {
-                self.inner.admit_as(member, exchange, terms, now_ms)
-            }
-
-            fn membership(&self, member: &str) -> Result<Membership, Failure> {
-                if self.unread.load(Ordering::SeqCst) {
-                    return Err(Failure::new("the medium is down"));
-                }
-                self.inner.membership(member)
-            }
-
-            fn end_expired(&self, before_ms: u64, limit: usize) -> Result<Vec<Ended>, Failure> {
-                if self.unswept.load(Ordering::SeqCst) {
-                    return Err(Failure::new("the medium is down"));
-                }
-                let ended = self.inner.end_expired(before_ms, limit)?;
-                if let Some(meanwhile) = lock(&self.swept).take() {
-                    meanwhile(&self.inner);
-                }
-                Ok(ended)
-            }
-
-            fn end_revoked(
-                &self,
-                revocation: Revocation<'_>,
-            ) -> Result<Vec<RevokedMember>, Failure> {
-                self.inner.end_revoked(revocation)
-            }
-
-            fn renew_delegation(
-                &self,
-                member: &str,
-                incarnation: u64,
-                person: PersonKey<'_>,
-                until_ms: u64,
-                now_ms: u64,
-            ) -> Result<Renewal, Failure> {
-                self.inner
-                    .renew_delegation(member, incarnation, person, until_ms, now_ms)
-            }
-
-            fn delegated_after(
-                &self,
-                after: Option<&str>,
-                limit: usize,
-            ) -> Result<Vec<String>, Failure> {
-                self.inner.delegated_after(after, limit)
-            }
-
-            fn reseal_delegation(
-                &self,
-                member: &str,
-                incarnation: u64,
-                held: &[u8],
-                sealed: &[u8],
-            ) -> Result<bool, Failure> {
-                self.inner
-                    .reseal_delegation(member, incarnation, held, sealed)
-            }
-
-            fn member_entry(&self, member: &str) -> String {
-                self.inner.member_entry(member)
-            }
-
-            fn credential_entry(&self, credential: &str) -> String {
-                self.inner.credential_entry(credential)
-            }
-        }
-
-        impl SubscriptionStore for HalfDown {
-            fn subscribe(
-                &self,
-                member: &str,
-                incarnation: u64,
-                number: u64,
-                named: Named<'_>,
-                max_subscriptions: u64,
-                now_ms: u64,
-            ) -> Result<Subscribing, Failure> {
-                self.inner.subscribe(
-                    member,
-                    incarnation,
-                    number,
-                    named,
-                    max_subscriptions,
-                    now_ms,
-                )
-            }
-
-            fn unsubscribe(
-                &self,
-                member: &str,
-                incarnation: u64,
-                number: u64,
-                now_ms: u64,
-            ) -> Result<bool, Failure> {
-                self.inner.unsubscribe(member, incarnation, number, now_ms)
-            }
-
-            fn subscriptions(
-                &self,
-                member: &str,
-                incarnation: u64,
-                now_ms: u64,
-            ) -> Result<Vec<Subscription>, Failure> {
-                self.inner.subscriptions(member, incarnation, now_ms)
-            }
-        }
-
-        impl ValueStore for HalfDown {
-            fn changelog(
-                &self,
-                key: &str,
-                of: Published<'_>,
-            ) -> Result<Option<Changelog>, Failure> {
-                if self.unlisted.load(Ordering::SeqCst) {
-                    return Err(Failure::new("the medium is down"));
-                }
-                self.inner.changelog(key, of)
-            }
-
-            fn owed_together(
-                &self,
-                key: &str,
-                asked: &[(Published<'_>, Cursor<'_>)],
-                limit: usize,
-            ) -> Result<Vec<Option<Owing>>, Failure> {
-                self.inner.owed_together(key, asked, limit)
-            }
-
-            fn held(&self, address: &Address) -> Result<u64, Failure> {
-                self.inner.held(address)
-            }
         }
 
         /// docs/adr/0248, D2 and D4: the first checkpoint this process makes of a session asks the
@@ -10194,7 +9699,7 @@ mod tests {
         fn a_run_ends_at_a_changelog_the_store_was_away_for() {
             let store = Arc::new(HalfDown::default());
             let (clock, probe) = (Clock::new(), Arc::new(Probe::default()));
-            let pool = Pool::publishing(
+            let pool = Pool::new(
                 PUBLISHING,
                 PoolConfig {
                     owner: "p1".to_string(),
@@ -10204,9 +9709,10 @@ mod tests {
                 Rooms {
                     probe: Arc::clone(&probe),
                 },
-                Arc::clone(&store) as Arc<dyn PublishingStore>,
+                PoolStores::of(Arc::clone(&store)).members().values(),
                 Wire::default(),
                 clock.clone(),
+                sce_rust_metrics::none(),
             )
             .unwrap_or_else(|error| panic!("a publishing pool: {error:?}"));
             pool.peer_ready("client");
@@ -10497,7 +10003,7 @@ mod tests {
     }
 
     /// docs/adr/0113, D4: a pool keeps the members of the open machines its machine is bound to,
-    /// so one built without a store of members is refused. Red if `Pool::observed` builds it.
+    /// so one given a store without them is refused. Red if `StorePart::needed_by` leaves them out.
     #[test]
     fn a_machine_bound_to_an_open_machine_is_pooled_only_with_its_members() {
         let refused = Pool::new(
@@ -10510,13 +10016,15 @@ mod tests {
             Rooms {
                 probe: Arc::new(Probe::default()),
             },
-            Arc::new(MemoryStore::new()),
+            PoolStores::of(Arc::new(MemoryStore::new())),
             Wire::default(),
             Clock::new(),
+            sce_rust_metrics::none(),
         );
         assert!(matches!(
             refused,
-            Err(PoolConfigError::NoMembers { machine }) if machine == "rooms"
+            Err(PoolConfigError::Missing { machine, parts })
+                if machine == "rooms" && parts == [StorePart::Members]
         ));
     }
 
@@ -10555,7 +10063,7 @@ mod tests {
         probe: &Arc<Probe>,
     ) -> (Pool<Rooms, Wire, Clock>, Wire) {
         let wire = Wire::default();
-        let pool = Pool::with_members(
+        let pool = Pool::new(
             TRANSPORT_ROOMS,
             PoolConfig {
                 owner: "p1".to_string(),
@@ -10565,9 +10073,10 @@ mod tests {
             Rooms {
                 probe: Arc::clone(probe),
             },
-            Arc::new(store.clone()),
+            PoolStores::of(Arc::new(store.clone())).members(),
             wire.clone(),
             clock.clone(),
+            sce_rust_metrics::none(),
         )
         .unwrap_or_else(|error| panic!("a pooled machine: {error:?}"));
         pool.peer_ready("client");
@@ -11177,12 +10686,8 @@ mod tests {
         /// The pool of the process p1 over `store`, holding r1, whose lease has just come due for
         /// renewal.
         fn r1_due(store: &Arc<Stepped>, clock: &Clock) -> Pool<Rooms, Wire, Clock> {
-            let (pool, _wire) = pool_over(
-                "p1",
-                Arc::clone(store) as Arc<dyn SessionStore>,
-                clock,
-                &Arc::new(Probe::default()),
-            );
+            let (pool, _wire) =
+                pool_over("p1", Arc::clone(store), clock, &Arc::new(Probe::default()));
             deliver(&pool, join("r1", 1));
             clock.advance(RENEW_EVERY_MS);
             pool

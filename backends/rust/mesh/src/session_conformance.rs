@@ -49,7 +49,7 @@ use crate::generated::pattern_kind::PatternKind;
 use crate::generated::payload_codec::PayloadCodec;
 use crate::generated::rpc_status::RpcStatus;
 use crate::peers::Machine;
-use crate::pool::{Pool, PoolConfig, SessionFactory};
+use crate::pool::{Pool, PoolConfig, PoolStores, SessionFactory};
 use crate::router::within;
 
 /// The peer every request of the kit comes from: the subject's deployment
@@ -119,18 +119,18 @@ pub struct KitClock {
 }
 
 impl KitClock {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             now: Arc::new(AtomicU64::new(T0)),
             ids: Arc::new(AtomicU64::new(0)),
         }
     }
 
-    fn advance(&self, ms: u64) {
+    pub(crate) fn advance(&self, ms: u64) {
         self.now.fetch_add(ms, Ordering::SeqCst);
     }
 
-    fn at(&self) -> u64 {
+    pub(crate) fn at(&self) -> u64 {
         self.now.load(Ordering::SeqCst)
     }
 }
@@ -254,9 +254,10 @@ impl<'s, S: Subject + ?Sized> Run<'s, S> {
                 renew_every_ms: LEASE_TTL_MS / 3,
             },
             self.subject.factory(),
-            Arc::clone(&self.store) as Arc<dyn SessionStore>,
+            PoolStores::of(Arc::clone(&self.store)),
             wire.clone(),
             self.clock.clone(),
+            sce_rust_metrics::none(),
         )
         .unwrap_or_else(|error| {
             panic!("the subject's machine is not one a pool serves: {error:?}")
