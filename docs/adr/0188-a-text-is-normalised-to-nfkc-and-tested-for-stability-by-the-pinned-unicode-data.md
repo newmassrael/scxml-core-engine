@@ -135,7 +135,8 @@ decomposition of an assigned code point is assigned code points.
 - **Rust, native and wasm32**: the five operations.
 - **Every other lane and the Interpreter** refuse a call of any of them by name before their emitter is reached, as
   for `matches` and `search` (ADR 0149, "Decided while building step 5", item 9): `codegen/text-facility-not-served`
-  naming the operation, the lane and the lanes that serve it, of exit status 7.
+  naming the operation, the lane and the lanes that serve it, of exit status 7. In a statechart the same is said
+  within `generate/unsupported-feature`, of the same status, as of every expression a lane does not lower.
 - **Where a machine that normalises is generated.** Its refusal on the other lanes was of exit status 4, which no
   tree declines, when this record was written, so such a fixture is not one of
   `sce-build/tests/fixtures/static_datamodel`, which every lane's tree generates. It is one of

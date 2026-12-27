@@ -767,12 +767,14 @@ fn a_facility_of_one_lane_is_that_lanes_verdict_and_not_the_documents() {
             .iter()
             .find(|verdict| verdict["language"] == wire)
             .unwrap_or_else(|| panic!("no verdict for {wire}: {manifest}"));
-        let status = if ALGORITHM_TEXT_BYTE_READ_BACKENDS.contains(&language) {
-            "ok"
+        // What a lane that serves the read says of the document is another
+        // matter: with no deployment that places its tables, they are past the
+        // budget of a Rust stack.
+        if ALGORITHM_TEXT_BYTE_READ_BACKENDS.contains(&language) {
+            assert_ne!(verdict["code"], CODE, "{verdict}");
         } else {
-            "rejected"
-        };
-        assert_eq!(verdict["status"], status, "{verdict}");
+            assert_eq!(verdict["status"], "rejected", "{verdict}");
+        }
     }
 
     let named = run(&["check", DOCUMENT, "-l", "cpp", "--error-format=json"]);

@@ -1,11 +1,11 @@
 # A facility of a text is refused as the lane's own (ADR 0149 D6)
 
-An expression that uses a facility of a text on a lane that does not serve it is refused as
+An expression of an algorithm that uses a facility of a text on a lane that does not serve it is refused as
 `codegen/text-facility-not-served`, of the stage `generate` and of exit status 7. It was
 `expression/unsupported-construct`, of the stage `expression` and of exit status 4, which says that the document is
 wrong on every backend. The facilities are `matches` and `search`, the normal forms of a text and their tests, a byte
-of a text read at an index, and `regexp(t)` of a text that is no literal in an algorithm. What is refused, and on which
-lane, does not change.
+of a text read at an index, and `regexp(t)` of a text that is no literal. What is refused, and on which lane, does not
+change, and nor does the code of an expression of a statechart, `generate/unsupported-feature`.
 
 ## Who it concerns
 

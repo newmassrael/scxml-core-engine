@@ -311,7 +311,7 @@ fn a_lane_that_serves_no_test_of_a_text_refuses_one_by_name() {
             assert!(ok, "rust serves the tests:\n{said}");
         } else {
             assert!(
-                !ok && said.contains("\"code\":\"codegen/text-facility-not-served\"")
+                !ok && said.contains("\"code\":\"generate/unsupported-feature\"")
                     && said.contains("the lanes that serve it are rust")
                     && said.contains("docs/adr/0149, D6"),
                 "{name} refuses search by name:\n{said}"

@@ -385,7 +385,7 @@ fn a_text_is_tested_against_the_regexp_a_place_holds() {
                 assert!(flat.contains(&made), "`{call}` calls `{made}`");
             } else {
                 assert!(
-                    !ok && said.contains("\"code\":\"codegen/text-facility-not-served\"")
+                    !ok && said.contains("\"code\":\"generate/unsupported-feature\"")
                         && said.contains("the lanes that serve it are rust"),
                     "{name} refuses `{call}` by name:\n{said}"
                 );

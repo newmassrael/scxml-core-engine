@@ -455,7 +455,8 @@ Each a reading of the record where it left the form open; none changes what a te
    (D2). A second argument that is no string literal is `expression/unsupported-construct` until step 6 admits a
    value of `regexp[N]`.
 9. **Every lane but Rust refuses the tests by name** before its emitter is reached, the Interpreter's lowering among
-   them, as `codegen/text-facility-not-served` naming the test, the lane and the lanes that serve it (D6). It was
+   them, as `codegen/text-facility-not-served` naming the test, the lane and the lanes that serve it (D6), said within
+   `generate/unsupported-feature` where a statechart holds the expression. In an algorithm it was
    `expression/unsupported-construct` until 2026-12-27, a code of the document's axis (SCE_ERROR_CONTRACT.md
    §10.3.1): a `check` of every lane stopped at the first that refused, and called a sound document unbuildable.
 10. **The tests are the vocabulary's by name**, as `len` and `round` are: `matches` and `search` join the builtins,

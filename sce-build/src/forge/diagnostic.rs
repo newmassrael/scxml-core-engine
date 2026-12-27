@@ -30470,9 +30470,9 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             // scenario builds a print for a lane that holds no printer
             // (docs/adr/0185, D8).
             | CodegenTextCodecNotServed
-            // Raised where an expression is lowered, in a `sce-static`
-            // statechart or an algorithm; no scenario generates one that uses a
-            // facility of a text for a lane without it (docs/adr/0149, D6).
+            // Raised where an expression of an algorithm is lowered, a Forge
+            // document, which holds no provenance; a statechart's refusal of
+            // the same is `generate/unsupported-feature` (docs/adr/0149, D6).
             | CodegenTextFacilityNotServed
             // Raised on an algorithm's statement, a Forge document, which holds
             // no provenance; no scenario generates such an algorithm for C11
