@@ -824,6 +824,8 @@ class BrowserNode {
   #machineTimer = null;
   /** The machine's person is over: what it sends as it is told so goes nowhere. */
   #ending = false;
+  /** Whether the core has the link to its server ready, which a machine that starts later is told. */
+  #ready = false;
   /** What the machine sent its server, oldest first, until the store accepted it. */
   #outgoing = { envelopes: [], sending: false };
   /** The machine's last snapshot, its JSON text, and the listeners of the page's port. */
@@ -1746,6 +1748,8 @@ class BrowserNode {
       }
       default: {
         const { tell, peer, words } = effect;
+        if (tell === "ready") this.#ready = true;
+        else if (tell === "interrupted" || tell === "lost") this.#ready = false;
         return this.#publish(words === undefined ? { tell, peer } : { tell, peer, words });
       }
     }
@@ -1819,6 +1823,8 @@ class BrowserNode {
       return;
     }
     this.#machineStep(() => this.#machine.woken(this.#platform.now()));
+    // The link was told ready to whichever machine ran then, and is told once.
+    if (this.#ready) this.#tellMachine({ tell: "ready", peer: this.#settings.server });
   }
 
   /** The event `name` with `data`, the JSON text of its payload or null, raised by a page. */

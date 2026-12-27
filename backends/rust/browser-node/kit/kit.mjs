@@ -926,7 +926,15 @@ const CASES = [
         await open({ redirect: await comeBack(env, next, { person: "bob" }) });
         await second.seen.until(is("signed_in"), "the word that the next person stands", since);
         await second.snapshots.until((snapshot) => snapshot?.variables.answered === 0, "their own machine", shown);
+        // The link was ready before their machine started, which hears of its interruption all the same.
+        await env.control.answer(503);
+        await second.surface.raise({ name: "look" });
+        await untilUncarried(second, 1);
+        await env.control.proxy(false);
+        await second.snapshots.until((snapshot) => snapshot?.variables.failed === 1, "word of the interruption", shown);
       } finally {
+        await env.control.proxy(true);
+        await env.control.answer(null);
         for (const { node } of pages) await node.close();
       }
     },
@@ -1101,6 +1109,7 @@ const CASES = [
       const instance = unique(env);
       const page = await signedIn(env, instance, { platform: aheadBy(env, () => ahead) });
       try {
+        await page.seen.until(is("ready"), "ready server");
         await env.control.proxy(false);
         await page.seen.until(is("interrupted"), "interruption");
         const mark = page.seen.mark();
@@ -1133,6 +1142,7 @@ const CASES = [
       try {
         const redirect = await comeBack(env, await addressOf(ann), { person: "bob" });
         check(!ann.snapshots.events.includes(null), "the trip of the next one ended whoever stands");
+        await ann.seen.until(is("ready"), "ready server");
         await env.control.proxy(false);
         await ann.seen.until(is("interrupted"), "interruption");
         await ann.surface.raise({ name: "look" });
@@ -1172,7 +1182,7 @@ const CASES = [
       try {
         await page.seen.until(is("joined"), "a join for nobody");
         await page.surface.raise({ name: "look" });
-        await page.snapshots.until((snapshot) => snapshot.variables.answered === 1, "answer to nobody");
+        await page.snapshots.until((snapshot) => snapshot?.variables.answered === 1, "answer to nobody");
         const ann = await signedIn(env, instance, { person: "ann", from: page });
         check(page.seen.events.some(is("fenced")), "the end of the machine before is not told");
         check(!page.seen.events.some(is("person_ended")), "a person ended where nobody stood");

@@ -20,7 +20,8 @@
 //                              2026-12-27): `nonce`, `code_challenge`, `person` and `ago_ms` have it
 //                              give the code of an address, `reached=0|1` has the server not reach
 //                              it from now on, or again
-//   POST /kit/lose             lose the answer to the next exchange that carries a proof
+//   POST /kit/lose             lose the answer of the next exchange that carries a proof the server
+//                              takes
 //   GET  /kit/server           what the echo server printed when it started
 //   GET  /kit/chain            what the server of the chain printed when it started
 //   POST /kit/result           the page's report, which `result` resolves with
@@ -93,7 +94,7 @@ export async function serveKit({ echo, chain, glue = null, surface = null }) {
   const end = (member) => serverOf(member.split("/")[0]).ask(`end ${member}`);
   /** What the identity provider of the chain's server is asked by `query`, a map of its words. */
   const provider = (query) => {
-    const word = (name) => query.get(name) ?? "";
+    const word = (name) => String(query.get(name) ?? "");
     return servers.chain.ask(
       query.has("reached")
         ? `provider ${word("reached") === "0" ? "away" : "here"}`
@@ -141,8 +142,9 @@ export async function serveKit({ echo, chain, glue = null, surface = null }) {
           headers: request.headers,
         },
         (answer) => {
-          if (lost) {
+          if (proves && losing && answer.statusCode === 200) {
             // The server did what it was asked, and whoever asked is not told.
+            losing = false;
             answer.resume();
             request.socket.destroy();
             return;
@@ -151,11 +153,10 @@ export async function serveKit({ echo, chain, glue = null, surface = null }) {
           answer.pipe(response);
         },
       );
-      let lost = false;
+      let proves = false;
       request.once("data", (chunk) => {
         // A proof is a JSON object, and no envelope begins as one.
-        lost = losing && chunk[0] === 0x7b;
-        if (lost) losing = false;
+        proves = chunk[0] === 0x7b;
       });
       upstream.on("error", () => request.socket.destroy());
       response.on("close", () => upstream.destroy());
