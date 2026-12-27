@@ -275,6 +275,15 @@ judge_mutant() {
 # own, and the reports are printed in the order the runs were named, so the log
 # reads as it did when they ran one after another; the gate fails naming every
 # run that failed, not only the first.
+#
+# Those reports come after the last run has ended, so each run also says at once
+# that it started, and that it ended with what status after how many seconds. A
+# gate that is cut off is then read: the runs it was in are the ones that started
+# and never ended. Before these lines a part cut at its lane's limit held one line
+# of the gate, that it was running: from 2026-11-28 to 2026-12-26 no run of the
+# lane reached a verdict, and none of them says which run of GenMC took the hours.
+# The count of executions beside it is GenMC's own: two runs of one source that
+# explore the same number are what says that GenMC takes them in one fixed order.
 RUN_DIR="$WORK/runs"
 mkdir -p "$RUN_DIR"
 RUN_IDS=()
@@ -313,10 +322,15 @@ start_run() {
     while (( $(jobs -pr | wc -l) >= PARALLEL )); do
         wait -n || true
     done
+    echo "  $id: started (run $RUNS_NAMED)"
     {
         rc=0
+        SECONDS=0
         ( "$@" ) >"$RUN_DIR/$id.out" 2>&1 || rc=$?
         echo "$rc" >"$RUN_DIR/$id.rc"
+        explored="$(sed -n 's/^Number of complete executions explored: \([0-9]*\).*/\1/p' "$WORK/$id.log" 2>/dev/null)" || true
+        said="$(wc -c 2>/dev/null <"$WORK/$id.log")" || said=0
+        echo "  $id: ended with $rc after $SECONDS s${explored:+, $explored execution(s) explored}, $said byte(s) of output"
     } &
 }
 
