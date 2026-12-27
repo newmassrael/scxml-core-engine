@@ -33,7 +33,7 @@ SCE_ENGINE_PROC bool sce_engine_in_final_child(const sce_document_tables_t *tabl
 
 SCE_ENGINE_PROC bool sce_engine_is_in_final_state(const sce_document_tables_t *tables, sce_state_id_t state,
                                                   const sce_state_word_t *configuration) {
-    /* Appendix D's isInFinalState. */
+    /* §scxml-D-isInFinalState */
     switch (sce_tables_kind(tables, state)) {
     case SCE_STATE_KIND_COMPOUND:
         return sce_engine_in_final_child(tables, state, configuration);
