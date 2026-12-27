@@ -59,6 +59,8 @@ mod generation_can_assert_its_output_unchanged;
 mod generation_can_be_planned;
 #[path = "../no_std_doc_preservation.rs"]
 mod no_std_doc_preservation;
+#[path = "../one_generation_judges_each_algorithm_once.rs"]
+mod one_generation_judges_each_algorithm_once;
 #[path = "../one_generation_parses_each_document_once.rs"]
 mod one_generation_parses_each_document_once;
 #[path = "../the_generator_names_no_machine_that_built_it.rs"]

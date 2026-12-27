@@ -54,7 +54,7 @@
 use std::any::{Any, TypeId};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
-use std::fmt::Debug;
+use std::fmt::{Debug, Write};
 use std::hash::Hash;
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -68,6 +68,22 @@ pub type Digest = [u8; 32];
 /// The digest of `bytes`, as a file read is recorded by.
 pub(crate) fn digest(bytes: &[u8]) -> Digest {
     Sha256::digest(bytes).into()
+}
+
+/// The digest of `value` as it renders (`Debug`): the key of a fact about values held in memory,
+/// which no path or text names. Two values that render alike are asked as one, so what a kept fact
+/// is computed from renders every field, and holds no map whose order differs from one to the next.
+pub(crate) fn digest_of(value: &impl Debug) -> Digest {
+    struct Rendered(Sha256);
+    impl Write for Rendered {
+        fn write_str(&mut self, text: &str) -> std::fmt::Result {
+            self.0.update(text.as_bytes());
+            Ok(())
+        }
+    }
+    let mut rendered = Rendered(Sha256::new());
+    write!(rendered, "{value:?}").expect("a value the generator holds renders");
+    rendered.0.finalize().into()
 }
 
 /// One read of an input of the generation (docs/adr/0189, D1).

@@ -56320,7 +56320,7 @@ fn render_algorithm(
     let mut map_texts = std::collections::BTreeSet::new();
     let mut map_bytes = std::collections::BTreeSet::new();
     if lang == Language::C11 && m.first_map().is_some() {
-        let mut values = std::collections::HashMap::new();
+        let mut values = std::collections::BTreeMap::new();
         let slots = m
             .signature
             .params

@@ -85,6 +85,8 @@ Each is a query of D2, and each caller that derived it becomes a lookup:
 5. `named_unit(document, backend)`: that the backend writes the unit of the document (`forge::named_units`), which each
    document that names it asks. Its value holds nothing: a refusal is not kept, and is made again where it is asked
    again.
+6. `int-ranges(algorithm, scope)`: what the analysis of an algorithm's integers found and proved
+   (`forge::int_ranges`), asked by the pass that refuses the algorithm and by the backend that writes what was proved.
 
 Another fact joins the list when a second caller needs it, by the same rule.
 
@@ -154,6 +156,21 @@ its dependencies fetched as any fetch is, and comparing the result with the one 
 3. **How the run is refused.** By a panic naming the fact and its key. A difference is a fault of the generator, not of
    a document, so it is no diagnostic of the wire (SCE_ERROR_CONTRACT.md); rustc's incremental verification reports
    the same fault the same way, as an internal error.
+
+### A fact of values held in memory (amendment of 2026-12-27)
+
+The facts 1 to 5 are named by a document, or by a document and a backend. The judgement of an algorithm's body is
+asked of a parsed model and of the scope its names are read in, which no path names, so its key is the digest of
+everything the analysis is handed, as it renders (`query::digest_of`). That is not the key the alternatives below
+refuse, which lists the inputs of the generation a computation could read: those are still recorded as they are read,
+and the arguments of the computation are not inputs but the question.
+
+- A field added to the scope is in the key from the day it is added, since the whole of it is rendered. So the scope
+  (`forge::types::TypeCtx`) holds ordered maps alone: one whose order differs from one map to the next would render a
+  question otherwise each time it is asked.
+- A backend that read the body in a scope of its own would ask another question, and be answered it. That is right and
+  dear, so a test holds that none does: `sce-build/tests/one_generation_judges_each_algorithm_once.rs` counts one
+  judgement for each algorithm a generation reaches, on every backend.
 
 What remains: no step. The first run of the lane under `SCE_QUERY_VERIFY=1` is the first check of every fact a
 generation keeps; a fact it refuses reads an input that is to be made a read of D1, at its accessor.

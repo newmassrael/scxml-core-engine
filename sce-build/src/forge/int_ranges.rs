@@ -85,7 +85,9 @@
 // failure, is refused at it ([`stores_within_bounds`]).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::convert::Infallible;
 use std::ops::Range;
+use std::rc::Rc;
 
 use crate::attribute_spelling::AttributeSpelling;
 use crate::forge::expr::{
@@ -3441,9 +3443,10 @@ impl HazardKind {
 /// it stores whole and cannot prove within the bound of the place
 /// ([`stores_within_bounds`]).
 ///
-/// Judged once, before any backend renders, against the scope the renderer
-/// lowers the body in ([`AlgorithmTypes`](crate::forge::algorithm_types::AlgorithmTypes)),
-/// so every backend and `check` refuse the same documents. A `may-fail`
+/// Judged before any backend renders, against the scope the renderer lowers
+/// the body in ([`AlgorithmTypes`](crate::forge::algorithm_types::AlgorithmTypes)), so
+/// every backend and `check` refuse the same documents, and the renderer asks
+/// the same judgement and is given it ([`INT_RANGES`]). A `may-fail`
 /// algorithm is refused at an optional text or byte string it returns alone:
 /// an operation or a store of its body the analysis could not prove is checked
 /// when it runs, and one it proved keeps the form it has in a body that
@@ -3465,11 +3468,11 @@ pub(crate) fn check(
         return Ok(());
     };
     if m.signature.may_fail {
-        return stores_within_bounds(m, judgement.stores);
+        return stores_within_bounds(m, &judgement.stores);
     }
-    let Some(first) = judgement.hazards.into_iter().next() else {
-        appends_within_capacity(m, judgement.appends)?;
-        return stores_within_bounds(m, judgement.stores);
+    let Some(first) = judgement.hazards.first() else {
+        appends_within_capacity(m, &judgement.appends)?;
+        return stores_within_bounds(m, &judgement.stores);
     };
     let at = ExpressionSite::new(&first.expr, first.spelling.as_ref()).locate(first.span.clone());
     // The operation as written; the parsed text of it when the attribute
@@ -3507,14 +3510,14 @@ pub(crate) fn check(
 /// not written.
 fn appends_within_capacity(
     m: &crate::forge::model::AlgorithmModel,
-    unproven: Vec<UnprovenAppend>,
+    unproven: &[UnprovenAppend],
 ) -> Result<(), crate::forge::error::ForgeError> {
     use crate::forge::error::ValidationError;
     use crate::forge::expression_site::ExpressionSite;
     let every = appends_are_proven(m.signature.may_fail, m.signature.return_type.as_ref());
     let lists = list_appends_are_proven(m.signature.may_fail);
     let Some(first) = unproven
-        .into_iter()
+        .iter()
         .find(|append| every || (lists && append.list))
     else {
         return Ok(());
@@ -3532,7 +3535,7 @@ fn appends_within_capacity(
     };
     let refusal: crate::forge::error::ForgeError = ValidationError::AlgorithmAppendPastCapacity {
         algorithm: m.name.clone(),
-        buffer: first.buffer,
+        buffer: first.buffer.clone(),
         appended: appended.to_string(),
         capacity,
         reached,
@@ -3552,12 +3555,12 @@ fn appends_within_capacity(
 /// bound when the body runs, and fails `capacity-exceeded` past it.
 fn stores_within_bounds(
     m: &crate::forge::model::AlgorithmModel,
-    unproven: Vec<UnprovenStore>,
+    unproven: &[UnprovenStore],
 ) -> Result<(), crate::forge::error::ForgeError> {
     use crate::forge::error::ValidationError;
     use crate::forge::expression_site::ExpressionSite;
     let Some(first) = unproven
-        .into_iter()
+        .iter()
         .find(|store| !m.signature.may_fail || store.place == WholeValue::Returned)
     else {
         return Ok(());
@@ -3572,7 +3575,7 @@ fn stores_within_bounds(
         TextBound::Bounded(n) => format!("it can hold {n} bytes"),
         TextBound::Unbounded(why) => why.describe(&first.expr),
     };
-    let (place, repair) = match first.place {
+    let (place, repair) = match &first.place {
         WholeValue::Local(name) => (
             format!("the local `{name}`"),
             "declare <sce:return may-fail=\"true\">, under which a longer value fails \
@@ -3598,13 +3601,28 @@ fn stores_within_bounds(
     Err(at.place(refusal))
 }
 
+/// The fact the analysis of an algorithm's body is (docs/adr/0189, D3): asked
+/// by the pass that refuses the algorithm ([`check`]) and by the renderer that
+/// writes what it proved ([`body_proofs`]), and computed once for the two.
+const INT_RANGES: &str = "int-ranges";
+
+/// One asking of [`INT_RANGES`]: the algorithm, by name, for the fault that
+/// names a kept fact, and the digest of all that [`judge`] is handed, the scope
+/// it reads the body in whole among it. A renderer that judged the body in a
+/// scope of its own would ask another question here and be answered it.
+#[derive(Debug, PartialEq, Eq, Hash)]
+struct Asked {
+    algorithm: String,
+    given: crate::query::Digest,
+}
+
 /// The analysis of the algorithm `m`'s body, in `ctx`, the scope its
 /// renderer lowers it in: its parameters at their declared ranges, its
-/// build-time arrays at their declared lengths.
+/// build-time arrays at their declared lengths. Kept under [`INT_RANGES`].
 fn judge_algorithm(
     m: &crate::forge::model::AlgorithmModel,
     ctx: &TypeCtx<'_>,
-) -> Option<Judgement> {
+) -> Option<Rc<Judgement>> {
     let params: Vec<(String, AlgorithmValueType)> = m
         .signature
         .params
@@ -3621,13 +3639,15 @@ fn judge_algorithm(
             crate::forge::model::AlgorithmConstType::Scalar(_) => None,
         })
         .collect();
-    judge(
-        &params,
-        m.signature.return_type.as_ref(),
-        &m.body,
-        ctx,
-        &arrays,
-    )
+    let ret = m.signature.return_type.as_ref();
+    let asked = Asked {
+        algorithm: m.name.clone(),
+        given: crate::query::digest_of(&(&params, ret, &m.body, ctx, &arrays)),
+    };
+    crate::query::get(INT_RANGES, asked, || {
+        Ok::<_, Infallible>(judge(&params, ret, &m.body, ctx, &arrays).map(Rc::new))
+    })
+    .unwrap_or_else(|never| match never {})
 }
 
 /// What the analysis proved in the body of `m`, judged in `ctx`, the scope
@@ -3650,9 +3670,9 @@ fn judge_algorithm(
 pub fn body_proofs(m: &crate::forge::model::AlgorithmModel, ctx: &TypeCtx<'_>) -> BodyProofs {
     judge_algorithm(m, ctx)
         .map(|judgement| BodyProofs {
-            shifts: judgement.shifts,
-            operations: judgement.proven,
-            held: judgement.held,
+            shifts: judgement.shifts.clone(),
+            operations: judgement.proven.clone(),
+            held: judgement.held.clone(),
         })
         .unwrap_or_default()
 }

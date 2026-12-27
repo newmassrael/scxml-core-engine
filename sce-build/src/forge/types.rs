@@ -30,7 +30,7 @@
 use crate::forge::model::{EntryType, SceType};
 use crate::forge::quantity::{NumericBaseType, Quantity, Rational, UnitTag};
 use crate::forge::value_type::ValueType;
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 // What a shift's count is known to be
@@ -1707,15 +1707,15 @@ impl JoinBuffers {
 ///   aliases for stateless kinds (Transform, Condition, Lookup).
 #[derive(Debug, Clone, Default)]
 pub struct TypeCtx<'a> {
-    pub vars: HashMap<&'a str, InferredType>,
-    pub funcs: HashMap<&'a str, FuncSig>,
+    pub vars: BTreeMap<&'a str, InferredType>,
+    pub funcs: BTreeMap<&'a str, FuncSig>,
     /// Per-identifier element type for indexable containers — populated
     /// by RFC §synth-5-A `<sce:const name=… type="array<elem, N>">` so that
     /// `CRC16_TABLE[idx]` can be inferred as `elem` instead of falling
     /// through to `Unknown`. Without this, Kotlin's narrow-unsigned
     /// arithmetic widening cannot insert `.toInt()` at the index access
     /// (the index node has no parent-type signal otherwise).
-    pub array_elems: HashMap<&'a str, InferredType>,
+    pub array_elems: BTreeMap<&'a str, InferredType>,
     /// Wildcard-keyexpr Str-argument projection: when `true`, [`infer_types`] projects a
     /// `Str` argument that flows into a `bytes` function parameter into a
     /// borrowed `bytes` view (an [`ExprKind::BytesView`] node), so a
@@ -1853,7 +1853,7 @@ pub struct TypeCtx<'a> {
     /// the renderer, and an undeclared one fell through that table to a
     /// verbatim emit: `Mode.RUN` against an enum that declares `RUN_BATCH`
     /// generated with exit 0. Every other kind had no table at all.
-    pub enums: HashMap<&'a str, EnumScope<'a>>,
+    pub enums: BTreeMap<&'a str, EnumScope<'a>>,
     /// RFC c7-wildcard W-project (§8 Smell A fix): qualified member path
     /// (`"entry.pattern"`) → its **length sibling member name**
     /// (`"pattern_len"`). Populated by the algorithm renderer from the
@@ -1862,7 +1862,7 @@ pub struct TypeCtx<'a> {
     /// this so the C11 borrowed view references the actual length member
     /// instead of guessing `<field>_len`. Empty for every other kind and
     /// for algorithms with no byte-addressable element field.
-    pub member_len_fields: HashMap<&'a str, &'a str>,
+    pub member_len_fields: BTreeMap<&'a str, &'a str>,
     /// The places a target holds as an array and the length beside it and reads
     /// as the view of the two, keyed by the path an expression names the place by
     /// (`_event.data.frame`): the pointer's spelling and the length's. A C11
@@ -1871,7 +1871,7 @@ pub struct TypeCtx<'a> {
     /// of the two (`forge::expr`'s `lower_byte_views`), so an emitter tells by
     /// the node that the value is a view already. Empty for every target whose
     /// payload holds a byte string as a value.
-    pub byte_views: HashMap<String, (String, String)>,
+    pub byte_views: BTreeMap<String, (String, String)>,
     /// Every name whose members an expression may read — a stateful
     /// import's alias, a procedure's `_event`, an algorithm's item over a
     /// bounded collection — and whether its members are known. Each is also
@@ -1890,7 +1890,7 @@ pub struct TypeCtx<'a> {
     /// procedure generated with exit 0 (measured 2026-09-21). A
     /// [`RecordShape::Closed`] record's members are exactly its registered
     /// `"<record>.<member>"` fields and methods, and anything else is refused.
-    pub records: HashMap<&'a str, RecordShape>,
+    pub records: BTreeMap<&'a str, RecordShape>,
     /// A transform's cells: the field `previous(<field>)` names → the
     /// parameter that read lowers to (`forge::previous_value::Cell`).
     ///
@@ -1898,7 +1898,7 @@ pub struct TypeCtx<'a> {
     /// `previous()`, and emptiness is what keeps every other context's
     /// `previous(…)` exactly what it was: a call of a name the context does
     /// not carry.
-    pub previous_cells: HashMap<&'a str, &'a str>,
+    pub previous_cells: BTreeMap<&'a str, &'a str>,
     /// A transform's outputs the expression may read, each with the call of
     /// its own function that a read of it is (`forge::transform_dep_check`
     /// refuses the cycle such a call could not serve).
@@ -1908,7 +1908,7 @@ pub struct TypeCtx<'a> {
     /// were. A read is lowered to the call as a call node, not as a rename's
     /// fragment, so an emitter reads it as a value a call makes and not as a
     /// place that stands where it is read.
-    pub output_calls: HashMap<&'a str, OutputCall>,
+    pub output_calls: BTreeMap<&'a str, OutputCall>,
     /// The bound, in UTF-8 bytes, of each string variable the data model
     /// declares one for (`sce:capacity`, docs/SCE_ACCEPTED_SUBSET.md §2.15) —
     /// what a value that joins strings is sized from where the target holds a
@@ -1917,7 +1917,7 @@ pub struct TypeCtx<'a> {
     /// ⚠ Empty everywhere but a `sce-static` statechart, and emptiness is what
     /// keeps every other context's string concatenation exactly what it was: a
     /// name with no bound here has a size nothing declares.
-    pub string_capacities: HashMap<&'a str, usize>,
+    pub string_capacities: BTreeMap<&'a str, usize>,
     /// The most each parameter of an algorithm holds where it states a bound
     /// of a number (docs/adr/0192, D3; docs/adr/0169, D2.4): the bytes of a
     /// text or a byte string, what the bound of a value read from it is
@@ -1931,7 +1931,7 @@ pub struct TypeCtx<'a> {
     /// kept as the type states it, with the name a build moves it by where one
     /// carries it (`[name=N]`, docs/adr/0050), which a refusal of an argument
     /// it lends names. Empty everywhere but an algorithm's body.
-    pub stated_lengths: HashMap<&'a str, crate::forge::value_type::Bound>,
+    pub stated_lengths: BTreeMap<&'a str, crate::forge::value_type::Bound>,
     /// Each parameter and local of an algorithm that holds a regular
     /// expression supplied at run time (docs/adr/0149, D3), by its name: what
     /// [`crate::forge::regexp_value`] reads a name as a value of the type by,
@@ -1939,7 +1939,7 @@ pub struct TypeCtx<'a> {
     /// [`TypeCtx::values`], a statechart's variable among them, is read by its
     /// declared type and stands in no entry here. Empty everywhere but an
     /// algorithm's body.
-    pub regexps: HashMap<&'a str, crate::forge::regexp_value::RegexpName>,
+    pub regexps: BTreeMap<&'a str, crate::forge::regexp_value::RegexpName>,
     /// Where a join of strings is written, into a part of the buffer the
     /// machine holds for joins sized from the bounds of its operands
     /// ([`TypeCtx::string_capacities`], [`JoinBuffers`]) — present where the
@@ -1981,7 +1981,7 @@ pub struct TypeCtx<'a> {
     ///
     /// ⚠ Empty everywhere but an algorithm whose records hold text, which is
     /// what keeps every other context's string exactly what it was.
-    pub record_text: std::collections::HashSet<&'a str>,
+    pub record_text: std::collections::BTreeSet<&'a str>,
     /// The bounds the document names (`sce:limit`), each with the number the build
     /// resolved it to ([`crate::forge::type_ctx::BuildLimit`]): what
     /// `_x.limits.<name>` reads, the integer the build gave the name, written into
@@ -1990,7 +1990,7 @@ pub struct TypeCtx<'a> {
     /// ⚠ Read only where the scope is closed (a `sce-static` statechart, an
     /// algorithm): there a read of a name this does not hold is refused naming the
     /// ones it does; anywhere else the expression is left as it was written.
-    pub limits: HashMap<&'a str, crate::forge::type_ctx::BuildLimit>,
+    pub limits: BTreeMap<&'a str, crate::forge::type_ctx::BuildLimit>,
     /// How each argument of a call of the function a key names, and its value, cross
     /// between the caller and the function, where the two hold it apart
     /// ([`CallCrossing`]): a `sce-static` statechart's call of a transform, condition,
@@ -1998,7 +1998,7 @@ pub struct TypeCtx<'a> {
     ///
     /// ⚠ Empty everywhere but a lowered `sce-static` statechart, and emptiness is
     /// what keeps every other call exactly what it was.
-    pub crossings: HashMap<&'a str, CallCrossing<'a>>,
+    pub crossings: BTreeMap<&'a str, CallCrossing<'a>>,
     /// The subjects proven present where the expression is read
     /// ([`crate::forge::narrowing`], docs/adr/0055): `x.value` reads an
     /// optional `x` only where `x` is one of them. Empty wherever no walker of
@@ -2020,7 +2020,7 @@ pub struct TypeCtx<'a> {
     /// ⚠ Empty everywhere but a `sce-static` statechart, and emptiness is what
     /// keeps every other context's member and index reads exactly what they
     /// were: a path no name here starts is typed by `vars` alone.
-    pub values: HashMap<&'a str, crate::forge::value_path::Place>,
+    pub values: BTreeMap<&'a str, crate::forge::value_path::Place>,
     /// The scope the records of [`TypeCtx::values`] are read in, the
     /// statechart's own ([`crate::forge::value_path::statechart_scope`]).
     pub value_scope: Option<&'a crate::forge::value_type::TypeScope>,
@@ -2033,7 +2033,7 @@ pub struct TypeCtx<'a> {
     /// (docs/adr/0169, D2.4).
     ///
     /// Empty everywhere but an algorithm's body.
-    pub held_lists: HashMap<&'a str, HeldList>,
+    pub held_lists: BTreeMap<&'a str, HeldList>,
     /// The scope the types of [`TypeCtx::held_lists`] name their records, enums
     /// and unions in: the algorithm's own imports. `None` wherever
     /// [`TypeCtx::held_lists`] is empty.
@@ -2050,7 +2050,7 @@ pub struct TypeCtx<'a> {
     /// [`TypeCtx::vars`], so a record here types nothing.
     ///
     /// Empty everywhere but an algorithm's body.
-    pub held_records: HashMap<&'a str, crate::forge::value_path::Place>,
+    pub held_records: BTreeMap<&'a str, crate::forge::value_path::Place>,
     /// The scope the places of [`TypeCtx::held_records`] name their records
     /// in: the algorithm's own imports, and the element of each collection a
     /// `<sce:foreach>` walks. `None` wherever
@@ -2064,7 +2064,7 @@ pub struct TypeCtx<'a> {
     /// crosses"). Written by the backend that renders the body, which spells
     /// the local; empty on every other backend and everywhere but an
     /// algorithm's body.
-    pub lent_lists: HashMap<String, String>,
+    pub lent_lists: BTreeMap<String, String>,
     /// Each list of records an algorithm's body reads an element of at an
     /// index (SCE_FORGE.md §4.12): a list parameter and a list local of records,
     /// whose element's fields are typed under `<list>[].<field>`, as a static
@@ -2072,7 +2072,7 @@ pub struct TypeCtx<'a> {
     /// alias of the element's schema ([`TypeCtx::indexed_element_alias`]).
     ///
     /// Empty everywhere but an algorithm's body.
-    pub indexed_records: HashMap<&'a str, &'a str>,
+    pub indexed_records: BTreeMap<&'a str, &'a str>,
     /// Each name of [`TypeCtx::values`] that is the item of a `<foreach>` over a
     /// list a place holds, the payload or an enclosing loop's item, rather than
     /// a list variable (docs/adr/0086, section 6.1): a part of a composed value,
@@ -2081,7 +2081,7 @@ pub struct TypeCtx<'a> {
     ///
     /// ⚠ Empty everywhere but the body of such a loop, and emptiness is what
     /// keeps every other name's reads exactly what they were.
-    pub place_items: std::collections::HashSet<&'a str>,
+    pub place_items: std::collections::BTreeSet<&'a str>,
     /// Each union an algorithm holds a value of (docs/adr/0092, Landing order
     /// step 5), by the alias the algorithm imports it under, with the type the
     /// union's own unit declares as the target spells it. A place of one of
@@ -2091,7 +2091,7 @@ pub struct TypeCtx<'a> {
     ///
     /// ⚠ Empty everywhere but an algorithm that holds a union, and emptiness is
     /// what keeps a statechart's union reads exactly what they were.
-    pub unit_unions: HashMap<&'a str, String>,
+    pub unit_unions: BTreeMap<&'a str, String>,
     /// The parameters a C11 algorithm is lent by a const pointer
     /// (docs/adr/0175, D11): a record, a union and an optional record, by the
     /// names the document gives them. A read of one is spelled through the
@@ -2155,7 +2155,7 @@ pub struct TypeCtx<'a> {
     /// record ([`TypeCtx::unit_held_name`]).
     ///
     /// ⚠ Empty everywhere but the body of such a loop.
-    pub unit_held_names: std::collections::HashSet<&'a str>,
+    pub unit_held_names: std::collections::BTreeSet<&'a str>,
     /// Each function a call of which is handed a seed for the keys of the map
     /// locals it builds, as its last argument (docs/adr/0108, D8,
     /// [`crate::forge::model::AlgorithmModel::takes_map_seed`]): by its name as
@@ -2165,7 +2165,7 @@ pub struct TypeCtx<'a> {
     ///
     /// ⚠ Empty everywhere but a caller of such an algorithm on a lane that
     /// hands one a seed, and emptiness keeps every other call as it was.
-    pub seeded_calls: HashMap<&'a str, String>,
+    pub seeded_calls: BTreeMap<&'a str, String>,
     /// The range each name holds where it is declared narrower than its type
     /// (docs/adr/0172, D1a): an input of a `sce-static` statechart that declares
     /// `sce:range-min` or `sce:range-max`, the range its host's value lies in.
@@ -2176,7 +2176,7 @@ pub struct TypeCtx<'a> {
     ///
     /// ⚠ Empty everywhere but such a statechart, and emptiness keeps every other
     /// name read at its type's range.
-    pub input_ranges: HashMap<&'a str, (i128, i128)>,
+    pub input_ranges: BTreeMap<&'a str, (i128, i128)>,
 }
 
 /// How a read of a map or a set an algorithm's body holds (`len`, `has`,
@@ -2193,7 +2193,7 @@ pub enum AlgorithmMapReads {
     /// than in a type of its bound, by name, with the C type it holds its
     /// values in, so a read at a key of it names the type of the value it
     /// reads, which no type of the map says.
-    C11(HashMap<String, String>),
+    C11(BTreeMap<String, String>),
 }
 
 impl TypeCtx<'_> {
@@ -2247,9 +2247,9 @@ pub struct MapUnit {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MapUnits {
     /// Each record, by the alias of its schema.
-    pub records: HashMap<String, MapUnit>,
+    pub records: BTreeMap<String, MapUnit>,
     /// Each enum, as a key, a value or a field of a record entry, by its alias.
-    pub enums: HashMap<String, MapUnit>,
+    pub enums: BTreeMap<String, MapUnit>,
 }
 
 impl MapUnits {
@@ -2348,9 +2348,9 @@ pub enum RecordShape {
 impl<'a> TypeCtx<'a> {
     pub fn new() -> Self {
         Self {
-            vars: HashMap::new(),
-            funcs: HashMap::new(),
-            array_elems: HashMap::new(),
+            vars: BTreeMap::new(),
+            funcs: BTreeMap::new(),
+            array_elems: BTreeMap::new(),
             project_str_args_as_bytes_view: false,
             receives_failures: false,
             integers_proven: false,
@@ -2363,34 +2363,34 @@ impl<'a> TypeCtx<'a> {
             exact_integers: false,
             reject_unknown_callees: false,
             reject_unknown_identifiers: false,
-            enums: HashMap::new(),
-            member_len_fields: HashMap::new(),
-            byte_views: HashMap::new(),
-            records: HashMap::new(),
-            previous_cells: HashMap::new(),
-            output_calls: HashMap::new(),
-            string_capacities: HashMap::new(),
-            stated_lengths: HashMap::new(),
-            regexps: HashMap::new(),
+            enums: BTreeMap::new(),
+            member_len_fields: BTreeMap::new(),
+            byte_views: BTreeMap::new(),
+            records: BTreeMap::new(),
+            previous_cells: BTreeMap::new(),
+            output_calls: BTreeMap::new(),
+            string_capacities: BTreeMap::new(),
+            stated_lengths: BTreeMap::new(),
+            regexps: BTreeMap::new(),
             join_buffers: None,
             texts_stand_as_bytes: false,
             places_in_two_storages: false,
             rounds_to_single: true,
-            record_text: std::collections::HashSet::new(),
-            limits: HashMap::new(),
-            crossings: HashMap::new(),
+            record_text: std::collections::BTreeSet::new(),
+            limits: BTreeMap::new(),
+            crossings: BTreeMap::new(),
             proven: crate::forge::narrowing::Facts::none(),
             found: std::collections::BTreeMap::new(),
-            values: HashMap::new(),
+            values: BTreeMap::new(),
             value_scope: None,
-            held_lists: HashMap::new(),
+            held_lists: BTreeMap::new(),
             list_scope: None,
-            held_records: HashMap::new(),
+            held_records: BTreeMap::new(),
             record_scope: None,
-            lent_lists: HashMap::new(),
-            indexed_records: HashMap::new(),
-            place_items: std::collections::HashSet::new(),
-            unit_unions: HashMap::new(),
+            lent_lists: BTreeMap::new(),
+            indexed_records: BTreeMap::new(),
+            place_items: std::collections::BTreeSet::new(),
+            unit_unions: BTreeMap::new(),
             c11_lent: std::collections::BTreeSet::new(),
             algorithm_callees: std::collections::BTreeSet::new(),
             walked_collections: std::collections::BTreeSet::new(),
@@ -2398,9 +2398,9 @@ impl<'a> TypeCtx<'a> {
             payload_key_feed: None,
             algorithm_maps: None,
             map_units: MapUnits::default(),
-            unit_held_names: std::collections::HashSet::new(),
-            seeded_calls: HashMap::new(),
-            input_ranges: HashMap::new(),
+            unit_held_names: std::collections::BTreeSet::new(),
+            seeded_calls: BTreeMap::new(),
+            input_ranges: BTreeMap::new(),
         }
     }
 
