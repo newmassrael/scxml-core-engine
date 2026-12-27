@@ -1443,6 +1443,7 @@ pub(crate) fn non_overlap_class(code: DiagnosticCode) -> NonOverlapClass {
         | MeshTopologyOrderingCannotBeGuaranteed
         | MeshTopologyPoolParamNameMissing
         | MeshTopologyOpenMachineNamedLiterally
+        | MeshTopologyOriginPastBound
         | MeshTopologyMachineLifetimeSubscriptionUnsupported
         | MeshCodegenTemplateRead
         | MeshCodegenTemplateRender

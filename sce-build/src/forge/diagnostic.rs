@@ -4764,6 +4764,10 @@ pub enum DiagnosticCode {
     /// of its instances (docs/adr/0113, D2).
     #[serde(rename = "mesh/topology-open-machine-named-literally")]
     MeshTopologyOpenMachineNamedLiterally,
+    /// A place of a document is too short for the address of an instance that
+    /// acts for a person (docs/adr/0116, the amendment of 2026-12-28).
+    #[serde(rename = "mesh/topology-origin-past-bound")]
+    MeshTopologyOriginPastBound,
     #[serde(rename = "mesh/topology-subscription-source-unbound")]
     MeshTopologySubscriptionSourceUnbound,
     #[serde(rename = "mesh/topology-machine-lifetime-subscription-unsupported")]
@@ -6026,6 +6030,8 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         MeshTopologyPoolParamNameMissing,
         // ADR 0113, D2: an open machine named by a literal address
         MeshTopologyOpenMachineNamedLiterally,
+        // ADR 0116: an origin kept in a place too short for it
+        MeshTopologyOriginPastBound,
         MeshTopologySubscriptionSourceUnbound,
         MeshTopologyMachineLifetimeSubscriptionUnsupported,
         // Mesh Codegen
@@ -7023,6 +7029,7 @@ impl DiagnosticCode {
             MeshDeployInvalidInstances | MeshCodegenOpenInstancesUnsupported => Some("ADR 0113 D7"),
             MeshCodegenPersonProofUnsupported => Some("ADR 0117"),
             MeshTopologyOpenMachineNamedLiterally => Some("ADR 0113 D2"),
+            MeshTopologyOriginPastBound => Some("ADR 0116"),
             MeshDeployInvalidMembers => Some("ADR 0113 D4"),
 
             // ── The event journal (docs/adr/0114, D1, D4 and D6) ──
@@ -8197,6 +8204,7 @@ impl DiagnosticCode {
             | MeshTopologyOrderingCannotBeGuaranteed
             | MeshTopologyPoolParamNameMissing
             | MeshTopologyOpenMachineNamedLiterally
+            | MeshTopologyOriginPastBound
             | MeshTopologySubscriptionSourceUnbound
             | MeshTopologyMachineLifetimeSubscriptionUnsupported
             | MeshCodegenUnsupportedLanguage
@@ -9164,6 +9172,7 @@ impl DiagnosticCode {
             MeshTopologyOrderingCannotBeGuaranteed => "mesh/topology-ordering-cannot-be-guaranteed",
             MeshTopologyPoolParamNameMissing => "mesh/topology-pool-param-name-missing",
             MeshTopologyOpenMachineNamedLiterally => "mesh/topology-open-machine-named-literally",
+            MeshTopologyOriginPastBound => "mesh/topology-origin-past-bound",
             MeshTopologySubscriptionSourceUnbound => "mesh/topology-subscription-source-unbound",
             MeshTopologyMachineLifetimeSubscriptionUnsupported => {
                 "mesh/topology-machine-lifetime-subscription-unsupported"
@@ -27111,6 +27120,7 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | MeshTopologyOrderingCannotBeGuaranteed
             | MeshTopologyPoolParamNameMissing
             | MeshTopologyOpenMachineNamedLiterally
+            | MeshTopologyOriginPastBound
             | MeshTopologySubscriptionSourceUnbound
             | MeshTopologyMachineLifetimeSubscriptionUnsupported
             | MeshCodegenUnsupportedLanguage

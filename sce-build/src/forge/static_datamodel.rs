@@ -28,6 +28,9 @@ use crate::scxml_semantic::ScxmlSemanticError;
 
 mod graph;
 mod json_object;
+mod origin_stores;
+
+pub use origin_stores::{origin_stores, OriginStore};
 
 /// `ctx` with `facts` the subjects proven present where an expression of it is
 /// read (docs/adr/0055): `ctx` itself when they are the ones it holds, so a
@@ -362,6 +365,17 @@ pub fn check(
     enums: &[StaticEnum],
     diag_label: &str,
 ) -> Result<(), Located<ForgeError>> {
+    judged(model, enums, diag_label, None)
+}
+
+/// [`check`], and what `watch`, when it is given, keeps of the document on the way
+/// ([`origin_stores()`]).
+fn judged(
+    model: &SCXMLModel,
+    enums: &[StaticEnum],
+    diag_label: &str,
+    watch: Option<&origin_stores::Watch>,
+) -> Result<(), Located<ForgeError>> {
     let Some(scope) = StaticScope::of(model) else {
         return Ok(());
     };
@@ -419,6 +433,7 @@ pub fn check(
             .map(|import| import.alias.clone())
             .collect(),
         graphs: Default::default(),
+        watch,
     };
     // Every record variable's fields, readable everywhere; a transition adds
     // its payload to these.
@@ -1848,6 +1863,9 @@ struct Judge<'a> {
     /// (docs/adr/0165, D1), in document order: what a statement that names
     /// one is judged against.
     graphs: std::cell::RefCell<Vec<graph::JudgedGraph>>,
+    /// What keeps the places too short for an address of an origin, where the
+    /// document is judged for them ([`origin_stores::origin_stores`]).
+    watch: Option<&'a origin_stores::Watch>,
 }
 
 /// The documents that read the payload of a `<send>` of this document, where the
@@ -8105,6 +8123,7 @@ impl<'a> Judge<'a> {
         // a place under `_x` (docs/adr/0172, D1 and D3).
         self.deployment_values_unwritten(action)?;
         self.regexps_unwritten(ctx, action, state)?;
+        self.watch_origin_stores(ctx, action, state);
         let kind = action.action_type.as_str();
         match kind {
             "assign" => {
@@ -9516,6 +9535,13 @@ impl<'a> Judge<'a> {
             };
             let ty = self.expr(ctx, written, spelling, Expected::Slot(slot))?;
             self.regexp_argument(ctx, variable, "the child's", written, spelling)?;
+            self.watch_origin_store(
+                ctx,
+                state,
+                format!("the <param name=\"{}\"> of {element}", param.name),
+                variable.capacity(),
+                written,
+            );
             if let Some(rule) = absent_handed_to_a_present_start(variable, ty, "the child's") {
                 return Err(refuse(&rule));
             }
@@ -9685,6 +9711,16 @@ impl<'a> Judge<'a> {
                 };
                 let ty = self.expr(ctx, written, spelling, Expected::Slot(slot))?;
                 self.regexp_argument(ctx, variable, &whose, written, spelling)?;
+                self.watch_origin_store(
+                    ctx,
+                    state,
+                    format!(
+                        "the <param name=\"{}\"> of {element} to the candidate `{}`",
+                        param.name, candidate.stem
+                    ),
+                    variable.capacity(),
+                    written,
+                );
                 if let Some(rule) = absent_handed_to_a_present_start(variable, ty, &whose) {
                     return Err(refuse(&rule));
                 }

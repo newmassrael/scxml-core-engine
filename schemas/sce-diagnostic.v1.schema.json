@@ -737,6 +737,7 @@
         "mesh/topology-ordering-cannot-be-guaranteed",
         "mesh/topology-pool-param-name-missing",
         "mesh/topology-open-machine-named-literally",
+        "mesh/topology-origin-past-bound",
         "mesh/topology-subscription-source-unbound",
         "mesh/topology-machine-lifetime-subscription-unsupported",
         "mesh/codegen-unsupported-language",

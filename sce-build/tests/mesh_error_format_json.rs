@@ -2108,6 +2108,104 @@ fn refused_as_named_literally(label: &str, document: &str, state: &str, written:
     );
 }
 
+/// docs/adr/0116, the amendment of 2026-12-28: a machine that keeps the address of an instance that
+/// acts for a person in a place too short for one is refused where it is generated with that
+/// deployment, by a code of its own whose fix is the bound the place needs, and with that bound it is
+/// generated. Red if the machine is generated all the same, whose assignment then fails for a device
+/// of a long id, or if the fix is not the bound that is taken.
+#[test]
+fn a_place_too_short_for_the_address_of_an_instance_is_refused_with_the_bound_it_needs() {
+    let deploy = r##"version: "1.0"
+topology:
+  host:
+    machines:
+      rooms:
+        source: rooms.scxml
+        sessions: { key_from: client, idle_ms: 60000 }
+        bindings:
+          "#phone": { transport: https, listen: "127.0.0.1:9443", authenticator: key, sign: rooms-key, fresh_ms: 60000, receipt: durable }
+    servers:
+      desk:
+        machines: [rooms]
+        lease: { ttl_ms: 15000, renew_every_ms: 5000 }
+        store: clear
+        stop_within_ms: 20000
+        key_pins: first_use
+  handset:
+    machines:
+      phone:
+        source: phone.scxml
+        instances: open
+        members: { lease_ms: 60000, provisional_ms: 1000, max_instances: 4, person: { login_ms: 1000, proof: required } }
+        persistence: checkpoint
+        bindings:
+          "#rooms": { transport: https, url: "https://rooms.example", authenticator: key, verify: rooms, receipt: durable }
+"##;
+    let rooms = |bound: &str| {
+        format!(
+            r##"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" name="rooms" datamodel="sce-static" initial="lobby">
+  <datamodel>
+    <data id="placer" sce:type="string[{bound}]" expr="''"/>
+  </datamodel>
+  <state id="lobby">
+    <transition event="enter">
+      <assign location="placer" expr="_event.origin"/>
+      <send targetexpr="placer" sce:targets="mesh://phone/{{instance}}" event="entered"/>
+    </transition>
+  </state>
+</scxml>
+"##
+        )
+    };
+    let phone = r##"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       version="1.0" name="phone" datamodel="sce-static" initial="away">
+  <state id="away">
+    <onentry><send target="#rooms" event="enter"/></onentry>
+    <transition event="entered" target="in"/>
+  </state>
+  <state id="in"/>
+</scxml>
+"##;
+    let generated = |bound: &str| {
+        let dir = ScratchDir::new("mesh-origin-past-bound");
+        let machine = dir.write("rooms.scxml", &rooms(bound));
+        dir.write("phone.scxml", phone);
+        let deploy = dir.write("deploy.yaml", deploy);
+        run_with_deploy_for("rust", &machine, &deploy, dir.path())
+    };
+
+    let refused = generated("96");
+    assert!(!refused.status.success(), "the place is too short");
+    assert_eq!(refused.status.code(), Some(11), "a TopologyError");
+    let stderr = String::from_utf8(refused.stderr).expect("stderr utf8");
+    let rec = stderr
+        .lines()
+        .rfind(|line| line.starts_with('{'))
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).expect("valid JSON"))
+        .unwrap_or_else(|| panic!("no record on stderr:\n{stderr}"));
+    assert_core_shape(&rec);
+    assert_eq!(
+        rec["code"], "mesh/topology-origin-past-bound",
+        "record: {rec}"
+    );
+    assert_eq!(rec["stage"], "mesh-topology", "record: {rec}");
+    assert_eq!(rec["spec"], "ADR 0116", "record: {rec}");
+    assert_eq!(rec["actual"], "96", "record: {rec}");
+    assert_eq!(rec["fix"]["kind"], "replace_with", "record: {rec}");
+    let bound = rec["fix"]["to"].as_str().expect("a bound").to_string();
+    assert_eq!(bound, "104", "record: {rec}");
+
+    let taken = generated(&bound);
+    assert!(
+        taken.status.success(),
+        "the bound of the fix is taken; stderr:\n{}",
+        String::from_utf8_lossy(&taken.stderr)
+    );
+}
+
 #[test]
 fn deploy_parse_error_is_ndjson() {
     // Malformed YAML (control character in `version:` scalar) routes

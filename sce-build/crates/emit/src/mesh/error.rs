@@ -1056,6 +1056,44 @@ fn declared_values(declared: &[String]) -> String {
     }
 }
 
+/// The machine whose instance `address` names, `mesh://<machine>/<instance>` and
+/// what follows it; the address itself where it names none.
+fn machine_of_an_instance(address: &str) -> &str {
+    crate::host_processor_analyzer::instance_origin(address)
+        .and_then(|name| name.split_once('/'))
+        .map_or(address, |(machine, _)| machine)
+}
+
+/// What a literal address of an instance that acts for a person lacks
+/// ([`TopologyError::InstanceNamedLiterally`]).
+fn whom_a_literal_misses(address: &str) -> &'static str {
+    use crate::host_processor_analyzer::{instance_address, GivenFor};
+    match instance_address(address).map_or(GivenFor::Unsaid, |(_, given)| given) {
+        GivenFor::Unsaid => {
+            "the address does not say for whom it was given, so what is sent to it reaches nobody"
+        }
+        GivenFor::Person(_) => {
+            "the tag of a person is made of a secret of the store that serves them, which no \
+             document knows"
+        }
+        GivenFor::Nobody => {
+            "every instance of it joins with a proof of a person (`proof: required`), so none \
+             stands there for nobody"
+        }
+    }
+}
+
+/// The address of a literal that is taken, which a refusal of `address` names
+/// beside the origin: the instance as it stands for nobody, where one may
+/// (`proof: accepted`).
+fn nobody_in_place_of(address: &str, required: bool) -> String {
+    let Some(name) = crate::host_processor_analyzer::instance_origin(address).filter(|_| !required)
+    else {
+        return String::new();
+    };
+    format!(", or whoever stands there for nobody by `mesh://{name};for=nobody`")
+}
+
 /// The place inside a configuration a refusal names, after the key it stands
 /// on: ` at '<pointer>'`, or nothing for the configuration whole.
 fn pointer_clause(pointer: &str) -> String {
@@ -4346,6 +4384,52 @@ pub enum TopologyError {
         target: super::target::TargetId,
         /// The element as the author wrote its address.
         written: String,
+    },
+
+    /// A document names one instance of an open machine whose instances act for
+    /// persons (`members.person`) by a literal address, and either not for whom
+    /// or for a person whose tag no document can know, a deployment's store
+    /// making it of a secret of its own; or for nobody, where every instance
+    /// joins with a proof (docs/adr/0116, the amendment of 2026-12-28). An
+    /// instance is addressed by the origin its event carried, which says it.
+    #[error(
+        "state '{state}' of machine '{machine}': `{written}` names an instance of machine \
+         '{open}', whose instances act for persons (`members.person`), and {}. Address an \
+         instance by the origin its event carried: `<send targetexpr=\"_event.origin\">`, or a \
+         data item that kept that origin{} (docs/adr/0116, the amendment of 2026-12-28)",
+        whom_a_literal_misses(.address),
+        nobody_in_place_of(.address, *.required),
+        open = machine_of_an_instance(.address),
+    )]
+    InstanceNamedLiterally {
+        machine: String,
+        state: String,
+        /// The address, `mesh://<machine>/<instance>` and what follows it.
+        address: String,
+        /// The element as the author wrote its address.
+        written: String,
+        /// Every instance joins with a proof of a person
+        /// (`members.person.proof: required`).
+        required: bool,
+    },
+
+    /// A statement of a document puts a text made of the address of whoever sent
+    /// the event into a place that is too short for one of an instance that acts
+    /// for a person (docs/adr/0116, the amendment of 2026-12-28): how long the
+    /// address is depends on the id a device chose, so the statement fails for
+    /// some of them and for no other.
+    #[error(
+        "state '{}' of machine '{machine}': {} puts `{}` into a place of at most {} bytes, and \
+         with the address of an instance of machine '{open}' that acts for a person that is up to \
+         {}: an instance chooses its own id, so the statement would fail for some of them. Give \
+         the place a bound of at least {} (docs/adr/0116, the amendment of 2026-12-28)",
+        .store.state, .store.statement, .store.written, .store.holds, .store.needs, .store.needs,
+    )]
+    OriginPastBound {
+        machine: String,
+        /// The open machine whose instances' addresses are the longest.
+        open: String,
+        store: Box<crate::forge::static_datamodel::OriginStore>,
     },
 
     /// A deploy.yaml `machines.<name>.subscriptions:` entry names a
@@ -7746,6 +7830,49 @@ fn topology_fields(e: &TopologyError) -> DiagnosticPayload {
                 written.clone(),
             ],
         },
+        TopologyError::InstanceNamedLiterally {
+            machine,
+            state,
+            address,
+            written,
+            required: _,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::MeshTopologyOpenMachineNamedLiterally,
+            stage: Stage::MeshTopology,
+            actual: Some(address.clone()),
+            // As above: whose origin it is, or that it is for nobody, the
+            // document's author knows.
+            expected: None,
+            fix: None,
+            key_fragments: vec![
+                machine.clone(),
+                state.clone(),
+                address.clone(),
+                written.clone(),
+            ],
+        },
+        TopologyError::OriginPastBound {
+            machine,
+            open,
+            store,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::MeshTopologyOriginPastBound,
+            stage: Stage::MeshTopology,
+            actual: Some(store.holds.to_string()),
+            expected: None,
+            // The least bound that holds every address, which is what the place
+            // is given.
+            fix: Some(Fix::ReplaceWith {
+                to: store.needs.to_string(),
+            }),
+            key_fragments: vec![
+                machine.clone(),
+                open.clone(),
+                store.state.clone(),
+                store.statement.clone(),
+                store.written.clone(),
+            ],
+        },
         TopologyError::SubscriptionSourceUnbound {
             machine,
             source_target,
@@ -9872,6 +9999,34 @@ mod tests {
                 }
                 .into(),
                 r##"{"v":1,"id":"fnv1a:22d614e5eaf3976b","code":"mesh/topology-open-machine-named-literally","stage":"mesh-topology","spec":"ADR 0113 D2","message":"state 'open' of machine 'rooms': `<send target=\"#phone\">` names machine 'phone', which runs as an open set of instances (`instances: open`), so the literal names none of them. Address an instance by the origin its event carried: `<send targetexpr=\"_event.origin\">`, or a data item that kept that origin (docs/adr/0113, D2)","actual":"#phone"}"##,
+            ),
+            (
+                "mesh/topology-instance-named-literally",
+                TopologyError::InstanceNamedLiterally {
+                    machine: "rooms".into(),
+                    state: "open".into(),
+                    address: "mesh://phone/a1".into(),
+                    written: r##"<send target="mesh://phone/a1">"##.into(),
+                    required: false,
+                }
+                .into(),
+                r##"{"v":1,"id":"fnv1a:5e28e76c619e34a3","code":"mesh/topology-open-machine-named-literally","stage":"mesh-topology","spec":"ADR 0113 D2","message":"state 'open' of machine 'rooms': `<send target=\"mesh://phone/a1\">` names an instance of machine 'phone', whose instances act for persons (`members.person`), and the address does not say for whom it was given, so what is sent to it reaches nobody. Address an instance by the origin its event carried: `<send targetexpr=\"_event.origin\">`, or a data item that kept that origin, or whoever stands there for nobody by `mesh://phone/a1;for=nobody` (docs/adr/0116, the amendment of 2026-12-28)","actual":"mesh://phone/a1"}"##,
+            ),
+            (
+                "mesh/topology-origin-past-bound",
+                TopologyError::OriginPastBound {
+                    machine: "rooms".into(),
+                    open: "phone".into(),
+                    store: Box::new(crate::forge::static_datamodel::OriginStore {
+                        state: "lobby".into(),
+                        statement: r##"<assign location="placer">"##.into(),
+                        written: "_event.origin".into(),
+                        holds: 96,
+                        needs: 104,
+                    }),
+                }
+                .into(),
+                r##"{"v":1,"id":"fnv1a:c24a1c027f27539a","code":"mesh/topology-origin-past-bound","stage":"mesh-topology","spec":"ADR 0116","message":"state 'lobby' of machine 'rooms': <assign location=\"placer\"> puts `_event.origin` into a place of at most 96 bytes, and with the address of an instance of machine 'phone' that acts for a person that is up to 104: an instance chooses its own id, so the statement would fail for some of them. Give the place a bound of at least 104 (docs/adr/0116, the amendment of 2026-12-28)","actual":"96","fix":{"kind":"replace_with","to":"104"}}"##,
             ),
             (
                 "mesh/topology-subscription-source-unbound",

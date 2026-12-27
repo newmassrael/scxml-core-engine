@@ -1542,6 +1542,7 @@ references against a real document and drift silently.
 | `mesh/topology-missing-binding-field` | `mesh-topology` | `add_attribute` | SCE Mesh §14 |
 | `mesh/topology-open-machine-named-literally` | `mesh-topology` | no | ADR 0113 D2 |
 | `mesh/topology-ordering-cannot-be-guaranteed` | `mesh-topology` | no | SCE Mesh §10.6 |
+| `mesh/topology-origin-past-bound` | `mesh-topology` | `replace_with` | ADR 0116 |
 | `mesh/topology-pattern-capability-violation` | `mesh-topology` | no | SCE Mesh §9 |
 | `mesh/topology-pool-param-name-missing` | `mesh-topology` | no | SCE Mesh §14.4 |
 | `mesh/topology-receiver-not-declared` | `mesh-topology` | no | SCE Mesh §9 |

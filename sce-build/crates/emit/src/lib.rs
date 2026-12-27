@@ -13138,6 +13138,9 @@ pub fn compile_mesh_transport(
     // its instances, whatever binding the deployment gives it, so it is
     // refused before any target is resolved.
     mesh::topology::refuse_literal_open_targets(model, &deploy_cfg, &effective_machine_name)?;
+    // docs/adr/0116, the amendment of 2026-12-28: an address of an instance that acts for a
+    // person says for whom it is, so a place that keeps one is long enough for the longest.
+    mesh::topology::refuse_short_origins(model, &deploy_cfg, &effective_machine_name)?;
 
     // Machine-lifetime subscriptions from deploy.yaml (SCE_MESH.md §13).
     // Looked up once and consumed by both `build_resolved_targets` (to

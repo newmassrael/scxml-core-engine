@@ -2325,6 +2325,32 @@ other backend refuses a document that writes one, by its backend's name
 (`generate/unsupported-feature`), and its runtime refuses a computed one as a
 target it cannot address.
 
+Under `members.person` the origin says for whom the instance acted,
+`mesh://<machine>/<instance>;for=<tag>` for a person and `;for=nobody` for
+nobody, and what is sent to it reaches that person there and nobody else
+(docs/adr/0116, the amendment of 2026-12-28). Two refusals follow, where a
+machine is generated with such a deployment:
+
+- A literal that names an instance of the open machine, in a `target`, the
+  `src` of a `sce:mesh-rpc` invoke or an entry of `sce:targets`, is
+  `mesh/topology-open-machine-named-literally` unless it is for nobody: plain it
+  reaches nobody, and a tag is made of a secret no document knows. For nobody it
+  is taken under `proof: accepted` and refused under `required`, where none
+  stands for nobody. The route `mesh://<machine>/{instance}` is taken as before.
+- A place of a `sce-static` document that is given a text of `_event.origin` and
+  is shorter than the longest such address, 99 bytes and the machine's name, is
+  `mesh/topology-origin-past-bound`: an instance chooses its own id, so the
+  statement would fail for some of them. It is asked of an `<assign>`, an
+  `<sce:append>`, the key and the value of an `<sce:put>`, a `<param>` of a
+  `<send>` whose event has a schema and one an `<invoke>` hands a `sce-static`
+  child, by the bound the text has (`_event.origin + '/x'` needs two bytes
+  more); its fix is the bound the place needs. An instance bound to a machine
+  without `members.person` is as it was: the address says nothing more, and a
+  text past its place's bound is `error.execution` when it is stored.
+
+- Amended by: ADR 0116 (the amendment of 2026-12-28): the refusals of a literal
+  address of an instance that acts for a person and of a place too short for one
+  (`mesh/topology-origin-past-bound`).
 - Amended by: ADR 0114 (D1, D2, D4 and D6, steps 3 and 4 of its order of work):
   `journal:`, `follows:` and `streams:`, with their refusals, and what a session
   of a machine that follows a journal is handed.
@@ -16388,6 +16414,7 @@ Codes that the author can avoid by writing a better SCXML /
 | `mesh/topology-ordering-cannot-be-guaranteed` | Mesh Topology |
 | `mesh/topology-pool-param-name-missing` | Mesh Topology |
 | `mesh/topology-open-machine-named-literally` | Mesh Topology |
+| `mesh/topology-origin-past-bound` | Mesh Topology |
 | `mesh/topology-subscription-source-unbound` | Mesh Topology |
 | `mesh/topology-machine-lifetime-subscription-unsupported` | Mesh Topology |
 | `mesh/codegen-unsupported-language` | Mesh Codegen |

@@ -892,6 +892,13 @@ pub fn instance_address(target: &str) -> Option<(&str, GivenFor<'_>)> {
     instance_name(name).map(|name| (name, given_for))
 }
 
+/// The most bytes an address of an instance of `machine` has that says for whom
+/// it was given: `mesh://`, the machine's name, `/`, an id of 64 bytes, which the
+/// instance chooses, `;for=` and a tag of 22 ([`instance_address`]).
+pub fn longest_instance_address(machine: &str) -> usize {
+    machine.len() + "mesh://".len() + "/".len() + 64 + ";for=".len() + 22
+}
+
 /// The instance an address names, whoever it was given for
 /// ([`instance_address`]).
 pub fn instance_origin(target: &str) -> Option<&str> {
@@ -943,7 +950,7 @@ pub fn serves_instance_origins(language: Language) -> bool {
 /// machine the build can see as one: a literal `target="mesh://<machine>/<instance>"`
 /// ([`instance_origin`]) through the SCXML Event I/O Processor, with no
 /// `typeexpr` or `targetexpr` that could make it something else.
-pub(crate) fn is_static_instance_send(action: &Action) -> bool {
+pub fn is_static_instance_send(action: &Action) -> bool {
     action.action_type == "send"
         && action.targetexpr.is_empty()
         && action.typeexpr.is_empty()
@@ -1484,6 +1491,20 @@ mod tests {
             assert!(!is_unsupported_scxml_target(target), "{target}");
         }
         assert!(is_unsupported_scxml_target("sce://other/x"));
+    }
+
+    /// The longest address is one that is read as an address, and none is longer.
+    /// Red if the count leaves out a part of it.
+    #[test]
+    fn the_longest_address_of_an_instance_is_one() {
+        let longest = format!("mesh://phone/{};for={}A", "i".repeat(64), "t".repeat(21));
+        assert!(matches!(
+            instance_address(&longest),
+            Some((_, GivenFor::Person(_)))
+        ));
+        assert_eq!(longest.len(), longest_instance_address("phone"));
+        let longer = format!("mesh://phone/{};for={}A", "i".repeat(65), "t".repeat(21));
+        assert_eq!(instance_address(&longer), None);
     }
 
     /// docs/adr/0113, D2: a literal `<send target="mesh://<machine>/<instance>">`

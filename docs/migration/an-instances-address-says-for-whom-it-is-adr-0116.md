@@ -30,8 +30,10 @@ as the ADR says; keep a sealed store where that matters.
 
 **In a document:**
 
-- A place that keeps an origin holds 99 bytes and the name of the open machine: `string[104]` for `phone`.
-- An address a document wrote or made of an instance's id, `mesh://phone/a1`, reaches nobody. Keep `_event.origin` whole and send to that; whoever stands there for
+- A place that keeps an origin holds 99 bytes and the name of the open machine: `string[104]` for `phone`. A
+  `sce-static` document whose place is shorter is refused as `mesh/topology-origin-past-bound`, whose fix is the bound.
+- An address a document wrote or made of an instance's id, `mesh://phone/a1`, reaches nobody. A literal one is refused
+  as `mesh/topology-open-machine-named-literally`. Keep `_event.origin` whole and send to that; whoever stands there for
   nobody is `mesh://phone/a1;for=nobody`.
 - An address a session kept before the upgrade does not say for whom it is and reaches nobody. The session is told, and
   takes the new one from the next event of the instance.

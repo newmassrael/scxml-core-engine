@@ -11,7 +11,12 @@
 //! `| default(y)` consumers keep it (omit from JSON). When adding a new
 //! `Option<T>` field, consult that docstring before picking a shape.
 
-use crate::mesh::deploy::{BindingConfig, DeployConfig};
+use crate::forge::static_datamodel::origin_stores;
+use crate::host_processor_analyzer::{
+    instance_address, is_static_instance_send, is_static_mesh_send, longest_instance_address,
+    GivenFor,
+};
+use crate::mesh::deploy::{BindingConfig, DeployConfig, MembersConfig, PersonProof};
 use crate::mesh::error::TopologyError;
 use crate::mesh::target::TargetId;
 use crate::model::{ContentSite, Invoke, Param, SCXMLModel};
@@ -1993,9 +1998,16 @@ pub fn collect_send_summary(model: &SCXMLModel) -> SendActionSummary {
 /// number of instances, and so name none of them. An instance is addressed by
 /// the origin its event carried.
 ///
+/// Where the instances of the machine act for persons (`members.person`), a
+/// literal that names one of them, `mesh://m/a1`, is refused too (docs/adr/0116,
+/// the amendment of 2026-12-28), in an entry of `sce:targets` as well: it does
+/// not say for whom it was given and reaches nobody, or it carries a tag no
+/// document can know. The one it may name is whoever stands there for nobody,
+/// `mesh://m/a1;for=nobody`, where an instance may.
+///
 /// Every `<send>` a state runs is read, nesting included, by the predicate the
-/// host routers take a literal peer by
-/// ([`crate::host_processor_analyzer::is_static_mesh_send`]). Sites are
+/// host routers take a literal peer by ([`is_static_mesh_send`]), or the
+/// origin of an instance ([`is_static_instance_send`]). Sites are
 /// judged in order of their state and what they wrote, so the refusal reported
 /// is the same on every run.
 pub fn refuse_literal_open_targets(
@@ -2003,17 +2015,20 @@ pub fn refuse_literal_open_targets(
     deploy: &DeployConfig,
     machine_name: &str,
 ) -> Result<(), TopologyError> {
-    let mut sites: BTreeSet<(String, String, TargetId)> = BTreeSet::new();
+    let members = deploy.open_members();
+    let mut sites: BTreeSet<(String, String, NamedLiterally)> = BTreeSet::new();
     let mut literal = |state: &str, address: &str, written: String| {
-        let named = TargetId::new(address).filter(|target| deploy.is_open_machine(target.name()));
-        if let Some(target) = named {
-            sites.insert((state.to_string(), written, target));
+        if let Some(named) = named_literally(&members, address) {
+            sites.insert((state.to_string(), written, named));
         }
     };
     crate::host_processor_analyzer::walk_model_actions(model, &mut |state, action| {
-        if crate::host_processor_analyzer::is_static_mesh_send(action) {
+        if is_static_mesh_send(action) || is_static_instance_send(action) {
             let written = format!("<send target=\"{}\">", action.target);
             literal(state, &action.target, written);
+        }
+        for entry in &action.targets {
+            literal(state, entry, format!("<send sce:targets=\"{entry}\">"));
         }
     });
     for invoke in &model.invokes {
@@ -2026,11 +2041,100 @@ pub fn refuse_literal_open_targets(
         }
     }
     match sites.into_iter().next() {
-        Some((state, written, target)) => Err(TopologyError::OpenMachineNamedLiterally {
+        Some((state, written, NamedLiterally::Machine(target))) => {
+            Err(TopologyError::OpenMachineNamedLiterally {
+                machine: machine_name.to_string(),
+                state,
+                target,
+                written,
+            })
+        }
+        Some((state, written, NamedLiterally::Instance { address, required })) => {
+            Err(TopologyError::InstanceNamedLiterally {
+                machine: machine_name.to_string(),
+                state,
+                address,
+                written,
+                required,
+            })
+        }
+        None => Ok(()),
+    }
+}
+
+/// What a literal address names and may not ([`refuse_literal_open_targets`]).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum NamedLiterally {
+    /// An open machine, by its name.
+    Machine(TargetId),
+    /// An instance of one whose instances act for persons, each with a proof
+    /// where `required`.
+    Instance { address: String, required: bool },
+}
+
+/// What `address` names of the open machines of a deployment, by their
+/// `members:`, that a document may not write; `None` for one it may.
+fn named_literally(
+    members: &BTreeMap<String, MembersConfig>,
+    address: &str,
+) -> Option<NamedLiterally> {
+    let Some((name, given_for)) = instance_address(address) else {
+        return TargetId::new(address)
+            .filter(|target| members.contains_key(target.name()))
+            .map(NamedLiterally::Machine);
+    };
+    let (machine, _) = name.split_once('/')?;
+    let required = match members.get(machine)?.person?.proof {
+        PersonProof::Required => true,
+        PersonProof::Accepted => false,
+    };
+    let taken = match given_for {
+        GivenFor::Nobody => !required,
+        GivenFor::Unsaid | GivenFor::Person(_) => false,
+    };
+    (!taken).then(|| NamedLiterally::Instance {
+        address: address.to_string(),
+        required,
+    })
+}
+
+/// Refuse a statement of `model`, the document of the machine `machine_name`, that
+/// puts a text of `_event.origin` into a place too short for the address of an
+/// instance that acts for a person (docs/adr/0116, the amendment of 2026-12-28).
+///
+/// An address is as long as the id its instance chose, so such a statement fails
+/// for some of them when it runs and for no other. How long one may be is known
+/// here: the machines of `members.person` that are bound to this one, the longest
+/// name of them. A document of another data model than `sce-static` bounds no
+/// text, and a machine bound to none of them is held to nothing.
+pub fn refuse_short_origins(
+    model: &SCXMLModel,
+    deploy: &DeployConfig,
+    machine_name: &str,
+) -> Result<(), TopologyError> {
+    let members = deploy.open_members();
+    let bound = deploy
+        .device_for_machine(machine_name)
+        .and_then(|device| device.machines.get(machine_name))
+        .into_iter()
+        .flat_map(|machine| machine.bindings.keys())
+        .filter(|target| {
+            members
+                .get(target.name())
+                .is_some_and(|members| members.person.is_some())
+        })
+        .map(|target| (longest_instance_address(target.name()), target.name()))
+        .max();
+    let Some((longest, open)) = bound else {
+        return Ok(());
+    };
+    // A name past 2^32 bytes is no name a deployment is read with.
+    let longest = u32::try_from(longest).unwrap_or(u32::MAX);
+    match origin_stores(model, longest).into_iter().next() {
+        Some(store) => Err(TopologyError::OriginPastBound {
             machine: machine_name.to_string(),
-            state,
-            target,
-            written,
+            open: open.to_string(),
+            store: Box::new(store),
         }),
         None => Ok(()),
     }
@@ -7236,6 +7340,219 @@ topology:
                 assert!(reason.contains("runs once"), "{reason}");
             }
             other => panic!("expected InvalidBindingField, got {other:?}"),
+        }
+    }
+
+    /// A deployment whose server `rooms` is bound to the open machine `phone`, each of whose
+    /// instances joins `person` (docs/adr/0116, the amendment of 2026-12-27): with a proof of
+    /// one, with it or for nobody, or, unsaid, under an authenticator that proves none.
+    fn served_to(person: Option<&str>) -> DeployConfig {
+        let proved = person.map(|proof| {
+            (
+                format!(", person: {{ login_ms: 1000, proof: {proof} }}"),
+                "authenticator: key, sign: rooms-key, fresh_ms: 60000",
+                "authenticator: key, verify: rooms",
+            )
+        });
+        let (person, listening, dialing) = proved.unwrap_or((
+            String::new(),
+            "authenticator: install",
+            "authenticator: install",
+        ));
+        let pins = if person.is_empty() {
+            ""
+        } else {
+            "        key_pins: first_use\n"
+        };
+        parse_deploy_str(&format!(
+            r##"version: "1.0"
+topology:
+  host:
+    machines:
+      rooms:
+        source: rooms.scxml
+        sessions: {{ key_from: client, idle_ms: 60000 }}
+        bindings:
+          "#phone": {{ transport: https, listen: "127.0.0.1:9443", {listening}, receipt: durable }}
+    servers:
+      desk:
+        machines: [rooms]
+        lease: {{ ttl_ms: 15000, renew_every_ms: 5000 }}
+        store: clear
+        stop_within_ms: 20000
+{pins}  handset:
+    machines:
+      phone:
+        source: phone.scxml
+        instances: open
+        members: {{ lease_ms: 60000, provisional_ms: 1000, max_instances: 4{person} }}
+        persistence: checkpoint
+        bindings:
+          "#rooms": {{ transport: https, url: "https://rooms.example", {dialing}, receipt: durable }}
+"##
+        ))
+        .expect("a served open machine")
+    }
+
+    /// `rooms` as a `sce-static` document of `data` whose one transition runs `body`.
+    fn rooms_document(data: &str, body: &str) -> SCXMLModel {
+        parse_model(
+            &format!(
+                r##"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                     version="1.0" name="rooms" initial="lobby" datamodel="sce-static">
+                 <datamodel>{data}</datamodel>
+                 <state id="lobby"><transition event="enter">{body}</transition></state>
+               </scxml>"##
+            ),
+            "rooms",
+        )
+    }
+
+    /// docs/adr/0116, the amendment of 2026-12-28: where the instances of an open machine act for
+    /// persons, a document may write the address of none of them but as it stands for nobody, and
+    /// not that where each joins with a proof; in an entry of `sce:targets` as in a `target`. An
+    /// open machine of no persons is reached by its instance's plain address as before. Red if the
+    /// refusal reads the machine's name alone, or asks every open machine for whom.
+    #[test]
+    fn a_literal_address_of_an_instance_says_whom_it_is_for() {
+        let sent = |target: &str| {
+            rooms_document("", &format!(r##"<send target="{target}" event="pong"/>"##))
+        };
+        let listed = |target: &str| {
+            rooms_document(
+                r##"<data id="to" sce:type="string[104]" expr="''"/>"##,
+                &format!(
+                    r##"<send targetexpr="to" sce:targets="mesh://phone/{{instance}} {target}" event="pong"/>"##
+                ),
+            )
+        };
+        const PLAIN: &str = "mesh://phone/a1";
+        const TAGGED: &str = "mesh://phone/a1;for=AAECAwQFBgcICQoLDA0ODw";
+        const NOBODY: &str = "mesh://phone/a1;for=nobody";
+        for (person, address, taken) in [
+            (Some("accepted"), PLAIN, false),
+            (Some("accepted"), TAGGED, false),
+            (Some("accepted"), NOBODY, true),
+            (Some("required"), PLAIN, false),
+            (Some("required"), TAGGED, false),
+            (Some("required"), NOBODY, false),
+            (None, PLAIN, true),
+        ] {
+            let deploy = served_to(person);
+            for (model, written) in [
+                (sent(address), format!("<send target=\"{address}\">")),
+                (listed(address), format!("<send sce:targets=\"{address}\">")),
+            ] {
+                let judged = refuse_literal_open_targets(&model, &deploy, "rooms");
+                if taken {
+                    judged.unwrap_or_else(|e| panic!("{person:?} {written}: {e}"));
+                    continue;
+                }
+                match judged {
+                    Err(TopologyError::InstanceNamedLiterally {
+                        machine,
+                        state,
+                        address: named,
+                        written: at,
+                        required,
+                    }) => {
+                        assert_eq!(
+                            (machine.as_str(), state.as_str(), named.as_str()),
+                            ("rooms", "lobby", address)
+                        );
+                        assert_eq!(at, written);
+                        assert_eq!(required, person == Some("required"), "{written}");
+                    }
+                    other => panic!("{person:?} {written}: {other:?}"),
+                }
+            }
+        }
+    }
+
+    /// docs/adr/0116, the amendment of 2026-12-28: a place a document keeps a text of the origin
+    /// in holds the longest address an instance that acts for a person may have, 99 bytes and the
+    /// machine's name, or the machine is refused with the bound it needs. A place long enough, a
+    /// text of no origin and an open machine of no persons are taken. Red if a statement that
+    /// stores is not read, if the length is not the longest, or if the refusal is asked where no
+    /// address says for whom.
+    #[test]
+    fn a_place_too_short_for_the_address_of_an_instance_is_refused() {
+        let data = r##"
+            <data id="placer" sce:type="string[103]" expr="''"/>
+            <data id="held" sce:type="string[104]" expr="''"/>
+            <data id="maybe" sce:type="optional&lt;string[96]&gt;" expr="null"/>
+            <data id="kept" sce:type="list&lt;string[96]&gt;[4]"/>
+            <data id="by" sce:type="map&lt;string[96], string[90]&gt;[4]"/>"##;
+        let found = |person: Option<&str>, body: &str| match refuse_short_origins(
+            &rooms_document(data, body),
+            &served_to(person),
+            "rooms",
+        ) {
+            Ok(()) => None,
+            Err(TopologyError::OriginPastBound {
+                machine,
+                open,
+                store,
+            }) => {
+                assert_eq!((machine.as_str(), open.as_str()), ("rooms", "phone"));
+                assert_eq!(store.state, "lobby");
+                Some((store.statement, store.holds, store.needs))
+            }
+            Err(other) => panic!("refused by another: {other}"),
+        };
+        for (body, statement, holds, needs) in [
+            (
+                r##"<assign location="placer" expr="_event.origin"/>"##,
+                r##"<assign location="placer">"##,
+                103,
+                104,
+            ),
+            (
+                r##"<if cond="placer === ''"><assign location="maybe" expr="_event.origin"/></if>"##,
+                r##"<assign location="maybe">"##,
+                96,
+                104,
+            ),
+            (
+                r##"<assign location="held" expr="_event.origin + '/x'"/>"##,
+                r##"<assign location="held">"##,
+                104,
+                106,
+            ),
+            (
+                r##"<sce:append target="kept" expr="_event.origin"/>"##,
+                r##"<sce:append target="kept">"##,
+                96,
+                104,
+            ),
+            (
+                r##"<sce:put target="by" key="_event.origin" expr="'a'"/>"##,
+                r##"the key of <sce:put target="by">"##,
+                96,
+                104,
+            ),
+            (
+                r##"<sce:put target="by" key="'a'" expr="_event.origin"/>"##,
+                r##"the value of <sce:put target="by">"##,
+                90,
+                104,
+            ),
+        ] {
+            for proof in ["accepted", "required"] {
+                assert_eq!(
+                    found(Some(proof), body),
+                    Some((statement.to_string(), holds, needs)),
+                    "{proof}: {body}"
+                );
+            }
+            assert_eq!(found(None, body), None, "no address says for whom: {body}");
+        }
+        for body in [
+            r##"<assign location="held" expr="_event.origin"/>"##,
+            r##"<assign location="maybe" expr="'x'"/>"##,
+            r##"<assign location="held" expr="placer"/>"##,
+        ] {
+            assert_eq!(found(Some("required"), body), None, "{body}");
         }
     }
 
