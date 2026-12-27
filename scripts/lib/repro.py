@@ -225,8 +225,8 @@ def entry(what: str, builds: str, command: str) -> dict:
     return {"what": what, "builds": builds, "command": command}
 
 
-def whole_command(inv: Invocation, why: str) -> list:
-    return [entry(why, "what the command builds", inv.line())]
+def whole_command(inv: Invocation, why: str, env=()) -> list:
+    return [entry(why, "what the command builds", inv.line(env=env))]
 
 
 def program(argv) -> str:
@@ -331,6 +331,11 @@ _RERUN = re.compile(r"to rerun pass [\x60'](.+?)[\x60']")
 _TARGETS_FAILED = re.compile(r"^\s*error: \d+ targets? failed:\s*$")
 _LISTED_TARGET = re.compile(r"^\s+[\x60'](-.+?)[\x60']\s*$")
 _COULD_NOT_COMPILE = re.compile(r"error: could not (?:compile|document) [\x60']([^\x60']+)[\x60'](?: \(([^)]*)\))?")
+# What cargo says of a build whose warnings it refuses (scripts/lib/rust_warnings.sh):
+# each crate that warned, as it is built, and at the end that it refuses them.
+_WARNED = re.compile(r"^(?:warning|error): [\x60'](\S+)[\x60'] \((.+)\) generated \d+ warnings?\b")
+_WARNINGS_REFUSED = re.compile(r"^error: warnings are denied by [\x60']build\.warnings[\x60']")
+_REFUSE_WARNINGS = (("CARGO_BUILD_WARNINGS", "deny"),)
 _TEST_FAILED = re.compile(r"^test (.+) \.\.\. FAILED\s*$")
 _RESULT = re.compile(r"^test result: (ok|FAILED)\.")
 
@@ -387,11 +392,13 @@ def _segment_kind(unittests: bool, src: str) -> str:
 
 def parse_libtest(text: str) -> dict:
     """The binaries a cargo test run reported on, what failed in each, cargo's
-    own selector for each binary that failed, and the crates that did not
-    compile."""
+    own selector for each binary that failed, the crates that did not compile,
+    and those that warned where cargo refused the build for it."""
     segments: list = []
     hints: list = []
     broken: list = []
+    warned: list = []
+    refused = False
     current = None
     names = None
     listing = False
@@ -424,6 +431,10 @@ def parse_libtest(text: str) -> dict:
         broke = _COULD_NOT_COMPILE.search(line)
         if broke and (broke.group(1), broke.group(2) or "") not in broken:
             broken.append((broke.group(1), broke.group(2) or ""))
+        warns = _WARNED.match(line)
+        if warns and (warns.group(1), warns.group(2)) not in warned:
+            warned.append((warns.group(1), warns.group(2)))
+        refused = refused or bool(_WARNINGS_REFUSED.match(line))
         if current is None:
             continue
         if line.strip() == "failures:":
@@ -446,7 +457,8 @@ def parse_libtest(text: str) -> dict:
             continue
         if names is not None and line.startswith("    ") and line.strip():
             names.append(line.strip())
-    return {"segments": segments, "hints": hints, "broken": broken}
+    return {"segments": segments, "hints": hints, "broken": broken,
+            "warned": warned if refused else []}
 
 
 class Metadata:
@@ -709,6 +721,8 @@ def cargo_test_entries(inv: Invocation, text: str, meta: Metadata | None) -> lis
         return entries
     if parsed["broken"]:
         return cargo_broken_entries(inv, parts, parsed["broken"], meta, test=True)
+    if parsed["warned"]:
+        return cargo_broken_entries(inv, parts, parsed["warned"], meta, test=True, warned=True)
     return whole_command(inv, "the cargo command (it named no failing test or crate)")
 
 
@@ -724,9 +738,12 @@ def _broken_selector(detail: str) -> list:
 
 
 def cargo_broken_entries(inv: Invocation, parts: dict, broken: list, meta: Metadata,
-                         test: bool) -> list:
-    """The crates that did not compile, each built alone with the run's
-    flags, where the crate is a workspace member."""
+                         test: bool, warned: bool = False) -> list:
+    """The crates that did not compile, or `warned` where cargo refuses that,
+    each built alone with the run's flags, where the crate is a workspace
+    member. A gate refuses warnings by a variable its command does not name, so
+    the line that repeats one names it."""
+    env = _REFUSE_WARNINGS if warned else ()
     entries = []
     base = parts["head"] + parts["sub"]
     for crate, detail in broken:
@@ -746,21 +763,24 @@ def cargo_broken_entries(inv: Invocation, parts: dict, broken: list, meta: Metad
             if parts["libtest"] or "--" in inv.argv:
                 argv += ["--"] + inv.argv[inv.argv.index("--") + 1:]
         what = f"{crate} ({detail})" if detail else crate
-        command = inv.line(argv)
+        command = inv.line(argv, env=env)
         if all(e["command"] != command for e in entries):
-            entries.append(entry(f"{what} does not compile", f"{crate} with the gate's flags",
-                                 command))
-    return entries or whole_command(inv, "the cargo command (what failed to compile is no workspace member)")
+            entries.append(entry(f"{what} {'warns' if warned else 'does not compile'}",
+                                 f"{crate} with the gate's flags", command))
+    return entries or whole_command(
+        inv, f"the cargo command (what {'warned' if warned else 'failed to compile'} is no workspace member)", env)
 
 
 def cargo_build_entries(inv: Invocation, text: str, meta: Metadata | None) -> list:
     parts = split_cargo(inv.argv)
-    broken = parse_libtest(text)["broken"]
+    parsed = parse_libtest(text)
+    broken = parsed["broken"] or parsed["warned"]
     if not broken:
         return whole_command(inv, "the cargo command (it named no crate that failed)")
     if meta is None:
         meta = read_metadata(inv, parts["head"], parts["manifest"])
-    return cargo_broken_entries(inv, parts, broken, meta, test=False)
+    return cargo_broken_entries(inv, parts, broken, meta, test=False,
+                                warned=not parsed["broken"])
 
 
 # ── ctest ───────────────────────────────────────────────────────────────────
@@ -1608,6 +1628,31 @@ def self_test(fixtures: Path) -> int:
     check(got == ["cargo clippy --features sce-forge-conformance/alloc -p sce-forge-conformance "
                   "--all-targets -- -D warnings"],
           f"clippy narrowed to the crate it refused, once for its two targets: {got}")
+
+    # A build cargo refuses because crates of it warned: each of them, with the
+    # variable that has cargo refuse it. Cargo says `error` of the crate where it
+    # refuses for it, and `warning` where it does not. A crate that did not
+    # compile is said first, whatever warned beside it.
+    warned = ("warning: unused variable: \x60x\x60\n --> a/src/lib.rs:1:9\n\n"
+              "error: \x60sce-portable-emit-probe\x60 (lib) generated 1 warning\n"
+              "error: \x60sce-build\x60 (test \"b9_drift_detection\") generated 2 warnings (1 duplicate)\n")
+    refusal = "error: warnings are denied by \x60build.warnings\x60 configuration\n"
+    inv = Invocation(["cargo", "check", "--workspace", "--all-targets", "--features", "cli"])
+    got = commands(cargo_build_entries(inv, warned + refusal, meta))
+    check(got == ["CARGO_BUILD_WARNINGS=deny cargo check -p sce-portable-emit-probe --all-targets",
+                  "CARGO_BUILD_WARNINGS=deny cargo check --features cli -p sce-build --all-targets"],
+          f"the crates that warned in a refused build: {got}")
+    shown = warned.replace("error: ", "warning: ")
+    check(commands(cargo_build_entries(inv, shown + refusal, meta)) == got,
+          "a crate that warned is read by either word cargo says of it")
+    got = commands(cargo_build_entries(
+        inv, warned + "error: could not compile \x60sce-build\x60 (lib) due to 1 previous error\n", meta))
+    check(got == ["cargo check --features cli -p sce-build --all-targets"],
+          f"an error is said before the warnings beside it: {got}")
+    inv = Invocation(["cargo", "test", "-p", "sce-build"])
+    got = commands(cargo_test_entries(inv, warned + refusal, meta))
+    check(got[1:] == ["CARGO_BUILD_WARNINGS=deny cargo test --no-run -p sce-build --test b9_drift_detection"],
+          f"a suite cargo did not run because a crate warned: {got}")
 
     # ctest (job 138089290997): the run's own record of what failed, the
     # closure of each test, and the whole-tree build fixture left out.

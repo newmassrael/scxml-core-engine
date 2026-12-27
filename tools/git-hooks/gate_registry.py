@@ -5837,8 +5837,8 @@ RUNNER_INPUTS = (
     "scripts/lib/wasm_rust.sh",
     "scripts/lib/swift_pin.sh",
     # What the gate library sources for every gate: the mapping that keeps
-    # Cargo's home out of what a Rust build writes, and the flag that makes
-    # every rustc warning an error.
+    # Cargo's home out of what a Rust build writes, and the setting by which
+    # cargo refuses a build that warned.
     "scripts/lib/reproducible_paths.sh",
     "scripts/lib/rust_warnings.sh",
     # What the runner and the gate library source for every gate: the tag that
@@ -7043,9 +7043,7 @@ WARNINGS_DENIAL_LEVEL = re.compile(
     re.M)
 
 # Members whose own source may deny warnings: the probes are instruments no
-# dependent compiles, and the checks build some of them for
-# thumbv7em-none-eabihf, whose rustflags in .cargo/config.toml replace the
-# `-D warnings` scripts/lib/rust_warnings.sh gives every other build.
+# dependent compiles.
 WARNINGS_DENIAL_EXEMPT = ("backends/rust/probes/",)
 
 
@@ -7064,8 +7062,8 @@ def warnings_denial_failures(repo_root: Path) -> list[str]:
     deprecated a constructor `sce-build` called, and the workspace's
     `warnings = "deny"` failed its build on a line it could not change. So
     neither the workspace's lints nor a member's crate root deny the group;
-    the checks build with `-D warnings` (scripts/lib/rust_warnings.sh,
-    docs/adr/0053, the amendment of 2026-12-07).
+    the checks have cargo refuse a build that warned
+    (scripts/lib/rust_warnings.sh, docs/adr/0053, the amendment of 2026-12-07).
     """
     failures: list[str] = []
     root_text = (repo_root / "Cargo.toml").read_text(encoding="utf-8")
@@ -20357,7 +20355,7 @@ def self_test(repo_root: Path) -> int:
             '|${RUSTC_WORKSPACE_WRAPPER-unset}'
             '|${CARGO_TARGET_DIR-unset}${RUSTFLAGS-unset}'
             '${CARGO_BUILD_RUSTFLAGS-unset}${SCE_CARGO_HOME_MAPPED-unset}'
-            '${HOST_CFLAGS-unset}" >>"$PROBE_SAW"\n'
+            '${HOST_CFLAGS-unset}${CARGO_BUILD_WARNINGS-unset}" >>"$PROBE_SAW"\n'
             f'mkdir -p {posixpath.dirname(place)}\n'
             'case "$PROBE_BUILD" in\n'
             f'    same) echo program >{place} ;;\n'
@@ -20410,7 +20408,7 @@ def self_test(repo_root: Path) -> int:
                     f"after {len(told)} build(s), not {wanted} after {builds} "
                     f"saying {said!r}: {ran.stderr.strip()}")
             given_to = [column for line in told for column in line[2:]]
-            if given_to != ["true", "", "", "unset" * 5] * len(told):
+            if given_to != ["true", "", "", "unset" * 6] * len(told):
                 failures.append(
                     f"{compared}: {gate_rel}, for {label}, ran its builds with "
                     f"{given_to}: each reads no network, has no compiler wrapper "

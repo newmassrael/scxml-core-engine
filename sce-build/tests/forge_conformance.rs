@@ -13241,10 +13241,14 @@ warnings = "deny"
         let mut cmd = match toolchain {
             Some(t) => {
                 // Its own compiler, whatever a rustup proxy on the path or a
-                // toolchain file would pick, with its flags alone.
+                // toolchain file would pick, with its flags alone. A warning
+                // refuses nothing there, whatever the caller's cargo is told
+                // (scripts/lib/rust_warnings.sh): a release's lints are its
+                // own, and the run's own toolchain judges the set by them.
                 let mut cmd = std::process::Command::new(t.bin.join("cargo"));
                 cmd.env("RUSTC", t.bin.join("rustc"))
                     .env("RUSTFLAGS", t.rustflags)
+                    .env("CARGO_BUILD_WARNINGS", "warn")
                     .env_remove("CARGO_ENCODED_RUSTFLAGS")
                     .env_remove("RUSTUP_TOOLCHAIN");
                 cmd

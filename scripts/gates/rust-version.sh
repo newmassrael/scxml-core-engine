@@ -29,10 +29,11 @@
 # checked here; reading the lockfile instead would have to evaluate every
 # target's `cfg` and each package's own features, and the first attempt at it
 # (2026-10-20) charged `sce-forge-runtime` for `loom`, which only its
-# `cfg(loom)` test build compiles. Lints are capped to warnings: an older
-# rustc warns differently from the one the workspace's `-D warnings` policy is
-# held to by the clippy gate, and the claim checked here is that the package
-# compiles.
+# `cfg(loom)` test build compiles. Lints are capped to warnings, and a warning
+# refuses nothing: an older rustc warns differently from the pinned one, by
+# whose warnings the other gates hold the workspace
+# (scripts/lib/rust_warnings.sh), and the claim checked here is that the
+# package compiles.
 #
 # The release a declaration names is `x.y.0` for `rust-version = "x.y"`: the
 # oldest compiler it admits, which is the one that holds it to its word. Each
@@ -77,7 +78,7 @@ check_declared() {
         || sce_gate_fail "rust-version \"$version\" is not a release (x.y or x.y.z): ${packages[*]}"
     sce_gate_step "Rust $release: ${packages[*]}"
     sce_gate_require_rust "$release"
-    RUSTFLAGS="--cap-lints warn" PATH="$SCE_GATE_RUST_BIN:$PATH" cargo check --locked --lib --bins \
+    CARGO_BUILD_WARNINGS=warn RUSTFLAGS="--cap-lints warn" PATH="$SCE_GATE_RUST_BIN:$PATH" cargo check --locked --lib --bins \
         --target-dir "target/rust-version/$version" "${packages[@]}" \
         || sce_gate_fail "a package that declares rust-version $version does not build with Rust $release"
 }

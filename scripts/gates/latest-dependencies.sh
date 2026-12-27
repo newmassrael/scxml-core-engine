@@ -15,8 +15,8 @@
 # 0.3.8: 0.3.26 had deprecated the constructor `sce-build` called, and the
 # dependent met the warning first. So this gate moves the lock to the newest
 # semver-compatible release of every dependency (`cargo update`), checks
-# every target of the workspace with every rustc warning denied (the gate
-# library's `-D warnings`, scripts/lib/rust_warnings.sh), and runs the
+# every target of the workspace with every rustc warning denied (as in every
+# gate, scripts/lib/rust_warnings.sh), and runs the
 # library and binary unit tests against them. Not the integration suites:
 # they hold the tree to what it commits, and the outputs keyed by the
 # committed lock among them (docs/adr/0097) move with any other lock.

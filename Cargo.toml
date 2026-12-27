@@ -127,7 +127,7 @@ authors = ["newmassrael <newmassrael@gmail.com>"]
 # a member's lints reach every build of it, a dependent's that takes it by
 # path too, so a warning a new dependency release or compiler raises would
 # fail a build its author cannot change. Warnings are errors in this
-# repository's own checks instead, which build with `-D warnings`
+# repository's own checks instead, where cargo refuses a build that warned
 # (scripts/lib/rust_warnings.sh, docs/adr/0053, the amendment of 2026-12-07).
 [workspace.lints.rust]
 # `cfg(loom)` is set only by the forge runtime's loom models (SCE

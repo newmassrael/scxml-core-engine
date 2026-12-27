@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 # SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 #
-# Every rustc warning is an error in a build this repository's own checks run,
-# and in no build a dependent runs (docs/adr/0053, the amendment of
-# 2026-12-07). Sourced; prints nothing.
+# Every rustc warning is refused in a build this repository's own checks run,
+# and in no build a dependent runs (docs/adr/0053, the amendments of
+# 2026-12-07 and 2026-12-27). Sourced; prints nothing.
 #
 # WHY NOT IN THE SOURCE OR THE MANIFEST. A crate that denies warnings itself
 # (`#![deny(warnings)]`, or a `[workspace.lints]` table that every member
@@ -16,28 +16,34 @@
 # and a warning nothing in that crate could change failed its build (reported
 # 2026-12-07). A new compiler release does the same with a lint it adds. In
 # this repository both are pinned (rust-toolchain.toml, Cargo.lock), so here a
-# warning is one a commit made, and it is refused.
+# warning is one a commit made, and it is refused. A `[build]` table in
+# .cargo/config.toml would reach a dependent too: a project that builds SCE
+# with CMake runs cargo in this checkout, with its own compiler.
 #
-# HOW. `-D warnings` joins CARGO_BUILD_RUSTFLAGS, which is `build.rustflags`:
-# Cargo joins it with a config file's array and a `--config` one, and the
-# mapping of scripts/lib/reproducible_paths.sh is given the same way. A
-# caller's RUSTFLAGS and a target's own rustflags (thumbv7em-none-eabihf in
-# .cargo/config.toml) replace it: the `rust-version` gate caps lints on
-# purpose, and `nostd-mcu` runs clippy with `-D warnings` for that target.
-# A registry or git dependency is compiled with its lints capped, so the flag
-# reaches only the crates of this checkout and the ones a check generates.
+# HOW. CARGO_BUILD_WARNINGS=deny, cargo's `build.warnings` (stable since 1.97;
+# rust-toolchain.toml pins a later release). The compiler is called as it is
+# without it. Cargo prints each warning, builds what depends on the crate that
+# warned, and ends in failure before it runs a test; it counts a warning it
+# replays for a crate that was built before like a new one, so a kept build
+# never passes what a new one refuses. A registry or git dependency is compiled
+# with its lints capped, so it reaches only the crates of this checkout and the
+# ones a check generates.
+#
+# Until 2026-12-27 it was `-D warnings` in CARGO_BUILD_RUSTFLAGS. A flag is part
+# of what cargo and a compile cache know a build by, for the dependencies too,
+# so a build with it and one without it shared nothing. A caller's RUSTFLAGS and
+# a target's own rustflags (thumbv7em-none-eabihf in .cargo/config.toml)
+# replaced it, so some builds of the checks denied nothing.
+#
+# WHO SAYS OTHERWISE says it itself: the `rust-version` gate, which holds that
+# each package compiles with the oldest release it declares, whose warnings are
+# not the pinned one's, says `warn`. A caller that must not have another entry
+# in the compile cache says it on cargo's command line
+# (`--config 'build.warnings="warn"'`, which wins over the environment): sccache
+# hashes every variable named CARGO_*, all but four.
 #
 # Sourced by the gate library (every gate, so every hosted lane and every bx
-# unit), by the mutation harness, whose verdict on a mutant must be the one
-# its gate reaches, and by the hosted steps that build the generator before a
-# gate does, so the gate finds that build fresh rather than built with other
-# flags. SCE_RUST_WARNINGS_DENIED marks it done, so a second source changes
-# nothing and the flags stay in one order.
+# unit), by the mutation harness, and by the hosted steps that build the
+# generator before a gate does.
 
-sce_deny_rust_warnings() {
-    [[ -z "${SCE_RUST_WARNINGS_DENIED:-}" ]] || return 0
-    export CARGO_BUILD_RUSTFLAGS="${CARGO_BUILD_RUSTFLAGS:+$CARGO_BUILD_RUSTFLAGS }-D warnings"
-    export SCE_RUST_WARNINGS_DENIED=1
-}
-
-sce_deny_rust_warnings
+export CARGO_BUILD_WARNINGS=deny

@@ -567,3 +567,51 @@ log-sink = []
 It only adds, as before: a crate that installs a sink compiles in a build where another crate also asked for
 `log`, and its sink then takes every record of the runtime's places. The `nostd-mcu` gate weighs the bare-metal
 image with neither, with a sink and with `log` (ADR 0244, D7).
+
+## Amendment, 2026-12-27: cargo refuses a build that warned, and no flag of the compiler says so
+
+The amendment of 2026-12-07 put `-D warnings` into `CARGO_BUILD_RUSTFLAGS` for every build of the
+checks. Its policy stands: a crate denies no warnings, the checks do. How it is said moves to cargo,
+which has read `build.warnings` since 1.97: `scripts/lib/rust_warnings.sh` exports
+`CARGO_BUILD_WARNINGS=deny` and touches no rustflag. Cargo calls the compiler as it would without it,
+prints every warning, and ends in failure before it runs a test.
+
+What the flag cost:
+
+- **A build with it and one without it shared nothing.** Cargo's fingerprint holds the rustflags, of
+  the dependencies too, and so does the key of every compile cache. A mutation round, which has to
+  build a mutant whose warnings refuse nothing, would have compiled every crate a second time.
+- **It did not reach every build of a check.** A caller's `RUSTFLAGS` and a target's own rustflags
+  replace `build.rustflags`: a build for `thumbv7em-none-eabihf`, and any that names flags of its own.
+  Each of them is now held like the others.
+- **It named one crate at a time.** An error ends a crate's compile and everything that depends on it.
+  A refusal after the build names every crate that warned.
+
+What is decided with it:
+
+- **A kept build is refused like the one that made it.** Under the flag a warning was an error, and
+  nothing was kept of the compile. Now the compile is kept with its warning, and cargo counts the one
+  it replays, from its own target directory or from a compile cache. If it did not, a check would pass
+  on the second run what it refused on the first.
+- **A dependency of a registry refuses nothing**, as before: its lints are capped. **One taken by path
+  does**, wherever its workspace is, as before: the consumer crates under `tests/` take this
+  checkout's crates so.
+- **The setting is an environment variable, and no line of `.cargo/config.toml`.** That file is read by
+  whoever runs cargo in the checkout, and a project that builds SCE with CMake does, with a compiler of
+  its own choosing.
+- **`rust-version` says `warn` itself**, beside its `--cap-lints warn`, for the reason it always had.
+- **`cargo clippy … -- -D warnings` stays.** It is an argument to clippy and not to the compiler: cargo
+  hands it to the workspace's own crates alone, so it is in no dependency's build, and the command a
+  person runs by hand carries it too.
+- **`RUSTDOCFLAGS="-D warnings"` stays.** It reaches rustdoc, whose output no compile reads.
+- **Bazel's builds are untouched.** No rule of `tools/bazel` denies a Rust warning.
+
+One limit. sccache hashes every variable named `CARGO_*` but four, so a build given another value by
+environment is another entry of the hosted lanes' compile cache. A caller that wants the warnings shown
+and the entries shared says so on cargo's command line, `--config 'build.warnings="warn"'`, which wins
+over the environment and which no key holds.
+
+What holds it: `sce-repository-tests/tests/a_build_that_warned_is_refused_by_cargo.rs` builds probe crates as a
+check does. A warning of a member and one of a test target are refused, the second before the test
+runs; one of a registry's crate is not; and a build answered from cargo's target directory, or from a
+compile cache, is refused like the one that compiled.

@@ -36,8 +36,8 @@ const RUST: &str = "the Rust release Kani runs on";
 
 /// The variables of the caller's environment a run is given without. Each
 /// would have cargo build with another compiler, wrapper, flags, target or
-/// target directory than the run names, as a judge run under `cargo test` or
-/// a build script inherits them.
+/// target directory than the run names, or refuse a warning the run does not,
+/// as a judge run under `cargo test` or a build script inherits them.
 const UNSET: &[&str] = &[
     "RUSTC",
     "RUSTC_WRAPPER",
@@ -50,6 +50,7 @@ const UNSET: &[&str] = &[
     "CARGO_BUILD_RUSTC",
     "CARGO_BUILD_RUSTC_WRAPPER",
     "CARGO_BUILD_TARGET",
+    "CARGO_BUILD_WARNINGS",
     "CARGO_TARGET_DIR",
     "CARGO_MAKEFLAGS",
     "MAKEFLAGS",
