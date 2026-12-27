@@ -441,7 +441,9 @@ def judgment_seconds(costs) -> float:
 # 0.305 -> 0.234 on 2026-12-28, a fall for the reason of the falls before it: the
 # six `ledger-refs-*` joined with an estimated 25s together, in the unit of
 # `spec-snapshot`, so the denominator is 107s against `codegen-build`'s same 25.
-PACED_BUDGET_SHARE_CEILING = 0.234
+# 0.234 -> 0.171 on 2026-12-28, for the same reason: `repository-checks` joined with
+# an estimated 40s, so the denominator is 147s against `codegen-build`'s same 25.
+PACED_BUDGET_SHARE_CEILING = 0.171
 
 # ── When each cost_s was measured ─────────────────────────────────
 #
@@ -780,7 +782,11 @@ COST_MEASURED: dict[str, str] = {
 # 57 -> 63 on 2026-12-28, the same direction: the six `ledger-refs-*` arrived when a
 # landing came to ask the validator of the spec ledgers, priced from the processor
 # time each took on a workstation. Their first run reads them.
-UNMEASURED_COST_CEILING = 63
+# 63 -> 64 on 2026-12-28, the same direction: `repository-checks` arrived when a
+# landing came to ask three tests of the repository, with the build and the tests of
+# one run through bx for its cost and no timing of its script. Its first run in the
+# landing queue reads it.
+UNMEASURED_COST_CEILING = 64
 
 # ── Costs that are deliberately NOT the raw stopwatch reading ─────
 #

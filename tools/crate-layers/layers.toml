@@ -12,6 +12,7 @@
 root = "sce-build/src/lib.rs"
 
 # The words, names and grammars a document and a generated file are written in, and the target languages.
+# The landing that cuts it moves a test and adds it to a gate: tools/git-hooks/gates/repository-checks.py says which.
 [[crate]]
 name = "text"
 step = 1

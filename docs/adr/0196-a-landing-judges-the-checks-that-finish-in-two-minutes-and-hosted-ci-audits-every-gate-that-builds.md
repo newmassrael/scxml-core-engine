@@ -709,6 +709,38 @@ is started by one function of `scripts/lib/ledger_validator.sh`, at the revision
 is asked reads the tree, writes no file and opens no connection. Where a machine lacks it the gate ends as could not
 run, which refuses nothing, and the landing judges.
 
+## Amendment, 2026-12-27: a landing asks three tests of the repository
+
+The hosted runs of the main of that day (`ad61dcb353`) had fourteen reds among the tests of the workspace, found hours
+after the landing. This amendment takes those of them a landing can ask for in seconds.
+
+**The gate.** `repository-checks` runs three tests of the package `sce-repository-tests`, which links nothing of the
+generator (ADR 0245, the amendment of that day), so that its build is a few small crates:
+
+| test | what turns it red | on a build machine |
+|---|---|---|
+| `every_ledger_binding_names_what_its_file_holds` | a symbol a ledger binds is renamed, or its file is moved | 0.4 s |
+| `lowering_decision_ledger` | a decision's row names evidence, a count or a commit the tree no longer has | 3.3 s |
+| `a_backend_is_decided_at_every_site_and_listed_once` | a `match` lets a new backend fall through, or a list restates the backends | 11.1 s |
+
+The third stood in `sce-build` for the one name `Language`. It reads the languages now from the generator's own file,
+which its build script compiles by its path too.
+
+**It is asked by every landing.** What can change an answer is named by data and not by the tests: a binding names any
+file, a row names any path as its evidence or as one that must be gone, and two sweeps read every C++ and every Kotlin
+file. A list of paths would be a copy of that, written by hand, and an edit outside it would land unasked. The second
+test reads HEAD's history as well, so a kept pass is of one commit.
+
+**What it costs** is not read yet where a landing pays for it. In the one run of the three through bx the build took 24 s
+with most of its compiles from the cache and the tests 15 s, with one job at a time. The run held its place for 299 s,
+and its log does not say what the rest was. The entry declares 40 s. The gate's first run in the queue replaces it, and
+above 85 s the gate does not fit the ceiling and is to be made shorter or to leave the landing.
+
+**What waits.** `no_file_keeps_a_copy_of_the_w3c_registry` takes 3 s and reads comments with the generator's lexer. It
+joins when the crate `text` of ADR 0245 is cut, which holds that lexer. Of the other targets, those that ask the
+generator for one answer take a build of it for each, and are weighed again when the tests of `sce-build` are grouped.
+The sweeps of a minute and more stay with hosted CI.
+
 ## Amendment, 2026-12-28: a landing compares the goldens, and hosted CI compiles what is generated
 
 `forge_conformance` asked two things of each document: that the generator writes the golden of tests/forge/expected,
