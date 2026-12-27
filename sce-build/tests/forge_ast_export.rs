@@ -1333,6 +1333,7 @@ fn written_types() -> Vec<WrittenType> {
         "set<uint16, order:B>[8]",
         "$E",
         "union:Shape[3]",
+        "json_object[256, depth 4, members 8]",
     ]
     .iter()
     .map(|text| WrittenType::read(text).unwrap_or_else(|e| panic!("{text}: {e:?}")))
