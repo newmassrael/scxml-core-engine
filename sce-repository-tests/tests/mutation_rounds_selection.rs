@@ -124,8 +124,8 @@ fn selection_without_a_cmake_tree(changed: &[&str]) -> (bool, BTreeMap<String, S
     )
 }
 
-/// Parse the gate's dry-run report: one `casefile<TAB>runner` line per
-/// selected casefile.
+/// Parse the gate's dry-run report: one line per selected casefile, its runner
+/// in the second column.
 ///
 /// The runner shares the line because the caller has to act on it before the
 /// rounds — the workflow installs CMake and configures a tree only when the
@@ -202,6 +202,9 @@ fn selection_for(changed: &[&str]) -> (bool, BTreeMap<String, String>, String) {
 #[derive(Clone, Default)]
 struct Declaration {
     runner: Option<String>,
+    suite: Option<String>,
+    /// Whether it declares how long one of its test binaries may run.
+    bounded: bool,
     targets: Vec<String>,
     oracles: Vec<String>,
     needs: Vec<String>,
@@ -252,6 +255,8 @@ fn declarations_of(casefiles: &[String]) -> BTreeMap<String, Declaration> {
         let declaration = found.entry(name.clone()).or_default();
         match key {
             "runner" => declaration.runner = Some(value.to_string()),
+            "suite" => declaration.suite = Some(value.to_string()),
+            "timeout" => declaration.bounded = true,
             "target" => declaration.targets.push(value.to_string()),
             "oracle" => declaration.oracles.push(value.to_string()),
             "needs" => declaration.needs.push(value.to_string()),
@@ -336,6 +341,13 @@ fn declared_runner(casefile: &str) -> String {
     declaration(casefile)
         .runner
         .unwrap_or_else(|| panic!("{casefile} declares no runner"))
+}
+
+/// The suite a casefile declares, in the harness's one line of it.
+fn declared_suite(casefile: &str) -> String {
+    declaration(casefile)
+        .suite
+        .unwrap_or_else(|| panic!("{casefile} declares no suite"))
 }
 
 fn casefiles() -> Vec<String> {
@@ -732,7 +744,7 @@ fn gate_image(slug: &str) -> Option<String> {
 /// Every runner the corpus declares is routed to a gate in the image that
 /// holds its toolchain.
 ///
-/// The rounds job is one job per casefile, and what a round needs is its
+/// A rounds job runs casefiles of one runner, and what a round needs is its
 /// runner's toolchain. Until ADR 0145 the job installed it by CONDITION —
 /// `matrix.runner == 'ctest'` built a CMake tree, `'go'` set up Go — and the
 /// shape of the defect this repository paid for twice was a lane that did not
@@ -916,16 +928,13 @@ fn a_push_runs_a_bounded_number_of_jobs_and_names_what_it_left_out() {
         ("SCE_MUTATION_ROUNDS", "all"),
     ];
     let (outputs, log) = lane_selection_with(&script, "", &push);
-    let matrix = matrix_of(&outputs, &log);
+    let jobs = jobs_of(&outputs, &log);
     assert!(
-        matrix.len() <= ceiling,
+        jobs.len() <= ceiling,
         "⚠ a push's round runs {} job(s), past its ceiling of {ceiling}:\n{log}",
-        matrix.len()
+        jobs.len()
     );
-    let ran: BTreeSet<String> = matrix
-        .iter()
-        .map(|(casefile, _)| casefile.clone())
-        .collect();
+    let ran: BTreeSet<String> = jobs.into_iter().flat_map(|job| job.casefiles).collect();
     let deferred: BTreeSet<String> = outputs
         .get("deferred")
         .unwrap_or_else(|| panic!("⚠ the step recorded no `deferred` output:\n{log}"))
@@ -969,7 +978,7 @@ fn a_push_runs_a_bounded_number_of_jobs_and_names_what_it_left_out() {
             "⚠ a `{event}` run is capped, and nothing else would run what it left out:\n{log}"
         );
         assert!(
-            matrix_of(&outputs, &log).len() > ceiling,
+            jobs_of(&outputs, &log).len() > ceiling,
             "⚠ a `{event}` run holds no more than a push's {ceiling} job(s):\n{log}"
         );
     }
@@ -1128,15 +1137,15 @@ fn the_weekly_sweep_runs_the_corpus_in_slices_the_platform_can_expand() {
             ("SCE_SWEEP_SLICE", slice_text.as_str()),
         ];
         let (outputs, log) = lane_selection_with(&script, "", &sweep);
-        let matrix = matrix_of(&outputs, &log);
+        let jobs = jobs_of(&outputs, &log);
         assert!(
-            matrix.len() <= GITHUB_MATRIX_LIMIT,
+            jobs.len() <= GITHUB_MATRIX_LIMIT,
             "⚠ slice {slice} is {} job(s), past the {GITHUB_MATRIX_LIMIT} GitHub expands \
              from one matrix, so its run would start no round:\n{log}",
-            matrix.len()
+            jobs.len()
         );
-        corpus_jobs += matrix.len();
-        for (casefile, _) in matrix {
+        corpus_jobs += jobs.len();
+        for casefile in jobs.into_iter().flat_map(|job| job.casefiles) {
             if let Some(other) = swept.insert(casefile.clone(), slice) {
                 assert_eq!(
                     other, slice,
@@ -1171,7 +1180,7 @@ fn the_weekly_sweep_runs_the_corpus_in_slices_the_platform_can_expand() {
         log.contains(&format!("of {count} — ")),
         "⚠ a sweep for `today` does not say which slice it took:\n{log}"
     );
-    assert!(matrix_of(&outputs, &log).len() <= GITHUB_MATRIX_LIMIT);
+    assert!(jobs_of(&outputs, &log).len() <= GITHUB_MATRIX_LIMIT);
 
     // A slice that does not exist is refused rather than read as some other one.
     let (succeeded, _, log) = lane_selection_status(
@@ -1199,20 +1208,25 @@ fn the_weekly_sweep_runs_the_corpus_in_slices_the_platform_can_expand() {
             ("SCE_MUTATION_ROUNDS", "all"),
         ],
     );
-    if corpus_jobs > GITHUB_MATRIX_LIMIT {
+    // The slices need no fewer jobs than the corpus in one: casefiles of one
+    // suite share a job only inside a slice.
+    if succeeded {
         assert!(
-            !succeeded && log.contains(&format!("at most {GITHUB_MATRIX_LIMIT}")),
-            "⚠ the whole corpus, {corpus_jobs} job(s), was handed to the runner as one \
-             matrix:\n{log}"
+            jobs_of(&outputs, &log).len() <= GITHUB_MATRIX_LIMIT.min(corpus_jobs),
+            "⚠ the whole corpus was handed to the runner as one matrix past the limit:\n{log}"
+        );
+    } else {
+        assert!(
+            corpus_jobs > GITHUB_MATRIX_LIMIT,
+            "⚠ the whole corpus, {corpus_jobs} job(s), fits one matrix and was refused:\n{log}"
+        );
+        assert!(
+            log.contains(&format!("at most {GITHUB_MATRIX_LIMIT}")),
+            "⚠ the whole corpus was refused for another reason than its size:\n{log}"
         );
         assert!(
             !outputs.contains_key("matrix"),
             "⚠ the refused selection still recorded a matrix for the rounds job:\n{log}"
-        );
-    } else {
-        assert!(
-            succeeded,
-            "⚠ the whole corpus, {corpus_jobs} job(s), fits one matrix and was refused:\n{log}"
         );
     }
 }
@@ -1346,6 +1360,26 @@ fn the_lane_configures_a_cmake_tree_when_the_selection_needs_one() {
     );
 }
 
+/// One job of the matrix.
+struct Job {
+    casefiles: Vec<String>,
+    runner: String,
+}
+
+/// Every casefile of the `matrix` output with its runner, once for each job
+/// that runs it.
+fn matrix_of(outputs: &BTreeMap<String, String>, log: &str) -> Vec<(String, String)> {
+    jobs_of(outputs, log)
+        .into_iter()
+        .flat_map(|job| {
+            let runner = job.runner;
+            job.casefiles
+                .into_iter()
+                .map(move |casefile| (casefile, runner.clone()))
+        })
+        .collect()
+}
+
 /// The `matrix` output, read the way `fromJSON` in the workflow reads it.
 ///
 /// Parsed rather than pattern-matched: the value is expanded by the runner
@@ -1353,7 +1387,7 @@ fn the_lane_configures_a_cmake_tree_when_the_selection_needs_one() {
 /// array fails there — at which point the lane reports a configuration error
 /// and every round it was going to run silently does not happen. So the test
 /// requires the same thing the runner does, on output the step really wrote.
-fn matrix_of(outputs: &BTreeMap<String, String>, log: &str) -> Vec<(String, String)> {
+fn jobs_of(outputs: &BTreeMap<String, String>, log: &str) -> Vec<Job> {
     let raw = outputs
         .get("matrix")
         .unwrap_or_else(|| panic!("⚠ the selection step recorded no `matrix` output:\n{log}"));
@@ -1376,15 +1410,29 @@ fn matrix_of(outputs: &BTreeMap<String, String>, log: &str) -> Vec<(String, Stri
     let rounds = entries
         .iter()
         .map(|entry| {
-            let casefile = entry
+            let held: Vec<String> = entry
                 .get("casefile")
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or_else(|| panic!("⚠ a matrix entry names no casefile: {entry}\n{log}"))
-                .to_string();
-            assert!(
-                tracked.contains(&casefile),
-                "⚠ the matrix names `{casefile}`, which is not a casefile in the \
-                 corpus — a job that would fail on its own argument.\n{log}"
+                .split(',')
+                .map(str::to_string)
+                .collect();
+            for casefile in &held {
+                assert!(
+                    tracked.contains(casefile),
+                    "⚠ the matrix names `{casefile}`, which is not a casefile in the \
+                     corpus — a job that would fail on its own argument.\n{log}"
+                );
+            }
+            let title = entry.get("title").and_then(serde_json::Value::as_str);
+            let wanted = match held.len() {
+                1 => held[0].clone(),
+                several => format!("{} and {} more", held[0], several - 1),
+            };
+            assert_eq!(
+                title,
+                Some(wanted.as_str()),
+                "⚠ the job's name does not say what it holds: {entry}\n{log}"
             );
             let runner = entry
                 .get("runner")
@@ -1407,11 +1455,20 @@ fn matrix_of(outputs: &BTreeMap<String, String>, log: &str) -> Vec<(String, Stri
                     panic!("⚠ a matrix entry's shard {what} is not a number: {shard}\n{log}")
                 })
             };
-            shards_of
-                .entry(casefile.clone())
-                .or_default()
-                .push((parse("index", index), parse("count", of)));
-            (casefile, runner)
+            assert!(
+                held.len() == 1 || shard == "1/1",
+                "⚠ a job of several casefiles names one slice of them all: {entry}\n{log}"
+            );
+            for casefile in &held {
+                shards_of
+                    .entry(casefile.clone())
+                    .or_default()
+                    .push((parse("index", index), parse("count", of)));
+            }
+            Job {
+                casefiles: held,
+                runner,
+            }
         })
         .collect::<Vec<_>>();
 
@@ -2015,6 +2072,167 @@ fn write_shim(path: &Path, body: &str) {
         .expect("install a shim");
 }
 
+/// Casefiles of one suite share a job, and with it the build before the first
+/// case, up to the cases a job of their runner is measured to finish
+/// (docs/adr/0251, D1).
+///
+/// Turns red if a job holds casefiles of two suites, whose second would build
+/// everything again behind the first; if it holds more cases than fit it; if a
+/// casefile that bounds its own test binaries, whose cost the model does not
+/// price, shares one; or if two jobs of a suite are left that one could hold.
+#[test]
+fn casefiles_of_one_suite_share_a_job_up_to_what_it_finishes() {
+    let workflow = fs::read_to_string(repo_root().join(".github/workflows/mutation-rounds.yml"))
+        .expect("read the mutation-rounds workflow");
+    let script = run_body(&workflow, "select");
+    let env = step_env(&workflow, "Which casefiles does this change reach");
+    let slices = sweep_slices(&env);
+    let sweep = [
+        ("SCE_ROUND_EVENT", "schedule"),
+        ("SCE_MUTATION_ROUNDS", "all"),
+        ("SCE_SWEEP_SLICES", slices.as_str()),
+        ("SCE_SWEEP_SLICE", "0"),
+    ];
+    let (outputs, log) = lane_selection_with(&script, "", &sweep);
+    let jobs = jobs_of(&outputs, &log);
+
+    let out = gate_shell()
+        .arg("scripts/gates/mutation-rounds.sh")
+        .current_dir(repo_root())
+        .env("SCE_MUTATION_ROUNDS_DRY_RUN", "1")
+        .env("SCE_MUTATION_ROUNDS", "all")
+        .output()
+        .expect("run the gate");
+    let report = String::from_utf8_lossy(&out.stdout).into_owned();
+    let mut most: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut bounded = 0;
+    for line in report.lines() {
+        let columns: Vec<&str> = line.split('\t').collect();
+        let (casefile, suite) = (columns[0], columns[5]);
+        most.insert(casefile, columns[4].parse().expect("a count of cases"));
+        if declaration(casefile).bounded {
+            bounded += 1;
+            assert_eq!(
+                suite, casefile,
+                "⚠ `{casefile}` bounds its own test binaries, which no promise of a shared job \
+                 counts, and the gate lends it another's suite"
+            );
+        } else {
+            assert_eq!(
+                suite,
+                declared_suite(casefile),
+                "⚠ the gate names another suite for `{casefile}` than it declares"
+            );
+        }
+    }
+    assert!(
+        bounded > 0,
+        "⚠ no casefile bounds its own test binaries, so nothing here holds that one has its \
+         job alone:\n{report}"
+    );
+
+    let mut shared = 0;
+    let mut open: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    for job in &jobs {
+        let first = &job.casefiles[0];
+        let cases: usize = job
+            .casefiles
+            .iter()
+            .map(|casefile| declared_case_count(casefile))
+            .sum();
+        let suite = declared_suite(first);
+        if job.casefiles.len() > 1 {
+            shared += 1;
+            for casefile in &job.casefiles {
+                assert_eq!(
+                    declared_suite(casefile),
+                    suite,
+                    "⚠ `{casefile}` shares a job with `{first}` and not its suite, so the job \
+                     builds twice"
+                );
+                assert!(
+                    !declaration(casefile).bounded,
+                    "⚠ `{casefile}` bounds its own test binaries, which the job's promise does \
+                     not count, and shares a job"
+                );
+            }
+            assert!(
+                cases <= most[first.as_str()],
+                "⚠ a job of {cases} cases, and {} is what it is measured to finish: {:?}",
+                most[first.as_str()],
+                job.casefiles
+            );
+        }
+        if cases <= most[first.as_str()] && !declaration(first).bounded {
+            open.entry(suite).or_default().push(cases);
+        }
+    }
+    assert!(
+        shared > 0,
+        "⚠ no job of the slice holds two casefiles:\n{log}"
+    );
+    for (suite, mut held) in open {
+        held.sort_unstable();
+        if let [least, next, ..] = held[..] {
+            let any = jobs
+                .iter()
+                .find(|job| declared_suite(&job.casefiles[0]) == suite)
+                .expect("a job of the suite");
+            assert!(
+                least + next > most[any.casefiles[0].as_str()],
+                "⚠ two jobs of `{suite}` hold {least} and {next} cases, which one finishes"
+            );
+        }
+    }
+}
+
+/// A red casefile leaves the ones behind it their verdicts, and one that could
+/// not put its tree back leaves them none, by name.
+///
+/// Turns red if the gate stops at the first red casefile, begins another on a
+/// tree a round left mutated, or ends without saying which have no verdict.
+#[test]
+fn a_tree_that_was_not_put_back_ends_the_job_and_a_red_casefile_does_not() {
+    let corpus: Vec<String> = casefiles()
+        .into_iter()
+        .filter(|casefile| is_cargo_casefile(casefile) && declared_needs(casefile).is_empty())
+        .take(2)
+        .collect();
+    let named = [corpus[0].as_str(), corpus[1].as_str()];
+    let unjudged = "casefile(s) have no verdict";
+
+    let whole = round_argv_ending(&named, Some("1/1"), 0);
+    assert!(
+        whole.ok,
+        "⚠ two whole casefiles were refused:\n{}",
+        whole.log
+    );
+    assert_eq!(whole.argv, corpus, "{}", whole.log);
+
+    let red = round_argv_ending(&named, Some("1/1"), 1);
+    assert!(!red.ok, "⚠ two red casefiles passed:\n{}", red.log);
+    assert_eq!(red.argv, corpus, "{}", red.log);
+    assert!(!red.log.contains(unjudged), "{}", red.log);
+
+    // What `mutation_stop_round` ends with, and what a killed round does.
+    for status in [4, 137] {
+        let left = round_argv_ending(&named, Some("1/1"), status);
+        assert!(
+            !left.ok,
+            "⚠ a round that left its tree passed:\n{}",
+            left.log
+        );
+        assert_eq!(left.argv, corpus[..1], "{}", left.log);
+        assert!(
+            left.log
+                .lines()
+                .any(|line| line.ends_with(&format!("nothing was judged on it: {}", corpus[1]))),
+            "⚠ the casefile that was not begun is not named:\n{}",
+            left.log
+        );
+    }
+}
+
 /// What the gate handed `scripts/mutate` for each round it ran, and whether it
 /// finished.
 struct RoundArgv {
@@ -2052,6 +2270,11 @@ fn where_the_runner_is(command: &mut Command) {
 /// would have worked until the round grew an option of its own, which is
 /// precisely what this test is about.
 fn round_argv(rounds: &[&str], shard: Option<&str>) -> RoundArgv {
+    round_argv_ending(rounds, shard, 0)
+}
+
+/// [`round_argv`] where every round ends with `status`.
+fn round_argv_ending(rounds: &[&str], shard: Option<&str>, status: i32) -> RoundArgv {
     let dir = tempdir().expect("tempdir");
     let root = dir.path();
     for entry in GATE_TREE {
@@ -2071,7 +2294,8 @@ fn round_argv(rounds: &[&str], shard: Option<&str>) -> RoundArgv {
              \x20   --declares|--check|--targets) exec '{harness}' \"$@\" ;;\n\
              \x20 esac\n\
              done\n\
-             printf '%s\\n' \"$*\" >> \"$SCE_ROUND_ARGV\"\n",
+             printf '%s\\n' \"$*\" >> \"$SCE_ROUND_ARGV\"\n\
+             exit {status}\n",
             harness = harness.display()
         ),
     );
@@ -2435,7 +2659,7 @@ fn the_shard_the_lane_names_reaches_the_harness() {
     );
 }
 
-/// A slice names one casefile, because that is the shape a lane job is handed.
+/// A slice names one casefile: a lane job that holds several holds each whole.
 ///
 /// Naming one alongside a wider selection would run the same slice NUMBER of
 /// several different files — cases 5-8 of one and 5-8 of another — which is

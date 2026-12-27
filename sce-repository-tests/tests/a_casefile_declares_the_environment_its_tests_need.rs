@@ -168,6 +168,60 @@ fn a_declared_variable_is_printed_and_an_undeclared_casefile_prints_nothing() {
     );
 }
 
+/// The suite is one line of everything declared that decides what is built and
+/// run before a case edits anything, so that two casefiles of one line can share
+/// that build in one job.
+///
+/// Turns red if a casefile's own cases move the line, which would give two
+/// casefiles of one suite a job each, or if a selector or a variable does not,
+/// which would hand a job two suites as one.
+#[test]
+fn a_suite_is_named_by_what_its_baseline_is_built_from() {
+    let p = probe("suite");
+    let suite_of = |directives: &str, edit: (&str, &str)| {
+        p.write(directives);
+        let text = fs::read_to_string(&p.casefile).expect("read the casefile");
+        assert!(text.contains(edit.0), "nothing to replace: {}", edit.0);
+        fs::write(&p.casefile, text.replace(edit.0, edit.1)).expect("write the casefile");
+        let (status, out) = p.run(&["--declares"], &[]);
+        assert_eq!(status, Some(0), "--declares refused a casefile:\n{out}");
+        let suites: Vec<String> = out
+            .lines()
+            .filter_map(|line| line.strip_prefix("suite\t"))
+            .map(str::to_string)
+            .collect();
+        assert_eq!(suites.len(), 1, "not one line of the suite:\n{out}");
+        suites[0].clone()
+    };
+    let same = ("mutation_case", "mutation_case");
+
+    let suite = suite_of("", same);
+    assert!(
+        suite.starts_with("cargo ") && suite.contains("oracle"),
+        "the suite does not name its selector: {suite}"
+    );
+    assert_eq!(
+        suite_of(
+            "",
+            ("the subject answers two", "the subject answers nothing")
+        ),
+        suite,
+        "a casefile's own cases moved the name of its suite"
+    );
+    let built_from = [
+        suite.clone(),
+        suite_of("", ("--test oracle", "--lib")),
+        suite_of("mutation_env PROBE_MODE=declared", same),
+        suite_of("mutation_env PROBE_MODE=other", same),
+    ];
+    for (place, one) in built_from.iter().enumerate() {
+        assert!(
+            !built_from[..place].contains(one),
+            "two suites of different baselines have one name: {one}"
+        );
+    }
+}
+
 #[test]
 fn a_declaration_the_harness_cannot_keep_is_refused_before_a_build() {
     let p = probe("refused");

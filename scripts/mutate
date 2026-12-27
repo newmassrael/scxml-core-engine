@@ -4405,6 +4405,23 @@ mutation_check_needs() {
     return "$failed"
 }
 
+# The suite under study in one line: everything the casefile declares that decides
+# what is built and run before a case edits anything, which is the environment, Miri
+# and the selector. Two casefiles of one line have one baseline, so a caller that
+# runs them one after another builds it once (docs/adr/0251, D1). Each word is
+# quoted as the shell would read it, so two selectors that differ in where a word
+# ends differ here.
+mutation_suite() {
+    local name line words=()
+    for name in ${MUTATION_ENV_NAMES[@]+"${MUTATION_ENV_NAMES[@]}"}; do
+        words+=("$name=${MUTATION_ENV_VALUE[$name]}")
+    done
+    [[ -z "$MUTATION_UNDER_MIRI" ]] || words+=(miri)
+    words+=("$MUTATION_RUNNER" ${MUTATION_RUNNER_ARGS[@]+"${MUTATION_RUNNER_ARGS[@]}"})
+    printf -v line '%q ' "${words[@]}"
+    printf '%s\n' "${line% }"
+}
+
 mutation_init() {
     if [[ -z "$MUTATION_RUNNER" ]]; then
         red "the casefile declared no selector — one of mutation_tests,"
@@ -4453,6 +4470,7 @@ mutation_init() {
     # that is "this check could not run" rather than a verdict.
     if [[ "$MUTATION_MODE" == "declares" ]]; then
         printf 'runner\t%s\n' "$MUTATION_RUNNER"
+        printf 'suite\t%s\n' "$(mutation_suite)"
         while IFS= read -r _target; do
             [[ -n "$_target" ]] && printf 'target\t%s\n' "$_target"
         done < <(mutation_all_targets)
@@ -4665,6 +4683,12 @@ mutation_init() {
 # bad" together with "never measured" says neither, and it is the label that
 # tells the next round what to re-run. `rc` stays 2 — the record says the round
 # did not reach its end, which is the claim a tally alone cannot make.
+#
+# The process ends with a status of its own, MUTATION_TREE_NOT_RESTORED: every
+# reason to stop here is that the tree is not the one the round began from, so a
+# caller with another casefile to run in this tree must not start it, where after
+# any other red it may.
+MUTATION_TREE_NOT_RESTORED=4
 mutation_stop_round() {
     local reason="$1" label judged unjudged=()
     # Set membership, spelled with a loop because the labels are author-written
@@ -4702,7 +4726,7 @@ mutation_stop_round() {
         done
         dim "recorded: $(mutation_ledger_commit "$MUTATION_RUNNER" 2)"
     fi
-    exit 2
+    exit "$MUTATION_TREE_NOT_RESTORED"
 }
 
 # The tree is back where it started and the binaries are not.
@@ -5342,8 +5366,9 @@ while (( $# )); do
             printf '  (default)   full round — build, run, require every case CAUGHT\n'
             printf '  --check     apply and restore only; no test run, and no build but\n'
             printf '              the generator a tree target needs, on a build machine\n'
-            printf '  --declares  print the declared runner, targets, services, case count and,\n'
-            printf '              when the casefile gave them, its mutation_timeout and mutation_env;\n'
+            printf '  --declares  print the declared runner, suite, targets, services, case count\n'
+            printf '              and, when the casefile gave them, its mutation_timeout and\n'
+            printf '              mutation_env;\n'
             printf '              given several casefiles it declares them all in this one process,\n'
             printf '              each block introduced by a "casefile<TAB>path" line\n'
             printf '  --shard I/N run the I-th contiguous slice of the declared cases, so a\n'

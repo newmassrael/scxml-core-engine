@@ -304,7 +304,8 @@ fn project(name: &str, break_at: u32, moving: bool) -> Project {
 impl Project {
     /// Run a full round. `harness` is the script to run it with, so a control
     /// can drive the pre-repair one out of git history.
-    fn round_with(&self, harness: &Path) -> (bool, String) {
+    /// The round's exit status and everything it printed.
+    fn round_with(&self, harness: &Path) -> (Option<i32>, String) {
         let out = Command::new(harness)
             .arg(&self.casefile)
             .current_dir(repo_root())
@@ -315,10 +316,10 @@ impl Project {
             .expect("run scripts/mutate");
         let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
         text.push_str(&String::from_utf8_lossy(&out.stderr));
-        (out.status.success(), text)
+        (out.status.code(), text)
     }
 
-    fn round(&self) -> (bool, String) {
+    fn round(&self) -> (Option<i32>, String) {
         self.round_with(&repo_root().join("scripts/mutate"))
     }
 
@@ -341,7 +342,7 @@ impl Project {
 #[test]
 fn a_build_that_is_not_reproducible_does_not_end_the_casefile() {
     let p = project("reaches-its-end", 0, true);
-    let (ok, output) = p.round();
+    let (status, output) = p.round();
 
     // Every case, in the round's own words. Counting them is not enough: the
     // failure this is about stops PARTWAY, so what matters is which labels
@@ -356,8 +357,9 @@ fn a_build_that_is_not_reproducible_does_not_end_the_casefile() {
         !output.contains("not judged:"),
         "the round left a case unmeasured on a tree it could restore:\n{output}"
     );
-    assert!(
-        ok,
+    assert_eq!(
+        status,
+        Some(0),
         "a round whose every case was caught did not end cleanly:\n{output}"
     );
 
@@ -394,7 +396,7 @@ fn a_build_that_is_reproducible_never_retakes_the_baseline() {
     // very drift this check exists to catch, and it would pass all three tests
     // above while doing it.
     let p = project("reproducible", 0, false);
-    let (ok, output) = p.round();
+    let (status, output) = p.round();
 
     for label in LABELS {
         assert!(
@@ -402,8 +404,9 @@ fn a_build_that_is_reproducible_never_retakes_the_baseline() {
             "the round did not judge {label:?}:\n{output}"
         );
     }
-    assert!(
-        ok,
+    assert_eq!(
+        status,
+        Some(0),
         "a round over a reproducible build did not end cleanly:\n{output}"
     );
     assert!(
@@ -486,7 +489,7 @@ fn the_harness_this_replaces_ends_the_casefile_at_its_first_case() {
         .expect("install the earlier harness");
 
     let p = project("control", 0, true);
-    let (ok, output) = p.round_with(&harness);
+    let (status, output) = p.round_with(&harness);
     // The half that gives the other three their meaning: this fixture really
     // does reproduce the defect, in the pre-repair harness's own words.
     assert!(
@@ -494,8 +497,9 @@ fn the_harness_this_replaces_ends_the_casefile_at_its_first_case() {
         "the fixture no longer reproduces the defect this repair is about, so \
          nothing here measures it:\n{output}"
     );
-    assert!(
-        !ok,
+    assert_ne!(
+        status,
+        Some(0),
         "the earlier harness ended a round it could not finish:\n{output}"
     );
     assert!(
@@ -518,7 +522,7 @@ fn a_baseline_that_cannot_be_retaken_stops_the_round_and_names_what_it_lost() {
     // baseline. Continuing there would measure the two cases below against a
     // tree that really has moved.
     let p = project("cannot-retake", 5, true);
-    let (ok, output) = p.round();
+    let (status, output) = p.round();
 
     // The margin the count above leaves. A marker that landed earlier would
     // stop the round with a different sentence, and asserting on that sentence
@@ -527,9 +531,13 @@ fn a_baseline_that_cannot_be_retaken_stops_the_round_and_names_what_it_lost() {
         output.contains("baseline: 1 tests, 0 failing"),
         "the round never got a green baseline, so it stopped somewhere else:\n{output}"
     );
-    assert!(
-        !ok,
-        "a round that could not retake its baseline passed:\n{output}"
+    // A status of its own, by which the gate begins no other casefile in a tree
+    // that is not the one this round began from.
+    assert_eq!(
+        status,
+        Some(4),
+        "a round that could not retake its baseline did not end with the status that says its \
+         tree was not put back:\n{output}"
     );
     assert!(
         output.contains("the baseline could not be retaken"),

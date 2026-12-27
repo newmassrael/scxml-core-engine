@@ -1,6 +1,6 @@
 # ADR 0251 — A mutation round shares its build with the casefiles of the same tests, a night judges what was judged longest ago within a budget, and a red the push should have found is a defect of the selection
 
-- Status: Accepted (2026-12-27), D2 and D3 with the conditions the review set. Nothing of it is built.
+- Status: Accepted (2026-12-27), D2 and D3 with the conditions the review set. D1 is built; nothing else of it is.
 - Date: 2026-12-27
 - Scope: `.github/workflows/mutation-rounds.yml`, `scripts/gates/mutation-rounds.sh`, `scripts/mutate`,
   `scripts/lib/mutation_rounds_cost.sh`.
@@ -42,6 +42,12 @@ too long for one job is cut into shards as now.
 
 Each casefile keeps its own verdict: a red one stops itself and not the next, except where its restore failed, which
 ends the job, and the casefiles not begun are said to have no verdict.
+
+As built: `scripts/mutate --declares` names the suite in one line, the selector with the environment and Miri where a
+casefile declares them, since each moves the baseline. The lane gives a casefile to the first open job of its suite
+with room for its cases, by the cost model, and a casefile that joins a job costs a push none of its 16. A casefile
+that bounds its test binaries itself (`mutation_timeout`) has its job alone, for the promise of a shared job does not
+count its bound. A round that a signal ended is taken for one whose restore failed.
 
 ### D2. The restore build is made once for a casefile, not once for a case
 

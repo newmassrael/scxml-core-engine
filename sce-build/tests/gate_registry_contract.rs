@@ -3353,7 +3353,7 @@ fn joined_commands(text: &str) -> String {
 /// Every test file the mutation corpus can hand its runner, read from the
 /// casefiles' own `mutation_tests` declarations.
 ///
-/// The rounds gate takes one casefile per run and the corpus decides which,
+/// The rounds gate takes the casefiles of one suite a run and the corpus decides which,
 /// so what the JOB can execute is the union — a lane provisioned for today's
 /// selection is provisioned for none of the others.
 fn corpus_oracle_targets(root: &Path) -> BTreeSet<String> {

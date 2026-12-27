@@ -173,9 +173,9 @@ PY
 
 mutation_case "the dry run stops saying which runner each round needs" <<'PY'
 edit("scripts/gates/mutation-rounds.sh",
-     """        printf '%s\\t%s\\t%s\\n' "$casefile" "${RUNNER_OF[$casefile]}" \\
+     """        printf '%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n' "$casefile" "${RUNNER_OF[$casefile]}" \\
             "$(mutation_rounds_shards_for""",
-     """        printf '%s\\t%s\\n' "$casefile" \\
+     """        printf '%s\\t%s\\t%s\\t%s\\t%s\\n' "$casefile" \\
             "$(mutation_rounds_shards_for""")
 PY
 
@@ -188,9 +188,9 @@ PY
 
 mutation_case "the dry run stops saying how many jobs a casefile is worth" <<'PY'
 edit("scripts/gates/mutation-rounds.sh",
-     """        printf '%s\\t%s\\t%s\\n' "$casefile" "${RUNNER_OF[$casefile]}" \\
+     """        printf '%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n' "$casefile" "${RUNNER_OF[$casefile]}" \\
             "$(mutation_rounds_shards_for""",
-     """        printf '%s\\t%s\\n' "$casefile" "${RUNNER_OF[$casefile]}" \\
+     """        printf '%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n' "$casefile" "${RUNNER_OF[$casefile]}" \\
             "$(: mutation_rounds_shards_for""")
 PY
 
@@ -383,10 +383,10 @@ PY
 
 mutation_case "the matrix carries casefiles without saying which runner they need" <<'PY'
 edit(".github/workflows/mutation-rounds.yml",
-     """              printf "%s{\\"casefile\\":\\"%s\\",\\"runner\\":\\"%s\\",\\"shard\\":\\"%d/%d\\"}", \\
-                sep, $1, $2, shard, $3""",
-     """              printf "%s{\\"casefile\\":\\"%s\\",\\"shard\\":\\"%d/%d\\"}", \\
-                sep, $1, shard, $3""")
+     """              printf "%s{\\"casefile\\":\\"%s\\",\\"runner\\":\\"%s\\",\\"shard\\":\\"%s\\",\\"title\\":\\"%s\\"}", \\
+                (job > 1 ? "," : ""), casefile[job], runner[job], slice[job], title[job]""",
+     """              printf "%s{\\"casefile\\":\\"%s\\",\\"shard\\":\\"%s\\",\\"title\\":\\"%s\\"}", \\
+                (job > 1 ? "," : ""), casefile[job], slice[job], title[job]""")
 PY
 
 # ── The matrix stops saying which slice each job runs ──────────────
@@ -398,10 +398,10 @@ PY
 
 mutation_case "the matrix stops saying which slice each job runs" <<'PY'
 edit(".github/workflows/mutation-rounds.yml",
-     """              printf "%s{\\"casefile\\":\\"%s\\",\\"runner\\":\\"%s\\",\\"shard\\":\\"%d/%d\\"}", \\
-                sep, $1, $2, shard, $3""",
-     """              printf "%s{\\"casefile\\":\\"%s\\",\\"runner\\":\\"%s\\"}", \\
-                sep, $1, $2""")
+     """              printf "%s{\\"casefile\\":\\"%s\\",\\"runner\\":\\"%s\\",\\"shard\\":\\"%s\\",\\"title\\":\\"%s\\"}", \\
+                (job > 1 ? "," : ""), casefile[job], runner[job], slice[job], title[job]""",
+     """              printf "%s{\\"casefile\\":\\"%s\\",\\"runner\\":\\"%s\\",\\"title\\":\\"%s\\"}", \\
+                (job > 1 ? "," : ""), casefile[job], runner[job], title[job]""")
 PY
 
 # ── The expansion drops the last slice ─────────────────────────────
@@ -419,9 +419,11 @@ PY
 
 mutation_case "the matrix and the count answer for different sets" <<'PY'
 edit(".github/workflows/mutation-rounds.yml",
-     """          BEGIN { printf "{\\"include\\":[" }""",
-     """          BEGIN { printf "{\\"include\\":[" }
-          NR == 1 { next }""")
+     """          NF >= 6 {
+            if ($3 == 1) {""",
+     """          NR == 1 { next }
+          NF >= 6 {
+            if ($3 == 1) {""")
 PY
 
 # ── A round runs in the image its runner needs ─────────────────────
@@ -459,10 +461,61 @@ PY
 
 mutation_case "the lane derives the runner in its own shell again" <<'PY'
 edit(".github/workflows/mutation-rounds.yml",
-     """                sep, $1, $2, shard, $3""",
-     """                sep, $1,
-                (system("scripts/mutate --declares " $1 " | grep -qx runner\\tctest") == 0 ? "ctest" : "cargo"),
-                shard, $3""")
+     """              runner[jobs] = $2""",
+     """              runner[jobs] = (system("scripts/mutate --declares " $1 " | grep -qx runner\\tctest") == 0 ? "ctest" : "cargo")""")
+PY
+
+# ── Casefiles of one suite share a job ─────────────────────────────
+#
+# The build before the first case is one for all the casefiles of one suite, and
+# it was 36% of the minutes of two whole sweeps (docs/adr/0251, D1). What a job
+# holds is bounded twice: by the suite, since a second one builds everything
+# again, and by the cases its runner is measured to finish.
+
+mutation_case "a job of several casefiles takes one of another suite" <<'PY'
+edit(".github/workflows/mutation-rounds.yml",
+     """                if (suite[job] == $6 && held[job] + $4 <= $5) {""",
+     """                if (runner[job] == $2 && held[job] + $4 <= $5) {""")
+PY
+
+mutation_case "a job of several casefiles takes more cases than it finishes" <<'PY'
+edit(".github/workflows/mutation-rounds.yml",
+     """                if (suite[job] == $6 && held[job] + $4 <= $5) {""",
+     """                if (suite[job] == $6) {""")
+PY
+
+mutation_case "every casefile has a job to itself" <<'PY'
+edit(".github/workflows/mutation-rounds.yml",
+     """            if ($3 == 1) {""",
+     """            if ($3 == 0) {""")
+PY
+
+mutation_case "a casefile that bounds its own binaries shares a job" <<'PY'
+edit("scripts/gates/mutation-rounds.sh",
+     """        [[ -z "${TIMEOUT_OF[$casefile]:-}" ]] || suite="$casefile"
+""",
+     "")
+PY
+
+# A casefile that is red leaves the ones behind it their verdicts; one that did not
+# put its tree back leaves them none, and says so.
+
+mutation_case "another casefile is begun in a tree a round did not put back" <<'PY'
+edit("scripts/gates/mutation-rounds.sh",
+     """    if (( status == 4 || status > 128 )); then""",
+     """    if (( status > 128 )); then""")
+PY
+
+mutation_case "another casefile is begun behind a round a signal ended" <<'PY'
+edit("scripts/gates/mutation-rounds.sh",
+     """    if (( status == 4 || status > 128 )); then""",
+     """    if (( status == 4 )); then""")
+PY
+
+mutation_case "a red casefile ends the job for the ones behind it" <<'PY'
+edit("scripts/gates/mutation-rounds.sh",
+     """    if (( status == 4 || status > 128 )); then""",
+     """    if (( status != 0 )); then""")
 PY
 
 # ── What has to be RUNNING for a round to mean anything ─────────────

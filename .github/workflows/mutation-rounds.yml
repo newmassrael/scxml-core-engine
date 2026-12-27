@@ -176,7 +176,7 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.event_name }}
   cancel-in-progress: false
 
-# ## One job per casefile, and why the lane is shaped that way
+# ## A matrix of jobs, and why the lane is shaped that way
 #
 # A round is a rebuild and a test run per case, and the corpus is 247 cases
 # across 39 casefiles. Run one after another in a single job, the arithmetic
@@ -199,13 +199,12 @@ concurrency:
 # slowest single casefile instead of their sum — 39m rather than 1h37m on the
 # measured run — which is inside the interval the lane has to answer within.
 #
-# What it costs, said plainly rather than left to be discovered: a setup per
-# casefile instead of per push, and for a ctest casefile that setup includes
-# the CMake configure-and-build. Two ctest casefiles in one selection now pay
-# for two trees where they used to share one. The per-case rebuilds, which are
-# the bulk of the time either way, are unchanged. The cache below is keyed so
-# the second and later runs restore rather than rebuild, and the trade the
-# whole change makes is a lane that answers for one that did not.
+# What it cost was a setup per casefile instead of per push, and for a ctest
+# casefile that setup includes the CMake configure and the build of what its
+# tests run: 36% of the minutes of two sweeps of 2026-12, 6349 of 17686. So a job
+# holds the casefiles of one suite, up to the cases it is measured to finish, and
+# they share that build (docs/adr/0251, D1); casefiles of different suites build
+# different things and would share nothing.
 #
 # `fail-fast: false`, for the reason the gate itself runs every round before
 # reporting: a lane that stops at the first failing casefile has not measured
@@ -444,9 +443,9 @@ jobs:
           mv "$in_slice" "$selected"
           echo "sweep: slice $slice of $slices — $kept of $total casefile(s); the other slices run on the other days"
         fi
-        # The same three columns, as the matrix the rounds job expands. Built
-        # here rather than in a second scan of the corpus, so a casefile can
-        # only be run by a job the selection above actually named.
+        # The same columns, as the matrix the rounds job expands. Built here
+        # rather than in a second scan of the corpus, so a casefile can only be
+        # run by a job the selection above actually named.
         #
         # `include:` takes an array of objects and gives one job per entry,
         # which is why the runner travels with the casefile instead of being
@@ -464,10 +463,18 @@ jobs:
         # `scripts/gates/mutation-rounds.sh`, in one place; this expands what
         # it printed and derives nothing of its own.
         #
+        # The last three columns are how many cases the casefile holds, how many
+        # a job of its runner may, and the suite that judges them. A job takes
+        # casefiles of one suite until it holds what it may: the build before the
+        # first case is one for all of them, and it is a third of the lane's
+        # minutes (docs/adr/0251, D1). Each keeps its verdict, since the gate runs
+        # a round for each. A casefile of several jobs shares none of them.
+        #
         # A push is capped (`SCE_PUSH_ROUND_JOBS`, above): casefiles are taken in
         # the order the gate printed them until the next one would pass the
         # ceiling, the first always, and the rest are written to `deferred.txt`
-        # for the announcement below. Whole casefiles, because the shards of one
+        # for the announcement below. One that fits a job already taken is taken
+        # with it past the ceiling too. Whole casefiles, because the shards of one
         # are judged together or not at all. A step that never set the ceiling
         # caps nothing, which is what a test that executes this body without the
         # step's `env:` gets.
@@ -478,20 +485,39 @@ jobs:
         deferred_file="${RUNNER_TEMP:?}/deferred.txt"
         : > "$deferred_file"
         matrix="$(awk -F'\t' -v capped="$capped" -v ceiling="${SCE_PUSH_ROUND_JOBS:-0}" -v deferred_file="$deferred_file" '
-          BEGIN { printf "{\"include\":[" }
-          NF >= 3 {
+          NF >= 6 {
+            if ($3 == 1) {
+              for (job = 1; job <= jobs; job++) {
+                if (suite[job] == $6 && held[job] + $4 <= $5) {
+                  casefile[job] = casefile[job] "," $1
+                  held[job] += $4
+                  others[job]++
+                  next
+                }
+              }
+            }
             if (capped && jobs > 0 && jobs + $3 > ceiling) {
               print $1 > deferred_file
               next
             }
-            jobs += $3
             for (shard = 1; shard <= $3; shard++) {
-              printf "%s{\"casefile\":\"%s\",\"runner\":\"%s\",\"shard\":\"%d/%d\"}", \
-                sep, $1, $2, shard, $3
-              sep = ","
+              jobs++
+              casefile[jobs] = title[jobs] = $1
+              runner[jobs] = $2
+              slice[jobs] = shard "/" $3
+              suite[jobs] = ($3 == 1 ? $6 : "")
+              held[jobs] = $4
             }
           }
-          END { printf "]}\n" }
+          END {
+            printf "{\"include\":["
+            for (job = 1; job <= jobs; job++) {
+              if (others[job]) title[job] = title[job] " and " others[job] " more"
+              printf "%s{\"casefile\":\"%s\",\"runner\":\"%s\",\"shard\":\"%s\",\"title\":\"%s\"}", \
+                (job > 1 ? "," : ""), casefile[job], runner[job], slice[job], title[job]
+            }
+            printf "]}\n"
+          }
         ' "$selected")"
         # GitHub expands at most 256 jobs from one matrix. Past that the rounds
         # job is never created and the run ends `failure` with every job it has
@@ -539,7 +565,9 @@ jobs:
       run: echo "No declared mutation target changed; mutation-cases checked every anchor."
 
   rounds:
-    name: "round: ${{ matrix.casefile }} ${{ matrix.shard }}"
+    # The first of the job's casefiles and how many more it holds; the log names a
+    # round for each.
+    name: "round: ${{ matrix.title }} ${{ matrix.shard }}"
     needs: select
     if: needs.select.outputs.count != '0'
     runs-on: ubuntu-24.04
@@ -753,11 +781,11 @@ jobs:
     # image (scripts/prepare_ctest_tree.sh), since a tree configured on this
     # runner would name the runner's compilers.
     #
-    # The casefile comes from the matrix and nowhere else. `SCE_MUTATION_ROUNDS`
-    # is the gate's own channel for a named subset, so the job runs exactly the
-    # casefile the selection named — there is no change set in this job to
-    # re-derive one from, and that is deliberate: two derivations are how this
-    # lane came to answer for a different set than it had selected.
+    # The casefiles come from the matrix and nowhere else, comma-separated.
+    # `SCE_MUTATION_ROUNDS` is the gate's own channel for a named subset, so the
+    # job runs exactly the casefiles the selection named — there is no change set
+    # in this job to re-derive one from, and that is deliberate: two derivations
+    # are how this lane came to answer for a different set than it had selected.
     #
     # The runner column routes the round to its image: every runner but Swift
     # to `mutation-rounds` in the host image, Swift to `mutation-swift`
@@ -766,10 +794,11 @@ jobs:
       if: matrix.runner != 'swift'
       env:
         SCE_MUTATION_ROUNDS: ${{ matrix.casefile }}
-        # Which slice of it. The gate passes this to `scripts/mutate --shard`
-        # and derives nothing: the matrix says which job this is, and a gate
-        # that computed its own index would answer for a different slice than
-        # the one it was scheduled as.
+        # Which slice of it, `1/1` where the job holds several casefiles, each
+        # whole. The gate passes any other to `scripts/mutate --shard` and
+        # derives nothing: the matrix says which job this is, and a gate that
+        # computed its own index would answer for a different slice than the one
+        # it was scheduled as.
         SCE_MUTATION_SHARD: ${{ matrix.shard }}
       run: scripts/gate mutation-rounds
 

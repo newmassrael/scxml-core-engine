@@ -43,7 +43,7 @@
     # inside it.
     "container": "tools/ci-images/host/Containerfile",
     "needs": ["docker"],
-    # What the lane hands the run inside: the casefile and the slice a round
+    # What the lane hands the run inside: the casefiles or the slice of one a round
     # job runs and when the job started, and for the selection, the change set
     # and the switch that only names what it chose.
     "container_env": ["SCE_MUTATION_ROUNDS", "SCE_MUTATION_SHARD",

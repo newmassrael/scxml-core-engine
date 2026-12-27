@@ -287,8 +287,8 @@ fn every_lane_job_is_judged_against_its_promise() {
     let gate = std::fs::read_to_string(root.join("scripts/gates/mutation-rounds.sh"))
         .expect("read the mutation-rounds gate");
     assert!(
-        gate.contains("    mutation_rounds_budget_check \"${SELECTED[0]}\" || over_budget=1")
-            && gate.contains("(( over_budget == 0 )) || exit 1"),
+        gate.contains("\nmutation_rounds_budget_check \"${SELECTED[@]}\" || over_budget=1\n")
+            && gate.contains("\n(( over_budget == 0 )) || exit 1\n"),
         "the gate no longer judges a lane job against its promise, or no longer \
          turns an overrun red"
     );
@@ -403,8 +403,9 @@ fn the_gate_sizes_every_slice_it_hands_the_lane() {
         let columns: Vec<&str> = line.split('\t').collect();
         assert_eq!(
             columns.len(),
-            3,
-            "every dry-run line is `casefile<TAB>runner<TAB>shards`; got {line:?}"
+            6,
+            "every dry-run line is `casefile<TAB>runner<TAB>shards<TAB>cases<TAB>cases a \
+             job<TAB>suite`; got {line:?}"
         );
         let (casefile, runner) = (columns[0], columns[1]);
         let shards: u32 = columns[2]
@@ -424,6 +425,13 @@ fn the_gate_sizes_every_slice_it_hands_the_lane() {
         } else {
             default_per_job
         };
+        // What the lane fills a shared job from.
+        assert_eq!(
+            (columns[3], columns[4]),
+            (cases.to_string().as_str(), allowed.to_string().as_str()),
+            "{casefile}: the gate reports other cases, or another room in a job, than the \
+             casefile and the cost model hold"
+        );
         assert!(
             shards >= 1,
             "{casefile} is worth {shards} job(s), so the matrix expands it into \

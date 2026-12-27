@@ -137,6 +137,11 @@ declare -A RUNNER_OF=()
 declare -A TARGETS_OF=()
 declare -A NEEDS_OF=()
 declare -A CASES_OF=()
+# The suite a casefile studies, in one line: two casefiles of one line have one
+# baseline build, which is what a job of several casefiles shares.
+declare -A SUITE_OF=()
+# The bound a casefile gives one test binary, where it gives one.
+declare -A TIMEOUT_OF=()
 # `env` is the fourth key a casefile declares that this gate ACTS on: a
 # `mutation_env RUSTUP_TOOLCHAIN=<toolchain>` is a toolchain the round needs, and
 # the gate requires it below, before the round. It is a declared toolchain
@@ -167,6 +172,8 @@ to remove."
         case "$key" in
             casefile) casefile="$value" ;;
             runner) RUNNER_OF["$casefile"]="$value" ;;
+            suite) SUITE_OF["$casefile"]="$value" ;;
+            timeout) TIMEOUT_OF["$casefile"]="$value" ;;
             target|oracle) TARGETS_OF["$casefile"]+="$value"$'\n' ;;
             needs) NEEDS_OF["$casefile"]+="$value"$'\n' ;;
             env) ENV_OF["$casefile"]+="$value"$'\n' ;;
@@ -230,6 +237,9 @@ fits. Make one case cheaper; raising the ceiling only moves the cancellation."
 
 # What this job was promised against what it took, once its round is done.
 #
+# A job holds a slice of one casefile or several casefiles of one suite whole, so
+# its cases are what the casefiles given here declare, over the shards.
+#
 # The lane notes when the job started (`SCE_MUTATION_JOB_STARTED`, epoch
 # seconds); a run by hand has no such moment and is not judged. A job past its
 # promise is red even when every case was caught: the model it was scheduled by
@@ -239,16 +249,19 @@ fits. Make one case cheaper; raising the ceiling only moves the cancellation."
 # Returns 1 rather than failing the gate, so that the round's own verdict is
 # still printed after it.
 mutation_rounds_budget_check() {
-    local casefile="$1" started="${SCE_MUTATION_JOB_STARTED:-}" runner shards
+    local started="${SCE_MUTATION_JOB_STARTED:-}" runner shards casefile cases=0
     local promised took
     if [[ ! "$started" =~ ^[0-9]+$ ]]; then
         sce_gate_step "job duration not judged: SCE_MUTATION_JOB_STARTED is not set (the lane sets it)"
         return 0
     fi
-    runner="${RUNNER_OF[$casefile]}"
+    runner="${RUNNER_OF[$1]}"
+    for casefile in "$@"; do
+        cases=$(( cases + ${CASES_OF[$casefile]:-0} ))
+    done
     shards="${SCE_MUTATION_SHARD#*/}"
     [[ "$shards" =~ ^[0-9]+$ ]] || shards=1
-    promised="$(mutation_rounds_promise "$runner" "${CASES_OF[$casefile]:-0}" "$shards")"
+    promised="$(mutation_rounds_promise "$runner" "$cases" "$shards")"
     if took="$(mutation_rounds_overran "$started" "$(date +%s)" "$promised")"; then
         sce_gate_error "this job took $took minutes; the cost model promised $promised for it.
 The \`$runner\` row of mutation_rounds_cost (scripts/lib/mutation_rounds_cost.sh)
@@ -420,7 +433,7 @@ sce_gate_step "${#SELECTED[@]} of ${#CASEFILES[@]} casefile(s) to run — $reaso
 # a C11 template: `c11_datamodel_reader.cases` was selected and the selection
 # step exited 3 before printing it.
 #
-# Each line carries the runner beside the casefile — `path<TAB>runner` — for
+# Each line carries the runner beside the casefile, in its second column, for
 # the same reason the count is printed at all: the caller has to act on it,
 # and the only alternative is to derive it a second time. That second
 # derivation existed, in the lane's own shell, and it was wrong on every push
@@ -440,13 +453,26 @@ sce_gate_step "${#SELECTED[@]} of ${#CASEFILES[@]} casefile(s) to run — $reaso
 # `mutation_rounds_cases_per_job` above, and the workflow expands one matrix
 # entry per shard from it.
 #
+# The last three columns are what lets the lane give one job several casefiles:
+# how many cases this one holds, how many a job of its runner may, and the suite
+# they are judged by. Casefiles of one suite share the build before their first
+# case, which was 36% of the lane's minutes (docs/adr/0251, D1). A casefile that
+# bounds its test binaries itself has a cost of its own, a bound for the baseline
+# and one a case (`a_declared_bound_fits_the_job_it_is_scheduled_into`), so it
+# is its own suite here and has its job alone.
+#
 # The model is held first: a shard count derived from a runner whose single
 # case does not fit would schedule jobs that can only be cancelled.
 mutation_rounds_model_holds
 if [[ -n "${SCE_MUTATION_ROUNDS_DRY_RUN:-}" ]]; then
     for casefile in ${SELECTED[@]+"${SELECTED[@]}"}; do
-        printf '%s\t%s\t%s\n' "$casefile" "${RUNNER_OF[$casefile]}" \
-            "$(mutation_rounds_shards_for "${CASES_OF[$casefile]:-0}" "${RUNNER_OF[$casefile]}")"
+        suite="${SUITE_OF[$casefile]}"
+        [[ -z "${TIMEOUT_OF[$casefile]:-}" ]] || suite="$casefile"
+        printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$casefile" "${RUNNER_OF[$casefile]}" \
+            "$(mutation_rounds_shards_for "${CASES_OF[$casefile]:-0}" "${RUNNER_OF[$casefile]}")" \
+            "${CASES_OF[$casefile]:-0}" \
+            "$(mutation_rounds_cases_per_job "${RUNNER_OF[$casefile]}" "$MUTATION_ROUNDS_CEILING")" \
+            "$suite"
     done
     sce_gate_judged "a dry run: the ${#SELECTED[@]} casefile(s) selected are named on stdout, and none was run"
 fi
@@ -561,21 +587,28 @@ fi
 # different slice than the one it was scheduled as. Absent — every by-hand
 # invocation — a round covers the whole casefile, which is `1/1`.
 #
-# It applies to the whole selection because a lane job carries exactly one
-# casefile; naming a shard alongside a wider selection would run the same
-# slice number of several files, which is never what a caller means.
+# It applies to the whole selection because a lane job carries either one slice of
+# one casefile or several casefiles whole, which is `1/1`; naming any other shard
+# alongside a wider selection would run the same slice number of several files,
+# which is never what a caller means.
 shard_args=()
-if [[ -n "${SCE_MUTATION_SHARD:-}" ]]; then
+if [[ -n "${SCE_MUTATION_SHARD:-}" && "$SCE_MUTATION_SHARD" != 1/1 ]]; then
     if (( ${#SELECTED[@]} != 1 )); then
         sce_gate_fail "SCE_MUTATION_SHARD=$SCE_MUTATION_SHARD names a slice, but ${#SELECTED[@]} casefile(s) are selected.
-A shard is one slice of ONE casefile — the shape a lane job is handed. Name
-the casefile too, with SCE_MUTATION_ROUNDS."
+A shard is one slice of ONE casefile: a lane job that holds several holds each
+whole. Name the casefile too, with SCE_MUTATION_ROUNDS."
     fi
     shard_args=(--shard "$SCE_MUTATION_SHARD")
 fi
 
+# A red casefile stops itself and not the next, but for two ends: a round that
+# could not put its tree back (`mutation_stop_round`, status 4), and one a signal
+# ended before it could. Every casefile behind either would be judged on that
+# tree, so none is begun, and each is named as having no verdict.
 failed=()
-for casefile in "${SELECTED[@]}"; do
+unbegun=()
+for place in "${!SELECTED[@]}"; do
+    casefile="${SELECTED[$place]}"
     sce_gate_step "round: $casefile${SCE_MUTATION_SHARD:+ (shard $SCE_MUTATION_SHARD)}"
     # Through `sce_gate_tested`, so a case that did not turn red ends the gate
     # with the round of that one case (`scripts/mutate --case`).
@@ -598,15 +631,24 @@ for casefile in "${SELECTED[@]}"; do
     if [[ "${NEEDS_OF[$casefile]:-}" == *"http-fixture"* ]]; then
         round=(sce_gate_with_http_fixture_server "${round[@]}")
     fi
-    if ! "${round[@]}"; then
+    status=0
+    "${round[@]}" || status=$?
+    if (( status != 0 )); then
         failed+=("$casefile")
+    fi
+    if (( status == 4 || status > 128 )); then
+        unbegun=("${SELECTED[@]:place + 1}")
+        break
     fi
 done
 
-# One casefile is the shape a lane job has; the promise is per job.
+# The promise is per job, and what the lane selected for this one is the job.
 over_budget=0
-if (( ${#SELECTED[@]} == 1 )); then
-    mutation_rounds_budget_check "${SELECTED[0]}" || over_budget=1
+mutation_rounds_budget_check "${SELECTED[@]}" || over_budget=1
+
+if (( ${#unbegun[@]} > 0 )); then
+    sce_gate_error "${#unbegun[@]} casefile(s) have no verdict: ${failed[*]: -1} did not put back
+the tree it began from, so nothing was judged on it: ${unbegun[*]}"
 fi
 
 if (( ${#failed[@]} > 0 )); then
