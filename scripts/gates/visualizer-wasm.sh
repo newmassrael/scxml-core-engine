@@ -52,7 +52,7 @@ part_codegen() {
 # wasm-pack's own build reports no lint.
 codegen_lints() {
     sce_gate_step "linting the codegen WASM (clippy, wasm32-unknown-unknown)"
-    cargo clippy -p sce-build-wasm --target wasm32-unknown-unknown -- -D warnings \
+    cargo clippy --keep-going -p sce-build-wasm --target wasm32-unknown-unknown -- --cap-lints warn \
         || sce_gate_fail "codegen WASM clippy — the generator the browser runs does not compile, or warns, on wasm32"
 }
 codegen_build() {

@@ -64,6 +64,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -189,7 +190,7 @@ def commands_of(root: Path) -> list[list[str]]:
     found = re.findall(r"^sce_gate_tested -- (cargo check [^|\n]*?)\s*\|\|", script, re.M)
     if not found or not features:
         raise CannotMeasure(f"no cargo check and its features were read out of {GATE} and {FEATURES}")
-    return [command.replace('"$SCE_WORKSPACE_FEATURES"', features.group(1)).split()
+    return [shlex.split(command.replace('"$SCE_WORKSPACE_FEATURES"', features.group(1)))
             for command in found]
 
 
@@ -536,8 +537,11 @@ def self_test(root: Path) -> int:
     features = re.search(
         r"^SCE_WORKSPACE_FEATURES=(\S+)$", text_of(root / FEATURES), re.M).group(1)
     check("--all-targets" in commands[-1], commands)
-    check(all(c[:3] == ["cargo", "check", "--workspace"] and c[c.index("--features") + 1] == features
-              for c in commands), commands)
+    check(all(c[:2] == ["cargo", "check"] and "--workspace" in c
+              and c[c.index("--features") + 1] == features for c in commands), commands)
+    # What the shell quotes reaches cargo without its quotes.
+    check([c[c.index("--config") + 1] for c in commands[:-1]]
+          == ['build.warnings="warn"'] * (len(commands) - 1), commands)
 
     with tempfile.TemporaryDirectory() as scratch:
         empty = Path(scratch, "empty")

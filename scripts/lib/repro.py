@@ -1623,10 +1623,10 @@ def self_test(fixtures: Path) -> int:
     check(got == ["cargo check --manifest-path backends/rust/probes/feature-unification/Cargo.toml "
                   "-p sce-portable-emit-probe"], f"the crate that did not compile: {got}")
     inv = Invocation(["cargo", "clippy", "--workspace", "--all-targets", "--features",
-                      "cli,sce-rust-mesh/wss,sce-forge-conformance/alloc", "--", "-D", "warnings"])
+                      "cli,sce-rust-mesh/wss,sce-forge-conformance/alloc", "--", "--cap-lints", "warn"])
     got = commands(cargo_build_entries(inv, _fixture(fixtures, "cargo_clippy_broken.txt"), meta))
     check(got == ["cargo clippy --features sce-forge-conformance/alloc -p sce-forge-conformance "
-                  "--all-targets -- -D warnings"],
+                  "--all-targets -- --cap-lints warn"],
           f"clippy narrowed to the crate it refused, once for its two targets: {got}")
 
     # A build cargo refuses because crates of it warned: each of them, with the
@@ -1645,6 +1645,12 @@ def self_test(fixtures: Path) -> int:
     shown = warned.replace("error: ", "warning: ")
     check(commands(cargo_build_entries(inv, shown + refusal, meta)) == got,
           "a crate that warned is read by either word cargo says of it")
+    linted = Invocation(["cargo", "clippy", "--workspace", "--keep-going", "--", "--cap-lints", "warn"])
+    got = commands(cargo_build_entries(linted, warned + refusal, meta))
+    check(got == ["CARGO_BUILD_WARNINGS=deny cargo clippy --keep-going -p sce-portable-emit-probe "
+                  "-- --cap-lints warn",
+                  "CARGO_BUILD_WARNINGS=deny cargo clippy --keep-going -p sce-build -- --cap-lints warn"],
+          f"every crate that has a lint, by the variable that refuses it: {got}")
     got = commands(cargo_build_entries(
         inv, warned + "error: could not compile \x60sce-build\x60 (lib) due to 1 previous error\n", meta))
     check(got == ["cargo check --features cli -p sce-build --all-targets"],

@@ -1148,6 +1148,34 @@ def states_debug_of_a_build(manifest: str) -> bool:
         r"^debug[ \t]*=", table.group(1), re.M) is not None
 
 
+# How a cargo command prints the warnings of what it compiles and refuses none,
+# under the setting every gate has (scripts/lib/rust_warnings.sh). It changes
+# nothing of what cargo builds.
+WARNINGS_SHOWN = "'build.warnings=\"warn\"'"
+
+
+def warnings_refused_before_the_end(text: str) -> list[str]:
+    """Why a run of the shell script `text` can end on a warning before its last
+    cargo command, and so name fewer crates than warn, a sentence each; or why
+    the last refuses none. Its last command compiles every target the others do
+    and cargo counts what was kept with each, so it alone refuses."""
+    commands = [(found.group("kind"), found.group("args").split())
+                for found in trigger_globs._CARGO_COMMAND.finditer(shell_code(text))]
+    failures = []
+    for at, (kind, words) in enumerate(commands, 1):
+        shows = any(pair == ("--config", WARNINGS_SHOWN)
+                    for pair in zip(words, words[1:]))
+        if shows == (at < len(commands)):
+            continue
+        failures.append(
+            f"command {at} of {len(commands)} (cargo {kind} {' '.join(words)}) "
+            + ("refuses no warning, and it is the one that answers for them all"
+               if shows else
+               f"refuses a warning itself, and hides those of what the commands "
+               f"after it compile: it is to say `--config {WARNINGS_SHOWN}`"))
+    return failures
+
+
 def generator_build_beside_its_check(
         repo_root: Path, text: str, manifest: str | None = None) -> list[str]:
     """Why the cargo commands of the shell script `text` can build the
@@ -1169,7 +1197,9 @@ def generator_build_beside_its_check(
             (named if word == "--test" else asked).append(next(left, ""))
         else:
             rest.append(word)
-    if kind != "check" or rest != ["--workspace"] or not named:
+    if kind != "check" or not named or [
+            word for word in rest if word not in ("--config", WARNINGS_SHOWN)
+    ] != ["--workspace"]:
         return [f"the first command (cargo {kind} {' '.join(words)}) is not a "
                 f"`cargo check --workspace` of named test targets alone, so it "
                 f"is one that checks the generator beside its build"]
@@ -7101,6 +7131,80 @@ def warnings_denial_failures(repo_root: Path) -> list[str]:
                     f"warning a new dependency or compiler raises fails a "
                     f"dependent's build; the checks deny them "
                     f"(scripts/lib/rust_warnings.sh)")
+    return failures
+
+
+# ── One run of a check names every lint ──────────────────────────────────────
+#
+# A lint that is an error ends the compile of its crate, and cargo compiles
+# nothing that depends on it, so a run names the lints of the lowest crate that
+# has one and no other. On 2026-12-28 two lints of two crates took three runs.
+# Cargo refuses a crate that warned (scripts/lib/rust_warnings.sh), and told
+# `--keep-going` it builds what depends on that crate first. So a check says
+# nowhere that a warning is an error, has clippy and rustdoc go on, and has
+# clippy cap its lints at a warning, for those that are errors without being told.
+
+# A warning made an error on a command line or in the flags of a compiler.
+WARNINGS_AS_ERRORS = re.compile(
+    r"(?:^|[\s\"'=])(?:-D[ \t]*|--deny(?:[ \t]+|=)|-F[ \t]*|--forbid(?:[ \t]+|=))warnings\b"
+    r"|\bRUSTDOCFLAGS\s*[=:]")
+
+# A `cargo doc` with its options, which the reader of what compiles leaves out;
+# a step's name that says the words has none.
+CARGO_DOC = re.compile(r"(?:^|\s)cargo doc(?=[ \t]+-|[ \t]*$)[^\n|;&]*", re.M)
+
+# What every `cargo clippy` of a check hands clippy.
+LINTS_CAPPED = "--cap-lints warn"
+
+# The setting, and the library that brings it to every gate.
+WARNINGS_SETTING = ("scripts/lib/rust_warnings.sh", "lib.sh")
+
+
+def lint_setting_refusals(text: str) -> list[str]:
+    """What in the shell script or workflow `text` lets one lint hide another,
+    a sentence each."""
+    code = shell_code(text)
+    said = [f"`{line.strip()[:100]}` makes a warning an error, which ends the "
+            f"compile of its crate and hides the lints of those above it: cargo "
+            f"refuses it at the end (scripts/lib/rust_warnings.sh)"
+            for line in code.splitlines() if WARNINGS_AS_ERRORS.search(line)]
+    lints = [found.group(0).strip()
+             for found in trigger_globs._CARGO_COMMAND.finditer(code)
+             if found.group("kind") == "clippy"]
+    for command in lints:
+        if not command.endswith(f" -- {LINTS_CAPPED}"):
+            said.append(f"`{command[:100]}` does not end in `-- {LINTS_CAPPED}`, so a "
+                        f"lint that is an error by itself hides those above it")
+    for command in lints + [found.group(0).strip() for found in CARGO_DOC.finditer(code)]:
+        if "--keep-going" not in command[command.index("cargo "):].split(" -- ")[0].split():
+            said.append(f"`{command[:100]}` does not say `--keep-going`, so cargo stops "
+                        f"at the first crate it refuses and hides those above it")
+    if lints and not any(re.search(
+            rf"^[ \t]*(?:source|\.)[ \t]+[^\n]*{re.escape(name)}\"?[ \t]*$", code, re.M)
+            for name in WARNINGS_SETTING):
+        said.append("it lints and sources neither the gate library nor "
+                    "scripts/lib/rust_warnings.sh, so nothing refuses what clippy "
+                    "warns of")
+    return said
+
+
+def lint_setting_failures(repo_root: Path) -> list[str]:
+    """Where a script or a workflow lets one lint hide another."""
+    failures: list[str] = []
+    linting = 0
+    for rel in tracked_paths(repo_root, ".github", "*.sh", "scripts"):
+        if Path(rel).suffix not in (".yml", ".yaml", ".sh", ""):
+            continue
+        try:
+            text = (repo_root / rel).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        linting += any(found.group("kind") == "clippy" for found in
+                       trigger_globs._CARGO_COMMAND.finditer(shell_code(text)))
+        failures.extend(f"{rel}: {why}" for why in lint_setting_refusals(text))
+    if linting < 5:
+        failures.append(f"{linting} script(s) were read as linting with clippy, "
+                        f"and five gates do: the reader broke")
     return failures
 
 
@@ -17348,6 +17452,19 @@ def self_test(repo_root: Path) -> int:
         encoding="utf-8")
     for why in generator_build_beside_its_check(repo_root, compile_script):
         failures.append(f"built-before-checked: workspace-compiles: {why}")
+    for why in warnings_refused_before_the_end(compile_script):
+        failures.append(f"built-before-checked: workspace-compiles: {why}")
+    shown = f"cargo check --config {WARNINGS_SHOWN} --workspace --lib\n"
+    refusing = "cargo check --workspace --all-targets\n"
+    for script, want in ((shown + shown + refusing, None), (refusing, None),
+                         (refusing + refusing, "hides those of what"),
+                         (shown + refusing + refusing, "command 2 of 3"),
+                         (shown.replace("warn", "deny") + refusing, "hides those of what"),
+                         (shown + shown, "refuses no warning")):
+        said = warnings_refused_before_the_end(script)
+        if bool(said) != (want is not None) or want and want not in " ".join(said):
+            failures.append(f"built-before-checked: of the warnings of {script!r} "
+                            f"{said} was said, and {want!r} was to be told")
     in_order = ("cargo check --workspace --test {first} --features {features}\n"
                 "cargo check --workspace --all-targets --features cli\n")
     of_a_build = "the_machine_for_every_build_is_the_machine_of_this_build"
@@ -19782,6 +19899,40 @@ def self_test(repo_root: Path) -> int:
             f"deny the warnings group and 2-3 do not; the reader caught {caught}")
     failures.extend(f"no-crate-a-dependent-compiles-denies-warnings: {f}"
                     for f in warnings_denial_failures(repo_root))
+
+    # one-run-of-a-check-names-every-lint. No command makes a warning an error,
+    # each clippy caps its lints, and the setting that refuses them is sourced.
+    # The texts of the fixture stand for every way each of the three is said.
+    cases += 1
+    setting = 'source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"\n'
+    capped = ("sce_gate_tested -- cargo clippy --keep-going -p a -- --cap-lints warn \\\n"
+              "    || sce_gate_fail a\n")
+    for text, want in (
+            (setting + capped, None),
+            (setting.replace("lib.sh", "x/scripts/lib/rust_warnings.sh") + capped, None),
+            (capped, "sources neither"),
+            ("# source lib.sh\n" + capped, "sources neither"),
+            (setting + capped.replace("--cap-lints warn", "-D warnings"), "makes a warning an error"),
+            (setting + capped.replace(" -- --cap-lints warn", ""), "does not end in"),
+            (setting + capped.replace("--cap-lints warn", "--cap-lints allow"), "does not end in"),
+            (setting + 'RUSTFLAGS="-Dwarnings" cargo check --workspace\n', "makes a warning an error"),
+            (setting + capped.replace("--keep-going ", ""), "does not say"),
+            (setting + capped.replace("--keep-going ", "").replace("warn ", "warn --keep-going "),
+             "does not say"),
+            (setting + "sce_gate_tested -- cargo doc -p a --no-deps \\\n    || exit 1\n", "does not say"),
+            (setting + "sce_gate_tested -- cargo doc -p a --keep-going || exit 1\n", None),
+            ("    name: cargo doc, every library\n", None),
+            (setting + "cargo rustc -- --deny=warnings\n", "makes a warning an error"),
+            (setting + "env RUSTDOCFLAGS=-A cargo doc\n", "makes a warning an error"),
+            ("env:\n  RUSTDOCFLAGS: -D warnings\n", "makes a warning an error"),
+            (setting + "# cargo clippy -- -D warnings\ncargo check -p a\n", None),
+            ('RUSTFLAGS="--cap-lints warn" cargo check -p a\n', None)):
+        said = lint_setting_refusals(text)
+        if bool(said) != (want is not None) or want and want not in " ".join(said):
+            failures.append(f"one-run-of-a-check-names-every-lint: {text!r} gave "
+                            f"{said}, and {want!r} was to be told")
+    failures.extend(f"one-run-of-a-check-names-every-lint: {f}"
+                    for f in lint_setting_failures(repo_root))
 
     # every-ignored-test-is-named, its readers of the tests compiled or
     # registered only under a condition (`conditional_test_failures`,

@@ -33,8 +33,8 @@ part_runtime() {
     sce_gate_tested -- cargo build -p sce-rust-runtime --no-default-features \
         --target=thumbv7em-none-eabihf \
         || sce_gate_fail "no_std runtime build"
-    sce_gate_tested -- cargo clippy -p sce-rust-runtime --no-default-features \
-        --target=thumbv7em-none-eabihf -- -D warnings \
+    sce_gate_tested -- cargo clippy --keep-going -p sce-rust-runtime --no-default-features \
+        --target=thumbv7em-none-eabihf -- --cap-lints warn \
         || sce_gate_fail "no_std runtime clippy"
 }
 
@@ -46,7 +46,7 @@ part_json_text() {
     sce_gate_step "no_std JSON text writer build + clippy"
     sce_gate_tested -- cargo build -p sce-json-text --target=thumbv7em-none-eabihf \
         || sce_gate_fail "no_std JSON text writer build"
-    sce_gate_tested -- cargo clippy -p sce-json-text --target=thumbv7em-none-eabihf -- -D warnings \
+    sce_gate_tested -- cargo clippy --keep-going -p sce-json-text --target=thumbv7em-none-eabihf -- --cap-lints warn \
         || sce_gate_fail "no_std JSON text writer clippy"
 }
 
@@ -69,8 +69,8 @@ part_json_text() {
 # none of their arguments.
 part_std_lints() {
     sce_gate_step "std runtime without http-send or the macrostep report: clippy"
-    sce_gate_tested -- cargo clippy -p sce-rust-runtime --no-default-features --features std \
-        --all-targets -- -D warnings \
+    sce_gate_tested -- cargo clippy --keep-going -p sce-rust-runtime --no-default-features --features std \
+        --all-targets -- --cap-lints warn \
         || sce_gate_fail "std runtime without http-send, clippy"
 }
 part_std_tests() {
@@ -90,7 +90,7 @@ part_no_read_modify_write() {
     sce_gate_require_rust_target thumbv6m-none-eabi
     sce_gate_tested -- cargo build -p sce-forge-runtime --no-default-features --target=thumbv6m-none-eabi \
         || sce_gate_fail "forge runtime build for thumbv6m"
-    sce_gate_tested -- cargo clippy -p sce-forge-runtime --no-default-features --target=thumbv6m-none-eabi -- -D warnings \
+    sce_gate_tested -- cargo clippy --keep-going -p sce-forge-runtime --no-default-features --target=thumbv6m-none-eabi -- --cap-lints warn \
         || sce_gate_fail "forge runtime clippy for thumbv6m"
 }
 

@@ -7,9 +7,9 @@
 # cargo doc with every rustdoc warning denied, over every library of the
 # workspace (mirror of doc-check.yml).
 #
-# A broken intra-doc link is a rustdoc warning, which `RUSTDOCFLAGS=-D warnings`
-# below makes an error, but only when something runs `cargo doc`. This gate used to document
-# sce-rust-runtime alone, and the libraries beside it rotted where nothing
+# A broken intra-doc link is a rustdoc warning, which cargo refuses as it does a
+# compiler's (scripts/lib/rust_warnings.sh, which lib.sh sources), but only when
+# something runs `cargo doc`. This gate used to document sce-rust-runtime alone, and the libraries beside it rotted where nothing
 # read them: measured 2026-12-04, eight more libraries failed, sce-forge-runtime
 # with 93 errors. So the libraries are listed by `cargo metadata`, never by
 # name here: a new library is documented the day it joins the workspace.
@@ -88,14 +88,14 @@ document_library() {
         private_args=(--document-private-items)
     fi
     sce_gate_step "$name alone, $profile"
-    sce_gate_tested -- env RUSTDOCFLAGS="-D warnings" cargo doc -p "$name" --no-deps --lib \
+    sce_gate_tested -- cargo doc -p "$name" --no-deps --lib --keep-going \
         ${private_args[@]+"${private_args[@]}"} "$@" \
         || sce_gate_fail "rustdoc warnings in $name, $profile"
 }
 
 part_workspace() {
     sce_gate_step "the workspace, its features unified"
-    sce_gate_tested -- env RUSTDOCFLAGS="-D warnings" cargo doc --workspace "${exclude_args[@]}" --no-deps --lib --keep-going \
+    sce_gate_tested -- cargo doc --workspace "${exclude_args[@]}" --no-deps --lib --keep-going \
         || sce_gate_fail "rustdoc warnings in the workspace, its features unified"
 }
 

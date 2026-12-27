@@ -37,9 +37,6 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 
-env:
-  RUSTDOCFLAGS: -D warnings
-
 jobs:
   doc-check:
     name: cargo doc, every workspace library
@@ -60,10 +57,8 @@ jobs:
       id: compile-cache
       uses: ./.github/actions/compile-cache
 
-    # Every profile, delegated to the gate runner. The gate sets
-    # `RUSTDOCFLAGS=-D warnings` per command; this workflow set it as a
-    # job-level `env:` instead, so the two spellings agreed only as long
-    # as nobody moved the `env:` block.
+    # Every profile, delegated to the gate runner, whose library has cargo
+    # refuse a warning (scripts/lib/rust_warnings.sh).
     - name: Rustdoc warnings in every library and feature profile
       env:
         SCE_GATE_NO_FAIL_FAST: "1"

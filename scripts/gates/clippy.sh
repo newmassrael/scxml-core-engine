@@ -19,9 +19,13 @@
 # The features the sweep turns on are part of the target selection, and
 # scripts/lib/workspace_features.sh says why of each: the list is shared with
 # the gate `workspace-compiles`, so a landing compiles the targets this lints.
+#
+# ONE RUN NAMES EVERY LINT. No lint ends a compile, and `--keep-going` has cargo
+# lint what stands above a crate that has one before it refuses the run
+# (scripts/lib/rust_warnings.sh, "A LINT").
 
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 source "$SCE_REPO_ROOT/scripts/lib/workspace_features.sh"
 
-sce_gate_tested -- cargo clippy --workspace --all-targets --features "$SCE_WORKSPACE_FEATURES" -- -D warnings \
+sce_gate_tested -- cargo clippy --workspace --all-targets --keep-going --features "$SCE_WORKSPACE_FEATURES" -- --cap-lints warn \
     || sce_gate_fail "cargo clippy --workspace --all-targets --features $SCE_WORKSPACE_FEATURES"

@@ -14,6 +14,9 @@
 // compile; now the compile is kept, and a build answered from what was kept
 // must be refused all the same.
 //
+// The same setting refuses what clippy and rustdoc warn of, which is how one run
+// names every crate that has a lint (the amendment of 2026-12-28).
+//
 // Each case is a crate of its own workspace, built by the cargo that built this
 // test, in a shell that sourced the script the gate library sources.
 
@@ -77,6 +80,13 @@ struct Ran {
 /// this run's own rustflags, wrapper or setting, and `given` besides.
 fn cargo(by: By, probe: &Path, target: &str, words: &[&str], given: &[(&str, &OsStr)]) -> Ran {
     let cargo = Path::new(env!("CARGO"));
+    // Cargo looks for `cargo clippy` and rustdoc on the path, and the ones of
+    // another release would lint by other rules.
+    let release = cargo.parent().expect("cargo is in a directory");
+    let path = std::env::join_paths(std::iter::once(release.to_path_buf()).chain(
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
+    ))
+    .expect("a path of directories");
     let mut command = match by {
         By::ACheck => {
             let mut shell = Command::new("bash");
@@ -88,11 +98,19 @@ fn cargo(by: By, probe: &Path, target: &str, words: &[&str], given: &[(&str, &Os
         }
         By::AnybodyElse => Command::new(cargo),
     };
+    let (cargos, tools) = words.split_at(
+        words
+            .iter()
+            .position(|word| *word == "--")
+            .unwrap_or(words.len()),
+    );
     command
-        .args(words)
+        .args(cargos)
         .arg("--target-dir")
         .arg(probe.join(target))
+        .args(tools)
         .current_dir(probe)
+        .env("PATH", path)
         .env(
             "RUSTC",
             cargo.with_file_name(format!("rustc{}", std::env::consts::EXE_SUFFIX)),
@@ -107,6 +125,10 @@ fn cargo(by: By, probe: &Path, target: &str, words: &[&str], given: &[(&str, &Os
         "CARGO_BUILD_RUSTFLAGS",
         "CARGO_BUILD_WARNINGS",
         "CARGO_BUILD_TARGET",
+        "RUSTDOC",
+        "RUSTDOCFLAGS",
+        "CARGO_ENCODED_RUSTDOCFLAGS",
+        "CARGO_BUILD_RUSTDOCFLAGS",
         // A compile cache hashes it, so no two directories would share a compile.
         "CARGO_TARGET_DIR",
     ] {
@@ -301,6 +323,134 @@ fn a_build_that_is_kept_is_refused_as_the_one_that_made_it() {
             sccache.stats()
         );
     }
+}
+
+/// A crate `lower` with `lower_lib`, and `upper`, which depends on it, with
+/// `upper_lib`, in one workspace.
+fn two_crates(lower_lib: &str, upper_lib: &str) -> TempDir {
+    let dir = tempdir().expect("a directory");
+    put(
+        dir.path(),
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"lower\", \"upper\"]\nresolver = \"2\"\n",
+    );
+    for (name, dependencies, lib) in [
+        ("lower", "", lower_lib),
+        ("upper", "lower = { path = \"../lower\" }\n", upper_lib),
+    ] {
+        put(
+            dir.path(),
+            &format!("{name}/Cargo.toml"),
+            &format!(
+                "[package]\nname = \"{name}\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n\
+                 [dependencies]\n{dependencies}"
+            ),
+        );
+        put(dir.path(), &format!("{name}/src/lib.rs"), lib);
+    }
+    dir
+}
+
+/// A check refuses the run and names what it found in `lower` and in `upper`,
+/// each said as `target`, where cargo builds them and where it kept the build.
+fn both_are_named(dir: &Path, target: &str, words: &[&str], built: &str) {
+    for kept in [false, true] {
+        let ran = cargo(By::ACheck, dir, "target", words, &[]);
+        assert!(
+            !ran.ok && ran.said.contains(REFUSED),
+            "a check took what was warned of ({words:?}, kept: {kept}):\n{}",
+            ran.said
+        );
+        for name in ["lower", "upper"] {
+            let found = format!("error: `{name}` ({target}) generated 1 warning");
+            assert!(
+                ran.said.contains(&found),
+                "one run did not say \"{found}\" ({words:?}, kept: {kept}):\n{}",
+                ran.said
+            );
+        }
+        assert_eq!(
+            ran.said.contains(built),
+            !kept,
+            "the second run was to be answered by the first ({words:?}):\n{}",
+            ran.said
+        );
+    }
+}
+
+/// How a check has clippy lint (scripts/lib/rust_warnings.sh).
+const LINT: [&str; 6] = [
+    "clippy",
+    "--workspace",
+    "--keep-going",
+    "--",
+    "--cap-lints",
+    "warn",
+];
+
+/// A lint of the lower crate leaves the upper one linted. It does not where a
+/// check hands clippy `-D warnings`, nor where it lets cargo stop at the first
+/// crate it refuses, and both are shown here beside it.
+#[test]
+fn one_run_of_the_lint_names_every_crate_that_has_one() {
+    let returns = "pub fn value() -> u32 {\n    return 1;\n}\n";
+    let calls = "pub fn twice() -> u32 {\n    return 2 * lower::value();\n}\n";
+    let probe = two_crates(returns, calls);
+    both_are_named(probe.path(), "lib", &LINT, "Checking");
+
+    let denied: &[&str] = &[
+        "clippy",
+        "--workspace",
+        "--keep-going",
+        "--",
+        "-D",
+        "warnings",
+    ];
+    let stopped: &[&str] = &["clippy", "--workspace", "--", "--cap-lints", "warn"];
+    for (target, words, refusal) in [
+        ("denied", denied, "could not compile `lower`"),
+        ("stopped", stopped, REFUSED),
+    ] {
+        let ran = cargo(By::ACheck, probe.path(), target, words, &[]);
+        assert!(
+            !ran.ok && ran.said.contains(refusal) && !ran.said.contains("twice"),
+            "the lint of the lower crate was to hide the upper one's ({words:?}), or this test \
+             shows nothing:\n{}",
+            ran.said
+        );
+    }
+}
+
+/// A lint that is an error without being told hides no other either: one of
+/// clippy's correctness group, which is by default, and one a crate root denies
+/// or forbids.
+#[test]
+fn a_lint_that_is_an_error_by_itself_hides_no_other() {
+    let upper = "pub fn twice() -> u32 {\n    return 2 * lower::value();\n}\n";
+    let value = "pub fn value() -> u32 {\n    1\n}\n";
+    for lower in [
+        format!("{value}pub fn same(x: u32) -> bool {{\n    x == x\n}}\n"),
+        format!(
+            "#![deny(clippy::needless_return)]\n{value}pub fn one() -> u32 {{\n    return 1;\n}}\n"
+        ),
+        format!(
+            "#![forbid(unsafe_code)]\n{value}pub fn read(x: &u32) -> u32 {{\n    \
+             unsafe {{ std::ptr::read(x) }}\n}}\n"
+        ),
+    ] {
+        let probe = two_crates(&lower, upper);
+        both_are_named(probe.path(), "lib", &LINT, "Checking");
+    }
+}
+
+/// What rustdoc warns of is refused by the same setting, with no flag of its own.
+#[test]
+fn one_run_of_the_documentation_names_every_crate_with_a_broken_link() {
+    let lower = "/// Links to [`Nothing`].\npub fn value() -> u32 {\n    1\n}\n";
+    let upper = "/// Links to [`Nowhere`].\npub fn twice() -> u32 {\n    2 * lower::value()\n}\n";
+    let probe = two_crates(lower, upper);
+    let words = ["doc", "--workspace", "--no-deps", "--lib", "--keep-going"];
+    both_are_named(probe.path(), "lib doc", &words, "Documenting");
 }
 
 /// A compile cache of one crate: it compiles the probe once, keeps what the

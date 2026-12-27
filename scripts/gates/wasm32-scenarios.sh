@@ -94,22 +94,22 @@ esac
 # The lint half: the runtime and the replay crate, compiled for the target. A
 # cfg-gated branch exists for this target and no other, so the host's clippy
 # never reads it, and a call into the operating system in one is exactly what
-# the runtime's `clippy.toml` bans. `-D warnings` as the workspace lint does.
+# the runtime's `clippy.toml` bans.
 part_scenarios_lints() {
     sce_gate_step "clippy for $TARGET"
-    sce_gate_tested -- cargo clippy -p "$CRATE" --target "$TARGET" -- -D warnings \
+    sce_gate_tested -- cargo clippy --keep-going -p "$CRATE" --target "$TARGET" -- --cap-lints warn \
         || sce_gate_fail "cargo clippy -p $CRATE --target $TARGET"
 }
 # The browser node's module, and the Mesh host core under the feature
 # `browser` with it: the only build of that core for this target.
 part_browser_node_lints() {
-    sce_gate_tested -- cargo clippy -p "$NODE_CRATE" --target "$TARGET" -- -D warnings \
+    sce_gate_tested -- cargo clippy --keep-going -p "$NODE_CRATE" --target "$TARGET" -- --cap-lints warn \
         || sce_gate_fail "cargo clippy -p $NODE_CRATE --target $TARGET"
 }
 # The kit's module, an application's shape of it: the node's classes and the
 # machine its page hosts.
 part_kit_lints() {
-    sce_gate_tested -- cargo clippy -p "$KIT_CRATE" --target "$TARGET" --lib -- -D warnings \
+    sce_gate_tested -- cargo clippy --keep-going -p "$KIT_CRATE" --target "$TARGET" --lib -- --cap-lints warn \
         || sce_gate_fail "cargo clippy -p $KIT_CRATE --target $TARGET --lib"
 }
 if (( LINT )); then

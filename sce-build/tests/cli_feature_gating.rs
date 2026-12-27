@@ -270,7 +270,7 @@ fn cargo_test_commands(text: &str, files: &BTreeMap<String, String>) -> Vec<Stri
 ///
 /// ```sh
 /// cargo clippy --workspace --all-targets \
-///     --features cli,sce-rust-mesh/wss,sce-forge-conformance/alloc -- -D warnings \
+///     --features cli,sce-rust-mesh/wss,sce-forge-conformance/alloc -- --cap-lints warn \
 ///     || sce_gate_fail "cargo clippy --workspace --all-targets --features cli,sce-rust-mesh/wss,sce-forge-conformance/alloc"
 /// ```
 ///

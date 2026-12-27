@@ -3,7 +3,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 #
 # Clippy gate for SCE-generated Rust codecs. Proves that EVERY committed
-# codec golden passes `cargo clippy -- -D warnings` with the `alloc`
+# codec golden passes `cargo clippy` with no warning and the `alloc`
 # feature ON — the configuration a downstream consumer
 # builds them in. SCE's workspace clippy gate
 # (clippy-check.yml) only covers hand-written `src/`; the generated codec
@@ -25,6 +25,9 @@ set -euo pipefail
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
+
+# Cargo refuses what clippy warns of, whoever runs this script.
+source "$REPO_ROOT/scripts/lib/rust_warnings.sh"
 
 # The directory of goldens to lint: the ordinary ones by default, or the
 # `views/` family, which is generated with `--views` and so is a crate of its
@@ -87,8 +90,8 @@ for b in "${modules[@]}"; do
     cp "$EXPECTED/${b}.rs" "$WORK/src/${b}.rs"
 done
 
-echo "==> Linting ${count} generated codec goldens with cargo clippy -D warnings (alloc on)"
-( cd "$WORK" && cargo clippy --quiet -- -D warnings )
+echo "==> Linting ${count} generated codec goldens with cargo clippy, every warning refused (alloc on)"
+( cd "$WORK" && cargo clippy --quiet --keep-going -- --cap-lints warn )
 
-echo "OK: all ${count} generated codecs pass cargo clippy -D warnings (alloc on)."
+echo "OK: all ${count} generated codecs pass cargo clippy with no warning (alloc on)."
 rm -rf "$WORK"

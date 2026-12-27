@@ -648,3 +648,36 @@ What holds it: `sce-repository-tests/tests/mutation_a_mutant_that_warns_is_judge
 does, over a crate that warns, with a mutant that leaves its parameter unread, and holds the launcher to
 what it compiles. `a_mutation_round_rebuilds_only_what_its_tests_run` runs a round over a C project that
 refuses warnings, and `mutation_rounds_selection` holds the preparation to the launcher.
+
+## Amendment, 2026-12-28: one run of a check names every lint
+
+The amendment of the day before on cargo's own setting left clippy its `-- -D warnings` and rustdoc its `RUSTDOCFLAGS`. Both go.
+`-D warnings` makes a lint an error, an error ends the compile of its crate, and cargo then compiles nothing that
+depends on the crate, with `--keep-going` or without. So one run named the lints of the lowest crates that had one.
+That night a lint of `sce-rust-session-store` hid one of `sce-rust-mesh`, and two lints took three runs of the
+workspace to find.
+
+- **`build.warnings` refuses the lints of clippy and rustdoc too.** Cargo counts what each prints as it counts the
+  compiler's, for a crate it compiled and for one whose output it kept. So a check says `-D warnings` nowhere, and
+  `scripts/lib/rust_warnings.sh` is the one place that says a warning is refused.
+- **Every `cargo clippy` and `cargo doc` of a check says `--keep-going`.** Cargo stops at the first crate whose
+  warnings it refuses; told to go on, it compiles what depends on that crate too, since the crate itself compiled.
+  The setting alone hides as much as `-D warnings` did: a run of the test below without the word named the lower of
+  two crates and not the one above it.
+- **Every `cargo clippy` of a check ends in `-- --cap-lints warn`.** A lint can be an error without the command:
+  clippy's correctness group is by default, and the crate roots here that say `#![forbid(unsafe_code)]` or
+  `#![deny(clippy::undocumented_unsafe_blocks)]` are the lowest ones, beneath most of the workspace. Capped, such a
+  lint is a warning, and refused at the end with the others. Nothing it refused before is allowed by it.
+- **`workspace-compiles` refuses in its last command alone.** It runs three, and the first two print a warning and
+  go on. The last compiles every target they do and counts the warnings kept with each.
+- **A compile error still hides what stands on its crate.** No setting changes that, and `--keep-going` has the
+  lint and the last command of the compile go on to what does not stand on it.
+
+What stays: `rust-version` refuses no warning, for the reason above, and its older cargos do not know the setting;
+the probes under `backends/rust/probes` deny warnings in their own source, each a leaf; and a test that compiles
+generated code with `rustc -D warnings` compiles one crate, which hides nothing.
+
+What holds it: the registry's self-test refuses a script or a workflow that makes a warning an error, lints without the
+cap, without the setting or without `--keep-going` (`lint_setting_refusals` in `tools/git-hooks/gate_registry.py`), and a command of
+`workspace-compiles` before the last that refuses. The test that amendment names lints and documents a crate and one
+that depends on it, and finds both in one refusal, of a new build and of a kept one.

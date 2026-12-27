@@ -7,7 +7,7 @@ name: sce-forge codec clippy (alloc on)
 # undetected — the rustc-green / consumer-clippy-red gap.
 # This gate compiles every committed codec golden with the `alloc` feature
 # ON (the consumer's build config, exercising the owned projection too) and
-# runs `cargo clippy -- -D warnings`. No blanket allow: the codegen emits
+# runs `cargo clippy`, every warning refused. No blanket allow: the codegen emits
 # clippy-clean Rust; the only suppression is a targeted per-item allow on
 # the deliberate DMA-alignment compile-time drift guard.
 #
@@ -97,7 +97,7 @@ jobs:
       id: compile-cache
       uses: ./.github/actions/compile-cache
 
-    - name: Clippy generated codecs with -D warnings
+    - name: Clippy generated codecs, every warning refused
       env:
         SCE_GATE_NO_FAIL_FAST: "1"
       run: scripts/gate codec-clippy

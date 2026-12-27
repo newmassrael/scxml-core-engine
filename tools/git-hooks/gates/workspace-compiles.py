@@ -30,8 +30,8 @@
     "local": [
         "scripts/gates/workspace-compiles.sh",
         # What every cargo command here answers by and no crate names: the
-        # release that compiles it, and the flag that makes its warnings
-        # errors. scripts/lib/workspace_features.sh, which decides the targets
+        # release that compiles it, and the setting that refuses its
+        # warnings. scripts/lib/workspace_features.sh, which decides the targets
         # that compile, is derived with the script that sources it.
         "rust-toolchain.toml", "scripts/lib/rust_warnings.sh",
     ],
@@ -98,5 +98,9 @@
     # another gate that builds there it waits, and reads nothing half written ("The
     # gates that run beside others on a machine" in gate_registry.py, which says
     # what to do where a landing shows the wait).
-    "beside_others": {},
+    "beside_others": {
+        "cargo --config": "it names whether a warning is refused "
+                          "(`warnings_refused_before_the_end` holds what it is) "
+                          "and no directory",
+    },
 }

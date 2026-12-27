@@ -55,14 +55,20 @@
 # scripts/measure_compile_peaks.py names them.
 #
 # The third command alone answers the question: every target the others ask for
-# is one of its own.
+# is one of its own. So it alone refuses a warning. The two before it print one
+# and go on, for the third counts what was kept of their compiles like its own,
+# and one run names every crate that warns. While each refused its own, a warning
+# of a library hid those of every target the commands after it compile. It is said
+# on cargo's command line, which no key of a compile cache holds
+# (scripts/lib/rust_warnings.sh). The third goes on past a crate that does not
+# compile, to what does not stand on it.
 
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 source "$SCE_REPO_ROOT/scripts/lib/workspace_features.sh"
 
-sce_gate_tested -- cargo check --workspace --test the_machine_for_every_build_is_the_machine_of_this_build --features "$SCE_WORKSPACE_FEATURES" \
+sce_gate_tested -- cargo check --config 'build.warnings="warn"' --workspace --test the_machine_for_every_build_is_the_machine_of_this_build --features "$SCE_WORKSPACE_FEATURES" \
     || sce_gate_fail "cargo check --workspace --test the_machine_for_every_build_is_the_machine_of_this_build --features $SCE_WORKSPACE_FEATURES"
-sce_gate_tested -- cargo check --workspace --lib --bins --examples --features "$SCE_WORKSPACE_FEATURES" \
+sce_gate_tested -- cargo check --config 'build.warnings="warn"' --workspace --lib --bins --examples --features "$SCE_WORKSPACE_FEATURES" \
     || sce_gate_fail "cargo check --workspace --lib --bins --examples --features $SCE_WORKSPACE_FEATURES"
-sce_gate_tested -- cargo check --workspace --all-targets --features "$SCE_WORKSPACE_FEATURES" \
+sce_gate_tested -- cargo check --workspace --all-targets --keep-going --features "$SCE_WORKSPACE_FEATURES" \
     || sce_gate_fail "cargo check --workspace --all-targets --features $SCE_WORKSPACE_FEATURES"

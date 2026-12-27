@@ -1,7 +1,7 @@
 name: Rust clippy check
 
-# CI gate enforcing `cargo clippy --workspace --all-targets --features cli
-# -- -D warnings` on every push and PR. Mirrors the fmt-check.yml pattern: a fast
+# CI gate enforcing `cargo clippy --workspace --all-targets --features cli`
+# with no warning on every push and PR. Mirrors the fmt-check.yml pattern: a fast
 # pre-merge guard so the tree stays clippy-clean, complementing the
 # refusal of a warning in every gate's build (scripts/lib/rust_warnings.sh),
 # which only gates rustc warnings (clippy style/complexity/suspicious

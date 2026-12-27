@@ -141,8 +141,8 @@ PY
 # command.
 mutation_case "the lint lane drops the flag the declaration made it need" <<'PY'
 edit("scripts/gates/clippy.sh",
-     '--features "$SCE_WORKSPACE_FEATURES" -- -D warnings',
-     "--features sce-rust-mesh/wss,sce-forge-conformance/alloc,sce-build/remote-cache,sce-build/ffi -- -D warnings")
+     '--features "$SCE_WORKSPACE_FEATURES" -- --cap-lints warn',
+     "--features sce-rust-mesh/wss,sce-forge-conformance/alloc,sce-build/remote-cache,sce-build/ffi -- --cap-lints warn")
 PY
 
 # The list is in a file the two scripts source, so a reader that stops following
