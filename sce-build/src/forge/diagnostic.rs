@@ -33230,6 +33230,11 @@ mod anchor_contract_tests {
     /// corpus exhaustive over the code enum, so a variant added without
     /// a golden fails there first and this test never reports a
     /// shrinking alphabet as agreement.
+    ///
+    /// A variant that refuses for one lane what another lane generates
+    /// carries a `codegen/*` code (SCE_ERROR_CONTRACT.md §10.3.1), so it is
+    /// none of the `expression/*` family the count is of; that no two
+    /// variants share a code is asked of it as of every other.
     #[test]
     fn no_two_expression_errors_share_a_diagnostic_code() {
         use std::collections::HashMap;
@@ -33267,13 +33272,15 @@ mod anchor_contract_tests {
             "the code enum carries only {expression_codes} `expression/` code(s) — \
              the alphabet this test measures has shrunk, or the wire prefix moved"
         );
+        let of_the_document = code_of
+            .values()
+            .filter(|codes| codes.iter().any(|code| code.starts_with("expression/")))
+            .count();
         assert_eq!(
-            code_of.len(),
-            expression_codes,
-            "the golden corpus reaches {} `ExprError` variant(s) but the enum \
-             carries {expression_codes} `expression/` code(s) — `every_code_has_a_golden` \
-             should have caught this first",
-            code_of.len(),
+            of_the_document, expression_codes,
+            "the golden corpus reaches {of_the_document} `ExprError` variant(s) of an \
+             `expression/` code but the enum carries {expression_codes} of those — \
+             `every_code_has_a_golden` should have caught this first",
         );
 
         let collapsed: Vec<String> = variants_of
