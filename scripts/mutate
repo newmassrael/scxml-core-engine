@@ -313,6 +313,13 @@ MUTATION_HASH_SCRATCH="$WORK"
 # run of the same command — see `scripts/lib/mutation_build_refusal.sh`.
 MUTATION_BUILD_LOG="$WORK/build.log"
 : >"$MUTATION_BUILD_LOG"
+# And what cargo recorded of the last build of the selector, one JSON object a
+# line: which executables it made, for which package.
+MUTATION_BUILD_RECORDS="$WORK/build.records"
+# What ended a compile from outside, once something has, from which moment the
+# round's builds compile one thing at a time (`mutation_build`). A file, because
+# most builds run in a subshell whose variables die with it.
+MUTATION_ONE_AT_A_TIME="$WORK/one-at-a-time"
 
 MUTATION_RUNNER=""
 MUTATION_UNDER_MIRI=""
@@ -887,14 +894,13 @@ mutation_resolve_tree_targets() {
     (( ${#names[@]} > 0 )) || return 0
 
     if [[ "$MUTATION_MODE" == "run" && "$MUTATION_RUNNER" == "cargo" ]]; then
-        local json
         mutation_cargo_selector || return 1
-        json="$(cargo test --no-run --message-format=json "${MUTATION_CARGO_ARGS[@]}" 2>/dev/null)" || {
-            red "build failed while resolving the trees a <tree>:<path> target names"
-            cargo test --no-run "${MUTATION_CARGO_ARGS[@]}" 2>&1 | tail -30
+        mutation_build mutation_cargo_build_selector || {
+            red "build failed while resolving the trees a <tree>:<path> target names. The build's own output:"
+            mutation_build_diagnostics
             return 1
         }
-        mapfile -t out_dirs < <(printf '%s\n' "$json" | python3 -c '
+        mapfile -t out_dirs < <(python3 -c '
 import json, sys
 for line in sys.stdin:
     line = line.strip()
@@ -1623,6 +1629,61 @@ mutation_run_diagnostics() {
     mutation_baseline_detail <"$MUTATION_FAILURE_DETAIL" 2>/dev/null || true
 }
 
+# Run `"$@"`, a build of the round that says what it says in MUTATION_BUILD_LOG
+# and asks `mutation_one_at_a_time` how wide it may be, and once more where a
+# signal from outside ended one of its compiles.
+#
+# Such a build says nothing of what it compiled (`mutation_build_killed`). What
+# the machine lacked was the room for two large compiles, so the second attempt
+# has one at a time, and so has every later build of the round until the caller
+# empties MUTATION_ONE_AT_A_TIME: the next mutant of the same crate would start
+# the same two. What the first attempt finished is not built again. Where it
+# happens to a compile that had the machine to itself, no third attempt would
+# say more, and the caller reports it.
+#
+# To a cargo build on a runner whose compiles go through sccache this costs the
+# overlap and little else: sccache's server hands every compiler its own
+# threads, one for each processor, whatever cargo was told (src/jobserver.rs of
+# its v0.19.0).
+mutation_build() {
+    local killed
+    : >"$MUTATION_BUILD_LOG"
+    "$@" && return 0
+    if mutation_one_at_a_time; then
+        return 1
+    fi
+    killed="$(mutation_build_killed <"$MUTATION_BUILD_LOG")"
+    [[ -n "$killed" ]] || return 1
+    printf '%s\n' "$killed" >"$MUTATION_ONE_AT_A_TIME"
+    red "              a compile was ended by $killed from outside, so the build is made" >&2
+    red "              again with one compile at a time" >&2
+    : >"$MUTATION_BUILD_LOG"
+    "$@"
+}
+
+# Whether a build of the round has to compile one thing at a time, and cargo as
+# such a build runs it.
+mutation_one_at_a_time() { [[ -s "$MUTATION_ONE_AT_A_TIME" ]]; }
+mutation_cargo() {
+    if mutation_one_at_a_time; then
+        CARGO_BUILD_JOBS=1 cargo "$@"
+    else
+        cargo "$@"
+    fi
+}
+
+# Build the round's cargo selector, as `mutation_cargo_selector` read it: its
+# executables' records in MUTATION_BUILD_RECORDS, and what cargo and the
+# compilers said, as a person reads it, in MUTATION_BUILD_LOG. A compile
+# wrapper's own lines come out where the records do and belong to the second.
+mutation_cargo_build_selector() {
+    local rc=0
+    mutation_cargo test --no-run --message-format=json-render-diagnostics \
+        "${MUTATION_CARGO_ARGS[@]}" >"$MUTATION_BUILD_RECORDS" 2>>"$MUTATION_BUILD_LOG" || rc=$?
+    grep -v '^{' "$MUTATION_BUILD_RECORDS" >>"$MUTATION_BUILD_LOG" || true
+    return "$rc"
+}
+
 # The options of `cargo test` that take their value as the next word. One
 # written `--option=value`, or `-Zflag`, is one word and needs no entry.
 MUTATION_CARGO_VALUE_OPTIONS=(-p --package --exclude --bin --example --test --bench
@@ -1720,7 +1781,7 @@ mutation_cargo_tests_of_files() {
 # baseline of every round that ran it and green in every gate: eight casefiles
 # judged nothing for it.
 mutation_cargo_resolve() {
-    local json exe root package word
+    local exe root package word
     mutation_cargo_selector || exit 2
     mapfile -t MUTATION_TEST_ARGS < <(mutation_cargo_test_args "${MUTATION_RUNNER_ARGS[@]}")
     if (( ${#MUTATION_CARGO_FILES[@]} )); then
@@ -1736,9 +1797,9 @@ mutation_cargo_resolve() {
             exit 2
         done
     fi
-    json="$(cargo test --no-run --message-format=json "${MUTATION_CARGO_ARGS[@]}" 2>/dev/null)" || {
-        red "build failed while resolving test executables"
-        cargo test --no-run "${MUTATION_CARGO_ARGS[@]}" 2>&1 | tail -30
+    mutation_build mutation_cargo_build_selector || {
+        red "build failed while resolving test executables. The build's own output:"
+        mutation_build_diagnostics
         exit 2
     }
     MUTATION_ARTIFACTS=()
@@ -1749,7 +1810,7 @@ mutation_cargo_resolve() {
         MUTATION_ARTIFACTS+=("$exe")
         MUTATION_ARTIFACT_ROOT[$exe]="$root"
         MUTATION_ARTIFACT_PACKAGE[$exe]="$package"
-    done < <(printf '%s\n' "$json" | python3 -c '
+    done < <(python3 -c '
 import json, os, sys
 for line in sys.stdin:
     line = line.strip()
@@ -1761,7 +1822,7 @@ for line in sys.stdin:
         continue
     if rec.get("reason") == "compiler-artifact" and rec.get("executable") and rec.get("profile", {}).get("test"):
         print(rec["executable"], rec["target"]["src_path"], os.path.dirname(rec["manifest_path"]), sep="\t")
-')
+' <"$MUTATION_BUILD_RECORDS")
     if [[ ${#MUTATION_ARTIFACTS[@]} -eq 0 ]]; then
         red "the selector matched no test executables: ${MUTATION_RUNNER_ARGS[*]}"
         exit 2
@@ -1780,7 +1841,7 @@ for line in sys.stdin:
     #
     # Absent is normal. A selector whose package has no binary resolves none,
     # and the hash list is then exactly what it was before.
-    mapfile -t MUTATION_COMPANIONS < <(printf '%s\n' "$json" | python3 -c '
+    mapfile -t MUTATION_COMPANIONS < <(python3 -c '
 import json, sys
 for line in sys.stdin:
     line = line.strip()
@@ -1795,7 +1856,7 @@ for line in sys.stdin:
     if rec.get("profile", {}).get("test"):
         continue
     print(rec["executable"])
-')
+' <"$MUTATION_BUILD_RECORDS")
 }
 
 # Rebuild, then report "<sha> <path>" per executable. The hash is the whole
@@ -1803,7 +1864,7 @@ for line in sys.stdin:
 # mtime, cargo's fingerprint log, and the source on disk are all merely
 # proxies for.
 mutation_cargo_build_and_hash() {
-    cargo test --no-run "${MUTATION_CARGO_ARGS[@]}" >"$MUTATION_BUILD_LOG" 2>&1 || return 1
+    mutation_build mutation_cargo_build_selector || return 1
     mutation_hash_artifacts
 }
 
@@ -2490,12 +2551,27 @@ mutation_ctest_generator_is_stale() {
 }
 
 mutation_ctest_build_and_hash() {
-    : >"$MUTATION_BUILD_LOG"
+    local rc=0
+    mutation_build mutation_ctest_build_selection || rc=1
+    # The next one is as wide as the first. A tree of C++ is many compiles of
+    # which few are large, and one at a time it takes as many times longer as
+    # the machine has processors.
+    : >"$MUTATION_ONE_AT_A_TIME"
+    (( rc == 0 )) || return 1
+    mutation_hash_artifacts
+}
+
+mutation_ctest_build_selection() {
+    local jobs
+    jobs="$(sce_build_jobs_value)"
+    if mutation_one_at_a_time; then
+        jobs=1
+    fi
     # Before the tree is built, because every generation rule lists the binary in
     # its DEPENDS: a rebuilt generator regenerates what it produced, and a mutant
     # that does not compile stops here, where the compiler's own words are.
     if mutation_ctest_generator_is_stale; then
-        (cd "$SCE_REPO_ROOT" && cargo build --bin sce-codegen --features cli -p sce-build) \
+        (cd "$SCE_REPO_ROOT" && mutation_cargo build --bin sce-codegen --features cli -p sce-build) \
             >>"$MUTATION_BUILD_LOG" 2>&1 || return 1
         # Cargo builds one path, and the tree may name another: a generator it
         # does not rebuild would generate from the sources before the mutation.
@@ -2506,10 +2582,9 @@ mutation_ctest_build_and_hash() {
             return 1
         fi
     fi
-    cmake --build "$MUTATION_BUILD_DIR" --parallel "$(sce_build_jobs_value)" \
+    cmake --build "$MUTATION_BUILD_DIR" --parallel "$jobs" \
         ${MUTATION_CTEST_BUILD_TARGETS[@]+--target "${MUTATION_CTEST_BUILD_TARGETS[@]}"} \
-        >>"$MUTATION_BUILD_LOG" 2>&1 || return 1
-    mutation_hash_artifacts
+        >>"$MUTATION_BUILD_LOG" 2>&1
 }
 
 # A process's resident size in KiB, or 0 once it is gone.
@@ -4740,9 +4815,18 @@ nothing was mutated, so nothing was tested"
         # last use of a binding under `-D warnings`, or the site it edits
         # has genuinely moved — and they are told apart by the compiler's first
         # line, which the harness is holding.
-        local refusal reason
+        #
+        # And it is said of the mutation only where a compiler judged it. A
+        # compile that was ended from outside, for the second time and with no
+        # other beside it (`mutation_build`), judged nothing.
+        local refusal reason killed
+        killed="$(mutation_build_killed <"$MUTATION_BUILD_LOG")"
         refusal="$(mutation_build_refusal <"$MUTATION_BUILD_LOG")"
         reason="mutated tree does not compile; the tests never ran"
+        if [[ -n "$killed" ]]; then
+            reason="a compile was ended by $killed from outside, with no other beside it,"
+            reason+=$'\n'"which says nothing about the mutation; the tests never ran"
+        fi
         [[ -n "$refusal" ]] && reason+=$'\n'"$refusal"
         mutation_verdict INCONCLUSIVE "$label" "$reason"
         mutation_restore

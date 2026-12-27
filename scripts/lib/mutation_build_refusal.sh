@@ -38,10 +38,12 @@ MUTATION_BUILD_REFUSAL_LINES="${MUTATION_BUILD_REFUSAL_LINES:-6}"
 # answers the question is the FIRST one the compiler wrote, so the excerpt
 # starts there.
 #
-# Two shapes, because two compilers: rustc writes `error: ` and `error[E0433]: `
-# at the start of a line, and a C or C++ compiler writes `path:line:col: error:`
-# in the middle of one. Matching both in one pass is what keeps the cargo and
-# ctest runners on a single parser rather than two that drift apart.
+# One shape a compiler, because each writes its own: rustc `error: ` and
+# `error[E0433]: ` at the start of a line, a C, C++ or Swift compiler
+# `path:line:col: error:` in the middle of one (`fatal error:` where it stops
+# there), Kotlin `e: file:///path:line:col`, and Go `path.go:line:col: ` with no
+# word for it. Matching them in one pass is what keeps the runners on a single
+# parser rather than one each that drift apart.
 #
 # A log with no diagnostic at all falls back to its tail, because a build can
 # also fail for a reason that is not a diagnostic — a missing toolchain, a full
@@ -52,7 +54,8 @@ MUTATION_BUILD_REFUSAL_LINES="${MUTATION_BUILD_REFUSAL_LINES:-6}"
 mutation_build_refusal() {
     awk -v limit="$MUTATION_BUILD_REFUSAL_LINES" '
         { line[NR] = $0 }
-        !seen && ($0 ~ /^error(\[|:)/ || $0 ~ /: error(\[|:)/) { seen = NR }
+        !seen && ($0 ~ /^error(\[|:)/ || $0 ~ /: (fatal )?error(\[|:)/ ||
+                  $0 ~ /^e: / || $0 ~ /\.go:[0-9]+:[0-9]+: /) { seen = NR }
         END {
             if (seen) { first = seen; last = seen + limit - 1 }
             else      { first = NR - limit + 1; last = NR }
@@ -60,5 +63,42 @@ mutation_build_refusal() {
             if (last > NR) last = NR
             for (i = first; i <= last; i++) print line[i]
         }
+    '
+}
+
+# The signal from outside that ended a compile of a build, as `signal 9 (KILL)`,
+# or nothing where none did.
+#
+# A machine that runs out of memory kills the largest process it has, and a
+# build that compiles two large crates at once is where that is a compiler. What
+# is left in the log then is a crate that "could not compile" and no diagnostic,
+# which a round read as a mutant the compiler refuses. Nine verdicts said so
+# between 2026-12-16 and 2026-12-27, all of crates that need 5 to 10 GB, on
+# runners of 16 GB; and 17 jobs ended before their first case, because the same
+# thing in the build that names the tests was "build failed while resolving test
+# executables".
+#
+# Only the two signals that are sent, 9 and 15. A compiler that aborts or reads
+# where it may not does so for what it compiled, and that is a refusal like
+# another.
+#
+# Each program that waited for the compiler says it in its own words: cargo of a
+# process, rustc of its linker, gcc of its passes and its linker, clang of its
+# own, and sccache, which prints a line and hands on another status (254 or 2),
+# so that cargo's own line names no signal. A line that quotes a source is none
+# of theirs.
+mutation_build_killed() {
+    awk '
+        /^ *[0-9]* +\|/ { next }
+        /(killed by|terminated by|terminated with|due to) signal (9|15)([^0-9]|$)/ ||
+        /signal: (9|15)([^0-9]|$)/ {
+            number = ($0 ~ /signal:? 9([^0-9]|$)/) ? 9 : 15
+            exit
+        }
+        /Killed signal terminated program/ || /unable to execute command: Killed/ {
+            number = 9
+            exit
+        }
+        END { if (number) printf "signal %d (%s)\n", number, number == 9 ? "KILL" : "TERM" }
     '
 }

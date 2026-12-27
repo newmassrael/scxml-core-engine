@@ -1315,6 +1315,36 @@ fn a_refused_c_build_is_quoted_though_its_error_is_mid_line() {
 }
 
 #[test]
+fn a_refused_build_is_quoted_in_every_language_a_round_compiles() {
+    // Each compiler writes its error in a form of its own. The one the parser
+    // did not know was answered with the tail of the log, which for each of
+    // these names no file and no rule.
+    for (error, after) in [
+        (
+            "/repo/sce/src/Engine.cpp:3:10: fatal error: missing.h: No such file or directory",
+            "compilation terminated.",
+        ),
+        (
+            "e: file:///repo/src/main/kotlin/Engine.kt:12:9 Unresolved reference: reading",
+            "FAILURE: Build failed with an exception.",
+        ),
+        ("./engine.go:12:2: undefined: reading", "FAIL"),
+        (
+            "/repo/Sources/Engine.swift:12:9: error: cannot find 'reading' in scope",
+            "error: fatalError",
+        ),
+    ] {
+        let tail = "a line of the build tool\n".repeat(20);
+        let lines = build_refusal(&format!("Building\n{error}\n{after}\n{tail}"));
+        assert_eq!(
+            lines.first().map(String::as_str),
+            Some(error),
+            "the excerpt must open on the compiler's own line"
+        );
+    }
+}
+
+#[test]
 fn a_build_that_failed_without_a_diagnostic_still_says_something() {
     // A build can refuse for a reason no compiler printed — a missing
     // toolchain, a full disk, a linker killed by the OOM killer — and those

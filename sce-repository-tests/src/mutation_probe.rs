@@ -10,6 +10,7 @@
 //! its paths relative to it; it is a project of its own, so neither the
 //! workspace nor its lock file sees it.
 
+use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -78,6 +79,11 @@ impl Probe {
     /// to a directory of the probe's own, and nothing this run was told about a
     /// round reaches it.
     pub fn round(&self, casefile: &str) -> String {
+        self.round_given(casefile, &[])
+    }
+
+    /// The same, with `given` in the environment of the round.
+    pub fn round_given(&self, casefile: &str, given: &[(&str, &OsStr)]) -> String {
         self.write("probe.cases", casefile);
         let out = Command::new(root().join("scripts/mutate"))
             .arg(self.root.join("probe.cases"))
@@ -85,6 +91,7 @@ impl Probe {
             .env("SCE_MUTATION_LEDGER_DIR", self.ledger.path())
             .env_remove("SCE_MUTATION_REPORT_DIR")
             .env_remove("MUTATION_ARTIFACT_TIMEOUT")
+            .envs(given.iter().copied())
             .output()
             .expect("run scripts/mutate");
         format!(
