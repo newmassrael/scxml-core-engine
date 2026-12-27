@@ -707,7 +707,7 @@ pub fn algorithm_param_type(l: &LangCtx, ty: &SceType) -> String {
     use crate::language::Language;
     match (l.lang, ty) {
         (Language::Cpp, SceType::Bytes) => format!("{}<const std::uint8_t>", expr::CPP_SPAN),
-        (Language::Cpp, SceType::String) => CPP_TEXT_VIEW.to_string(),
+        (Language::Cpp, SceType::String) => expr::CPP_TEXT_VIEW.to_string(),
         (Language::C11, SceType::Bytes) => "sce_forge_bytes_view_t".to_string(),
         // Swift takes no byte string yet (`swift_algorithm_unlowered`), and every
         // other parameter by value.

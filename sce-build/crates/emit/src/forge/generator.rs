@@ -9202,7 +9202,7 @@ fn cpp_entry_seam(l: &LangCtx, f: &EntryField, present: &str) -> CppEntrySeam {
     // refused past its bound.
     let viewed = |value: &str| match f.sce_type.present_type() {
         SceType::String => Some((
-            format!("::{CPP_TEXT_VIEW}"),
+            format!("::{}", expr::CPP_TEXT_VIEW),
             format!(
                 "{CPP_PAYLOAD_BOUNDS}::text(\"{name}\", {value}, {}u)",
                 lift_text_bound(f)
@@ -45864,9 +45864,6 @@ fn algorithm_format_bc_import_param(
     }
 }
 
-/// The view a C++ algorithm is lent a text as.
-const CPP_TEXT_VIEW: &str = "std::string_view";
-
 /// Format a single algorithm parameter per RFC §synth-5-J-5 emitter table.
 ///
 /// The placement is [`crate::forge::lang_ctx::LangCtx::place_param`]'s; only the type differs, and
@@ -45992,7 +45989,7 @@ fn algorithm_optional_slot_parts(
             rust_param_type(&SceType::String)
         }
         (Some(SceType::String), _) if l.lang == crate::generator::Language::Cpp => match kind {
-            SlotKind::Param => CPP_TEXT_VIEW.to_string(),
+            SlotKind::Param => expr::CPP_TEXT_VIEW.to_string(),
             // A schema's own field states its bound beside the type, and its
             // unit names the text it holds ([`algorithm_optional_type`]).
             SlotKind::Held => {

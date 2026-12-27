@@ -4479,6 +4479,9 @@ pub const OPTIONAL_VALUE: &str = "value";
 /// angle brackets.
 pub const CPP_SPAN: &str = "SCE::Forge::Span";
 
+/// The view a C++ algorithm is lent a text as.
+pub const CPP_TEXT_VIEW: &str = "std::string_view";
+
 /// Refuse what an optional value (docs/adr/0055) is not for, and a read of one
 /// the build has not proven present:
 ///
