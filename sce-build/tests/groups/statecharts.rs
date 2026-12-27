@@ -74,6 +74,8 @@ mod targetless_eventless_transition_is_selectable;
 mod the_compiled_class_judges_the_timers_a_chart_keeps;
 #[path = "../the_grammar_accepts_what_the_parser_accepts.rs"]
 mod the_grammar_accepts_what_the_parser_accepts;
+#[path = "../the_rows_of_a_document_are_read_once.rs"]
+mod the_rows_of_a_document_are_read_once;
 #[path = "../tick_requirement_reaches_the_consumer.rs"]
 mod tick_requirement_reaches_the_consumer;
 #[path = "../what_stands_side_by_side_in_a_document_is_no_nesting.rs"]
