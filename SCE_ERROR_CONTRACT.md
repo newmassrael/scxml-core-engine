@@ -875,7 +875,7 @@ references against a real document and drift silently.
 | `codegen/inline-chain-not-walkable` | `generate` | no | ADR 0225 D7 |
 | `codegen/inline-decode-codec-ambiguous` | `generate` | no | ADR 0140 |
 | `codegen/inline-decode-codec-not-in-set` | `generate` | no | ADR 0139 |
-| `codegen/inline-value-over-stack-budget` | `generate` | `add_attribute` | ADR 0086 §16.11 |
+| `codegen/inline-value-over-stack-budget` | `generate` | `add_attribute` / no | ADR 0086 §16.11 |
 | `codegen/mcu-class-kind-on-non-mcu-language` | `generate` | no |  |
 | `codegen/no-std-fs-load-not-supported` | `generate` | no | SCE Protocol-Synthesis RFC §5.J.2 |
 | `codegen/no-std-http-not-supported` | `generate` | no | SCE Protocol-Synthesis RFC §5.J.2 |
