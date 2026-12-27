@@ -28,8 +28,10 @@ mutation_oracles sce-build/tests/forge_conformance.rs
 # `a_list_with_no_bound_reads_what_its_frame_holds` (twenty entries).
 mutation_case "a Rust chain with no depth is walked to sixteen" <<'PY'
 edit("sce-build/crates/emit/src/forge/generator.rs",
-     r'''        (Language::Rust, None) => "loop {".to_string(),''',
-     r'''        (Language::Rust, None) => "for _ in 0..16u32 {".to_string(),''')
+     r'''    let depth = max_depth.map_or_else(|| "None".to_string(), |depth| format!("Some({depth})"));
+    let (end, follows)''',
+     r'''    let depth = max_depth.map_or_else(|| "Some(16)".to_string(), |depth| format!("Some({depth})"));
+    let (end, follows)''')
 PY
 
 # A Rust list with no bound held at a number refuses a list past it. Killed by

@@ -26098,15 +26098,21 @@ fn rust_noted(stmt: &str) -> String {
     format!("cursor.hold_with(|cursor| {body});")
 }
 
+/// Rust reads a chain in its runtime (`read_chain_into`, docs/adr/0136), which
+/// says where a chain ends by its rule's `ChainEnds`: the loop that every other
+/// backend is printed, and the guards after it, have no Rust form.
+fn rust_prints_no_chain_walk(site: &str) -> ! {
+    unreachable!("{site}: Rust reads a chain in its runtime, `read_chain_into`")
+}
+
 /// "The cursor has no bytes left", in each backend's runtime spelling.
 fn chain_cursor_empty(lang: crate::generator::Language) -> &'static str {
     use crate::generator::Language;
     match lang {
         Language::C11 => "sce_forge_cursor_remaining(cursor) == 0",
         Language::Go => "cursor.Remaining() == 0",
-        Language::Rust | Language::Cpp | Language::Kotlin | Language::Python => {
-            "cursor.remaining() == 0"
-        }
+        Language::Cpp | Language::Kotlin | Language::Python => "cursor.remaining() == 0",
+        Language::Rust => rust_prints_no_chain_walk("chain_cursor_empty"),
         Language::Swift => no_swift_emitter("chain_cursor_empty"),
     }
 }
@@ -26117,9 +26123,8 @@ fn chain_cursor_nonempty(lang: crate::generator::Language) -> &'static str {
     match lang {
         Language::C11 => "sce_forge_cursor_remaining(cursor) > 0",
         Language::Go => "cursor.Remaining() > 0",
-        Language::Rust | Language::Cpp | Language::Kotlin | Language::Python => {
-            "cursor.remaining() > 0"
-        }
+        Language::Cpp | Language::Kotlin | Language::Python => "cursor.remaining() > 0",
+        Language::Rust => rust_prints_no_chain_walk("chain_cursor_nonempty"),
         Language::Swift => no_swift_emitter("chain_cursor_nonempty"),
     }
 }
@@ -26138,7 +26143,7 @@ fn chain_guard_if(
         Language::C11 | Language::Cpp | Language::Kotlin => {
             format!("\n{indent}if ({cond}) {{ {bail} }}")
         }
-        Language::Rust => format!("\n{indent}if {cond} {{\n{indent}    {bail}\n{indent}}}"),
+        Language::Rust => rust_prints_no_chain_walk("chain_guard_if"),
         Language::Go => format!("\n{indent}if {cond} {{\n{indent}\t{bail}\n{indent}}}"),
         Language::Python => format!("\n{indent}if {cond}:\n{indent}    {bail}"),
         Language::Swift => no_swift_emitter("chain_guard_if"),
@@ -26152,7 +26157,7 @@ fn chain_guard_if(
 fn tlv_chain_more_decl(lang: crate::generator::Language) -> &'static str {
     use crate::generator::Language;
     match lang {
-        Language::Rust => "let mut _more = false;",
+        Language::Rust => rust_prints_no_chain_walk("tlv_chain_more_decl"),
         Language::C11 | Language::Cpp => "bool _more = false;",
         Language::Kotlin => "var _more = false",
         Language::Go => "_more := false",
@@ -26168,8 +26173,7 @@ fn tlv_chain_more_decl(lang: crate::generator::Language) -> &'static str {
 fn chain_loop_head(lang: crate::generator::Language, max_depth: Option<u32>) -> String {
     use crate::generator::Language;
     match (lang, max_depth) {
-        (Language::Rust, Some(depth)) => format!("for _ in 0..{depth}u32 {{"),
-        (Language::Rust, None) => "loop {".to_string(),
+        (Language::Rust, _) => rust_prints_no_chain_walk("chain_loop_head"),
         (Language::C11, Some(depth)) => format!("for (size_t _i = 0; _i < {depth}; ++_i) {{"),
         (Language::Cpp, Some(depth)) => {
             format!("for (std::size_t _i = 0; _i < {depth}; ++_i) {{")
@@ -26214,7 +26218,7 @@ fn more_decl_line(
 
 /// RFC §synth-5-B — the post-loop guards for one tlv-chain decode, rendered
 /// at `indent`. Single source for the plain and `present-if`-gated emits in
-/// all six backends.
+/// every backend that prints the loop.
 ///
 /// Under **exhaust-or-depth** termination the chain owns the codec's
 /// remaining wire, so bytes left after the loop are themselves an entry past
@@ -26316,12 +26320,8 @@ fn tlv_chain_streaming_decode_stmt(ctx: TlvChainDecode<'_>) -> String {
     };
     match lang {
         Language::Swift => no_swift_emitter("tlv_chain_streaming_decode_stmt"),
-        // Rust: bounded loop over `max_depth`; each iteration peeks at
-        // cursor.remaining() to break cleanly when the chain ends, then
-        // decodes the next entry. The post-loop guards come from
-        // `tlv_chain_guard`. Entry-flag termination binds the entry to a
-        // temporary, reads the flag accessor into `_more` BEFORE the push
-        // (push moves the value), and breaks the loop when clear.
+        // Rust: one call of the runtime's read of a chain, which walks it to
+        // the end its rule states ([`rust_chain_rule_item`]).
         Language::Rust => {
             let fill = rust_chain_fill(&RustChainFill {
                 field,
@@ -26849,11 +26849,8 @@ fn tlv_chain_streaming_decode_stmt_gated(ctx: TlvChainDecodeGated<'_>) -> String
     match lang {
         Language::Swift => no_swift_emitter("tlv_chain_streaming_decode_stmt_gated"),
         Language::Rust => {
-            // Loop body one level in from the `let`s that precede it, and the
-            // guard back out at their level — the gated arm used to indent
-            // both a level deeper than the block they sit in, which reads as
-            // if the guard were inside the loop. A chain closed by an entry
-            // flag is filled inside its list's `refill`, one level deeper.
+            // The runtime's one read of a chain, one level in from the `if`
+            // that gates it.
             let fill = rust_chain_fill(&RustChainFill {
                 field,
                 rule: chain_rule,
@@ -61237,7 +61234,7 @@ mod tests {
     fn tlv_chain_guard_answers_each_termination() {
         use crate::generator::Language;
 
-        let guard = |entry_flag| tlv_chain_guard(Language::Rust, entry_flag, Some(4), "    ");
+        let guard = |entry_flag| tlv_chain_guard(Language::Cpp, entry_flag, Some(4), "    ");
 
         // Exhaust-or-depth: the chain owns the tail, so leftover bytes are
         // an entry past the depth.
@@ -61261,14 +61258,14 @@ mod tests {
     fn a_chain_with_no_depth_refuses_only_a_frame_cut_short() {
         use crate::generator::Language;
 
-        assert_eq!(tlv_chain_guard(Language::Rust, false, None, "    "), "");
-        let flag = tlv_chain_guard(Language::Rust, true, None, "    ");
+        assert_eq!(tlv_chain_guard(Language::Cpp, false, None, "    "), "");
+        let flag = tlv_chain_guard(Language::Cpp, true, None, "    ");
         assert!(flag.contains("NeedMoreBytes"), "{flag}");
         assert!(!flag.contains("TooManyElements"), "{flag}");
-        assert_eq!(chain_loop_head(Language::Rust, None), "loop {");
+        assert_eq!(chain_loop_head(Language::Cpp, None), "for (;;) {");
         assert_eq!(
-            chain_loop_head(Language::Rust, Some(4)),
-            "for _ in 0..4u32 {"
+            chain_loop_head(Language::Cpp, Some(4)),
+            "for (std::size_t _i = 0; _i < 4; ++_i) {"
         );
     }
 
