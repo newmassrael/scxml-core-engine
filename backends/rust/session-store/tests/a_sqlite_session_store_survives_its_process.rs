@@ -1820,9 +1820,9 @@ mod journal {
 mod members {
     use rusqlite::Connection;
     use sce_rust_session_store::{
-        Admission, Conflict, Delegation, Exchange, Holder, Join, Joined, Joining, Judging,
+        Admission, Changes, Conflict, Delegation, Exchange, Holder, Join, Joined, Joining, Judging,
         MembershipStore, Person, SessionStore, Settlement, Settling, SqliteStore, Terms, Under,
-        Write, WriteError,
+        Write, WriteError, LATEST_MOMENT,
     };
 
     use super::{left_by_layout, LAYOUT};
