@@ -22,6 +22,8 @@
 //     told, in the order it is told them: the two hooks are told one run;
 //   * the start enters s1, and the stop exits `pass` and names it the run's
 //     outcome;
+//   * an event the host raises by a longer name than the document's is told by
+//     the whole of it;
 //   * a port set and cleared again is told nothing, and the run is the same.
 //
 // The W3C documents docs/formal has models of take no external event, so this
@@ -64,8 +66,10 @@ struct TracedRun {
 };
 
 /// Runs the machine to its end with a trace port and a transition observer set
-/// before the start, the port cleared again before the start when `clear`.
-TracedRun runTraced(bool clear) {
+/// before the start, the port cleared again before the start when `clear`. The
+/// host raises an event of the name `raised` once the machine has started, when
+/// one is given.
+TracedRun runTraced(bool clear, const std::optional<std::string> &raised = std::nullopt) {
     TracedRun run;
     TracedSM sm;
     if constexpr (TracedSM::PolicyType::NEEDS_SCRIPT_ENGINE) {
@@ -80,6 +84,9 @@ TracedRun runTraced(bool clear) {
         sm.clearTracePort();
     }
     EXPECT_EQ(sm.initialize(), std::nullopt);
+    if (raised) {
+        sm.raiseExternal(*raised);
+    }
     run.reachedPass = sm.runUntilCompletion(std::chrono::seconds(3)) && sm.terminalState() == TracedSM::State::Pass;
     return run;
 }
@@ -195,6 +202,26 @@ TEST(ATracedRunTellsEachStepItTakesAotTest, EveryStepToldIsWrittenInTheRunTraceF
     EXPECT_NE(text.find(R"({"kind": "stop", "exited": ["pass"], "outcome": "pass", "datamodel": null, "called": []})"),
               std::string::npos)
         << text;
+}
+
+// An event the host raises by a name the document does not write is taken as the
+// document's `request`, and is told by the name the host gave it. No transition
+// takes it, since each reads `_event.name` for the one name it waits for, so its
+// step moves nothing and the run is the one it is without it.
+TEST(ATracedRunTellsEachStepItTakesAotTest, AnEventTheHostRaisesIsToldByTheNameTheHostGaveIt) {
+    const TracedRun run = runTraced(false, "request.host");
+    ASSERT_TRUE(run.reachedPass) << "the traced run did not end in `pass`";
+    ASSERT_EQ(run.told.size(), EXPECTED_EVENTS + 3) << "one step more than the run has with nothing raised";
+    std::vector<const TraceStep *> movedNothing;
+    for (const TraceStep &step : run.told) {
+        if (step.event && step.fired.empty()) {
+            movedNothing.push_back(&step);
+        }
+    }
+    ASSERT_EQ(movedNothing.size(), 1u) << "the event of the host is the one no transition takes";
+    EXPECT_EQ(movedNothing.front()->kind, TraceStepKind::External);
+    EXPECT_EQ(movedNothing.front()->event, std::optional<std::string>("request.host"))
+        << "the event was told by the name of the document's event it was matched as";
 }
 
 // A port set and then cleared is told nothing, and the run still reaches `pass`,

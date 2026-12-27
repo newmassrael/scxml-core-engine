@@ -39,6 +39,7 @@
 //     wherever the duty sits, and for a child the parent's host answers.
 
 #include "actions/NativeAction.h"
+#include "common/ErrorData.h"
 #include "events/EventDispatcherImpl.h"
 #include "events/EventSchedulerImpl.h"
 #include "events/EventTargetFactoryImpl.h"
@@ -72,7 +73,8 @@ namespace Tests {
 namespace {
 
 /// Every transition is targetless, so the machine stays in `idle` whatever
-/// the action does and `error.execution` is what moves it to `failed`. Every
+/// the action does and `error.execution` is what moves it to `failed`, keeping
+/// the reason the error's record gives. Every
 /// action is a notice, which any host takes, a recorder that simulates included.
 constexpr const char *DOCUMENT = R"(<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
@@ -80,6 +82,7 @@ constexpr const char *DOCUMENT = R"(<?xml version="1.0" encoding="UTF-8"?>
 
   <datamodel>
     <data id="n" expr="2"/>
+    <data id="reason" expr="''"/>
   </datamodel>
 
   <state id="idle">
@@ -114,7 +117,9 @@ constexpr const char *DOCUMENT = R"(<?xml version="1.0" encoding="UTF-8"?>
         <sce:arg expr="n"/>
       </sce:action>
     </transition>
-    <transition event="error.execution" target="failed"/>
+    <transition event="error.execution" target="failed">
+      <assign location="reason" expr="_event.data.reason"/>
+    </transition>
   </state>
 
   <state id="failed"/>
@@ -443,7 +448,13 @@ TEST_F(NativeActionRunsUnderTheInterpreterTest, AHostThatProvidesNoSuchOperation
 }
 
 TEST_F(NativeActionRunsUnderTheInterpreterTest, AnArgumentNoHostOperationTakesStopsTheActionBeforeTheHost) {
-    for (const char *event : {"array", "unbound_arg"}) {
+    // An argument with no value and one no host operation takes are two reasons,
+    // and the first is not told as the second.
+    const std::pair<const char *, Common::ErrorReason> refused[] = {
+        {"array", Common::ErrorReason::ParamUnfit},
+        {"unbound_arg", Common::ErrorReason::ExpressionFailed},
+    };
+    for (const auto &[event, code] : refused) {
         SetUp();
         auto host = std::make_shared<RecordingHost>();
         loadWith(host);
@@ -454,6 +465,9 @@ TEST_F(NativeActionRunsUnderTheInterpreterTest, AnArgumentNoHostOperationTakesSt
 
         EXPECT_TRUE(host->calls.empty()) << event << ": the host is not called with a value it cannot take";
         EXPECT_EQ(sm_->getCurrentState(), "failed") << event;
+        const auto reason = engine_->evaluateExpression(sm_->getSessionId(), "reason").get();
+        ASSERT_TRUE(reason.isSuccess()) << event << ": could not read the reason the document kept";
+        EXPECT_EQ(reason.getValue<std::string>(), ::SCE::Generated::ErrorReason::declared_name(code)) << event;
         TearDown();
     }
 }

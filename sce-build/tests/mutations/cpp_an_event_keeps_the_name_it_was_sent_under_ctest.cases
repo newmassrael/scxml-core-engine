@@ -12,7 +12,10 @@
 # `bindCurrentEvent` reads it before the member's name.
 # `integration_resources/an_event_keeps_the_name_it_was_sent_under/` is the
 # document: the parent writes `request.new`, the child only `request`, and the
-# child reports `arrivedShortened` unless it is told the whole name.
+# child reports `arrivedShortened` unless it is told the whole name. The parent
+# reaches its child with a `ForwardedEvent`; the door a host raises an event by its
+# name through is held by `ATracedRunTellsEachStepItTakesAotTest`, whose machine is
+# built with its trace port on and tells the name of the event it takes.
 #
 # Two things are easy to get wrong and read as success: a door that resolves the
 # name and forgets to carry it (the event is delivered, the transition is taken,
@@ -26,9 +29,9 @@
 # Anchors are literal slices of the source; an edit that moves one is reported
 # INCONCLUSIVE with the anchor quoted, never as a pass.
 
-mutation_ctest --test-dir build -R '^IntegrationTests$'
+mutation_ctest --test-dir build -R '^(IntegrationTests|IntegrationTracePort)$'
 mutation_targets sce/include/static/StaticExecutionEngine.h tools/codegen/templates/process_transition.jinja2
-mutation_oracles tests/integration/AnEventKeepsTheNameItWasSentUnderAotTest.cpp
+mutation_oracles tests/integration/AnEventKeepsTheNameItWasSentUnderAotTest.cpp tests/integration/ATracedRunTellsEachStepItTakesAotTest.cpp
 
 mutation_case "no name is ever recorded as the one an event arrived under" <<'PY'
 edit("sce/include/static/StaticExecutionEngine.h",

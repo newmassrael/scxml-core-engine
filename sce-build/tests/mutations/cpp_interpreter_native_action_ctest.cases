@@ -57,8 +57,9 @@ edit("sce/src/runtime/ActionExecutorImpl.cpp",
      "            if (false && !takenByAHost) {\n")
 PY
 
-# An argument that cannot be evaluated is passed on as undefined: the host runs
-# with a value the document never computed.
+# An argument that cannot be evaluated is passed on as undefined, which the next
+# check refuses as a value of the wrong kind: the document is told `paramUnfit`
+# of an expression that has no value at all.
 mutation_case "an argument that cannot be evaluated is passed on" <<'PY'
 edit("sce/src/runtime/ActionExecutorImpl.cpp",
      "            if (!result.isSuccess()) {\n                return fail(Common::ErrorReason::ExpressionFailed,\n",
