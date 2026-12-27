@@ -11,6 +11,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use sce_build::generator::Language;
 use tempfile::tempdir;
 
 fn repo_root() -> PathBuf {
@@ -387,7 +388,8 @@ fn a_path_no_request_can_name_is_refused() {
 /// that has no door.
 #[test]
 fn every_other_lane_refuses_the_machine() {
-    for language in ["cpp", "c11", "kotlin", "go", "python", "swift"] {
+    for language in Language::ALL.iter().filter(|l| **l != Language::Rust) {
+        let language = language.canonical_name();
         let run = generate(language, &[], &steward(), "own", &deployment("/api/v1"));
         assert!(!run.ok, "{language} took the machine:\n{}", run.written);
         let named = [

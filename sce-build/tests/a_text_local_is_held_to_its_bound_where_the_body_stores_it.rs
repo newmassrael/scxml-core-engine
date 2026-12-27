@@ -221,14 +221,13 @@ fn refused_everywhere(path: &Path, languages: &[Language]) -> String {
 
 /// The backends that hold an optional text in an algorithm's local: all but C11,
 /// whose optional text is a record's field alone.
-const HOLD_AN_OPTIONAL_TEXT: &[Language] = &[
-    Language::Rust,
-    Language::Kotlin,
-    Language::Cpp,
-    Language::Go,
-    Language::Python,
-    Language::Swift,
-];
+fn hold_an_optional_text() -> Vec<Language> {
+    Language::ALL
+        .iter()
+        .copied()
+        .filter(|language| *language != Language::C11)
+        .collect()
+}
 
 /// The backends that hold an optional byte string in an algorithm's local.
 const HOLD_OPTIONAL_BYTES: &[Language] = &[Language::Kotlin, Language::Go, Language::Python];
@@ -375,7 +374,7 @@ fn an_optional_text_local_is_held_by_its_present_value() {
     for value in ["null", "near", "'none'"] {
         for returned in [INFALLIBLE, MAY_FAIL] {
             let document = probe(&params, returned, &of(value));
-            for &language in HOLD_AN_OPTIONAL_TEXT {
+            for language in hold_an_optional_text() {
                 let code = compact_unit(&document, language);
                 assert!(
                     capacity_checks(&code, language).is_empty(),
@@ -386,7 +385,7 @@ fn an_optional_text_local_is_held_by_its_present_value() {
         }
     }
     let (_dir, path) = written(&[("probe", &probe(&params, INFALLIBLE, &of("given")))]);
-    let why = refused_everywhere(&path, HOLD_AN_OPTIONAL_TEXT);
+    let why = refused_everywhere(&path, &hold_an_optional_text());
     assert!(
         why.contains(
             "`given` is not proven within the 16 bytes of the local `kept` (it can hold 512 bytes)"
@@ -394,7 +393,7 @@ fn an_optional_text_local_is_held_by_its_present_value() {
         "{why}"
     );
     let document = probe(&params, MAY_FAIL, &of("given"));
-    for &language in HOLD_AN_OPTIONAL_TEXT {
+    for language in hold_an_optional_text() {
         let code = compact_unit(&document, language);
         let checks = capacity_checks(&code, language);
         assert_eq!(checks.len(), 1, "{}:\n{code}", language.canonical_name());
@@ -468,7 +467,7 @@ fn an_optional_text_returned_is_proven_or_refused_on_every_route() {
     for returned in [infallible, may_fail] {
         let (_dir, path) = written(&[("probe", &probe(&params, returned, given))]);
         assert_eq!(
-            refused_everywhere(&path, HOLD_AN_OPTIONAL_TEXT),
+            refused_everywhere(&path, &hold_an_optional_text()),
             "algorithm 'probe': `given` is not proven within the 16 bytes of the value it \
              returns (it can hold 512 bytes) — return a local of the return's own type, which an \
              algorithm that declares <sce:return may-fail=\"true\"> holds to its bound when the \
@@ -476,7 +475,7 @@ fn an_optional_text_returned_is_proven_or_refused_on_every_route() {
         );
         for proven in ["near", "null", "'none'"] {
             let body = format!("    <sce:return expr=\"{proven}\"/>\n");
-            for &language in HOLD_AN_OPTIONAL_TEXT {
+            for language in hold_an_optional_text() {
                 compact_unit(&probe(&params, returned, &body), language);
             }
         }
@@ -485,7 +484,7 @@ fn an_optional_text_returned_is_proven_or_refused_on_every_route() {
     <sce:return expr="kept"/>
 "#;
     let document = probe(&params, may_fail, through_a_local);
-    for &language in HOLD_AN_OPTIONAL_TEXT {
+    for language in hold_an_optional_text() {
         let code = compact_unit(&document, language);
         assert_eq!(
             capacity_checks(&code, language).len(),
