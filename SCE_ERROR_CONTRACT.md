@@ -9,8 +9,9 @@ This document is the **wire contract**. It must move only in the directions
 defined in [§8 Evolution Policy](#8-evolution-policy). The on-disk
 enforcement is `forge::diagnostic::tests::diagnostic_goldens_are_byte_stable`
 — a byte-level golden check that fires on any accidental drift — and, for the
-records of the formal judges,
-`formal::error::tests::every_formal_code_has_a_record_pinned_to_the_byte`.
+records of the formal judges and of the mesh,
+`formal::error::tests::every_formal_record_is_as_the_contract_asks` and
+`mesh::error::tests::every_mesh_record_is_as_the_contract_asks`.
 
 ## 0. Counterpart documents
 
@@ -1721,9 +1722,11 @@ and flip-to-`stable` procedure for every wire surface.
   authoritative section. Emission sites route through the method;
   the per-code table here is the documented counterpart.
 - Goldens: `sce-build/src/forge/diagnostic.rs` →
-  `diagnostic_goldens_are_byte_stable` test, and
+  `diagnostic_goldens_are_byte_stable` test,
   `sce-build/crates/formal/src/formal/error.rs` →
-  `every_formal_code_has_a_record_pinned_to_the_byte`.
+  `every_formal_record_is_as_the_contract_asks`, and
+  `sce-build/crates/emit/src/mesh/error.rs` →
+  `every_mesh_record_is_as_the_contract_asks`.
 - Non-overlap invariant: `sce-build/src/forge/diagnostic.rs` →
   `non_overlap_class`, `fix_carries_candidates_emitters_obey_non_overlap`,
   `expected_is_metadata_emitters_obey_non_overlap`. The classification

@@ -473,9 +473,10 @@ promises it does not make and enforcement that does not exist.
    list stops naming it:
    - Diagnostics — `every_golden_record_validates_against_the_wire_schema`
      (the golden table, which `every_code_has_a_golden` proves reaches
-     every `DiagnosticCode` but the formal judges'),
-     `every_formal_record_validates_against_the_wire_schema` (the table
-     beside their error, which reaches each of theirs) and
+     every `DiagnosticCode` but the formal judges' and the mesh's),
+     `every_formal_record_is_as_the_contract_asks` and
+     `every_mesh_record_is_as_the_contract_asks` (the table beside the
+     error of each of the two, which reaches each of its codes) and
      `every_cli_diagnostic_in_the_fixture_corpus_validates_against_the_schema`
      (the CLI's own stderr, over the fixture corpus in every backend).
      The two record sets are disjoint: goldens are hand-authored

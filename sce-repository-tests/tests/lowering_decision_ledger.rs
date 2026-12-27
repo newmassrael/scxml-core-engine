@@ -253,11 +253,18 @@ fn expr_error_variants(src: &str) -> usize {
 
 /// The `DiagnosticCode`s the variants of `ExprError` are given, each once, of
 /// whichever family: a refusal of one lane has a `codegen/` code
-/// (`SCE_ERROR_CONTRACT.md` §10.3.1).
+/// (`SCE_ERROR_CONTRACT.md` §10.3.1). A count of nothing would read as a claim
+/// that failed, so a function this does not find is said to be missing.
 fn codes_of_expression_errors(src: &str) -> usize {
-    src.lines()
-        .skip_while(|l| !l.starts_with("fn expression_fields("))
-        .take_while(|l| *l != "}")
+    let opener = "fn expression_fields(";
+    let lines: Vec<&str> = src.lines().collect();
+    let start = lines
+        .iter()
+        .position(|l| l.strip_prefix("pub ").unwrap_or(l).starts_with(opener))
+        .unwrap_or_else(|| panic!("no line of the source declares `{opener}`"));
+    lines[start..]
+        .iter()
+        .take_while(|l| **l != "}")
         .filter_map(|l| l.trim().strip_prefix("code: DiagnosticCode::"))
         .collect::<BTreeSet<_>>()
         .len()
