@@ -481,8 +481,11 @@ one value `POST` today and then holds two. A leave refused for its fresh value (
 the present one; no other answer has it repeated. The server ends exactly that incarnation, by the store's `end_revoked`
 with the `Revocation::Incarnation` that is there for it, and tells its pool as of a lease that ended, so nothing more is
 written for whoever left and their place is free. It answers `200`, and `412` where the incarnation does not stand,
-which a repeat gets; the node does nothing with either. A leave that arrives after the next person was confirmed names
-the incarnation before theirs and ends nothing. A server that does not know the method answers `405`, as today.
+which a repeat gets; the node does nothing with either. Where the proof of a trip was sent and its answer had not come,
+the node leaves under that incarnation too, since the server may have confirmed it; and where it has not yet, the leave
+ends the offer, so a proof that arrives after it is answered `412` and nobody stands who signed out. A leave that arrives
+after the next person was confirmed names the incarnation before theirs and ends nothing. A server that does not know the
+method answers `405`, as today.
 
 **The next sign-in is a fresh one.** A provider that still knows the person would answer the next trip without a word, and
 the same person would be back. So the `signIn()` after a `signOut()` asks for a fresh authentication, until somebody is
@@ -509,7 +512,9 @@ have the node ask without the word, or take a new instance: the server cannot te
 **A deployment that must exclude that asks a fresh authentication of everyone:** `identity.max_age_s: 0`. To make that
 exact, the oldest authentication taken is measured from the offer and not from the judgement where the offer is the later
 bound: `auth_time` must be within `max_age_s` of now, or not before the offer. With 0 it is the second alone, and the time
-a person takes at the provider does not count against them. No further key is needed.
+a person takes at the provider does not count against them. No further key is needed. It is also what a deployment sets
+whose devices several people share: whoever left without signing out may otherwise be answered for by the provider when
+the next one sits down (docs/SCE_SERVER_DEPLOY.md, section 2.7, `max_age_s`).
 
 **10. How long and how many are the operator's to choose, under what the deployment states.** `lease_ms` and
 `max_instances` stand in deploy.yaml and so in the one program every installation runs, while `person_ttl_ms` is each
@@ -553,27 +558,30 @@ machine and the key named, until ADR 0181's core has the word.
 
 ### The protocol is a model before it is code
 
-`BrowserNode.tla` gains the row `proving`, a person who leaves and returns to any page or to none, a code that is redeemed
-once, a server that ends after redeeming, `Switch` as a second confirmation, and `signOut` as a step of any page, with a
-leave in the network that is lost, repeated or late. New promises:
+`BrowserPerson.tla` is a module of its own beside `BrowserNode.tla`, which has the pages as one node and keeps its
+promises. It has the row `proving`, a person who leaves and returns to any page or to none, a return somebody forged, a
+code that is redeemed once, a server that ends after redeeming, a provider that answers for whom it knows without
+asking, `signOut` as a step of any page, and a leave in the network that is lost, repeated or late. Its promises:
 
 - an incarnation of the store that acts for a person was confirmed by a return to this browser;
 - what is shown was made for who is there, and **what a page shows of a person the server has answered for since the node
   that speaks started**;
-- a leave ends no incarnation but the one it names;
+- a leave ends no incarnation but the one it names, and nobody who signed out stands on once it arrived;
 - every ending of a person tells the last snapshot of what was shown, or nothing was ever shown;
 - no accepted event is let go of in silence: by a sign-out only where it says so, and otherwise handed back;
 - whoever returns with a code ends signed in or told by name.
 
 Parts to take out, each of which TLC must then miss: the trip in the store, the comparison of `state`, the comparison of
-the incarnation at *confirmed*, the store asked before the provider, the deletion, the wait for the server's answer
-before anything is shown, the last snapshot at an ending by the clock, the incarnation a leave names, the count in the
-transaction of a sign-out. `Principals.tla` gains the fresh offer: no incarnation of one is bound by an authentication
-from before it.
+the incarnation at *confirmed*, the store asked before the provider, the refusal of an authentication from before the
+offer, the deletion, the wait for the server's answer before anything is shown, the last snapshot at an ending by the
+clock, the incarnation a leave names, the leave under a trip whose proof is out, the offer a leave ends, the count in the
+transaction of a sign-out. What it takes as given is said in it;
+one thing no part of this can hold: another person who sits down within the time of one who did not sign out is that
+person to the browser, and one who comes after it gets a fresh authentication only if the page asks for one.
 
 ### Order of work
 
-1. The models, checked.
+1. The model, checked.
 2. The server: `offer_ms`, `person_ms` and `logout` in what a person signs in with, the leave, `fresh-proof` and the
    measure from the offer, `not_fresh`, the two values of the configuration, the refusal of a smaller deployment, the
    report's word, the refusal of C++; SCE_MESH.md sections 22.1, 22.4, 22.5 and 22.9 and the deployment guide with them.

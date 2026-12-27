@@ -1141,6 +1141,122 @@
       ]
     },
     {
+      "module": "BrowserPerson",
+      "decision": "docs/adr/0117",
+      "parts": {
+        "TripInStore": "TRUE",
+        "StateCompared": "TRUE",
+        "MatchAtConfirmed": "TRUE",
+        "StoreBeforeProvider": "TRUE",
+        "FreshJudged": "TRUE",
+        "ShowAfterAnswer": "TRUE",
+        "DeleteOld": "TRUE",
+        "LastAtClock": "TRUE",
+        "CountInTransaction": "TRUE",
+        "LeaveNames": "TRUE",
+        "TripLeaves": "TRUE",
+        "LeaveEndsOffer": "TRUE"
+      },
+      "runs": [
+        {
+          "config": "BrowserPerson.cfg",
+          "expect": "holds",
+          "states": 0
+        },
+        {
+          "config": "BrowserPerson_two_pages.cfg",
+          "expect": "holds",
+          "states": 0
+        },
+        {
+          "config": "BrowserPerson_live.cfg",
+          "expect": "holds",
+          "states": 0
+        },
+        {
+          "config": "BrowserPerson_live_without_fairness.cfg",
+          "expect": "violates",
+          "property": "Ended",
+          "against": "the fairness of LiveSpec"
+        },
+        {
+          "config": "BrowserPerson_without_trip_in_store.cfg",
+          "expect": "violates",
+          "invariant": "ToldTrue",
+          "without": "TripInStore"
+        },
+        {
+          "config": "BrowserPerson_without_state_compared.cfg",
+          "expect": "violates",
+          "invariant": "OwnReturn",
+          "without": "StateCompared"
+        },
+        {
+          "config": "BrowserPerson_without_match_at_confirmed.cfg",
+          "expect": "violates",
+          "invariant": "RightReader",
+          "without": "MatchAtConfirmed"
+        },
+        {
+          "config": "BrowserPerson_without_store_before_provider.cfg",
+          "expect": "violates",
+          "invariant": "ToldTrue",
+          "without": "StoreBeforeProvider"
+        },
+        {
+          "config": "BrowserPerson_without_fresh_judged.cfg",
+          "expect": "violates",
+          "invariant": "RightReader",
+          "without": "FreshJudged"
+        },
+        {
+          "config": "BrowserPerson_without_show_after_answer.cfg",
+          "expect": "violates",
+          "invariant": "RightReader",
+          "without": "ShowAfterAnswer"
+        },
+        {
+          "config": "BrowserPerson_without_deletion.cfg",
+          "expect": "violates",
+          "invariant": "RightReader",
+          "without": "DeleteOld"
+        },
+        {
+          "config": "BrowserPerson_without_last_at_clock.cfg",
+          "expect": "violates",
+          "invariant": "LastTold",
+          "without": "LastAtClock"
+        },
+        {
+          "config": "BrowserPerson_without_count_in_transaction.cfg",
+          "expect": "violates",
+          "invariant": "NoneSilent",
+          "without": "CountInTransaction"
+        },
+        {
+          "config": "BrowserPerson_without_leave_names.cfg",
+          "expect": "violates",
+          "invariant": "LeaveEndsItsOwn",
+          "without": "LeaveNames"
+        },
+        {
+          "config": "BrowserPerson_without_trip_leaves.cfg",
+          "expect": "violates",
+          "invariant": "NoneStands",
+          "without": "TripLeaves"
+        },
+        {
+          "config": "BrowserPerson_without_leave_ends_offer.cfg",
+          "expect": "violates",
+          "invariant": "NoneStands",
+          "without": "LeaveEndsOffer"
+        }
+      ],
+      "progress": [
+        "Ended"
+      ]
+    },
+    {
       "module": "Freshness",
       "decision": "docs/adr/0117",
       "parts": {
