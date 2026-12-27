@@ -389,7 +389,7 @@ It covers every `map` and `set` variable of the machine and names none.
   leave the key out for it. The document is the same either way and does not know.
 - **It may be added and taken away.** Nothing is moved when the program starts: a session changes its form at its own
   next write, which writes each table whole, once, and holds the store's one writer while it does. A session nobody
-  wakes stays as it is and is read as it is.
+  wakes stays as it is and is read as it is. Section 3.1 says how to measure how long that write is.
 - **It is no smaller session.** All of it is in memory while the session is, a restore reads every row, and `limits` of
   the build still say how much a table may hold.
 - A machine whose document declares no `map` and no `set` is refused it, as is one of another data model than
@@ -1042,6 +1042,21 @@ What carries over: a pass on a disk is its transactions, so a thousand sessions 
 the leases renewed in a second are what the others leave of the file. The table is the load a pool meets at worst, since
 both other processes write all the time. With the file to itself a pool renews a thousand leases in some 10 ms. Section
 6 says how many sessions that is, and how to choose the lease by it.
+
+**Measuring the first write of a table by its rows** (ADR 0249). A session that is given `tables: rows` writes its tables
+whole once, in one transaction, and every other write of the store waits for it. How long that is depends on the tables
+and on the disk. The suite has a program that says it:
+
+```sh
+cargo run --release -p sce-server-suite --bin measure_first_write_of_rows
+```
+
+It makes a directory of 16,384 accounts, 4,096 groups and 262,144 memberships, which are 319,488 rows, and prints a row
+for a store in memory and for one on the disk, the system's temporary directory (`TMPDIR`), each in the clear and
+sealed: the write of the session kept whole, the first write by rows with the longest a save of another session waited
+beside it, the write of one more membership, and the read of all of it, which a restore begins with. `--accounts`,
+`--groups`, `--memberships`, `--times` and `--places` ask for others, and a wrong argument is answered with what each
+means.
 
 ### 3.2 The key ring and its key-encryption key
 

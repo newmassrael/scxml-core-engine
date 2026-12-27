@@ -41,6 +41,9 @@
 //!   `src/bin/measure_lease_renewals.rs`, which says what a pool gains by renewing many leases in one
 //!   transaction and what a checkpoint beside it waits, run small; its procedure is recorded there
 //!   too.
+//! * `the_measure_of_a_first_write_of_rows_runs` (docs/adr/0249, "Accepted when", 6): the program
+//!   `src/bin/measure_first_write_of_rows.rs`, which says what the first write of a session by its
+//!   rows takes and what a save beside it waits, run small; its procedure is recorded there too.
 //! * `the_https_binding_reaches_a_pool`: a pool reached over the HTTPS binding through an explicit
 //!   proxy, through a proxy that inspects TLS under an authority the client trusts, with a
 //!   response lost on purpose, and with the store refusing a checkpoint, which no `200`
