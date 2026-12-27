@@ -21,7 +21,7 @@
       "const": 1
     },
     "generator": {
-      "description": "Digest of the sources of the generator that computed the listing, the value `sce-codegen --version` reports in parentheses, or `unavailable` on a build that could not read its sources.",
+      "description": "Digest of the sources of the generator that computed the listing, the value `sce-codegen --version` reports on its `program` line, or `unavailable` on a build that could not read its sources.",
       "type": "string",
       "pattern": "^([0-9a-f]{64}|unavailable)$"
     },

@@ -8,11 +8,14 @@
 load("@rules_rust//rust:defs.bzl", "rust_library")
 
 # This package's members of the generator's witness
-# (sce-build/src/generator_witness.rs), which sce-build's build script reads.
+# (sce-build/src/generator_witness.rs), which the build scripts of sce-build and of its commands read.
 filegroup(
     name = "witness",
     srcs = glob(["**"]),
-    visibility = ["//sce-build:__pkg__"],
+    visibility = [
+        "//sce-build:__pkg__",
+        "//sce-build/crates/commands:__pkg__",
+    ],
 )
 
 rust_library(

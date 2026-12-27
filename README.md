@@ -738,8 +738,9 @@ sce/
 
 sce-build/                           # Code generator (Rust + minijinja)
 ├── crates/facade/lib.rs             # Library API, what a consumer names
-├── crates/facade/cli/mod.rs         # CLI commands (generate, generate-w3c, orchestrate, check)
-├── crates/facade/bin/sce_codegen.rs # The `sce-codegen` binary over them
+├── crates/facade/bin/sce_codegen.rs # The `sce-codegen` binary, with every command
+├── crates/formal/src/formal/        # The formal judges, beside diagram and ttcn3
+├── crates/commands/src/cli/mod.rs   # CLI commands (generate, generate-w3c, orchestrate, check)
 ├── crates/emit/src/generator.rs     # Multi-language code generation engine
 ├── crates/emit/src/filters.rs       # minijinja filters for all languages
 └── src/                             # What they stand on: SCXML parser, model, checks

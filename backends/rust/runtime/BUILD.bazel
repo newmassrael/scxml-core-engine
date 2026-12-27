@@ -17,6 +17,7 @@ filegroup(
     srcs = ["Cargo.toml"] + glob(["src/**", "generated/**"]),
     visibility = [
         "//sce-build:__pkg__",
+        "//sce-build/crates/commands:__pkg__",
         "//sce-build/src:__pkg__",
     ],
 )

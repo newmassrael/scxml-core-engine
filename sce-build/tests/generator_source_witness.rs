@@ -26,11 +26,13 @@
 // checkout it was built in could pass the second half and still be the
 // same defect.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 mod common;
+
+use sce_build::generator_witness::Scope;
 
 fn sce_codegen_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_sce-codegen"))
@@ -265,11 +267,12 @@ fn listed_sources(root: &Path) -> (i32, Vec<String>) {
 fn a_current_binary_lists_the_set_its_digest_is_taken_over() {
     let scratch = tempfile::tempdir().expect("scratch dir");
     stage_witness_set(scratch.path());
-    let expected: Vec<String> = sce_build::generator_witness::witness_paths(scratch.path())
-        .expect("the staged set is read")
-        .iter()
-        .map(|path| path.display().to_string())
-        .collect();
+    let expected: Vec<String> =
+        sce_build::generator_witness::witness_paths(scratch.path(), Scope::Program)
+            .expect("the staged set is read")
+            .iter()
+            .map(|path| path.display().to_string())
+            .collect();
     let (status, listed) = listed_sources(scratch.path());
     assert_eq!(status, 0, "the staged copy is current");
     assert!(
@@ -471,7 +474,7 @@ fn compiled_in_sources() -> Vec<PathBuf> {
 fn every_file_of_this_tree_the_binary_compiles_in_is_witnessed() {
     let root = repo_root();
     let witnessed: std::collections::BTreeSet<PathBuf> =
-        sce_build::generator_witness::witness_paths(&root)
+        sce_build::generator_witness::witness_paths(&root, Scope::Program)
             .expect("the witness set of this checkout is readable")
             .into_iter()
             .map(|path| {
@@ -515,6 +518,132 @@ fn every_file_of_this_tree_the_binary_compiles_in_is_witnessed() {
             .map(|p| p.display().to_string())
             .collect::<Vec<_>>()
             .join("\n  ")
+    );
+}
+
+/// The local packages the package in `dir` is built from, itself among them, each
+/// by its directory from the root: what its manifest and theirs name by a path as
+/// a dependency of the library or of the build script, whatever feature or
+/// platform asks for it.
+fn packages_built_into(dir: &str) -> BTreeSet<PathBuf> {
+    let root = repo_root()
+        .canonicalize()
+        .expect("the checkout has a canonical path");
+    let mut found = BTreeSet::new();
+    let mut pending = vec![PathBuf::from(dir)];
+    while let Some(package) = pending.pop() {
+        if !found.insert(package.clone()) {
+            continue;
+        }
+        let file = root.join(&package).join("Cargo.toml");
+        let text = std::fs::read_to_string(&file)
+            .unwrap_or_else(|e| panic!("read {}: {e}", file.display()));
+        let manifest: toml::Table =
+            toml::from_str(&text).unwrap_or_else(|e| panic!("{} is no TOML: {e}", file.display()));
+        let of_a_platform = manifest
+            .get("target")
+            .and_then(toml::Value::as_table)
+            .into_iter()
+            .flat_map(|targets| targets.values())
+            .filter_map(toml::Value::as_table);
+        let tables = std::iter::once(&manifest)
+            .chain(of_a_platform)
+            .flat_map(|table| [table.get("dependencies"), table.get("build-dependencies")])
+            .flatten()
+            .filter_map(toml::Value::as_table);
+        for path in tables
+            .flat_map(|table| table.values())
+            .filter_map(|dependency| dependency.get("path")?.as_str())
+        {
+            let below = root
+                .join(&package)
+                .join(path)
+                .canonicalize()
+                .unwrap_or_else(|e| panic!("{} names {path}: {e}", file.display()));
+            pending.push(
+                below
+                    .strip_prefix(&root)
+                    .expect("a local package is under the checkout")
+                    .to_path_buf(),
+            );
+        }
+    }
+    found
+}
+
+/// The digest of the generation is of the packages `sce-gen-commands` is built from
+/// and of no other the program links: a source of one it left out would change what
+/// is generated under the name of what was not, and one it need not have would name
+/// every generated file anew for a change of a judge.
+///
+/// What a package outside them gives is a file the core or the emitter compiles in
+/// (`Library::that_compiles_in`), and the examples of the kinds, which stand beside
+/// the manifest of the topmost package.
+#[test]
+fn the_digest_of_the_generation_is_of_what_its_commands_are_compiled_from() {
+    use sce_build::generator_witness::{witness_paths, Library, WITNESS_FILES};
+
+    let root = repo_root();
+    let relative = |scope| -> BTreeSet<PathBuf> {
+        witness_paths(&root, scope)
+            .expect("the witness set of this checkout is readable")
+            .iter()
+            .map(|path| {
+                path.strip_prefix(&root)
+                    .expect("a witness member is under the checkout")
+                    .to_path_buf()
+            })
+            .collect()
+    };
+    let program = relative(Scope::Program);
+    let generation = relative(Scope::Generation);
+    let of_the_commands = packages_built_into("sce-build/crates/commands");
+    let of_the_program = packages_built_into("sce-build");
+    assert!(
+        of_the_commands.is_subset(&of_the_program) && of_the_commands != of_the_program,
+        "the program links the commands and more: {of_the_commands:?}"
+    );
+
+    let mut wrong = Vec::new();
+    for file in &program {
+        // The deepest package that holds the file, as cargo counts one.
+        let package = of_the_program
+            .iter()
+            .filter(|package| file.starts_with(package))
+            .max_by_key(|package| package.components().count());
+        let copied_by_a_printer = WITNESS_FILES
+            .iter()
+            .filter(|named| Path::new(named) == file)
+            .any(|named| {
+                matches!(
+                    Library::that_compiles_in(named),
+                    Some(Library::Core | Library::Emitter)
+                )
+            });
+        let expected = match package {
+            _ if copied_by_a_printer => true,
+            _ if file.starts_with("sce-build/kind-examples") => true,
+            Some(package) => of_the_commands.contains(package),
+            // The lock file and the standard library, and what a judge compiles in.
+            None => file == Path::new("Cargo.lock") || file.starts_with("stdlib"),
+        };
+        if expected != generation.contains(file) {
+            wrong.push(format!(
+                "{} {}",
+                file.display(),
+                if expected {
+                    "is compiled into the commands and is not of their digest"
+                } else {
+                    "is of the digest of the commands and not compiled into them"
+                }
+            ));
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "sce-build/src/generator_witness.rs, BESIDE_THE_GENERATION, does not name the \
+         packages that stand beside the generation:\n  {}",
+        wrong.join("\n  ")
     );
 }
 
@@ -577,9 +706,12 @@ fn a_dep_info_line_is_read_path_by_path() {
 /// is what the commit stamp needed, and it re-ran the script on every commit.
 ///
 /// This is the script of `sce-build` alone. The core has its own, which says the
-/// digest of the run-time schemas, and the emitter one that says the digest of
-/// every run-time file, and each asks the same of its own
-/// (`generator_witness::tests::the_cores_build_script_hands_the_compiler_only_what_the_tree_determines`,
+/// digest of the run-time schemas, the emitter one that says the digest of
+/// every run-time file, and the commands one that says the digest of what
+/// generates, and each asks the same of its own
+/// (`tests::the_build_script_hands_the_compiler_only_what_the_tree_determines` of
+/// `sce-build/crates/commands/src/lib.rs`,
+/// `generator_witness::tests::the_cores_build_script_hands_the_compiler_only_what_the_tree_determines`,
 /// `run_time_templates::tests::the_emitters_build_script_hands_the_compiler_only_what_the_tree_determines`).
 #[test]
 fn the_build_script_hands_the_compiler_only_what_the_tree_determines() {
@@ -587,13 +719,14 @@ fn the_build_script_hands_the_compiler_only_what_the_tree_determines() {
         digest_hex, RUN_TIME_SCHEMAS, RUN_TIME_TREE, WITNESS_FILES, WITNESS_TREES,
     };
     let root = repo_root();
-    let digest = digest_hex(&root).expect("the witness set of this checkout is readable");
+    let digest =
+        digest_hex(&root, Scope::Program).expect("the witness set of this checkout is readable");
     common::build_instructions::BuildScript {
         out_dir: Path::new(env!("OUT_DIR")),
         package: Path::new(env!("CARGO_MANIFEST_DIR")),
         root: &root,
         derived: &[
-            ("SCE_GENERATOR_SOURCE_DIGEST", &digest),
+            ("SCE_PROGRAM_SOURCE_DIGEST", &digest),
             // The profile's, which two builds of one kind share, and read by
             // the tests alone: no program holds it.
             ("SCE_BUILD_OPT_LEVEL", env!("SCE_BUILD_OPT_LEVEL")),

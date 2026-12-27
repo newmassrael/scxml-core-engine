@@ -30,6 +30,7 @@ members = [
     # each other member under that directory is a crate cut out of it.
     "sce-build",
     "sce-build/src",
+    "sce-build/crates/commands",
     "sce-build/crates/diagram",
     "sce-build/crates/emit",
     "sce-build/crates/formal",
@@ -229,6 +230,9 @@ opt-level = 1
 # in both from 2026-09-24, when a plain build's generator read every template
 # again at each start and that was 94% of the time it took.
 [profile.dev.package.sce-build]
+debug = false
+
+[profile.dev.package.sce-gen-commands]
 debug = false
 
 [profile.dev.package.sce-gen-core]

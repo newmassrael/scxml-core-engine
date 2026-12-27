@@ -818,7 +818,7 @@ pub(crate) fn matching(root: &Path, pattern: &str, kind: Kind) -> Result<Vec<Str
 
 /// Whether `name` matches `pattern`, in which `*` matches any run of
 /// characters.
-pub(crate) fn wildcard(pattern: &str, name: &str) -> bool {
+pub fn wildcard(pattern: &str, name: &str) -> bool {
     let parts: Vec<&str> = pattern.split('*').collect();
     if parts.len() == 1 {
         return pattern == name;
@@ -846,7 +846,7 @@ pub(crate) fn matches_components(pattern: &str, path: &str) -> bool {
 }
 
 /// The last component of a path.
-pub(crate) fn leaf(path: &str) -> &str {
+pub fn leaf(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 

@@ -20,11 +20,14 @@ _FEATURES = [
 ]
 
 # This package's members of the generator's witness (generator_witness.rs),
-# which sce-build's build script reads.
+# which the build scripts of sce-build and of its commands read.
 filegroup(
     name = "witness",
     srcs = glob(["**"]),
-    visibility = ["//sce-build:__pkg__"],
+    visibility = [
+        "//sce-build:__pkg__",
+        "//sce-build/crates/commands:__pkg__",
+    ],
 )
 
 # What the build script of every crate of the generator includes by path.
@@ -35,6 +38,7 @@ exports_files(
     ],
     visibility = [
         "//sce-build:__pkg__",
+        "//sce-build/crates/commands:__pkg__",
         "//sce-build/crates/emit:__pkg__",
         "//sce-build/crates/formal:__pkg__",
     ],

@@ -4021,21 +4021,17 @@ name = "sce-build"
 version = "0.1.0"
 dependencies = [
  "clap",
- "dunce",
- "http",
- "jobserver",
  "jsonschema",
  "minijinja",
  "mlua",
  "object",
  "proc-macro2",
- "prost",
  "quote",
  "regex",
  "roxmltree",
  "sce-codegen-build",
+ "sce-gen-commands",
  "sce-gen-diagram",
- "sce-gen-emit",
  "sce-gen-formal",
  "sce-gen-ttcn3",
  "sce-repository-tests",
@@ -4050,11 +4046,7 @@ dependencies = [
  "sha2 0.10.9",
  "syn 2.0.117",
  "tempfile",
- "thiserror 2.0.18",
- "tokio",
- "tokio-stream",
  "toml",
- "tonic",
 ]
 
 [[package]]
@@ -4140,6 +4132,30 @@ dependencies = [
  "sce-portable-bytes",
  "sce-rust-regexp",
  "serde_json",
+]
+
+[[package]]
+name = "sce-gen-commands"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "dunce",
+ "http",
+ "jobserver",
+ "object",
+ "prost",
+ "sce-codegen-build",
+ "sce-gen-emit",
+ "sce-view-reference",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.18",
+ "tokio",
+ "tokio-stream",
+ "toml",
+ "tonic",
 ]
 
 [[package]]

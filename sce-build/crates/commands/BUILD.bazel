@@ -1,0 +1,93 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+#
+# The commands of the generator that generate, and its action store (docs/adr/0245),
+# on its printers. The features are the ones cargo resolves for this package in
+# `cargo build --bin sce-codegen --features cli -p sce-build`, and an external
+# dependency is taken from crate_universe's reading of Cargo.lock.
+
+load("@crates//:defs.bzl", "crate_deps")
+load("@rules_rust//cargo:defs.bzl", "cargo_build_script")
+load("@rules_rust//rust:defs.bzl", "rust_library")
+
+_FEATURES = [
+    "clap",
+    "cli",
+    "default",
+    "object",
+    "sce-codegen-build",
+    "swift-reader",
+    "xsd",
+]
+
+# This package's members of the generator's witness
+# (sce-build/src/generator_witness.rs), which the build scripts of sce-build and
+# of this package read.
+filegroup(
+    name = "witness",
+    srcs = glob(["**"]),
+    visibility = ["//sce-build:__pkg__"],
+)
+
+# The build script names what generates by the digest of its sources: the witness
+# of every package that holds a member of it (`Scope::Generation` of
+# sce-build/src/generator_witness.rs), and none of a judge. `CARGO_MANIFEST_DIR` is
+# this package in the directory those files are laid out in, so the script finds
+# them where it finds them in a checkout.
+cargo_build_script(
+    name = "build_script",
+    srcs = ["build.rs"],
+    compile_data = [
+        "//sce-build/src:build_support.rs",
+        "//sce-build/src:generator_witness.rs",
+    ],
+    crate_features = _FEATURES,
+    crate_root = "build.rs",
+    data = [
+        ":witness",
+        "//:witness",
+        "//backends/rust/decimal:witness",
+        "//backends/rust/json-text:witness",
+        "//backends/rust/portable-bytes:witness",
+        "//backends/rust/regexp:witness",
+        "//backends/rust/runtime:witness",
+        "//backends/rust/tensor-graph-reference:witness",
+        "//backends/rust/view-reference:witness",
+        "//sce-build:kind_examples",
+        "//sce-build/crates/emit:witness",
+        "//sce-build/crates/toolchain:witness",
+        "//sce-build/src:witness",
+        "//sce-codegen-build:witness",
+    ],
+    edition = "2021",
+    pkg_name = "sce-gen-commands",
+    version = "0.1.0",
+    deps = crate_deps(["sha2"]),
+)
+
+rust_library(
+    name = "sce_gen_commands",
+    srcs = glob(["src/**/*.rs"]),
+    crate_features = _FEATURES,
+    crate_root = "src/lib.rs",
+    edition = "2021",
+    version = "0.1.0",
+    visibility = ["//sce-build:__pkg__"],
+    deps = [
+        ":build_script",
+        "//backends/rust/view-reference:sce_view_reference",
+        "//sce-build/crates/emit:sce_gen_emit",
+        "//sce-codegen-build:sce_codegen_build",
+    ] + crate_deps([
+        "clap",
+        "dunce",
+        "jobserver",
+        "object",
+        "prost",
+        "serde",
+        "serde_json",
+        "sha2",
+        "thiserror",
+        "toml",
+    ]),
+)

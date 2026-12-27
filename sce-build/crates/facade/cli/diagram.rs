@@ -294,7 +294,7 @@ pub(super) fn cmd_diagram(
         if format == DiagramFormat::Json {
             use crate::diagram::json;
             let document = json::document(
-                crate::GENERATOR_SOURCE_DIGEST,
+                crate::PROGRAM_SOURCE_DIGEST,
                 &printed,
                 json::Paper {
                     page: name.to_string(),

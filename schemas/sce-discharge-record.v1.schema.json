@@ -28,7 +28,7 @@
       "const": 1
     },
     "generator": {
-      "description": "Digest of the sources of the judge that wrote the record, the value `sce-codegen --version` reports in parentheses, or `unavailable` on a build that could not read its sources. It names the writer and is no part of the key: the key covers every input of the discharge.",
+      "description": "Digest of the sources of the judge that wrote the record, the value `sce-codegen --version` reports on its `program` line, or `unavailable` on a build that could not read its sources. It names the writer and is no part of the key: the key covers every input of the discharge.",
       "type": "string",
       "pattern": "^([0-9a-f]{64}|unavailable)$"
     },

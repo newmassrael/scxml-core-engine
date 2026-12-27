@@ -7989,10 +7989,6 @@
           "kind": "references"
         },
         {
-          "file": "sce-build/crates/facade/cli/mod.rs",
-          "kind": "references"
-        },
-        {
           "file": "sce-build/crates/emit/src/forge/diagnostic_anchors.rs",
           "kind": "references"
         },
@@ -8002,6 +7998,10 @@
         },
         {
           "file": "sce-build/src/requirement_tree.rs",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/commands/src/cli/mod.rs",
           "kind": "references"
         }
       ],
@@ -9325,10 +9325,6 @@
           "kind": "implements"
         },
         {
-          "file": "sce-build/crates/facade/cli/mod.rs",
-          "kind": "references"
-        },
-        {
           "file": "sce-build/crates/emit/src/filters.rs",
           "symbol": "static_params_json",
           "kind": "implements"
@@ -9353,6 +9349,10 @@
         {
           "file": "sce-build/src/compile_options.rs",
           "symbol": "ForgeCompileOptions",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/commands/src/cli/mod.rs",
           "kind": "references"
         }
       ],
@@ -10229,10 +10229,6 @@
           "kind": "references"
         },
         {
-          "file": "sce-build/crates/facade/cli/mod.rs",
-          "kind": "references"
-        },
-        {
           "file": "sce-build/crates/emit/src/generator.rs",
           "kind": "references"
         },
@@ -10242,6 +10238,10 @@
         },
         {
           "file": "sce-build/src/compile_options.rs",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/commands/src/cli/mod.rs",
           "kind": "references"
         }
       ],
@@ -12038,10 +12038,6 @@
           "kind": "references"
         },
         {
-          "file": "sce-build/crates/facade/cli/mod.rs",
-          "kind": "references"
-        },
-        {
           "file": "sce-build/crates/emit/src/generator.rs",
           "kind": "references"
         },
@@ -12051,6 +12047,10 @@
         },
         {
           "file": "sce-build/src/forge/swift_unlowered.rs",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/commands/src/cli/mod.rs",
           "kind": "references"
         }
       ],
@@ -12532,10 +12532,6 @@
           "kind": "references"
         },
         {
-          "file": "sce-build/crates/facade/cli/mod.rs",
-          "kind": "references"
-        },
-        {
           "file": "sce-build/crates/emit/src/filters.rs",
           "kind": "references"
         },
@@ -12614,6 +12610,10 @@
         {
           "file": "sce-build/src/forge/swift_unlowered.rs",
           "symbol": "swift_host_invoke_unlowered",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/commands/src/cli/mod.rs",
           "kind": "references"
         }
       ],
@@ -15993,7 +15993,7 @@
           "kind": "implements"
         },
         {
-          "file": "sce-build/crates/facade/cli/mod.rs",
+          "file": "sce-build/crates/commands/src/cli/mod.rs",
           "kind": "references"
         }
       ],
@@ -16172,7 +16172,7 @@
           "kind": "implements"
         },
         {
-          "file": "sce-build/crates/facade/cli/mod.rs",
+          "file": "sce-build/crates/commands/src/cli/mod.rs",
           "kind": "references"
         }
       ],
@@ -23723,6 +23723,48 @@
       "target_kind": "section",
       "target_id": "scxml-3.6",
       "reason": "It enters the states an initial element names, which implements the section and does not only refer to it."
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-5.8",
+      "reason": "The commands that generate moved into the package sce-gen-commands with the file (docs/adr/0245)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-6.2",
+      "reason": "The commands that generate moved into the package sce-gen-commands with the file (docs/adr/0245)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-6.2.5",
+      "reason": "The commands that generate moved into the package sce-gen-commands with the file (docs/adr/0245)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-6.4",
+      "reason": "The commands that generate moved into the package sce-gen-commands with the file (docs/adr/0245)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-6.4.1",
+      "reason": "The commands that generate moved into the package sce-gen-commands with the file (docs/adr/0245)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-C-2",
+      "reason": "The commands that generate moved into the package sce-gen-commands with the file (docs/adr/0245)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-C-2-3",
+      "reason": "The commands that generate moved into the package sce-gen-commands with the file (docs/adr/0245)"
     }
   ],
   "frames": {},

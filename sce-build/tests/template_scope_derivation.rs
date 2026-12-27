@@ -120,7 +120,7 @@ fn foreign_prefixes_cover_every_other_backend() {
 #[test]
 fn depfile_writer_holds_no_hand_kept_language_list() {
     let src = std::fs::read_to_string(
-        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("crates/facade/cli/mod.rs"),
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("crates/commands/src/cli/mod.rs"),
     )
     .expect("the command line's source is readable");
 
@@ -133,7 +133,11 @@ fn depfile_writer_holds_no_hand_kept_language_list() {
             panic!("{name} still exists — if it was renamed, retarget this gate")
         });
         let body = &src[start..];
-        let end = body.find("\nfn ").unwrap_or(body.len());
+        let end = ["\nfn ", "\npub fn "]
+            .iter()
+            .filter_map(|next| body.find(next))
+            .min()
+            .unwrap_or(body.len());
         body[..end].to_string()
     };
     let entry = function("depfile_entry");

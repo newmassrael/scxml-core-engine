@@ -114,6 +114,7 @@ crate.from_cargo(
         "//:backends/rust/world/Cargo.toml",
         "//:examples/test_manager/Cargo.toml",
         "//sce-build:Cargo.toml",
+        "//sce-build/crates/commands:Cargo.toml",
         "//sce-build/crates/diagram:Cargo.toml",
         "//sce-build/crates/emit:Cargo.toml",
         "//sce-build/crates/formal:Cargo.toml",

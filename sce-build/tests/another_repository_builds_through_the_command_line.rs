@@ -23,6 +23,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use sce_build::generator_witness::Scope;
 use sce_codegen_build::{
     judge_interface, source_checkout, Checked, Generation, Generator, Version, DEFAULT_DIRECTORY,
     GENERATOR_MANIFEST, INTERFACE_VERSION,
@@ -517,7 +518,7 @@ fn the_build_crate_runs_this_program_as_a_build_script_would() {
     ));
     // And the build watches what the comparison read: the program lists the
     // set its digest is taken over, which is the witness set of this checkout.
-    let witness = sce_build::generator_witness::witness_paths(&repo_root())
+    let witness = sce_build::generator_witness::witness_paths(&repo_root(), Scope::Program)
         .expect("the checkout's witness set is read");
     assert_eq!(generator.sources(), witness.as_slice());
     let generation = Generation::new().document(&door);

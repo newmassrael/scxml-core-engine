@@ -77,7 +77,7 @@ const fn decimal(text: &str) -> u32 {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Version {
     /// The first line without the program's name: the package version and
-    /// the digest of the sources the program was built from.
+    /// the digest of the sources of the program that generate.
     pub revision: String,
     /// The interface version, or `None` for a program that states none: one
     /// older than the interface line.

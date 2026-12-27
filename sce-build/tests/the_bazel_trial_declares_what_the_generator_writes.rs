@@ -33,7 +33,9 @@
 //   the package that holds it
 //   (`crate_universe_is_given_every_member_of_the_cargo_workspace`);
 // - the generator's build script is given every member of its witness
-//   (`the_build_script_is_given_every_member_of_the_witness`), and the core's,
+//   (`the_build_script_is_given_every_member_of_the_witness`), its commands' the
+//   members that generate and no other
+//   (`the_script_of_the_commands_is_given_what_generates_and_no_judge`), and the core's,
 //   the emitter's and the judges' everything their libraries compile in from a
 //   copy (`each_build_script_is_given_every_file_it_copies`).
 
@@ -48,7 +50,7 @@ use sce_build::action::generation::{OUTPUT_PLACEHOLDER, READS_FLAG};
 use sce_build::action::tree::{tree, FormatTool, PlacedGeneration, MANIFEST_DIRECTORY};
 use sce_build::formatter::{CLANG_FORMAT, CLANG_FORMAT_MAJOR};
 use sce_build::generator_witness::{
-    Library, RUN_TIME_SCHEMAS, RUN_TIME_TREE, WITNESS_FILES, WITNESS_TREES,
+    witness_paths, Library, Scope, RUN_TIME_SCHEMAS, RUN_TIME_TREE, WITNESS_FILES, WITNESS_TREES,
 };
 use sce_build::run_time_files::{COMPILED_IN, VARIABLE};
 use sce_build::toolchain::{override_var_for, require_or_skip};
@@ -79,10 +81,11 @@ const MODULE: &str = "{module}";
 const LANE: &str = ".github/workflows/bazel-trees.yml";
 
 /// The root package of the module, the package of the generator, and those of
-/// its core, its emitter and its judges.
+/// its core, its commands, its emitter and its judges.
 const ROOT_BUILD: &str = "BUILD.bazel";
 const GENERATOR_BUILD: &str = "sce-build/BUILD.bazel";
 const CORE_BUILD: &str = "sce-build/src/BUILD.bazel";
+const COMMANDS_BUILD: &str = "sce-build/crates/commands/BUILD.bazel";
 const EMITTER_BUILD: &str = "sce-build/crates/emit/BUILD.bazel";
 const JUDGES_BUILD: &str = "sce-build/crates/formal/BUILD.bazel";
 
@@ -1512,6 +1515,33 @@ fn the_build_script_is_given_every_member_of_the_witness() {
         "the judges are a package of their own below a tree of the witness: {below:?}"
     );
     assert!(report.is_empty(), "{}", report.join("\n"));
+}
+
+/// The script of the commands digests the sources that generate: it is given the
+/// witness of each package that holds one, and the kind examples by the filegroup
+/// that holds them alone, so a change of a judge runs it again nowhere.
+#[test]
+fn the_script_of_the_commands_is_given_what_generates_and_no_judge() {
+    let root = repo_root();
+    let mut report = Vec::new();
+    let needed: BTreeSet<String> = witness_paths(&root, Scope::Generation)
+        .expect("the witness set of this checkout is readable")
+        .iter()
+        .map(|path| {
+            let member = path
+                .strip_prefix(&root)
+                .expect("a witness member is under the checkout")
+                .to_str()
+                .expect("a path of text");
+            if member.starts_with("sce-build/kind-examples/") {
+                "//sce-build:kind_examples".to_string()
+            } else {
+                witness_label(&root, member, &mut report)
+            }
+        })
+        .collect();
+    assert!(report.is_empty(), "{}", report.join("\n"));
+    assert_eq!(given_to_the_build_script(COMMANDS_BUILD), needed);
 }
 
 /// The scripts of the core, of the emitter and of the judges copy what their

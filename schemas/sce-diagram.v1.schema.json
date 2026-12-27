@@ -18,7 +18,7 @@
       "const": 1
     },
     "generator": {
-      "description": "Digest of the sources of the generator that drew the figures, or `unavailable` for a build that could not read them. A version number identifies nothing here: the crate version is frozen pre-1.0.",
+      "description": "Digest of the sources of the generator that drew the figures, the value `sce-codegen --version` reports on its `program` line, or `unavailable` for a build that could not read them. A version number identifies nothing here: the crate version is frozen pre-1.0.",
       "type": "string",
       "pattern": "^([0-9a-f]{64}|unavailable)$"
     },

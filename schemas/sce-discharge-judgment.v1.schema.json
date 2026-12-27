@@ -31,7 +31,7 @@
     "generator": {
       "type": "string",
       "pattern": "^([0-9a-f]{64}|unavailable)$",
-      "description": "Digest of the sources of the judge that discharged the obligation, the value `sce-codegen --version` reports in parentheses, or `unavailable` on a build that could not read its sources."
+      "description": "Digest of the sources of the judge that discharged the obligation, the value `sce-codegen --version` reports on its `program` line, or `unavailable` on a build that could not read its sources."
     },
     "obligation": {
       "type": "string",

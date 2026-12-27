@@ -16986,7 +16986,8 @@ def self_test(repo_root: Path) -> int:
                        "backends/rust/mesh/**", "stdlib/mesh/**",
                        "stdlib/rate/**", "backends/rust/runtime-digest/**",
                        "sce-build/**", "sce-build/",
-                       "sce-build/crates/", "sce-build/crates/emit/**",
+                       "sce-build/crates/", "sce-build/crates/commands/**",
+                       "sce-build/crates/emit/**",
                        "sce-build/crates/formal/**", "sce-build/src/**"]:
         failures.append(f"cargo-reads: a build from outside the workspace of a "
                         f"crate whose build script compiles sce-build was read "

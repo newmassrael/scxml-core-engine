@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use super::reapi::Property;
-use crate::generator_witness;
+use crate::generator_witness::{self, Scope};
 
 /// The features this generator is built with. The defaults themselves are in
 /// `sce-build/Cargo.toml`, a witness member, so a change to them moves the
@@ -69,7 +69,10 @@ impl RunTime {
 pub struct GeneratorIdentity {
     /// [`generator_witness::digest_hex`] of the checkout when it holds the
     /// generator's sources, else the digest the generator carries
-    /// ([`crate::GENERATOR_SOURCE_DIGEST`]).
+    /// ([`crate::GENERATOR_SOURCE_DIGEST`]). It is of the sources that generate
+    /// ([`Scope::Generation`]) and of no judge's, the figures' or the TTCN-3
+    /// export's: every action is run with `--reads`, which the commands of those
+    /// refuse (`cli::Program::reads_refusal`), so no action is of one.
     pub source_digest: String,
     /// Where its runs read its run-time files.
     pub run_time: RunTime,
@@ -181,7 +184,10 @@ fn named_generator(
     carried_run_time: &str,
 ) -> Result<(String, RunTime), IdentityError> {
     if generator_witness::holds_generator_sources(root) {
-        return Ok((generator_witness::digest_hex(root)?, RunTime::InInputRoot));
+        return Ok((
+            generator_witness::digest_hex(root, Scope::Generation)?,
+            RunTime::InInputRoot,
+        ));
     }
     if carried_source == generator_witness::DIGEST_UNAVAILABLE {
         return Err(IdentityError::Unwitnessed {

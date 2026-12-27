@@ -42,7 +42,8 @@ load("//tools/bazel/trees:swift_static_datamodel.bzl", "SWIFT_STATIC_DATAMODEL")
 
 # The members of the generator's witness that are in this package
 # (`WITNESS_FILES` and `WITNESS_TREES` of sce-build/src/generator_witness.rs),
-# which sce-build's build script reads to name the generator by its sources, and
+# which the build scripts of sce-build and of its commands
+# (//sce-build/crates/commands) read to name the generator by its sources, and
 # those of its core (//sce-build/src), its printers (//sce-build/crates/emit) and its
 # judges (//sce-build/crates/formal) copy for their libraries to compile in. A member the script is not given would
 # leave the binary unnamed (`unavailable`), so the parity test
@@ -117,6 +118,7 @@ filegroup(
     ] + glob(["stdlib/**"]),
     visibility = [
         "//sce-build:__pkg__",
+        "//sce-build/crates/commands:__pkg__",
         "//sce-build/crates/emit:__pkg__",
         "//sce-build/crates/formal:__pkg__",
         "//sce-build/src:__pkg__",

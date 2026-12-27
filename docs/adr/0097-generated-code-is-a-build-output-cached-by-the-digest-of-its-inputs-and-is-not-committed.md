@@ -1711,7 +1711,7 @@ generations of the conformance catalog, one after another on one thread. In a la
 that builds what the workspace's own code needs, 233 s of it with nothing beside it to run.
 
 - **The actions of all the trees of one script are one list** (`obtain_all` in
-  `sce-build/crates/facade/action/materialize.rs`), started in the order the script names the trees. A tree that is one
+  `sce-build/crates/commands/src/action/materialize.rs`), started in the order the script names the trees. A tree that is one
   action (`rust-w3c`) has the next one's beside it. Nothing is placed before the last action of the last tree has ended.
   Then each tree is placed and cleared of what it no longer writes, in turn (`place`), since two trees may write into
   one directory.
@@ -1728,7 +1728,7 @@ that builds what the workspace's own code needs, 233 s of it with nothing beside
   Where no token comes it works its list off one item after another, as before this amendment. Of two slots Cargo has
   two jobs at most, and what its scripts run is counted among them. A token goes back between two items, so a compiler
   that waits for one has its turn. A thread that waits for a run of the generator takes no slot beside that run's.
-- **What holds it.** In `sce-build/crates/facade/action/jobs.rs` `a_panic_comes_in_the_order_of_the_items`,
+- **What holds it.** In `sce-build/crates/commands/src/action/jobs.rs` `a_panic_comes_in_the_order_of_the_items`,
   `a_thread_is_kept_for_the_items_after_its_first` and `a_jobserver_that_gives_nothing_leaves_the_process_its_own_slot`;
   in `materialize.rs` beside it `the_actions_of_several_trees_are_one_list`.
 
@@ -1839,7 +1839,7 @@ machine's held 1.1 GB in 67,205 files after four weeks, 22,646 of them of a tabl
 run of `bx` saw none of it: its home is its own, so each run on a build machine made every tree again. The amendment
 above says why one run may read what another wrote. This one bounds the store and shares it.
 
-- **The bound** is 2 GiB (`BOUND` in `sce-build/crates/facade/action/store.rs`). A write of a result, at most once an
+- **The bound** is 2 GiB (`BOUND` in `sce-build/crates/commands/src/action/store.rs`). A write of a result, at most once an
   hour, removes the entries used longest ago until the rest is within it. The date of an entry's file says when it was
   used: it is set when the entry is written, and again when one is found whose date is older than ten minutes.
 - **An entry used within the hour stays**, whatever the size. A run finds a result and then reads its blobs, or writes

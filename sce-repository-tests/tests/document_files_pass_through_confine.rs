@@ -85,30 +85,30 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
     // run does. What it opens itself is the checkout's manifests and the files a run's read set
     // names, there to be hashed into a key, and its own scratch, cache and output.
     (
-        "crates/facade/action/build_script.rs",
+        "crates/commands/src/action/build_script.rs",
         Why::Repository,
         &[("checkout_of", 1)],
     ),
     (
-        "crates/facade/action/generation.rs",
+        "crates/commands/src/action/generation.rs",
         Why::Repository,
         // `run` also reads back the read set the run wrote into its scratch.
         &[("generation_key", 1), ("run", 3), ("hash", 2)],
     ),
     (
-        "crates/facade/action/generation.rs",
+        "crates/commands/src/action/generation.rs",
         Why::Output,
         &[("new", 1), ("walk_files", 3), ("is_executable", 1)],
     ),
     (
-        "crates/facade/action/materialize.rs",
+        "crates/commands/src/action/materialize.rs",
         Why::Repository,
         // The checkout's `Cargo.toml` for the edition rustfmt formats by, and the committed
         // tree a materialized one is compared with.
         &[("rustfmt_settings", 1), ("compare", 3)],
     ),
     (
-        "crates/facade/action/materialize.rs",
+        "crates/commands/src/action/materialize.rs",
         Why::Output,
         &[
             ("rustfmt", 2),
@@ -119,7 +119,7 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
         ],
     ),
     (
-        "crates/facade/action/provenance.rs",
+        "crates/commands/src/action/provenance.rs",
         Why::Output,
         &[
             ("output_tree", 1),
@@ -129,7 +129,7 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
         ],
     ),
     (
-        "crates/facade/action/store.rs",
+        "crates/commands/src/action/store.rs",
         Why::Output,
         &[
             ("read", 1),
@@ -141,7 +141,7 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
         ],
     ),
     (
-        "crates/facade/action/tree.rs",
+        "crates/commands/src/action/tree.rs",
         Why::Repository,
         &[("trees", 2), ("matching", 7)],
     ),
@@ -674,7 +674,7 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
     ("src/timings.rs", Why::Operator, &[("drop", 1)]),
     // The command-line program: what it is given to read, what it writes, and where it is run.
     (
-        "crates/facade/cli/mod.rs",
+        "crates/commands/src/cli/mod.rs",
         Why::Operator,
         &[
             ("load_deploy_config", 1),
@@ -732,7 +732,7 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
         ],
     ),
     (
-        "crates/facade/cli/mod.rs",
+        "crates/commands/src/cli/mod.rs",
         Why::Output,
         &[
             ("write_to_disk", 1),
@@ -752,14 +752,14 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
         ],
     ),
     (
-        "crates/facade/cli/mod.rs",
+        "crates/commands/src/cli/mod.rs",
         Why::Installation,
         // `this_program` asks whether the running program is still on disk, to
         // name it as a prerequisite of what it wrote.
         &[("this_program", 1)],
     ),
     (
-        "crates/facade/cli/mod.rs",
+        "crates/commands/src/cli/mod.rs",
         Why::Repository,
         &[
             ("find_project_root", 1),
@@ -1182,7 +1182,7 @@ fn every_source_of_the_generator_is_read_and_the_ones_that_read_documents_are_am
         "crates/emit/src/filters.rs",
         "src/forge/import_source.rs",
         "crates/emit/src/forge/static_js.rs",
-        "crates/facade/cli/mod.rs",
+        "crates/commands/src/cli/mod.rs",
         THE_RULE,
     ] {
         assert!(

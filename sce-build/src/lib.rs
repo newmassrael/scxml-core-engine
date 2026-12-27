@@ -5,11 +5,11 @@
 //
 // Everything between a document and what is printed of it: the readers, the
 // checks and the lowerings, which say in no target language's file what they
-// decided. The crate `sce-gen-emit` stands on this one and prints; the library
-// `sce-build` (its root is `crates/facade/lib.rs`) gives both on beside the
-// command line, the action store and the crates that stand on the emitter
-// (`crates/diagram`, `crates/formal`, `crates/ttcn3`), and is what a consumer
-// names. Below this crate stands `crates/toolchain`, which finds the programs of
+// decided. The crate `sce-gen-emit` stands on this one and prints, and
+// `sce-gen-commands` on that one, with the commands that generate and the action
+// store; the library `sce-build` (its root is `crates/facade/lib.rs`) gives them on
+// beside the other crates that stand on the emitter (`crates/diagram`,
+// `crates/formal`, `crates/ttcn3`), and is what a consumer names. Below this crate stands `crates/toolchain`, which finds the programs of
 // others the generator runs.
 
 // This is an internal crate of the generator, and its documentation is built with
@@ -146,6 +146,11 @@ pub mod forge;
 /// surrogate for dependency identity, since compiled bytes are not
 /// reproducible enough to hash directly.
 ///
+/// What generates is less than the program: a formal judge writes no generated
+/// file. So a second digest is taken over the sources that generate alone
+/// ([`generator_witness::Scope::Generation`]), which a generated file's records and
+/// the key of its action name, and which no source of a judge moves.
+///
 /// The Jinja2 template tree is **not** in the set, and neither are the
 /// schemas a run reads ([`generator_witness::RUN_TIME_SCHEMAS`]); that
 /// omission is load-bearing rather than an oversight. A native `sce-codegen`
@@ -163,9 +168,9 @@ pub mod forge;
 ///
 /// # How the two halves are compared
 ///
-/// `build.rs` calls [`generator_witness::digest_hex`] at compile time and
-/// embeds the result as `sce_build::GENERATOR_SOURCE_DIGEST`. `sce-codegen
-/// verify-generator` calls the *same* function against the tree in front of
+/// The build script of `sce-build` calls [`generator_witness::digest_hex`] at
+/// compile time and embeds the result as `sce_build::PROGRAM_SOURCE_DIGEST`.
+/// `sce-codegen verify-generator` calls the *same* function against the tree in front of
 /// it and compares. One implementation answers both halves, so the
 /// comparison cannot fail because two spellings of the algorithm drifted
 /// apart — which is the failure mode a CMake-side reimplementation of the

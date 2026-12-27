@@ -1435,7 +1435,7 @@ def built_inputs(repo_root: Path, name: str) -> list[str]:
 #     directory it walks whole ("Change Detection" again), listing every
 #     directory below and asking every file there. A script that writes trees
 #     tells it the directories its trees find their members in (`watched_paths`
-#     in sce-build/crates/facade/action/build_script.rs), so each of those is
+#     in sce-build/crates/commands/src/action/build_script.rs), so each of those is
 #     read whole (`<dir>/**`), whatever pattern the members are found by.
 #     Measured 2026-12-26: in the first landing of `workspace-compiles` as two
 #     commands bx named 78 listings its key did not give, which are the

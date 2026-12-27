@@ -63,7 +63,7 @@ fn run<'a>(
     bounds: Option<BTreeMap<String, u64>>,
 ) -> Run<'a> {
     Run {
-        generator: sce_build::GENERATOR_SOURCE_DIGEST,
+        generator: sce_build::PROGRAM_SOURCE_DIGEST,
         obligation: name,
         key,
         discharger,

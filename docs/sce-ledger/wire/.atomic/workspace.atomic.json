@@ -354,11 +354,6 @@
           "kind": "implements"
         },
         {
-          "file": "sce-build/crates/facade/cli/mod.rs",
-          "symbol": "cmd_generate",
-          "kind": "implements"
-        },
-        {
           "file": "sce-build/src/analyzer.rs",
           "symbol": "can_generate_static_with",
           "kind": "implements"
@@ -371,6 +366,11 @@
         {
           "file": "sce-build/crates/emit/src/lib.rs",
           "symbol": "guard_static_generatable",
+          "kind": "implements"
+        },
+        {
+          "file": "sce-build/crates/commands/src/cli/mod.rs",
+          "symbol": "cmd_generate",
           "kind": "implements"
         }
       ]
@@ -427,6 +427,12 @@
       "target_kind": "section",
       "target_id": "wire-W5",
       "reason": "No comment of the file cites the section"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "wire-W5",
+      "reason": "The commands that generate moved into the package sce-gen-commands with the file (docs/adr/0245)"
     }
   ],
   "frames": {},

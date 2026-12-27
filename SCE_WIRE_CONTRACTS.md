@@ -229,11 +229,16 @@ promises it does not make and enforcement that does not exist.
    receives.
 
    The identity is the SHA-256 of the sources the producer was built
-   from, never the commit. For `sce-codegen` it is the digest
-   `sce-build/src/generator_witness.rs` takes of the generator's sources
-   (`GENERATOR_SOURCE_DIGEST`), which `--version` reports in parentheses
-   and `sce-codegen verify-generator --root <checkout>` recomputes from a
-   checkout; for the C++ runtime it is the digest its build takes of the
+   from, never the commit. For what `sce-codegen` generates it is the digest
+   `sce-build/src/generator_witness.rs` takes of the sources that generate
+   (`GENERATOR_SOURCE_DIGEST`), which `--version` reports in parentheses. For
+   what a command standing on a generation writes (a formal judge's list,
+   verdict or record, a print diagram, the refusals of the TTCN-3 export) it is
+   the digest of the whole program's sources (`PROGRAM_SOURCE_DIGEST`), which
+   `--version` reports on a line `program <digest>` and `sce-codegen
+   verify-generator --root <checkout>` recomputes from a checkout: a change of
+   a judge moves this one and leaves the other, so no generated file is
+   written again for it. For the C++ runtime it is the digest its build takes of the
    files under `sce/`; and for the Rust runtime the one
    `backends/rust/runtime-digest` takes of the sources of the packages of
    this repository the runtime links, a package of its own so that a

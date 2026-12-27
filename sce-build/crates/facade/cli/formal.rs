@@ -5,6 +5,8 @@
 //! under it, `model`, which writes what a judge reads of a statechart, and
 //! `contract-module`, which writes what it reads of a seam.
 
+use std::collections::BTreeSet;
+
 use super::*;
 
 /// What the build that generates a statechart is given beside the document
@@ -1040,7 +1042,7 @@ pub(super) fn cmd_formal(judge: FormalCommand) {
     /// its sources: what a judge's own digest is of, and what a record, a
     /// list and a manifest name as their writer. No judge knows it by itself,
     /// so it is named here once and handed to each.
-    const GENERATOR: &str = crate::GENERATOR_SOURCE_DIGEST;
+    const GENERATOR: &str = crate::PROGRAM_SOURCE_DIGEST;
 
     fn leave(err: FormalError) -> ! {
         current_error_format().emit_and_exit(&err, "")

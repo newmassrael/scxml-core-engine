@@ -7,9 +7,10 @@
 # implementing `sce_rust_runtime::StatePolicy`. Drop into build.rs
 # to eliminate the Python codegen dependency.
 #
-# This package is the generator as a consumer takes it: its command line, its
-# action store, its C interface (crates/facade) and the name of all the rest.
-# The rest is the packages of crates and, below them all, `sce-gen-core`, whose
+# This package is the generator as a consumer takes it: the program
+# `sce-codegen`, its C interface (crates/facade) and the name of all the rest.
+# The rest is the packages of crates, the commands that generate and the action
+# store among them, and, below them all, `sce-gen-core`, whose
 # manifest is src/Cargo.toml (docs/adr/0245).
 
 [package]
@@ -34,83 +35,28 @@ description = "SCXML code generator for sce-rust-runtime (build.rs helper)"
 document-private-items = true
 
 [dependencies]
-# What the generator prints of a document, and by it the core that reads one, holds it to its rules
-# and lowers it (docs/adr/0245). This library re-exports what both offer, so a path
-# `sce_build::a::b` names what it always named. Their features are forwarded by the table below, and
-# their defaults with them, so a consumer that takes this package with `default-features = false`
-# takes the core without them too.
-sce-gen-emit = { path = "crates/emit", default-features = false }
+# The commands that generate and the action store, and by them what the generator prints of a
+# document and the core that reads one, holds it to its rules and lowers it (docs/adr/0245). This
+# library re-exports what they offer, so a path `sce_build::a::b` names what it always named. Their
+# features are forwarded by the table below, and their defaults with them, so a consumer that takes
+# this package with `default-features = false` takes the core without them too.
+sce-gen-commands = { path = "crates/commands", default-features = false }
 # The print diagram of a document, given on as `sce_build::diagram` in the same way.
 sce-gen-diagram = { path = "crates/diagram", default-features = false }
 # The formal judges, given on as `sce_build::formal`.
 sce-gen-formal = { path = "crates/formal", default-features = false }
 # The TTCN-3 export of a test suite, given on as `sce_build::ttcn3_export`.
 sce-gen-ttcn3 = { path = "crates/ttcn3", default-features = false }
-# Serialization of what the commands and the action store write
+# What an allowlist declares and what the judges' commands write
 serde = { version = "1", features = ["derive"] }
 # `float_roundtrip` as the core asks for it, whose manifest says why.
 serde_json = { version = "1", features = ["float_roundtrip"] }
-# Derive macros for std::error::Error — the errors of the action store
-thiserror = "2"
-# A resolved path without Windows' verbatim prefix, so a generator's listed
-# reads compare with the checkout's root (`action::generation::canonical`).
-dunce = "1"
-# SHA-256 of an action's key and of every blob of the content store (ADR 0097).
-sha2 = { workspace = true }
-# Protobuf encoding of the REAPI messages an action key is the digest of
-# (ADR 0097, `action::reapi`). The key has to be the digest a REAPI server
-# computes for the same action, so the messages are encoded by a protobuf
-# implementation rather than by hand. Derive only: no protoc, no gRPC.
-prost = "0.13"
-# The tree manifests of `tools/codegen/trees/` (ADR 0097, `action::tree`),
-# TOML like every other declaration of this repository (Cargo.toml, bx.toml).
-toml = "0.8"
-# CLI argument parsing (for sce-codegen binary)
+# The arguments of the commands this crate adds to those that generate
 clap = { version = "4", features = ["derive"], optional = true }
-# The interface version `sce-codegen --version` states (docs/adr/0111, D6), written once in
-# the crate that reads it, so the program and its build-script client state one number. It
-# depends on nothing, and only the `cli` feature takes it.
-sce-codegen-build = { path = "../sce-codegen-build", optional = true }
-# The reference evaluator of a view (docs/adr/0151, D11), which `view eval` answers a view by. The
-# core links it too, for the check of a plan.
-sce-view-reference = { path = "../backends/rust/view-reference" }
-# ELF symbol-table reader for `addr2sce --pc` / `--hardfault`
-# (SCE Protocol-Synthesis RFC §synth-5-O). The spec's
-# resolution contract is PC -> function symbol -> sourcemap; the
-# symbol table is what carries the first hop, and the sourcemap
-# carries the SCXML coordinates, so no DWARF line program is read.
-# Optional and gated behind `cli` — the library emit paths never
-# touch an ELF.
-object = { version = "0.36", default-features = false, features = [
-    "read_core",
-    "elf",
-    "std",
-], optional = true }
 # The body of a seam, read as Rust and held to the forms an implementation may be written in
 # (`formal::allowlist`, docs/adr/0169, D13).
 syn = { version = "2", features = ["parsing", "full", "visit", "visit-mut", "printing"] }
 proc-macro2 = { version = "1", features = ["span-locations"] }
-# The fleet's action cache (ADR 0097, answer 3): a plain REAPI v2 client of a
-# site's instance, `action::store::RemoteStore`, speaking gRPC over HTTP/2.
-# Optional, behind `remote-cache`, so that a default build, every build script
-# that materializes a tree among them, links no network crate. tonic 0.12 is
-# the line built on prost 0.13, the encoder of the messages above; no
-# protoc and no generated stubs: the calls are made through
-# `tonic::client::Grpc` with the method paths of `remote_execution.proto` and
-# `bytestream.proto`. `tokio` is the runtime the blocking `ContentStore` calls
-# run on; `tokio-stream` turns a blob's chunks into a ByteStream write; `http`
-# names a method's path.
-tonic = { version = "0.12", default-features = false, features = ["channel", "prost"], optional = true }
-tokio = { version = "1", default-features = false, features = ["rt", "net", "time"], optional = true }
-tokio-stream = { version = "0.1", default-features = false, optional = true }
-http = { version = "1", optional = true }
-
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-# The slots a machine gives a build, as cargo hands them to a build script and
-# GNU make to a recipe: the actions of a tree run side by side on them
-# (`action::jobs`, docs/adr/0097). The client cargo itself is one with. Absent
-# from the WASM build, which materializes nothing.
-jobserver = "0.1.34"
 
 [build-dependencies]
 # The build script reads `src/generator_witness.rs` to embed the
@@ -132,18 +78,18 @@ sha2 = { workspace = true }
 default = [
     "xsd",
     "swift-reader",
+    "sce-gen-commands/default",
     "sce-gen-diagram/default",
-    "sce-gen-emit/default",
     "sce-gen-formal/default",
     "sce-gen-ttcn3/default",
 ]
-xsd = ["sce-gen-emit/xsd"]
-cli = ["clap", "object", "sce-codegen-build", "sce-gen-formal/cli"]
+xsd = ["sce-gen-commands/xsd"]
+cli = ["clap", "sce-gen-commands/cli", "sce-gen-formal/cli"]
 # The Swift output for every build of a product line (ADR 0057 §10).
-swift-reader = ["sce-gen-emit/swift-reader"]
+swift-reader = ["sce-gen-commands/swift-reader"]
 # The client of the fleet's REAPI action cache (`action::store::RemoteStore`)
 # and the commands that read it (`sce-codegen fleet-compare`).
-remote-cache = ["tonic", "tokio", "tokio-stream", "http"]
+remote-cache = ["sce-gen-commands/remote-cache"]
 
 # The C-callable lowering surface — see `crates/facade/ffi.rs`. It began as a
 # measurement probe; the owner's 2026-08-29 decision to link the frontend
@@ -219,6 +165,12 @@ quote = "1"
 minijinja = { version = "2", features = ["builtins", "loader"] }
 serde_yaml_ng = "0.9"
 sce-rust-regexp = { path = "../backends/rust/regexp", features = ["build"] }
+# What the tests hold an answer of a command to: the digest of the document it names, the evaluator
+# of a view and the client a build outside this repository runs the program by.
+sha2 = { workspace = true }
+toml = "0.8"
+sce-view-reference = { path = "../backends/rust/view-reference" }
+sce-codegen-build = { path = "../sce-codegen-build" }
 
 [lib]
 # The core has `src`, and every crate cut out of the generator a directory of `crates`.

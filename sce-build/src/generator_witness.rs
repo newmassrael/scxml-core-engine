@@ -16,11 +16,12 @@ use std::path::{Path, PathBuf};
 /// Individual files in the witness set, relative to the workspace root.
 ///
 /// `build.rs` is here because it *is* generator behaviour: it hands the
-/// compiler the name every record carries, so editing it changes emitted
+/// compiler the name the judges' records carry, so editing it changes emitted
 /// output without touching a single file under `src/`. The build script of the
 /// core, which reads the names the templates write, stands in `src` beside
 /// its manifest, as those of the other crates of the generator stand in
-/// `crates`: trees of [`WITNESS_TREES`].
+/// `crates`, the one that names what is generated among them: trees of
+/// [`WITNESS_TREES`].
 ///
 /// So are the manifests of the local packages the generator links (listed in
 /// [`WITNESS_TREES`] by their sources): the features a manifest declares
@@ -191,6 +192,78 @@ pub const WITNESS_TREES: &[&str] = &[
     "sce-codegen-build/src",
 ];
 
+/// What of the witness set one digest is taken over (docs/adr/0245, D5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scope {
+    /// All of it: the sources of the program `sce-codegen` with every command it
+    /// runs. `sce_build::PROGRAM_SOURCE_DIGEST` is of it, which `verify-generator`
+    /// answers by and what the judges write names.
+    Program,
+    /// The sources of the commands that generate, which `sce-gen-commands` is
+    /// compiled from: the whole but for [`BESIDE_THE_GENERATION`] and what the
+    /// judges compile in. `sce_build::GENERATOR_SOURCE_DIGEST` is of it, which a
+    /// generated file's records and the key of the action that writes it name, so
+    /// a change of a judge moves neither.
+    Generation,
+}
+
+/// The members of the witness set that only a crate standing on `sce-gen-commands`
+/// is compiled from: the package `sce-build` with the print diagram, the judges,
+/// the TTCN-3 export and the runtime's crates these run. Each is a member as the
+/// lists above name it, or a directory below one of [`WITNESS_TREES`]: a build
+/// script that includes this file reads what it names, and a wider name would give
+/// it a crate's tests and declarations for inputs. A crate named by neither this list nor a manifest of the
+/// generation is taken for one of the generation, whose digest then moves more
+/// often than it has to and never less
+/// (`the_digest_of_the_generation_is_of_what_its_commands_are_compiled_from`).
+pub const BESIDE_THE_GENERATION: &[&str] = &[
+    "sce-build/Cargo.toml",
+    "sce-build/build.rs",
+    "sce-build/crates/diagram",
+    "sce-build/crates/facade",
+    "sce-build/crates/formal",
+    "sce-build/crates/ttcn3",
+    "sce-build/crates/ttcn3-names",
+    "backends/rust/runtime/Cargo.toml",
+    "backends/rust/runtime/src",
+    "backends/rust/runtime/generated",
+    "backends/rust/contract-observer/Cargo.toml",
+    "backends/rust/contract-observer/src",
+    "backends/rust/forge-runtime/Cargo.toml",
+    "backends/rust/forge-runtime/src",
+    "backends/rust/crypto/Cargo.toml",
+    "backends/rust/crypto/src",
+    "backends/rust/session-store/Cargo.toml",
+    "backends/rust/session-store/src",
+];
+
+impl Scope {
+    /// Whether the member of the witness set at `relative`, its path from the
+    /// workspace root, is one of this scope.
+    ///
+    /// A file the core or the emitter compiles in is of the generation wherever it
+    /// stands: the core reads the names of the Rust runtime off a source of the
+    /// runtime's crate, which it does not link.
+    fn holds(self, relative: &Path) -> bool {
+        match self {
+            Scope::Program => true,
+            Scope::Generation => {
+                let named = WITNESS_FILES
+                    .iter()
+                    .find(|file| Path::new(file) == relative)
+                    .and_then(|file| Library::that_compiles_in(file));
+                match named {
+                    Some(Library::Core | Library::Emitter) => true,
+                    Some(Library::Judges) => false,
+                    None => !BESIDE_THE_GENERATION
+                        .iter()
+                        .any(|beside| relative.starts_with(beside)),
+                }
+            }
+        }
+    }
+}
+
 /// A library of the generator that compiles files of the checkout in beside its
 /// sources, each from the copy its own build script makes (docs/adr/0245, D7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -324,7 +397,8 @@ pub fn holds_generator_sources(workspace_root: &Path) -> bool {
 /// the template tree for the emitter (`sce-build/crates/emit/build.rs`).
 pub const OUT_DIR_TREE: &str = "tree";
 
-/// Value `sce_build::GENERATOR_SOURCE_DIGEST` carries when the build could
+/// Value `sce_build::GENERATOR_SOURCE_DIGEST` and
+/// `sce_build::PROGRAM_SOURCE_DIGEST` carry when the build could
 /// not read the witness set — a vendored crate or a release tarball with
 /// no workspace `Cargo.lock` beside it. Distinct from any real digest, so
 /// a consumer can tell "this binary cannot be checked" apart from "this
@@ -369,23 +443,25 @@ impl std::fmt::Display for WitnessError {
 
 impl std::error::Error for WitnessError {}
 
-/// Every file in the witness set, as paths under `workspace_root`, sorted.
+/// Every file in the witness set of `scope`, as paths under `workspace_root`,
+/// sorted.
 ///
-/// `sce-build/build.rs` turns this into one `cargo:rerun-if-changed` line per
-/// entry. Watching the set file-by-file is not optional: cargo watches a
+/// A build script that embeds a digest turns this into one
+/// `cargo:rerun-if-changed` line per entry (`embed_source_digest` of
+/// `build_support.rs`). Watching the set file-by-file is not optional: cargo watches a
 /// *directory* by its mtime, which moves when a file is added or removed
 /// and not when one is edited — so a directory watch would leave the
 /// embedded digest describing a tree that had since changed, and the check
 /// would then refuse a binary that was actually current.
-pub fn witness_paths(workspace_root: &Path) -> Result<Vec<PathBuf>, WitnessError> {
-    Ok(collect(workspace_root)?.into_keys().collect())
+pub fn witness_paths(workspace_root: &Path, scope: Scope) -> Result<Vec<PathBuf>, WitnessError> {
+    Ok(collect(workspace_root, scope)?.into_keys().collect())
 }
 
-/// Hex-encoded sha256 over the witness set's contents.
-pub fn digest_hex(workspace_root: &Path) -> Result<String, WitnessError> {
+/// Hex-encoded sha256 over the contents of the witness set of `scope`.
+pub fn digest_hex(workspace_root: &Path, scope: Scope) -> Result<String, WitnessError> {
     Ok(relative_digest_hex(
         workspace_root,
-        collect(workspace_root)?,
+        collect(workspace_root, scope)?,
     ))
 }
 
@@ -403,10 +479,10 @@ pub fn run_time_digest_hex(workspace_root: &Path) -> Result<String, WitnessError
     let tree = workspace_root.join(RUN_TIME_TREE);
     let mut entries = BTreeMap::new();
     let mut budget = MAX_DESCENTS;
-    walk(&tree, &tree, &mut entries, &mut budget)?;
-    entries.retain(|path, _| {
+    let is_template = |path: &Path| {
         path.extension().and_then(|e| e.to_str()) == Some(RUN_TIME_TEMPLATE_EXTENSION)
-    });
+    };
+    walk(&tree, &tree, &is_template, &mut entries, &mut budget)?;
     entries.extend(run_time_schemas(workspace_root)?);
     Ok(relative_digest_hex(workspace_root, entries))
 }
@@ -452,30 +528,46 @@ fn relative_digest_hex(workspace_root: &Path, entries: BTreeMap<PathBuf, [u8; 32
     hex_encode(&hash_btreemap(&relative))
 }
 
-/// Absolute path → content hash for every member of the set.
+/// Absolute path → content hash for every member of the set of `scope`. A file
+/// outside it is not read.
 ///
 /// Keyed by the on-disk path so [`witness_paths`] can hand cargo something
 /// it can watch; [`digest_hex`] re-keys by the workspace-relative path so
 /// the digest is a function of the tree and not of where it was checked
 /// out. A build machine holds this repository under a different prefix
 /// than the machine that authored the change, and the two must agree.
-fn collect(workspace_root: &Path) -> Result<BTreeMap<PathBuf, [u8; 32]>, WitnessError> {
+fn collect(
+    workspace_root: &Path,
+    scope: Scope,
+) -> Result<BTreeMap<PathBuf, [u8; 32]>, WitnessError> {
     let mut entries: BTreeMap<PathBuf, [u8; 32]> = BTreeMap::new();
     for file in WITNESS_FILES {
-        let path = workspace_root.join(file);
-        entries.insert(path.clone(), hash_file(&path)?);
+        if scope.holds(Path::new(file)) {
+            let path = workspace_root.join(file);
+            entries.insert(path.clone(), hash_file(&path)?);
+        }
     }
+    let of_scope = |path: &Path| {
+        path.strip_prefix(workspace_root)
+            .is_ok_and(|relative| scope.holds(relative))
+    };
     for tree in WITNESS_TREES {
+        if !scope.holds(Path::new(tree)) {
+            continue;
+        }
         let root = workspace_root.join(tree);
         let mut budget = MAX_DESCENTS;
-        walk(&root, &root, &mut entries, &mut budget)?;
+        walk(&root, &root, &of_scope, &mut entries, &mut budget)?;
     }
     Ok(entries)
 }
 
+/// Hash into `out` each file under `current`, a directory of `root`, that `takes`
+/// answers for.
 fn walk(
     root: &Path,
     current: &Path,
+    takes: &dyn Fn(&Path) -> bool,
     out: &mut BTreeMap<PathBuf, [u8; 32]>,
     budget: &mut usize,
 ) -> Result<(), WitnessError> {
@@ -500,8 +592,8 @@ fn walk(
             source,
         })?;
         if kind.is_dir() {
-            walk(root, &path, out, budget)?;
-        } else {
+            walk(root, &path, takes, out, budget)?;
+        } else if takes(&path) {
             let hash = hash_file(&path)?;
             out.insert(path, hash);
         }
@@ -610,10 +702,10 @@ mod tests {
     fn a_one_byte_source_edit_moves_the_digest() {
         let tmp = tempfile::tempdir().unwrap();
         fake_workspace(tmp.path());
-        let before = digest_hex(tmp.path()).unwrap();
+        let before = digest_hex(tmp.path(), Scope::Program).unwrap();
 
         fs::write(tmp.path().join("sce-build/src/forge/mod.rs"), b"// forgE\n").unwrap();
-        let after = digest_hex(tmp.path()).unwrap();
+        let after = digest_hex(tmp.path(), Scope::Program).unwrap();
 
         assert_ne!(
             before, after,
@@ -639,8 +731,8 @@ mod tests {
 
         assert_ne!(a.path(), b.path(), "the two checkouts must differ in path");
         assert_eq!(
-            digest_hex(a.path()).unwrap(),
-            digest_hex(b.path()).unwrap(),
+            digest_hex(a.path(), Scope::Program).unwrap(),
+            digest_hex(b.path(), Scope::Program).unwrap(),
             "the witness read the checkout location into the digest"
         );
     }
@@ -652,10 +744,10 @@ mod tests {
     fn removing_a_source_file_moves_the_digest() {
         let tmp = tempfile::tempdir().unwrap();
         fake_workspace(tmp.path());
-        let before = digest_hex(tmp.path()).unwrap();
+        let before = digest_hex(tmp.path(), Scope::Program).unwrap();
 
         fs::remove_file(tmp.path().join("sce-build/src/forge/mod.rs")).unwrap();
-        let after = digest_hex(tmp.path()).unwrap();
+        let after = digest_hex(tmp.path(), Scope::Program).unwrap();
 
         assert_ne!(before, after, "a deleted generator source left no trace");
     }
@@ -664,10 +756,10 @@ mod tests {
     fn adding_a_source_file_moves_the_digest() {
         let tmp = tempfile::tempdir().unwrap();
         fake_workspace(tmp.path());
-        let before = digest_hex(tmp.path()).unwrap();
+        let before = digest_hex(tmp.path(), Scope::Program).unwrap();
 
         fs::write(tmp.path().join("sce-build/src/forge/new.rs"), b"").unwrap();
-        let after = digest_hex(tmp.path()).unwrap();
+        let after = digest_hex(tmp.path(), Scope::Program).unwrap();
 
         assert_ne!(
             before, after,
@@ -690,13 +782,13 @@ mod tests {
         let templates = tmp.path().join("tools/codegen/templates");
         fs::create_dir_all(&templates).unwrap();
         fs::write(templates.join("state_machine.jinja2"), b"{{ a }}").unwrap();
-        let before = digest_hex(tmp.path()).unwrap();
+        let before = digest_hex(tmp.path(), Scope::Program).unwrap();
 
         fs::write(templates.join("state_machine.jinja2"), b"{{ b }}").unwrap();
 
         assert_eq!(
             before,
-            digest_hex(tmp.path()).unwrap(),
+            digest_hex(tmp.path(), Scope::Program).unwrap(),
             "a template edit demanded a generator rebuild it does not need"
         );
     }
@@ -849,7 +941,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         fake_workspace(tmp.path());
 
-        let watched = witness_paths(tmp.path()).unwrap();
+        let watched = witness_paths(tmp.path(), Scope::Program).unwrap();
         let mut expected: Vec<PathBuf> = WITNESS_FILES
             .iter()
             .copied()
@@ -870,19 +962,90 @@ mod tests {
         // Every watched path must move the digest when it changes —
         // the list is a claim about causation, not a directory listing.
         for path in &watched {
-            let before = digest_hex(tmp.path()).unwrap();
+            let before = digest_hex(tmp.path(), Scope::Program).unwrap();
             let original = fs::read(path).unwrap();
             let mut edited = original.clone();
             edited.push(b'!');
             fs::write(path, &edited).unwrap();
             assert_ne!(
                 before,
-                digest_hex(tmp.path()).unwrap(),
+                digest_hex(tmp.path(), Scope::Program).unwrap(),
                 "{} is watched but does not contribute to the digest",
                 path.display()
             );
             fs::write(path, &original).unwrap();
         }
+    }
+
+    /// A judge's source, the module it compiles in and the crate a trace is
+    /// checked by are the program's and none of the generation's; what the
+    /// generation is compiled from moves both, the runtime's source the core
+    /// reads names off among it.
+    #[test]
+    fn the_digest_of_the_generation_leaves_out_what_only_a_judge_is_made_of() {
+        let tmp = tempfile::tempdir().unwrap();
+        fake_workspace(tmp.path());
+        let write = |file: &str, text: &str| {
+            let path = tmp.path().join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, text).unwrap();
+        };
+        let digests = || {
+            [Scope::Program, Scope::Generation].map(|scope| digest_hex(tmp.path(), scope).unwrap())
+        };
+        for (file, of_the_generation) in [
+            ("sce-build/crates/commands/src/cli/mod.rs", true),
+            ("sce-build/crates/emit/src/lib.rs", true),
+            ("sce-build/crates/one_added_later/src/lib.rs", true),
+            ("sce-build/src/forge/mod.rs", true),
+            ("stdlib/time/a.scxml", true),
+            ("backends/rust/decimal/src/lib.rs", true),
+            ("backends/rust/runtime/src/policy.rs", true),
+            ("sce-codegen-build/src/lib.rs", true),
+            ("sce-build/build.rs", false),
+            ("sce-build/crates/facade/cli/formal.rs", false),
+            ("sce-build/crates/formal/src/lib.rs", false),
+            ("sce-build/crates/ttcn3-names/src/lib.rs", false),
+            ("backends/rust/runtime/src/lib.rs", false),
+            ("docs/formal/AppendixD.tla", false),
+            ("tools/formal/toolchain.json", false),
+        ] {
+            write(file, "// before\n");
+            let before = digests();
+            write(file, "// after\n");
+            let after = digests();
+            assert_ne!(before[0], after[0], "{file} left the program's digest");
+            assert_eq!(
+                before[1] != after[1],
+                of_the_generation,
+                "{file} and the generation's digest"
+            );
+            let listed = witness_paths(tmp.path(), Scope::Generation)
+                .unwrap()
+                .contains(&tmp.path().join(file));
+            assert_eq!(listed, of_the_generation, "{file} among what is watched");
+        }
+    }
+
+    /// What stands beside the generation is named as the witness names it, or as a
+    /// directory below one of its trees: a wider name is a directory of files the
+    /// digest is not of, which every reader of a build script takes for its input.
+    #[test]
+    fn what_stands_beside_the_generation_is_named_as_a_member_is() {
+        let wider: Vec<&str> = BESIDE_THE_GENERATION
+            .iter()
+            .filter(|beside| {
+                !WITNESS_FILES.contains(beside)
+                    && !WITNESS_TREES
+                        .iter()
+                        .any(|tree| Path::new(beside).starts_with(tree))
+            })
+            .copied()
+            .collect();
+        assert!(
+            wider.is_empty(),
+            "no member of the witness, and below none of its trees: {wider:?}"
+        );
     }
 
     /// A standard document is resolved from the copy embedded in the
@@ -892,13 +1055,13 @@ mod tests {
     fn editing_a_standard_document_moves_the_digest() {
         let tmp = tempfile::tempdir().unwrap();
         fake_workspace(tmp.path());
-        let before = digest_hex(tmp.path()).unwrap();
+        let before = digest_hex(tmp.path(), Scope::Program).unwrap();
 
         fs::write(tmp.path().join("stdlib/time/a.scxml"), b"<scxml />\n").unwrap();
 
         assert_ne!(
             before,
-            digest_hex(tmp.path()).unwrap(),
+            digest_hex(tmp.path(), Scope::Program).unwrap(),
             "an edited standard document left the witness unmoved"
         );
     }
@@ -909,7 +1072,8 @@ mod tests {
         fake_workspace(tmp.path());
         fs::remove_file(tmp.path().join("Cargo.lock")).unwrap();
 
-        let err = digest_hex(tmp.path()).expect_err("a vanished member must not fold to a digest");
+        let err = digest_hex(tmp.path(), Scope::Program)
+            .expect_err("a vanished member must not fold to a digest");
         assert!(
             err.to_string().contains("Cargo.lock"),
             "error names the set instead of the member: {err}"
@@ -939,12 +1103,13 @@ mod tests {
     #[test]
     fn this_repository_yields_a_digest() {
         let root = Path::new(crate::PACKAGE_DIR).join("..");
-        let digest = digest_hex(&root).expect("the workspace this crate lives in is the witness");
+        let digest = digest_hex(&root, Scope::Program)
+            .expect("the workspace this crate lives in is the witness");
         assert_eq!(digest.len(), 64, "digest is not a sha256 hex string");
         assert_ne!(digest, DIGEST_UNAVAILABLE);
         assert_eq!(
             digest,
-            digest_hex(&root).unwrap(),
+            digest_hex(&root, Scope::Program).unwrap(),
             "two reads of one unchanged tree disagreed"
         );
     }

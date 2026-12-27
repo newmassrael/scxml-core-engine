@@ -113,7 +113,7 @@
     "generator": {
       "type": "string",
       "pattern": "^([0-9a-f]{64}|unavailable)$",
-      "description": "Digest of the sources of the generator that listed the line, the value `sce-codegen --version` reports in parentheses, or `unavailable` on a build that could not read its sources: SCE_WIRE_CONTRACTS.md policy 1 makes pinning a specific commit the consumer's obligation while this surface is pre-release, and a key is kept and read apart from the run that listed it. The key holds the same digest as part of the judge's."
+      "description": "Digest of the sources of the generator that listed the line, the value `sce-codegen --version` reports on its `program` line, or `unavailable` on a build that could not read its sources: SCE_WIRE_CONTRACTS.md policy 1 makes pinning a specific commit the consumer's obligation while this surface is pre-release, and a key is kept and read apart from the run that listed it. The key holds the same digest as part of the judge's."
     }
   }
 }

@@ -17,11 +17,14 @@ _FEATURES = [
 ]
 
 # This package's members of the generator's witness
-# (sce-build/src/generator_witness.rs), which sce-build's build script reads.
+# (sce-build/src/generator_witness.rs), which the build scripts of sce-build and of its commands read.
 filegroup(
     name = "witness",
     srcs = glob(["**"]),
-    visibility = ["//sce-build:__pkg__"],
+    visibility = [
+        "//sce-build:__pkg__",
+        "//sce-build/crates/commands:__pkg__",
+    ],
 )
 
 # The build script compiles in the templates and the files a printer writes out,
@@ -63,7 +66,7 @@ rust_library(
     edition = "2021",
     version = "0.1.0",
     visibility = [
-        "//sce-build:__pkg__",
+        "//sce-build/crates/commands:__pkg__",
         "//sce-build/crates/diagram:__pkg__",
         "//sce-build/crates/formal:__pkg__",
         "//sce-build/crates/ttcn3:__pkg__",

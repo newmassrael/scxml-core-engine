@@ -46,7 +46,7 @@ mutation_tests -p sce-build -p sce-gen-core --features cli --lib --test host_pro
 # `mutation_compiled_targets` skips run-time files.
 mutation_targets sce-build/src/host_processor_analyzer.rs \
     sce-build/crates/emit/src/generator.rs \
-    sce-build/crates/facade/cli/mod.rs
+    sce-build/crates/commands/src/cli/mod.rs
 # The templates are the genuine run-time entries: codegen opens them while
 # generating, so they are read fresh on every run and no binary carries them.
 mutation_runtime_targets tools/codegen/templates/rust/actions/send.rs.jinja2 \
@@ -156,7 +156,7 @@ PY
 # check the pair instead of meeting the mismatch as a runtime error.
 
 mutation_case "the manifest does not report what was declared" <<'PY'
-edit("sce-build/crates/facade/cli/mod.rs",
+edit("sce-build/crates/commands/src/cli/mod.rs",
      """        report
             .host_processor_types
             .clone_from(&model.host_processor_types);""",
@@ -254,7 +254,7 @@ PY
 # declaration, so the route stopped conflicting and only `--forge` — a
 # document set with no `<send>` for a processor to serve — still does.
 mutation_case "check cannot be told about a declared processor" <<'PY'
-edit("sce-build/crates/facade/cli/mod.rs",
+edit("sce-build/crates/commands/src/cli/mod.rs",
      """    #[arg(
         long = "host-processor",
         value_name = "TYPE",
@@ -280,7 +280,7 @@ PY
 # closure of its imports through one preparation, which reads the lists from
 # the flags every such document is checked under.
 mutation_case "check accepts the declaration and never applies it" <<'PY'
-edit("sce-build/crates/facade/cli/mod.rs",
+edit("sce-build/crates/commands/src/cli/mod.rs",
      """                parent_template: as_child,
                 host_processor,
                 host_invoker,
@@ -292,7 +292,7 @@ edit("sce-build/crates/facade/cli/mod.rs",
 PY
 
 mutation_case "check does not publish what it was told" <<'PY'
-edit("sce-build/crates/facade/cli/mod.rs",
+edit("sce-build/crates/commands/src/cli/mod.rs",
      """            report
                 .host_processor_types
                 .clone_from(&model.host_processor_types);""",

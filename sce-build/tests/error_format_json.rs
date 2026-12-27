@@ -1866,6 +1866,91 @@ fn rejected_run_diagnostics_name_the_generator() {
     }
 }
 
+/// The program `--version` reports, on its `program` line.
+fn program_from_version() -> String {
+    let out = Command::new(sce_codegen_bin())
+        .arg("--version")
+        .output()
+        .expect("sce-codegen must be runnable");
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    text.lines()
+        .find_map(|line| line.strip_prefix("program "))
+        .unwrap_or_else(|| panic!("--version must carry a program line, got: {text}"))
+        .to_string()
+}
+
+/// `--version` names the program beside what generates, each by the digest the
+/// library carries. They are two digests of two sets, so a change of a judge
+/// moves the program's and leaves the one every generated file is named by.
+#[test]
+fn version_reports_the_programs_digest_beside_the_generations() {
+    assert_eq!(generator_from_version(), sce_build::GENERATOR_SOURCE_DIGEST);
+    assert_eq!(program_from_version(), sce_build::PROGRAM_SOURCE_DIGEST);
+    assert_ne!(
+        sce_build::GENERATOR_SOURCE_DIGEST,
+        sce_build::PROGRAM_SOURCE_DIGEST
+    );
+}
+
+/// A record names the sources that wrote it: that of a command that generates
+/// names what generates, and that of one standing on a generation the program,
+/// whose digest its own sources move.
+#[test]
+fn a_record_of_a_command_beside_the_generation_names_the_program() {
+    let dir = tempfile::tempdir().expect("scratch dir");
+    let none = dir.path().join("none");
+    let none = none.to_str().expect("a path of text");
+    for (args, writer) in [
+        (
+            vec!["check", none, "--language", "rust"],
+            sce_build::GENERATOR_SOURCE_DIGEST,
+        ),
+        (
+            vec!["verify-generator", "--root", none],
+            sce_build::PROGRAM_SOURCE_DIGEST,
+        ),
+    ] {
+        let (code, record) = single_record(dir.path(), &args);
+        assert_ne!(code, Some(0), "{args:?}");
+        assert_eq!(record["generator"], writer, "{args:?}: {record}");
+    }
+}
+
+/// The flags every command is offered and a judge's command has no use for are
+/// refused of it by name, as they are of a command that generates nothing: the
+/// commands of the program answer for the flags beside those of the generation.
+#[test]
+fn a_command_beside_the_generation_refuses_the_flags_of_a_generation() {
+    let dir = tempfile::tempdir().expect("scratch dir");
+    for (flags, said) in [
+        (vec!["--plan"], "--plan applies only to the commands"),
+        (
+            vec!["--reads", "reads.txt"],
+            "--reads applies only to the commands",
+        ),
+        (
+            vec!["--type-arg", "T=int32"],
+            "--type-arg names the instance of a generic document",
+        ),
+        (
+            vec!["--assert-unchanged"],
+            "--assert-unchanged applies only to the commands",
+        ),
+    ] {
+        let mut args = flags.clone();
+        args.push("verify-generator");
+        let (code, record) = single_record(dir.path(), &args);
+        assert_eq!(code, Some(20), "{args:?}: {record}");
+        assert_eq!(record["code"], "cli/usage", "{args:?}: {record}");
+        assert!(
+            record["message"]
+                .as_str()
+                .is_some_and(|text| text.contains(said)),
+            "{args:?}: {record}"
+        );
+    }
+}
+
 /// Run `sce-codegen` from `cwd` in JSON mode and return the exit code and
 /// the one record a single-fault input produces.
 fn single_record(cwd: &Path, args: &[&str]) -> (Option<i32>, serde_json::Value) {

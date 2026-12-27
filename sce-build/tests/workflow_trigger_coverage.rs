@@ -3439,7 +3439,7 @@ fn the_seams_lane_is_started_by_every_file_a_judgement_reads() {
     let root = repo_root();
     let manifest = root.join("docs/formal/seams.json");
     let units =
-        sce_build::formal::seams::units(sce_build::GENERATOR_SOURCE_DIGEST, &manifest, &root, &[])
+        sce_build::formal::seams::units(sce_build::PROGRAM_SOURCE_DIGEST, &manifest, &root, &[])
             .expect("the units of the seams manifest");
     let read: BTreeSet<&str> = units
         .iter()

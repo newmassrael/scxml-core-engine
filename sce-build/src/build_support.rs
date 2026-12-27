@@ -10,7 +10,7 @@
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
-use super::generator_witness::OUT_DIR_TREE;
+use super::generator_witness::{digest_hex, witness_paths, Scope, DIGEST_UNAVAILABLE, OUT_DIR_TREE};
 
 // Every instruction a script gives cargo, as it gave it. Cargo keeps them
 // in a file of its own build directory, whose place is cargo's to change (it
@@ -124,6 +124,43 @@ pub fn watch(path: &Path) {
         )
     });
     instruct(format!("cargo:rerun-if-changed={}", relative.display()));
+}
+
+/// Hand the compiler, as `variable`, the digest of the sources of `scope` in the
+/// checkout at `workspace` (`generator_witness.rs`), and watch each of them.
+///
+/// Absence is a supported build shape, not a failure: a vendored crate has
+/// no workspace `Cargo.lock` beside it, and refusing to compile there would
+/// break consumers to serve a check that only this repository's build
+/// system runs. The sentinel is a distinct value rather than a plausible
+/// digest, so `verify-generator` reports "cannot be checked" instead of
+/// reporting drift it never measured.
+pub fn embed_source_digest(workspace: &Path, scope: Scope, variable: &str) {
+    match digest_hex(workspace, scope) {
+        Ok(digest) => {
+            instruct(format!("cargo:rustc-env={variable}={digest}"));
+            // One watch per file. A watch on the directory would move only
+            // when a file is added or removed, leaving the embedded digest
+            // describing a tree that had since been edited — and a stale
+            // digest makes the check refuse a generator that is current,
+            // which is the failure the reverted mtime attempt shipped.
+            match witness_paths(workspace, scope) {
+                Ok(paths) => {
+                    for path in paths {
+                        watch(&path);
+                    }
+                }
+                Err(e) => panic!("witness digest succeeded but its path list did not: {e}"),
+            }
+        }
+        Err(e) => {
+            instruct(format!("cargo:rustc-env={variable}={DIGEST_UNAVAILABLE}"));
+            instruct(format!(
+                "cargo:warning={variable}: the generator's source witness is unavailable ({e}); \
+                 `sce-codegen verify-generator` cannot check a program built from this"
+            ));
+        }
+    }
 }
 
 /// Every `.<extension>` file of the tree at `tree_root`, a path from the root

@@ -1280,21 +1280,6 @@
           "kind": "implements"
         },
         {
-          "file": "sce-build/crates/facade/cli/mod.rs",
-          "symbol": "Commands",
-          "kind": "implements"
-        },
-        {
-          "file": "sce-build/crates/facade/cli/mod.rs",
-          "symbol": "cmd_list_fixtures",
-          "kind": "implements"
-        },
-        {
-          "file": "sce-build/crates/facade/cli/mod.rs",
-          "symbol": "ListFixturesArgs",
-          "kind": "implements"
-        },
-        {
           "file": "sce-build/src/forge/unit_names.rs",
           "symbol": "insert_c_codec_symbols",
           "kind": "implements"
@@ -1662,6 +1647,21 @@
         {
           "file": "sce-forge-goldens/tests/forge_goldens.rs",
           "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/commands/src/cli/mod.rs",
+          "symbol": "Commands",
+          "kind": "implements"
+        },
+        {
+          "file": "sce-build/crates/commands/src/cli/mod.rs",
+          "symbol": "cmd_list_fixtures",
+          "kind": "implements"
+        },
+        {
+          "file": "sce-build/crates/commands/src/cli/mod.rs",
+          "symbol": "ListFixturesArgs",
+          "kind": "implements"
         }
       ]
     },
@@ -2119,11 +2119,6 @@
           "kind": "references"
         },
         {
-          "file": "sce-build/crates/facade/cli/mod.rs",
-          "symbol": "Commands",
-          "kind": "implements"
-        },
-        {
           "file": "sce-build/src/forge/diagnostic_records.rs",
           "symbol": "non_overlap_class",
           "kind": "implements"
@@ -2231,6 +2226,11 @@
         {
           "file": "sce-build/crates/emit/src/lib.rs",
           "symbol": "compile_document_set",
+          "kind": "implements"
+        },
+        {
+          "file": "sce-build/crates/commands/src/cli/mod.rs",
+          "symbol": "Commands",
           "kind": "implements"
         }
       ]
@@ -2841,16 +2841,6 @@
           "kind": "references"
         },
         {
-          "file": "sce-build/crates/facade/cli/mod.rs",
-          "symbol": "GenerateArgs",
-          "kind": "implements"
-        },
-        {
-          "file": "sce-build/crates/facade/cli/mod.rs",
-          "symbol": "OrchestrateArgs",
-          "kind": "references"
-        },
-        {
           "file": "sce-build/src/forge/algorithm_types.rs",
           "symbol": "type_ctx",
           "kind": "implements"
@@ -2872,6 +2862,16 @@
         },
         {
           "file": "sce-forge-goldens/tests/forge_goldens.rs",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/commands/src/cli/mod.rs",
+          "symbol": "GenerateArgs",
+          "kind": "implements"
+        },
+        {
+          "file": "sce-build/crates/commands/src/cli/mod.rs",
+          "symbol": "OrchestrateArgs",
           "kind": "references"
         }
       ]
@@ -3527,16 +3527,6 @@
           "kind": "references"
         },
         {
-          "file": "sce-build/crates/facade/cli/mod.rs",
-          "symbol": "GenerateArgs",
-          "kind": "implements"
-        },
-        {
-          "file": "sce-build/crates/facade/cli/mod.rs",
-          "symbol": "cmd_generate",
-          "kind": "implements"
-        },
-        {
           "file": "sce-build/crates/emit/src/generator.rs",
           "symbol": "StatechartCodegenOptions",
           "kind": "implements"
@@ -3559,6 +3549,16 @@
         {
           "file": "sce-build/crates/emit/src/lib.rs",
           "symbol": "populate_event_queue_capacity_from_deploy",
+          "kind": "implements"
+        },
+        {
+          "file": "sce-build/crates/commands/src/cli/mod.rs",
+          "symbol": "GenerateArgs",
+          "kind": "implements"
+        },
+        {
+          "file": "sce-build/crates/commands/src/cli/mod.rs",
+          "symbol": "cmd_generate",
           "kind": "implements"
         }
       ]
@@ -3638,11 +3638,6 @@
           "kind": "implements"
         },
         {
-          "file": "sce-build/crates/facade/cli/mod.rs",
-          "symbol": "cmd_list_fixtures",
-          "kind": "implements"
-        },
-        {
           "file": "sce-build/src/platform_class.rs",
           "kind": "references"
         },
@@ -3698,6 +3693,11 @@
         {
           "file": "sce-forge-goldens/tests/forge_goldens.rs",
           "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/commands/src/cli/mod.rs",
+          "symbol": "cmd_list_fixtures",
+          "kind": "implements"
         }
       ]
     },
@@ -3959,26 +3959,6 @@
           "kind": "implements"
         },
         {
-          "file": "sce-build/crates/facade/cli/mod.rs",
-          "symbol": "Commands",
-          "kind": "implements"
-        },
-        {
-          "file": "sce-build/crates/facade/cli/mod.rs",
-          "symbol": "cmd_orchestrate",
-          "kind": "implements"
-        },
-        {
-          "file": "sce-build/crates/facade/cli/mod.rs",
-          "symbol": "OrchestrateArgs",
-          "kind": "references"
-        },
-        {
-          "file": "sce-build/crates/facade/cli/mod.rs",
-          "symbol": "cmd_check_document_set",
-          "kind": "implements"
-        },
-        {
           "file": "sce-build/src/platform_class.rs",
           "kind": "references"
         },
@@ -4150,6 +4130,26 @@
         {
           "file": "sce-build/crates/emit/src/mesh/error.rs",
           "symbol": "mesh_golden_entries",
+          "kind": "implements"
+        },
+        {
+          "file": "sce-build/crates/commands/src/cli/mod.rs",
+          "symbol": "Commands",
+          "kind": "implements"
+        },
+        {
+          "file": "sce-build/crates/commands/src/cli/mod.rs",
+          "symbol": "cmd_orchestrate",
+          "kind": "implements"
+        },
+        {
+          "file": "sce-build/crates/commands/src/cli/mod.rs",
+          "symbol": "OrchestrateArgs",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/commands/src/cli/mod.rs",
+          "symbol": "cmd_check_document_set",
           "kind": "implements"
         }
       ]
@@ -4631,26 +4631,6 @@
           "kind": "implements"
         },
         {
-          "file": "sce-build/crates/facade/cli/mod.rs",
-          "symbol": "Commands",
-          "kind": "implements"
-        },
-        {
-          "file": "sce-build/crates/facade/cli/mod.rs",
-          "symbol": "cmd_orchestrate",
-          "kind": "implements"
-        },
-        {
-          "file": "sce-build/crates/facade/cli/mod.rs",
-          "symbol": "OrchestrateArgs",
-          "kind": "references"
-        },
-        {
-          "file": "sce-build/crates/facade/cli/mod.rs",
-          "symbol": "cmd_check_document_set",
-          "kind": "implements"
-        },
-        {
           "file": "sce-build/src/compile_options.rs",
           "symbol": "ForgeCompileOptions",
           "kind": "implements"
@@ -4734,6 +4714,26 @@
           "file": "sce-build/crates/emit/src/mesh/deploy.rs",
           "symbol": "validate_partitions_schema",
           "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/commands/src/cli/mod.rs",
+          "symbol": "Commands",
+          "kind": "implements"
+        },
+        {
+          "file": "sce-build/crates/commands/src/cli/mod.rs",
+          "symbol": "cmd_orchestrate",
+          "kind": "implements"
+        },
+        {
+          "file": "sce-build/crates/commands/src/cli/mod.rs",
+          "symbol": "OrchestrateArgs",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/commands/src/cli/mod.rs",
+          "symbol": "cmd_check_document_set",
+          "kind": "implements"
         }
       ]
     },
@@ -5150,41 +5150,6 @@
           "kind": "references"
         },
         {
-          "file": "sce-build/crates/facade/cli/mod.rs",
-          "symbol": "Commands",
-          "kind": "implements"
-        },
-        {
-          "file": "sce-build/crates/facade/cli/mod.rs",
-          "symbol": "cmd_generate",
-          "kind": "implements"
-        },
-        {
-          "file": "sce-build/crates/facade/cli/mod.rs",
-          "symbol": "finalize",
-          "kind": "implements"
-        },
-        {
-          "file": "sce-build/crates/facade/cli/mod.rs",
-          "symbol": "generate_w3c_unified",
-          "kind": "implements"
-        },
-        {
-          "file": "sce-build/crates/facade/cli/mod.rs",
-          "symbol": "post_write_parent",
-          "kind": "implements"
-        },
-        {
-          "file": "sce-build/crates/facade/cli/mod.rs",
-          "symbol": "SymbolAccumulator",
-          "kind": "implements"
-        },
-        {
-          "file": "sce-build/crates/facade/cli/mod.rs",
-          "symbol": "check_one_document",
-          "kind": "implements"
-        },
-        {
           "file": "sce-build/src/forge/diagnostic_records.rs",
           "symbol": "non_overlap_class",
           "kind": "implements"
@@ -5235,6 +5200,41 @@
         {
           "file": "sce-build/crates/emit/src/lib.rs",
           "symbol": "judge_statechart",
+          "kind": "implements"
+        },
+        {
+          "file": "sce-build/crates/commands/src/cli/mod.rs",
+          "symbol": "Commands",
+          "kind": "implements"
+        },
+        {
+          "file": "sce-build/crates/commands/src/cli/mod.rs",
+          "symbol": "cmd_generate",
+          "kind": "implements"
+        },
+        {
+          "file": "sce-build/crates/commands/src/cli/mod.rs",
+          "symbol": "finalize",
+          "kind": "implements"
+        },
+        {
+          "file": "sce-build/crates/commands/src/cli/mod.rs",
+          "symbol": "generate_w3c_unified",
+          "kind": "implements"
+        },
+        {
+          "file": "sce-build/crates/commands/src/cli/mod.rs",
+          "symbol": "post_write_parent",
+          "kind": "implements"
+        },
+        {
+          "file": "sce-build/crates/commands/src/cli/mod.rs",
+          "symbol": "SymbolAccumulator",
+          "kind": "implements"
+        },
+        {
+          "file": "sce-build/crates/commands/src/cli/mod.rs",
+          "symbol": "check_one_document",
           "kind": "implements"
         }
       ]
@@ -5750,10 +5750,6 @@
           "kind": "references"
         },
         {
-          "file": "sce-build/crates/facade/cli/mod.rs",
-          "kind": "references"
-        },
-        {
           "file": "sce-build/src/compile_options.rs",
           "kind": "references"
         },
@@ -5783,6 +5779,10 @@
         },
         {
           "file": "sce-build/crates/emit/src/mesh/deploy.rs",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/commands/src/cli/mod.rs",
           "kind": "references"
         }
       ]
@@ -6094,10 +6094,6 @@
           "kind": "implements"
         },
         {
-          "file": "sce-build/crates/facade/cli/mod.rs",
-          "kind": "references"
-        },
-        {
           "file": "sce-build/crates/emit/src/broadcast_history.rs",
           "kind": "implements"
         },
@@ -6111,6 +6107,10 @@
         },
         {
           "file": "sce-build/crates/emit/src/lib.rs",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/commands/src/cli/mod.rs",
           "kind": "references"
         }
       ]
@@ -6349,81 +6349,6 @@
           "kind": "references"
         },
         {
-          "file": "sce-build/crates/facade/cli/mod.rs",
-          "symbol": "Cli",
-          "kind": "implements"
-        },
-        {
-          "file": "sce-build/crates/facade/cli/mod.rs",
-          "symbol": "Commands",
-          "kind": "implements"
-        },
-        {
-          "file": "sce-build/crates/facade/cli/mod.rs",
-          "symbol": "GenerateArgs",
-          "kind": "implements"
-        },
-        {
-          "file": "sce-build/crates/facade/cli/mod.rs",
-          "symbol": "cmd_generate",
-          "kind": "implements"
-        },
-        {
-          "file": "sce-build/crates/facade/cli/mod.rs",
-          "symbol": "cmd_generate_conformance",
-          "kind": "implements"
-        },
-        {
-          "file": "sce-build/crates/facade/cli/mod.rs",
-          "symbol": "cmd_orchestrate",
-          "kind": "implements"
-        },
-        {
-          "file": "sce-build/crates/facade/cli/mod.rs",
-          "symbol": "finalize",
-          "kind": "implements"
-        },
-        {
-          "file": "sce-build/crates/facade/cli/mod.rs",
-          "symbol": "generate_w3c_unified",
-          "kind": "implements"
-        },
-        {
-          "file": "sce-build/crates/facade/cli/mod.rs",
-          "symbol": "post_write_parent",
-          "kind": "implements"
-        },
-        {
-          "file": "sce-build/crates/facade/cli/mod.rs",
-          "symbol": "process_child",
-          "kind": "implements"
-        },
-        {
-          "file": "sce-build/crates/facade/cli/mod.rs",
-          "symbol": "SymbolAccumulator",
-          "kind": "implements"
-        },
-        {
-          "file": "sce-build/crates/facade/cli/mod.rs",
-          "symbol": "apply_drift_header",
-          "kind": "implements"
-        },
-        {
-          "file": "sce-build/crates/facade/cli/mod.rs",
-          "symbol": "drift_hash_failure",
-          "kind": "implements"
-        },
-        {
-          "file": "sce-build/crates/facade/cli/mod.rs",
-          "symbol": "locate_workspace_root",
-          "kind": "implements"
-        },
-        {
-          "file": "sce-build/crates/facade/cli/mod.rs",
-          "symbol": "write_drift_aware",
-          "kind": "implements"
-        },
-        {
           "file": "sce-build/src/forge/diagnostic_records.rs",
           "symbol": "non_overlap_class",
           "kind": "implements"
@@ -6439,6 +6364,81 @@
         {
           "file": "sce-build/crates/facade/cli/ttcn3.rs",
           "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/commands/src/cli/mod.rs",
+          "symbol": "Cli",
+          "kind": "implements"
+        },
+        {
+          "file": "sce-build/crates/commands/src/cli/mod.rs",
+          "symbol": "Commands",
+          "kind": "implements"
+        },
+        {
+          "file": "sce-build/crates/commands/src/cli/mod.rs",
+          "symbol": "GenerateArgs",
+          "kind": "implements"
+        },
+        {
+          "file": "sce-build/crates/commands/src/cli/mod.rs",
+          "symbol": "cmd_generate",
+          "kind": "implements"
+        },
+        {
+          "file": "sce-build/crates/commands/src/cli/mod.rs",
+          "symbol": "cmd_generate_conformance",
+          "kind": "implements"
+        },
+        {
+          "file": "sce-build/crates/commands/src/cli/mod.rs",
+          "symbol": "cmd_orchestrate",
+          "kind": "implements"
+        },
+        {
+          "file": "sce-build/crates/commands/src/cli/mod.rs",
+          "symbol": "finalize",
+          "kind": "implements"
+        },
+        {
+          "file": "sce-build/crates/commands/src/cli/mod.rs",
+          "symbol": "generate_w3c_unified",
+          "kind": "implements"
+        },
+        {
+          "file": "sce-build/crates/commands/src/cli/mod.rs",
+          "symbol": "post_write_parent",
+          "kind": "implements"
+        },
+        {
+          "file": "sce-build/crates/commands/src/cli/mod.rs",
+          "symbol": "process_child",
+          "kind": "implements"
+        },
+        {
+          "file": "sce-build/crates/commands/src/cli/mod.rs",
+          "symbol": "SymbolAccumulator",
+          "kind": "implements"
+        },
+        {
+          "file": "sce-build/crates/commands/src/cli/mod.rs",
+          "symbol": "apply_drift_header",
+          "kind": "implements"
+        },
+        {
+          "file": "sce-build/crates/commands/src/cli/mod.rs",
+          "symbol": "drift_hash_failure",
+          "kind": "implements"
+        },
+        {
+          "file": "sce-build/crates/commands/src/cli/mod.rs",
+          "symbol": "locate_workspace_root",
+          "kind": "implements"
+        },
+        {
+          "file": "sce-build/crates/commands/src/cli/mod.rs",
+          "symbol": "write_drift_aware",
+          "kind": "implements"
         }
       ]
     },
@@ -10742,6 +10742,252 @@
       "target_kind": "section",
       "target_id": "synth-5-B",
       "reason": "the comparing cases became rows of sce-forge-goldens and the function is gone"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-B",
+      "reason": "The commands that generate moved into the package sce-gen-commands with the file (docs/adr/0245)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-B",
+      "reason": "The commands that generate moved into the package sce-gen-commands with the file (docs/adr/0245)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-B",
+      "reason": "The commands that generate moved into the package sce-gen-commands with the file (docs/adr/0245)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-D",
+      "reason": "The commands that generate moved into the package sce-gen-commands with the file (docs/adr/0245)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-F",
+      "reason": "The commands that generate moved into the package sce-gen-commands with the file (docs/adr/0245)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-F",
+      "reason": "The commands that generate moved into the package sce-gen-commands with the file (docs/adr/0245)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-J-2",
+      "reason": "The commands that generate moved into the package sce-gen-commands with the file (docs/adr/0245)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-J-2",
+      "reason": "The commands that generate moved into the package sce-gen-commands with the file (docs/adr/0245)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-J-4",
+      "reason": "The commands that generate moved into the package sce-gen-commands with the file (docs/adr/0245)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-K",
+      "reason": "The commands that generate moved into the package sce-gen-commands with the file (docs/adr/0245)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-K",
+      "reason": "The commands that generate moved into the package sce-gen-commands with the file (docs/adr/0245)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-K",
+      "reason": "The commands that generate moved into the package sce-gen-commands with the file (docs/adr/0245)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-K",
+      "reason": "The commands that generate moved into the package sce-gen-commands with the file (docs/adr/0245)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-M",
+      "reason": "The commands that generate moved into the package sce-gen-commands with the file (docs/adr/0245)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-M",
+      "reason": "The commands that generate moved into the package sce-gen-commands with the file (docs/adr/0245)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-M",
+      "reason": "The commands that generate moved into the package sce-gen-commands with the file (docs/adr/0245)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-M",
+      "reason": "The commands that generate moved into the package sce-gen-commands with the file (docs/adr/0245)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-O",
+      "reason": "The commands that generate moved into the package sce-gen-commands with the file (docs/adr/0245)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-O",
+      "reason": "The commands that generate moved into the package sce-gen-commands with the file (docs/adr/0245)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-O",
+      "reason": "The commands that generate moved into the package sce-gen-commands with the file (docs/adr/0245)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-O",
+      "reason": "The commands that generate moved into the package sce-gen-commands with the file (docs/adr/0245)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-O",
+      "reason": "The commands that generate moved into the package sce-gen-commands with the file (docs/adr/0245)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-O",
+      "reason": "The commands that generate moved into the package sce-gen-commands with the file (docs/adr/0245)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-O",
+      "reason": "The commands that generate moved into the package sce-gen-commands with the file (docs/adr/0245)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-P",
+      "reason": "The commands that generate moved into the package sce-gen-commands with the file (docs/adr/0245)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-S",
+      "reason": "The commands that generate moved into the package sce-gen-commands with the file (docs/adr/0245)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-6.2.6",
+      "reason": "The commands that generate moved into the package sce-gen-commands with the file (docs/adr/0245)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-6.2.6",
+      "reason": "The commands that generate moved into the package sce-gen-commands with the file (docs/adr/0245)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-6.2.6",
+      "reason": "The commands that generate moved into the package sce-gen-commands with the file (docs/adr/0245)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-6.2.6",
+      "reason": "The commands that generate moved into the package sce-gen-commands with the file (docs/adr/0245)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-6.2.6",
+      "reason": "The commands that generate moved into the package sce-gen-commands with the file (docs/adr/0245)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-6.2.6",
+      "reason": "The commands that generate moved into the package sce-gen-commands with the file (docs/adr/0245)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-6.2.6",
+      "reason": "The commands that generate moved into the package sce-gen-commands with the file (docs/adr/0245)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-6.2.6",
+      "reason": "The commands that generate moved into the package sce-gen-commands with the file (docs/adr/0245)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-6.2.6",
+      "reason": "The commands that generate moved into the package sce-gen-commands with the file (docs/adr/0245)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-6.2.6",
+      "reason": "The commands that generate moved into the package sce-gen-commands with the file (docs/adr/0245)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-6.2.6",
+      "reason": "The commands that generate moved into the package sce-gen-commands with the file (docs/adr/0245)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-6.2.6",
+      "reason": "The commands that generate moved into the package sce-gen-commands with the file (docs/adr/0245)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-6.2.6",
+      "reason": "The commands that generate moved into the package sce-gen-commands with the file (docs/adr/0245)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-6.2.6",
+      "reason": "The commands that generate moved into the package sce-gen-commands with the file (docs/adr/0245)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-6.2.6",
+      "reason": "The commands that generate moved into the package sce-gen-commands with the file (docs/adr/0245)"
     }
   ],
   "frames": {},
