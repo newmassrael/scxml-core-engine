@@ -19215,6 +19215,28 @@ enum FormalCommand {
         /// is listed and judges nothing.
         #[arg(long, conflicts_with_all = ["list", "list_units"])]
         refuse_premises: bool,
+        /// Write the manifest of one implementation alone, named as
+        /// `--list-units` names it, and judge nothing (docs/adr/0238, order step
+        /// 4): what a build gives the run that proves that body, so an edit of
+        /// another entry is no input of it. The tree is not read.
+        #[arg(
+            long,
+            value_name = "UNIT",
+            conflicts_with_all = ["list", "list_units", "refuse_premises", "apart", "tools", "crates"]
+        )]
+        alone: Option<String>,
+        /// Judge the declaration and its premises alone: the implementation of
+        /// this name, as `--list-units` names it, is judged by a run of its own
+        /// over what `--alone` writes. Given once for each implementation of the
+        /// manifest; one left out, or a name of none, is `formal/declaration`.
+        /// No tool is admitted, and no file a body is built from is read but
+        /// those the declaration's unit names.
+        #[arg(
+            long,
+            value_name = "UNIT",
+            conflicts_with_all = ["list", "list_units", "tools", "crates"]
+        )]
+        apart: Vec<String>,
         /// The directory of the tools the run declares as its inputs
         /// (docs/adr/0238, D3), laid out as the account's `~/.local` is:
         /// `kani/<version>`, `verus/<version>` and `cbmc/<version>` as the
@@ -20278,11 +20300,18 @@ fn cmd_formal(judge: FormalCommand) {
             list_units,
             memory,
             refuse_premises,
+            alone,
+            apart,
             tools,
             crates,
         } => {
             use crate::formal::{seams, tlaps};
-            if list {
+            if let Some(unit) = alone {
+                match seams::alone(&manifest, &unit) {
+                    Ok(text) => out_line(&text),
+                    Err(err) => leave(err),
+                }
+            } else if list {
                 match seams::list(&manifest, &root) {
                     Ok(lines) => {
                         for line in &lines {
@@ -20308,6 +20337,7 @@ fn cmd_formal(judge: FormalCommand) {
                     .megabytes,
                     include_dirs: &include_dir,
                     refuse_premises,
+                    apart: &apart,
                     tools: tools.as_deref(),
                     crates: crates.as_deref(),
                 };

@@ -169,11 +169,22 @@ fn files_under(
     Ok(())
 }
 
-/// Whether the directory `dir`, a path from the root, is there and holds a file:
-/// one that holds none is no directory of a tree that is its files alone.
-pub fn holds_a_file(root: &Path, dir: &str) -> bool {
+/// Every file of the directory a C11 body's headers are searched in, which its
+/// manifest names `dir` and which must hold one: a directory that holds none is no
+/// directory of a tree that is its files alone.
+fn searched(root: &Path, dir: &str) -> Result<BTreeSet<String>, String> {
+    let named = inside(dir)?;
+    if !root.join(&named).is_dir() {
+        return Err(format!("{dir} of include: no such directory"));
+    }
     let mut files = BTreeSet::new();
-    files_under(root, dir, &|_| false, &mut Vec::new(), &mut files).is_ok() && !files.is_empty()
+    files_under(root, &named, &|_| false, &mut Vec::new(), &mut files)?;
+    if files.is_empty() {
+        return Err(format!(
+            "{dir} of include: holds no file, so no header is found there"
+        ));
+    }
+    Ok(files)
 }
 
 /// Every seam document of the tree at `root`: each `.scxml` file of it whose start
@@ -353,12 +364,10 @@ impl<'a> Tree<'a> {
                 for path in sources.iter().chain([&implementation.interface]) {
                     names.insert(inside(path)?);
                 }
-                let mut dirs = BTreeSet::from([above(&file).unwrap_or_default().to_string()]);
+                let own = above(&file).unwrap_or_default();
+                files_under(self.root, own, &|_| false, &mut Vec::new(), &mut names)?;
                 for dir in include {
-                    dirs.insert(inside(dir)?);
-                }
-                for dir in &dirs {
-                    files_under(self.root, dir, &|_| false, &mut Vec::new(), &mut names)?;
+                    names.extend(searched(self.root, dir)?);
                 }
             }
         }

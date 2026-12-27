@@ -1433,6 +1433,22 @@ every platform, since cargo reads the manifest of each. The lock is one of the u
 body that takes one in a tree with no lock is `formal/declaration`, since nothing says what it is built from; one that
 cargo's configuration takes from a directory of the tree is among the unit's files instead.
 
+**Each body in a run of its own.** A build proves again only the body that moved where each is a run of its own
+(docs/adr/0238, order step 4):
+
+```sh
+sce-codegen formal seams --manifest seams.json --alone '<unit>' > one.json
+sce-codegen formal seams --manifest one.json --root <tree>
+sce-codegen formal seams --manifest seams.json --root <tree> --refuse-premises --apart '<unit>' --apart '<unit>'
+```
+
+A unit is named as `--list-units` names it. `--alone` writes the manifest of that one implementation and judges nothing:
+its entry with the version, as a text that an edit of another entry, or of how the manifest is spelled, leaves as it is.
+The run over it reads the files of that unit and proves that body. `--apart`, given for every implementation of the
+manifest, judges the declaration and the premises alone: it needs no tool, and reads the files the declaration's unit
+names. An implementation it is not given, which no run would then judge, and a name of none are `formal/declaration`.
+The premise of a C11 body is judged there; the run of the body alone lists it.
+
 For each implementation the judge reaches these verdicts, printing each as it is reached ("Amended in order step 3",
 item 9; "Amended in order step 4", item 7; "Amended in order step 7", item 6):
 

@@ -4300,6 +4300,92 @@ fn an_input_a_run_does_not_declare_is_named_and_nothing_is_judged() {
     }
 }
 
+/// docs/adr/0238, order step 4: a build judges each body in a run of its own, given
+/// the manifest `--alone` writes, and what is left of the manifest in one more
+/// (`--apart`). Over a tree of two bodies, the one judged alone is proved with
+/// nothing of the other's there, and the run of the rest needs no tool and no file of
+/// the crate but those the declaration names. Turns red if the run of one body reads
+/// the other's, reaches no verdict, or judges both.
+#[test]
+#[cfg(target_os = "linux")]
+fn a_body_is_judged_alone_and_the_declaration_apart_from_it() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let dir = dir.path();
+    a_tree_of_declared_inputs(dir);
+    let tools = dir.join("tools");
+    stand_ins(&tools, &dir.join("seen"));
+    let tree = dir.join("tree");
+    let other = std::fs::read_to_string(tree.join("bodies/src/measure_bodies.rs")).expect("read");
+    put(&tree, "bodies/src/other_bodies.rs", &other);
+    declare(
+        &tree,
+        &[serde_json::json!({
+            "seam": "documents/measure.scxml",
+            "lane": "rust",
+            "crate": "bodies",
+            "type": "Ruler",
+            "file": "bodies/src/other_bodies.rs",
+            "interface": "crate::generated::measure",
+            "mutants": [{
+                "breaks": "a span is measured from the higher mark down, below zero",
+                "from": "        high - low\n",
+                "to": "        low - high\n"
+            }]
+        })],
+    );
+    let missing = dir.join("no-tools");
+    let units = [
+        "rust/bodies/src/measure_bodies.rs [Ruler]",
+        "rust/bodies/src/other_bodies.rs [Ruler]",
+    ];
+    let of_the_rest = |more: &[&str]| {
+        let mut args = vec!["seams", "--manifest"];
+        let manifest = tree.join("seams.json");
+        args.extend([shown(&manifest), "--root", shown(&tree)]);
+        args.extend(more);
+        formal(&args, &missing)
+    };
+
+    let (status, alone, record) = of_the_rest(&["--alone", units[0]]);
+    assert_eq!(status, Some(0), "{record:?}");
+    let (status, stdout, record) = of_the_rest(&["--apart", units[0], "--apart", units[1]]);
+    assert_eq!(status, Some(0), "{record:?}");
+    assert_eq!(
+        stdout.trim_end(),
+        "the declaration holds; 2 implementation(s) are judged apart"
+    );
+    let (status, _, record) = of_the_rest(&["--apart", units[0]]);
+    assert_eq!(status, Some(1), "{record:?}");
+    let record = record.expect("a diagnostic record");
+    assert_eq!(record["code"], "formal/declaration", "{record}");
+    assert!(
+        record["message"]
+            .as_str()
+            .is_some_and(|message| message.contains(&format!("{}: no run judges it", units[1]))),
+        "{record}"
+    );
+    let (status, _, record) = of_the_rest(&["--alone", units[0], "--apart", units[1]]);
+    assert_eq!(status, Some(20), "{record:?}");
+
+    put(&tree, "seams.json", &alone);
+    std::fs::remove_file(tree.join("bodies/src/other_bodies.rs")).expect("removed");
+    let (status, stdout, stderr, reached) =
+        judged_with_declared_inputs(dir, &tools, &["--crates", "crates"]);
+    assert_eq!(reached, "", "no tool of the caller's is run: {stderr}");
+    assert_eq!(status, Some(0), "{stdout}{stderr}");
+    assert_eq!(
+        stdout
+            .matches("ok   Ruler of documents/measure.scxml: complete")
+            .count(),
+        1,
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("every implementation is as declared"),
+        "{stdout}"
+    );
+}
+
 /// docs/adr/0146, D3: `sce-codegen formal install`, by the installer, the procedures
 /// and the pins it carries, under a home that holds no tool. A build machine's tool
 /// store runs the procedures alone, so no machine of a landing walks this road. No

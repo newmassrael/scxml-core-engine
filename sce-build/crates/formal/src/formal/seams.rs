@@ -343,6 +343,12 @@ pub struct Options<'a> {
     /// docs/adr/0238, D3): the policy of a deployment's build. Without it each
     /// such premise is listed and judges nothing.
     pub refuse_premises: bool,
+    /// The implementations other runs judge, each alone ([`alone`]), by the names
+    /// `--list-units` gives them. Where any is named the run judges the
+    /// declaration and its premises and no body, so it admits no tool, and it
+    /// refuses the names unless they are the manifest's implementations, each and
+    /// no other. None named is a run that judges every body itself.
+    pub apart: &'a [String],
     /// The directory of the tools the run declares as its inputs; None for the
     /// account's ([`Tools`]).
     pub tools: Option<&'a Path>,
@@ -826,17 +832,12 @@ impl Declaration<'_> {
                             ));
                             continue;
                         };
-                        let held = if key == "sources" {
-                            path.ends_with(".c") && crate::confine::exists(&root.join(path))
-                        } else {
-                            root.join(path).is_dir()
-                        };
-                        if !held {
+                        // What a directory holds is what the body is built from, and
+                        // its account's to read (`inputs`).
+                        if key == "sources"
+                            && !(path.ends_with(".c") && crate::confine::exists(&root.join(path)))
+                        {
                             problems.push(format!("{name}: {path} of {key}: no such {what}"));
-                        } else if key == "include" && !inputs::holds_a_file(root, path) {
-                            problems.push(format!(
-                                "{name}: {path} of include: holds no file, so no header is found there"
-                            ));
                         }
                         if !named.insert(path.to_string()) {
                             problems.push(format!("{name}: {path} is named twice"));
@@ -1071,13 +1072,23 @@ struct Judged {
     account: Account,
 }
 
+/// One implementation as the declaration alone has it: a [`Judged`] before
+/// what its body is built from is read.
+struct Named {
+    implementation: Implementation,
+    of_the_run: bool,
+    pure: bool,
+    /// The names of the files its seam is read from.
+    documents: Vec<String>,
+}
+
 /// A manifest whose declaration holds, with what was read to hold it.
 struct Opened {
     /// The manifest as JSON.
     value: Value,
     manifest: Manifest,
     /// Its implementations, in their order.
-    judged: Vec<Judged>,
+    named: Vec<Named>,
     /// The premises no seam covers in the statecharts it names.
     premises: Vec<Premise>,
     /// Every file its declaration was judged over, by the name a list gives
@@ -1086,16 +1097,9 @@ struct Opened {
     files: BTreeMap<String, PathBuf>,
 }
 
-/// What a declaration is judged to, before what each implementation reads is
-/// said: the manifest as JSON and read, each implementation with whether its
-/// seam is pure and the names of the files the seam is read from, and the
-/// premises.
-type Declared = (
-    Value,
-    Manifest,
-    Vec<(Implementation, bool, Vec<String>)>,
-    Vec<Premise>,
-);
+/// What a declaration is judged to: the manifest as JSON and read, its
+/// implementations, and the premises.
+type Declared = (Value, Manifest, Vec<Named>, Vec<Premise>);
 
 impl Opened {
     /// The manifest at `manifest_path`, held to its declaration over the tree
@@ -1114,67 +1118,103 @@ impl Opened {
             if !problems.is_empty() {
                 return Err(undeclarable(manifest_path, problems));
             }
-            let mut implementations = Vec::new();
+            let implementations = implementations_of(&manifest);
+            let mut named = Vec::new();
             let mut problems = Vec::new();
-            for implementation in implementations_of(&manifest) {
-                let (pure, reads) =
-                    crate::query::reads_of(|| read_as_judged(root, &implementation));
+            for (at, implementation) in implementations.iter().enumerate() {
+                let (pure, reads) = crate::query::reads_of(|| read_as_judged(root, implementation));
                 match pure {
-                    Ok(pure) => {
-                        let documents = inputs::recorded(root, &reads).into_keys().collect();
-                        implementations.push((implementation, pure, documents));
-                    }
+                    Ok(pure) => named.push(Named {
+                        implementation: implementation.clone(),
+                        of_the_run: value["implementations"][at].get("limits").is_none(),
+                        pure,
+                        documents: inputs::recorded(root, &reads).into_keys().collect(),
+                    }),
                     Err(problem) => problems.push(problem),
                 }
             }
             if !problems.is_empty() {
                 return Err(undeclarable(manifest_path, problems));
             }
-            let named: Vec<Implementation> = implementations
-                .iter()
-                .map(|(implementation, _, _)| implementation.clone())
-                .collect();
-            let premises =
-                unjudged_premises(root, &statecharts_of(&manifest), &named, include_dirs)
-                    .map_err(|problems| undeclarable(manifest_path, problems))?;
-            Ok((value, manifest, implementations, premises))
+            let premises = unjudged_premises(
+                root,
+                &statecharts_of(&manifest),
+                &implementations,
+                include_dirs,
+            )
+            .map_err(|problems| undeclarable(manifest_path, problems))?;
+            Ok((value, manifest, named, premises))
         });
-        let (value, manifest, implementations, premises) = read?;
-        let tree = Tree::new(root);
-        let mut judged = Vec::new();
-        let mut problems = Vec::new();
-        for (at, (implementation, pure, documents)) in implementations.into_iter().enumerate() {
-            match tree.account(&implementation, documents) {
-                Ok(account) => judged.push(Judged {
-                    of_the_run: value["implementations"][at].get("limits").is_none(),
-                    implementation,
-                    pure,
-                    account,
-                }),
-                Err(problem) => {
-                    problems.push(format!("{}: {problem}", implementation.label()));
-                }
-            }
-        }
-        if !problems.is_empty() {
-            return Err(undeclarable(manifest_path, problems));
-        }
+        let (value, manifest, named, premises) = read?;
         Ok(Self {
             value,
             manifest,
-            judged,
+            named,
             premises,
             files: inputs::recorded(root, &reads),
         })
     }
 
+    /// Each implementation with what a judgement of it reads of the tree at
+    /// `root`, which the declaration alone does not read.
+    fn judged(&self, manifest_path: &Path, root: &Path) -> Result<Vec<Judged>, FormalError> {
+        let tree = Tree::new(root);
+        let mut judged = Vec::new();
+        let mut problems = Vec::new();
+        for named in &self.named {
+            match tree.account(&named.implementation, named.documents.clone()) {
+                Ok(account) => judged.push(Judged {
+                    implementation: named.implementation.clone(),
+                    of_the_run: named.of_the_run,
+                    pure: named.pure,
+                    account,
+                }),
+                Err(problem) => {
+                    problems.push(format!("{}: {problem}", named.implementation.label()));
+                }
+            }
+        }
+        if problems.is_empty() {
+            Ok(judged)
+        } else {
+            Err(undeclarable(manifest_path, problems))
+        }
+    }
+
+    /// What is wrong with `apart` as the names of the implementations other runs
+    /// judge, each alone: every implementation of the manifest is named, and
+    /// nothing else is, so that no body is left with no run that judges it.
+    fn apart_problems(&self, apart: &[String]) -> Vec<String> {
+        let units: BTreeSet<String> = self
+            .named
+            .iter()
+            .map(|named| named.implementation.unit())
+            .collect();
+        let apart: BTreeSet<&str> = apart.iter().map(String::as_str).collect();
+        let unjudged = units
+            .iter()
+            .filter(|unit| !apart.contains(unit.as_str()))
+            .map(|unit| {
+                format!("{unit}: no run judges it: --apart names the implementations judged apart, and not this one")
+            });
+        let unknown = apart
+            .iter()
+            .filter(|name| !units.contains(**name))
+            .map(|name| {
+                format!("--apart {name}: no implementation of the manifest is named so; formal seams --list-units names each")
+            });
+        unjudged.chain(unknown).collect()
+    }
+
     /// The units of a judgement of the manifest at `manifest_path`
-    /// (docs/adr/0238, D3): its declaration, then each implementation in its
-    /// order, listed by the judge of `generator` ([`judge_of`]).
+    /// (docs/adr/0238, D3): its declaration, then each of `judged`, its
+    /// implementations in their order, listed by the judge of `generator`
+    /// ([`judge_of`]).
     fn units(
         &self,
         generator: &'static str,
         manifest_path: &Path,
+        judged: &[Judged],
     ) -> Result<Vec<Listed>, FormalError> {
         let mut read: Vec<(String, String, Vec<u8>)> = Vec::new();
         for (name, path) in &self.files {
@@ -1199,7 +1239,7 @@ impl Opened {
             &held,
             &judge_of(generator, ""),
         )];
-        for (at, judged) in self.judged.iter().enumerate() {
+        for (at, judged) in judged.iter().enumerate() {
             let implementation = &judged.implementation;
             let entry = &self.value["implementations"][at];
             let entry = if judged.of_the_run {
@@ -1284,7 +1324,9 @@ pub fn units(
     include_dirs: &[PathBuf],
 ) -> Result<Vec<Listed>, FormalError> {
     let root = rooted(manifest_path, root)?;
-    Opened::read(manifest_path, &root, include_dirs)?.units(generator, manifest_path)
+    let opened = Opened::read(manifest_path, &root, include_dirs)?;
+    let judged = opened.judged(manifest_path, &root)?;
+    opened.units(generator, manifest_path, &judged)
 }
 
 /// Write the list of [`units()`] to `report`, one JSON line each.
@@ -1299,6 +1341,45 @@ pub fn list_units(
         &units(generator, manifest_path, root, include_dirs)?,
         report,
     )
+}
+
+/// The manifest of the implementation `unit` names, as `--list-units` names it,
+/// alone: the version of the manifest at `manifest_path` and that one entry
+/// (`--alone`; docs/adr/0238, order step 4). A run over it judges that body and no
+/// other, so a build that judges each apart gives each run what moves with its own
+/// entry alone. The text is of the entry and not of how the manifest spells it, and
+/// the tree is not read: the run that is given it holds the entry to its
+/// declaration, and the run that judges the rest (`--apart`) holds the manifest.
+pub fn alone(manifest_path: &Path, unit: &str) -> Result<String, FormalError> {
+    let (text, manifest) = manifest_at(manifest_path)?;
+    let value: Value = serde_json::from_str(&text)
+        .map_err(|e| undeclarable(manifest_path, vec![e.to_string()]))?;
+    let named: Vec<usize> = implementations_of(&manifest)
+        .iter()
+        .enumerate()
+        .filter(|(_, implementation)| implementation.unit() == unit)
+        .map(|(at, _)| at)
+        .collect();
+    match named.as_slice() {
+        [at] => Ok(serde_json::json!({
+            "v": value["v"],
+            "implementations": [value["implementations"][at]],
+        })
+        .to_string()),
+        [] => Err(undeclarable(
+            manifest_path,
+            vec![format!(
+                "--alone {unit}: no implementation of the manifest is named so; formal seams --list-units names each"
+            )],
+        )),
+        _ => Err(undeclarable(
+            manifest_path,
+            vec![format!(
+                "--alone {unit}: {} implementations of the manifest are named so",
+                named.len()
+            )],
+        )),
+    }
 }
 
 /// The checkers that judge an implementation in `lane`, as `--list` names
@@ -2862,12 +2943,24 @@ fn record_of(
     .written_by(generator)
 }
 
+/// Say each problem of a declaration `err` refuses, and hand `err` on.
+fn undeclared(report: &mut Report<'_>, err: FormalError) -> FormalError {
+    if let FormalError::Declaration { problems, .. } = &err {
+        for problem in problems {
+            (report.out)(&format!("FAIL {problem}"));
+        }
+    }
+    err
+}
+
 /// Judge every implementation `manifest_path` declares, over the tree at the
 /// root `options` names. Each verdict's line goes to `report` as it is reached.
 /// A checker is admitted for each lane the manifest holds an implementation in,
 /// and only for it: a manifest of Rust bodies alone needs no CBMC, one of C11
 /// bodies alone no Kani, and Verus is admitted only where a Rust body is of a
-/// pure seam.
+/// pure seam. A run whose bodies are judged apart (`Options::apart`) judges the
+/// declaration and the premises, admits no tool, and reads the files of the
+/// declaration's unit and no other.
 pub fn check(
     manifest_path: &Path,
     options: &Options<'_>,
@@ -2875,21 +2968,22 @@ pub fn check(
 ) -> Result<(), FormalError> {
     let shown = manifest_path.display().to_string();
     let root = rooted(manifest_path, options.root)?;
-    let opened = match Opened::read(manifest_path, &root, options.include_dirs) {
-        Ok(opened) => opened,
-        Err(err) => {
-            if let FormalError::Declaration { problems, .. } = &err {
-                for problem in problems {
-                    (report.out)(&format!("FAIL {problem}"));
-                }
-            }
-            return Err(err);
+    let opened = Opened::read(manifest_path, &root, options.include_dirs)
+        .map_err(|err| undeclared(report, err))?;
+    let implementations = if options.apart.is_empty() {
+        opened
+            .judged(manifest_path, &root)
+            .map_err(|err| undeclared(report, err))?
+    } else {
+        let problems = opened.apart_problems(options.apart);
+        if !problems.is_empty() {
+            return Err(undeclared(report, undeclarable(manifest_path, problems)));
         }
+        Vec::new()
     };
-    let implementations = &opened.judged;
     let mut found = opened.premises.clone();
     found.extend(premises::of_bodies(
-        implementations.iter().map(|judged| &judged.implementation),
+        opened.named.iter().map(|named| &named.implementation),
     ));
     let assumptions = premises::assumptions(&opened.manifest);
     let held = premises::held(&found, &assumptions);
@@ -2924,6 +3018,13 @@ pub fn check(
             manifest: shown,
             premises: unassumed,
         });
+    }
+    if !options.apart.is_empty() {
+        (report.out)(&format!(
+            "the declaration holds; {} implementation(s) are judged apart",
+            opened.named.len()
+        ));
+        return Ok(());
     }
     if implementations.is_empty() {
         (report.out)(AS_DECLARED);
@@ -3013,7 +3114,7 @@ pub fn check(
         },
     };
     let mut outcome = Outcome::default();
-    for judged in implementations {
+    for judged in &implementations {
         let (ended, reads) =
             crate::query::reads_of(|| judge.implementation(judged, &mut outcome, report));
         ended?;
@@ -4458,12 +4559,198 @@ checksum = "0000000000000000000000000000000000000000000000000000000000000004"
         );
     }
 
+    /// docs/adr/0238, order step 4: what `--alone` writes of an implementation is a
+    /// manifest of that one, whose unit reads the same files under the same key.
+    /// Turns red if the text moves with another entry or with how the manifest is
+    /// spelled, stays when its own entry moves, or is written of a name that is no
+    /// implementation's or two's.
+    #[test]
+    fn an_implementation_alone_is_a_manifest_of_its_entry() {
+        let (fixture, manifest) = deployed();
+        let root = fixture.root();
+        let whole = listed(&manifest, root);
+        let read = |path: &Path| -> Value {
+            serde_json::from_str(&std::fs::read_to_string(path).expect("read")).expect("JSON")
+        };
+        let before = read(&manifest);
+        let alone_of = |unit: &str| alone(&manifest, unit).expect("the manifest of one");
+        let written = [RUST_UNIT, C11_UNIT].map(alone_of);
+        for (at, text) in written.iter().enumerate() {
+            let value: Value = serde_json::from_str(text).expect("JSON");
+            assert!(validator(&schema()).is_valid(&value), "{text}");
+            fixture.put("alone.json", text);
+            let of_one = listed(&root.join("alone.json"), root);
+            assert_eq!(of_one.len(), 2, "{text}");
+            assert_eq!(
+                of_one[1],
+                whole[at + 1],
+                "the unit is the same, key and all"
+            );
+        }
+
+        let mut other = before.clone();
+        other["implementations"][1]["mutants"][0]["breaks"] = json!("another count");
+        other["statecharts"] = json!([]);
+        fixture.put(
+            "seams.json",
+            &serde_json::to_string_pretty(&other).expect("JSON"),
+        );
+        assert_eq!(alone_of(RUST_UNIT), written[0], "another entry moved");
+        assert_ne!(alone_of(C11_UNIT), written[1], "its own entry moved");
+
+        let refused = |unit: &str| match alone(&manifest, unit) {
+            Err(FormalError::Declaration { problems, .. }) => problems.join("; "),
+            other => panic!("the name is refused, not {other:?}"),
+        };
+        assert!(refused("rust/bodies/src/stock_bodies.rs [Gone]")
+            .contains("[Gone]: no implementation of the manifest is named so"));
+        let mut twice = before;
+        twice["implementations"][1] = twice["implementations"][0].clone();
+        fixture.put("seams.json", &twice.to_string());
+        assert!(refused(RUST_UNIT).contains("2 implementations of the manifest are named so"));
+    }
+
+    /// docs/adr/0238, order step 4: a run whose bodies are judged apart judges the
+    /// declaration and its premises, over a tree that holds the files the
+    /// declaration's unit names and no other, and with no tool where it looks for
+    /// them. Turns red if it reads what a body alone is built from, asks for a tool,
+    /// lets a premise through that no assumption names, or takes names that leave a
+    /// body with no run or are no implementation's.
+    #[test]
+    fn a_run_whose_bodies_are_judged_apart_judges_the_declaration_alone() {
+        let (fixture, manifest) = deployed();
+        let copy = WorkDir::new("test-seams-apart").expect("a working directory");
+        for path in paths(&listed(&manifest, fixture.root())[0]) {
+            let to = copy.path().join(path);
+            std::fs::create_dir_all(to.parent().expect("a directory")).expect("made");
+            std::fs::copy(fixture.root().join(path), to).expect("copied");
+        }
+        assert!(!copy.path().join("bodies/src/lib.rs").exists());
+        let no_tools = copy.path().join("no-tools");
+        let judged = |apart: &[&str], refuse_premises: bool| {
+            let apart: Vec<String> = apart.iter().map(ToString::to_string).collect();
+            let mut said = Vec::new();
+            let mut out = |line: &str| said.push(line.to_string());
+            let mut detail = |_: &str| {};
+            let ended = check(
+                &copy.path().join("seams.json"),
+                &Options {
+                    generator: WRITER,
+                    root: copy.path(),
+                    megabytes: 1,
+                    include_dirs: &[],
+                    refuse_premises,
+                    apart: &apart,
+                    tools: Some(&no_tools),
+                    crates: None,
+                },
+                &mut Report {
+                    out: &mut out,
+                    detail: &mut detail,
+                },
+            );
+            (ended, said)
+        };
+
+        let (ended, said) = judged(&[RUST_UNIT, C11_UNIT], false);
+        ended.expect("the declaration holds");
+        assert_eq!(
+            said.last().map(String::as_str),
+            Some("the declaration holds; 2 implementation(s) are judged apart")
+        );
+        assert_eq!(
+            said.iter()
+                .filter(|line| line.starts_with("--   an unjudged premise: "))
+                .count(),
+            3,
+            "the act, the invocation and the C11 body: {said:?}"
+        );
+
+        match judged(&[RUST_UNIT, C11_UNIT], true).0 {
+            Err(FormalError::PremiseUnjudged { premises, .. }) => assert_eq!(premises.len(), 3),
+            other => panic!("the premises are refused, not {other:?}"),
+        }
+
+        let refused = |apart: &[&str]| match judged(apart, true) {
+            (Err(FormalError::Declaration { problems, .. }), said) => {
+                let lines: Vec<String> = problems.iter().map(|p| format!("FAIL {p}")).collect();
+                assert_eq!(said, lines, "each is said, and nothing else is judged");
+                problems
+            }
+            (other, _) => panic!("the names are refused, not {other:?}"),
+        };
+        let left_out = refused(&[RUST_UNIT]);
+        assert_eq!(left_out.len(), 1, "{left_out:?}");
+        assert!(left_out[0].starts_with(&format!("{C11_UNIT}: no run judges it")));
+        let unknown = refused(&[RUST_UNIT, C11_UNIT, "c11/gone.c [gone]"]);
+        assert_eq!(unknown.len(), 1, "{unknown:?}");
+        assert!(unknown[0].starts_with("--apart c11/gone.c [gone]: no implementation"));
+    }
+
+    /// docs/adr/0238, order step 4: a directory a C11 body's headers are searched in is
+    /// read with the body, whose unit names its files, and not with the declaration,
+    /// whose unit names none of them. Turns red if the run of the declaration asks for
+    /// the directory, or if a judgement of the body takes one that is not there or holds
+    /// no file.
+    #[test]
+    fn a_directory_a_body_searches_is_read_with_the_body() {
+        let (fixture, manifest) = deployed();
+        let root = fixture.root();
+        let mut value: Value =
+            serde_json::from_str(&std::fs::read_to_string(&manifest).expect("read")).expect("JSON");
+        value["implementations"][1]["include"] = json!(["headers"]);
+        fixture.put("seams.json", &value.to_string());
+        let refused = || match super::units(WRITER, &manifest, root, &[]) {
+            Err(FormalError::Declaration { problems, .. }) => problems,
+            other => panic!("the directory is refused, not {other:?}"),
+        };
+        let apart = [RUST_UNIT, C11_UNIT].map(str::to_string);
+        let declaration_holds = || {
+            check(
+                &manifest,
+                &Options {
+                    generator: WRITER,
+                    root,
+                    megabytes: 1,
+                    include_dirs: &[],
+                    refuse_premises: false,
+                    apart: &apart,
+                    tools: None,
+                    crates: None,
+                },
+                &mut Report {
+                    out: &mut |_: &str| {},
+                    detail: &mut |_: &str| {},
+                },
+            )
+            .expect("the declaration holds");
+        };
+        let name = "cbody/stock.c of charts/stock.scxml";
+        assert_eq!(
+            refused(),
+            [format!("{name}: headers of include: no such directory")]
+        );
+        declaration_holds();
+        std::fs::create_dir_all(root.join("headers/deeper")).expect("made");
+        assert_eq!(
+            refused(),
+            [format!(
+                "{name}: headers of include: holds no file, so no header is found there"
+            )]
+        );
+        fixture.put("headers/deeper/bound.h", "/* a bound */\n");
+        let units = listed(&manifest, root);
+        assert!(paths(&units[2]).contains(&"headers/deeper/bound.h"));
+        assert!(!paths(&units[0]).contains(&"headers/deeper/bound.h"));
+        declaration_holds();
+    }
+
     /// The accounts of the manifest at `manifest`, with the implementation each
     /// is of.
     fn opened(manifest: &Path, root: &Path) -> Vec<Judged> {
         Opened::read(manifest, root, &[])
+            .and_then(|opened| opened.judged(manifest, root))
             .expect("the declaration holds")
-            .judged
     }
 
     /// An implementation is judged in a directory that holds its unit's files
@@ -4916,10 +5203,7 @@ VERIFICATION:- SUCCESSFUL
         );
         assert_eq!(
             refused(|v| v["implementations"][0]["include"] = json!(["cbody/link_tx.c"])),
-            [
-                format!("{C_NAME}: cbody/link_tx.c of include: no such directory"),
-                format!("{C_NAME}: cbody/link_tx.c is named twice"),
-            ]
+            [format!("{C_NAME}: cbody/link_tx.c is named twice")]
         );
         assert_eq!(
             refused(|v| v["implementations"][0]["crate"] = json!("bodies")),

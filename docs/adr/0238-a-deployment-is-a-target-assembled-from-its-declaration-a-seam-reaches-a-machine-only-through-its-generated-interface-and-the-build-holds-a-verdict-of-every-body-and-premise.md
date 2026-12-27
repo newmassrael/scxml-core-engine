@@ -171,6 +171,8 @@ No. What is built, and what is not:
   cache and a moved digest is a judgement made again; the cache is written only by the site's executors (ADR 0237 D5),
   which is the attestation ADR 0169 D6 asks of a record. No second record is kept beside the graph: a file the build
   reads by a key of its own would be a second key of the same fact.
+  *Amended 2026-12-28 ("Decided while building step 4", item 1)*: the verdict is one action for each body and one for
+  the declaration, and not one for the manifest.
 - **The deployment carries it as a validation.** The deployment's target holds the verdict in its validation output
   group (Bazel's `_validation`), so a build of the server runs it and fails with it, and a verdict that moves recompiles
   nothing.
@@ -378,6 +380,28 @@ Each step lands with the test that is red without it.
 11. **What step 4 meets.** The packages repository holds every archive of the lock, since a rule that asks for a unit's
     own needs the generator while it fetches, and in this module the generator is a target. A consumer that has a built
     one can ask it, as `sce_codegen_plan` does; step 4 decides which of the two an action of this module declares.
+
+## Decided while building step 4 (2026-12-28)
+
+1. **One action for each body, and one for the declaration.** D3 had one action over the whole manifest, so an edit of
+   one body, or of a word of another body's entry, would have proved every body again, and a proof is minutes. The units
+   `--list-units` prints are already what a judgement divides into (ADR 0226), so each is an action of its own.
+   `formal seams --alone <unit>` writes the manifest of one implementation: the version and its entry, and nothing of
+   how the whole is spelled. A cheap action makes it, and the one that proves the body reads that text and not the
+   manifest, so an edit of another entry ends at a text that did not change (early cutoff, as ADR 0237 D2 has it for a
+   generation). `formal seams --apart <unit>...` judges what is left: the declaration, and the premises with
+   `--refuse-premises`. It admits no tool and reads the files the declaration's unit names. So a directory a C11 body
+   searches for its headers is no longer judged with the declaration, whose unit names no file of it: that it is there
+   and holds a file is judged with the body, whose unit names each.
+2. **No body is left with no action.** A build that names its bodies by hand can leave one out. The run of the
+   declaration is therefore told every body judged apart, and refuses the manifest (`formal/declaration`) where one of
+   its implementations is not among them, or a name is no implementation's.
+3. **What an action declares is written in the build, and the judge holds it** (item 11 of step 3). Of the two ways that
+   item left, neither is taken. Asking the generator while a repository is fetched needs a built one, and in this
+   module, as in a consumer's by D5, the generator is a target of the same build. Declaring every archive of the lock
+   would give each proof hundreds of files it does not read. A body's target names its files and its packages, and what
+   it leaves out is not there: the judge names it and reaches no verdict. What it names and the judge does not read
+   costs a proof that was not needed, and is held to the judge's own list by a test.
 
 ## Decided while building step 7 (2026-12-25)
 
