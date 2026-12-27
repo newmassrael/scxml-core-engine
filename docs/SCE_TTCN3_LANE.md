@@ -247,8 +247,9 @@ On C11 it is `<suite>_main(argc, argv)`, over `sce/test/runner.h`, which a one-l
 The program has a second use, which is no part of this lane: started with `--managed` and nothing else, it is asked by a
 test manager in another process, over its standard input and output, what the suite takes, whether values fit, or to run
 one test case (docs/adr/0247). It is in place on Rust, where a program linked with a system adapter runs the test cases
-against it (`runner::main_with`), and its usage names both; the other six runners refuse `--managed` as no option of
-theirs until each follows (docs/adr/0247, "Order").
+against it (`runner::main_with`), and its usage names both. On Windows it refuses `--managed`, by
+`platform-unsupported` on its standard error and status 2 (docs/adr/0247, D11). The other six runners refuse it as no
+option of theirs until each follows (docs/adr/0247, "Order").
 
 While every surface above is `pre-release`, SCE may change one in a way that is not additive, under the policy of
 `SCE_WIRE_CONTRACTS.md`. The downstream's `SCE_PIN` is what keeps it working across such a change: it moves to a new

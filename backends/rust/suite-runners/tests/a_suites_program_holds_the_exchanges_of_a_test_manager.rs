@@ -14,6 +14,11 @@
 //! is of the program and of the day: `hello`'s `backend`, `generator` and
 //! `suite.source_hash`, the `utc_us` of `started`, and each `detail`, which is
 //! prose.
+//!
+//! On a system that is no POSIX one the programs refuse a test manager
+//! (docs/adr/0247, D11), so there is no exchange to hold them to.
+
+#![cfg(unix)]
 
 use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -353,7 +358,6 @@ fn crossings<'f>(frames: &'f [Value], direction: &str) -> Vec<&'f str> {
 /// standard error and leaves the stream of the frames whole; and whichever of them
 /// reads the standard input finds its end, and does not wait for a stop that is
 /// not for it.
-#[cfg(unix)]
 #[test]
 fn what_an_adapter_or_its_child_prints_is_no_part_of_the_stream() {
     let (frames, complaints) = ran("prints_and_starts_a_child");

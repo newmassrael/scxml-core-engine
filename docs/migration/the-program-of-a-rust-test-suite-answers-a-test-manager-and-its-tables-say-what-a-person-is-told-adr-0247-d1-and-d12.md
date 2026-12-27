@@ -38,8 +38,8 @@ program that calls the suite's `main` answers a `describe`, a `check` and a `run
 
 - **On Unix the program takes its standard streams for the protocol.** What your adapter, a library or a process it
   starts prints on the standard output reaches the standard error, and whoever reads the standard input finds its end.
-  Elsewhere the two are not moved: an adapter that prints on the standard output breaks the stream there, and the
-  manager says that the run failed.
+  Elsewhere the program refuses `--managed`
+  (`the-program-of-a-rust-test-suite-refuses-a-test-manager-where-it-cannot-move-its-standard-streams-adr-0247-d11.md`).
 - **The program says which build it is.** The first frame names the suite's version, the digest of its documents and,
   as `generator`, the digest of the runtime's sources, so a manager that keeps a run keeps what it was a run of.
 

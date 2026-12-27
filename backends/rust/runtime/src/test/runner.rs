@@ -19,6 +19,9 @@
 //! test manager starts a process for each test case it runs, asks on its standard
 //! input and reads on its standard output, and gives the values of the suite's
 //! module parameters there, where no other process of the machine can read them.
+//! Where the program cannot move its standard streams out of reach of a system
+//! adapter, on a system that is no POSIX one, it refuses: it writes no frame, says
+//! `platform-unsupported` on its standard error and ends with status 2.
 //!
 //! Any other command line is the lane's (docs/SCE_TTCN3_LANE.md §4, §10.5), which
 //! takes no system adapter: the program runs every test case a world selects

@@ -16,7 +16,7 @@ mod taken {
     /// The input and the output of the protocol.
     pub(crate) type Streams = (File, File);
 
-    pub(crate) fn take() -> io::Result<Streams> {
+    pub(crate) fn take() -> io::Result<Option<Streams>> {
         // Each on a descriptor of its own that a process started from here on
         // does not inherit.
         let input = File::from(io::stdin().as_fd().try_clone_to_owned()?);
@@ -24,7 +24,7 @@ mod taken {
         let nothing = File::open("/dev/null")?;
         point(libc::STDIN_FILENO, nothing.as_fd())?;
         point(libc::STDOUT_FILENO, io::stderr().as_fd())?;
-        Ok((input, output))
+        Ok(Some((input, output)))
     }
 
     /// Has the standard descriptor `standard` name what `at` names, for this
@@ -50,11 +50,11 @@ mod taken {
 mod taken {
     use std::io;
 
-    /// The input and the output of the protocol.
-    pub(crate) type Streams = (io::Stdin, io::Stdout);
+    /// What would stand for the two, which are never taken here.
+    pub(crate) type Streams = (io::Empty, io::Sink);
 
-    pub(crate) fn take() -> io::Result<Streams> {
-        Ok((io::stdin(), io::stdout()))
+    pub(crate) fn take() -> io::Result<Option<Streams>> {
+        Ok(None)
     }
 }
 
@@ -64,10 +64,10 @@ pub(super) use taken::Streams;
 /// protocol, on handles no process it starts inherits, and leaves it a standard
 /// input that is at its end and its standard error for a standard output.
 ///
-/// Where the system has no POSIX descriptors the two are taken as they are and
-/// nothing is put in their place: what else prints then stands in the stream as
-/// a line that is no frame, by which a manager finds the run broken and takes no
-/// verdict from it (docs/adr/0247, D7).
-pub(super) fn take() -> io::Result<Streams> {
+/// None where this runtime has no way to move them, which is every system without
+/// POSIX descriptors. They are not taken as they are there: whatever a system
+/// adapter prints would stand among the frames, and whatever reads the standard
+/// input would take the manager's `stop`.
+pub(super) fn take() -> io::Result<Option<Streams>> {
     taken::take()
 }

@@ -17,8 +17,9 @@
 //! A process serves one exchange. It ends with status 0 where its `end` was
 //! written whole, whatever that says, so the status is no verdict; with 2 where
 //! there was no exchange, because the first line of the input was no request of
-//! a protocol the program speaks; and with 1 where it could not speak to the
-//! end, its manager gone among the causes.
+//! a protocol the program speaks or because the program serves no test manager on
+//! this system (D11); and with 1 where it could not speak to the end, its manager
+//! gone among the causes.
 
 mod frame;
 mod outlet;
@@ -85,14 +86,32 @@ const NO_EXCHANGE: u8 = 2;
 /// the system adapters `adapters` makes, or none.
 pub(super) fn main(suite: &Suite, adapters: Option<&AdapterFactory>) -> ExitCode {
     // Before any code of the suite or of the adapter runs.
-    let (input, output) = match streams::take() {
-        Ok(taken) => taken,
+    let taken = streams::take();
+    ExitCode::from(served(taken, |input, output| {
+        exchange(suite, adapters, BufReader::new(input), output)
+    }))
+}
+
+/// The status of a program that holds `exchange` on the standard streams
+/// `taken`. Where the system does not let them be moved it holds none and writes
+/// nothing, so the manager reads an output with no `hello` and has no run whose
+/// frames an adapter may have printed among (docs/adr/0247, D11).
+fn served<I, O>(taken: io::Result<Option<(I, O)>>, exchange: impl FnOnce(I, O) -> u8) -> u8 {
+    match taken {
+        Ok(Some((input, output))) => exchange(input, output),
+        Ok(None) => {
+            eprintln!(
+                "--managed: platform-unsupported: on this system the program cannot move its \
+                 standard streams out of reach of a system adapter, whose output would stand \
+                 among the frames"
+            );
+            NO_EXCHANGE
+        }
         Err(error) => {
             eprintln!("the standard streams are not taken for the protocol: {error}");
-            return ExitCode::from(UNSAID);
+            UNSAID
         }
-    };
-    ExitCode::from(exchange(suite, adapters, BufReader::new(input), output))
+    }
 }
 
 /// Writes `frame` to `output`.
@@ -1017,6 +1036,24 @@ mod tests {
             let (frames, status) = manager.answer();
             assert_eq!((frames, status), (Vec::new(), NO_EXCHANGE), "{line:?}");
         }
+    }
+
+    /// Where the standard streams cannot be moved the program holds no exchange,
+    /// and where they were not moved though they can be it could say nothing: a
+    /// manager tells the two apart by the status.
+    #[test]
+    fn a_program_that_cannot_move_its_streams_holds_no_exchange() {
+        let said = |taken: io::Result<Option<(u8, u8)>>| {
+            let mut held = None;
+            let status = served(taken, |input, output| {
+                held = Some((input, output));
+                SAID
+            });
+            (status, held)
+        };
+        assert_eq!(said(Ok(Some((3, 4)))), (SAID, Some((3, 4))));
+        assert_eq!(said(Ok(None)), (NO_EXCHANGE, None));
+        assert_eq!(said(Err(io::ErrorKind::NotFound.into())), (UNSAID, None));
     }
 
     /// A program whose unit names no documents says nothing: a manager could not

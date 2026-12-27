@@ -2321,8 +2321,9 @@ test case with its outputs, which replays to the same run.
 Each generated suite is also a program that runs so and writes each test case's test log (docs/SCE_TTCN3_LANE.md §4;
 Rust: the suite unit's `main`, over `sce_rust_runtime::test::runner`). The other six runtimes follow the Rust one.
 Started with `--managed` the program runs one test case for a test manager in another process (docs/adr/0247; Rust
-alone so far): against a system adapter it is linked with (Rust: `runner::main_with`) or a trace it is handed, and it
-says each record of the test log and each message that crosses the adapter as the run makes them.
+alone so far, and refused on Windows, D11): against a system adapter it is linked with (Rust: `runner::main_with`) or a
+trace it is handed, and it says each record of the test log and each message that crosses the adapter as the run makes
+them.
 
 **A stop from outside.** The caller of a run may end it before its test case ends (Rust:
 `TestCaseRun::run_unless_stopped`, beside `run`, which nothing stops; no other runtime has it yet). A stop is outside

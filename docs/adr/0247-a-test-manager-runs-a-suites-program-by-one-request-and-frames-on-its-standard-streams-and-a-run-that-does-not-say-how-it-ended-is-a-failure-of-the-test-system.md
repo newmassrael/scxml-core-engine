@@ -5,6 +5,8 @@
   Amended 2026-12-26 by ADR 0102's amendment of that day, before any program writes a frame: octets no codec reads are
   a message of the test case, so D6 has another example and P13 another word of a codec failure, and a `record` frame
   says why they could not be read (D8).
+  Amended 2026-12-27: a program that can move neither stream refuses `--managed`, which on Rust is one on Windows (D7,
+  D11).
 - Date: 2026-12-25
 - Scope: the wire schemas `schemas/sce-test-run-request.v1.schema.json` and
   `schemas/sce-test-run-frame.v1.schema.json` (new) and their rows of `SCE_WIRE_CONTRACTS.md`; the exchanges
@@ -636,7 +638,8 @@ and the run before it is no longer above doubt. Two witnesses that disagree are 
 person what `end` said beside what it concluded.
 
 The statuses: 0, an `end` frame was written whole, whatever it says; 2, there was no exchange, because the command
-line or the first line of the input was not one of this protocol. Any other status says nothing. **Status 0 is
+line or the first line of the input was not one of this protocol, or the program serves no manager on this system
+(D11). Any other status says nothing. **Status 0 is
 therefore not a pass**, and a script that runs a suite reads the `end` frame.
 
 *Not chosen.* **A status for each verdict**, as test harnesses for shells have: it is the misreading above made into
@@ -812,12 +815,26 @@ runtime can only move its language's own stream and not the descriptor beneath i
 before a main begins, the reader's rule stands behind it: a stray line is no frame, and the run is a failure, not a
 verdict (D7).
 
+**A program that can move neither the descriptors nor its language's own streams serves no manager** (amendment of
+2026-12-27). It refuses `--managed` before it reads or writes anything: no frame, `platform-unsupported` and why on the
+standard error, for the person who set the manager up, and status 2. A manager reads an output with no `hello`, which
+is `no-hello` (D7), a failure of the test system as every other is. No class of a failure and no reason of a refusal
+says it, since each stands in a frame, and this program writes none.
+
+On Rust that is a program on Windows, until its standard handles are moved there and a lane shows it. Pointing the
+process's standard output elsewhere is not enough there: a C runtime keeps the handle it found as it was loaded, one
+that was linked statically keeps its own, and a library prints through it into the stream. The handle itself has to be
+closed once the protocol holds a duplicate of it. What shows that is step 3's test, run on Windows with an adapter whose
+library has a C runtime of its own, and no lane runs a program of a Rust suite there.
+
 A panic and the engine's log lines go to the standard error, as today. Its text is for people. No program reads it,
 and nothing in it is needed to conclude anything: every reason that decides something is in a frame. A manager reads
 the standard error or gives the program one that cannot fill, since a program that waits to write a diagnostic is a
 run that waits.
 
-*Not chosen.* **Asking everyone not to print**: held by nobody. **A third descriptor for the frames**: passed on
+*Not chosen.* **Asking everyone not to print**: held by nobody. **Leaving the streams where they are and the rest to
+the reader's rule**: no verdict would be wrong, but a test bed whose library prints a line would fail every run, and a
+child that reads the standard input would take the `stop`. **A third descriptor for the frames**: passed on
 differently by every system, every language's way to start a process and every container.
 
 ### D12. What the documents of a suite say for it
