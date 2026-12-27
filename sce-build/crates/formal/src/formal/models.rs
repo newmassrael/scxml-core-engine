@@ -3181,6 +3181,33 @@ mod tests {
         serde_json::from_value(value).expect("a run")
     }
 
+    /// The declaration of this repository's own models, read as a judgement
+    /// reads it before its first run, with no tool of a judge: every problem
+    /// of it is said at once, where a run of the models is minutes away and is
+    /// refused for the first commit that has one. Turns red if
+    /// docs/formal/models.json, a module or a configuration beside it says
+    /// what the judge refuses.
+    #[test]
+    fn this_repositorys_models_are_declared_as_the_judge_reads_them() {
+        let manifest = Path::new(crate::PACKAGE_DIR).join("../docs/formal/models.json");
+        let mut said = Vec::new();
+        let opened = opened(
+            &manifest,
+            &mut Report {
+                out: &mut |line| said.push(line.to_string()),
+                detail: &mut |_| {},
+            },
+        );
+        let opened = opened.unwrap_or_else(|error| panic!("{error}\n{}", said.join("\n")));
+        let problems = declared(
+            &opened.manifest,
+            &opened.formal,
+            &opened.imported,
+            Records::Read,
+        );
+        assert!(problems.is_empty(), "{}", problems.join("\n"));
+    }
+
     /// A judgement that writes the records (`--record`) answers a run that
     /// records no count, and nothing else. Turns red if such a judgement
     /// refuses the record it writes, or lets through a problem no record

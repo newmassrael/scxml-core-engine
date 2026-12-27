@@ -288,6 +288,13 @@
         # `sce-codegen contract-module` writes.
         "docs/formal/LinkTx.tla",
         "docs/formal/LinkTx.cfg",
+        # The declaration of the models, with every module and configuration
+        # beside it, which
+        # `this_repositorys_models_are_declared_as_the_judge_reads_them` reads
+        # as the judge does.
+        "docs/formal/models.json",
+        "docs/formal/*.tla",
+        "docs/formal/*.cfg",
         # The grandfather list of the obligations (docs/adr/0169, D9), which
         # `a_grandfather_list_validates_against_the_wire_schema` compiles in
         # and holds to its schema and its reader.
