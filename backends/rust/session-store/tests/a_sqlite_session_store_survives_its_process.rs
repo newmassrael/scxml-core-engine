@@ -2381,6 +2381,7 @@ mod sealed_columns {
         lease_ms: 60_000,
         provisional_ms: 60_000,
         max_members: 4,
+        proof_required: false,
     };
 
     const BOARD: Published<'static> = Published {

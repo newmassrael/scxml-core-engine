@@ -701,6 +701,7 @@ mod published_sealed {
         lease_ms: 60_000,
         provisional_ms: 60_000,
         max_members: 4,
+        proof_required: false,
     };
 
     fn rooms(harness: &SealedOnSqlite) -> Sealed<SqliteStore> {
