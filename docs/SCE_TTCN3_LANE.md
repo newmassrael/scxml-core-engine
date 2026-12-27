@@ -219,8 +219,9 @@ started (TP §12.4). Its reason goes to the standard error, no line is printed f
 and the exit status is 2 at the end. A log or a record of it that an earlier run left in the directories is removed; a
 trace never is. C3 compares two logs, and there is one only where there was a run; a missing file is a difference no
 one can overlook, where an `error` written on one side can meet an `error` of another cause on the other and agree
-(docs/adr/0247). The Rust runner does so. On the other six such a test case ends with `error` (P13) and its log is
-written, the reason on the standard error, until each follows (docs/adr/0247, "Order").
+(docs/adr/0247). The Rust runner does so. On each of the C++, Kotlin, Go, Python, Swift and C11 runners such a test case
+still ends with `error` (P13) and its log is written, the reason on the standard error, until its runtime follows
+(docs/adr/0247, "Order"; the table of TP §12.4).
 
 The Rust runner refuses the same way everything else of the command line that does not fit the suite
 (TP §12.4): a feature of the world the suite does not have or whose requirements the world does not have, and a module

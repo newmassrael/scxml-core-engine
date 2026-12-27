@@ -353,8 +353,9 @@ not be carried out as its documents say, and it is a verdict on the test case. T
 - a disagreement under ADR 0091 C3, which the lane records after the run.
 
 A failure of the test system is no reason for `error`. It ends the run without a verdict (§12.4). This is so on Rust.
-On the other six runtimes a system adapter has no way to say that it failed, and a test case for which no adapter is
-given, or whose trace does not fit it, ends with `error`, until each follows (docs/adr/0247, "Order").
+Each of the C++, Kotlin, Go, Python, Swift and C11 runtimes still makes an `error` of what it can tell of one, a system
+adapter or a trace that is missing or does not fit, so an `error` of theirs may be of the test system. The table of
+§12.4 says it for each.
 
 ### 5.3 P14 — The test case verdict
 
@@ -2272,8 +2273,22 @@ the suite's tables, a world of its features and a factory of system adapters, it
 selects, one at a time on the calling thread, in the suite's order (P11), each a fresh run from `NOW = 0` against a
 fresh adapter, and returns how the run of each one ended. A test case for which no adapter is given, or whose trace
 does not fit it, has no verdict: the test system failed before it started (below). This is so on Rust, where the
-factory answers the adapter or its failure. On the other six runtimes such a test case ends with `error` (P13) before
-any of its components is created.
+factory answers the adapter or its failure. The other runtimes follow one at a time (docs/adr/0247, "Order"). Until a
+runtime has, the same test case ends there with the verdict `error` (P13) before any of its components is created, and
+an adapter has no way to say that it failed:
+
+| Runtime | A test case with no system adapter, or whose trace is missing or does not fit | A system adapter that fails in a run |
+|---|---|---|
+| Rust | no verdict and no log: the test system failed | ends the run with no verdict |
+| C++ | the verdict `error`, in a log | cannot say it |
+| Kotlin | the verdict `error`, in a log | cannot say it |
+| Go | the verdict `error`, in a log | cannot say it |
+| Python | the verdict `error`, in a log | cannot say it |
+| Swift | the verdict `error`, in a log | cannot say it |
+| C11 | the verdict `error`, in a log | cannot say it |
+
+So on the six an `error` says one of two things, and the reason beside it, which the runner writes to its standard
+error, says which.
 
 The factory is told what the adapter is for (docs/adr/0247, D6; Rust: a `TestBed`; the other six runtimes hand it the
 name of the test case alone): the test case; each system port it maps, in the order of its configuration, with the

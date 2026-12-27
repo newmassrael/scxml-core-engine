@@ -649,8 +649,10 @@ which and regenerates it, where ADR 0097 has not yet moved the tree out of the r
 
    Step 5b, **the octets message type** (amendment of 2026-12-23), on Rust and in the export: the send landed
    first, then the receive side.
-6. **The other six backends, one at a time**, in the order S1 took (Kotlin, C++, Go, Swift, Python, C11), each lifting
-   the refusal of step 2 for itself as it lands. A backend whose test profile matches no union yet
+6. **The other six backends, one at a time**, each lifting the refusal of step 2 for itself as it lands. *The order
+   is that of docs/adr/0247, C++ first (amended 2026-12-27; it was the one S1 took):* a backend takes this step
+   directly after its runtime has the system adapter of docs/adr/0247, D6, whose calls carry octets from their first
+   version, so the author of an adapter changes their code once. A backend whose test profile matches no union yet
    (`codegen_matrix::TEST_PROFILE_UNION_BACKENDS`) refuses by name a codec message type whose record view reaches one,
    as it refuses an event schema that does. Tests: C-5, C-6 and C-8 on each.
 7. **The corpus.** Codec documents for the message types of the system ports of the runnable suites, CBOR and

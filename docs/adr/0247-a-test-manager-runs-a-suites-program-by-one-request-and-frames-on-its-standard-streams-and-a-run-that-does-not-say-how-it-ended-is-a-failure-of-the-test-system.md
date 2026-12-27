@@ -7,6 +7,8 @@
   says why they could not be read (D8).
   Amended 2026-12-27: a program that can move neither stream refuses `--managed`, which on Rust is one on Windows (D7,
   D11).
+  Amended 2026-12-27: the adapter's calls of each further runtime carry a message as its value or as its octets from
+  their first version, and the codec messages of that backend follow directly ("Order", steps 5 and 6).
 - Date: 2026-12-25
 - Scope: the wire schemas `schemas/sce-test-run-request.v1.schema.json` and
   `schemas/sce-test-run-frame.v1.schema.json` (new) and their rows of `SCE_WIRE_CONTRACTS.md`; the exchanges
@@ -1076,6 +1078,15 @@ Each step is one landing or a few, and is done when its test is green.
    step 4, unchanged, against the C++ program. This is the evidence that the protocol is bound to no language.
 6. **Kotlin, Go, Python, Swift and C11**, one at a time, each with the exchanges. C11 is last: its runtime has no
    thread, and the writer of D9 and the reader of D5 need one from its platform's tier.
+
+*The adapter's calls carry octets from their first version (2026-12-27).* In steps 5 and 6 what crosses the adapter of
+D6 is a `Crossing` as on Rust, the value of an event schema or the octets of a codec type, in `send` and in what
+`take_inputs_due` answers alike, and `TestPort` says which of the two each type is. It is so from the landing that
+gives a runtime these calls, though the backend generates no codec message yet: until it does, each type of its ports
+crosses as its value, and octets handed for one are refused as those of a type that is no codec type. The codec messages
+of that backend (docs/adr/0102, step 6) are its next landings, before another backend begins. The author of an adapter
+changes their code for D6 as it is; calls that carried values alone would change it a second time, and the second change
+would be of every `send`.
 
 A consumer that writes its own manager can start at step 1: the exchanges with a `stand-in` need no suite.
 
