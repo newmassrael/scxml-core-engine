@@ -16,6 +16,7 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, SystemTime};
 
 use prost::Message;
 
@@ -65,6 +66,16 @@ pub const CACHEDIR_TAG_SIGNATURE: &str = "Signature: 8a477f597d28d172789f0688680
 /// because the checkouts of a machine share the store and not all of them hold
 /// one generator: neither reads what the other wrote.
 ///
+/// Every version of the generator and of a document adds entries and none
+/// takes one away, so the store is held to a size ([`BOUND`]): the write of a
+/// result, at most once in [`SWEPT_EVERY`], removes the entries used longest ago
+/// until the rest is within it. An entry is used when it is written and when it
+/// is found, and the date of its file says when. The files are judged one by
+/// one, a blob apart from the result that names it, since a result whose blob
+/// is gone is a miss to its reader, who runs the action again. One used within
+/// [`IN_USE`] is kept whatever the size, so that no run loses what it is
+/// between finding and reading, or between writing and naming.
+///
 /// The root carries a `CACHEDIR.TAG`, written with the first entry: every
 /// file under it can be produced again, and a reader that walks the user's
 /// home tells a cache from state by that file alone. bx is such a reader: it
@@ -72,12 +83,148 @@ pub const CACHEDIR_TAG_SIGNATURE: &str = "Signature: 8a477f597d28d172789f0688680
 /// entries here wrote nothing the next run depends on.
 pub struct LocalStore {
     root: PathBuf,
+    /// The size its writes hold it to: [`BOUND`].
+    bound: u64,
+}
+
+/// The most bytes of entries the local store keeps, those in use aside: some
+/// versions of every generated tree of this repository. Past it the oldest is
+/// what another run of the generator writes again.
+pub const BOUND: u64 = 2 * 1024 * 1024 * 1024;
+
+/// How often the store is held to its bound: a sweep reads the date and the
+/// size of every entry, which no single run should pay for.
+pub const SWEPT_EVERY: Duration = Duration::from_secs(60 * 60);
+
+/// How long after its last use an entry is taken to be in a run's hands.
+pub const IN_USE: Duration = Duration::from_secs(60 * 60);
+
+/// How old the date of an entry has to be for a use to renew it: far below
+/// [`IN_USE`], and long enough that a run which finds a thousand entries it
+/// found a minute ago writes no date again.
+const DATED_AGAIN_AFTER: Duration = Duration::from_secs(10 * 60);
+
+/// The file whose date says when the store was last swept.
+const SWEPT: &str = "swept";
+
+/// What a sweep of the store left and took ([`LocalStore::keep_within`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Swept {
+    /// The bytes of the entries the store holds.
+    pub kept: u64,
+    /// The bytes of the entries it removed.
+    pub removed: u64,
+}
+
+/// An entry as a sweep judges it.
+struct Entry {
+    used: SystemTime,
+    bytes: u64,
+    path: PathBuf,
 }
 
 impl LocalStore {
     /// A store rooted at `root`, created on first write.
     pub fn at(root: impl Into<PathBuf>) -> LocalStore {
-        LocalStore { root: root.into() }
+        LocalStore {
+            root: root.into(),
+            bound: BOUND,
+        }
+    }
+
+    /// Remove the entries used longest ago until the rest is at most `bound`
+    /// bytes, keeping each one used within [`IN_USE`] of `now`.
+    ///
+    /// The entries are the files of every table, one that this generator does
+    /// not read among them, and the staged file of a writer that died. An
+    /// entry another process removes, replaces or holds open meanwhile is
+    /// passed over: its next sweep judges it.
+    pub fn keep_within(&self, bound: u64, now: SystemTime) -> io::Result<Swept> {
+        let mut entries = Vec::new();
+        for table in Self::members(&self.root)? {
+            // The tag and the date of the last sweep are files of the root.
+            if table.is_dir() {
+                for dir in Self::members(&table)? {
+                    for path in Self::members(&dir)? {
+                        let Ok(meta) = fs::metadata(&path) else {
+                            continue;
+                        };
+                        entries.push(Entry {
+                            used: meta.modified()?,
+                            bytes: meta.len(),
+                            path,
+                        });
+                    }
+                }
+            }
+        }
+        entries.sort_by_key(|entry| entry.used);
+        let mut swept = Swept {
+            kept: entries.iter().map(|entry| entry.bytes).sum(),
+            removed: 0,
+        };
+        for entry in entries {
+            // One dated after `now` was written by a run beside this one.
+            let idle = now
+                .duration_since(entry.used)
+                .is_ok_and(|age| age >= IN_USE);
+            if swept.kept <= bound || !idle {
+                break;
+            }
+            if fs::remove_file(&entry.path).is_ok() {
+                swept.kept -= entry.bytes;
+                swept.removed += entry.bytes;
+            }
+        }
+        Ok(swept)
+    }
+
+    /// The paths directly in `dir`; none where it is no directory any more.
+    fn members(dir: &Path) -> io::Result<Vec<PathBuf>> {
+        match fs::read_dir(dir) {
+            Ok(entries) => entries.map(|entry| Ok(entry?.path())).collect(),
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                ) =>
+            {
+                Ok(Vec::new())
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Hold the store to its bound unless a run did within [`SWEPT_EVERY`]. The
+    /// date is written before the sweep, so that of the runs that write at once
+    /// one sweeps.
+    fn sweep_when_due(&self) -> io::Result<()> {
+        let now = SystemTime::now();
+        let dated = self.root.join(SWEPT);
+        let recent = fs::metadata(&dated)
+            .and_then(|meta| meta.modified())
+            .is_ok_and(|at| !now.duration_since(at).is_ok_and(|age| age >= SWEPT_EVERY));
+        if recent {
+            return Ok(());
+        }
+        Self::write_atomically(&dated, b"")?;
+        self.keep_within(self.bound, now).map(|_| ())
+    }
+
+    /// Say that the entry at `path` was used now, unless its date says so
+    /// nearly. A store that cannot be written to is read all the same, so a
+    /// date that cannot be set is no error: the entry is swept sooner than its
+    /// use deserves, and made again.
+    fn used(path: &Path) {
+        let old = fs::metadata(path)
+            .and_then(|meta| meta.modified())
+            .is_ok_and(|at| at.elapsed().is_ok_and(|age| age >= DATED_AGAIN_AFTER));
+        if old {
+            let _ = fs::File::options()
+                .append(true)
+                .open(path)
+                .and_then(|file| file.set_modified(SystemTime::now()));
+        }
     }
 
     /// The machine's store: `$SCE_ACTION_CACHE` when it is set, else
@@ -193,7 +340,9 @@ impl ContentStore for LocalStore {
                 Err(e) if e.kind() == io::ErrorKind::NotFound => false,
                 Err(e) => return Err(e),
             };
-            if !held {
+            if held {
+                Self::used(&path);
+            } else {
                 missing.push(digest.clone());
             }
         }
@@ -213,6 +362,7 @@ impl ContentStore for LocalStore {
             Self::forget(&path)?;
             return Ok(None);
         }
+        Self::used(&path);
         Ok(Some(bytes))
     }
 
@@ -222,7 +372,9 @@ impl ContentStore for LocalStore {
         // A file under the blob's name that holds other bytes (see
         // `read_blob`) is written over: left there, it would be named by the
         // result of the action that stores the blob now.
-        if Self::read(&path)?.as_deref() != Some(bytes) {
+        if Self::read(&path)?.as_deref() == Some(bytes) {
+            Self::used(&path);
+        } else {
             self.write_entry(&path, bytes)?;
         }
         Ok(digest)
@@ -234,7 +386,10 @@ impl ContentStore for LocalStore {
             return Ok(None);
         };
         match unsealed(&entry).map(ActionResult::decode) {
-            Some(Ok(result)) => Ok(Some(result)),
+            Some(Ok(result)) => {
+                Self::used(&path);
+                Ok(Some(result))
+            }
             Some(Err(_)) | None => {
                 Self::forget(&path)?;
                 Ok(None)
@@ -265,7 +420,8 @@ impl ContentStore for LocalStore {
         self.write_entry(
             &self.path("results", action)?,
             &sealed(&result.encode_to_vec()),
-        )
+        )?;
+        self.sweep_when_due()
     }
 }
 
@@ -434,6 +590,150 @@ mod tests {
         LocalStore::forget(&torn).unwrap();
         // What is no file is not passed over.
         assert!(LocalStore::forget(dir.path()).is_err());
+    }
+
+    /// The date of the entry at `path`, set to `age` before now.
+    fn date(path: &Path, age: Duration) {
+        fs::File::options()
+            .append(true)
+            .open(path)
+            .and_then(|file| file.set_modified(SystemTime::now() - age))
+            .expect("the entry takes a date");
+    }
+
+    fn age(path: &Path) -> Duration {
+        let dated = fs::metadata(path).and_then(|meta| meta.modified());
+        dated
+            .expect("the entry has a date")
+            .elapsed()
+            .unwrap_or_default()
+    }
+
+    /// Of a store past its size, the entries used longest ago go, and as few of
+    /// them as bring it within: the third is as old as the second is not. What
+    /// a dead writer left staged and the table of an older generator are
+    /// entries as the others are.
+    #[test]
+    fn a_store_past_its_size_loses_the_entries_used_longest_ago() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = LocalStore::at(dir.path());
+        let blobs: Vec<PathBuf> = (0u8..4)
+            .map(|n| {
+                let digest = store.write_blob(&[n; 100]).unwrap();
+                store.path("cas", &digest).unwrap()
+            })
+            .collect();
+        let staged = blobs[0].with_file_name(".x.1.0.partial");
+        fs::write(&staged, [0; 50]).unwrap();
+        let older = dir.path().join("ac/00/older");
+        fs::create_dir_all(older.parent().unwrap()).unwrap();
+        fs::write(&older, [0; 50]).unwrap();
+        for (path, hours) in [(&older, 9), (&staged, 8), (&blobs[2], 7), (&blobs[0], 6)] {
+            date(path, Duration::from_secs(hours * 60 * 60));
+        }
+
+        let all = Swept {
+            kept: 500,
+            removed: 0,
+        };
+        assert_eq!(store.keep_within(500, SystemTime::now()).unwrap(), all);
+        assert_eq!(
+            store.keep_within(399, SystemTime::now()).unwrap(),
+            Swept {
+                kept: 300,
+                removed: 200
+            }
+        );
+        let left: Vec<bool> = [&older, &staged, &blobs[2], &blobs[0], &blobs[1], &blobs[3]]
+            .iter()
+            .map(|path| path.exists())
+            .collect();
+        assert_eq!(left, [false, false, false, true, true, true]);
+    }
+
+    /// An entry in a run's hands stays whatever the size: a run that found it,
+    /// or wrote it, has not read it or named it yet.
+    #[test]
+    fn an_entry_in_use_is_kept_whatever_the_size() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = LocalStore::at(dir.path());
+        let digest = store.write_blob(b"generated").unwrap();
+        let path = store.path("cas", &digest).unwrap();
+        date(&path, IN_USE - Duration::from_secs(60));
+        store.keep_within(0, SystemTime::now()).unwrap();
+        assert!(path.exists());
+        date(&path, IN_USE);
+        store.keep_within(0, SystemTime::now()).unwrap();
+        assert!(!path.exists());
+        assert_eq!(store.read_blob(&digest).unwrap(), None);
+    }
+
+    /// Each way to find an entry dates it: a store dated by its writes alone
+    /// would lose first what every run reads.
+    #[test]
+    fn an_entry_found_is_dated_as_used() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = LocalStore::at(dir.path());
+        let digest = store.write_blob(b"generated").unwrap();
+        let blob = store.path("cas", &digest).unwrap();
+        let action = Digest::of(b"action");
+        store
+            .record_action_result(&action, &ActionResult::default())
+            .unwrap();
+        let result = store.path("results", &action).unwrap();
+        let day = Duration::from_secs(24 * 60 * 60);
+        let uses: [(&PathBuf, &dyn Fn()); 4] = [
+            (&blob, &|| {
+                store.read_blob(&digest).unwrap().unwrap();
+            }),
+            (&blob, &|| {
+                let missing = store.find_missing(std::slice::from_ref(&digest)).unwrap();
+                assert!(missing.is_empty());
+            }),
+            (&blob, &|| {
+                store.write_blob(b"generated").unwrap();
+            }),
+            (&result, &|| {
+                store.action_result(&action).unwrap().unwrap();
+            }),
+        ];
+        for (n, (path, found)) in uses.into_iter().enumerate() {
+            date(path, day);
+            found();
+            assert!(age(path) < DATED_AGAIN_AFTER, "use {n} left the date");
+        }
+    }
+
+    /// The writes of a store hold it to its size, and once in a while: the
+    /// record of a result sweeps a store no run swept lately, and the next one
+    /// reads no date of an entry.
+    #[test]
+    fn the_record_of_a_result_sweeps_a_store_when_it_is_due() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = LocalStore {
+            root: dir.path().to_path_buf(),
+            bound: 0,
+        };
+        let old = |bytes: &[u8]| {
+            let digest = store.write_blob(bytes).unwrap();
+            let path = store.path("cas", &digest).unwrap();
+            date(&path, IN_USE * 2);
+            path
+        };
+        let record = |name: &[u8]| {
+            store
+                .record_action_result(&Digest::of(name), &ActionResult::default())
+                .unwrap();
+        };
+        let first = old(b"first");
+        record(b"a");
+        assert!(!first.exists(), "a store never swept was not swept");
+        let second = old(b"second");
+        record(b"b");
+        assert!(second.exists(), "a store just swept was swept again");
+        date(&dir.path().join(SWEPT), SWEPT_EVERY);
+        record(b"c");
+        assert!(!second.exists(), "a sweep that was due was not made");
     }
 
     /// The root is a cache by the tagging specification once it holds an

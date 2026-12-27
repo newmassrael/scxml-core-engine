@@ -2919,5 +2919,18 @@ outputs = [
 #   recorded as a write of .sigstore, which a deeper path does not cover (bx RFC 0035, 11.21).
 # - .swiftpm/security: SwiftPM's record of the fingerprints of the packages it fetched. SwiftPM makes the
 #   directory if it is absent and holds an exclusive lock on it for each read and each write.
+# - .cache/sce: the two stores of this repository, which a run that sees neither fills again from nothing.
+#   Both are written by every run, a branch's as a landing's, so what a landing reads there may be of a
+#   branch that never lands. It may be read because neither store is asked by a name a branch could reuse:
+#   - actions (docs/adr/0097): what the generator wrote. A result stands under the digest of the
+#     generator's sources, features, profile and compiler, of the command and every variable the run was
+#     given, of the bytes of each file it read and of the paths it looked for in vain
+#     (the amendment of 2026-12-27, held by every_declared_tree_is_the_same_from_two_runs). A branch that
+#     changed any of them wrote under another name. A result and a blob are held to the digest of their
+#     bytes when they are read and are written by a rename, so a torn one is a miss. The store is held to a
+#     size, and what a sweep takes is made again.
+#   - third-party (docs/adr/0176): the archives of upstream sources, each under the SHA-256 the record
+#     names and held to it at every read, and their trees, unpacked beside their place and renamed into it.
+#   The directory is named and not each store alone, for the reason .sigstore is.
 [view]
-shared = ["go/pkg", ".config/go", ".sigstore", ".swiftpm/security"]
+shared = ["go/pkg", ".config/go", ".sigstore", ".swiftpm/security", ".cache/sce"]

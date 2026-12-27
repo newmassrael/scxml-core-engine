@@ -131,7 +131,14 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
     (
         "crates/facade/action/store.rs",
         Why::Output,
-        &[("read", 1), ("find_missing", 1)],
+        &[
+            ("read", 1),
+            ("find_missing", 1),
+            ("keep_within", 2),
+            ("members", 1),
+            ("sweep_when_due", 1),
+            ("used", 1),
+        ],
     ),
     (
         "crates/facade/action/tree.rs",

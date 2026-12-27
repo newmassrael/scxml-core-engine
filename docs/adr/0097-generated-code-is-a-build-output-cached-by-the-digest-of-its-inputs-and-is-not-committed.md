@@ -1832,6 +1832,33 @@ The second run found four more things on its first pass, each repaired with this
 
 *Rollback*: revert. The keys of the results are the older ones again.
 
+## Amendment (2026-12-27): the store is held to a size, and the runs of a machine share it
+
+The local store grew with every version of the generator and of a document, and nothing took an entry away: one
+machine's held 1.1 GB in 67,205 files after four weeks, 22,646 of them of a table no generator reads any more. And a
+run of `bx` saw none of it: its home is its own, so each run on a build machine made every tree again. The amendment
+above says why one run may read what another wrote. This one bounds the store and shares it.
+
+- **The bound** is 2 GiB (`BOUND` in `sce-build/crates/facade/action/store.rs`). A write of a result, at most once an
+  hour, removes the entries used longest ago until the rest is within it. The date of an entry's file says when it was
+  used: it is set when the entry is written, and again when one is found whose date is older than ten minutes.
+- **An entry used within the hour stays**, whatever the size. A run finds a result and then reads its blobs, or writes
+  the blobs and then the result that names them, and loses neither in between.
+- **Entries are judged one by one.** A result whose blob is gone was a miss before this too, and the action runs again.
+  What a writer that died left staged, and what a table of an older generator holds, are entries like the others.
+- **The runs of a machine share `.cache/sce`** (`[view] shared` of `bx.toml`), which says there who writes it and why
+  a landing may read it. The other store under it is the one of upstream sources (docs/adr/0176).
+
+**What it does not do.** It is one machine's store. A run on another machine fills that machine's, and the store of the
+fleet (`RemoteStore`) stays what it was. A generator of before this amendment reads the store and dates nothing, so
+what it alone uses is swept as if unused, and it makes that again.
+
+**What holds it.** `a_store_past_its_size_loses_the_entries_used_longest_ago`,
+`an_entry_in_use_is_kept_whatever_the_size`, `an_entry_found_is_dated_as_used` and
+`the_record_of_a_result_sweeps_a_store_when_it_is_due` in `store.rs`.
+
+*Rollback*: take `.cache/sce` out of `shared`, and each run has a store of its own again; revert, and the store grows.
+
 ## Amendment (2026-12-28): the goldens are compared by a package of their own
 
 The goldens of `tests/forge/expected` are oracles as section 8 decides, and what compares them is `forge_goldens` of the
