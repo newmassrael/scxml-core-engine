@@ -27802,20 +27802,20 @@ impl CTarget {
                 // names do. A processor that no one is declared to serve is
                 // refused by name.
                 "send" => {
-                    // A computed type is delivered by the processor each type it
-                    // declares names, so each is held to what a written one is.
-                    for send_type in effective_send_types(action) {
-                        let scxml_processor = send_type.is_empty()
-                            || send_type == "scxml"
-                            || send_type.ends_with("#SCXMLEventProcessor");
-                        // BasicHTTP is the one processor the machine performs
-                        // itself (§scxml-C-2): its request is built by the arm a
-                        // host-served send is, and made by the runtime's HTTP client
-                        // (docs/adr/0005, decision 4).
-                        let basic_http = send_type.ends_with("#BasicHTTPEventProcessor");
-                        if !scxml_processor && !basic_http && !action.send_type_host_served {
-                            return Some(crate::host_processor_analyzer::unserved_send(send_type));
-                        }
+                    // A computed type is one of those the document declares,
+                    // which the parser holds to the two processors every target
+                    // delivers through, so the written one alone is asked.
+                    let send_type = action.send_type.as_str();
+                    let scxml_processor = send_type.is_empty()
+                        || send_type == "scxml"
+                        || send_type.ends_with("#SCXMLEventProcessor");
+                    // BasicHTTP is the one processor the machine performs
+                    // itself (§scxml-C-2): its request is built by the arm a
+                    // host-served send is, and made by the runtime's HTTP client
+                    // (docs/adr/0005, decision 4).
+                    let basic_http = send_type.ends_with("#BasicHTTPEventProcessor");
+                    if !scxml_processor && !basic_http && !action.send_type_host_served {
+                        return Some(crate::host_processor_analyzer::unserved_send(send_type));
                     }
                     if let Some(name) = namelist_name_taken(
                         action.params.iter().map(|p| p.name.as_str()),
@@ -34771,21 +34771,6 @@ fn execution_failure(rewrites: &Rewrites<'_>, construct: &str) -> String {
     } else {
         String::new()
     }
-}
-
-/// The processor types a `<send>` is delivered through: the ones its `typeexpr`
-/// may compute to, as the document declares them (`sce:types`), or the one it
-/// writes — empty when it writes none, which is the SCXML Event I/O Processor.
-/// What a target refuses of a written `type` it refuses of each of these.
-fn effective_send_types(action: &Action) -> impl Iterator<Item = &str> {
-    let declared = !action.typeexpr.trim().is_empty() && !action.types.is_empty();
-    let written = (!declared).then_some(action.send_type.as_str());
-    action
-        .types
-        .iter()
-        .map(String::as_str)
-        .filter(move |_| declared)
-        .chain(written)
 }
 
 /// The largest [`Action::if_ordinal`] `model` holds, over every block of

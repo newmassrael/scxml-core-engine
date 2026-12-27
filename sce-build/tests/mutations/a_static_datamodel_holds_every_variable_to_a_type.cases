@@ -103,15 +103,6 @@ edit("sce-build/src/parser.rs",
      "    if action.typeexpr.is_empty() && false {\n        return Err(incompatible(")
 PY
 
-# C holds no delivery path for BasicHTTP, so a set that may name it is refused there
-# by the type, as a written one is. Left to see only the written `type`, a computed
-# one that names BasicHTTP reaches a template that has no arm for it.
-mutation_case "C is not told which processors a computed type may name" <<'PY'
-edit("sce-build/src/forge/static_lowering.rs",
-     "    let declared = !action.typeexpr.trim().is_empty() && !action.types.is_empty();\n",
-     "    let declared = false;\n")
-PY
-
 # The Interpreter's own `<send>` evaluates the attribute, so it is rewritten to the
 # call that holds the value to the declared processors: the helper for a target
 # answers an empty string for a value outside the set, which is a send of the default
@@ -161,7 +152,7 @@ PY
 mutation_case "C++ refuses a BasicHTTP send's param again" <<'PY'
 edit("sce-build/src/forge/static_lowering.rs",
      "                // spells.\n                \"send\" => {}",
-     "                // spells.\n                \"send\"\n                    if !action.params.is_empty()\n                        && effective_send_types(action).any(|send_type| {\n                            send_type == \"http://www.w3.org/TR/scxml/#BasicHTTPEventProcessor\"\n                        }) =>\n                {\n                    return Some(\"a BasicHTTP <send> carrying a <param>\".to_string())\n                }\n                \"send\" => {}")
+     "                // spells.\n                \"send\"\n                    if !action.params.is_empty()\n                        && action.send_type\n                            == \"http://www.w3.org/TR/scxml/#BasicHTTPEventProcessor\" =>\n                {\n                    return Some(\"a BasicHTTP <send> carrying a <param>\".to_string())\n                }\n                \"send\" => {}")
 PY
 
 # C11 performs a BasicHTTP send itself, through the arm a host-served send uses and
@@ -169,8 +160,8 @@ PY
 # generates and runs.
 mutation_case "C11 refuses a BasicHTTP send again" <<'PY'
 edit("sce-build/src/forge/static_lowering.rs",
-     "                        let basic_http = send_type.ends_with(\"#BasicHTTPEventProcessor\");",
-     "                        let basic_http = false;")
+     "                    let basic_http = send_type.ends_with(\"#BasicHTTPEventProcessor\");\n                    if !scxml_processor && !basic_http && !action.send_type_host_served {",
+     "                    let basic_http = false;\n                    if !scxml_processor && !basic_http && !action.send_type_host_served {")
 PY
 
 # The declaration names the values an expression may take, so a send with none has
@@ -261,8 +252,8 @@ PY
 # C stops lowering the text and refuses the send by name again.
 mutation_case "C refuses a send content again" <<'PY'
 edit("sce-build/src/forge/static_lowering.rs",
-     "                \"send\" => {\n                    // A computed type is delivered by the processor each type it\n",
-     "                \"send\" => {\n                    if !action.content.is_empty() {\n                        return Some(\"a <send> with a <content>\".to_string());\n                    }\n                    // A computed type is delivered by the processor each type it\n")
+     "                \"send\" => {\n                    // A computed type is one of those the document declares,\n",
+     "                \"send\" => {\n                    if !action.content.is_empty() {\n                        return Some(\"a <send> with a <content>\".to_string());\n                    }\n                    // A computed type is one of those the document declares,\n")
 PY
 
 # A `<donedata>`'s inline `<content>` is finished at build time the way a `<send>`'s
@@ -376,7 +367,7 @@ PY
 
 # A `<send>`'s `<content expr>` that names a record is the pairs of its fields.
 # The first mutant admits an expression that names none (an empty record), the
-# second a `<param>` beside the content, and the third counts the content as an
+# second a `namelist` beside the content, and the third counts the content as an
 # engine need again, which the manifest of a pure-static machine would deny; the
 # fourth lets a `namelist` name repeat a `<param>` of the same send into C11,
 # which carries a name once.
@@ -386,10 +377,10 @@ edit("sce-build/src/forge/static_datamodel.rs",
      "        if let Some(record) = record.or(Some(ContentRecord {\n            fields: Vec::new(),\n            place: None,\n        })) {\n")
 PY
 
-mutation_case "a content is admitted beside a param" <<'PY'
+mutation_case "a content is admitted beside a namelist" <<'PY'
 edit("sce-build/src/forge/static_datamodel.rs",
-     "        if beside {\n            return Err(self.rule_at(\n                construct,\n",
-     "        if false && beside {\n            return Err(self.rule_at(\n                construct,\n")
+     "        if action.namelist.trim().is_empty() {\n            return Ok(());\n        }\n        let written = action.contentexpr.trim();\n",
+     "        if true || action.namelist.trim().is_empty() {\n            return Ok(());\n        }\n        let written = action.contentexpr.trim();\n")
 PY
 
 # The same record named in a `<final>`'s `<donedata>` is read when the state is
@@ -649,8 +640,7 @@ PY
 # under (docs/adr/0045) in a string variable that id fits; one of a host-run
 # invocation, started under the id the build wrote, is refused. Each case takes one
 # step away: the bound is not held, so a variable too short for the id is
-# admitted; a host-run invocation's is admitted; and a backend that does not write
-# it generates the machine without the write instead of refusing it by name.
+# admitted; and a host-run invocation's is admitted.
 mutation_case "an invoke idlocation holder the started id does not fit is admitted" <<'PY'
 edit("sce-build/src/forge/static_datamodel.rs",
      "            Some(capacity) if capacity <= longest => Err(refuse(&format!(",
@@ -663,12 +653,6 @@ edit("sce-build/src/forge/static_datamodel.rs",
      "        if false && !matches!(invoke, Invoke::Scxml(_) | Invoke::Hybrid(_)) {")
 PY
 
-mutation_case "a backend that writes no invoke idlocation is not refused" <<'PY'
-edit("sce-build/crates/emit/src/generator.rs",
-     "            if child_session && !invoke.base().idlocation.is_empty() {",
-     "            if false && child_session && !invoke.base().idlocation.is_empty() {")
-PY
-
 # A `<send>`'s `<content expr>` that names no record is the one value the event
 # carries, and is held to the rule a `<param>`'s value is: a name nothing declares
 # and a 64-bit integer, which no backend spells alike, are refused where written.
@@ -677,16 +661,6 @@ mutation_case "a send content value is not held to the rule a param's value is" 
 edit("sce-build/src/forge/static_datamodel.rs",
      "        self.wire_param(\n            ctx,\n            &WireParam::of_content(written, spelling),\n            element,\n            carrier,\n            state,\n        )?;\n        Ok(None)\n",
      "        let _ = (element, carrier);\n        Ok(None)\n")
-PY
-
-# A `<donedata>` carries its data as content or as pairs and never as both, so a
-# `<content expr>` beside a `<param>` is refused, a record or a value alike. The
-# case stops looking for params beside it, and the refusal's own test sees a
-# document accepted.
-mutation_case "a donedata content is admitted beside a param" <<'PY'
-edit("sce-build/src/forge/static_datamodel.rs",
-     "                        beside: !done.params.is_empty(),\n",
-     "                        beside: false,\n")
 PY
 
 # A `<final>`'s `<content expr>` that names one value is lowered to the typed value

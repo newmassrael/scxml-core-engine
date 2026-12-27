@@ -240,7 +240,7 @@ impl<'a> WireParam<'a> {
 }
 
 /// A `<content expr>` as the judge reads it: where it is written, and what may
-/// stand beside it or be named by it there.
+/// be named by it there.
 #[derive(Clone, Copy)]
 struct ContentExpr<'a> {
     /// The element it is written in (`<send>`, `<donedata>`), which a refusal
@@ -249,9 +249,6 @@ struct ContentExpr<'a> {
     /// The expression, as written.
     written: &'a str,
     spelling: Option<&'a crate::attribute_spelling::AttributeSpelling>,
-    /// `<param>`s or a `namelist` stand beside it, which an element that carries
-    /// its data one way refuses.
-    beside: bool,
     /// How the element carries the value ([`Carrier`]).
     carrier: Carrier,
     /// The event whose data the content is, where the element names one: a
@@ -637,7 +634,6 @@ fn judged(
                         element: "<donedata>",
                         written: expr,
                         spelling: done.content_spelling.as_ref(),
-                        beside: !done.params.is_empty(),
                         carrier: Carrier::Json,
                         event: None,
                     },
@@ -6106,6 +6102,30 @@ impl<'a> Judge<'a> {
         )
     }
 
+    /// A `<send>` carries its data one way, as content or as pairs, so a
+    /// `namelist` beside its `<content expr>` is refused. A
+    /// `<param>` beside it never comes here: the content model of `<send>`
+    /// admits no such child ([`crate::scxml_content_model`]).
+    fn no_namelist_beside_content(
+        &self,
+        action: &Action,
+        state: &str,
+    ) -> Result<(), Located<ForgeError>> {
+        if action.namelist.trim().is_empty() {
+            return Ok(());
+        }
+        let written = action.contentexpr.trim();
+        let spelling = action.contentexpr_spelling.as_ref();
+        Err(self.rule_at(
+            format!("<content expr=\"{written}\">"),
+            "a <send> carries its data as <content> or as a `namelist`, and never as both",
+            spelling.map(|s| s.row()),
+            spelling.map(|s| s.col()),
+            state,
+            written,
+        ))
+    }
+
     /// A `<send>`'s `delayexpr`: a string, the CSS2 time the delay is written
     /// in (`5s`, `100ms`), computed from the machine's fields when the send
     /// runs — `wait + 'ms'` for an integer `wait`. A number alone is no time and
@@ -6553,8 +6573,7 @@ impl<'a> Judge<'a> {
     /// The `<content expr>` of a `<send>` or of a `<final>`'s `<donedata>`
     /// (`element`): the data of the event it is written for, whole: the
     /// receiver's `_event.data` is the value `<content>` gave (docs/adr/0086,
-    /// section 5.2, amended 2026-12-03). The element carries its data one way, as content or
-    /// as pairs, so a `<param>` or a `namelist` `beside` it is refused.
+    /// section 5.2, amended 2026-12-03).
     ///
     /// A place that holds a record ([`content_record_of`]) is that data, a record
     /// of the event's schema: where the build knows the schema, the record is held
@@ -6581,26 +6600,12 @@ impl<'a> Judge<'a> {
             element,
             written,
             spelling,
-            beside,
             carrier,
             event,
         } = *content;
         let written = written.trim();
         let (line, col) = (spelling.map(|s| s.row()), spelling.map(|s| s.col()));
         let construct = format!("<content expr=\"{written}\">");
-        if beside {
-            return Err(self.rule_at(
-                construct,
-                &format!(
-                    "a {element} carries its data as <content> or as <param>s (and a namelist), \
-                     and never as both"
-                ),
-                line,
-                col,
-                state,
-                written,
-            ));
-        }
         let record = content_record_of(
             ctx,
             &self.scope.type_scope,
@@ -8430,13 +8435,13 @@ impl<'a> Judge<'a> {
                 let content = if action.contentexpr.trim().is_empty() {
                     None
                 } else {
+                    self.no_namelist_beside_content(action, state)?;
                     self.content_payload(
                         ctx,
                         &ContentExpr {
                             element: "<send>",
                             written: &action.contentexpr,
                             spelling: action.contentexpr_spelling.as_ref(),
-                            beside: !action.params.is_empty() || !action.namelist.trim().is_empty(),
                             carrier,
                             event: (!action.event.is_empty()).then_some(action.event.as_str()),
                         },

@@ -2870,6 +2870,21 @@ fn a_send_content_that_names_no_record_or_value_is_refused_on_its_line() {
         assert!(!ok, "{what}: a content is written alone:\n{out}");
         assert_refused_at(&out, "validation/unexpected-child-element", 12);
     }
+    // A `namelist` is an attribute, which no content model sees: the data model
+    // refuses it beside the content (§scxml-6.2.4), a record or a value alike.
+    for expr in ["count", "count * 2"] {
+        let document = sending_content_of_a_value(expr).replace(
+            r#"<send event="out">"#,
+            r#"<send event="out" namelist="ready">"#,
+        );
+        let (ok, out) = run(&["check"], &document);
+        assert!(!ok, "`{expr}` beside a namelist is refused:\n{out}");
+        assert_refused_at(&out, "scxml/static-datamodel-rule", 8);
+        assert!(
+            out.contains("as <content> or as a `namelist`"),
+            "it names the two ways a send carries its data:\n{out}"
+        );
+    }
 }
 
 /// A `sce-static` machine whose entry (line 8) sends the one value `expr`
@@ -3898,10 +3913,7 @@ fn an_invoke_idlocation_names_a_string_variable_the_started_id_fits() {
     // backend that lowers `sce-static` writes it, for an `idlocation` in a child
     // written in place too, which `check` asks of the document it is given: a run
     // that generated the document and failed on its child would stop a
-    // regeneration midway. A backend that lowers `sce-static` before it writes the
-    // id is refused by the construct (`reject_static_invoke_idlocation_outside`),
-    // never left to store nothing; none is in that state now, Swift (which writes a
-    // statechart in part) among those that write it.
+    // regeneration midway. Swift, which writes a statechart in part, is among them.
     let held = r#"<data id="held" sce:type="string" sce:capacity="64" expr="''"/>"#;
     for document in [invoking_into_held(held), invoking_below(held)] {
         for written in
