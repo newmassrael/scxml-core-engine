@@ -3109,6 +3109,8 @@ async fn exchange(shared: Arc<Shared>, request: Request<Incoming>, came: Came) -
         }
     }
     drop(holding);
+    // What is answered waits for nothing: a change from now on is the next exchange's.
+    drop(waiting_for);
 
     // At most `max_response_bytes` of the mailbox (docs/adr/0109, D1); the rest at the next
     // exchange, which the numbering of §mesh-22.3 allows. A durable client's is its outbox
