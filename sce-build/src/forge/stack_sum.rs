@@ -485,7 +485,7 @@ impl Stands {
 
     /// What an object of the machine reserves at least, where its host places it: each
     /// variable, and the payload of each event it holds.
-    pub(crate) fn object(&self) -> u64 {
+    pub fn object(&self) -> u64 {
         self.variables
             .iter()
             .map(|declared| &declared.held)

@@ -97,10 +97,9 @@ pub(crate) use crate::forge::type_spelling::c_type;
 #[cfg(test)]
 use crate::forge::type_spelling::cpp_param_type;
 use crate::forge::type_spelling::{
-    algorithm_optional_spelled, c_declaration, cpp_optional_bytes_type, cpp_type, go_type,
-    kotlin_array_type, kotlin_type, optional_of, python_type, rust_build_limit, rust_param_type,
-    rust_type, swift_type, IntCarrier, C11_LENT_BYTES_VIEW, C11_TEXT_VIEW, CPP_LENT_BYTES,
-    C_RESTRICT, RUST_FRAME_BYTES,
+    algorithm_optional_spelled, c_declaration, cpp_type, go_type, kotlin_array_type, kotlin_type,
+    optional_of, python_type, rust_build_limit, rust_param_type, rust_type, swift_type, IntCarrier,
+    C11_LENT_BYTES_VIEW, C11_TEXT_VIEW, CPP_LENT_BYTES, C_RESTRICT, RUST_FRAME_BYTES,
 };
 pub use crate::forge::unit_names::forge_unit_dir;
 use crate::forge::unit_names::go_import_root;

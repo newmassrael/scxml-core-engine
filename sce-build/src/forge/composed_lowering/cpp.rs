@@ -147,12 +147,12 @@ impl<'a> CppPlace<'a> {
     }
 
     /// The type of a text of at most `max` bytes.
-    pub(crate) fn text(self, max: u32) -> String {
+    pub fn text(self, max: u32) -> String {
         cpp_owned_text(max, self.storage())
     }
 
     /// The type of a byte string of at most `max` bytes.
-    pub(crate) fn bytes(self, max: u32) -> String {
+    pub fn bytes(self, max: u32) -> String {
         cpp_owned_bytes(max, self.storage())
     }
 
