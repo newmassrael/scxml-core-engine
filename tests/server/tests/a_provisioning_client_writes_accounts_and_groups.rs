@@ -644,12 +644,17 @@ fn whoever_acts_for_a_person_is_out_with_the_request_that_ends_them() {
 #[test]
 fn a_request_that_comes_again_changes_nothing() {
     let endpoint = Endpoint::new("provisioning-again");
+    let begun = endpoint.server.await_begun(PATIENCE);
     let ada = endpoint.person("ada");
     let ben = endpoint.person("ben");
     let crew = |name: &str| json!({"externalId": "g-1", "displayName": name});
     let group = endpoint.made("/Groups", &crew("Crew"));
     let first = endpoint.server.written(PATIENCE);
-    assert_eq!(first.len(), 3, "one request, one write: {first:?}");
+    assert_eq!(
+        first,
+        [begun + 1, begun + 2, begun + 3],
+        "one request, one write"
+    );
     let last = first[2];
 
     let (at_ada, at_group) = (format!("/Users/{ada}"), format!("/Groups/{group}"));

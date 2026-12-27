@@ -184,6 +184,8 @@ struct Running {
     child: Child,
     input: ChildStdin,
     client: Client,
+    /// The first checkpoint the server said it wrote before it said that it serves.
+    begun: OnceLock<u64>,
     reader: JoinHandle<()>,
     /// The lines the process wrote on its standard error.
     said: Arc<Mutex<String>>,
@@ -242,6 +244,7 @@ impl ServerProcess {
                 child,
                 input,
                 client,
+                begun: OnceLock::new(),
                 reader,
                 said,
                 over,
@@ -315,12 +318,33 @@ impl ServerProcess {
         versions
     }
 
+    /// Wait at most `patience` for the first checkpoint of a server over a store that held none: the
+    /// one session of a machine that keeps one (`key_from: none`) starts with its server and not at
+    /// its first request (docs/adr/0114, D4), and is written as it starts. A scenario that counts the
+    /// writes of its requests waits for that one first, before it asks anything: a request that comes
+    /// while the session starts is kept by the same write, and one that comes after it by a second.
+    pub fn await_begun(&self, patience: Duration) -> u64 {
+        if let Some(version) = self.running().begun.get() {
+            return *version;
+        }
+        let deadline = Instant::now() + patience;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match self.report_within(left).map(|reported| reported.report) {
+                Some(Report::Wrote { version, .. }) => return version,
+                Some(Report::Error(text)) => panic!("{text}"),
+                Some(_) => {}
+                None => panic!("the server wrote no session within {patience:?}"),
+            }
+        }
+    }
+
     /// Wait at most `patience` for the server to say it serves, and have the client reach it from
     /// then on; the reports made before, or why it never said so, with what it said on its standard
     /// error if it ended.
     pub fn await_ready(&self, patience: Duration) -> Result<Vec<Reported>, String> {
         let deadline = Instant::now() + patience;
-        let mut before = Vec::new();
+        let mut before: Vec<Reported> = Vec::new();
         loop {
             // Read before the reports are, so that a server that ended has told all it had to.
             let over = self.running().over.load(Ordering::SeqCst);
@@ -334,6 +358,13 @@ impl ServerProcess {
                     }
                     // A server says once that it serves.
                     let _ = self.running().taken.set(taken);
+                    let begun = before.iter().find_map(|reported| match reported.report {
+                        Report::Wrote { version, .. } => Some(version),
+                        _ => None,
+                    });
+                    if let Some(version) = begun {
+                        let _ = self.running().begun.set(version);
+                    }
                     return Ok(before);
                 }
                 Some(other) => before.push(other),

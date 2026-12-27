@@ -169,6 +169,7 @@ fn each_request_is_refused_by_the_first_row_at_fault() {
             BODY_WITHIN.as_millis()
         ),
     );
+    server.await_begun(PATIENCE);
     let mut clients = Clients::of(&server);
 
     // What is at fault in each row, for the requests of the rows above it.
@@ -366,18 +367,20 @@ fn each_request_is_refused_by_the_first_row_at_fault() {
 }
 
 /// A machine that says nothing within `answer_ms` is answered for by the server, which gives no
-/// answer the machine did not keep: here the run is done and its write is about to be made. The
-/// client learns what became of its request by asking again. Red if the client is left to wait, or
-/// is told what the run said before it is kept.
+/// answer the machine did not keep: here the run is done and its write, the second after the one the
+/// register's session started with, is about to be made. The client learns what became of its
+/// request by asking again. Red if the client is left to wait, or is told what the run said before
+/// it is kept.
 #[test]
 fn a_machine_that_says_nothing_in_its_time_is_answered_for() {
     let scratch = Scratch::new("register-unanswered");
     let open = r#"{"state": "open"}"#;
     let halt = Halt {
         stage: Stage::CheckpointBefore,
-        at: 1,
+        at: 2,
     };
     let server = start(&scratch, Some(halt), "");
+    server.await_begun(PATIENCE);
     let answer = Clients::of(&server)
         .known()
         .ask("PUT /register/items/a", &[], open);

@@ -301,6 +301,7 @@ fn a_request_that_changes_nothing_is_answered_with_no_write() {
     let scratch = Scratch::new("register-unwritten");
     let server = ServerProcess::start(&options(&scratch)).expect("the server");
     let api = client_of(&server, TOKENS[0]);
+    server.await_begun(PATIENCE);
     let open = r#"{"state": "open"}"#;
 
     assert_eq!(asked(&api, "PUT /register/items/a", &[], open).status, 201);
