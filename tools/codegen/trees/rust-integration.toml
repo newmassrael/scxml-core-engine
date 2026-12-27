@@ -441,6 +441,7 @@ keep = [
     "*_sm.rs",
     "amounts_above.rs",
     "code_bits.rs",
+    "enum_*.rs",
     "highest_id.rs",
     "id_after.rs",
     "id_before.rs",
@@ -455,7 +456,6 @@ keep = [
     "remove_outcome.rs",
     "schema_*.rs",
     "take_generation.rs",
-    "take_kind.rs",
     "union_*.rs",
 ]
 
