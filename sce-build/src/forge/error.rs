@@ -8775,7 +8775,10 @@ impl ExprError {
             | ExprError::LiteralOutOfRange { .. }
             | ExprError::InvalidRegexp { .. }
             | ExprError::RegexpTooLarge { .. }
+            | ExprError::TooDeep
             | ExprError::GoTernary => false,
+            // The name of the call; a read, such as a byte of a text, has none.
+            ExprError::TextFacilityNotServed(refused) => refused.observed.is_some(),
         }
     }
 }
