@@ -767,6 +767,11 @@ with `SqliteStore::open(path)`, which makes the file when it is not there.
 - **The system's SQLite.** The store links SQLite 3.14 or later, found through `pkg-config`, or `vcpkg` on Windows
   with MSVC, and compiles no copy of its own (the crate documentation of `sce-rust-session-store` says how to build
   where none is installed). Its security fixes are the system's.
+  - Where two processes share a store, as section 6 deploys them, link SQLite 3.51.3 or later, or 3.50.7 or 3.44.6 of
+    the earlier ones, or a package of an older one that its maker says has the repair of the "WAL-reset bug"
+    (<https://sqlite.org/wal.html>, section 11). Without it, a process that begins to write the log back at the moment
+    another starts the log again can leave a commit out of the database file for good. SQLite's makers call it rare.
+    One process that opened its store once writes the log back in the turn of a write, and does not meet it.
 - **Durable on return.** The database is in WAL mode with `synchronous=FULL`: a write that returned survives a power
   loss. The store refuses to open a file it cannot put in WAL mode, or that does not take `synchronous=FULL`.
 - **A local file system.** WAL keeps an index in shared memory beside the database, so the file lives on a local file
