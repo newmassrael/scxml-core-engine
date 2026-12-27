@@ -12,7 +12,9 @@
 # life of a server and a write that a scenario counts is one a request made. A
 # lease lasts longer than a run, so that no live session spends a write on
 # renewing it; a server started again takes its lease over at once, under the
-# same owner.
+# same owner. The store keeps its tables by their rows (docs/adr/0249), so a
+# request writes the entries it changed and not the directory, and a server
+# killed at any stage is started again on them.
 version: "1.0"
 topology:
   cloud:
@@ -20,7 +22,7 @@ topology:
       provider:
         source: sce:std/scim/provider.scxml
         platform: { class: ap, os: linux }
-        sessions: { key_from: none, idle_ms: 600000 }
+        sessions: { key_from: none, idle_ms: 600000, tables: rows }
         config:
           address: "https://people.example/scim/v2"
           issuer: "https://login.example/tenant"
