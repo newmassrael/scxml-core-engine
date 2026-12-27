@@ -2385,7 +2385,7 @@ mod sealed_columns {
                 layout, LAYOUT,
                 "the file of layout {left} was brought to this build's layout"
             );
-            assert_eq!(board(&store), [kept.clone()]);
+            assert_eq!(board(&store), std::slice::from_ref(&kept));
             let live = store
                 .subscriptions("phone/a1", incarnation, 20)
                 .expect("a read");
