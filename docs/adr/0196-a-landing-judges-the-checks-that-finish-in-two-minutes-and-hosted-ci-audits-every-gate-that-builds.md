@@ -625,3 +625,50 @@ names, so a new worktree takes no longer for them.
 
 **What it does not find.** `git cherry-pick` and `git rebase` make commits without this hook, so a stack made of other
 branches' commits is judged as it is submitted.
+
+## Amendment, 2026-12-27: a hosted gate in an image builds with the processors of its runner
+
+ADR 0145 moved the gates that build C and C++ into pulled images on 2026-11-27. From that day until this amendment
+the C++ suite built one step at a time on hosted runners of four processors.
+
+**What was wrong.** `scripts/lib/sce_build_jobs.sh` answers how many jobs a build asks for. On a hosted runner, which
+is one job's alone, it answers every processor; elsewhere the processors less the load. It knows the runner by
+`RUNNER_ENVIRONMENT`, and an image starts from an environment of its own, into which `scripts/gate` hands the variables
+it names. It did not name that one, so the rule took the load of the job's own configure for the work of others.
+Nothing was red: a build with one job is right, and slow.
+
+**What says it is the cause** is the line the C++ suite prints of its build, in every one of its four shards:
+
+| run | commit | shard | steps | wall time, min | step time, min | at once |
+|---|---|---|---|---|---|---|
+| 45851549311, 2026-11-26 | `f950e72c4b` | 1 | 625 | 13.8 | 55.0 | 4.0 |
+| | | 2 | 860 | 7.4 | 29.5 | 4.0 |
+| | | 3 | 880 | 23.2 | 92.3 | 4.0 |
+| | | 4 | 607 | 5.7 | 22.9 | 4.0 |
+| 51504664016, 2026-12-24 | `f04127d6ee` | 1 | 723 | 57.7 | 57.7 | 1.0 |
+| | | 2 | 947 | 37.4 | 37.4 | 1.0 |
+| | | 3 | 952 | 93.6 | 93.6 | 1.0 |
+| | | 4 | 667 | 44.9 | 44.9 | 1.0 |
+
+The work grew by a sixth, 200 minutes of steps to 234, and the time from 50 minutes to 234.
+
+**The repair.** `scripts/gate` hands an image what the rule reads, and
+`a_gate_in_an_image_is_handed_what_the_rule_reads` holds the two to one list. The rounds over mutants had a second
+defect: their jobs never asked the shared compile cache for C and C++, so each compiled again what the C++ suite had
+compiled. They ask now, and store nothing, since no run asks for a mutant twice.
+
+**What it is measured by.** The minutes of the step that runs the gate, all shards of a run added up. The cache
+answered a different part of each run, so "at once" says more of this repair than the minutes do:
+
+| lane | 2026-11-26, on the runner | in the image, before the repair | in the image, repaired |
+|---|---|---|---|
+| `cpp-suite`, 4 shards | 74 (45851549311) | 337 (51504664016) | not run yet |
+| `w3c-cpp`, 6 shards | 41 (45840393852) | 100 (51982562327) | not run yet |
+| `w3c-c11`, 3 shards | 29 (45840393852) | 58 (51982562327, one shard red) | not run yet |
+| `cpp-thread-safe-suites` | no run | 13 (52020721997) | not run yet |
+
+**Memory.** The rule counts processors and not memory. That four of the heaviest compiles fit on a hosted runner
+rests on the run of 2026-11-26, which built four at once and ended green. No compile was measured alone, and there are
+more units since. So a gate says at the end of each build what its processes held at most, with the jobs and the
+memory of the machine (`sce_gate_build`). Above three quarters of the machine, the rule has to take memory into
+account. The figure leaves out the files the kernel keeps in memory while there is room, which `memory.peak` counts.
