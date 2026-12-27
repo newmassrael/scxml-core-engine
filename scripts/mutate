@@ -252,11 +252,20 @@ source "$SCE_REPO_ROOT/scripts/lib/mutation_artifact_hash.sh"
 # shellcheck source=scripts/lib/sce_build_jobs.sh
 source "$SCE_REPO_ROOT/scripts/lib/sce_build_jobs.sh"
 
-# A mutated tree is built with every rustc warning denied, as the gate that
-# runs this harness builds it, so a mutant is judged alike run by hand or by
-# `mutation-rounds` (the reasons are in the file sourced here).
-# shellcheck source=scripts/lib/rust_warnings.sh
-source "$SCE_REPO_ROOT/scripts/lib/rust_warnings.sh"
+# A round refuses no warning, neither the baseline's nor a mutant's. It asks
+# whether a test notices the mutation. A mutant that leaves a binding unused is
+# refused by a lint before a test ran, which says nothing of the tests, and the
+# author then writes an edit that keeps the lint quiet instead of the one that
+# was meant. The true code is held to its warnings by every gate
+# (scripts/lib/rust_warnings.sh), and none of them builds a mutant.
+#
+# The gate that runs this harness hands its own refusal down in the
+# environment. It is taken away here, once for everything a round starts: the
+# builds below, a generator's build before a regeneration, cargo under CMake,
+# and a test that runs cargo itself, whose refusal would read as a test that
+# noticed the mutation. So a mutant is judged alike run by hand or by
+# `mutation-rounds`.
+unset CARGO_BUILD_WARNINGS
 # And the parser that reads a refused build for what refused it, which is the
 # half of an INCONCLUSIVE verdict this harness used to throw away.
 # shellcheck source=scripts/lib/mutation_build_refusal.sh
@@ -1674,13 +1683,17 @@ mutation_build() {
 
 # Whether a build of the round has to compile one thing at a time, and cargo as
 # such a build runs it.
+#
+# The refusal of warnings stands in cargo's environment and cargo's command line
+# overrules it: sccache keys a compile by the variable, and the gates compiled
+# the same dependencies with it set (scripts/lib/rust_warnings.sh).
 mutation_one_at_a_time() { [[ -s "$MUTATION_ONE_AT_A_TIME" ]]; }
 mutation_cargo() {
+    local -x CARGO_BUILD_WARNINGS=deny
     if mutation_one_at_a_time; then
-        CARGO_BUILD_JOBS=1 cargo "$@"
-    else
-        cargo "$@"
+        local -x CARGO_BUILD_JOBS=1
     fi
+    cargo --config 'build.warnings="warn"' "$@"
 }
 
 # Build the round's cargo selector, as `mutation_cargo_selector` read it: its
@@ -4943,8 +4956,8 @@ nothing was mutated, so nothing was tested"
         #
         # The refusal is quoted because the verdict alone does not say what to
         # do next. "Does not compile" has at least three fixes in this corpus
-        # — the case names a type the file does not import, or it deletes the
-        # last use of a binding under `-D warnings`, or the site it edits
+        # — the case names a type the file does not import, or it leaves a
+        # call without the function it calls, or the site it edits
         # has genuinely moved — and they are told apart by the compiler's first
         # line, which the harness is holding.
         #

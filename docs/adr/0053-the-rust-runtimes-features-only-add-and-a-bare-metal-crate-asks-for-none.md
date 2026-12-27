@@ -615,3 +615,27 @@ What holds it: `sce-repository-tests/tests/a_build_that_warned_is_refused_by_car
 check does. A warning of a member and one of a test target are refused, the second before the test
 runs; one of a registry's crate is not; and a build answered from cargo's target directory, or from a
 compile cache, is refused like the one that compiled.
+
+## Amendment, 2026-12-27: a mutation round refuses no warning
+
+A mutant was built as the gates build the tree, with every warning refused, and the harness gave the
+reason: a mutant is then judged alike run by hand and by the lane. That sentence is given up. Judging
+alike never needed the refusal, only that both runs do the same, and what the refusal did was to answer
+another question. A round asks whether a test notices the mutation. A mutant that leaves a parameter
+unread is refused by a lint before any test ran, so the verdict was "does not compile", which says
+nothing of the tests: about 25 casefiles stood so on 2026-12-27. Where an author saw it in time, the
+edit was bent until no lint spoke, and the mutant judged was not the one meant.
+
+- **The baseline and every mutant are built with their warnings shown and none refused**, in Rust by
+  `scripts/mutate`. The true code is held as before: every gate that compiles it refuses its warnings,
+  and none of them compiles a mutant.
+- **The refusal is taken out of the environment of everything a round starts**, and not of its own
+  builds alone. A regeneration builds the generator, a CMake tree runs cargo, and many tests do. In a
+  test, a refused warning would read as a test that noticed the mutation, which is worse than a round
+  that judged nothing.
+- **The round's own builds keep the variable and overrule it on cargo's command line**, the case the
+  limit above provides for: they share the compiled dependencies of the gates.
+- **A mutant no compiler takes stays INCONCLUSIVE**, with the compiler's first error in the verdict.
+
+What holds it: `sce-repository-tests/tests/mutation_a_mutant_that_warns_is_judged.rs` starts a round as the gate
+does, over a crate that warns, with a mutant that leaves its parameter unread.

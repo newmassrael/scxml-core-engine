@@ -37,13 +37,15 @@
 #
 # WHO SAYS OTHERWISE says it itself: the `rust-version` gate, which holds that
 # each package compiles with the oldest release it declares, whose warnings are
-# not the pinned one's, says `warn`. A caller that must not have another entry
-# in the compile cache says it on cargo's command line
-# (`--config 'build.warnings="warn"'`, which wins over the environment): sccache
-# hashes every variable named CARGO_*, all but four.
+# not the pinned one's, says `warn`. A mutation round refuses no warning either
+# (scripts/mutate): it asks whether a test notices a mutant, and a lint that
+# refuses the mutant first answers nothing of the tests. It takes the variable
+# out of what it starts. For its own builds it says so on cargo's command line
+# (`--config 'build.warnings="warn"'`, which wins over the environment), because
+# sccache hashes every variable named CARGO_*, all but four, and a round then
+# shares the dependencies the gates compiled.
 #
 # Sourced by the gate library (every gate, so every hosted lane and every bx
-# unit), by the mutation harness, and by the hosted steps that build the
-# generator before a gate does.
+# unit) and by the hosted steps that build the generator before a gate does.
 
 export CARGO_BUILD_WARNINGS=deny
