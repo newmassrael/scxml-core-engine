@@ -59,7 +59,7 @@ const USAGE: &str = "usage: measure_first_write_of_rows [--accounts COUNT] [--gr
   --times        how often each is measured, each time over a session of its own (3)
   --places       where the stores are kept (memory,disk)
   --at           the directory of those on the disk (the one this program is in)
-  --pieces       the most rows of a piece, each measured (a pool's: 1024), and of 256 bytes a row
+  --pieces       the most rows of a piece, each measured (a pool's: 4096), and of 256 bytes a row
   --in-one-write the most rows the write that names them puts (a pool's: 16384), and of 256 bytes a row";
 
 /// The bytes a piece or a write has room for beside each row it does, as a pool's have.

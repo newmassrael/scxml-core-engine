@@ -129,19 +129,21 @@ pub struct Extent {
 }
 
 /// What one transaction writes of tables at most, for the saves of other sessions, which wait for
-/// it: a table of more is staged, and its write names it (ADR 0249, D10). About a second of the
-/// five a save waits for its turn, sealed and on a disk, by the measure of
-/// docs/SCE_SERVER_DEPLOY.md, section 3.1.
+/// it: a table of more is staged, and its write names it (ADR 0249, D10). Less than a second of the
+/// five a save waits for its turn, sealed and on a disk: by the measure of docs/SCE_SERVER_DEPLOY.md,
+/// section 3.1, 319,488 rows in one transaction took 17 of them.
 pub const IN_ONE_WRITE: Extent = Extent {
     rows: 16_384,
     bytes: 4 * 1024 * 1024,
 };
 
-/// What a piece of a table holds at most: a transaction of it lasts about as long as one that
-/// writes a row and syncs it (ADR 0248's rule for writes made together), by the same measure.
+/// What a piece of a table holds at most. The saves of the others wait for one, so it is short beside
+/// the five seconds they wait and beside the period a lease is renewed in, which is looked at between
+/// two pieces: some 0.15 s on a busy disk, by the same measure. A shorter one spared a save nothing
+/// there and had the table take as long or longer.
 pub const PIECE: Extent = Extent {
-    rows: 1_024,
-    bytes: 256 * 1024,
+    rows: 4_096,
+    bytes: 1024 * 1024,
 };
 
 impl Extent {
