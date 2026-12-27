@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -185,13 +185,16 @@ struct Running {
     input: ChildStdin,
     client: Client,
     reader: JoinHandle<()>,
-    /// The process closed its output: it ended, or is about to.
+    /// The lines the process wrote on its standard error.
+    said: Arc<Mutex<String>>,
+    /// The process closed its output and its standard error, both read to their end: it ended, or is
+    /// about to.
     over: Arc<AtomicBool>,
 }
 
 impl ServerProcess {
-    /// Start a server with `options` and a client of its own, which ends with it. Its standard
-    /// error is the test's, so what it says when it fails to start is seen.
+    /// Start a server with `options` and a client of its own, which ends with it. What it says on
+    /// its standard error is said on the test's, and by [`Self::await_ready`] when it ended.
     pub fn start(options: &ServerOptions) -> io::Result<ServerProcess> {
         Self::start_for(
             Client::new(options.program.declared, options.speaker, None),
@@ -209,18 +212,26 @@ impl ServerProcess {
             .env(failpoints::VARIABLE, watched)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
+            .stderr(Stdio::piped())
             .spawn()?;
-        let (Some(input), Some(output)) = (child.stdin.take(), child.stdout.take()) else {
+        let (Some(input), Some(output), Some(errors)) =
+            (child.stdin.take(), child.stdout.take(), child.stderr.take())
+        else {
             let _ = child.kill();
             let _ = child.wait();
             return Err(io::Error::other("the server's streams were not piped"));
         };
         let over = Arc::new(AtomicBool::new(false));
+        let said = Arc::new(Mutex::new(String::new()));
+        let listener = {
+            let said = Arc::clone(&said);
+            thread::spawn(move || hear(BufReader::new(errors), &said))
+        };
         let reader = {
             let (sink, over) = (client.sink(), Arc::clone(&over));
             thread::spawn(move || {
                 read_reports(BufReader::new(output), &sink);
+                let _ = listener.join();
                 over.store(true, Ordering::SeqCst);
             })
         };
@@ -232,6 +243,7 @@ impl ServerProcess {
                 input,
                 client,
                 reader,
+                said,
                 over,
             }),
         })
@@ -304,7 +316,8 @@ impl ServerProcess {
     }
 
     /// Wait at most `patience` for the server to say it serves, and have the client reach it from
-    /// then on; the reports made before, or why it never said so.
+    /// then on; the reports made before, or why it never said so, with what it said on its standard
+    /// error if it ended.
     pub fn await_ready(&self, patience: Duration) -> Result<Vec<Reported>, String> {
         let deadline = Instant::now() + patience;
         let mut before = Vec::new();
@@ -325,9 +338,12 @@ impl ServerProcess {
                 }
                 Some(other) => before.push(other),
                 None if over => {
+                    let said = self.running().said.lock();
+                    let said = said.unwrap_or_else(PoisonError::into_inner);
                     return Err(format!(
-                        "the server ended before it said it serves; it said {before:?}"
-                    ))
+                        "the server ended before it said it serves; it reported {before:?} and \
+                         said on its standard error:\n{said}"
+                    ));
                 }
                 None => {}
             }
@@ -433,6 +449,23 @@ fn read_reports(output: impl BufRead, sink: &Sender<Reported>) {
     }
 }
 
+/// Say each line of `errors` on the test's standard error and keep it in `said`, until the process
+/// closes it: a process whose standard error nobody reads would wait for a reader once it is full.
+fn hear(mut errors: impl BufRead, said: &Mutex<String>) {
+    let mut line = Vec::new();
+    while errors
+        .read_until(b'\n', &mut line)
+        .is_ok_and(|read| read > 0)
+    {
+        let text = String::from_utf8_lossy(&line);
+        eprint!("{text}");
+        said.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push_str(&text);
+        line.clear();
+    }
+}
+
 /// Where the server took the address the declaration names `listen`.
 fn taken_for(listen: &str, taken: &[(String, SocketAddr)]) -> Result<SocketAddr, String> {
     taken
@@ -461,6 +494,18 @@ mod tests {
     use sce_rust_server::configuration::Configuration;
 
     use super::*;
+
+    /// What a server says on its standard error is kept to its end, whatever bytes it is made of. Red
+    /// if a line that is no UTF-8, or a last one without its end, stops the reading.
+    #[test]
+    fn what_a_server_says_is_kept_to_its_end() {
+        let said = Mutex::new(String::new());
+        hear(&b"error: one\nerror: \xff\nerror: the last"[..], &said);
+        assert_eq!(
+            said.into_inner().expect("what was said"),
+            "error: one\nerror: \u{fffd}\nerror: the last"
+        );
+    }
 
     /// What the harness writes is a configuration the program reads: the same declaration reads it
     /// back with this process's name, store and seams, and a free address in place of the declared
