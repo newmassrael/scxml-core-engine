@@ -30,7 +30,7 @@
 //! kinds as written or by one of the three folds, with or without something
 //! added, and the tests that call
 //! `assert_no_spelling_joins_what_the_folds_keep_apart`
-//! (`sce-build/tests/common/folds.rs`) hold each spelling the
+//! (`sce-build/src/test_folds.rs`) hold each spelling the
 //! generator has to that.
 //!
 //! **A kind and a scope, not a document.** Two names meet only where the

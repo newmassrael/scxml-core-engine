@@ -202,12 +202,12 @@ mod test_executable;
 /// How the tests of the crates that spell a name hold a spelling to the folds
 /// (docs/adr/0213, D9): one source, included by each.
 #[cfg(test)]
-#[path = "../../../tests/common/folds.rs"]
+#[path = "../../../src/test_folds.rs"]
 mod test_folds;
 /// What a unit test reads of a decision record: one source, included by each
 /// crate whose tests read one.
 #[cfg(test)]
-#[path = "../../../tests/common/records.rs"]
+#[path = "../../../src/test_records.rs"]
 mod test_records;
 
 pub use crate::compile_options::{

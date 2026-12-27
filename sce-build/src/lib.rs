@@ -436,7 +436,6 @@ mod test_executable;
 /// How the tests of the crates that spell a name hold a spelling to the folds
 /// (docs/adr/0213, D9): one source, included by each.
 #[cfg(test)]
-#[path = "../tests/common/folds.rs"]
 mod test_folds;
 /// The directory of the package `sce-build`, which holds the fixtures a unit
 /// test reads and stands at the root of the checkout. A test names it here
@@ -455,7 +454,6 @@ mod test_directory;
 /// What a unit test reads of a decision record: one source, included by each
 /// crate whose tests read one.
 #[cfg(test)]
-#[path = "../tests/common/records.rs"]
 mod test_records;
 // Where a generation's time goes, by phase and by document
 // (`sce-codegen generate --timings`).
