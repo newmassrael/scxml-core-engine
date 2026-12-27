@@ -32,7 +32,7 @@
 //
 // Each case answers nothing or throws why; `runKit` answers one row per case.
 
-import { startNode, NodeRefused, steps, takeRedirect } from "../js/node.mjs";
+import { startNode, NodeRefused, steps, takeRedirect, toBase64 } from "../js/node.mjs";
 
 const WAIT_MS = 20_000;
 const SERVER = "kit";
@@ -212,6 +212,22 @@ const PERSON_MS = 120_000;
 function aheadBy(env, ahead) {
   const platform = env.platform();
   return { ...platform, now: () => platform.now() + ahead() };
+}
+
+/**
+ * A machine that rests, and answers each event with `count` envelopes of one step, which
+ * `kit_page` never sends.
+ */
+function sending(count) {
+  const variables = { answered: 0, failed: 0, seen: 0 };
+  const snapshot = JSON.stringify({ configuration: ["idle"], variables, truncated: false });
+  const sent = Array.from({ length: count }, (_, at) => ({ send: toBase64(noteOf(20 + at)) }));
+  return () => ({
+    woken: () => JSON.stringify([{ snapshot }]),
+    raise: () => JSON.stringify(sent),
+    told: () => "[]",
+    free: () => {},
+  });
 }
 
 /** What a page raised, or asked, was refused for: the code, or what it threw, or null. */
@@ -1230,6 +1246,32 @@ const CASES = [
       } finally {
         await env.control.proxy(true);
         await next?.node.close();
+        await page.node.close();
+      }
+    },
+  },
+  {
+    // Point 9: everything a person's machine sent is counted in one place, the store, so a sign-out
+    // asked in the turn of the event that sent it counts all of it, and lets go of none unasked.
+    name: "a sign-out counts what the machine sent just before",
+    async run(env) {
+      const page = await signedIn({ ...env, kitMachine: sending(4) }, unique(env));
+      try {
+        await env.control.proxy(false);
+        page.surface.raise({ name: "look" });
+        let refused = null;
+        try {
+          await page.node.signOut();
+        } catch (error) {
+          refused = error;
+        }
+        check(refused?.code === "uncarried" && refused.count === 4, `refused as ${refused} of ${refused?.count}`);
+        check((await page.node.uncarried()) === 4, "the store does not hold what the machine sent");
+        await page.node.signOut({ discard: true });
+        const out = await page.seen.until(is("signed_out"), "the word that they signed out");
+        check(out.envelopes.length === 4, `what is undone is not told whole: ${out.envelopes.length}`);
+      } finally {
+        await env.control.proxy(true);
         await page.node.close();
       }
     },

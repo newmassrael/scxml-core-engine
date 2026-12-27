@@ -34,7 +34,9 @@
 //! The machine's state is the speaking page's: the page that takes the node's lock after it
 //! starts the machine again. A binding under `receipt: durable`, whose router holds what it sends
 //! until a checkpoint of the machine is durable, is refused by name, since no checkpoint of the
-//! machine is kept in the node's store.
+//! machine is kept in the node's store. So is a machine with an `outbound_buffer:` (SCE_MESH.md
+//! section 10.10): the node's store is what holds a send while the server is not reached, and the
+//! one place that counts what is not carried yet, which a person who signs out is asked about.
 
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -81,6 +83,9 @@ pub enum PageError {
     /// The binding to the server is `receipt: durable`, whose router holds what it sends until a
     /// checkpoint of the machine is durable, and the node keeps no checkpoint of the machine.
     Durable(&'static str),
+    /// The machine named has an `outbound_buffer:`, whose sends would wait in its router, where the
+    /// node counts none of them: what holds them is the node's store.
+    Buffered(&'static str),
     /// The router of the peer table, or the instance it speaks as, was refused; the words say why.
     Router(String),
     /// The machine did not start; the words say why.
@@ -107,6 +112,13 @@ impl fmt::Display for PageError {
                 "the binding to {server} is receipt: durable, whose router holds what it sends \
                  until a checkpoint of the machine is durable, and a page's node keeps no \
                  checkpoint of its machine"
+            ),
+            PageError::Buffered(machine) => write!(
+                f,
+                "the machine {machine} has an outbound_buffer, whose sends would wait in its \
+                 router while the server is not reached; a page's node holds them in its store, \
+                 which accepts them without a network and counts them as a person signs out: \
+                 remove `outbound_buffer:` from {machine} in deploy.yaml"
             ),
             PageError::Router(words) => write!(f, "the router is refused: {words}"),
             PageError::Start(words) => write!(f, "the machine did not start: {words}"),
@@ -522,7 +534,7 @@ struct Dialed {
     subscribed: &'static [Subscribed],
 }
 
-/// The one server `table` dials over `https`.
+/// The one server `table` dials over `https`, by a binding whose sends the node's store holds.
 fn dialed(table: &'static Machine) -> Result<Dialed, PageError> {
     let mut dialed = table.peers.iter().filter_map(|peer| match &peer.link {
         PeerLink::HttpsDial {
@@ -537,14 +549,18 @@ fn dialed(table: &'static Machine) -> Result<Dialed, PageError> {
                 subscribed,
             },
             matches!(receipt, Receipt::Durable { .. }),
+            peer.config.buffer.is_some(),
         )),
         _ => None,
     });
-    let (Some((dialed, durable)), None) = (dialed.next(), dialed.next()) else {
+    let (Some((dialed, durable, buffered)), None) = (dialed.next(), dialed.next()) else {
         return Err(PageError::NoServer(table.name));
     };
     if durable {
         return Err(PageError::Durable(dialed.server));
+    }
+    if buffered {
+        return Err(PageError::Buffered(table.name));
     }
     Ok(dialed)
 }
@@ -712,6 +728,7 @@ pub fn link_event(tell: &str) -> Result<Option<LinkEvent>, PageError> {
 mod tests {
     use super::*;
     use crate::inbound::Delivery;
+    use crate::outbound::OutboundBuffer;
     use crate::peers::{HttpsAuthenticator, Instances, Peer};
     use crate::router::{PeerConfig, Responders};
 
@@ -761,9 +778,14 @@ mod tests {
 
     /// `phone`, dialing `kit` under `receipt` and each server of `more` besides.
     fn table(receipt: Receipt, more: &[&'static str]) -> &'static Machine {
+        table_with(CONFIG, receipt, more)
+    }
+
+    /// [`table`], each server reached as `config` says.
+    fn table_with(config: PeerConfig, receipt: Receipt, more: &[&'static str]) -> &'static Machine {
         let dial = |name: &'static str| Peer {
             name,
-            config: CONFIG,
+            config,
             link: PeerLink::HttpsDial {
                 url: "http://127.0.0.1:4100",
                 authenticator: HttpsAuthenticator::Key,
@@ -947,6 +969,26 @@ mod tests {
             retry_ms: 1_000,
         };
         assert_eq!(dialed(table(durable, &[])), Err(PageError::Durable("kit")));
+    }
+
+    /// docs/adr/0117, point 9 of the amendment of 2026-12-27: what a page's machine sends while the
+    /// server is not reached waits in the node's store alone, so a machine whose router would hold it
+    /// is refused, and the words say what to remove. Red if `dialed` takes a binding with a buffer.
+    #[test]
+    fn a_page_takes_no_machine_that_holds_its_sends_itself() {
+        let buffered = PeerConfig {
+            buffer: Some(OutboundBuffer {
+                max_pending: 8,
+                max_age_ms: 0,
+            }),
+            ..CONFIG
+        };
+        let refused = dialed(table_with(buffered, Receipt::Transport, &[]))
+            .expect_err("a buffer would hold what the node counts");
+        assert_eq!(refused, PageError::Buffered("phone"));
+        assert!(refused
+            .to_string()
+            .contains("remove `outbound_buffer:` from phone in deploy.yaml"));
     }
 
     /// docs/adr/0117, D11 and the amendment of 2026-12-27: a page's node asks for people as its

@@ -826,8 +826,9 @@ class BrowserNode {
   #ending = false;
   /** Whether the core has the link to its server ready, which a machine that starts later is told. */
   #ready = false;
-  /** What the machine sent its server, oldest first, until the store accepted it. */
-  #outgoing = { envelopes: [], sending: false };
+  /** What the machine sent its server, oldest first, until the store accepted it, and the work that
+   * hands it over, while there is any. */
+  #outgoing = { envelopes: [], sending: null };
   /** The machine's last snapshot, its JSON text, and the listeners of the page's port. */
   #snapshot = null;
   #snapshotListeners = new Set();
@@ -1446,9 +1447,13 @@ class BrowserNode {
     }
   }
 
-  /** How many envelopes the store holds that the server does not (point 9). */
+  /**
+   * How many envelopes the store holds that the server does not (point 9), what this page's machine
+   * sent before it was asked among them.
+   */
   async uncarried() {
     if (this.#closed) throw new NodeRefused("closed", "the node was closed");
+    await this.#outgoing.sending;
     return (await this.#store.outbox()).length;
   }
 
@@ -1465,6 +1470,8 @@ class BrowserNode {
     const id = this.#secret();
     const told = this.#next(({ tell }) => tell === "signed_out");
     try {
+      // What the machine sent before is accepted first, and so counted.
+      await this.#outgoing.sending;
       let changed;
       const done = await this.#storeTask(async () => {
         changed = await this.#change(steps.signedOut({ discard }));
@@ -1845,7 +1852,7 @@ class BrowserNode {
     this.#machineTimer = null;
     this.#machine?.free();
     this.#machine = null;
-    this.#outgoing = { envelopes: [], sending: false };
+    this.#outgoing = { envelopes: [], sending: null };
   }
 
   /** Give the machine the input `give` makes, after every input before it and its effects. */
@@ -1905,24 +1912,22 @@ class BrowserNode {
    */
   #sendOutgoing() {
     const outgoing = this.#outgoing;
-    if (outgoing.sending) return;
-    outgoing.sending = true;
-    (async () => {
-      try {
-        // A machine that was ended has nothing more to send.
-        while (outgoing.envelopes.length > 0 && outgoing === this.#outgoing && !this.#closed) {
-          try {
-            await this.accept(outgoing.envelopes[0]);
-          } catch (error) {
-            if (error instanceof NodeRefused && error.code === "unjoined") return;
-            console.error("the node did not accept what its machine sent", error);
-          }
-          outgoing.envelopes.shift();
+    if (outgoing.sending !== null) return;
+    const sending = async () => {
+      // A machine that was ended has nothing more to send.
+      while (outgoing.envelopes.length > 0 && outgoing === this.#outgoing && !this.#closed) {
+        try {
+          await this.accept(outgoing.envelopes[0]);
+        } catch (error) {
+          if (error instanceof NodeRefused && error.code === "unjoined") return;
+          console.error("the node did not accept what its machine sent", error);
         }
-      } finally {
-        outgoing.sending = false;
+        outgoing.envelopes.shift();
       }
-    })();
+    };
+    outgoing.sending = sending().finally(() => {
+      outgoing.sending = null;
+    });
   }
 
   /**
