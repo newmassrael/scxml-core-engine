@@ -109,19 +109,16 @@
             ))
 {% endfor %}
 {% if state.is_final and state.donedata %}
-{# `datamodel="sce-static"`: each value is native code (`DoneData::native_content`,
-   `native_content_value`, `DoneDataParam::native_value`), read from the machine's own
-   fields as the final is entered, so no script engine is asked for any of them (SCE
-   Accepted Subset §2.15). `datamodel="ecmascript"`: each value is a Lua expression the
+{# `datamodel="sce-static"`: each value is native code (`DoneData::native_content_value`,
+   `DoneDataParam::native_value`), read from the machine's own fields as the final is
+   entered, or inline text the build finished, so no script engine is asked for any of them
+   (SCE Accepted Subset §2.15). `datamodel="ecmascript"`: each value is a Lua expression the
    engine reads as the final is entered (`evaluateJSON`), unless it is inline text the build
    finished. A `null` document reaches here only with inline text, which the build finished:
    the parser refuses the `expr` and `location` a `<param>` or a `<content expr>` needs there. #}
             // W3C SCXML 5.5: the data of the final's done event, from its <donedata>.
             var doneEventData = ""
-{% if state.donedata.native_content %}
-            // W3C SCXML 5.5: inline text is the content value, finished at build time.
-            doneEventData = "{{ state.donedata.native_content | escape_swift }}"
-{% elif state.donedata.native_content_value %}
+{% if state.donedata.native_content_value %}
             // W3C SCXML 5.5: the value of <content expr> is the done event's whole data, as
             // the JSON it is. "If the evaluation of 'expr' produces an error, the Processor
             // MUST place error.execution in the internal event queue and use the empty string

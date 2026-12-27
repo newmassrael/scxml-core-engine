@@ -957,9 +957,8 @@ fn admitted(action: &Action, invoked: &BTreeSet<&str>, calls_seams: bool) -> boo
 ///   proved computed (`DoneDataParam::native_value`, not `native_fails`);
 /// - a `<content expr>` the lowering wrote as one value and proved computed
 ///   (`DoneData::native_content_value`, not `native_content_value_fails`);
-/// - inline `<content>`, the text the build finished
-///   (`DoneData::native_content`), or, in a data model that evaluates no
-///   expression, the text as written, which the engine reads as it stands.
+/// - inline `<content>` in a data model that evaluates no expression, whose text
+///   the build finished.
 ///
 /// Any other `<donedata>` raises `error.execution` where a value cannot be
 /// computed (a `<param>` with an empty location among them), or asks a script
@@ -969,9 +968,7 @@ fn donedata_admitted(done: &DoneData, datamodel: Datamodel) -> bool {
         .params
         .iter()
         .all(|param| !param.native_value.is_empty() && !param.native_fails);
-    let content = if !done.native_content.is_empty() {
-        true
-    } else if !done.native_content_value.is_empty() {
+    let content = if !done.native_content_value.is_empty() {
         !done.native_content_value_fails
     } else {
         match done.content {
@@ -1641,11 +1638,6 @@ mod tests {
             },
             DoneData {
                 content: DoneDataContent::InlineText("finished".to_string()),
-                ..DoneData::default()
-            },
-            DoneData {
-                content: DoneDataContent::InlineText("finished".to_string()),
-                native_content: "\"finished\"".to_string(),
                 ..DoneData::default()
             },
             DoneData {

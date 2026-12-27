@@ -578,15 +578,6 @@
                         &typedData
                     );
 {% endif %}
-{% elif state.donedata.native_content %}
-{# `datamodel="sce-static"` (`DoneData::native_content`): the data is the wire
-   text the build finished — the JSON string the inline `<content>` spells, or
-   the XML as written — so no script engine is asked for it (SCE Accepted
-   Subset §2.15). The typed value is what that text parses as, which the
-   engine's own dequeue reads it back as when it is not given. #}
-                    // W3C SCXML 5.5: inline text is the content value, finished at build time.
-                    eventData = {{ state.donedata.native_content | cpp_text_expr }};
-                    typedData = ::SCE::EventDataHelper::jsonStringToScriptValue(eventData);
 {% elif state.donedata.native_content_value %}
 {# `datamodel="sce-static"` (`DoneData::native_content_value`): the `<content
    expr>` names one value, lowered to native code and read from the machine's

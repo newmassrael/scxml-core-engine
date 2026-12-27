@@ -514,7 +514,7 @@
    the one answer every backend and the script-engine analysis read), which a
    machine with no engine carries as well, under the `null` data model too. #}
 {% set done_inline_fixed = state.donedata and state.donedata.content.kind == "inline_text" and (state.donedata.content.text | inline_content_reading(model.datamodel)).kind != "expression" %}
-{% set done_native = state.donedata and ((state.donedata.params | selectattr("native_value") | list | length > 0) or state.donedata.native_content or state.donedata.native_content_value or done_inline_fixed) %}
+{% set done_native = state.donedata and ((state.donedata.params | selectattr("native_value") | list | length > 0) or state.donedata.native_content_value or done_inline_fixed) %}
 {% if state.is_final and state.donedata and (model.needs_script_engine or done_native) %}
                 // W3C SCXML 5.5: Evaluate donedata for final state
                 run {
@@ -524,14 +524,7 @@
                     val sidDD = scriptSessionId ?: error("scriptSessionId is established by the start (codegen invariant)")
 {% endif %}
                     var doneEventData = ""
-{% if state.donedata.native_content %}
-{# `datamodel="sce-static"` (`DoneData::native_content`): the data is the wire
-   text the build finished — the JSON string the inline `<content>` spells, or
-   the XML as written — so no script engine is asked for it (SCE Accepted
-   Subset §2.15). #}
-                    // W3C SCXML 5.5: inline text is the content value, finished at build time.
-                    doneEventData = "{{ state.donedata.native_content | escape_kotlin }}"
-{% elif state.donedata.native_content_value %}
+{% if state.donedata.native_content_value %}
 {# `datamodel="sce-static"` (`DoneData::native_content_value`): the `<content
    expr>` names one value, lowered to native code and read from the machine's
    own fields as the state is entered; it is the done event's whole data, as the

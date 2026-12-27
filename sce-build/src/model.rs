@@ -2435,16 +2435,6 @@ pub struct DoneData {
     /// the element is not followed.
     #[serde(skip)]
     pub content_text_spelling: Option<crate::attribute_spelling::AttributeSpelling>,
-    /// Codegen-internal: the done event's data when a `sce-static` document's
-    /// `<donedata>` carries inline `<content>`, as the wire text
-    /// ([`crate::inline_content::static_content_wire`]) — the JSON string the text
-    /// spells, or the XML as written. When set, the backend's `<final>` template
-    /// hands it to the event as it stands, with no script engine to evaluate the
-    /// text. Transient and outside the AST contract, as
-    /// [`Action::native_content`] is.
-    #[serde(default, skip_serializing_if = "for_templates::skip_text")]
-    #[cfg_attr(test, schemars(skip))]
-    pub native_content: String,
     /// Codegen-internal: the `<content expr>` of a `sce-static` document's
     /// `<donedata>` that names a single value — a bool, a string, an integer of
     /// at most 32 bits, a real or an enum value — as the typed value the
@@ -2453,7 +2443,8 @@ pub struct DoneData {
     /// the machine's fields when the state is entered. It is the done event's
     /// whole data, as JSON. Empty for a `<donedata>` with no such content (a
     /// record named by one crosses as the pairs of its fields instead).
-    /// Transient and outside the AST contract, as [`Self::native_content`] is.
+    /// Transient and outside the AST contract, as [`Action::native_content_value`]
+    /// is.
     #[serde(default, skip_serializing_if = "for_templates::skip_text")]
     #[cfg_attr(test, schemars(skip))]
     pub native_content_value: String,
@@ -7627,7 +7618,7 @@ impl SCXMLModel {
     /// build time or computed natively: inline text that is no expression of
     /// the document ([`crate::inline_content::inline_content_reading`], which costs no
     /// engine, [`crate::script_engine_analyzer`]), or under `sce-static` the
-    /// pairs and values the lowering wrote ([`DoneData::native_content`]). The
+    /// pairs and values the lowering wrote ([`DoneData::native_content_value`]). The
     /// C11 backend writes it into a buffer the machine holds, which a compound
     /// final's done event is built from and its `_done_data_wire` answers.
     pub fn holds_done_data_outside_engine(&self) -> bool {

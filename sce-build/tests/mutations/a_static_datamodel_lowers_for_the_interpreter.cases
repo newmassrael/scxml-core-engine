@@ -100,7 +100,7 @@ PY
 # reads `42` as a number, where every generated backend carries the string.
 mutation_case "a donedata text is not finished to its string" <<'PY'
 edit("sce-build/src/forge/static_lowering.rs",
-     "                rewrites.note(\n                    text,\n                    done.content_text_spelling.as_ref(),\n                    &done.native_content,\n                );\n",
+     "                rewrites.note(text, done.content_text_spelling.as_ref(), &content_wire);\n",
      "")
 PY
 

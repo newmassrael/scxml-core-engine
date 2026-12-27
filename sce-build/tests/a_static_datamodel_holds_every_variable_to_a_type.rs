@@ -5069,7 +5069,7 @@ fn a_donedata_content_is_the_text_it_spells_and_no_engine_reads_it() {
         (
             "kotlin",
             "kt",
-            r##"doneEventData = "\"two words\"""##,
+            r##"val contentData = "\"two words\"""##,
             "engineDD.evaluateExpr(",
         ),
         (
@@ -5093,7 +5093,7 @@ fn a_donedata_content_is_the_text_it_spells_and_no_engine_reads_it() {
         (
             "cpp",
             "h",
-            r##"eventData = "\"two words\"";"##,
+            r##"contentData = "\"two words\"";"##,
             "DoneDataHelper::evaluateContent(",
         ),
         (

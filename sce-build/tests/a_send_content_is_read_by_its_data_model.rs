@@ -480,9 +480,9 @@ fn assert_an_engine_less_childs_done_data_reaches_its_parent(
     }
 }
 
-/// A `sce-static` child's inline done data is the text its lowering finished
-/// (`DoneData::native_content`), held in the machine's own buffer and in no
-/// engine; it reaches the parent as an engine child's does.
+/// A `sce-static` child's inline done data is read by the one reading inline
+/// content has, and is held in the machine's own buffer and in no engine; it
+/// reaches the parent as an engine child's does.
 #[test]
 fn a_static_childs_done_data_reaches_its_parent() {
     assert_an_engine_less_childs_done_data_reaches_its_parent(

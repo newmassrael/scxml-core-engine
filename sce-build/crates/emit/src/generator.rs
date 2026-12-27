@@ -6256,8 +6256,7 @@ fn render_c11(
     let static_done_data = model_lowered.holds_done_data_outside_engine()
         || model_lowered.states.values().any(|state| {
             state.donedata.as_ref().is_some_and(|done| {
-                !done.native_content.is_empty()
-                    || !done.native_content_value.is_empty()
+                !done.native_content_value.is_empty()
                     || done.params.iter().any(|p| !p.native_value.is_empty())
             })
         });

@@ -2141,20 +2141,6 @@ SCE_SM_FN static void execute_entry_actions({{ csym_prefix }}{{ model.name }}_t 
         {% endif %}
             }
         }
-        {% elif static_datamodel and state.donedata.native_content %}
-        /* SCE Accepted Subset §2.15 + §scxml-5.5: under `sce-static` an inline
-           `<content>` is the done event's data as the build finished it
-           (`DoneData::native_content`) — the JSON string the text spells, or the
-           XML as written — so a `<content>123</content>` is the string `"123"`
-           and no script engine reads it. It is copied into the buffer the done
-           event is built from or a host reads, which a literal too long for it
-           refuses at compile time. */
-        {
-            static const char sce_lit_[] = {{ state.donedata.native_content | c_char_array_init }};
-            _Static_assert(sizeof(sce_lit_) <= sizeof(sm->done_data),
-                           "<donedata>'s inline <content> does not fit {{ data_slot.name }}");
-            memcpy(sm->done_data, sce_lit_, sizeof(sce_lit_));
-        }
         {% elif static_datamodel and state.donedata.native_content_value %}
         /* SCE Accepted Subset §2.15 + §scxml-5.5: under `sce-static` a
            `<content expr>` that names one value is lowered to native code

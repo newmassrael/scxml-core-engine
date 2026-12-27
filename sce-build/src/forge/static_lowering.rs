@@ -15169,26 +15169,24 @@ pub fn lower(
                 }
                 done.content = crate::model::DoneDataContent::None;
             }
-            // Inline `<content>` is the event's data as written, finished here
-            // ([`crate::inline_content::static_content_wire`]) as a `<send>`'s is: the
-            // machine has no engine to evaluate the text with (§scxml-5.5).
+            // Inline `<content>` is the event's data as written: the machine has no
+            // engine to evaluate the text with (§scxml-5.5). A template reads what
+            // it finishes to where it writes it
+            // ([`crate::inline_content::inline_content_reading`]).
+            let mut content_wire = String::new();
             if let crate::model::DoneDataContent::InlineText(text) = &done.content {
-                done.native_content = crate::inline_content::static_content_wire(text);
+                content_wire = crate::inline_content::static_content_wire(text);
                 // Where the text is written, for a backend that runs the
                 // document's own `<content>`: the same finished text, which an
                 // engine then reads as the string it spells and not as the value
                 // it could be read as.
-                rewrites.note(
-                    text,
-                    done.content_text_spelling.as_ref(),
-                    &done.native_content,
-                );
+                rewrites.note(text, done.content_text_spelling.as_ref(), &content_wire);
             }
             // docs/adr/0086, section 8.6 (c): the done data is the data of the
             // done event the machine raises, and of the one its parent takes.
             rewrites.hold_sent_data(
                 &format!("<donedata> of <final id=\"{}\">", state.id),
-                sent_data_bound(content_json, &done.native_content, &pairs),
+                sent_data_bound(content_json, &content_wire, &pairs),
                 true,
             )?;
         }

@@ -1811,15 +1811,17 @@ impl<'m> Analysis<'m> {
             .iter()
             .filter(|param| param.native_value.is_empty() || param.native_fails)
             .count();
-        let content = if !data.native_content.is_empty() {
-            0
-        } else if !data.native_content_value.is_empty() {
+        let content = if !data.native_content_value.is_empty() {
             usize::from(data.native_content_value_fails)
         } else {
-            usize::from(matches!(
-                data.content,
-                DoneDataContent::Expression(_) | DoneDataContent::InlineText(_)
-            ))
+            match data.content {
+                DoneDataContent::None => 0,
+                // Text no data model but this one reads as an expression.
+                DoneDataContent::InlineText(_) => {
+                    usize::from(self.model.datamodel == Datamodel::EcmaScript)
+                }
+                DoneDataContent::Expression(_) => 1,
+            }
         };
         let failing = params + content;
         if failing > 0 && self.raises_execution {
@@ -4128,6 +4130,37 @@ mod tests {
             ..DoneData::default()
         });
         assert_eq!(doc.bound(), chain(2, 0));
+    }
+
+    /// Inline `<content>` can fail only where its text can be an expression: a
+    /// data model that evaluates none carries the text the build finished.
+    #[test]
+    fn an_inline_donedata_content_counts_only_where_it_can_be_an_expression() {
+        let nothing_raised = InternalQueueBound::Proven {
+            bound: 0,
+            case: ProvenCase::NothingRaises,
+        };
+        for (datamodel, proven) in [
+            (Datamodel::EcmaScript, chain(1, 0)),
+            (Datamodel::SceStatic, nothing_raised.clone()),
+            (Datamodel::Null, nothing_raised),
+        ] {
+            let mut doc = Doc::new()
+                .names("error.execution")
+                .state("a", None)
+                .final_state("done", None)
+                .transition("a", on("go", "done", Vec::new()));
+            doc.model.datamodel = datamodel;
+            doc.model
+                .states
+                .get_mut("done")
+                .expect("added above")
+                .donedata = Some(DoneData {
+                content: DoneDataContent::InlineText("two words".to_string()),
+                ..DoneData::default()
+            });
+            assert_eq!(doc.bound(), proven, "{datamodel:?}");
+        }
     }
 
     /// A guard of a transition with an event that can fail raises its error
