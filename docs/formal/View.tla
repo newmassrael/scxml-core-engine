@@ -255,6 +255,66 @@ VwGreatest(rows, Of(_)) ==
 VwNest(rows, Keys(_), flags, bound, Record(_)) == VwCut(VwOrdered(rows, Keys, flags), bound, Record)
 
 (***************************************************************************)
+(* A view read by pages, with the values of its parameters (docs/adr/0194, *)
+(* D9). The arguments of a read are drawn from the rows there are, and     *)
+(* none is lost by it: a parameter stands once, against one column, so a   *)
+(* value no row holds in it selects what every other such value does, and  *)
+(* a key read after stands between two rows, or at one.                    *)
+(***************************************************************************)
+
+\* A value after x of its kind, and one before it. An integer, a text and a
+\* byte string have no value between x and the one after it. A truth has the
+\* two values, and x stands for the value there is none of.
+RECURSIVE VwPast(_)
+VwPast(x) ==
+    CASE x[1] = 0 -> x
+      [] x[1] = 1 -> VwBool(TRUE)
+      [] x[1] = 2 -> (IF x[2] < 2147483647 THEN VwInt(x[2] + 1) ELSE x)
+      [] x[1] \in {5, 6} -> <<x[1], Append(x[2], 0)>>
+      [] x[1] = 7 -> VwList(Append(x[2], VwAbsent))
+      [] x[1] = 8 ->
+           (IF x[2] = <<>> THEN x
+            ELSE VwRecord([i \in DOMAIN x[2] |->
+                     IF i = Len(x[2]) THEN <<x[2][i][1], VwPast(x[2][i][2])>> ELSE x[2][i]]))
+
+VwBefore(x) ==
+    CASE x[1] = 1 -> VwBool(FALSE)
+      [] x[1] = 2 -> (IF x[2] > -2147483647 THEN VwInt(x[2] - 1) ELSE x)
+      [] x[1] \in {5, 6} ->
+           (IF x[2] # <<>> /\ x[2][Len(x[2])] = 0
+            THEN <<x[1], SubSeq(x[2], 1, Len(x[2]) - 1)>> ELSE x)
+      [] OTHER -> x
+
+\* The values a lookup of a column that holds values is read with: each of
+\* them, and one that is none of them, one past the greatest. least is a value
+\* of the column's type.
+VwAsked(values, least) ==
+    LET all == values \cup {least}
+        greatest == CHOOSE x \in all : \A y \in all : VwCmp(x, y) # -1
+    IN all \cup {VwPast(greatest)}
+
+\* The values a bound of a column that holds values is read with: each of them,
+\* one before it and one after it, so a strict bound and one that is not are
+\* told apart at each.
+VwBounds(values, least) ==
+    UNION {{VwBefore(x), x, VwPast(x)} : x \in values \cup {least}}
+
+\* The page (D4) of rows, a binding's rows in their order: of those whose seek
+\* key Keys gives is after the key after, the first of at most limit and bound,
+\* each the record Result makes of it; the count of rows; and, where a row
+\* follows the last one shown, what After makes of that one. after is <<>>
+\* where the read names no key.
+VwPage(rows, Keys(_), flags, after, limit, bound, Result(_), After(_)) ==
+    LET passed == IF after = <<>> THEN 0
+                  ELSE Cardinality({i \in DOMAIN rows : VwKeysCmp(Keys(rows[i]), after, flags) < 1})
+        asked == IF limit < bound THEN limit ELSE bound
+        last == IF passed + asked < Len(rows) THEN passed + asked ELSE Len(rows)
+        shown == SubSeq(rows, passed + 1, last)
+    IN [rows |-> VwList([i \in DOMAIN shown |-> Result(shown[i])]),
+        total |-> VwInt(Len(rows)),
+        next |-> IF shown # <<>> /\ last < Len(rows) THEN After(shown[Len(shown)]) ELSE VwAbsent]
+
+(***************************************************************************)
 (* A document of relations (D5). A tuple is a record of the six fields of  *)
 (* relation.rs, each that names a type or a relation a text: [ot, oid, rel, *)
 (* st, sid, sr], object_type, object_id, relation, subject_type,          *)
