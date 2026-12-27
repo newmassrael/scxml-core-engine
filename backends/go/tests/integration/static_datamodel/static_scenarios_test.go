@@ -1211,6 +1211,31 @@ func TestADeliveryWithoutThePayloadRunsNoneOfTheContent(t *testing.T) {
 	}
 }
 
+// An event of a longer name that the descriptor of a typed event also matches
+// carries no payload of that event, so the content that reads one does not run:
+// nothing is relayed, where the zeros of a payload that is not there would be.
+// No delivery was refused, so no error is raised either.
+func TestAnEventOfALongerNameRunsNoneOfTheContentThatReadsThePayload(t *testing.T) {
+	policy := static_payload_relay.NewStaticPayloadRelayPolicy()
+	policy.SessionID = sce.GenerateSessionID()
+	engine := sce.NewEngine[static_payload_relay.StaticPayloadRelayState, static_payload_relay.StaticPayloadRelayEvent](&policy)
+	if err := engine.Initialize(); err != nil {
+		t.Fatal(err)
+	}
+
+	engine.RaiseExternalByName("view.again", "")
+	engine.Step()
+	if policy.Relays() != 0 || policy.Zoom() != 0 || policy.Refusals() != 0 {
+		t.Errorf("no payload was read: relays = %d, zoom = %d, refusals = %d, want 0 of each", policy.Relays(), policy.Zoom(), policy.Refusals())
+	}
+
+	engine.RaiseExternalByName("view.shown", `{"layout": "week", "zoom": 2}`)
+	engine.Step()
+	if policy.Relays() != 1 || policy.Zoom() != 3 {
+		t.Errorf("a delivery that carried the payload is relayed as any other: relays = %d, zoom = %d, want 1 and 3", policy.Relays(), policy.Zoom())
+	}
+}
+
 // An enum variable holds a variant of its enum, is compared with `===` and `!==`
 // to a variant or to another variable of the same enum, and takes a conditional
 // of two variants. The scenario names a value as the enum document does, so the

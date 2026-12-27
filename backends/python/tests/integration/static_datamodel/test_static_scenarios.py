@@ -715,6 +715,23 @@ def test_a_delivery_without_the_payload_sends_nothing() -> None:
     assert policy.v_relays == 1, "a delivery that carried the payload is relayed as any other"
 
 
+# An event of a longer name that the descriptor of a typed event also matches
+# carries no payload of that event, so the content that reads one does not run,
+# and no error is raised, since no delivery was refused.
+def test_an_event_of_a_longer_name_runs_none_of_the_content_that_reads_the_payload() -> None:
+    module = importlib.import_module("integration.static_datamodel.generated.static_payload_relay_sm")
+    engine = module.create_engine()
+    engine.initialize()
+    policy = engine.policy
+    engine.send_event(policy.resolve_event_by_name("view.again"), EventMetadata(data=""))
+    assert (policy.v_relays, policy.v_refusals) == (0, 0), "no payload was read"
+    engine.send_event(
+        policy.resolve_event_by_name("view.shown"),
+        EventMetadata(data=json.dumps({"layout": "week", "zoom": 2})),
+    )
+    assert policy.v_relays == 1, "a delivery that carried the payload is relayed as any other"
+
+
 # An enum variable holds a variant of its enum, read back by the name the enum
 # document declares.
 def test_an_enum_variable_holds_a_variant_of_its_enum() -> None:

@@ -11,6 +11,12 @@
   computed, so the message is not sent (docs/adr/0167, D1; §scxml-6.2):
   error.execution is raised once, and nothing reaches the receiver, whose
   variables keep what the earlier delivery left.
+
+  `view.again` has the machine raise `view.shown.again`, which the descriptor
+  `view.shown` matches too and which carries no payload of that event: a
+  generated machine runs none of the content that reads one (docs/adr/0086,
+  section 4.2). The Interpreter fails the expression instead, so no scenario
+  states it; the replay of each lane may.
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        version="1.0" initial="relaying" datamodel="sce-static" name="static_payload_relay">
@@ -29,6 +35,9 @@
         <param name="layout" expr="_event.data.layout"/>
         <param name="zoom" expr="_event.data.zoom + 1"/>
       </send>
+    </transition>
+    <transition event="view.again" type="internal">
+      <raise event="view.shown.again"/>
     </transition>
     <transition event="view.relayed" type="internal">
       <assign location="zoom" expr="_event.data.zoom"/>
