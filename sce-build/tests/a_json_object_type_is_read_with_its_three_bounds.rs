@@ -705,6 +705,67 @@ fn a_lane_serves_an_object_or_refuses_it_by_name() {
     }
 }
 
+/// A5: a backend outside the table writes no unit of a record that holds one, so it
+/// refuses each document whose unit would name that record's: the union a case of
+/// which holds it, and a schema a field of which holds the record, that union or a list
+/// of either. The refusal names the record, the field and the lanes that serve the type.
+#[test]
+fn a_lane_that_serves_none_refuses_every_document_that_names_the_record() {
+    let siblings = fact();
+    let (_, union) = &siblings[0];
+    let holder = |ty: &str| {
+        document(
+            "sce:kind=\"event-schema\" name=\"probe\" sce:event-name=\"probe.sent\"",
+            &format!(
+                "{IMPORT_FACT}{}  <datamodel>\n    <data id=\"f\" sce:type=\"{}\" \
+                 sce:direction=\"in\"/>\n  </datamodel>\n",
+                imports(&[("Item", "item.scxml")]),
+                escaped(ty)
+            ),
+        )
+    };
+    let mut documents = vec![("the union".to_string(), union.clone())];
+    for ty in [
+        "record:Item",
+        "union:Fact",
+        "optional<union:Fact>",
+        "list<record:Item>[4]",
+        "list<union:Fact>[4]",
+    ] {
+        documents.push((format!("a field of {ty}"), holder(ty)));
+    }
+    for lang in Language::ALL {
+        if JSON_OBJECT_BACKENDS.contains(lang) {
+            for (what, probe) in &documents {
+                let name = lang.canonical_name();
+                let (ok, out) = run(&["check", "-l", name], probe, &siblings, &[]);
+                assert!(ok, "{what} on {name}:\n{out}");
+            }
+            continue;
+        }
+        let unserved = format!(
+            "the {} backend does not serve one",
+            language_wire_name(*lang)
+        );
+        for (what, probe) in &documents {
+            refused_on(
+                *lang,
+                what,
+                probe,
+                &siblings,
+                "generate/unsupported-feature",
+                &[
+                    "event-schema 'item'",
+                    "the field 'extra'",
+                    OBJECT,
+                    &unserved,
+                    LANES,
+                ],
+            );
+        }
+    }
+}
+
 /// A5: the schema handed to a model states the bounds beside any object, and a
 /// position that needs the exact grammar refuses the type by name.
 #[test]
