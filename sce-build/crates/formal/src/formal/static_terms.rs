@@ -37,7 +37,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use sce_rust_regexp::{Expanded, Step, Test};
 
-use crate::forge::expr::{BinOp, CheckedOp, ConcatOperand, ExprKind, TypedExpr, UnaryOp};
+use crate::forge::expr::{
+    BinOp, CheckedOp, ConcatOperand, ExprKind, TypedExpr, UnaryOp, MEMBER_READ,
+};
 pub use crate::forge::held_kinds::{enum_identity, held, record_identity, Unheld};
 use crate::forge::model::EnumModel;
 use crate::forge::normal_form::{Formed, NormalForm};
@@ -50,6 +52,7 @@ use super::algorithm_terms::Callees;
 use super::document_model::{
     case_tag, fitted_value, state_field, tla_string, Held, HeldCase, TlaForm, Width,
 };
+use super::json_object::{MemberRead, Place};
 
 /// A comparison of two values of one kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -284,6 +287,15 @@ pub enum Computation {
         variant: String,
         fields: Option<Vec<(String, Computation)>>,
     },
+    /// `member(v, 'name')` of a JSON object of no schema (docs/adr/0163,
+    /// "Amendment (2026-12-25)", A3): the canonical text of the member, at
+    /// most the `bytes` of the object, or no value (Values.tla's
+    /// `JsonMember`).
+    JsonMember {
+        of: Box<Computation>,
+        bytes: u32,
+        read: MemberRead,
+    },
     /// A call of an imported algorithm: the operator its body is written as
     /// ([`super::algorithm_terms`]), which answers as every lane's function
     /// does, its arguments computed in order, and the kind of what it returns.
@@ -327,6 +339,7 @@ impl Computation {
             | Computation::TextTest { text: inner, .. }
             | Computation::NormalForm { of: inner, .. }
             | Computation::RegexpMade(inner)
+            | Computation::JsonMember { of: inner, .. }
             | Computation::Length { of: inner, .. } => vec![inner],
             Computation::ByteAt(of, at)
             | Computation::ElementAt(of, at)
@@ -422,6 +435,9 @@ impl Computation {
                 Held::Map { value, .. } => Some(*value),
                 _ => None,
             },
+            Computation::JsonMember { bytes, .. } => {
+                Some(Held::Optional(Box::new(Held::Text { bound: *bytes })))
+            }
             // A text stored is held within the bound of the place it lands in.
             Computation::StoreText(bound, _) => Some(Held::Text { bound: *bound }),
             Computation::StoreBytes(bound, _) => Some(Held::Bytes { bound: *bound }),
@@ -519,6 +535,18 @@ impl Computation {
         }
     }
 
+    /// Each member of a JSON object of no schema it reads, added to `found`:
+    /// what a judgement holds the exploration's values to
+    /// ([`super::json_object::unexplored`]).
+    pub fn member_reads(&self, found: &mut BTreeSet<MemberRead>) {
+        if let Computation::JsonMember { read, .. } = self {
+            found.insert(read.clone());
+        }
+        for part in self.parts() {
+            part.member_reads(found);
+        }
+    }
+
     /// Whether it joins texts one of which is no literal, which spell a text
     /// no literal of the document is: an id the machine generates is kept
     /// apart from every such text by a code point no literal holds
@@ -533,6 +561,11 @@ pub const TEXT_TYPE: &str = "Seq(Int)";
 
 /// The type of a byte string, as Snowcat writes it: its bytes.
 pub const BYTES_TYPE: &str = "Seq(Int)";
+
+/// The Apalache type of a JSON object of no schema: the function from the name
+/// of each member of its first level to its canonical text (docs/adr/0163,
+/// "Amendment (2026-12-27)", V5).
+pub const JSON_OBJECT_TYPE: &str = "(Seq(Int) -> Seq(Int))";
 
 /// A byte string written as the sequence of its bytes (Values.tla's form of
 /// a byte string): `<<2, 62, 128>>` for `02 3E 80`.
@@ -1445,6 +1478,11 @@ fn call(
     if name == crate::forge::expr::REGEXP_MADE {
         return regexp_made(args, reading);
     }
+    // `member(v, 'name')` (docs/adr/0163, "Amendment (2026-12-25)", A3), the
+    // vocabulary's whatever the document imports.
+    if name == MEMBER_READ {
+        return json_member(args, reading);
+    }
     // An imported algorithm: the operator its body is written as, of its
     // arguments, or the reason its body has none.
     match reading.algorithms.get(name) {
@@ -1488,6 +1526,83 @@ fn call(
     Err(why(format!(
         "a call of `{name}`, which no translation of the model writes yet"
     )))
+}
+
+/// `member(v, 'name')`: the read of the member `name` of the object `v`, with
+/// where the object stands and how the document names it, by which a judgement
+/// says what of the member no value of the exploration has.
+fn json_member(args: &[TypedExpr], reading: &Reading<'_>) -> Result<Computation, Untranslated> {
+    let [object, TypedExpr {
+        kind: ExprKind::StringLit { value: name },
+        ..
+    }] = args
+    else {
+        return Err(why(MEMBER_OF_NO_OBJECT));
+    };
+    let object = computation(object, reading)?;
+    let Some(Held::JsonObject { bytes, .. }) = object.held(reading) else {
+        return Err(why(MEMBER_OF_NO_OBJECT));
+    };
+    let read = MemberRead {
+        name: name.clone(),
+        of: place_words(&object),
+        place: object_place(&object, reading),
+    };
+    Ok(Computation::JsonMember {
+        of: Box::new(object),
+        bytes,
+        read,
+    })
+}
+
+/// Why `member()` is refused of anything but an object of no schema and a name
+/// written as a literal, which every lane's judge refuses first.
+pub const MEMBER_OF_NO_OBJECT: &str = "`member()` of other than a JSON object of no schema the \
+     model holds and a name written as a literal";
+
+/// Where the object `value` reads stands: the field of a record, of a union or
+/// of an event's data by the document that declares it, or a variable; none for
+/// a value read from no place.
+fn object_place(value: &Computation, reading: &Reading<'_>) -> Option<Place> {
+    match value {
+        Computation::Value(inner) | Computation::Present(inner) => object_place(inner, reading),
+        Computation::Data(id) => Some(Place::variable(id)),
+        Computation::Payload { field, .. } => reading
+            .payload
+            .map(|payload| Place::field(payload.identity, field)),
+        Computation::Field(holder, field)
+        | Computation::CaseField {
+            union: holder,
+            field,
+            ..
+        } => match holder.held(reading)? {
+            Held::Record { identity, .. } | Held::Union { identity, .. } => {
+                Some(Place::field(&identity, field))
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The object `value` reads, as the document names it.
+fn place_words(value: &Computation) -> String {
+    match value {
+        Computation::Value(inner) => format!("{}.value", place_words(inner)),
+        Computation::Present(inner) => place_words(inner),
+        Computation::Data(id) => id.clone(),
+        Computation::PayloadRecord(_) => "_event.data".to_string(),
+        Computation::Payload { field, .. } => format!("_event.data.{field}"),
+        Computation::Field(holder, field)
+        | Computation::CaseField {
+            union: holder,
+            field,
+            ..
+        } => format!("{}.{field}", place_words(holder)),
+        Computation::ValueAt(map, _) => format!("an entry of {}", place_words(map)),
+        Computation::ElementAt(list, _) => format!("an element of {}", place_words(list)),
+        _ => "a value".to_string(),
+    }
 }
 
 /// `matches(t, r)` or `search(t, r)` (docs/adr/0149, D1): whether the text
@@ -2079,6 +2194,10 @@ impl<'n> Printer<'n> {
                 })
             }
             Computation::Bytes(bytes) => Printed::value(byte_sequence(bytes)),
+            Computation::JsonMember { of, read, .. } => {
+                let name = code_points(&read.name);
+                self.wrapped(of, at, |value| format!("JsonMember({value}, {name})"))
+            }
             Computation::Length { of, text } => self.wrapped(of, at, |value| {
                 if *text {
                     format!("Utf8Length({value})")

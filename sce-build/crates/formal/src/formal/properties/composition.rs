@@ -134,6 +134,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use crate::ecmascript::parser::parse_expression;
 use crate::ecmascript::{BinOp, Expr, ExprKind, UnaryOp};
+use crate::forge::expr::MEMBER_READ;
 use crate::forge::model::{Property, PropertyDischarge, PropertyForm};
 use crate::formal::document_model::{
     call_value, event_tag, event_value, is_tla_identifier, tla_string, Sent, Ty, TAKEN_MODULE_NAMES,
@@ -142,7 +143,7 @@ use crate::formal::FormalError;
 
 use super::deployment::{
     call_of_no_machine, condition, data_of_no_machine, is_fact, unjudged, value_constants, Channel,
-    Documents, Member, Reader, EVENT_OF_ONE_MACHINE,
+    Documents, Member, ReadOf, Reader, EVENT_OF_ONE_MACHINE,
 };
 use super::{
     atoms, conditions, count_call, sent_counts_read, strengthen, write as write_alone, Counted,
@@ -451,7 +452,8 @@ fn machines_read(
                 ExprKind::Ident(name) if matches!(name.as_str(), "In" | "sent" | "called") => {
                     return Err(call_of_no_machine(name));
                 }
-                ExprKind::Ident(name) if name == "previous" || name == "len" => {}
+                ExprKind::Ident(name)
+                    if name == "previous" || name == "len" || name == MEMBER_READ => {}
                 ExprKind::Member { object, property }
                     if matches!(property.text.as_str(), "In" | "sent" | "called") =>
                 {
@@ -465,8 +467,8 @@ fn machines_read(
                 }
                 _ => {
                     return Err("a call other than <machine>.In(), <machine>.sent(), \
-                         <machine>.called(), previous() and len(), which has no translation in \
-                         a property of a deployment"
+                         <machine>.called(), previous(), len() and member(), which has no \
+                         translation in a property of a deployment"
                         .to_string());
                 }
             }
@@ -2477,8 +2479,11 @@ fn joined_parts(
             Ok(())
         }
         ExprKind::Member { object, property } => {
+            // A field of a record a member publishes (`left.slot.number`)
+            // reads the `<data>` that holds it; a variant of an enum reads
+            // none.
             let Some(at) = member(object) else {
-                return Ok(());
+                return joined_parts(object, names, composed, parts);
             };
             let field = property.text.as_str();
             if boolean_data(&composed[at], field) {
@@ -2704,7 +2709,7 @@ impl Together<'_> {
             })
             .collect();
         let mut refusals = Vec::new();
-        let mut seen = BTreeSet::new();
+        let mut seen = ReadOf::default();
         let mut stated = Vec::with_capacity(parsed.len());
         for (_, _, previous, expr) in &parsed {
             if let Some(text) = condition(
@@ -5504,6 +5509,24 @@ mod tests {
             written.text
         );
         assert!(!written.text.contains("complaints"), "{}", written.text);
+    }
+
+    /// docs/adr/0214, D13: a field of a record a member publishes is read of
+    /// the `<data>` that holds the record, which is judged as any other: the
+    /// condition was taken with nothing of it held. Turns red if
+    /// `left.slot.open` is read of no `<data>` (`joined_parts`).
+    #[test]
+    fn a_field_of_a_record_is_read_of_the_data_that_holds_it() {
+        let refused = untranslated(&read(
+            "published_values_composed_properties.scxml",
+            "published_values_composed_exploration.scxml",
+        ));
+        assert!(
+            refused.iter().any(|refusal| refusal.starts_with(
+                "`LOCKERS-1` (<sce:always>): `left.slot` is a <data> that is no boolean"
+            )),
+            "{refused:?}"
+        );
     }
 
     /// docs/adr/0214, D13: what a guarantee of several machines reads that

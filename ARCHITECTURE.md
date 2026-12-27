@@ -1056,6 +1056,9 @@ that text, on Rust alone so far: `sce_json_text::object` (the crate
 `backends/rust/json-text/tests/a_json_object_is_held_as_its_one_canonical_text.rs`
 and, on every way a value comes in, by
 `backends/rust/runtime/tests/a_json_object_of_no_schema_is_read_one_way.rs`.
+What one of its members reads as, and whether it holds the members of another,
+is `tests/json_text/json_object_members.json`, which the reader's test and the
+operators of the formal model (`docs/formal/JsonObjectLaws.tla`) both answer.
 
 What the contract does not fix:
 

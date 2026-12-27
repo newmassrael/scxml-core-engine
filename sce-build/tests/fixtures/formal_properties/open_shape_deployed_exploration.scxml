@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D7: the product of the two machines of
+     open_shape_deploy.yaml, the right one told only the two objects of
+     open_shape_partial_exploration.scxml. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="open_shape_deployed_exploration">
+  <sce:deployment src="open_shape_deploy.yaml"/>
+  <sce:member machine="left" exploration="open_shape_exploration.scxml"/>
+  <sce:member machine="right" exploration="open_shape_partial_exploration.scxml"/>
+</scxml>

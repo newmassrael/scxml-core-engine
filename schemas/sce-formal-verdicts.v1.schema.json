@@ -90,6 +90,27 @@
         }
       }
     },
+    "unexplored_members": {
+      "description": "Each member of a JSON object of no schema (docs/adr/0163, \"Amendment (2026-12-27)\", V5) that the machine or its properties read by member(), with the shapes of it no object the exploration names has: no verdict of this record says what is done with an object whose member is of one of them. Absent where the objects named have every shape of each member read.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["member", "of", "missing"],
+        "additionalProperties": false,
+        "properties": {
+          "member": { "description": "The member's name.", "type": "string" },
+          "of": { "description": "The object it is read of, as the document names it.", "type": "string", "minLength": 1 },
+          "missing": {
+            "description": "absent: the object has no member of the name; null: the member is JSON null; scalar: it is a number, a text or a truth value; nested: it is an object or an array.",
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": { "enum": ["absent", "null", "scalar", "nested"] }
+          }
+        }
+      }
+    },
     "verdicts": {
       "description": "Each guarantee's verdict, in document order.",
       "type": "array",

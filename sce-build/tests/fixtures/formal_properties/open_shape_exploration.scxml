@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The objects `open_shape.scxml` is told: its member `due` left out, among
+     no member and beside another; null; a text, as the JSON text "null"
+     too; and an object, whose canonical text is past the 16 bytes the
+     machine keeps. So every shape of the member is judged. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="open_shape_exploration">
+  <sce:machine src="open_shape.scxml"/>
+  <sce:outside most="1">
+    <sce:event name="shape.changed">
+      <sce:value>{"extra": {}}</sce:value>
+      <sce:value>{"extra": {"who": {"due": 1}}}</sce:value>
+      <sce:value>{"extra": {"due": null}}</sce:value>
+      <sce:value>{"extra": {"who": "ann", "due": "2027-01-01"}}</sce:value>
+      <sce:value>{"extra": {"due": "null"}}</sce:value>
+      <sce:value>{"extra": {"due": {"until": "2027-01-01"}}}</sce:value>
+    </sce:event>
+  </sce:outside>
+</scxml>

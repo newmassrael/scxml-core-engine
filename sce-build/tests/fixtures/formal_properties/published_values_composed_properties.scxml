@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D13: a property of two lockers judged by composition that
+     the judge refuses. It reads a field of the slot one publishes: that is
+     read of the slot, which is no boolean, so no statement of several
+     machines ranges over its values. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="published_values_composed_properties">
+  <sce:deployment src="published_values_deploy.yaml"/>
+  <sce:contract machine="left" properties="published_values_text_properties.scxml"/>
+  <sce:contract machine="right" properties="published_values_text_properties.scxml"/>
+  <sce:guarantee>
+    <sce:always req="LOCKERS-1" cond="!(left.slot.open &amp;&amp; right.In('held')) || left.In('held')"/>
+  </sce:guarantee>
+</scxml>

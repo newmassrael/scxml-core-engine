@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0163, "Amendment (2026-12-27)", V5: a property reads a member of
+     the object the machine publishes as the machine reads one: absent, the
+     text `null`, or the canonical text of the member. In `refused` the
+     member is one `due` could not hold. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="open_shape_properties">
+  <sce:machine src="open_shape.scxml"/>
+  <sce:guarantee>
+    <sce:always req="SHAPE-1" cond="!In('unsaid') || member(last, 'due') === null"/>
+    <sce:always req="SHAPE-2" cond="!In('cleared') || member(last, 'due') === 'null'"/>
+    <sce:always req="SHAPE-3" cond="!In('said') || member(last, 'due') === due"/>
+    <sce:always req="SHAPE-4" cond="!In('refused') || member(last, 'due') !== due"/>
+  </sce:guarantee>
+</scxml>

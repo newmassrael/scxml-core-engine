@@ -94,6 +94,15 @@ impl<const B: usize, const D: usize, const K: usize, S: ListStorage> JsonObject<
         sce_json_text::object::member(self.as_str(), name)
     }
 
+    /// Whether the object holds every member of `part` at its first level, each whole and equal, as
+    /// [`Self::member`] of the two answers one text; an empty `part` is held by every object.
+    pub fn contains<const C: usize, const E: usize, const L: usize, R: ListStorage>(
+        &self,
+        part: &JsonObject<C, E, L, R>,
+    ) -> bool {
+        sce_json_text::object::contains(self.as_str(), part.as_str())
+    }
+
     /// The value `from` at bounds each at least its own, whatever the storage of either. The fit
     /// is a build error where it does not hold ([`Fits`]), so the copy is whole and never refused.
     pub fn widened<const C: usize, const E: usize, const L: usize, R: ListStorage>(
@@ -195,6 +204,9 @@ mod tests {
         assert_eq!(wider, value);
         assert_eq!(wider.member("b"), Some("[1]"));
         assert_eq!(wider.member("c"), None);
+        let part = held(r#"{"b":[1.0]}"#).expect("a part of it");
+        assert!(wider.contains(&part) && value.contains(&part) && !part.contains(&value));
+        assert!(!wider.contains(&held(r#"{"b":[]}"#).expect("no part of it")));
         assert_eq!(value.clone(), value);
     }
 

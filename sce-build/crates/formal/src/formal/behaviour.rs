@@ -954,6 +954,21 @@ fn is_unit(value: &Value) -> bool {
     matches!(value, Value::Str(text) if text == UNIT)
 }
 
+/// The text whose code points `value` is, as TLC prints one; none where it is
+/// no text.
+fn text_of(value: &Value) -> Option<String> {
+    let Value::Seq(points) = value else {
+        return None;
+    };
+    points
+        .iter()
+        .map(|point| match point {
+            Value::Int(code) => u32::try_from(*code).ok().and_then(char::from_u32),
+            _ => None,
+        })
+        .collect()
+}
+
 /// `value`, a value of the kind `held` as TLC prints it, in the saved form
 /// (`schemas/sce-saved-state.v4.schema.json`, docs/adr/0156, D17): an integer
 /// of up to 32 bits as a number and one of 64 as the text of its digits, a
@@ -963,7 +978,8 @@ fn is_unit(value: &Value) -> bool {
 /// the wire carries it (docs/adr/0005, decision 2), a record as the object of
 /// its fields, a union's value as one
 /// object of its tag beside its case's fields, an optional value as `null`
-/// or the value it holds, a list as the array of its elements, a set as the
+/// or the value it holds, a JSON object of no schema as itself, a list as the
+/// array of its elements, a set as the
 /// array of its keys and a map as the array of its entries, each `[key,
 /// value]`, in the order the keys were first put (docs/adr/0108, D8). None
 /// where it is no value of the kind.
@@ -979,14 +995,7 @@ fn saved(held: &Held, value: &Value) -> Option<Json> {
             .iter()
             .any(|(variant, _)| variant == name)
             .then(|| Json::String(name.clone())),
-        (Held::Text { .. }, Value::Seq(points)) => points
-            .iter()
-            .map(|point| match point {
-                Value::Int(code) => u32::try_from(*code).ok().and_then(char::from_u32),
-                _ => None,
-            })
-            .collect::<Option<String>>()
-            .map(Json::String),
+        (Held::Text { .. }, points) => text_of(points).map(Json::String),
         (Held::Bytes { .. }, Value::Seq(bytes)) => bytes
             .iter()
             .map(|byte| match byte {
@@ -1034,6 +1043,19 @@ fn saved(held: &Held, value: &Value) -> Option<Json> {
             })
             .collect::<Option<Vec<Json>>>()
             .map(Json::Array),
+        (Held::JsonObject { .. }, value) => {
+            // TLC prints the function of no member as the empty sequence.
+            let members: &[(Value, Value)] = match value {
+                Value::Function(members) => members,
+                Value::Seq(items) if items.is_empty() => &[],
+                _ => return None,
+            };
+            let members = members
+                .iter()
+                .map(|(name, of)| Some((text_of(name)?, text_of(of)?)))
+                .collect::<Option<Vec<(String, String)>>>()?;
+            super::json_object::saved(members)
+        }
         _ => None,
     }
 }
@@ -2326,6 +2348,27 @@ mod tests {
             Some(serde_json::json!(""))
         );
         assert_eq!(saved(&Held::Bytes { bound: 8 }, &printed("<<256>>")), None);
+        // docs/adr/0163, "Amendment (2026-12-27)", V5: the object itself, of
+        // each member's text, and the object of no member, the function TLC
+        // prints as a sequence of nothing.
+        let object = Held::JsonObject {
+            bytes: 32,
+            depth: 3,
+            members: 4,
+        };
+        assert_eq!(
+            saved(
+                &object,
+                &printed("(<<97>> :> <<49>> @@ <<98, 99>> :> <<91, 123, 125, 93>>)")
+            ),
+            Some(serde_json::json!({"a": 1, "bc": [{}]}))
+        );
+        assert_eq!(
+            saved(&object, &printed("<<>>")),
+            Some(serde_json::json!({}))
+        );
+        assert_eq!(saved(&object, &printed("(<<97>> :> <<120>>)")), None);
+        assert_eq!(saved(&object, &printed("<<1>>")), None);
         let picked = Held::List {
             elem: Box::new(int(false, 8)),
             bound: 3,

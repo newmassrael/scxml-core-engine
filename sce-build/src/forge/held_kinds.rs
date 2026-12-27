@@ -18,7 +18,9 @@ use crate::forge::model::{EnumModel, SceType};
 use crate::forge::quantity::NumericBaseType;
 use crate::forge::type_ctx::{StaticEnum, StaticEnumSpelling, StaticScope};
 use crate::forge::types::{InferredType, OptionalElem};
-use crate::forge::value_type::{Bound, BoundSlot, MapOrder, TypeOf, TypeScope, ValueType};
+use crate::forge::value_type::{
+    Bound, BoundSlot, JsonObjectType, MapOrder, TypeOf, TypeScope, ValueType,
+};
 use crate::model::SCXMLModel;
 
 /// The words TLA+ keeps, which no name of a module or a field may be.
@@ -242,6 +244,16 @@ pub enum Held {
         key: Box<Held>,
         bound: u32,
     },
+    /// A JSON object of no schema, `json_object[bytes, depth D, members K]`
+    /// (docs/adr/0163, "Amendment (2026-12-27)", V5), as the function from the
+    /// name of each member of its first level to the canonical text of that
+    /// member (Values.tla's `JsonObjectOf`): what `member()` reads and an
+    /// equality compares, and nothing of a deeper level but its text.
+    JsonObject {
+        bytes: u32,
+        depth: u32,
+        members: u32,
+    },
 }
 
 /// The part of a [`Held`] its equality, its order and its hash read: an
@@ -288,6 +300,11 @@ enum HeldKey<'a> {
         key: &'a Held,
         bound: u32,
     },
+    JsonObject {
+        bytes: u32,
+        depth: u32,
+        members: u32,
+    },
 }
 
 impl Held {
@@ -327,6 +344,15 @@ impl Held {
                 bound: *bound,
             },
             Held::Set { key, bound } => HeldKey::Set { key, bound: *bound },
+            Held::JsonObject {
+                bytes,
+                depth,
+                members,
+            } => HeldKey::JsonObject {
+                bytes: *bytes,
+                depth: *depth,
+                members: *members,
+            },
         }
     }
 }
@@ -421,7 +447,8 @@ impl Held {
             | Held::Boolean
             | Held::Enum { .. }
             | Held::Text { .. }
-            | Held::Bytes { .. } => None,
+            | Held::Bytes { .. }
+            | Held::JsonObject { .. } => None,
             Held::Record { fields, .. } => fields.iter().find_map(|(_, held)| held.collection()),
             Held::Union { cases, .. } => cases
                 .iter()
@@ -447,6 +474,11 @@ impl Held {
                 format!("map<{}, {}>[{bound}]", key.word(), value.word())
             }
             Held::Set { key, bound } => format!("set<{}>[{bound}]", key.word()),
+            Held::JsonObject {
+                bytes,
+                depth,
+                members,
+            } => format!("json_object[{bytes}, depth {depth}, members {members}]"),
         }
     }
 
@@ -460,6 +492,7 @@ impl Held {
             Held::Boolean => Some(InferredType::Bool),
             Held::Text { .. } => Some(InferredType::Str),
             Held::Bytes { .. } => Some(InferredType::Bytes),
+            Held::JsonObject { .. } => Some(InferredType::JsonObject),
             Held::Optional(inner) => match **inner {
                 Held::Integer(width) => Some(InferredType::Optional(OptionalElem::Number(
                     NumericBaseType::Int {
@@ -469,6 +502,7 @@ impl Held {
                 ))),
                 Held::Boolean => Some(InferredType::Optional(OptionalElem::Bool)),
                 Held::Text { .. } => Some(InferredType::Optional(OptionalElem::Str)),
+                Held::JsonObject { .. } => Some(InferredType::Optional(OptionalElem::JsonObject)),
                 _ => None,
             },
             Held::Enum { .. }
@@ -538,8 +572,6 @@ pub enum Unheld {
     Decimal,
     /// A value of a recursive type (`Construct::Inductive`).
     Inductive,
-    /// A JSON object of no schema (`Construct::JsonObject`).
-    JsonObject,
     /// A kind whose form no translation writes: what the reason says.
     Kind(&'static str),
 }
@@ -598,7 +630,8 @@ pub fn held<B: BoundSlot>(ty: &TypeOf<B>, scope: &TypeScope) -> Result<Held, Unh
         TypeOf::Scalar(scalar) => held_scalar(scalar, scope),
         TypeOf::Decimal(_) => Err(Unheld::Decimal),
         TypeOf::Inductive { .. } => Err(Unheld::Inductive),
-        TypeOf::JsonObject(_) => Err(Unheld::JsonObject),
+        // docs/adr/0163, "Amendment (2026-12-27)", V5.
+        TypeOf::JsonObject(ty) => held_json_object(ty),
         TypeOf::Text { max } | TypeOf::Regexp { max } => held_text(max.stated()),
         TypeOf::Bytes { max } => held_bytes(max.stated()),
         // docs/adr/0055: absent, or present with a value of the element,
@@ -663,6 +696,25 @@ fn held_text(max: Option<&Bound>) -> Result<Held, Unheld> {
 }
 
 const UNBOUNDED_TEXT: &str = "a text of no stated bound, which no place of the model holds";
+
+/// A JSON object of no schema within its three bounds. One of a generic
+/// document's bound parameter has no bounds the model holds it within.
+fn held_json_object(ty: &JsonObjectType) -> Result<Held, Unheld> {
+    if [&ty.bytes, &ty.depth, &ty.members]
+        .into_iter()
+        .any(|bound| bound.expr.is_some())
+    {
+        return Err(Unheld::Kind(
+            "a JSON object of a bound parameter, which a generic document's instance fixes",
+        ));
+    }
+    let (bytes, depth, members) = ty.numbers();
+    Ok(Held::JsonObject {
+        bytes,
+        depth,
+        members,
+    })
+}
 
 /// A byte string of the bound `max` states (docs/adr/0156, D17): its bytes,
 /// at most `max` of them. One of no stated bound, or of a generic document's
@@ -999,6 +1051,34 @@ mod tests {
                 key: Box::new(Held::Boolean),
                 bound: 4,
             })
+        );
+    }
+
+    /// docs/adr/0163, "Amendment (2026-12-27)", V5: an object of no schema is
+    /// held within its three bounds, and is no collection of the document's: it
+    /// is compared, and read by `member()` alone.
+    #[test]
+    fn a_json_object_is_held_within_its_three_bounds() {
+        let ty = Box::new(JsonObjectType {
+            bytes: Bound::of(64),
+            depth: Bound::of(3),
+            members: Bound::of(8),
+        });
+        let object = held(&ValueType::JsonObject(ty), &TypeScope::default()).expect("held");
+        assert_eq!(
+            object,
+            Held::JsonObject {
+                bytes: 64,
+                depth: 3,
+                members: 8,
+            }
+        );
+        assert_eq!(object.word(), "json_object[64, depth 3, members 8]");
+        assert_eq!(object.collection(), None);
+        assert_eq!(object.inferred(), Some(InferredType::JsonObject));
+        assert_eq!(
+            Held::Optional(Box::new(object)).inferred(),
+            Some(InferredType::Optional(OptionalElem::JsonObject))
         );
     }
 }

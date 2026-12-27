@@ -6,10 +6,11 @@
 //! tests/json_text/json_object.json, written by hand, read here by the reader alone, in a room
 //! of the case's own bounds; a delivery and a lift read the same table in the runtime's tests.
 
-use sce_json_text::object::{member, Frame, Refusal, Room, Span, Workspace};
+use sce_json_text::object::{contains, member, members, Frame, Refusal, Room, Span, Workspace};
 use sce_json_text::SliceSink;
 
 const TABLE: &str = include_str!("../../../../tests/json_text/json_object.json");
+const MEMBERS: &str = include_str!("../../../../tests/json_text/json_object_members.json");
 
 /// The canonical text of `text` held to `bytes`, `depth` and `members`, each a length of the room
 /// it is read in, or why it is refused.
@@ -211,5 +212,43 @@ fn a_member_is_read_as_its_canonical_text() {
         ("\u{0}", None),
     ] {
         assert_eq!(member(&held, name), expected, "{name:?}");
+    }
+}
+
+/// The members of the first level (A3) and whether one value holds the members of another
+/// ("Amendment (2026-12-27)", V5), by the table the formal model answers too. Red where a member
+/// that is null is read as none, where an object inside is held by a part of it, or where the walk
+/// stops at the first name the object holds and the part does not.
+#[test]
+fn a_value_holds_the_members_the_table_says() {
+    let table: serde_json::Value = serde_json::from_str(MEMBERS).expect("the table is JSON");
+    let cases = table["cases"].as_array().expect("cases");
+    assert!(!cases.is_empty());
+    for case in cases {
+        let name = case["name"].as_str().expect("a name");
+        let held = |side: &str| {
+            read(case[side].as_str().expect("a text"), 128, 4, 8)
+                .unwrap_or_else(|refused| panic!("{name}: {side}: {refused}"))
+        };
+        let (object, part) = (held("object"), held("part"));
+        for (asked, text) in case["members"].as_object().expect("members") {
+            assert_eq!(member(&object, asked), text.as_str(), "{name}: {asked}");
+        }
+        assert_eq!(
+            Some(contains(&object, &part)),
+            case["contains"].as_bool(),
+            "{name}"
+        );
+        assert!(contains(&object, &object), "{name}: itself");
+        // Each member the walk names is the member a read of its name answers, and the walk names
+        // each: put together again they are the value.
+        let walked: Vec<String> = members(&object)
+            .map(|(name, text)| {
+                let said: String = serde_json::from_str(name).expect("a name is a JSON text");
+                assert_eq!(member(&object, &said), Some(text), "{object}: {name}");
+                format!("{name}:{text}")
+            })
+            .collect();
+        assert_eq!(format!("{{{}}}", walked.join(",")), object, "{name}");
     }
 }

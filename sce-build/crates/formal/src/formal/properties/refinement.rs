@@ -387,6 +387,7 @@ fn scope<'a>(
         prophecies,
         undeclared: Vec::new(),
         outputs_read: 0,
+        member_reads: BTreeSet::new(),
     }
 }
 
@@ -543,6 +544,7 @@ pub(super) fn write(
             }
         };
         writer.integers |= read.integers;
+        writer.member_reads.append(&mut read.member_reads);
         if !read.undeclared.is_empty() {
             let unread: BTreeSet<&str> = read.undeclared.iter().map(String::as_str).collect();
             for id in unread {
@@ -617,6 +619,7 @@ pub(super) fn write(
             None => Ok(Tla::atom("TRUE".to_string())),
         };
         writer.integers |= read.integers;
+        writer.member_reads.append(&mut read.member_reads);
         let (predicts, when) = match (predicts, when) {
             (Ok(predicts), Ok(when)) => (predicts, when),
             (predicts, when) => {

@@ -67,6 +67,7 @@ rust_library(
     deps = [
         ":build_script",
         "//backends/rust/crypto:sce_rust_crypto",
+        "//backends/rust/json-text:sce_json_text",
         "//backends/rust/regexp:sce_rust_regexp",
         "//backends/rust/runtime:sce_rust_runtime",
         "//backends/rust/view-reference:sce_view_reference",

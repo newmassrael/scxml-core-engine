@@ -1,0 +1,175 @@
+{
+  "about": [
+    "What one member of a value of `json_object[B, depth D, members K]` is read as, and",
+    "which values hold the members of another, written out by hand (docs/adr/0163,",
+    "\"Amendment (2026-12-25)\", A3; \"Amendment (2026-12-27)\", V5).",
+    "",
+    "Each case gives two texts of a value, `object` and `part`. `members` says what",
+    "`member(object, name)` answers of each name: the canonical text of the member of",
+    "the first level, or null where there is none, so that a member that is JSON null is",
+    "the text `null`. `contains` says whether `object` holds every member of `part`:",
+    "each name of `part` a member of `object`, and the two texts one.",
+    "",
+    "One table for every judge of the two: the runtime of a lane answers it",
+    "(backends/rust/json-text, backends/rust/forge-runtime), and the model the formal",
+    "judges write does, by the rows docs/formal/JsonObjectLaws.tla holds of it, which",
+    "sce-build writes from this file and TLC reads. A lane that joins the type joins",
+    "the table."
+  ],
+  "cases": [
+    {
+      "name": "an empty part is held by an empty object",
+      "object": "{}",
+      "part": "{}",
+      "members": {"due": null},
+      "contains": true
+    },
+    {
+      "name": "an empty part is held by every object",
+      "object": "{\"due\":1}",
+      "part": "{}",
+      "members": {"due": "1"},
+      "contains": true
+    },
+    {
+      "name": "an empty object holds no member",
+      "object": "{}",
+      "part": "{\"due\":1}",
+      "members": {"due": null},
+      "contains": false
+    },
+    {
+      "name": "a member that is null is held by one that is",
+      "object": "{\"due\":null}",
+      "part": "{\"due\":null}",
+      "members": {"due": "null"},
+      "contains": true
+    },
+    {
+      "name": "no member is no member that is null",
+      "object": "{}",
+      "part": "{\"due\":null}",
+      "members": {"due": null},
+      "contains": false
+    },
+    {
+      "name": "a member that is null is none that is a value",
+      "object": "{\"due\":null}",
+      "part": "{\"due\":0}",
+      "members": {"due": "null"},
+      "contains": false
+    },
+    {
+      "name": "JSON null is not the text \"null\"",
+      "object": "{\"due\":\"null\"}",
+      "part": "{\"due\":null}",
+      "members": {"due": "\"null\""},
+      "contains": false
+    },
+    {
+      "name": "one member of several",
+      "object": "{\"state\":\"open\",\"due\":\"2027-01-01\"}",
+      "part": "{\"state\":\"open\"}",
+      "members": {"due": "\"2027-01-01\"", "state": "\"open\"", "who": null},
+      "contains": true
+    },
+    {
+      "name": "one member of several with another value",
+      "object": "{\"state\":\"open\",\"due\":\"2027-01-01\"}",
+      "part": "{\"state\":\"done\"}",
+      "members": {"state": "\"open\""},
+      "contains": false
+    },
+    {
+      "name": "members in another order",
+      "object": "{\"c\":3,\"a\":1,\"b\":2}",
+      "part": "{\"b\":2,\"c\":3}",
+      "members": {"a": "1", "b": "2", "c": "3"},
+      "contains": true
+    },
+    {
+      "name": "one of two members asked is not there",
+      "object": "{\"a\":1}",
+      "part": "{\"a\":1,\"b\":2}",
+      "members": {"a": "1", "b": null},
+      "contains": false
+    },
+    {
+      "name": "the member asked is before the first",
+      "object": "{\"b\":1}",
+      "part": "{\"a\":1}",
+      "members": {"a": null, "b": "1"},
+      "contains": false
+    },
+    {
+      "name": "the member asked is after the last",
+      "object": "{\"a\":1}",
+      "part": "{\"b\":1}",
+      "members": {"a": "1", "b": null},
+      "contains": false
+    },
+    {
+      "name": "an object inside is compared whole, its members in any order",
+      "object": "{\"who\":{\"b\":2,\"a\":1}}",
+      "part": "{\"who\":{\"a\":1,\"b\":2}}",
+      "members": {"who": "{\"a\":1,\"b\":2}"},
+      "contains": true
+    },
+    {
+      "name": "an object inside is not held by a part of it",
+      "object": "{\"who\":{\"a\":1,\"b\":2}}",
+      "part": "{\"who\":{\"a\":1}}",
+      "members": {"who": "{\"a\":1,\"b\":2}"},
+      "contains": false
+    },
+    {
+      "name": "a member of an object inside is no member of the first level",
+      "object": "{\"who\":{\"due\":1}}",
+      "part": "{\"due\":1}",
+      "members": {"due": null, "who": "{\"due\":1}"},
+      "contains": false
+    },
+    {
+      "name": "a list is compared whole, in its order",
+      "object": "{\"tags\":[1,2]}",
+      "part": "{\"tags\":[2,1]}",
+      "members": {"tags": "[1,2]"},
+      "contains": false
+    },
+    {
+      "name": "a list is not held by a part of it",
+      "object": "{\"tags\":[1,2]}",
+      "part": "{\"tags\":[1]}",
+      "members": {"tags": "[1,2]"},
+      "contains": false
+    },
+    {
+      "name": "one number spelled two ways",
+      "object": "{\"count\":1.0}",
+      "part": "{\"count\":10e-1}",
+      "members": {"count": "1"},
+      "contains": true
+    },
+    {
+      "name": "two numbers one double holds",
+      "object": "{\"count\":9007199254740993}",
+      "part": "{\"count\":9007199254740992}",
+      "members": {"count": "9007199254740993"},
+      "contains": false
+    },
+    {
+      "name": "a name spelled with an escape",
+      "object": "{\"\\u0064ue\":1}",
+      "part": "{\"due\":1}",
+      "members": {"due": "1"},
+      "contains": true
+    },
+    {
+      "name": "a name past U+FFFF after one before it",
+      "object": "{\"\ud83d\ude00\":1,\"\uff5e\":2}",
+      "part": "{\"\uff5e\":2}",
+      "members": {"\ud83d\ude00": "1", "\uff5e": "2"},
+      "contains": true
+    }
+  ]
+}

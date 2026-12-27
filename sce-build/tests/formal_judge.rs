@@ -2073,6 +2073,7 @@ fn a_recorded_judgement_is_read_only_of_what_it_judged() {
         .collect(),
         invariants: Vec::new(),
         coverage: None,
+        unexplored_members: Vec::new(),
     };
     let dir =
         std::env::temp_dir().join(format!("sce-formal-properties-test-{}", std::process::id()));

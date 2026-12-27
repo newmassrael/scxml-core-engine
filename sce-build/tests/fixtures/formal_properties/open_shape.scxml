@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0163, "Amendment (2026-12-27)", V5: a machine that takes a JSON
+     object of no schema and tells the three cases of its member `due` apart:
+     not said, said to be nothing (a JSON null) and said, whose canonical text
+     `due` then holds. A text past the 16 bytes of `due` fails there, after
+     `last` was written, and raises error.execution, which leaves the machine
+     in `refused`. It publishes the object it took last and what it read of
+     it. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static" name="open_shape" initial="waiting">
+  <sce:import kind="event-schema" src="open_shape_changed.scxml" as="Changed"/>
+  <datamodel>
+    <data id="last" sce:type="optional&lt;json_object[128, depth 3, members 4]&gt;"
+          expr="null" sce:direction="out"/>
+    <data id="due" sce:type="optional&lt;string[16]&gt;" expr="null" sce:direction="out"/>
+  </datamodel>
+  <state id="waiting">
+    <transition event="shape.changed" cond="member(_event.data.extra, 'due') === null"
+                target="unsaid">
+      <assign location="last" expr="_event.data.extra"/>
+    </transition>
+    <transition event="shape.changed" cond="member(_event.data.extra, 'due') === 'null'"
+                target="cleared">
+      <assign location="last" expr="_event.data.extra"/>
+    </transition>
+    <transition event="shape.changed" target="said">
+      <assign location="last" expr="_event.data.extra"/>
+      <assign location="due" expr="member(_event.data.extra, 'due')"/>
+    </transition>
+  </state>
+  <state id="unsaid"/>
+  <state id="cleared"/>
+  <state id="said">
+    <transition event="error.execution" target="refused"/>
+  </state>
+  <state id="refused"/>
+</scxml>

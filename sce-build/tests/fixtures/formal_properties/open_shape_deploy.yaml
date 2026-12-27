@@ -1,0 +1,11 @@
+# docs/adr/0214, D6: two machines of open_shape.scxml, each a machine of its own
+# and bound to nothing. A property of the deployment reads a member of the object
+# each publishes, as open_shape_deployed_properties.scxml does.
+version: "1.0"
+topology:
+  desk:
+    machines:
+      left:
+        source: open_shape.scxml
+      right:
+        source: open_shape.scxml

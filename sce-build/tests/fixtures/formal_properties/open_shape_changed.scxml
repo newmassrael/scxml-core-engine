@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- What `open_shape.scxml` is told: an object of a shape no schema declares
+     (docs/adr/0163, "Amendment (2026-12-25)", A1). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="open_shape_changed" sce:event-name="shape.changed">
+  <datamodel>
+    <data id="extra" sce:type="json_object[128, depth 3, members 4]" sce:direction="in"/>
+  </datamodel>
+</scxml>

@@ -777,6 +777,7 @@ fn untraced(value: &Computation) -> String {
         Computation::Local { .. } => "a variable a `<foreach>` binds",
         Computation::ElementAt(..) => "an element of a list",
         Computation::ValueAt(..) => "the value of a map at a key",
+        Computation::JsonMember { .. } => "the text of a member of a JSON object of no schema",
         _ => "a value computed otherwise than of texts",
     };
     format!("{what}, whose texts the build does not trace")

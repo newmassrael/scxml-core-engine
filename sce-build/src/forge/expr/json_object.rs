@@ -31,7 +31,7 @@ use sce_json_text::object::{member, HeapRoom, Refusal as NotRead};
 /// The name the vocabulary reads one member of a JSON object of no schema by
 /// (A3): `member(v, 'name')`, the vocabulary's whatever the document declares,
 /// as `matches` is.
-pub(crate) const MEMBER_READ: &str = "member";
+pub const MEMBER_READ: &str = "member";
 
 /// The parameters of `member(v, 'name')`: the object and the member's name.
 pub(super) const MEMBER_PARAMS: [InferredType; 2] = [InferredType::JsonObject, InferredType::Str];

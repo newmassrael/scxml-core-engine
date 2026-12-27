@@ -69,6 +69,7 @@ use crate::model::{Action, BlockRole, Invoke, SCXMLModel, Variable};
 use super::algorithm_terms::{self, Callees};
 use super::document_flat;
 use super::iteration::{self, Reader};
+use super::json_object::{ExploredObject, MemberRead, Place};
 use super::lift_text;
 pub use super::semantics::SEMANTICS_MODULES;
 use super::static_terms::{
@@ -435,9 +436,6 @@ pub enum Construct {
     Real,
     /// A decimal (docs/adr/0162), which its own step translates.
     Decimal,
-    /// A JSON object of no schema (docs/adr/0163, "Amendment (2026-12-25)",
-    /// A5): the model holds no text to compare or to read a member of.
-    JsonObject,
     /// A variable that holds the value of a view with no viewer
     /// (docs/adr/0151, D9), a field every expression reads.
     View(String),
@@ -614,10 +612,6 @@ impl fmt::Display for Construct {
             ),
             Construct::Decimal => f.write_str(
                 "a decimal, which no translation writes before docs/adr/0162's own step",
-            ),
-            Construct::JsonObject => f.write_str(
-                "a JSON object of no schema, held as its canonical text, which no translation \
-                 writes (docs/adr/0163, \"Amendment (2026-12-25)\", A5)",
             ),
             Construct::View(id) => write!(
                 f,
@@ -1170,6 +1164,9 @@ pub(super) struct ObserverTables {
     pub(super) facts: Facts,
     /// Whether a condition or a block of it needs the integers below zero.
     pub(super) integers: bool,
+    /// Each member of a JSON object of no schema it reads
+    /// ([`ModelTables::json_reads`]).
+    pub(super) json_reads: BTreeSet<MemberRead>,
 }
 
 /// The tables of the observer `model` under `prefix`, or every construct of
@@ -1203,6 +1200,7 @@ pub(super) fn observer_tables(
             text: format!("{}{}", tables.written, tables.derived),
             facts: Facts::of(&writer),
             integers: writer.integers,
+            json_reads: writer.values.json_reads,
         })
     } else {
         Err(writer.refusals)
@@ -1349,7 +1347,9 @@ impl TlaForm for Held {
                 .max()
                 .unwrap_or(0),
             Held::Optional(inner) => inner.longest_sequence(),
-            Held::Text { bound } | Held::Bytes { bound } => *bound,
+            Held::Text { bound }
+            | Held::Bytes { bound }
+            | Held::JsonObject { bytes: bound, .. } => *bound,
             Held::List { elem, bound } | Held::Set { key: elem, bound } => {
                 (*bound).max(elem.longest_sequence())
             }
@@ -1386,6 +1386,7 @@ impl TlaForm for Held {
                 format!("Seq(<<{}, {}>>)", key.snowcat(), value.snowcat())
             }
             Held::Set { key, .. } => format!("Seq({})", key.snowcat()),
+            Held::JsonObject { .. } => static_terms::JSON_OBJECT_TYPE.to_string(),
         }
     }
 
@@ -1419,6 +1420,7 @@ impl TlaForm for Held {
             | Held::List { .. }
             | Held::Map { .. }
             | Held::Set { .. } => "<<>>".to_string(),
+            Held::JsonObject { .. } => "JsonObjectOf(<<>>)".to_string(),
         }
     }
 }
@@ -1474,6 +1476,9 @@ fn predicate_within(held: &Held, value: &str, depth: usize) -> String {
         ),
         Held::Text { bound } => format!("IsText({value}, {bound})"),
         Held::Bytes { bound } => format!("IsBytes({value}, {bound})"),
+        Held::JsonObject { bytes, members, .. } => {
+            format!("IsJsonObject({value}, {bytes}, {members})")
+        }
         Held::List { elem, bound } => {
             let item = format!("held_item{depth}");
             format!(
@@ -2459,6 +2464,12 @@ pub struct ModelTables {
     /// from these and from the exploration's values (docs/adr/0151, step 4 of
     /// its order).
     pub literals: BTreeSet<i128>,
+    /// Each member of a JSON object of no schema an expression of a
+    /// `sce-static` document reads, and each such object the exploration gives
+    /// the machine: a judgement says which shapes of a member read none of
+    /// them has (docs/adr/0163, "Amendment (2026-12-27)", V5).
+    pub json_reads: BTreeSet<MemberRead>,
+    pub json_objects: Vec<ExploredObject>,
 }
 
 /// An `<invoke>` of a child session a model composes (docs/adr/0214, the
@@ -2950,8 +2961,28 @@ pub(super) fn fitted_value(
 ) -> Option<Computation> {
     match held {
         Held::Optional(inner) => {
-            if matches!(value, Computation::Absent) || ty == held.snowcat() {
+            if matches!(value, Computation::Absent) {
                 Some(value.clone())
+            } else if ty == held.snowcat() {
+                // An optional value of the type, whose present value is held
+                // to the place's bound or its width as a value that is always
+                // there is: a member's text read into a smaller text fails
+                // there on every lane (docs/adr/0055, section 2).
+                let read = Computation::Value(Box::new(value.clone()));
+                let kind = match kind {
+                    Some(Held::Optional(kind)) => Some(&**kind),
+                    _ => None,
+                };
+                let fits = fitted_value(inner, &read, kind, &inner.snowcat())?;
+                Some(if fits == read {
+                    value.clone()
+                } else {
+                    Computation::Choose(
+                        Box::new(Computation::IsPresent(Box::new(value.clone()))),
+                        Box::new(Computation::Present(Box::new(fits))),
+                        Box::new(Computation::Absent),
+                    )
+                })
             } else if value.may_be_absent() {
                 None
             } else {
@@ -3697,6 +3728,9 @@ fn texts_held(
                 }
             }
         }
+        // A member's text is JSON, which no id the machine generates is
+        // ([`ID_PREFIX`]).
+        Held::JsonObject { .. } => {}
         Held::Integer(_) | Held::Boolean | Held::Enum { .. } | Held::Bytes { .. } => {}
     }
 }
@@ -5982,7 +6016,6 @@ impl<'m> Writer<'m> {
                     }
                     Some(Err(Unheld::Real)) => Some(Construct::Real),
                     Some(Err(Unheld::Decimal)) => Some(Construct::Decimal),
-                    Some(Err(Unheld::JsonObject)) => Some(Construct::JsonObject),
                     Some(Err(Unheld::Inductive)) => Some(Construct::Inductive(variable.id.clone())),
                     Some(Err(Unheld::Kind(why))) => Some(Construct::Data(why)),
                 }
@@ -6174,7 +6207,6 @@ impl<'m> Writer<'m> {
             Some(Ok(held)) => held,
             Some(Err(Unheld::Real)) => return Err(Construct::Real),
             Some(Err(Unheld::Decimal)) => return Err(Construct::Decimal),
-            Some(Err(Unheld::JsonObject)) => return Err(Construct::JsonObject),
             Some(Err(Unheld::Inductive)) => return Err(Construct::Inductive(variable.id.clone())),
             Some(Err(Unheld::Kind(why))) => return Err(Construct::Data(why)),
         };
@@ -6187,7 +6219,8 @@ impl<'m> Writer<'m> {
             Some(given) => {
                 let mut terms: Vec<String> = Vec::with_capacity(given.values.len());
                 for written in &given.values {
-                    let term = self.explored_value(&held, written).and_then(|term| {
+                    let at = Some(Place::variable(&variable.id));
+                    let term = self.named_value(&held, written, at).and_then(|(term, _)| {
                         match (range, explored_integer(written)) {
                             (Some((min, max)), Some(number)) if number < min || number > max => {
                                 Err(format!(
@@ -6798,10 +6831,7 @@ impl<'m> Writer<'m> {
     ) -> Vec<(String, serde_json::Value)> {
         let mut pairs = Vec::with_capacity(given.values.len());
         for written in &given.values {
-            let read = serde_json::from_str::<serde_json::Value>(written)
-                .map_err(|error| format!("`{written}` is no JSON value: {error}"))
-                .and_then(|value| self.explored_term(held, &value).map(|term| (term, value)));
-            match read {
+            match self.named_value(held, written, Some(Place::variable(&given.name))) {
                 Ok(pair) => pairs.push(pair),
                 Err(why) => self
                     .problems
@@ -6818,9 +6848,26 @@ impl<'m> Writer<'m> {
     /// module writes ([`ModelTables::past_tlc`]), and a text as one the
     /// document writes, which no id the machine generates begins as.
     fn explored_value(&mut self, held: &Held, written: &str) -> Result<String, String> {
+        self.named_value(held, written, None).map(|(term, _)| term)
+    }
+
+    /// [`Self::explored_value`] of a value named for `at`, with the JSON it is
+    /// written as. Each JSON object of no schema it holds is one the
+    /// exploration gives the machine ([`ModelTables::json_objects`]), and one
+    /// the reader of this text would change is refused
+    /// ([`super::json_object::kept`]).
+    fn named_value(
+        &mut self,
+        held: &Held,
+        written: &str,
+        at: Option<Place>,
+    ) -> Result<(String, serde_json::Value), String> {
         let value: serde_json::Value = serde_json::from_str(written)
             .map_err(|error| format!("`{written}` is no JSON value: {error}"))?;
-        self.explored_term(held, &value)
+        super::json_object::kept(held, written, &value)?;
+        let term = self.explored_term(held, &value)?;
+        super::json_object::gather(held, &value, at, &mut self.values.json_objects);
+        Ok((term, value))
     }
 
     /// `value` as the TLA+ value of the kind `held` ([`Self::explored_value`]).
@@ -6930,6 +6977,19 @@ impl<'m> Writer<'m> {
                     ));
                 }
                 Ok(static_terms::byte_sequence(&bytes))
+            }
+            // The object itself (docs/adr/0163, "Amendment (2026-12-25)", A6),
+            // each member's text one a run may join and store as any other.
+            Held::JsonObject {
+                bytes,
+                depth,
+                members,
+            } => {
+                let object = super::json_object::canonical(value, *bytes, *depth, *members)?;
+                for (_, text) in sce_json_text::object::members(&object) {
+                    self.texts.insert(text.to_string());
+                }
+                Ok(super::json_object::term(&object))
             }
             // The saved form (docs/adr/0108, D8): a list the array of its
             // elements, a set the array of its keys and a map the array of
@@ -7768,6 +7828,7 @@ impl<'m> Writer<'m> {
                 computed.value.literals_past_tlc(&mut self.values.past_tlc);
                 computed.value.integer_literals(&mut self.values.literals);
                 computed.value.text_literals(&mut self.texts);
+                computed.value.member_reads(&mut self.values.json_reads);
                 self.joins |= computed.value.joins();
                 if computed.value.reaches_forms() {
                     self.forms.sites.push(Site {
@@ -11882,11 +11943,6 @@ mod tests {
             (
                 Construct::Decimal,
                 "a decimal, which no translation writes before docs/adr/0162's own step",
-            ),
-            (
-                Construct::JsonObject,
-                "a JSON object of no schema, held as its canonical text, which no translation \
-                 writes (docs/adr/0163, \"Amendment (2026-12-25)\", A5)",
             ),
             (
                 Construct::View("v".to_string()),
@@ -21166,6 +21222,26 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
             cases.len(),
             "the laws hold a case the table does not"
         );
+    }
+
+    /// docs/adr/0163, "Amendment (2026-12-27)", V5: the cases
+    /// `docs/formal/JsonObjectLaws.tla` judges `JsonMember` and
+    /// `JsonContains` by are those of the table the runtime of a lane answers,
+    /// each value written as a model writes one. Turns red if a case is missing
+    /// there, is written with other members or another answer, or is not the
+    /// table's.
+    #[test]
+    fn the_json_object_laws_read_every_case_of_the_shared_table() {
+        let root = format!("{}/..", crate::PACKAGE_DIR);
+        let table =
+            std::fs::read_to_string(format!("{root}/tests/json_text/json_object_members.json"))
+                .expect("the shared table of members");
+        let rows = super::super::json_object::law_rows(&table).expect("the rows of the table");
+        let laws = std::fs::read_to_string(format!("{root}/docs/formal/JsonObjectLaws.tla"))
+            .expect("the laws of a JSON object");
+        let (_, rest) = laws.split_once("\nCases == <<\n").expect("the cases");
+        let (held, _) = rest.split_once("\n>>\n").expect("the end of the cases");
+        assert_eq!(held, rows, "docs/formal/JsonObjectLaws.tla: `Cases`");
     }
 
     /// No module a document's model writes (its module, its flat module, its

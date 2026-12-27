@@ -281,10 +281,11 @@ fn a_view_stores_an_object_only_where_its_bounds_fit() {
     }
 }
 
-/// The formal model refuses a machine whose map carries one by name: no translation
-/// writes a value of the type, in the table of the view it holds or anywhere else.
+/// The formal model holds a map whose records carry one (docs/adr/0163, "Amendment
+/// (2026-12-27)", V5): what is left without a translation in the machine is the view
+/// itself, which has no viewer (docs/adr/0151, D9), and neither the map nor its records.
 #[test]
-fn the_formal_model_refuses_a_machine_whose_table_carries_a_json_object() {
+fn the_formal_model_holds_the_table_and_refuses_the_view_alone() {
     let path = fixture("asset_desk.scxml");
     let model = document_model::read_document(
         path.to_str().expect("a UTF-8 path"),
@@ -292,9 +293,16 @@ fn the_formal_model_refuses_a_machine_whose_table_carries_a_json_object() {
     )
     .unwrap_or_else(|e| panic!("the machine reads: {e:?}"));
     let refused = document_model::write(&model, "asset_desk.scxml", Default::default())
-        .expect_err("a JSON object of no schema has no translation")
+        .expect_err("a view with no viewer has no translation")
         .to_string();
-    for part in ["`assets`", "a JSON object of no schema"] {
-        assert!(refused.contains(part), "the model names {part}:\n{refused}");
+    assert!(
+        refused.contains("`listed` holds the value of a view with no viewer"),
+        "{refused}"
+    );
+    for held in ["`assets`", "JSON object"] {
+        assert!(
+            !refused.contains(held),
+            "the model refuses {held}:\n{refused}"
+        );
     }
 }

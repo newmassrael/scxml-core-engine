@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- What the objects of open_shape_partial_exploration.scxml show of the
+     machine: a member left out and a member that is a text. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="open_shape_partial_properties">
+  <sce:machine src="open_shape.scxml"/>
+  <sce:guarantee>
+    <sce:always req="SHAPE-1" cond="!In('unsaid') || member(last, 'due') === null"/>
+    <sce:always req="SHAPE-3" cond="!In('said') || member(last, 'due') !== null"/>
+  </sce:guarantee>
+</scxml>

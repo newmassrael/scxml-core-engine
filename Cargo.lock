@@ -4215,6 +4215,7 @@ dependencies = [
  "regex",
  "rustix",
  "sce-gen-emit",
+ "sce-json-text",
  "sce-rust-crypto",
  "sce-rust-regexp",
  "sce-rust-runtime",

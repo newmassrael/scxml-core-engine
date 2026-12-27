@@ -145,6 +145,13 @@ fn spelled(held: &Held, value: &Json) -> Result<String, String> {
             };
             Ok(union_json(tag, variant, keyed(&members)))
         }
+        // docs/adr/0163, "Amendment (2026-12-25)", A6: the object itself, in
+        // its canonical text.
+        Held::JsonObject {
+            bytes,
+            depth,
+            members,
+        } => super::json_object::canonical(value, *bytes, *depth, *members),
         Held::Map { .. } | Held::Set { .. } => Err(
             "it holds a map or a set, which no lift by schema reads (docs/adr/0108, D7)"
                 .to_string(),
@@ -256,9 +263,13 @@ pub(super) fn shaped(held: &Held, value: &Json) -> Result<Shape, String> {
             };
             Ok(Shape::Case(variant.to_string(), record))
         }
-        Held::Boolean | Held::Bytes { .. } | Held::Map { .. } | Held::Set { .. } => Err(
-            "it holds a truth value, a byte string, a map or a set, which no part of a grammar \
-             binds (docs/adr/0163, D3)"
+        Held::Boolean
+        | Held::Bytes { .. }
+        | Held::Map { .. }
+        | Held::Set { .. }
+        | Held::JsonObject { .. } => Err(
+            "it holds a truth value, a byte string, a map, a set or a JSON object of no schema, \
+             which no part of a grammar binds (docs/adr/0163, D3)"
                 .to_string(),
         ),
     }
@@ -475,6 +486,7 @@ pub(super) fn texts_named(held: &Held, value: &Json, texts: &mut Vec<String>) {
                 fields_texts(fields, value, texts);
             }
         }
+        Held::JsonObject { .. } => super::json_object::texts(value, texts),
         Held::Integer(_) | Held::Boolean | Held::Enum { .. } | Held::Bytes { .. } => {}
     }
 }
@@ -894,8 +906,8 @@ mod tests {
             (
                 answer(),
                 bytes,
-                "it holds a truth value, a byte string, a map or a set, which no part of a \
-                 grammar binds (docs/adr/0163, D3)",
+                "it holds a truth value, a byte string, a map, a set or a JSON object of no \
+                 schema, which no part of a grammar binds (docs/adr/0163, D3)",
             ),
             (
                 version(),

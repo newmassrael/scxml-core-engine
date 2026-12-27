@@ -784,6 +784,25 @@ fn in_order(spans: &mut [Span], bytes: &[u8], first: usize) -> Option<usize> {
     }
 }
 
+/// Each member of the first level of `object`, the canonical text of a value, in the order it holds
+/// them: the text of its name, with its quotation marks and escapes as they stand there, and its
+/// canonical text.
+pub fn members(object: &str) -> impl Iterator<Item = (&str, &str)> {
+    let bytes = object.as_bytes();
+    // Past the opening bracket, and then past the comma after each member.
+    let mut at = 1;
+    core::iter::from_fn(move || {
+        if bytes.get(at) != Some(&b'"') {
+            return None;
+        }
+        let colon = past_text(bytes, at + 1);
+        let end = past_value(bytes, colon + 1);
+        let found = object.get(at..colon).zip(object.get(colon + 1..end));
+        at = end + 1;
+        found
+    })
+}
+
 /// The canonical text of the member `name` of `object`, at its first level, or `None` where it has
 /// none (docs/adr/0163, "Amendment (2026-12-25)", A3). `object` is the canonical text of a value,
 /// as a read wrote it; its members stand in the order of their names, so the walk ends at the first
@@ -803,6 +822,38 @@ pub fn member<'t>(object: &'t str, name: &str) -> Option<&'t str> {
         }
     }
     None
+}
+
+/// Whether `object` holds every member of `part` at its first level: under each name of `part` a
+/// member whose canonical text is the one there, so an object or an array is held whole or not at
+/// all, and a member that is JSON `null` is held by one that is and not by none
+/// (docs/adr/0163, "Amendment (2026-12-27)", V5). It is [`member`] of the two asked of each name of
+/// `part`, and an empty `part` is held by every object. Each is the canonical text of a value, whose
+/// members stand in the order of their names, so the two are walked once, together.
+pub fn contains(object: &str, part: &str) -> bool {
+    let (held, asked) = (object.as_bytes(), part.as_bytes());
+    let (mut at, mut from) = (1, 1);
+    while asked.get(from) == Some(&b'"') {
+        if held.get(at) != Some(&b'"') {
+            return false;
+        }
+        let order = Said::at(held, at + 1).cmp(Said::at(asked, from + 1));
+        let value = past_text(held, at + 1) + 1;
+        let end = past_value(held, value);
+        match order {
+            Ordering::Less => at = end + 1,
+            Ordering::Equal => {
+                let wanted = past_text(asked, from + 1) + 1;
+                let wanted_end = past_value(asked, wanted);
+                if object.get(value..end) != part.get(wanted..wanted_end) {
+                    return false;
+                }
+                (at, from) = (end + 1, wanted_end + 1);
+            }
+            Ordering::Greater => return false,
+        }
+    }
+    true
 }
 
 /// Where the string whose body starts at `at` ends, past its closing quotation mark.

@@ -530,6 +530,16 @@ if [[ "$MODE" == whole || "$MODE" == fixtures ]]; then
         "every property holds as judged"
     judge_properties published_values_optional_properties.scxml published_values_exploration.scxml 0 \
         "every property holds as judged"
+    # docs/adr/0163, "Amendment (2026-12-27)", V5: a machine that holds a JSON
+    # object of no schema, and properties that read a member of the one it
+    # publishes. Told two objects alone, the report names the shapes of the
+    # member that neither has, read by the machine and by the properties.
+    judge_properties open_shape_properties.scxml open_shape_exploration.scxml 0 \
+        "every property holds as judged"
+    judge_properties open_shape_partial_properties.scxml open_shape_partial_exploration.scxml 0 \
+        "member(_event.data.extra, 'due') is judged of no object where the member is null, or an object or an array: the exploration names none" \
+        "member(last, 'due') is judged of no object where the member is null, or an object or an array: the exploration names none" \
+        "every property holds as judged"
     # docs/adr/0115, D16: invariants of the locker's own state, read of a
     # <data> it publishes to no one, judged apart from its guarantee.
     judge_properties published_values_invariant_properties.scxml published_values_exploration.scxml 0 \
@@ -659,6 +669,12 @@ if [[ "$MODE" == whole || "$MODE" == fixtures ]]; then
     # the text each of two lockers publishes in the form its model holds it,
     # so a term written otherwise than the member's model writes it fails.
     judge_properties published_values_deployed_properties.scxml published_values_deployed_exploration.scxml 0 \
+        "every property holds as judged"
+    # docs/adr/0163, "Amendment (2026-12-27)", V5: the same of a member of the
+    # object each of two machines publishes. The right one is told two objects
+    # alone, and the shapes neither has are said of it by its name.
+    judge_properties open_shape_deployed_properties.scxml open_shape_deployed_exploration.scxml 0 \
+        "\`right\`: member(last, 'due') is judged of no object where the member is null, or an object or an array: the exploration names none" \
         "every property holds as judged"
     # docs/adr/0214, the amendment of 2026-12-14: a property of a deployment
     # reads the call of the host a member's macrostep made, which the

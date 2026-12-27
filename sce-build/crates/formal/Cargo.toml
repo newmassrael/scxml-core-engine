@@ -41,6 +41,9 @@ sce-view-reference = { path = "../../../backends/rust/view-reference" }
 # The regular expressions of docs/adr/0149: the automaton of a literal, which the module of
 # a document holds as a table.
 sce-rust-regexp = { path = "../../../backends/rust/regexp", features = ["build"] }
+# The canonical text of a JSON object of no schema (docs/adr/0163), by which the module of a
+# document holds a value of one.
+sce-json-text = { path = "../../../backends/rust/json-text", features = ["alloc"] }
 # The manifests a judge reads and the records it writes. `float_roundtrip` as the core asks
 # for it, whose manifest says why.
 serde = { version = "1", features = ["derive"] }

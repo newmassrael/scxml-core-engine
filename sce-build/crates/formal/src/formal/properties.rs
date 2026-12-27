@@ -92,6 +92,7 @@ use std::path::{Path, PathBuf};
 use crate::ecmascript::parser::parse_expression;
 use crate::ecmascript::{BinOp, Expr, ExprKind, UnaryOp};
 use crate::forge::error::{ForgeError, Located};
+use crate::forge::expr::MEMBER_READ;
 use crate::forge::model::{
     ExplorationModel, ForgeDocument, JudgedSubject, PropertiesModel, Property, PropertyForm,
     PropertyNoninterference,
@@ -105,6 +106,7 @@ use super::document_model::{
     Binding, Carriage, Comparison, DocumentModel, Facts, Held, Scope, Sent, Term, Tla, Ty, Typed,
     Width, CUT_TO_TLC, DOCUMENT_PREFIX, NO_ORIGIN, PARTS, SEMANTICS, SEND_TAG, VALUE_PARTS,
 };
+use super::json_object::{self, ExploredObject, MemberRead, Place, UnexploredMember};
 use super::static_terms::{self, At, Computation, Printer, Relation};
 use super::text_forms;
 use super::FormalError;
@@ -876,6 +878,10 @@ pub struct PropertiesModule {
     /// The children the machine's model composes, whose flat modules every
     /// run is staged with (docs/adr/0214, the amendment of 2026-12-09, S20).
     pub children: Vec<ChildModel>,
+    /// Each member of a JSON object of no schema the machine, a child its model
+    /// composes, an observer or a condition of its properties or of its
+    /// deployment's reads.
+    pub(super) member_reads: BTreeSet<MemberRead>,
 }
 
 /// What a machine's properties state that a judgement of its deployment by
@@ -1451,6 +1457,17 @@ fn names_operator(text: &str, operator: &str) -> bool {
 }
 
 impl PropertiesModule {
+    /// The shapes of each member read that no JSON object the exploration
+    /// names has, so that no verdict says what is done with one (docs/adr/0163,
+    /// "Amendment (2026-12-27)", V5).
+    pub fn unexplored_members(&self) -> Vec<UnexploredMember> {
+        let explored: Vec<ExploredObject> = std::iter::once(&self.machine.tables)
+            .chain(self.children.iter().map(|child| &child.model.tables))
+            .flat_map(|tables| tables.json_objects.iter().cloned())
+            .collect();
+        json_object::unexplored(&self.member_reads, &explored)
+    }
+
     /// The text of the module as a run that reads `read` beside it (its
     /// configuration and every other module it is staged with) is staged
     /// with it (docs/adr/0230, D3): the module's own text with every
@@ -1870,6 +1887,7 @@ fn write_as(
         refusals: Vec::new(),
         refused: Vec::new(),
         integers: false,
+        member_reads: BTreeSet::new(),
     };
     // docs/adr/0170, the amendment in order step 8, item 6: a scenario of the
     // properties replays the inputs it gives, and no answer of a seam.
@@ -1954,6 +1972,7 @@ fn write_as(
         ) {
             Ok(tables) => {
                 writer.integers |= tables.integers;
+                writer.member_reads.extend(tables.json_reads);
                 observer_text.push_str(&format!(
                     "\\* The observer `{}` ({}), its tables and its machine.\n",
                     observer.id,
@@ -2368,7 +2387,14 @@ fn write_as(
             text,
         }
     });
+    let mut member_reads = writer.member_reads;
+    for tables in
+        std::iter::once(&machine.tables).chain(children.iter().map(|child| &child.model.tables))
+    {
+        member_reads.extend(tables.json_reads.iter().cloned());
+    }
     Ok(PropertiesModule {
+        member_reads,
         machine,
         composed,
         module,
@@ -4375,6 +4401,8 @@ struct Writer {
     refusals: Vec<String>,
     refused: Vec<String>,
     integers: bool,
+    /// Each member of a JSON object of no schema a condition reads.
+    member_reads: BTreeSet<MemberRead>,
 }
 
 /// Whose a condition is: a guarantee's, of what the machine's user sees
@@ -4599,9 +4627,11 @@ impl Writer {
             prophecies: None,
             undeclared: Vec::new(),
             outputs_read: 0,
+            member_reads: BTreeSet::new(),
         };
         let translated = document_model::translate(expr, &mut scope);
         self.integers |= scope.integers;
+        self.member_reads.append(&mut scope.member_reads);
         self.boolean(place, translated)
     }
 
@@ -4626,9 +4656,11 @@ impl Writer {
             prophecies: None,
             undeclared: Vec::new(),
             outputs_read: 0,
+            member_reads: BTreeSet::new(),
         };
         let translated = document_model::translate(&expr, &mut scope);
         self.integers |= scope.integers;
+        self.member_reads.append(&mut scope.member_reads);
         if !scope.about_machine.is_empty() {
             self.refused.push(format!(
                 "{place}: an assumption about the machine itself: it reads {}, and an \
@@ -4700,6 +4732,9 @@ struct PropertyScope<'a> {
     /// `called()`: each binds a name of its own, since one may stand in a
     /// field of another.
     outputs_read: usize,
+    /// Each member of a JSON object of no schema it reads
+    /// ([`super::json_object::unexplored`]).
+    member_reads: BTreeSet<MemberRead>,
 }
 
 /// Why `previous()` is refused in a condition of another form than
@@ -5154,6 +5189,115 @@ fn length<S: Scope<Var = Tla>>(args: &[Expr], scope: &mut S) -> Result<Typed<Tla
     written_value(&measured).map(|tla| reads(tla, Ty::Int))
 }
 
+/// `member(v, 'name')` of a JSON object of no schema a condition reads
+/// (docs/adr/0163, "Amendment (2026-12-27)", V5), written as the model writes
+/// the machine's own read of one, with what it reads. Of an `optional` object
+/// it is absent where the object is, so `v !== null && member(v, 'name') ===
+/// null` says of a condition what it says of the document, whose judge asks
+/// for the first half.
+fn json_member<S: Scope<Var = Tla>>(
+    args: &[Expr],
+    scope: &mut S,
+) -> Result<(Typed<Tla>, MemberRead), String> {
+    let refused = || static_terms::MEMBER_OF_NO_OBJECT.to_string();
+    let [object, Expr {
+        kind: ExprKind::Str(name),
+        ..
+    }] = args
+    else {
+        return Err(refused());
+    };
+    let read = document_model::translate(object, scope)?;
+    let Ty::Value(held) = read.ty else {
+        return Err(refused());
+    };
+    let value = Computation::Local {
+        term: read.term.written().operand(),
+        held: held.clone(),
+    };
+    let read = MemberRead {
+        name: name.clone(),
+        of: spoken(object),
+        place: object_place(object, scope),
+    };
+    let member = |of: Computation, bytes: u32| Computation::JsonMember {
+        of: Box::new(of),
+        bytes,
+        read: read.clone(),
+    };
+    let (bytes, computation) = match held {
+        Held::JsonObject { bytes, .. } => (bytes, member(value, bytes)),
+        Held::Optional(inner) => {
+            let Held::JsonObject { bytes, .. } = *inner else {
+                return Err(refused());
+            };
+            let present = Box::new(Computation::IsPresent(Box::new(value.clone())));
+            let of = Computation::Value(Box::new(value));
+            let read = Computation::Choose(
+                present,
+                Box::new(member(of, bytes)),
+                Box::new(Computation::Absent),
+            );
+            (bytes, read)
+        }
+        _ => return Err(refused()),
+    };
+    let ty = Ty::Value(Held::Optional(Box::new(Held::Text { bound: bytes })));
+    written_value(&computation).map(|tla| (reads(tla, ty), read))
+}
+
+/// `object` outside the `previous()` it stands in, if it stands in one: the
+/// place it reads is the same.
+fn outside_previous(object: &Expr) -> &Expr {
+    match &object.kind {
+        ExprKind::Call { callee, args } => match (&callee.kind, args.as_slice()) {
+            (ExprKind::Ident(name), [argument]) if name == "previous" => outside_previous(argument),
+            _ => object,
+        },
+        _ => object,
+    }
+}
+
+/// Where the object the condition `object` reads stands: the field of a record
+/// by the document that declares it, or a variable, by its own name or behind
+/// the name of the machine that holds it.
+fn object_place<S: Scope<Var = Tla>>(object: &Expr, scope: &mut S) -> Option<Place> {
+    match &outside_previous(object).kind {
+        ExprKind::Ident(id) => Some(Place::variable(id)),
+        ExprKind::Member { object, property } => match document_model::translate(object, scope) {
+            Ok(Typed {
+                ty: Ty::Value(Held::Record { identity, .. }),
+                ..
+            }) => Some(Place::field(&identity, &property.text)),
+            Ok(_) => None,
+            Err(_) => Some(Place::variable(&property.text)),
+        },
+        _ => None,
+    }
+}
+
+/// The machine whose `<data>` the condition `object` reads, or a field of
+/// whose `<data>`, where a deployment names it.
+fn machine_named(object: &Expr) -> Option<&str> {
+    match &outside_previous(object).kind {
+        ExprKind::Member { object, .. } => match &object.kind {
+            ExprKind::Ident(name) => Some(name),
+            _ => machine_named(object),
+        },
+        _ => None,
+    }
+}
+
+/// The object the condition `object` reads, as the condition names it.
+fn spoken(object: &Expr) -> String {
+    let inner = outside_previous(object);
+    match &inner.kind {
+        ExprKind::Ident(id) => id.clone(),
+        ExprKind::Member { object, property } => format!("{}.{}", spoken(object), property.text),
+        _ => "a value".to_string(),
+    }
+}
+
 impl Scope for PropertyScope<'_> {
     type Var = Tla;
 
@@ -5268,9 +5412,24 @@ impl Scope for PropertyScope<'_> {
             }
             ExprKind::Ident(name) if name == CALLED_COUNT => Err(CALLS_UNCOUNTED.to_string()),
             ExprKind::Ident(name) if name == "len" => length(args, self),
+            ExprKind::Ident(name) if name == MEMBER_READ => {
+                let (member, mut read) = json_member(args, self)?;
+                // An observer's `<data>` is not the machine's of the same name,
+                // and the exploration gives it no value.
+                if let [object, ..] = args {
+                    if let ExprKind::Member { object, .. } = &outside_previous(object).kind {
+                        if matches!(&object.kind, ExprKind::Ident(id) if self.observer(id).is_some())
+                        {
+                            read.place = None;
+                        }
+                    }
+                }
+                self.member_reads.insert(read);
+                Ok(member)
+            }
             _ => Err(
                 "a call other than In(), previous(), sent(), called(), sentCount(), cameCount(), \
-                 prophecy() and len(), which has no translation"
+                 prophecy(), len() and member(), which has no translation"
                     .to_string(),
             ),
         }
@@ -7813,6 +7972,60 @@ mod tests {
                 module.text
             );
         }
+    }
+
+    /// docs/adr/0163, "Amendment (2026-12-27)", V5: a machine that holds a JSON
+    /// object of no schema has its model, each value the function of its
+    /// members' canonical texts, and a property reads a member of the one it
+    /// publishes as the machine does. Turns red if the kind has no
+    /// translation, `member()` is read otherwise in either, an optional object
+    /// is read where it is absent, or the text of a member is stored in `due`
+    /// without the check of its 16 bytes (`fitted_value`).
+    #[test]
+    fn a_machine_that_holds_a_json_object_of_no_schema_has_its_model() {
+        let module = written_of(
+            "open_shape_properties.scxml",
+            "open_shape_exploration.scxml",
+        );
+        let model = format!("{}{}", module.machine.text, module.machine.flat);
+        for expected in ["IsJsonObject(", ".extra, <<100, 117, 101>>)", "StoreText("] {
+            assert!(model.contains(expected), "missing {expected:?} in\n{model}");
+        }
+        for expected in [
+            // The events told, of the object of no member and of {"due":null}.
+            "JsonObjectOf(<<>>)",
+            "JsonObjectOf(<<<<<<100, 117, 101>>, <<110, 117, 108, 108>>>>>>)",
+            "IsPresent(obs.data.last)",
+            "JsonMember(VariantGetUnsafe(\"Present\", obs.data.last), <<100, 117, 101>>)",
+        ] {
+            assert!(
+                module.text.contains(expected),
+                "missing {expected:?} in\n{}",
+                module.text
+            );
+        }
+        assert_eq!(module.unexplored_members(), []);
+    }
+
+    /// docs/adr/0163, "Amendment (2026-12-27)", V5: each member the machine or
+    /// a property reads is named with every shape of it no object of the
+    /// exploration has. Turns red if a read of either is not gathered, or a
+    /// shape is said to be judged that no object has.
+    #[test]
+    fn a_shape_of_a_member_no_object_explored_has_is_named() {
+        let module = written_of(
+            "open_shape_partial_properties.scxml",
+            "open_shape_partial_exploration.scxml",
+        );
+        let lack = |of: &str| UnexploredMember {
+            member: "due".to_string(),
+            of: of.to_string(),
+            missing: vec![json_object::Shape::Null, json_object::Shape::Nested],
+        };
+        assert_eq!(
+            module.unexplored_members(),
+            [lack("_event.data.extra"), lack("last")]
+        );
     }
 
     /// docs/adr/0151, D2; docs/adr/0187, D1: a text is compared with a text

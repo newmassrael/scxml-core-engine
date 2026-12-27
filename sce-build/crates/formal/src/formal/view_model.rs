@@ -1006,6 +1006,7 @@ fn convert(held: &Held, x: &str, depth: usize) -> Result<String, String> {
         ),
         Held::Text { .. } => format!("VwText({x})"),
         Held::Bytes { .. } => format!("VwBytes({x})"),
+        Held::JsonObject { .. } => format!("VwObject({x})"),
         Held::List { elem, .. } => {
             let item = format!("view_item{depth}");
             format!(

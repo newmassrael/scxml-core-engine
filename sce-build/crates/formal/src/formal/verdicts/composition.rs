@@ -123,6 +123,9 @@ impl Alone {
                 (report.detail)(run);
             }
         }
+        for unexplored in &judgement.unexplored_members {
+            (report.out)(&format!("`{}`: {unexplored}", self.name));
+        }
     }
 }
 
@@ -1112,6 +1115,7 @@ mod tests {
                     })
                     .collect(),
                 coverage: None,
+                unexplored_members: Vec::new(),
             },
         }
     }

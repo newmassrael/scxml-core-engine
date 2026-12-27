@@ -177,6 +177,7 @@ pub mod imports;
 pub mod inductive;
 pub mod isolation;
 pub mod iteration;
+pub mod json_object;
 #[cfg(feature = "cli")]
 pub mod judge;
 pub mod kani;

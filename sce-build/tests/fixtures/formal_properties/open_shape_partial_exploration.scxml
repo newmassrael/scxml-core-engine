@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Two objects whose member `due` is left out and is a text. None has it
+     null, and none has an object or an array there, so no verdict says what
+     the machine does with one, and the judgement names both. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="open_shape_partial_exploration">
+  <sce:machine src="open_shape.scxml"/>
+  <sce:outside most="1">
+    <sce:event name="shape.changed">
+      <sce:value>{"extra": {}}</sce:value>
+      <sce:value>{"extra": {"due": "2027-01-01"}}</sce:value>
+    </sce:event>
+  </sce:outside>
+</scxml>

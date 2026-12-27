@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D8; docs/adr/0163, "Amendment (2026-12-27)", V5: a
+     property of the deployment of two machines reads a member of the object
+     each publishes as a property of one does, and compares one with the
+     other. Of a machine told nothing yet the object is absent, and so is
+     every member of it. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="open_shape_deployed_properties">
+  <sce:deployment src="open_shape_deploy.yaml"/>
+  <sce:guarantee>
+    <sce:always req="SHAPES-1" cond="!left.In('cleared') || member(left.last, 'due') === 'null'"/>
+    <sce:always req="SHAPES-2" cond="!right.In('said') || member(right.last, 'due') !== null"/>
+    <sce:always req="SHAPES-3"
+                cond="!(left.In('waiting') &amp;&amp; right.In('unsaid')) || member(left.last, 'due') === member(right.last, 'due')"/>
+  </sce:guarantee>
+</scxml>

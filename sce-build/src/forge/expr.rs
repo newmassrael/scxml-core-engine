@@ -92,6 +92,8 @@ use go_tree::{GoBinOp, GoExpr, GoUnOp};
 use kotlin_tree::{KotlinBinOp, KotlinExpr, KotlinLambda, KotlinUnOp};
 use rust_tree::{RustBinOp, RustExpr, RustStmt, RustUnOp};
 
+pub use json_object::MEMBER_READ;
+
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 // Public API
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -12382,7 +12384,7 @@ const EXPR_BUILTINS: [&str; 13] = [
     "is_nfkc",
     "is_stabilized",
     REGEXP_MADE,
-    json_object::MEMBER_READ,
+    MEMBER_READ,
 ];
 
 /// Every name the forge expression vocabulary provides without the document

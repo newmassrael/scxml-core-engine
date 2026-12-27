@@ -8319,6 +8319,14 @@ value itself the first, and `K` the members of every object it holds together.
   another and in `member()` it is `generate/unsupported-feature`, naming the view, the
   expression, the type and the use. A row whose object changed in any member is a changed
   row of the view.
+- **What the formal model does with one.** It holds one as the function from the name
+  of each member of the first level to that member's canonical text, and `member()` in
+  a machine and in a property reads that. An exploration writes each value as the
+  object itself; the values explored are the ones it names, and the judgement names
+  each shape of a member that `member()` reads (absent, `null`, a scalar, an object or
+  an array) that none of them has (`unexplored_members` of the record). A value whose
+  text the reader of the exploration would change, a number past 64 bits or a member
+  given twice, is `formal/declaration`.
 - **What a delivery and a `<sce:lift>` refuse, and in which order.** First an object that
   nests past its `D` (`tooDeep` with the bound `D`, naming the container), then a text
   that is no JSON, a name given twice in one object among them (`notJson`, naming the

@@ -71,6 +71,7 @@ use sha2::{Digest, Sha256};
 use super::document_flat::NO_OVERFLOW;
 use super::document_model::{DocumentModel, ModelTables, SEMANTICS_MODULES};
 use super::iteration::Reader;
+use super::json_object::UnexploredMember;
 use super::models::{
     read_roots, semantics_extend_apalache, Carrying, Over, ParseRoot, Parsed, Report,
 };
@@ -357,6 +358,12 @@ pub struct Judgement {
     /// that notice each alteration, where the judgement was asked for them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub coverage: Option<Coverage>,
+    /// Each member of a JSON object of no schema the machine or its properties
+    /// read, with the shapes of it no object the exploration names has: no
+    /// verdict here says what is done with one (docs/adr/0163, "Amendment
+    /// (2026-12-27)", V5).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unexplored_members: Vec<UnexploredMember>,
 }
 
 /// What altering the machine showed of its guarantees (docs/adr/0115, D15).
@@ -622,6 +629,9 @@ pub fn report(judgement: &Judgement, report: &mut Report<'_>) {
     if let Some(coverage) = &judgement.coverage {
         report_coverage(coverage, report);
     }
+    for unexplored in &judgement.unexplored_members {
+        (report.out)(&unexplored.to_string());
+    }
 }
 
 /// Write what altering the machine showed: one line per alteration no
@@ -863,6 +873,11 @@ pub fn judge_written(
         None
     };
 
+    let unexplored_members = written.unexplored_members();
+    for unexplored in &unexplored_members {
+        (report_to.out)(&unexplored.to_string());
+    }
+
     Ok(Judgement {
         record: RECORD.to_string(),
         v: VERSION,
@@ -875,6 +890,7 @@ pub fn judge_written(
         verdicts,
         invariants,
         coverage,
+        unexplored_members,
     })
 }
 
@@ -2543,6 +2559,7 @@ pub(super) fn not_answered(what: &str, status: i32, output: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::super::json_object::Shape;
     use super::*;
     use crate::formal::tlc::said;
     use std::time::Duration;
@@ -2719,6 +2736,7 @@ mod tests {
                 })
                 .collect(),
             coverage: None,
+            unexplored_members: Vec::new(),
         }
     }
 
@@ -2809,7 +2827,7 @@ mod tests {
     }
 
     fn every_verdict() -> Judgement {
-        judgement(vec![
+        let mut every = judgement(vec![
             ("R1", "always", Verdict::HoldsOfTheWholeSpace),
             (
                 "R2",
@@ -2841,7 +2859,13 @@ mod tests {
                     why: "TLC answered 75".to_string(),
                 },
             ),
-        ])
+        ]);
+        every.unexplored_members = vec![UnexploredMember {
+            member: "due".to_string(),
+            of: "_event.data.extra".to_string(),
+            missing: vec![Shape::Absent, Shape::Null, Shape::Scalar, Shape::Nested],
+        }];
+        every
     }
 
     #[test]
@@ -2894,11 +2918,26 @@ mod tests {
             .expect("the verdicts schema compiles");
         let valid: serde_json::Value =
             serde_json::from_str(&every_verdict().to_text()).expect("the record is JSON");
+        assert_eq!(
+            valid["unexplored_members"],
+            serde_json::json!([{
+                "member": "due",
+                "of": "_event.data.extra",
+                "missing": ["absent", "null", "scalar", "nested"],
+            }]),
+            "each shape of a member stands in the record by its own word"
+        );
         assert!(
             validator.validate(&valid).is_ok(),
             "the control record must be valid, or a refusal below shows nothing"
         );
-        let cases: [Mutation; 6] = [
+        let cases: [Mutation; 8] = [
+            ("a shape no member has", |record| {
+                record["unexplored_members"][0]["missing"] = serde_json::json!(["empty"]);
+            }),
+            ("a member read that lacks no shape", |record| {
+                record["unexplored_members"][0]["missing"] = serde_json::json!([]);
+            }),
             ("a record without the generator stamp", |record| {
                 record
                     .as_object_mut()

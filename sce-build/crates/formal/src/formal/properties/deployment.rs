@@ -87,6 +87,7 @@ use std::path::{Path, PathBuf};
 
 use crate::ecmascript::parser::parse_expression;
 use crate::ecmascript::{Expr, ExprKind};
+use crate::forge::expr::MEMBER_READ;
 use crate::forge::model::{ExplorationModel, ForgeDocument, PropertiesModel, PropertyForm};
 use crate::formal::behaviour;
 use crate::formal::document_flat::{DELAYED_CAPACITY, NO_OVERFLOW, QUEUE_CAPACITY};
@@ -95,6 +96,7 @@ use crate::formal::document_model::{
     Sent, Tla, Ty, Typed, CUT_TO_TLC, ERROR_COMMUNICATION, MESH_PREFIX, PARTS, SEND_INSTANCE_TAG,
     SEND_TAG, TAKEN_MODULE_NAMES, VALUE_PARTS,
 };
+use crate::formal::json_object::{MemberRead, UnexploredMember};
 use crate::formal::static_terms::code_points;
 use crate::formal::text_forms::{self, SentTo};
 use crate::formal::FormalError;
@@ -2397,6 +2399,7 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
             .any(|instance| instance.most > 0 || instance.cuts || instance.children);
     let mut refused = Vec::new();
     let mut guarantees = Vec::new();
+    let mut members_read = Vec::new();
     let mut statements = String::new();
     let zero = vec![0; members.len()];
     for (at, property) in properties.guarantees.iter().enumerate() {
@@ -2415,7 +2418,7 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
                     continue;
                 }
             };
-            let mut read = BTreeSet::new();
+            let mut read = ReadOf::default();
             let Some(text) = condition(
                 &readers,
                 &zero,
@@ -2428,6 +2431,8 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
                 whole = false;
                 continue;
             };
+            members_read.append(&mut read.members_read);
+            let read = read.machines;
             let mut parts = Vec::new();
             atoms(&expr, trimmed, positive, &mut parts);
             stated.push(Stated {
@@ -2677,6 +2682,9 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
         bounded,
         statements: &statements,
     });
+    for (at, read) in members_read {
+        written[at].written.member_reads.insert(read);
+    }
     Ok(Product {
         module,
         text,
@@ -2694,6 +2702,25 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
         children,
         fair,
     })
+}
+
+impl Product {
+    /// The shapes of each member of a JSON object of no schema read that no
+    /// object an exploration names has
+    /// ([`PropertiesModule::unexplored_members`]), of each machine of the
+    /// product by its name, read by it, by its properties or by the product's.
+    pub fn unexplored_members(&self) -> Vec<(&str, UnexploredMember)> {
+        self.members
+            .iter()
+            .flat_map(|member| {
+                member
+                    .written
+                    .unexplored_members()
+                    .into_iter()
+                    .map(|lack| (member.name.as_str(), lack))
+            })
+            .collect()
+    }
 }
 
 /// What a progress guarantee of a product is judged with, each as a verdict
@@ -4786,7 +4813,7 @@ impl Statement<'_> {
                     self.place,
                     expr,
                     one.slot.previous,
-                    &mut BTreeSet::new(),
+                    &mut ReadOf::default(),
                     refusals,
                 )?);
             }
@@ -4835,6 +4862,17 @@ fn choices(families: &[usize], sessions_of: &[Vec<usize>]) -> Vec<Vec<usize>> {
     all
 }
 
+/// What a condition of a guarantee of a deployment read of its members.
+#[derive(Debug, Clone, Default)]
+pub(super) struct ReadOf {
+    /// The members read, by their places.
+    pub(super) machines: BTreeSet<usize>,
+    /// Each member of a JSON object of no schema read, with the place of the
+    /// machine that holds the object (docs/adr/0163, "Amendment
+    /// (2026-12-27)", V5).
+    pub(super) members_read: Vec<(usize, MemberRead)>,
+}
+
 /// `expr`, a condition of a guarantee of a deployment, over the members'
 /// last observations, or `None` with its refusal recorded; `read` is given
 /// each member it reads, by its place. `previous`: whether it may read the
@@ -4845,19 +4883,20 @@ pub(super) fn condition(
     place: &str,
     expr: &Expr,
     previous: bool,
-    read: &mut BTreeSet<usize>,
+    read: &mut ReadOf,
     refusals: &mut Vec<String>,
 ) -> Option<String> {
     let mut scope = ProductScope {
         readers,
         chosen,
         outputs_read: 0,
-        read: BTreeSet::new(),
+        read: ReadOf::default(),
         previous_allowed: previous,
         inside_previous: false,
     };
     let translated = document_model::translate(expr, &mut scope);
-    read.extend(scope.read);
+    read.machines.extend(scope.read.machines);
+    read.members_read.extend(scope.read.members_read);
     match translated {
         // Unbracketed: the formula brackets the condition it holds.
         Ok(typed) if typed.ty == Ty::Bool => Some(typed.term.written().text),
@@ -4883,8 +4922,8 @@ struct ProductScope<'a> {
     /// How many outputs the condition has read, by `sent()` and
     /// `called()`: each binds a name of its own.
     outputs_read: usize,
-    /// The members read, by their places.
-    read: BTreeSet<usize>,
+    /// What it read of the members.
+    read: ReadOf,
     /// Whether the condition may read the observation before a member's
     /// last (`<sce:step>`), and whether it reads inside `previous()` now.
     previous_allowed: bool,
@@ -4907,7 +4946,7 @@ impl<'a> ProductScope<'a> {
                 known.join(", ")
             ));
         };
-        self.read.insert(at);
+        self.read.machines.insert(at);
         let reader = &readers[at];
         let session = self.chosen.get(at).copied().unwrap_or(0);
         Ok(Observed {
@@ -4993,6 +5032,17 @@ impl Scope for ProductScope<'_> {
                 Err(call_of_no_machine(name))
             }
             ExprKind::Ident(name) if name == "len" => super::length(args, self),
+            ExprKind::Ident(name) if name == MEMBER_READ => {
+                let (member, read) = super::json_member(args, self)?;
+                let of = args
+                    .first()
+                    .and_then(|object| super::machine_named(object))
+                    .and_then(|name| self.readers.iter().position(|reader| reader.name == name));
+                if let Some(of) = of {
+                    self.read.members_read.push((of, read));
+                }
+                Ok(member)
+            }
             // docs/adr/0214, D8: each machine read inside it is read at the
             // observation before its own last.
             ExprKind::Ident(name) if name == "previous" => {
@@ -5012,7 +5062,8 @@ impl Scope for ProductScope<'_> {
             }
             _ => Err(
                 "a call other than <machine>.In(), <machine>.sent(), <machine>.called(), \
-                 previous() and len(), which has no translation in a property of a deployment"
+                 previous(), len() and member(), which has no translation in a property of a \
+                 deployment"
                     .to_string(),
             ),
         }
@@ -5739,6 +5790,53 @@ mod tests {
         }
     }
 
+    /// docs/adr/0163, "Amendment (2026-12-27)", V5: a property of a
+    /// deployment reads a member of the object a machine publishes as a
+    /// property of the machine alone does, and what no object of the
+    /// machine's own exploration has there is named of that machine. Turns
+    /// red if `member()` is refused in the product, an object is read where
+    /// the machine publishes none, a read of the product is not gathered, or
+    /// one machine is told the lack of the other's exploration.
+    #[test]
+    fn a_property_of_a_deployment_reads_a_member_of_an_object_a_machine_publishes() {
+        let product = write(&deployed(
+            "open_shape_deployed_properties.scxml",
+            "open_shape_deployed_exploration.scxml",
+        ))
+        .expect("a product");
+        for expected in [
+            "IsPresent(m1_obs.data.last)",
+            "JsonMember(VariantGetUnsafe(\"Present\", m1_obs.data.last), <<100, 117, 101>>)",
+            "JsonMember(VariantGetUnsafe(\"Present\", m2_obs.data.last), <<100, 117, 101>>)",
+        ] {
+            assert!(
+                product.text.contains(expected),
+                "missing {expected:?} in\n{}",
+                product.text
+            );
+        }
+        let told: Vec<(&str, String)> = product
+            .unexplored_members()
+            .into_iter()
+            .map(|(machine, lack)| (machine, lack.to_string()))
+            .collect();
+        // What the machine reads, and what the property of the two reads of it, each
+        // named as its document writes it.
+        let lack = |of: &str| {
+            format!(
+                "member({of}, 'due') is judged of no object where the member is null, or an \
+                 object or an array: the exploration names none"
+            )
+        };
+        assert_eq!(
+            told,
+            [
+                ("right", lack("_event.data.extra")),
+                ("right", lack("right.last"))
+            ]
+        );
+    }
+
     /// docs/adr/0214, D8: a guarantee of a deployment is written in any form
     /// one of a machine is. An `<sce:step>` is an invariant that reads each
     /// machine inside `previous()` at the observation before its last, and
@@ -6194,8 +6292,8 @@ mod tests {
                 always("prophecy('p')"),
                 format!(
                     "{place}: a call other than <machine>.In(), <machine>.sent(), \
-                     <machine>.called(), previous() and len(), which has no translation in a \
-                     property of a deployment"
+                     <machine>.called(), previous(), len() and member(), which has no \
+                     translation in a property of a deployment"
                 ),
             ),
             (

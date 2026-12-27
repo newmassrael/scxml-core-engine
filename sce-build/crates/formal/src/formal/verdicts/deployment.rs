@@ -227,6 +227,9 @@ pub fn judge(
         show_violation(report_to, &judged.verdict, head.as_deref());
         verdicts.push(judged);
     }
+    for (member, unexplored) in written.unexplored_members() {
+        (report_to.out)(&format!("`{member}`: {unexplored}"));
+    }
     Ok(Judgement {
         verdicts,
         fair: written.fair,
