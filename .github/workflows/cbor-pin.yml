@@ -121,6 +121,8 @@ on:
       - 'backends/rust/tensor-graph-reference/src/**'
       - 'backends/rust/crypto/src/**'
       - 'backends/rust/session-store/src/**'
+      - 'backends/rust/runtime-digest/build.rs'
+      - 'backends/rust/runtime-digest/src/**'
       - 'backends/python/runtime/pyproject.toml'
       - 'backends/python/runtime/sce_runtime/*.py'
       - 'backends/python/runtime/sce_runtime/scripting/**'

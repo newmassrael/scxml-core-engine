@@ -571,6 +571,52 @@ fn packages_built_into(dir: &str) -> BTreeSet<PathBuf> {
     found
 }
 
+/// Each package the program can link is witnessed: its manifest, its build script and
+/// its sources.
+///
+/// `every_file_of_this_tree_the_binary_compiles_in_is_witnessed` reads what one build
+/// compiled in, and a build of the generator alone leaves an optional dependency out
+/// that another package of one cargo run turns on for both. The manifests name it in
+/// every build, so the run that misses it need not be the one of the whole workspace.
+#[test]
+fn every_package_the_program_can_link_is_witnessed() {
+    let root = repo_root();
+    let witnessed: BTreeSet<PathBuf> =
+        sce_build::generator_witness::witness_paths(&root, Scope::Program)
+            .expect("the witness set of this checkout is readable")
+            .into_iter()
+            .collect();
+    let packages = packages_built_into("sce-build");
+    assert!(
+        packages.contains(Path::new("backends/rust/runtime-digest")),
+        "the runtime's optional dependency is not read off its manifest: {packages:?}"
+    );
+    let mut missing = Vec::new();
+    for package in &packages {
+        let dir = root.join(package);
+        let mut sources = BTreeMap::new();
+        if dir.join("src").is_dir() {
+            files_under(&dir, &dir.join("src"), &mut sources);
+        }
+        let build_script = Path::new("build.rs");
+        missing.extend(
+            sources
+                .keys()
+                .map(PathBuf::as_path)
+                .chain([Path::new("Cargo.toml"), build_script])
+                .map(|file| dir.join(file))
+                .filter(|file| file.is_file() && !witnessed.contains(file))
+                .map(|file| file.display().to_string()),
+        );
+    }
+    assert!(
+        missing.is_empty(),
+        "the program can be linked with what its witness does not cover. Name each in \
+         generator_witness::WITNESS_FILES (or its directory in WITNESS_TREES):\n  {}",
+        missing.join("\n  ")
+    );
+}
+
 /// The digest of the generation is of the packages `sce-gen-commands` is built from
 /// and of no other the program links: a source of one it left out would change what
 /// is generated under the name of what was not, and one it need not have would name

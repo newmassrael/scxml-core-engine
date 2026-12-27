@@ -66,6 +66,7 @@ on:
       - 'backends/rust/forge-runtime/**'
       - 'backends/rust/crypto/**'
       - 'backends/rust/session-store/**'
+      - 'backends/rust/runtime-digest/**'
       # The members of the generator's witness and the run-time files its build script compiles in:
       - 'stdlib/**'
       - 'tools/codegen/**'

@@ -68,6 +68,7 @@
               "backends/rust/tensor-graph-reference/**",
               "backends/rust/forge-runtime/**", "backends/rust/crypto/**",
               "backends/rust/session-store/**",
+              "backends/rust/runtime-digest/**",
               "stdlib/**", "tools/codegen/**", "schemas/**",
               "docs/formal/**", "tools/formal/**",
               "backends/go/tests/go.sum", "backends/go/tests/harness/**",

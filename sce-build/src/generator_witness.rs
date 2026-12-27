@@ -73,6 +73,8 @@ pub const WITNESS_FILES: &[&str] = &[
     "backends/rust/forge-runtime/Cargo.toml",
     "backends/rust/crypto/Cargo.toml",
     "backends/rust/session-store/Cargo.toml",
+    "backends/rust/runtime-digest/Cargo.toml",
+    "backends/rust/runtime-digest/build.rs",
     "sce-codegen-build/Cargo.toml",
     "backends/go/tests/go.sum",
     "backends/go/tests/harness/harness.go",
@@ -170,8 +172,10 @@ pub const WITNESS_FILES: &[&str] = &[
 /// runtime, which the runtime's generated units name their types through. So
 /// are the cryptography an executor's signed discharge is verified by
 /// (`formal::attestation`) and the session store whose records it seals. So is
-/// the build-script side of the command line, whose account of a run
-/// (`sce_codegen_build::reads`) the generator writes.
+/// the digest of the runtime's sources, which the runtime links where another
+/// package of one cargo run asks it for a test component
+/// (docs/adr/0247, D3). So is the build-script side of the command line, whose
+/// account of a run (`sce_codegen_build::reads`) the generator writes.
 pub const WITNESS_TREES: &[&str] = &[
     "sce-build/src",
     "sce-build/crates",
@@ -189,6 +193,7 @@ pub const WITNESS_TREES: &[&str] = &[
     "backends/rust/forge-runtime/src",
     "backends/rust/crypto/src",
     "backends/rust/session-store/src",
+    "backends/rust/runtime-digest/src",
     "sce-codegen-build/src",
 ];
 
@@ -235,6 +240,9 @@ pub const BESIDE_THE_GENERATION: &[&str] = &[
     "backends/rust/crypto/src",
     "backends/rust/session-store/Cargo.toml",
     "backends/rust/session-store/src",
+    "backends/rust/runtime-digest/Cargo.toml",
+    "backends/rust/runtime-digest/build.rs",
+    "backends/rust/runtime-digest/src",
 ];
 
 impl Scope {

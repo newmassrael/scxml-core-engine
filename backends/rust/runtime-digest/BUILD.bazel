@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+#
+# The generator as Bazel builds it links no crate of this package: only a build that asks the
+# Rust runtime for a test component does (docs/adr/0247, D3), and a cargo run that builds such a
+# package beside the generator gives the runtime both of them share that feature.
+
+# This package's members of the generator's witness (sce-build/src/generator_witness.rs),
+# which sce-build's build script reads.
+filegroup(
+    name = "witness",
+    srcs = [
+        "Cargo.toml",
+        "build.rs",
+    ] + glob(["src/**"]),
+    visibility = ["//sce-build:__pkg__"],
+)

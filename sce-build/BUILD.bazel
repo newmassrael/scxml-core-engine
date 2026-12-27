@@ -87,6 +87,7 @@ cargo_build_script(
         "//backends/rust/forge-runtime:witness",
         "//backends/rust/crypto:witness",
         "//backends/rust/session-store:witness",
+        "//backends/rust/runtime-digest:witness",
         "//sce-codegen-build:witness",
     ],
     edition = "2021",
