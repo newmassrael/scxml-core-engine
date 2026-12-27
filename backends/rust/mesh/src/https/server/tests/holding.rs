@@ -178,6 +178,7 @@ fn what_holds_an_instances_name_ends_with_its_offer_and_with_its_membership() {
             .members
             .end_revoked(Revocation::Instance(PHONE))
             .expect("a revocation");
+        again.members.end_expired(0, 10).expect("a sweep");
         again.keeps_nothing();
         again.joins(FIRST, "n6");
     }
