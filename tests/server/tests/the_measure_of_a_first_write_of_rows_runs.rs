@@ -5,7 +5,7 @@
 //! (`src/bin/measure_first_write_of_rows.rs`, docs/adr/0249, "Accepted when", 6), run small, for what
 //! holds on any machine: it reads back every row it wrote and the one it added, in memory and on the
 //! disk, in the clear and sealed, in pieces of each size and in none, and no save beside it fails.
-//! Its times are not read, but for whether there were pieces.
+//! Its times are not read, but for whether there were any.
 
 use std::process::{Command, Output};
 
@@ -57,7 +57,7 @@ fn each_store_has_its_row_and_no_save_beside_fails() {
         .collect();
     let stores: Vec<_> = rows
         .iter()
-        .map(|row| (row[0], row[1], row[2], row[7]))
+        .map(|row| (row[0], row[1], row[2], row[9]))
         .collect();
     let expected: Vec<_> = ["memory", "disk"]
         .into_iter()
@@ -65,7 +65,13 @@ fn each_store_has_its_row_and_no_save_beside_fails() {
         .flat_map(|(place, store)| ["7", "100"].map(|piece| (place, store, piece, "0")))
         .collect();
     assert_eq!(stores, expected, "{said}");
-    assert!(rows.iter().all(|row| row[5] != "0.000"), "{said}");
+    assert!(rows.iter().all(|row| row.len() == 14), "{said}");
+    // The median of a piece and the longest, the write that names them, and a save alone.
+    let taken = |row: &Vec<&str>| [5, 6, 7, 10].map(|column| row[column]);
+    assert!(
+        rows.iter().all(|row| !taken(row).contains(&"0.000")),
+        "{said}"
+    );
 }
 
 #[test]

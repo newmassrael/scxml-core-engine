@@ -1069,11 +1069,12 @@ cargo run --release -p sce-server-suite --bin measure_first_write_of_rows
 It makes a directory of 16,384 accounts, 4,096 groups and 262,144 memberships, which are 319,488 rows, and prints a row
 for a store in memory and for one on the disk, beside the program or in the directory `--at` names, each in the clear
 and sealed. It refuses to begin where the file system has less room than its stores need. A row has the write of the
-session kept whole, the first write by rows, the median of one piece of it, the longest a save of another session waited
-beside it and how many of those saves failed, the write of one more membership, the read of all of it, which a restore
-begins with, and how long its rows take to delete once it is removed. `--pieces` gives other sizes of a piece, one after
-another, and `--in-one-write` another bound of the write that names them; `--accounts`, `--groups`, `--memberships`,
-`--times` and `--places` ask for other directories and places. A wrong argument is answered with what each means.
+session kept whole, the first write by rows, the median of one piece of it and the longest, the longest write that names
+the pieces, the longest a save of another session took beside it, how many of those saves failed and the longest one
+took alone after it, the write of one more membership, the read of all of it, which a restore begins with, and how long
+its rows take to delete once it is removed. `--pieces` gives other sizes of a piece, one after another, and
+`--in-one-write` another bound of the write that names them; `--accounts`, `--groups`, `--memberships`, `--times` and
+`--places` ask for other directories and places. A wrong argument is answered with what each means.
 
 ### 3.2 The key ring and its key-encryption key
 

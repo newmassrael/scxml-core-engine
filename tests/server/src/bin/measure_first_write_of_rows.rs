@@ -18,9 +18,12 @@
 //! * the write of the session kept whole, which a session without `tables: rows` pays for every
 //!   change;
 //! * the first write by rows, which gives every table whole: as a pool makes it (D10), the tables one
-//!   write has no room for put in the store in pieces, and the rest with the write that names them;
-//!   the median of a piece, and the longest a save of another session waited meanwhile in the same
-//!   process;
+//!   write has no room for put in the store in pieces, in the order the store asks for, and the rest
+//!   with the write that names them; the median of a piece and the longest, and that write;
+//! * the longest a save of another session took meanwhile, in the same process: it waits for the
+//!   piece or the write that has the store, and then for the disk to sync its own. And the longest
+//!   one took afterwards with nothing beside it, for as long as the first write lasted and five
+//!   seconds at most, which is what the disk alone keeps a save waiting;
 //! * the write of one more membership, which puts two rows;
 //! * the read of the session with its rows, which a restore begins with;
 //! * letting go of every row once the session is removed, in pieces of as many rows.
@@ -83,6 +86,9 @@ const STATE_BYTES: usize = 4_096;
 
 /// How long the saver beside the first write rests between two saves.
 const BETWEEN_SAVES: Duration = Duration::from_millis(5);
+
+/// The longest the saver goes on once the first write is made, alone.
+const ALONE: Duration = Duration::from_secs(5);
 
 /// What a row takes of the file beside its key and its value, in bytes and rounded up: its place, the
 /// index it is found by, and, sealed, the header, the nonce and the tag of its record.
@@ -333,19 +339,24 @@ fn main() -> ExitCode {
         }
     }
     println!(
-        "in ms, the median of {}; a save beside: the longest, and the saves that failed",
+        "in ms, the median of {}; the longest piece, write that names them, save beside and save \
+         alone, and the saves that failed",
         asked.times
     );
     println!(
-        "{:<6}  {:<6}  {:>6}  {:>9}  {:>11}  {:>9}  {:>11}  {:>6}  {:>9}  {:>9}  {:>9}",
+        "{:<6}  {:<6}  {:>6}  {:>9}  {:>11}  {:>9}  {:>9}  {:>9}  {:>11}  {:>6}  {:>10}  {:>9}  \
+         {:>9}  {:>9}",
         "place",
         "store",
         "rows",
         "whole",
         "first write",
         "a piece",
+        "longest",
+        "naming",
         "save beside",
         "failed",
+        "save alone",
         "two rows",
         "read",
         "let go"
@@ -362,16 +373,19 @@ fn main() -> ExitCode {
                 };
                 let measured = measure(store.as_ref(), &asked, extent(piece), &tables, bytes);
                 println!(
-                    "{:<6}  {:<6}  {:>6}  {:>9.3}  {:>11.3}  {:>9.3}  {:>11.3}  {:>6}  {:>9.3}  \
-                     {:>9.3}  {:>9.3}",
+                    "{:<6}  {:<6}  {:>6}  {:>9.3}  {:>11.3}  {:>9.3}  {:>9.3}  {:>9.3}  {:>11.3}  \
+                     {:>6}  {:>10.3}  {:>9.3}  {:>9.3}  {:>9.3}",
                     place.name(),
                     if sealed { "sealed" } else { "clear" },
                     piece,
                     measured.whole,
                     measured.first,
                     measured.piece,
+                    measured.longest_piece,
+                    measured.naming,
                     measured.beside,
                     measured.failed,
+                    measured.alone,
                     measured.two_rows,
                     measured.read,
                     measured.let_go
@@ -393,14 +407,17 @@ fn keys() -> SealingKeys {
     .expect("the active key is the key held")
 }
 
-/// What was measured of one store: medians in milliseconds, but for a save beside the first write,
-/// which is the longest there was.
+/// What was measured of one store, in milliseconds: medians, but for the longest piece, the write
+/// that names the pieces and a save beside the first write and alone, each the longest there was.
 struct Measured {
     whole: f64,
     first: f64,
     piece: f64,
+    longest_piece: f64,
+    naming: f64,
     beside: f64,
     failed: usize,
+    alone: f64,
     two_rows: f64,
     read: f64,
     let_go: f64,
@@ -415,24 +432,33 @@ struct Held<'a> {
     bound: &'a [u8],
 }
 
+/// A first write by rows: what it was answered, and how long each piece took and the write that
+/// names them.
+struct FirstWrite {
+    written: Written,
+    pieces: Vec<Duration>,
+    naming: Duration,
+}
+
 /// The first write of `session` by its rows, as a pool makes it: `state`, and every row of
-/// `tables`, those of a table `in_one_write` has no room left for in pieces of `piece`. What it was
-/// answered, and how long each piece took.
+/// `tables`, those of a table `in_one_write` has no room left for in pieces of `piece`, in the order
+/// the store asks for.
 fn first_write(
     store: &dyn SessionStore,
     session: &Held<'_>,
     state: &[u8],
-    tables: &[(&'static str, Vec<TableRow>)],
+    mut tables: Vec<(&'static str, Vec<TableRow>)>,
     in_one_write: Extent,
     piece: Extent,
-) -> Result<(Written, Vec<Duration>), WriteError> {
+) -> Result<FirstWrite, WriteError> {
     let (mut room, mut took) = (in_one_write, Vec::new());
     let mut staged: Vec<Option<Staged>> = Vec::with_capacity(tables.len());
-    for (table, rows) in tables {
+    for (table, rows) in &mut tables {
         let mut last: Option<Staged> = None;
         match room.less(Extent::of(rows)) {
             Some(less) => room = less,
             None => {
+                store.arrange(session.key, table, rows);
                 for rows in piece.pieces(rows) {
                     let started = Instant::now();
                     last = Some(store.stage(
@@ -466,6 +492,7 @@ fn first_write(
             },
         })
         .collect();
+    let started = Instant::now();
     let written = store.write(
         session.key,
         &Write {
@@ -474,7 +501,11 @@ fn first_write(
             ..Write::put(state, None, session.version, session.fence)
         },
     )?;
-    Ok((written, took))
+    Ok(FirstWrite {
+        written,
+        pieces: took,
+        naming: started.elapsed(),
+    })
 }
 
 /// Measure `store`, which holds nothing, with the directory `tables` are, whose rows are of `bytes`,
@@ -515,7 +546,8 @@ fn measure(
 
     let (mut wholes, mut firsts, mut pieces) = (Vec::new(), Vec::new(), Vec::new());
     let (mut seconds, mut reads, mut lets_go) = (Vec::new(), Vec::new(), Vec::new());
-    let (mut longest, mut failed) = (Duration::ZERO, 0);
+    let (mut naming, mut beside, mut alone) = (Duration::ZERO, Duration::ZERO, Duration::ZERO);
+    let mut failed = 0;
     for time in 0..asked.times {
         // The session as it was before its deployment was given the key, and the change of its form.
         let key = format!("directory-{time}");
@@ -529,6 +561,8 @@ fn measure(
             .expect("the session kept whole");
         wholes.push(started.elapsed());
 
+        // A pool is given the rows by its machine, and has them for itself.
+        let given = tables.to_vec();
         let ended = AtomicBool::new(false);
         let (first, saves) = thread::scope(|scope| {
             let saver = scope.spawn(|| save_beside(store, &format!("beside-{time}"), &ended));
@@ -540,14 +574,20 @@ fn measure(
                 bound: &kept.bound,
             };
             let in_one_write = extent(asked.in_one_write);
-            let written = first_write(store, &session, &state, tables, in_one_write, piece);
+            let written = first_write(store, &session, &state, given, in_one_write, piece);
             firsts.push(started.elapsed());
             ended.store(true, Ordering::SeqCst);
             (written, saver.join().expect("the saver"))
         });
-        let (first, took) = first.expect("the first write by rows");
+        let FirstWrite {
+            written: first,
+            pieces: took,
+            naming: named,
+        } = first.expect("the first write by rows");
         pieces.extend(took);
-        longest = longest.max(saves.longest);
+        naming = naming.max(named);
+        beside = beside.max(saves.beside);
+        alone = alone.max(saves.alone);
         failed += saves.failed;
 
         let started = Instant::now();
@@ -589,26 +629,32 @@ fn measure(
         whole: median(&mut wholes),
         first: median(&mut firsts),
         piece: median(&mut pieces),
-        beside: milliseconds(longest),
+        longest_piece: pieces.last().map_or(0.0, |took| milliseconds(*took)),
+        naming: milliseconds(naming),
+        beside: milliseconds(beside),
         failed,
+        alone: milliseconds(alone),
         two_rows: median(&mut seconds),
         read: median(&mut reads),
         let_go: median(&mut lets_go),
     }
 }
 
-/// What the saves beside a first write waited.
+/// The longest of the saves beside a first write and of those after it, and how many failed.
 struct Saves {
-    longest: Duration,
+    beside: Duration,
+    alone: Duration,
     failed: usize,
 }
 
-/// Save the session `key` until `ended` is said, at least once, with a rest after each.
+/// Save the session `key` until `ended` is said, at least once, with a rest after each; and then for
+/// as long again, [`ALONE`] at most and once at least, with nothing beside it.
 fn save_beside(store: &dyn SessionStore, key: &str, ended: &AtomicBool) -> Saves {
     let state = filled(1, STATE_BYTES);
     let lease = store.acquire(key, "beside", TERM_MS, wall_ms());
     let mut saves = Saves {
-        longest: Duration::ZERO,
+        beside: Duration::ZERO,
+        alone: Duration::ZERO,
         failed: 0,
     };
     // A lease is a write as well, and the first write may already hold the store.
@@ -617,14 +663,26 @@ fn save_beside(store: &dyn SessionStore, key: &str, ended: &AtomicBool) -> Saves
         return saves;
     };
     let mut version = 0;
-    loop {
+    let mut save = |failed: &mut usize| {
         let started = Instant::now();
         match store.write(key, &Write::put(&state, None, version, lease.fence)) {
             Ok(written) => version = written.version,
-            Err(_) => saves.failed += 1,
+            Err(_) => *failed += 1,
         }
-        saves.longest = saves.longest.max(started.elapsed());
+        started.elapsed()
+    };
+    let began = Instant::now();
+    loop {
+        saves.beside = saves.beside.max(save(&mut saves.failed));
         if ended.load(Ordering::SeqCst) {
+            break;
+        }
+        thread::sleep(BETWEEN_SAVES);
+    }
+    let until = Instant::now() + began.elapsed().min(ALONE);
+    loop {
+        saves.alone = saves.alone.max(save(&mut saves.failed));
+        if Instant::now() >= until {
             return saves;
         }
         thread::sleep(BETWEEN_SAVES);
