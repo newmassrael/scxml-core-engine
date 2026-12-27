@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+#
+# The register (docs/adr/0238, step 8; tests/server/documents/register.scxml)
+# held to bounds a scenario reaches: what the server refuses by itself, without
+# telling the machine (SCE_MESH.md section 23.4).
+#
+# Its limiters give a permit back once an hour, so what a client has left is what
+# it asked, however slow the machine that runs the scenario. The loopback
+# interface is a proxy it trusts, whose `Forwarded` header names the client: each
+# request comes from an address of its own, and passes no rate but the one it
+# is asked to pass.
+#
+# The session and its lease are the deployment `register`'s, for its reasons.
+version: "1.0"
+topology:
+  cloud:
+    machines:
+      register:
+        source: ../../documents/register.scxml
+        platform: { class: ap, os: linux }
+        sessions: { key_from: none, idle_ms: 600000 }
+        bindings:
+          "#requester":
+            transport: http_api
+            listen: "127.0.0.1:9441"
+            path: /register
+            authenticator: bearer
+            max_body_bytes: 64
+            answer_ms: 1000
+            rate:
+              address: { interval_ms: 3600000, burst: 8 }
+              failed_auth: { interval_ms: 3600000, burst: 2 }
+            trusted_proxies: ["127.0.0.0/8"]
+    servers:
+      register_limited:
+        machines: [register]
+        lease: { ttl_ms: 1800000, renew_every_ms: 900000 }
+        store: clear
+        stop_within_ms: 20000
+streams:
+  tracked:
+    schemas: [../../documents/item_changed.scxml]
+    inbound: register

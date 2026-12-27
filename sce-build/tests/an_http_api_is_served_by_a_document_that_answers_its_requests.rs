@@ -5,8 +5,8 @@
 // client that is not SCE's asks a machine by the library's record of a request and is answered by
 // its record of an answer. The build writes the binding and how much of a request the machine's
 // record holds into the peer table, and refuses a document that would leave the client unanswered
-// or be told a request in another shape. The keys and what the deployment around a binding leaves
-// nothing to serve are held by the unit tests of sce-build/src/mesh/http_api.rs.
+// or be told a request in another shape, and a deployment that leaves the binding nothing to serve.
+// Each value a key refuses is held by the unit tests of sce-build/src/mesh/http_api.rs.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -368,6 +368,87 @@ fn a_machine_of_no_platform_holds_no_request() {
     let code = "codegen/inline-value-over-stack-budget";
     refused(&run, code, "service.request.http");
     refused(&run, code, PLATFORM.trim());
+}
+
+/// What the deployment writes around the binding and leaves it nothing to serve, a key it does not
+/// have, one it does not read and a request the client would have to answer are each refused where
+/// the machine is generated, by the code of the rule. Red if one is taken: the server would keep no
+/// answer it gave, accept for two machines at one address, or drop what the deployment asked for.
+#[test]
+fn a_deployment_that_leaves_the_binding_nothing_to_serve_is_refused() {
+    let served = deployment("/api/v1");
+    let with_key = |line: &str| format!("{served}            {line}\n");
+    let pool = "        sessions: { key_from: none, idle_ms: 1000 }\n";
+    let phone = "      phone:\n        source: steward.scxml\n";
+    let beside =
+        "          \"#other\": { transport: http_api, listen: \"127.0.0.1:9080\", path: /b, \
+                  authenticator: bearer }\n";
+    let asks = steward().replace(
+        "    <transition ",
+        "    <invoke type=\"sce:mesh-rpc\" src=\"#requester\">\n      \
+         <param name=\"_mesh_event\" expr=\"'service.request.other'\"/>\n    </invoke>\n    \
+         <transition ",
+    );
+    assert_ne!(asks, steward());
+    let topology = "mesh/topology-request-over-one-way-binding";
+    for (doc, deploy, code, words) in [
+        (
+            steward(),
+            served.replace(pool, ""),
+            REFUSED,
+            "machine 'steward' is no keyed pool",
+        ),
+        (
+            steward(),
+            served.replace("#requester", "#phone") + phone,
+            REFUSED,
+            "it names 'phone', a machine of the deployment",
+        ),
+        (
+            steward(),
+            with_key("receipt: durable"),
+            REFUSED,
+            "`receipt:` is not read on it",
+        ),
+        (
+            steward(),
+            with_key("retry: { max_retries: 2 }"),
+            REFUSED,
+            "`retry:` is not read on it",
+        ),
+        (
+            steward(),
+            with_key("auth: { required: false }"),
+            REFUSED,
+            "`auth:` is not read on it",
+        ),
+        (
+            steward(),
+            with_key("deadline_ms: 100"),
+            "mesh/deploy-deadline-on-one-way-binding",
+            "deadline_ms",
+        ),
+        (
+            steward(),
+            served.clone() + beside,
+            REFUSED,
+            "and what comes to one address is one machine's",
+        ),
+        (
+            steward(),
+            with_key("max_body_byte: 1"),
+            "mesh/deploy-unknown-binding-field",
+            "max_body_bytes",
+        ),
+        (asks, served.clone(), topology, "#requester"),
+    ] {
+        assert!(
+            doc != steward() || deploy != served,
+            "`{words}` asks nothing"
+        );
+        let run = generate("rust", &[], &doc, "own", &deploy);
+        refused(&run, code, words);
+    }
 }
 
 /// A key's refusal is the binding's, at the key, as every transport's is. Red if the build reads
