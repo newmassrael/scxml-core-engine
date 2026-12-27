@@ -56,6 +56,12 @@
 #![cfg(feature = "std")]
 
 mod json_object;
+mod tables;
+
+pub use tables::{
+    map_rows_read_into, map_rows_to_saved, set_rows_read_into, set_rows_to_saved, settled_places,
+    table_of_rows, SavedRow, SavedRows, SavedTable, TablePlaces,
+};
 
 use core::fmt;
 
@@ -90,6 +96,23 @@ pub trait PersistentPolicy: StatePolicy {
     /// document could restore it, building nothing.
     fn judge(saved: &SavedState) -> Result<(), StateRefusal>;
 
+    /// [`save_at`](Self::save_at) of a machine whose tables a store keeps by
+    /// their rows (docs/adr/0249, D3): the state without those variables, and
+    /// of each what moved in it since the store was last known to hold it. A
+    /// machine built to be kept whole gives its whole state and no table.
+    fn save_rows_at(
+        engine: &Engine<Self>,
+        wall_now_ms: u64,
+    ) -> Result<(SavedState, Vec<SavedTable>), StateRefusal> {
+        Self::save_at(engine, wall_now_ms).map(|state| (state, Vec::new()))
+    }
+
+    /// The store holds every row of `engine`'s tables as they stand: what the
+    /// next [`save_rows_at`](Self::save_rows_at) gives is counted from here on.
+    fn settle_tables(engine: &mut Engine<Self>) {
+        let _ = engine;
+    }
+
     /// The variables the document publishes (`sce:direction="out"`), each by
     /// its id with its value in the saved form, in document order: what a
     /// host that is generic over the document tells of the machine beside its
@@ -113,6 +136,24 @@ pub trait PersistentPolicy: StatePolicy {
         wall_now_ms: u64,
     ) -> Result<&'s mut Engine<Self>, StateRefusal>;
 
+    /// [`restore_in_place`](Self::restore_in_place) of a state whose tables were
+    /// put together from the rows a store holds, which have `places` there
+    /// (docs/adr/0249, D4): each table the machine keeps by its rows is settled
+    /// at them where the state is one this version of the document saves
+    /// ([`settled_places`]). A machine built to be kept whole reads the state
+    /// and no place.
+    fn restore_rows_in_place<'s>(
+        slot: &'s mut core::mem::MaybeUninit<Engine<Self>>,
+        init: impl FnOnce(&mut core::mem::MaybeUninit<Self>) -> Result<&mut Self, StateRefusal>,
+        saved: &SavedState,
+        places: &TablePlaces,
+        clock: SceClock,
+        wall_now_ms: u64,
+    ) -> Result<&'s mut Engine<Self>, StateRefusal> {
+        let _ = places;
+        Self::restore_in_place(slot, init, saved, clock, wall_now_ms)
+    }
+
     /// [`restore_in_place`](Self::restore_in_place) into a heap slot: the
     /// machine a host keeps in a box, of which no copy is made on any stack.
     fn restore_boxed(
@@ -123,6 +164,20 @@ pub trait PersistentPolicy: StatePolicy {
     ) -> Result<Box<Engine<Self>>, StateRefusal> {
         crate::place::try_boxed(|slot| {
             Self::restore_in_place(slot, init, saved, clock, wall_now_ms)
+        })
+    }
+
+    /// [`restore_rows_in_place`](Self::restore_rows_in_place) into a heap
+    /// slot, as [`restore_boxed`](Self::restore_boxed) restores into one.
+    fn restore_rows_boxed(
+        init: impl FnOnce(&mut core::mem::MaybeUninit<Self>) -> Result<&mut Self, StateRefusal>,
+        saved: &SavedState,
+        places: &TablePlaces,
+        clock: SceClock,
+        wall_now_ms: u64,
+    ) -> Result<Box<Engine<Self>>, StateRefusal> {
+        crate::place::try_boxed(|slot| {
+            Self::restore_rows_in_place(slot, init, saved, places, clock, wall_now_ms)
         })
     }
 
@@ -3496,31 +3551,7 @@ pub fn save<P: StatePolicy>(
     // backend.
     let mut active = engine.get_active_states();
     active.sort_by_key(|s| P::get_document_order(*s));
-    // The revision of each record schema past its first, whose digest list is
-    // empty exactly when the schema is in its first revision.
-    // The record schemas first, then the enums, each in the order the generator
-    // gave them, so the same machine writes the same text on every backend.
-    let records = shape
-        .records
-        .iter()
-        .map(|record| (record.event, record.revision, record.revisions));
-    let enums = shape
-        .enums
-        .iter()
-        .map(|lineage| (lineage.key, lineage.revision, lineage.revisions));
-    let revisions: Vec<(String, SavedRevision)> = records
-        .chain(enums)
-        .filter_map(|(key, revision, digests)| {
-            let fields = digests.last()?;
-            Some((
-                key.to_string(),
-                SavedRevision {
-                    revision,
-                    fields: (*fields).to_string(),
-                },
-            ))
-        })
-        .collect();
+    let (named, revisions) = revisions_of(shape);
     // docs/adr/0086, section 8, item 8: an event the coupling of a link raised
     // is held as its record, which names the instance it came from by a
     // handle. A restore closes every instance the save held open
@@ -3531,12 +3562,7 @@ pub fn save<P: StatePolicy>(
     // other holds one payload for each event, so the two lists are in step.
     let mut payloads = engine.external_queue.payloads();
     let state = SavedState {
-        shape: if revisions.is_empty() {
-            shape.format2_first
-        } else {
-            shape.format2_revised
-        }
-        .to_string(),
+        shape: named.to_string(),
         revisions,
         features: shape
             .features
@@ -3595,6 +3621,41 @@ pub fn save<P: StatePolicy>(
     };
     state.would_be_read()?;
     Ok(state)
+}
+
+/// The shape a machine bound to `shape` names in the state it saves, and the
+/// revision of each record schema and enum past its first, whose digest list is
+/// empty exactly when it is in its first revision: the record schemas first,
+/// then the enums, each in the order the generator gave them, so the same
+/// machine writes the same text on every backend.
+fn revisions_of(shape: &SavedShape) -> (&'static str, Vec<(String, SavedRevision)>) {
+    let records = shape
+        .records
+        .iter()
+        .map(|record| (record.event, record.revision, record.revisions));
+    let enums = shape
+        .enums
+        .iter()
+        .map(|lineage| (lineage.key, lineage.revision, lineage.revisions));
+    let revisions: Vec<(String, SavedRevision)> = records
+        .chain(enums)
+        .filter_map(|(key, revision, digests)| {
+            let fields = digests.last()?;
+            Some((
+                key.to_string(),
+                SavedRevision {
+                    revision,
+                    fields: (*fields).to_string(),
+                },
+            ))
+        })
+        .collect();
+    let named = if revisions.is_empty() {
+        shape.format2_first
+    } else {
+        shape.format2_revised
+    };
+    (named, revisions)
 }
 
 /// Every host-run invocation of `engine` that is running, or was re-armed by a
