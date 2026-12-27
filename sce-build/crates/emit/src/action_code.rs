@@ -396,6 +396,7 @@ impl Object for Handed {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::template_lexing::Syntax;
     use minijinja::context;
 
     const GIVEN: Given = Given {
@@ -403,11 +404,17 @@ mod tests {
         sometimes: &["slot"],
     };
 
+    /// Give `env` a template, by the door every template goes through.
+    fn give(env: &mut Environment<'_>, name: &str, text: &str) {
+        crate::generator::register_template_in(env, name.to_string(), text, Syntax::Rust)
+            .unwrap_or_else(|error| panic!("the template {name}: {error}"));
+    }
+
     /// An environment whose templates nest by `action_code(template)`.
     fn templates(texts: &[(&'static str, &'static str)]) -> Environment<'static> {
         let mut env = Environment::new();
         for (name, text) in texts {
-            env.add_template(name, text).expect("a template");
+            give(&mut env, name, text);
         }
         register_as(&mut env, Printer::Templates, GIVEN);
         env
@@ -493,14 +500,17 @@ mod tests {
             assert_eq!(printed.unwrap().trim(), ".".repeat(LEVELS));
 
             let mut env = Environment::new();
-            env.add_template(
+            give(
+                &mut env,
                 "macros",
                 "{% set given = action_names() %}{% macro emit(left) %}\
                  {% if left %}{{ action_code(given, left - 1) }}{{ mark }}{% endif %}{% endmacro %}",
-            )
-            .expect("the macros");
-            env.add_template("outer", "{% from 'macros' import emit %}{{ emit(action) }}")
-                .expect("the outer");
+            );
+            give(
+                &mut env,
+                "outer",
+                "{% from 'macros' import emit %}{{ emit(action) }}",
+            );
             let printer = Printer::Macro {
                 template: "macros",
                 name: "emit",
