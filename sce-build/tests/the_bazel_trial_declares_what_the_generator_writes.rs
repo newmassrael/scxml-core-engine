@@ -4,15 +4,18 @@
 // The generated trees Bazel builds (docs/adr/0237, step b), held to the repository
 // without running Bazel. Each file of tools/bazel/trees declares one tree, and
 // `sce_trees` of tools/bazel/sce_tree.bzl turns each of its generations into one
-// action per document with declared outputs, and writes its index. What the
-// actions do is `bazel test //:every_tree_is_the_committed_tree`'s to judge; what
-// is judged here is that a declaration says what the tree's manifest and the
-// generator say:
+// action per document with declared outputs, writes its index and formats what the
+// tree formats. What the actions do is
+// `bazel test //:every_tree_is_the_committed_tree`'s to judge; what is judged here
+// is that a declaration says what the tree's manifest and the generator say:
 //
-// - it declares the generations and the indexes its manifest declares
-//   (`each_tree_declares_what_its_manifest_declares`);
-// - each generation, run as the Bazel action runs it, writes the files it
-//   declares and the committed bytes, and reads nothing it does not give
+// - it declares the generations, the indexes and the formatters its manifest
+//   declares, and the packages its committed files are in
+//   (`each_tree_declares_what_its_manifest_declares`,
+//   `each_committed_tree_names_the_packages_that_export_it`);
+// - each generation, run as the Bazel action runs it and formatted as the tree
+//   is, writes the files it declares and the committed bytes, and reads nothing
+//   it does not give
 //   (`each_generation_writes_what_it_declares_and_reads_only_what_it_is_given`);
 // - the root package declares every tree, and the lane of the gate runs where a
 //   file of one moves (`every_declared_tree_is_built_and_judged`);
@@ -28,11 +31,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use sce_build::action::generation::{OUTPUT_PLACEHOLDER, READS_FLAG};
-use sce_build::action::tree::{tree, PlacedGeneration};
+use sce_build::action::tree::{tree, FormatTool, PlacedGeneration};
 use sce_build::generator_witness::{
     Library, RUN_TIME_SCHEMAS, RUN_TIME_TREE, WITNESS_FILES, WITNESS_TREES,
 };
@@ -53,6 +57,9 @@ const JSON_CLOSES: &str = "\"\"\")";
 const SOURCE: &str = "{src}";
 const STEM: &str = "{stem}";
 const PASCAL: &str = "{pascal}";
+
+/// The part of an index's line the name of a module is given as.
+const MODULE: &str = "{module}";
 
 /// The lane that runs the gate of the trees.
 const LANE: &str = ".github/workflows/bazel-trees.yml";
@@ -87,19 +94,43 @@ fn read(relative: &str) -> String {
 struct Declaration {
     tree: String,
     committed: bool,
+    /// The packages below the root that hold the committed files.
+    #[serde(default)]
+    packages: Vec<String>,
     generations: Vec<DeclaredGeneration>,
     #[serde(default)]
     indexes: Vec<DeclaredIndex>,
+    #[serde(default)]
+    formats: Vec<DeclaredFormat>,
 }
 
-/// An index of a declaration: the file of a directory that holds `header` and
-/// nothing of the modules beside it.
-#[derive(Debug, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+/// An index of a declaration: the file of a directory that holds `header` and the
+/// lines of the modules beside it.
+#[derive(Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 struct DeclaredIndex {
     directory: String,
     file: String,
     header: String,
+    #[serde(default)]
+    entries: Vec<DeclaredEntry>,
+}
+
+/// The modules of one kind an index names: the pattern of their files, and the line
+/// written for each.
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct DeclaredEntry {
+    files: String,
+    line: String,
+}
+
+/// A formatter of a declaration, and the directories whose files it formats.
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct DeclaredFormat {
+    tool: String,
+    directories: Vec<String>,
 }
 
 /// A declaration, the file it is in and the name that file gives it.
@@ -351,12 +382,25 @@ fn each_tree_declares_what_its_manifest_declares() {
             "{path} and the manifest of {name} disagree on whether the checkout commits it"
         );
         let expanded = manifest.expand(&root).expect("the manifest expands");
-        // A step the declaration does not state would stand between the generator
-        // and the committed file: `sce_trees` runs generations, writes indexes that
-        // name no module, and does nothing else.
-        assert!(
-            expanded.formats.is_empty(),
-            "the manifest of {name} formats its files, which {path} does not declare"
+        let formats: Vec<DeclaredFormat> = expanded
+            .formats
+            .iter()
+            .map(|format| {
+                assert!(
+                    format.directories.iter().all(|directory| !directory.contains('*')),
+                    "the manifest of {name} formats directories by a pattern, which {path} does not declare: {format:?}"
+                );
+                DeclaredFormat {
+                    tool: match format.tool {
+                        FormatTool::Rustfmt => "rustfmt".to_string(),
+                    },
+                    directories: format.directories.clone(),
+                }
+            })
+            .collect();
+        assert_eq!(
+            declaration.formats, formats,
+            "{path} does not declare the formatters of the manifest of {name}"
         );
         let skipping: Vec<&Vec<String>> = expanded
             .generations
@@ -391,8 +435,11 @@ fn each_tree_declares_what_its_manifest_declares() {
             .iter()
             .map(|index| {
                 assert!(
-                    index.entries.is_empty()
-                        && index.except.is_empty()
+                    index.except.is_empty()
+                        && index
+                            .entries
+                            .iter()
+                            .all(|entry| entry.files.matches('*').count() <= 1)
                         && !index.directories.contains('*')
                         && !index.file.contains("{dir}"),
                     "the manifest of {name} writes an index of a form {path} does not declare: {index:?}"
@@ -401,6 +448,14 @@ fn each_tree_declares_what_its_manifest_declares() {
                     directory: index.directories.clone(),
                     file: index.file.clone(),
                     header: index.header.clone(),
+                    entries: index
+                        .entries
+                        .iter()
+                        .map(|entry| DeclaredEntry {
+                            files: entry.files.clone(),
+                            line: entry.line.clone(),
+                        })
+                        .collect(),
                 }
             })
             .collect();
@@ -409,6 +464,151 @@ fn each_tree_declares_what_its_manifest_declares() {
             "{path} does not declare the indexes of the manifest of {name}"
         );
     }
+}
+
+/// A committed file is a file of the package that holds it, and only that package
+/// can give it to the test that compares it.
+#[test]
+fn each_committed_tree_names_the_packages_that_export_it() {
+    let root = repo_root();
+    let mut report = Vec::new();
+    for declared in &declarations() {
+        let Declared {
+            path, declaration, ..
+        } = declared;
+        if !declaration.committed {
+            continue;
+        }
+        let manifest = tree(&root, &declaration.tree).expect("the declaration names a tree");
+        let mut holding = BTreeSet::new();
+        for committed in &manifest.tree.roots {
+            let below = packages_below(&root, committed);
+            if !below.is_empty() {
+                report.push(format!(
+                    "{path}: {committed} holds the packages {below:?}, whose files it cannot give"
+                ));
+            }
+            let package = package_of(&root, committed);
+            if package.is_empty() {
+                continue;
+            }
+            let build = format!("{package}/BUILD.bazel");
+            let relative = committed
+                .strip_prefix(&format!("{package}/"))
+                .expect("the tree is below its package");
+            let exported = regex::Regex::new(&format!(
+                r#"exports_files\(\s*glob\(\["{}/\*\*"\]\)"#,
+                regex::escape(relative)
+            ))
+            .expect("a pattern");
+            if !exported.is_match(&read(&build)) {
+                report.push(format!(
+                    "{build} does not export {relative}, which {path} holds"
+                ));
+            }
+            holding.insert(package);
+        }
+        let named: BTreeSet<String> = declaration.packages.iter().cloned().collect();
+        if named != holding {
+            report.push(format!(
+                "{path} says its committed files are of {named:?}, and they are of {holding:?}"
+            ));
+        }
+    }
+    assert!(report.is_empty(), "{}", report.join("\n"));
+}
+
+/// The formatter the file at `path` is kept in, by its name in the declaration.
+fn formatter_of<'a>(declaration: &'a Declaration, path: &str) -> Option<&'a str> {
+    let directory = path.rsplit_once('/').map_or("", |(directory, _)| directory);
+    declaration
+        .formats
+        .iter()
+        .filter(|format| {
+            format
+                .directories
+                .iter()
+                .any(|formatted| formatted == directory)
+        })
+        .map(|format| format.tool.as_str())
+        .find(|tool| match *tool {
+            "rustfmt" => path.ends_with(".rs"),
+            other => panic!("the declaration names the formatter {other}, which is none"),
+        })
+}
+
+/// `text` as the Bazel action formats it (`_RUSTFMT` of tools/bazel/sce_tree.bzl):
+/// from its standard input, with no configuration of the machine's. `None` where
+/// there is no rustfmt to run.
+fn rustfmt(text: &[u8]) -> Option<Vec<u8>> {
+    let formatter = sce_build::toolchain::require_or_skip(
+        "rustfmt",
+        "hold a formatted file of a tree to the committed one",
+    )?;
+    let mut child = Command::new(formatter)
+        .args(["--edition", &workspace_edition(), "--quiet"])
+        .args(["--config-path", "/dev/null"])
+        .current_dir(repo_root())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("rustfmt starts");
+    let mut input = child.stdin.take().expect("its standard input");
+    let text = text.to_vec();
+    let writer = std::thread::spawn(move || input.write_all(&text));
+    let output = child.wait_with_output().expect("rustfmt ends");
+    writer
+        .join()
+        .expect("the writer ends")
+        .expect("rustfmt reads what it is given");
+    assert!(
+        output.status.success(),
+        "rustfmt: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Some(output.stdout)
+}
+
+/// The edition of the Cargo workspace, which every Rust file of a tree is formatted
+/// by.
+fn workspace_edition() -> String {
+    let workspace: toml::Value = toml::from_str(&read("Cargo.toml")).expect("Cargo.toml is TOML");
+    workspace["workspace"]["package"]["edition"]
+        .as_str()
+        .expect("the workspace names an edition")
+        .to_string()
+}
+
+/// Whether `written`, the file at `path` of the tree as what writes it leaves it, is
+/// the committed file once the tree's formatter has run over it. A file whose
+/// formatter is not there is not judged, which `rustfmt` says.
+fn is_the_committed_file(declaration: &Declaration, path: &str, written: Vec<u8>) -> bool {
+    let finished = match formatter_of(declaration, path) {
+        None => written,
+        Some(_) => match rustfmt(&written) {
+            Some(formatted) => formatted,
+            None => return true,
+        },
+    };
+    fs::read(repo_root().join(path)).ok() == Some(finished)
+}
+
+/// The text of `index` beside the modules `files`: its header, and the lines of each
+/// entry's modules in byte order.
+fn index_text(index: &DeclaredIndex, files: &BTreeSet<String>) -> String {
+    let mut text = index.header.clone();
+    for entry in &index.entries {
+        for file in files.iter().filter(|file| **file != index.file) {
+            if wildcard(&entry.files, file) {
+                let module = file
+                    .rsplit_once('.')
+                    .map_or(file.as_str(), |(stem, _)| stem);
+                text.push_str(&entry.line.replace(MODULE, module));
+            }
+        }
+    }
+    text
 }
 
 #[test]
@@ -448,6 +648,8 @@ fn findings_of_the_actions(declared: &Declared) -> Vec<String> {
         .collect();
 
     let mut report = Vec::new();
+    // The files the actions place, by directory, which an index names.
+    let mut files_in: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for action in actions(&root, declared) {
         let shown = action.arguments.join(" ");
         let Some(keep) = keep_of.get(&shape_of_action(&action)) else {
@@ -498,15 +700,19 @@ fn findings_of_the_actions(declared: &Declared) -> Vec<String> {
                 action.outputs
             ));
         }
-        if declaration.committed {
-            for output in action.outputs.intersection(&written) {
-                let committed = format!("{}/{output}", action.place);
-                let generated = fs::read(out.path().join(output)).expect("read a generated file");
-                if fs::read(root.join(&committed)).ok() != Some(generated) {
-                    report.push(format!(
-                        "{shown}: writes {output} other than the committed {committed}"
-                    ));
-                }
+        for output in action.outputs.intersection(&written) {
+            let placed = format!("{}/{output}", action.place);
+            let generated = fs::read(out.path().join(output)).expect("read a generated file");
+            if declaration.committed && !is_the_committed_file(declaration, &placed, generated) {
+                report.push(format!(
+                    "{shown}: writes {output} other than the committed {placed}"
+                ));
+            }
+            if let Some((directory, file)) = placed.rsplit_once('/') {
+                files_in
+                    .entry(directory.to_string())
+                    .or_default()
+                    .insert(file.to_string());
             }
         }
 
@@ -556,7 +762,10 @@ fn findings_of_the_actions(declared: &Declared) -> Vec<String> {
     if declaration.committed {
         for index in &declaration.indexes {
             let committed = format!("{}/{}", index.directory, index.file);
-            if fs::read(root.join(&committed)).ok().as_deref() != Some(index.header.as_bytes()) {
+            let text = files_in
+                .get(&index.directory)
+                .map(|files| index_text(index, files).into_bytes());
+            if !text.is_some_and(|text| is_the_committed_file(declaration, &committed, text)) {
                 report.push(format!(
                     "the committed {committed} is not the index declared"
                 ));
@@ -598,7 +807,13 @@ fn every_declared_tree_is_built_and_judged() {
         }
         let manifest = tree(&root, &declaration.tree).expect("the declaration names a tree");
         for committed in &manifest.tree.roots {
-            if !lane.contains(&format!("- '{committed}/**'\n")) {
+            // The lane lists the tree's own directory or one above it.
+            let started = Path::new(committed)
+                .ancestors()
+                .filter_map(Path::to_str)
+                .filter(|directory| !directory.is_empty())
+                .any(|directory| lane.contains(&format!("- '{directory}/**'\n")));
+            if !started {
                 report.push(format!(
                     "{LANE} is not started by {committed}, which {path} writes"
                 ));
@@ -655,6 +870,21 @@ fn the_module_pins_the_releases_the_repository_pins() {
     assert_eq!(
         release, channel,
         "MODULE.bazel's RUST_RELEASE is not rust-toolchain.toml's channel"
+    );
+
+    // The edition the module's Rust toolchain names is what `sce_rustfmt` formats by.
+    let toolchain_call = &module[module
+        .find("rust.toolchain(")
+        .expect("MODULE.bazel names a Rust toolchain")..];
+    let edition = regex::Regex::new(r#"^rust\.toolchain\(\s*edition = "([^"]+)","#)
+        .expect("a pattern")
+        .captures(toolchain_call)
+        .expect("the Rust toolchain of MODULE.bazel names its edition first")[1]
+        .to_string();
+    assert_eq!(
+        edition,
+        workspace_edition(),
+        "the edition of MODULE.bazel's Rust toolchain is not the Cargo workspace's"
     );
 
     // Every archive digest is one of that release's, so a release moved without

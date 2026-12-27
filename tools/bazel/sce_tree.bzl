@@ -17,11 +17,18 @@
 # generator writes beside them (a source map) is not an output, and two actions
 # that place into one directory never write into one directory.
 #
+# `sce_rustfmt` is the formatter pass of one file: rustfmt of the Rust release the
+# module pins, run in an action whose inputs are the file and that release, over the
+# file alone. It reads its standard input, so a file that names modules (an index) is
+# formatted without them, and reads no configuration, as the repository holds none.
+#
 # `sce_trees` declares every tree it is given: one `sce_generation` per document
 # of each generation, its outputs under `<name>/<place>`, the index of a directory
-# where the tree has one, and, for a tree the checkout commits, one test per file
-# that holds it to the committed file at `<place>/<file>`. A declaration is the data
-# a file of tools/bazel/trees holds, which
+# where the tree has one, the formatter pass of each file in a directory the tree
+# formats, and, for a tree the checkout commits, one test per file that holds it to
+# the committed file at `<place>/<file>`. A file that is formatted is first written
+# under `<name>_unformatted/<place>`. A declaration is the data a file of
+# tools/bazel/trees holds, which
 # sce-build/tests/the_bazel_trial_declares_what_the_generator_writes.rs holds to
 # the tree's manifest under tools/codegen/trees.
 #
@@ -43,6 +50,9 @@ _OUTPUT = "{out}"
 # is given as: the name as it is, and each of its words capitalized and joined.
 _STEM = "{stem}"
 _PASCAL = "{pascal}"
+
+# The part of an index's line that the name of a module is given as.
+_MODULE = "{module}"
 
 # What every run is given, as `base_environment` of
 # sce-build/crates/facade/action/generation.rs gives a run whose generator reads the
@@ -172,6 +182,58 @@ sce_generation = rule(
     },
 )
 
+_RUST_TOOLCHAIN = Label("@rules_rust//rust:toolchain_type")
+_RUSTFMT_TOOLCHAIN = Label("@rules_rust//rust/rustfmt:toolchain_type")
+
+# Formats one file. Arguments: rustfmt, the edition, the file, the formatted file.
+# The empty configuration it is given is the one it would find: none is looked for in
+# the directories above the action's, which are the machine's.
+_RUSTFMT = """set -eu
+"$1" --edition "$2" --quiet --config-path /dev/null < "$3" > "$4"
+"""
+
+def _sce_rustfmt_impl(ctx):
+    formatter = ctx.toolchains[_RUSTFMT_TOOLCHAIN]
+    edition = ctx.toolchains[_RUST_TOOLCHAIN].default_edition
+    if not edition:
+        fail("%s: the Rust toolchain of MODULE.bazel names no edition to format by" % ctx.label)
+    ctx.actions.run_shell(
+        command = _RUSTFMT,
+        arguments = [formatter.rustfmt.path, edition, ctx.file.src.path, ctx.outputs.out.path],
+        inputs = [ctx.file.src],
+        tools = [formatter.all_files],
+        outputs = [ctx.outputs.out],
+        mnemonic = "SceRustfmt",
+        progress_message = "Formatting %{output}",
+        toolchain = _RUSTFMT_TOOLCHAIN,
+    )
+    return [DefaultInfo(files = depset([ctx.outputs.out]))]
+
+sce_rustfmt = rule(
+    implementation = _sce_rustfmt_impl,
+    doc = "One Rust file formatted by the pinned release's rustfmt, in the module's edition.",
+    attrs = {
+        "out": attr.output(
+            doc = "The formatted file.",
+            mandatory = True,
+        ),
+        "src": attr.label(
+            doc = "The file as it was written.",
+            allow_single_file = [".rs"],
+            mandatory = True,
+        ),
+    },
+    toolchains = [
+        _RUST_TOOLCHAIN,
+        _RUSTFMT_TOOLCHAIN,
+    ],
+)
+
+# The formatters a tree may be kept in, each with the files of a directory it formats.
+_FORMATTED_BY = {
+    "rustfmt": struct(rule = sce_rustfmt, suffix = ".rs"),
+}
+
 def _stem(path):
     name = path.rpartition("/")[2]
     if not name.endswith(".scxml"):
@@ -186,48 +248,119 @@ def _named(text, stem):
 def _label_part(text):
     return "".join([c if c.isalnum() or c == "_" else "_" for c in text.elems()])
 
-def _held_to_the_committed_file(name, target, place, file):
-    """Declares the test that `file` of the tree `name`, which `target` writes, is the committed one."""
-    test = "%s_%s" % (target, _label_part(file))
+def _committed_label(tree, path):
+    """The label of the committed file at `path`, of the package of the checkout that holds it."""
+    holder = ""
+    for package in tree.get("packages", []):
+        if path.startswith(package + "/") and len(package) > len(holder):
+            holder = package
+    if not holder:
+        return "//:" + path
+    return "//%s:%s" % (holder, path[len(holder) + 1:])
+
+def _held_to_the_committed_file(name, tree, target, path):
+    """Declares the test that the file at `path` of the tree `name`, which `target` writes, is the committed one."""
+    test = "%s_%s" % (target, _label_part(path.rpartition("/")[2]))
     diff_test(
         name = test,
-        file1 = ":%s/%s/%s" % (name, place, file),
-        file2 = ":%s/%s" % (place, file),
+        file1 = ":%s/%s" % (name, path),
+        file2 = _committed_label(tree, path),
     )
     return ":" + test
+
+def _formatter(tree, path):
+    """The name of the formatter the file at `path` is kept in, or None."""
+    for declared in tree.get("formats", []):
+        if path.rpartition("/")[0] in declared["directories"] and path.endswith(_FORMATTED_BY[declared["tool"]].suffix):
+            return declared["tool"]
+    return None
+
+def _written_at(name, tree, path):
+    """Where what writes the file at `path` of the tree `name` writes it: beside the tree when it is formatted after."""
+    return "%s/%s" % (name + "_unformatted" if _formatter(tree, path) else name, path)
+
+def _finished(name, tree, target, paths):
+    """Declares what stands between `target`, which writes the files at `paths`, and the tree.
+
+    Answers the targets that give the files as the tree holds them, and the tests
+    that hold them to the committed ones.
+    """
+    given = []
+    for path in paths:
+        tool = _formatter(tree, path)
+        if tool:
+            formatted = "%s_%s_%s" % (target, _label_part(path.rpartition("/")[2]), tool)
+            _FORMATTED_BY[tool].rule(
+                name = formatted,
+                src = ":" + _written_at(name, tree, path),
+                out = "%s/%s" % (name, path),
+            )
+            given.append(":" + formatted)
+        elif ":" + target not in given:
+            given.append(":" + target)
+    tests = []
+    if tree["committed"]:
+        tests = [_held_to_the_committed_file(name, tree, target, path) for path in paths]
+    return given, tests
+
+def _is_named_by(pattern, file):
+    """Whether `file` matches `pattern`, a name that may hold one `*`."""
+    head, star, tail = pattern.partition("*")
+    if "*" in tail:
+        fail("the files an index names are given by a pattern with one *, and %s holds more" % pattern)
+    if not star:
+        return file == pattern
+    return len(file) >= len(head) + len(tail) and file.startswith(head) and file.endswith(tail)
+
+def _index_text(declared, files):
+    """The text of an index beside `files`: its header, and a line for each module of each of its entries."""
+    modules = sorted([file for file in files if file != declared["file"]])
+    if not modules:
+        fail("%s/%s is the index of a directory the tree writes no file in" % (declared["directory"], declared["file"]))
+    text = declared["header"]
+    for entry in declared.get("entries", []):
+        for module in modules:
+            if _is_named_by(entry["files"], module):
+                text += entry["line"].replace(_MODULE, module.rpartition(".")[0])
+    return text
 
 def _sce_tree(name, tree):
     """Declares the files of `tree` as `name`, and answers the tests that hold them to the committed ones."""
     generated = []
     tests = []
+    files_in = {}
     for index, generation in enumerate(tree["generations"]):
         for document in native.glob(generation["documents"], allow_empty = False):
             stem = _stem(document)
             target = "%s_%d_%s" % (name, index, _label_part(stem))
             place = _named(generation["place"], stem)
-            files = [_named(output, stem) for output in generation["outputs"]]
+            paths = ["%s/%s" % (place, _named(output, stem)) for output in generation["outputs"]]
             sce_generation(
                 name = target,
                 document = document,
                 arguments = generation["arguments"],
                 environment = generation.get("environment", {}),
                 inputs = generation.get("inputs", []),
-                outs = ["%s/%s/%s" % (name, place, file) for file in files],
+                outs = [_written_at(name, tree, path) for path in paths],
             )
-            generated.append(":" + target)
-            if tree["committed"]:
-                tests.extend([_held_to_the_committed_file(name, target, place, file) for file in files])
+            given, held = _finished(name, tree, target, paths)
+            generated.extend(given)
+            tests.extend(held)
+            for path in paths:
+                directory, _, file = path.rpartition("/")
+                files_in.setdefault(directory, []).append(file)
     for index, declared in enumerate(tree.get("indexes", [])):
         target = "%s_index_%d" % (name, index)
+        path = "%s/%s" % (declared["directory"], declared["file"])
         write_file(
             name = target,
-            out = "%s/%s/%s" % (name, declared["directory"], declared["file"]),
-            content = declared["header"].split("\n"),
+            out = _written_at(name, tree, path),
+            content = _index_text(declared, files_in.get(declared["directory"], [])).split("\n"),
             newline = "unix",
         )
-        generated.append(":" + target)
-        if tree["committed"]:
-            tests.append(_held_to_the_committed_file(name, target, declared["directory"], declared["file"]))
+        given, held = _finished(name, tree, target, [path])
+        generated.extend(given)
+        tests.extend(held)
     native.filegroup(
         name = name,
         srcs = generated,
@@ -248,7 +381,11 @@ def sce_trees(trees):
             `place` and `outputs` (names, `{stem}` or `{pascal}` the document's
             name, which `place` may hold as well), and optionally `environment` and
             `inputs`; and optionally `indexes`, each the `file` of a `directory`
-            that holds `header`.
+            that holds `header` and, for each of its `entries`, the `line` of each
+            module (`{module}` its name) whose file `files` matches; `formats`, each
+            a `tool` and the `directories` whose files it formats; and `packages`,
+            the packages below the root that hold the committed files, each of which
+            exports them.
     """
     if native.package_name() != "":
         fail("sce_trees reads its documents from the root of the module, so it is called in //:BUILD.bazel")

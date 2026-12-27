@@ -10,6 +10,7 @@ load("//tools/bazel/trees:runtime_c.bzl", "RUNTIME_C")
 load("//tools/bazel/trees:runtime_go.bzl", "RUNTIME_GO")
 load("//tools/bazel/trees:runtime_kotlin.bzl", "RUNTIME_KOTLIN")
 load("//tools/bazel/trees:runtime_python.bzl", "RUNTIME_PYTHON")
+load("//tools/bazel/trees:runtime_rust.bzl", "RUNTIME_RUST")
 load("//tools/bazel/trees:runtime_swift.bzl", "RUNTIME_SWIFT")
 
 # The members of the generator's witness that are in this package
@@ -122,5 +123,6 @@ sce_trees([
     RUNTIME_GO,
     RUNTIME_KOTLIN,
     RUNTIME_PYTHON,
+    RUNTIME_RUST,
     RUNTIME_SWIFT,
 ])

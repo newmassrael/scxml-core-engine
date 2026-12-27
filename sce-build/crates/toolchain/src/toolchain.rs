@@ -223,6 +223,9 @@ pub const HARNESS_TOOLS: &[(&str, ToolSource)] = &[
     // Lints one generated file alone, as rustc does when it compiles one:
     // the transition function is held to `clippy::pedantic` this way.
     ("clippy-driver", ToolSource::RustupComponent("clippy")),
+    // Formats a generated Rust file as the tree that holds it is formatted, so
+    // that the committed bytes can be compared without a build of the tree.
+    ("rustfmt", ToolSource::RustupComponent("rustfmt")),
 ];
 
 pub const VERSIONED_BIN_DIRS: &[(&str, &str, &str)] = &[

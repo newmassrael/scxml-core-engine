@@ -21,6 +21,13 @@ filegroup(
     ],
 )
 
+# The committed files of the tree `runtime-rust`, which //:runtime_rust_is_the_committed_tree
+# holds what Bazel generates to.
+exports_files(
+    glob(["generated/**"]),
+    visibility = ["//:__pkg__"],
+)
+
 rust_library(
     name = "sce_rust_runtime",
     srcs = glob(["src/**/*.rs", "generated/**/*.rs"]),
