@@ -39,7 +39,7 @@ mutation_targets tools/codegen/templates/swift/script_engine.swift.jinja2 tools/
 mutation_case "a handed top-level data evaluates its own value first" <<'PY'
 edit("tools/codegen/templates/swift/script_engine.swift.jinja2",
      "        do {\n            if let handed {\n                switch handed {\n",
-     "        do {\n            if handed != nil, let expression {\n                do {\n                    try session.defineGlobal(id, as: expression, chunkName: \"=data\")\n                } catch {\n                    raiseExecutionError(\"<data id='\\(id)'> expr failed to evaluate\", engine: engine)\n                }\n            }\n            if let handed {\n                switch handed {\n")
+     "        do {\n            if handed != nil, let expression {\n                do {\n                    try session.defineGlobal(id, as: expression, chunkName: \"=data\")\n                } catch {\n                    raiseExecutionError(.expressionFailed, \"<data id='\\(id)'> expr failed to evaluate\", engine: engine)\n                }\n            }\n            if let handed {\n                switch handed {\n")
 PY
 
 # ── The handed value is not declared ────────────────────────────────

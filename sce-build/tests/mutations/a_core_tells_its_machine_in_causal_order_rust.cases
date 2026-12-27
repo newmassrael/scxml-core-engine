@@ -70,7 +70,7 @@ PY
 mutation_case "Forgetting what the machine was told keeps the vector" <<'PY'
 edit("backends/rust/trust/src/trust.rs",
      "        self.state().delivered.clear();",
-     "        let _ = self.state();")
+     "        drop(self.state());")
 PY
 
 # ── What a context may name ────────────────────────────────────────────────────────────────────
@@ -92,7 +92,7 @@ PY
 mutation_case "An operation is signed without its context" <<'PY'
 edit("backends/rust/trust/src/message.rs",
      "            (CONTEXT_FIELD.to_string(), cbor::Value::List(entries)),\n",
-     "            (CONTEXT_FIELD.to_string(), cbor::Value::List({ let _ = entries; Vec::new() })),\n")
+     "            (CONTEXT_FIELD.to_string(), cbor::Value::List({ let _: Vec<cbor::Value> = entries; Vec::new() })),\n")
 PY
 
 mutation_case "A context is read whatever order its nodes are written in" <<'PY'

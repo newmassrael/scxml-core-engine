@@ -34,7 +34,7 @@ mutation_oracles backends/c/tests/integration/test_static_invoke.c sce-build/tes
 mutation_case "the value is compared whole, not by the stem of the document it names" <<'PY'
 edit("tools/codegen/templates/c/invoke_methods.jinja2",
      "                sce_document_stem(__sce_value, __sce_selected_{{ invoke_info.field_suffix }}, sizeof(__sce_selected_{{ invoke_info.field_suffix }}));",
-     "                (void)snprintf(__sce_selected_{{ invoke_info.field_suffix }}, sizeof(__sce_selected_{{ invoke_info.field_suffix }}), \"%s\", __sce_value);")
+     "                sce_copy_bounded_id(__sce_selected_{{ invoke_info.field_suffix }}, __sce_value);")
 PY
 
 # ── A candidate is handed the values it keeps ───────────────────────

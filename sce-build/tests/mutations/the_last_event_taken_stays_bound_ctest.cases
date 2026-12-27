@@ -52,7 +52,7 @@ edit("sce/src/runtime/StateMachine.cpp",
     bindCurrentEvent(event);""",
      """    // §scxml-D-mainEventLoop: datamodel["_event"] = the event just taken, and
     // it stays bound until the loop takes the next one.
-    if (fromExternalQueue || !event.originSessionId.empty()) {
+    if (fromExternalQueue || !event.sender.empty()) {
         bindCurrentEvent(event);
     }""")
 PY
