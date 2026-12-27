@@ -242,10 +242,16 @@ declares `at` and `id`; `EventPage` declares `rows`, `total` and `next`.
   `Cut`.
 - **What a change costs.** ADR 0151 D4 is unchanged: a changed row costs the rows it reaches, and in the arrangement
   the place a row leaves and the place it takes, each found by one descent.
-- **What a read costs.** One descent to the first row of the binding after `after` within the seek bounds, the rows it
-  returns, and two ranks for `total`: logarithmic in the arrangement's rows, and linear in the page. A binding with no
-  rows answers an empty page with `total` 0, at the cost of one descent, as a viewer with no relations is answered
+- **What a read costs.** One descent for each seek bound, one for each end of its rows no bound says, one to the key it
+  is read after, and the rows it returns: logarithmic in the arrangement's rows, and linear in the page. A binding with
+  no rows answers an empty page with `total` 0, at the cost of its descents, as a viewer with no relations is answered
   (ADR 0151, open question 4). The runtime counts the work of a read in `ViewWork` as it counts a change's.
+- **The promise is of counts, and a test holds it.** The rows a page reads and the rows a change reads and writes are
+  the same whatever the arrangement holds: a page of 100 rows after a key reads 103, at 10 000 rows as at 1 000 000.
+  A test compares the counts and never a time; what the counts cost was measured once ("Measured", below).
+- **Each viewer held is one copy, in memory and in the work of a change.** The rows of a viewer stand under that
+  viewer, so a row ten viewers may read is held ten times and a change of it is made ten times. Viewers who read as
+  one role are one viewer (A6), so what a deployment holds is its rows times its roles, and not times its persons.
 - **Its bounds.** The arrangement holds at most the term of the relation before the cut (ADR 0151 D8), and the
   parameters do not change it: the rows of every binding together are the rows of the plan without its lookup and
   seek conjuncts, a term of the tables' bounds; lifted over the viewers, at most `max_viewers` times that. A binding
@@ -602,6 +608,38 @@ Step 6, on Rust, the host's read (2026-12-27):
     may hold one view.
 24. **The model still refuses a view read by pages by name** (D9 is step 4 of the order): a first page would be the
     value it judges, and a host now reads every other one.
+
+## Measured
+
+On Rust, 2026-12-27, a debug build on one machine shared with other work; bytes are counted by the allocator the
+program was given, and are of the build, not of the machine. The table is a map of rows of three numbers and a name of
+20 octets, 127 bytes a row in the map itself; the view selects the key, the name and the time of the rows of one
+environment, the newest first, and in its second form through a join with a table that says which rows are shown.
+
+| Bytes a row, beside the map | The view | Over the join |
+|---|---|---|
+| The circuit, no viewer held | 398 | 398 |
+| One viewer | 642 | 1 166 |
+| Two viewers | 886 | 1 933 |
+| Ten viewers | 2 838 | 8 075 |
+| Each viewer more | 244 | 767 |
+
+- **They are the same a row at 10 000, 100 000 and 1 000 000 rows.** The rows of two and of ten viewers were measured at
+  100 000. A hundred viewers who each read 1 000 000 rows would hold 24 GB of the first view, computed and not
+  measured: a view keyed by a person that shows every row is the one whose `max_viewers` a deployment sets by this sum.
+- **A row is held once in the index.** It was first held beside its place, the columns of the order written again, for
+  224 bytes a row more. The index holds the row alone and compares it by its own columns, the order keys the build
+  prints.
+- **Counts:** a page of 100 rows reads 103, a change reads 5 and writes 6 (over the join 8 and 8), at each size.
+- **Times, which no test holds:** at 1 000 000 rows a page takes 86 microseconds at a place not read before and 43 at one
+  just read, the median of 200; a change 22. At 100 000 rows a change takes 13, 28 and 150 with one, two and ten viewers.
+- **A viewer who comes pays once, and leaves something to pay.** Taking in 1 000 000 rows took 12 s, and held 1 155 bytes
+  a row at the most, since the change of all its rows is made whole before the index takes it. The first request for
+  4 KB after it, which touches nothing of the view, then took 337 ms, and the first page 90 ms. The cause is the
+  allocator of glibc: with its fast bins off (`glibc.malloc.mxfast=0`) the same request took 1.2 ms and the first page
+  3.3 ms, so what they put off is the joining of the pieces that change freed. It is paid once for each viewer that
+  comes, by whoever asks next, and not by each read. Giving a viewer its rows in portions of a bound would leave little
+  to join and hold less at once; it is an item of its own.
 
 ## Amendment of 2026-12-27: whose a read is, and what a request reaches
 
