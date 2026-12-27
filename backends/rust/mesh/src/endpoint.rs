@@ -70,7 +70,8 @@ pub struct TransportFailure {
 impl TransportFailure {
     /// The end of an envelope written for an incarnation of an instance that ended before it was
     /// sent, which is sent to no other (docs/adr/0116, D1): the instance may act for another
-    /// person now.
+    /// person now. Its one user is the HTTPS server's mailbox.
+    #[cfg(feature = "https")]
     pub(crate) fn of_an_ended_incarnation() -> Self {
         Self {
             retryable: false,
