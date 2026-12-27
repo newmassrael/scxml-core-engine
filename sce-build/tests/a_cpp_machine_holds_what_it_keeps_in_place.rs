@@ -60,6 +60,26 @@ const WEIGHT: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 </scxml>
 "#;
 
+/// Whether one of the sizes is above `floor`.
+const ABOVE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="sizes_above" version="1.0">
+  <sce:signature>
+    <sce:param name="sizes" type="list&lt;uint32&gt;[16]"/>
+    <sce:param name="floor" type="uint32"/>
+    <sce:return type="bool"/>
+  </sce:signature>
+  <sce:body>
+    <sce:foreach item="size" in="sizes">
+      <sce:if cond="size > floor">
+        <sce:return expr="true"/>
+      </sce:if>
+    </sce:foreach>
+    <sce:return expr="false"/>
+  </sce:body>
+</scxml>
+"#;
+
 /// Whether a visitor gave a name.
 const NAMED: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
@@ -78,6 +98,7 @@ const MACHINE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
   <sce:import kind="event-schema" src="schema_visit.scxml" as="Visit"/>
   <sce:import kind="event-schema" src="schema_hint.scxml" as="Hint"/>
   <sce:import kind="algorithm" src="visit_weight.scxml" as="Weight"/>
+  <sce:import kind="algorithm" src="sizes_above.scxml" as="Above"/>
   <sce:import kind="validator" src="visit_named.scxml" as="Named"/>
   <datamodel>
     <data id="guest" sce:type="string[8]" expr="'nobody'" sce:direction="out"/>
@@ -92,6 +113,8 @@ const MACHINE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
     </data>
     <data id="visits" sce:type="list&lt;record:Visit&gt;[2]" sce:direction="out"/>
     <data id="sizes" sce:type="list&lt;uint32&gt;[3]" sce:direction="out"/>
+    <data id="marks" sce:type="list&lt;uint32&gt;[5]" sce:direction="out"/>
+    <data id="high" sce:type="bool" expr="false" sce:direction="out"/>
     <data id="known" sce:type="bool" expr="false" sce:direction="out"/>
     <data id="same" sce:type="bool" expr="false" sce:direction="out"/>
     <data id="weight" sce:type="uint32" expr="0" sce:direction="out"/>
@@ -128,6 +151,13 @@ const MACHINE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
         <sce:append target="sizes" expr="size + at + 1"/>
       </foreach>
     </transition>
+    <transition event="mark" type="internal">
+      <sce:append target="marks" expr="100"/>
+      <assign location="high" expr="Above(sizes, 99)"/>
+    </transition>
+    <transition event="look" type="internal">
+      <assign location="high" expr="Above(marks, 99)"/>
+    </transition>
     <transition event="double" type="internal">
       <foreach array="sizes" item="size">
         <sce:append target="sizes" expr="size"/>
@@ -162,6 +192,7 @@ fn generate(dir: &Path, out: &Path) {
         ("schema_visit.scxml", VISIT),
         ("schema_hint.scxml", HINT),
         ("visit_weight.scxml", WEIGHT),
+        ("sizes_above.scxml", ABOVE),
         ("visit_named.scxml", NAMED),
     ];
     for (file, text) in units.iter().chain([&("visit_desk.scxml", MACHINE)]) {
@@ -239,6 +270,21 @@ fn a_loop_copies_the_list_it_walks_only_where_its_body_writes_it() {
     ] {
         assert!(code.contains(needle), "no `{needle}`:\n{code}");
     }
+}
+
+/// A list of numbers is lent to an algorithm as a view of the largest bound a list the
+/// parameter could be lent has, and not of the parameter's own or of none. Red where the
+/// bound of a list of numbers is not asked for (`AdapterSpec::lent_list_bounds`), which
+/// typed the view by a bound of one that no list of the machine converts to.
+#[test]
+fn a_list_of_numbers_is_lent_within_the_largest_bound_it_could_have() {
+    let documents = tempfile::tempdir().expect("a scratch directory");
+    let out = tempfile::tempdir().expect("a directory to generate into");
+    generate(documents.path(), out.path());
+    let code =
+        std::fs::read_to_string(out.path().join("visit_desk_sm.h")).expect("the machine's header");
+    let taken = "const ::SCE::Forge::List<uint32_t, 5> p0, uint32_t p1";
+    assert!(code.contains(taken), "no `{taken}`:\n{code}");
 }
 
 /// The program that is the machine's host, and asks it what it holds and where.
@@ -380,6 +426,18 @@ void grown() {
           "which it appends within the bound, and the block ends at the element past it");
 }
 
+void asked() {
+    Told host;
+    Machine machine(host);
+    starts(machine);
+    check(machine.raiseVisitAsked(1, "atlas", Kept{1, 2, 3}).empty(), "a visit");
+    machine.step();
+    turn(machine, "mark");
+    check(!machine.high() && machine.marks().size() == 1U, "an algorithm reads the list it is lent");
+    turn(machine, "look");
+    check(machine.high(), "and the longer one a call beside it lends");
+}
+
 void hinted() {
     Told host;
     Machine machine(host);
@@ -425,6 +483,7 @@ int main() {
     kept();
     compared();
     grown();
+    asked();
     hinted();
     sent();
     return failures == 0 ? 0 : 1;

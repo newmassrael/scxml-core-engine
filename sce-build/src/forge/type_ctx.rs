@@ -1980,11 +1980,6 @@ impl StaticScope {
     ) -> Result<char, String> {
         use crate::forge::expr::ArgShape;
         let variable = |name: &str| self.variables.iter().find(|v| v.id == name);
-        let list_of = |name: &str| {
-            variable(name)
-                .and_then(|v| v.value_type.as_ref())
-                .and_then(AlgorithmValueType::list_elem)
-        };
         match (slot, shape) {
             // An optional record takes `null`, an optional record variable of its
             // schema, and a record of its schema as a present value lifted
@@ -2055,19 +2050,9 @@ impl StaticScope {
                              `_event.data` is no record"
                     .to_string()),
             },
-            (StaticSlot::ScalarList(elem), ArgShape::Name(name)) => match list_of(name) {
-                Some(AlgorithmValueType::Scalar(held)) if held == elem => Ok('v'),
-                Some(AlgorithmValueType::Record { .. }) => Err(format!(
-                    "`{name}` is a list of records, not of {}",
-                    elem.as_attr()
-                )),
-                Some(held) => Err(format!(
-                    "`{name}` is a list of {}, and the algorithm takes a list of {}",
-                    held.as_attr(),
-                    elem.as_attr()
-                )),
-                None => Err(format!("`{name}` is not a list variable")),
-            },
+            (StaticSlot::ScalarList(elem), ArgShape::Name(name)) => {
+                self.scalar_list_argument(elem, name).map(|()| 'v')
+            }
             (StaticSlot::RecordList(alias), ArgShape::Name(name)) => {
                 self.record_list_argument(alias, name).map(|()| 'v')
             }
@@ -2467,6 +2452,33 @@ impl StaticScope {
                 held.as_attr(),
                 slot.ty.as_attr()
             ))
+        }
+    }
+
+    /// Whether `name` is a variable the slot of a list of the numbers or bools
+    /// `elem` takes: a list variable of that element, whatever bound it states.
+    /// The one rule both the call's judge and the bound of the view a target
+    /// lends the list through are read from, as [`Self::record_list_argument`]
+    /// is. `Err` says why not, as a refusal of the call words it.
+    pub fn scalar_list_argument(&self, elem: &SceType, name: &str) -> Result<(), String> {
+        let held = self
+            .variables
+            .iter()
+            .find(|v| v.id == name)
+            .and_then(|v| v.value_type.as_ref())
+            .and_then(AlgorithmValueType::list_elem);
+        match held {
+            Some(AlgorithmValueType::Scalar(held)) if held == elem => Ok(()),
+            Some(AlgorithmValueType::Record { .. }) => Err(format!(
+                "`{name}` is a list of records, not of {}",
+                elem.as_attr()
+            )),
+            Some(held) => Err(format!(
+                "`{name}` is a list of {}, and the algorithm takes a list of {}",
+                held.as_attr(),
+                elem.as_attr()
+            )),
+            None => Err(format!("`{name}` is not a list variable")),
         }
     }
 

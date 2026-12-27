@@ -1632,13 +1632,15 @@ pub struct AdapterSpec<'a> {
     /// struct of an argument held as `p` is that event's.
     pub payload_events: &'a std::collections::BTreeMap<String, String>,
     /// For each parameter of the callee, by its index, the largest bound of
-    /// the lists of records, or of texts (docs/adr/0223, D6), the parameter
-    /// could be lent (`StaticScope::record_list_argument`,
-    /// `StaticScope::text_list_argument`), a value the deployment supplies
-    /// among them, for a target that copies a lent list, or the address of
-    /// each of its elements, into a buffer of a bound: a buffer of that bound
-    /// holds a copy of any of them whole. `None` for a parameter that takes no
-    /// list of records or of texts, and where the machine holds none.
+    /// the lists the parameter could be lent
+    /// (`StaticScope::scalar_list_argument`,
+    /// `StaticScope::record_list_argument`, and
+    /// `StaticScope::text_list_argument` of docs/adr/0223, D6), a value the
+    /// deployment supplies among them, for a target that copies a lent list,
+    /// or the address of each of its elements, into a buffer of a bound, or
+    /// lends it as a view whose type states one: a buffer or a view of that
+    /// bound takes any of them whole. `None` for a parameter that takes no
+    /// list, and where the machine holds none.
     pub lent_list_bounds: Vec<Option<u32>>,
     /// Every enum the machine holds a value of, by the name it holds it by
     /// ([`SCXMLModel::held_enums`]): the variants a value of one crosses by
@@ -15787,18 +15789,25 @@ pub fn lower(
                     .map(|(_, held)| held)
             })
             .collect();
-        // The largest list of records, or of texts, each such parameter could
-        // be lent, which the storage a copy of it is written into is sized at.
+        // The largest list each parameter that takes one could be lent, which the
+        // storage a copy of it is written into is sized at, and the view it is
+        // lent through is typed by.
         let lent_list_bounds = value
             .params
             .iter()
             .map(|slot| {
                 let lent = |name: &str| match slot {
+                    StaticSlot::ScalarList(elem) => scope.scalar_list_argument(elem, name).is_ok(),
                     StaticSlot::RecordList(alias) => {
                         scope.record_list_argument(alias, name).is_ok()
                     }
                     StaticSlot::TextList(bound) => scope.text_list_argument(*bound, name).is_ok(),
-                    _ => false,
+                    StaticSlot::Scalar(_)
+                    | StaticSlot::Record(_)
+                    | StaticSlot::Optional(_)
+                    | StaticSlot::OptionalRecord(_)
+                    | StaticSlot::Union(_)
+                    | StaticSlot::Map(_) => false,
                 };
                 scope
                     .variables
@@ -20810,7 +20819,7 @@ impl StaticTarget for CppTarget<'_> {
                         "const {} {name}",
                         crate::forge::composed_lowering::cpp_held_list_view(
                             crate::forge::type_spelling::cpp_type(ty),
-                            lent_list_bound(spec, index)
+                            lent_list_bound(spec, index)?
                         )
                     ));
                     arguments.push(name);
@@ -20830,7 +20839,7 @@ impl StaticTarget for CppTarget<'_> {
                         Some(held) => format!("const {held} &{name}"),
                         None => format!(
                             "const {CPP_FORGE}::List<{machine}, {}> {name}",
-                            lent_list_bound(spec, index)
+                            lent_list_bound(spec, index)?
                         ),
                     });
                     let algorithm = algorithm_record(alias)?;
@@ -28316,7 +28325,7 @@ impl StaticTarget for CTarget {
                     // longer. A longer one would be a broken promise between the judge and
                     // the lowering, which stops at `SCE_UNREACHED` (`sce/portability.h`, which
                     // the machine's header includes) rather than copy part of it.
-                    let bound = lent_list_bound(spec, index);
+                    let bound = lent_list_bound(spec, index)?;
                     declarations.push(format!(
                         "{} {p}",
                         self.record_list_view(&machine_record(alias), None)?
@@ -28349,7 +28358,7 @@ impl StaticTarget for CTarget {
                     slot: StaticSlot::TextList(text_bound),
                     ..
                 } => {
-                    let bound = lent_list_bound(spec, index);
+                    let bound = lent_list_bound(spec, index)?;
                     helpers.push(c11_text_list_view_def(*text_bound));
                     declarations.push(format!("{} {p}", c11_text_list_view(*text_bound)));
                     prelude.push_str(&format!(
@@ -28712,14 +28721,14 @@ impl StaticTarget for CTarget {
                     members.push(format!(
                         "{} a{index}[{}u];",
                         event_schema_payload_type(&schema.name, Language::C11),
-                        lent_list_bound(spec, index)
+                        lent_list_bound(spec, index)?
                     ));
                 }
                 // The address of each text of a list of texts lent
                 // (docs/adr/0223, D6).
                 StaticSlot::TextList(_) => members.push(format!(
                     "const char *a{index}[{}u];",
-                    lent_list_bound(spec, index)
+                    lent_list_bound(spec, index)?
                 )),
                 // docs/adr/0175, D11: a record, an optional record and a union
                 // the algorithm is lent, made in its own type where the machine
@@ -32162,17 +32171,16 @@ fn c11_call_union_crossing(
 
 /// The bound of the buffer a C11 adapter copies the list of records, or the
 /// addresses of the list of texts, its parameter `index` is handed into, and of
-/// the list a C++ adapter copies one of records into: the largest bound a list
-/// the parameter could be lent has ([`AdapterSpec::lent_list_bounds`]), a value
-/// the deployment supplies among them, which every list a call hands over fits.
-/// At least one, since C declares no array of none.
-fn lent_list_bound(spec: &AdapterSpec<'_>, index: usize) -> u32 {
-    spec.lent_list_bounds
-        .get(index)
-        .copied()
-        .flatten()
-        .unwrap_or(1)
-        .max(1)
+/// the view a C++ adapter is lent one of numbers, of bools or of records through:
+/// the largest bound a list the parameter could be lent has
+/// ([`AdapterSpec::lent_list_bounds`]), a value the deployment supplies among
+/// them, which every list a call hands over fits. At least one, since C declares
+/// no array of none. `None` where no list the machine holds could be lent, which
+/// no call an adapter is written for hands over: no number stands in for the
+/// bound, and the target spells no adapter.
+fn lent_list_bound(spec: &AdapterSpec<'_>, index: usize) -> Option<u32> {
+    let bound = spec.lent_list_bounds.get(index).copied().flatten()?;
+    Some(bound.max(1))
 }
 
 /// The view a C11 machine lends a list of its texts of at most `bound` bytes
