@@ -4627,6 +4627,80 @@
           "promise": "broken"
         }
       ]
+    },
+    {
+      "module": "StagedRows",
+      "decision": "docs/adr/0249",
+      "parts": {
+        "NewNumber": "TRUE",
+        "PieceJudged": "TRUE",
+        "SwitchJudged": "TRUE",
+        "OneSwitch": "TRUE",
+        "UnnamedOnly": "TRUE"
+      },
+      "promise": "Refines",
+      "refines": "WholeSession",
+      "progress": [
+        "Emptied"
+      ],
+      "runs": [
+        {
+          "config": "StagedRows.cfg",
+          "expect": "holds",
+          "states": 369777
+        },
+        {
+          "config": "StagedRows_live.cfg",
+          "expect": "holds",
+          "states": 13729
+        },
+        {
+          "config": "StagedRows_live_without_fairness.cfg",
+          "expect": "violates",
+          "property": "Emptied",
+          "against": "the fairness of LiveSpec",
+          "promise": "kept",
+          "why": "fairness is what gives the medium back; the promise is of what a restore is given, which is safety and needs none"
+        },
+        {
+          "config": "StagedRows_without_new_number.cfg",
+          "expect": "violates",
+          "invariant": "RestoredWhole",
+          "without": "NewNumber",
+          "promise": "broken"
+        },
+        {
+          "config": "StagedRows_without_piece_judged.cfg",
+          "expect": "violates",
+          "invariant": "NothingBehind",
+          "without": "PieceJudged",
+          "promise": "kept",
+          "why": "no session names the number the row is under, so no restore reads it; what it breaks is that the medium is given back"
+        },
+        {
+          "config": "StagedRows_without_switch_judged.cfg",
+          "expect": "violates",
+          "invariant": "Opens",
+          "without": "SwitchJudged",
+          "promise": "kept",
+          "why": "the count of the rows, which the session's record holds, finds the rows that went, so the session is refused and nothing false is given; the promise does not say that a restore is answered"
+        },
+        {
+          "config": "StagedRows_without_one_switch.cfg",
+          "expect": "violates",
+          "invariant": "RestoredWhole",
+          "without": "OneSwitch",
+          "promise": "broken"
+        },
+        {
+          "config": "StagedRows_without_unnamed_only.cfg",
+          "expect": "violates",
+          "invariant": "NamedStands",
+          "without": "UnnamedOnly",
+          "promise": "kept",
+          "why": "the count of the rows, which the session's record holds, finds the rows that went, so the session is refused and nothing false is given; the promise does not say that a restore is answered"
+        }
+      ]
     }
   ]
 }

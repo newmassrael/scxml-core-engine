@@ -197,9 +197,8 @@ The shape of a document does not say how its tables are kept, so turning D1 on o
 document. The layout of the store gains the table of rows, empty: no session is written by the upgrade of the file.
 
 The one write that costs the size of the table is the first, once for each session: at most the bytes each request
-writes today, and an index entry for each row. It holds the store's one writer while it runs, so its time at the bounds
-of item 15 is measured before D1 is documented for them, and stands beside the time a caller waits for the store (ADR
-0248).
+writes today, and an index entry for each row. Its time at the bounds of item 15 is measured before D1 is documented for
+them. (Amended 2026-12-27: it no longer holds the store's one writer while it runs, D10.)
 
 ### D6. What a crash leaves
 
@@ -210,7 +209,7 @@ There is one transaction, so there are two states a crash can leave and not thre
 | after the run, before the write | those of the last version | the last version | nothing of the run: it is asked again, and runs again |
 | in the write, before the transaction commits | those of the last version: the medium undoes the transaction when it is opened next | the last version | nothing of the run |
 | after the commit, before the pool is told, or before it releases what it held | those of the new version | the new version | the facts of the run, once; what the outbox holds is sent; a request asked again is answered as a repeat by its document, or by its key, as today |
-| in the first write by rows, or the write that drops them | the old form whole, or the new form whole | the same | as above |
+| in the first write by rows, or the write that drops them | the old form whole, or the new form whole; and rows no session names, which are let go of (D10) | the same | as above |
 | while a restore reads | unmoved | unmoved | nothing: a restore writes nothing |
 
 Two that are no end of a process:
@@ -343,8 +342,44 @@ TLC judged the sixteen runs: the five that hold each explored every state within
 them, and the eleven with a part taken out each found what they say. That is a check at small bounds, two keys, two
 values and three writes at the most, and no proof beyond them.
 
+`docs/formal/StagedRows.tla` is the same promise for the write of D10, in pieces: any number of processes that take the
+session over from each other, numbers let go of at any moment, a staging still under way included, and a last write whose
+answer is lost made or not made. Its parts are taken out as the others are: a number every staging shares; a piece put,
+or a number named, whatever became of the number; the number named by another transaction than the record's; and a number
+let go of that a session names. That a number let go of is in the end gone is its progress.
+
 The new storage carries the contracts the map's other storages carry (ADR 0169), and one of its own: what it says moved,
 applied to the map as it was last settled, is the map as it is, in its order.
+
+### D10. A write too large for one transaction is made in pieces
+
+Added 2026-12-27, when the first write was measured. At the bounds of item 15 (319 488 rows, 47.7 MB, a store on a disk of
+a build machine under other builds) one transaction held the file for some 7 s, and 17 s sealed, and a write waits 5 s
+(ADR 0248, D2): saves of other sessions failed beside it. One session that changes its form would fail others.
+
+A table is found by a **number**, and a session names the number of each of its tables. So a write of a whole table puts
+its rows under a number of its own, which no session names, a piece to a transaction. The last write, the one that keeps
+the session's record under its fence, its version and its incarnations, names the number in place of the one before. It
+is a shadow page and its root (Lorie 1977): until the root is written, a restore finds what it found.
+
+- **Nothing moves meanwhile.** The pool holds the machine from its save to the answer, as for every write (D3), so there
+  is nothing to catch up with, and no second hand on the session. Its callers wait that long, once, as they would for
+  one transaction; the callers of every other session wait for one piece.
+- **A piece is judged.** The store refuses one whose session is held under another fence, and one whose number was let go
+  of. The session's lease is renewed between two pieces like any other. A process that lost it stops at its next piece.
+- **A piece is no promise, so it need not be synced.** What the last write names is durable with it, because the medium
+  syncs what stands in its log before it. That is so of a log alone (WAL), so a store that finds another journal mode
+  syncs each piece. No other write is ever made without its sync.
+- **What no session names is let go of**, in pieces too: the number a session named before, a staging given up, by a
+  stop, a failed write or a lost lease, and the tables of a session that was removed or is kept whole again. The rows are
+  marked in the transaction that takes the name from them, and deleted after it, at the next staging and at a start.
+  Until then the file holds them beside the new ones. A number a session names is never let go of.
+- **When a write is made so** is decided by the time it would hold the file, and not by its form: one transaction as long
+  as that stays well under what a save waits. Above it the write is of the whole table under a new number, a change that
+  moves so many rows among them (a group's end with all its memberships), since a whole write is right wherever the rows
+  that moved are.
+- **The sealed store** seals each piece as it is put and counts it into the digests the process holds; the last write
+  seals them into the session's record, so a hand on a staged row is found as one on any other is (D7).
 
 ## The write of one entry, at two sizes
 
@@ -418,7 +453,8 @@ reads the whole table; a table's change in memory costs what ADR 0108 D8 and ADR
 1. **An earlier row put back into a sealed store** is refused, in this step (D7). Left for later it would be another
    format of the checkpoint's record and a second migration of every kept session.
 2. **The first write at the largest size is one transaction**, and is measured. Writing the rows ahead in parts, under a
-   generation the checkpoint then names, is possible later without a change of the form.
+   generation the checkpoint then names, is possible later without a change of the form. (Amended 2026-12-27: measured,
+   it failed saves of other sessions, and D10 writes it in parts.)
 3. **It lands after ADR 0248**, whose rule D3 uses and whose answer of a checkpoint says when a machine is settled.
 4. **`tables: rows` as the only form** is decided by a measurement of the suite's small sessions after this lands, and
    then as an amendment, with the key refused by name.
@@ -431,6 +467,7 @@ reads the whole table; a table's change in memory costs what ADR 0108 D8 and ADR
 - D. Clarke, S. Devadas, M. van Dijk, B. Gassend and G. E. Suh, *Incremental Multiset Hash Functions and Their
   Application to Memory Integrity Checking*, ASIACRYPT 2003.
 - D. Wagner, *A Generalized Birthday Problem*, CRYPTO 2002.
+- R. A. Lorie, *Physical Integrity in a Large Segmented Database*, ACM TODS 2(1), 1977.
 - R. Merkle, *A Digital Signature Based on a Conventional Encryption Function*, CRYPTO 1987.
 - NIST SP 800-57 part 1, *Recommendation for Key Management*, on one use for a key.
 
