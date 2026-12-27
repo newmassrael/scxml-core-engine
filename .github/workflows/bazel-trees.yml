@@ -40,9 +40,11 @@ on:
       - 'scripts/lib/bazel_pins.sh'
       # The module this one takes for its own builds alone:
       - 'tests/seam_deployment/MODULE.bazel'
-      # crate_universe's manifests and lock, the crates the generator is built from:
+      # crate_universe's manifests and lock, and what it resolved of them, the crates the
+      # generator is built from:
       - 'Cargo.toml'
       - 'Cargo.lock'
+      - 'cargo-bazel-lock.json'
       - 'sce-build-wasm/Cargo.toml'
       - 'sce-forge-goldens/Cargo.toml'
       - 'sce-repository-tests/Cargo.toml'

@@ -8496,6 +8496,10 @@ def bx_action_runs(repo_root: Path, kind: str = "actions") -> dict[str, str]:
 # is refused as well, or a list of reasons outlives what it excused.
 RUN_TOOLS: dict[str, dict[str, dict[str, str]]] = {
     "actions": {
+        "bazel": {
+            "regen-bazel-crates": "`regen_bazel_crates.sh` has it resolve the crates of "
+                                  "MODULE.bazel, whose file crate_universe then writes",
+        },
         "go": GO_ACTIONS,
         "swift": {
             "capture-cbor-pin": "`capture_swift` builds the Swift capture package "
@@ -8565,6 +8569,76 @@ def run_tool_failures(repo_root: Path, tables=None, runs=None, steps=None,
                     f"entry of the needed_by of [platform.linux.tools.{tool}], and no "
                     f"action RUN_TOOLS says starts {tool} runs it: call the step "
                     f"something else")
+    return failures
+
+
+# ── The resolution of the Bazel crates ────────────────────────────
+#
+# cargo-bazel-lock.json is what crate_universe resolves of Cargo.lock and the
+# manifests MODULE.bazel gives it, a file the landing queue derives
+# (docs/adr/0237, D6). A landing that moves one of those runs the action, and one
+# that moves none does not ask for it, so its inputs are those files and no other:
+# one left out leaves the file stale on main, where `bazel-trees` finds it after
+# the landing, and one too many has landings wait for a run that writes nothing.
+#
+# It runs beside the build of the generator, which a landing that moves a manifest
+# waits for in any case, and so costs it nothing while it is the shorter. That holds
+# while it waits for no other action: it names no product, declares no `deps` and
+# reads nothing an action writes.
+BAZEL_CRATES_ACTION = "regen-bazel-crates"
+
+
+def bazel_crates_failures(repo_root: Path, module=None, tables=None,
+                          derive=None) -> list[str]:
+    """What `the-bazel-crates-are-resolved-beside-the-generator` refuses, as
+    sentences. `module` is MODULE.bazel's text, `tables` bx.toml's actions
+    (`bx_action_tables`) and `derive` the list of its `[land]`, each the tree's
+    unless given."""
+    if module is None:
+        module = (repo_root / "MODULE.bazel").read_text(encoding="utf-8")
+    tables = bx_action_tables(repo_root) if tables is None else tables
+    derive = bx_land_derive(repo_root) if derive is None else derive
+    name = f"[actions.{BAZEL_CRATES_ACTION}]"
+    action = tables.get(BAZEL_CRATES_ACTION)
+    if action is None:
+        return [f"bx.toml declares no {name}, so nothing writes the resolution "
+                f"MODULE.bazel names"]
+
+    def file_of(label: str) -> str:
+        package, _, file = label.removeprefix("//").partition(":")
+        return f"{package}/{file}" if package else file
+
+    failures = []
+    lock = re.search(r'^\s*lockfile = "(//[^"]+)",$', module, re.M)
+    listed = re.search(r"^\s*manifests = \[(.*?)\]", module, re.M | re.S)
+    if lock is None or listed is None:
+        return ["MODULE.bazel gives crate_universe no `lockfile` or no `manifests`, "
+                "or in a form this does not read"]
+    if action["outputs"] != [file_of(lock.group(1))]:
+        failures.append(f"{name} writes {action['outputs']}, and MODULE.bazel reads "
+                        f"{file_of(lock.group(1))}")
+    if BAZEL_CRATES_ACTION not in derive:
+        failures.append(f"[land] derive does not name {BAZEL_CRATES_ACTION}, so a "
+                        f"landing that moves Cargo.lock leaves its resolution stale")
+    if action["deps"]:
+        failures.append(f"{name} waits for {action['deps']}: it runs beside the build "
+                        f"of the generator, and reads nothing of what an action writes")
+    for other, table in sorted(tables.items()):
+        for product in table["products"]:
+            if any(pattern_gives(glob, product) for glob in action["inputs"]):
+                failures.append(f"{name} is given {product}, so it waits for "
+                                f"[actions.{other}] to make it")
+    needs = {file_of(label) for label in re.findall(r'"(//[^"]+)"', listed.group(1))}
+    needs |= {"MODULE.bazel", "Cargo.lock", "scripts/lib/bazel_pins.sh",
+              action["run"]}
+    given = paths_given_by(sorted({*tracked_paths(repo_root), *needs}),
+                           action["inputs"])
+    if needs - given:
+        failures.append(f"{name} leaves out {sorted(needs - given)}, of which the "
+                        f"resolution is made")
+    if given - needs:
+        failures.append(f"{name} is asked where {sorted(given - needs)} move, of which "
+                        f"the resolution reads nothing")
     return failures
 
 
@@ -19346,6 +19420,48 @@ def self_test(repo_root: Path) -> int:
             failures.append(f"run-tools: the entry {entry!r} "
                             f"{'names no word' if want else 'was read as words'} of "
                             f"{line!r}, which bx reads otherwise")
+
+    # the-bazel-crates-are-resolved-beside-the-generator ("The resolution of the
+    # Bazel crates" above). Over the tree, and then with each part of it moved
+    # away: the action as declared passes, and each drift is refused for that alone.
+    cases += 1
+    failures.extend(f"bazel-crates: {f}" for f in bazel_crates_failures(repo_root))
+    bc_module = (repo_root / "MODULE.bazel").read_text(encoding="utf-8")
+    bc_tables = bx_action_tables(repo_root)
+    bc_action = bc_tables.get(BAZEL_CRATES_ACTION, {})
+
+    def bc_with(**fields) -> dict:
+        return {"tables": {**bc_tables, BAZEL_CRATES_ACTION: {**bc_action, **fields}}}
+
+    for label, drift, said in (
+            ("with no such action", {"tables": {}}, "declares no [actions."),
+            ("whose module names no resolution",
+             {"module": bc_module.replace("    lockfile = ", "    # lockfile = ")},
+             "gives crate_universe no `lockfile`"),
+            ("whose module names another file",
+             {"module": bc_module.replace("//:cargo-bazel-lock.json", "//:other.json")},
+             "MODULE.bazel reads other.json"),
+            ("whose queue does not derive it", {"derive": ["regen-trees"]},
+             "[land] derive does not name"),
+            ("where it waits for an action", bc_with(deps=["regen-trees"]),
+             "waits for ['regen-trees']"),
+            ("where it is given the generator",
+             bc_with(inputs=[*bc_action.get("inputs", []), "bin/sce-codegen"]),
+             "waits for [actions.sce-codegen]"),
+            ("where it is not asked of Cargo.lock",
+             bc_with(inputs=[i for i in bc_action.get("inputs", []) if i != "Cargo.lock"]),
+             "leaves out ['Cargo.lock']"),
+            ("whose module names a manifest more",
+             {"module": bc_module.replace(
+                 "    manifests = [", '    manifests = [\n        "//sce-new:Cargo.toml",')},
+             "leaves out ['sce-new/Cargo.toml']"),
+            ("where it is asked of a file it does not read",
+             bc_with(inputs=[*bc_action.get("inputs", []), "README.md"]),
+             "is asked where ['README.md'] move")):
+        found = bazel_crates_failures(repo_root, **drift)
+        if len(found) != 1 or said not in found[0]:
+            failures.append(f"bazel-crates: a tree {label} gave {found}, not one "
+                            f"refusal saying {said!r}")
 
     # a-formal-tool-is-declared-as-its-pins-and-its-procedure-are. bx.toml says
     # again what the pins decide of each tool ("The tools the formal judges pin"),

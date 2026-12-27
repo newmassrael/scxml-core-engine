@@ -836,9 +836,13 @@ fn the_overlap_rule_is_the_one_bx_applies() {
 /// trace corpora (ADR 0181) are what the Rust core's own tests drive it
 /// through, and those tests compile the trees two steps write, so the action
 /// is ordered after those steps by its `deps`
-/// ([`no_regen_action_reads_or_writes_what_another_writes`]).
-const ACTIONS_BESIDE_THE_STEPS: [(&str, &str); 2] = [
+/// ([`no_regen_action_reads_or_writes_what_another_writes`]). The resolution of
+/// the Bazel crates (docs/adr/0237, D6) is what the pinned Bazel writes of
+/// Cargo.lock and the manifests, with no generator and no order: the self-test
+/// of tools/git-hooks/gate_registry.py holds its inputs to those files.
+const ACTIONS_BESIDE_THE_STEPS: [(&str, &str); 3] = [
     ("capture-cbor-pin", "scripts/capture_cbor_pin.sh"),
+    ("regen-bazel-crates", "scripts/regen_bazel_crates.sh"),
     (
         "regen-mesh-https-corpora",
         "env UPDATE_GOLDEN=1 cargo test -p sce-rust-mesh --features https --lib -- \

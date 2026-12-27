@@ -52,7 +52,8 @@
               # The module this one takes for its own builds alone, which every
               # build of this one resolves.
               "tests/seam_deployment/MODULE.bazel",
-              "Cargo.toml", "Cargo.lock", "sce-build-wasm/Cargo.toml",
+              "Cargo.toml", "Cargo.lock", "cargo-bazel-lock.json",
+              "sce-build-wasm/Cargo.toml",
               "sce-forge-goldens/Cargo.toml", "sce-repository-tests/Cargo.toml",
               "sce-revision/Cargo.toml", "sce-specs/Cargo.toml",
               "sce-ttcn3-validator/Cargo.toml",

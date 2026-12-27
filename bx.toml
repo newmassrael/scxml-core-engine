@@ -823,7 +823,8 @@ needed_by = ["wasm32-scenarios"]
 # `scripts/lib/bazel_pins.sh`), the release binary checked against its published SHA-256 by
 # `scripts/install_bazel.sh`. The hosted lane takes bazelisk from the runner image; no build machine
 # had a Bazel, so `embed-vendor` could not judge its Bazel half on the fleet (2026-11-20). The smoke
-# and `bazel-trees`, the criterion of docs/adr/0237 step (b), find it through `sce_bazel_select`. `check` is the default, the version: the binary prints
+# and `bazel-trees`, the criterion of docs/adr/0237 step (b), find it through `sce_bazel_select`, and
+# so does the action `regen-bazel-crates`. `check` is the default, the version: the binary prints
 # `bazel 9.3.1`.
 [platform.linux.tools.bazel]
 version_file = "scripts/lib/bazel_pins.sh"
@@ -832,7 +833,7 @@ path = "~/.local/share/bazel/{version}/bin/bazel"
 install = "BAZEL_ROOT={prefix} bash scripts/install_bazel.sh {version}"
 install_inputs = ["scripts/install_bazel.sh"]
 prefix_file = "bin/bazel"
-needed_by = ["bazel-trees", "embed-vendor"]
+needed_by = ["bazel-trees", "embed-vendor", "regen-bazel-crates"]
 
 # cosign at the release `scripts/install_cosign.sh` pins, the release binary checked against the
 # SHA-256 its release lists. The runner checks the image a gate runs in with it before anything runs
@@ -2790,11 +2791,58 @@ window_max = 1
 derive = [
     "regen-trees",
     "regen-embed-manifest",
+    "regen-bazel-crates",
 ]
 derived = "commit"
 derive_message = """chore: Regenerate the committed trees from their inputs
 
 - The landing queue derives them on the candidate it judges"""
+
+# What crate_universe resolves of Cargo.lock and the workspace's manifests, which the module commits
+# (docs/adr/0237, D1 and D6; docs/adr/0238, order step 5): the build of a module that takes this one
+# resolves no crates and reads this file. The script says how it is written.
+#
+# IT WAITS FOR NOTHING. It runs no generator, so it names no product, it reads nothing another action
+# writes, and it declares no `deps`: in a landing it runs beside the build of the generator, and adds
+# nothing while it is the shorter of the two.
+#
+# ITS INPUTS ARE WHAT THE FILE IS MADE OF: the settings of MODULE.bazel, Cargo.lock, the manifest of
+# every member, and the release of Bazel that runs it. Of the 100 landings before 2026-12-28, 36 moved
+# one of them (20 moved Cargo.lock, 16 a manifest alone).
+#
+# ITS MEMORY IS SAID, as that of `regen-trees` is: a Bazel server whose heap the script bounds at
+# 768 MB, and cargo beside it. It compiles nothing.
+#
+# The registry's self-test holds all three (`the-bazel-crates-are-resolved-beside-the-generator`).
+[actions.regen-bazel-crates]
+run = 'scripts/regen_bazel_crates.sh'
+memory = { floor_mb = 2048, want_mb = 2048 }
+inputs = [
+    "scripts/regen_bazel_crates.sh",
+    "scripts/lib/bazel_pins.sh",
+    "MODULE.bazel",
+    "Cargo.lock",
+    # the manifests MODULE.bazel gives crate_universe
+    "Cargo.toml",
+    "backends/rust/*/Cargo.toml",
+    "backends/rust/browser-node/kit/machine/Cargo.toml",
+    "examples/test_manager/Cargo.toml",
+    "sce-build/Cargo.toml",
+    "sce-build/crates/*/Cargo.toml",
+    "sce-build/src/Cargo.toml",
+    "sce-build-wasm/Cargo.toml",
+    "sce-codegen-build/Cargo.toml",
+    "sce-forge-goldens/Cargo.toml",
+    "sce-repository-tests/Cargo.toml",
+    "sce-revision/Cargo.toml",
+    "sce-specs/Cargo.toml",
+    "sce-ttcn3-validator/Cargo.toml",
+    "tests/server/Cargo.toml",
+    "tests/test_manager/Cargo.toml",
+]
+outputs = [
+    "cargo-bazel-lock.json",
+]
 
 # The https client core's two trace corpora are what the Rust core does, written by its own tests
 # (UPDATE_GOLDEN=1), and the C++ core is held to them by its replay tests (ADR 0181). The tests

@@ -447,6 +447,11 @@ In two landings. The first is the Rust lane, SCE as a module and the consumer th
    of a kind that names another crate (a link's, the mesh's) does not compile here, until those are targets.
 6. **The consumer is judged with the generator.** Its build makes the generator first, so `bazel-trees`, which every
    source of it starts, runs that part of the smoke, and `embed-vendor` the C and C++ ones, given a generator as before.
+7. **The module commits what its crates resolve to.** crate_universe resolves in the root module alone, so the build of a
+   module that takes this one reads a file: `cargo-bazel-lock.json`, which the landing queue derives from `Cargo.lock`
+   (ADR 0237, the amendment of 2026-12-28). The hub is `sce_crates`, the name of the module's own that D5 asks for.
+8. **A consumer's build has its own Rust.** The rules read a toolchain's settings in the root module alone, so SCE's pin
+   does not reach a consumer, which declares the release it wants or gets the default of rules_rust.
 
 ## Decided while building step 7 (2026-12-25)
 

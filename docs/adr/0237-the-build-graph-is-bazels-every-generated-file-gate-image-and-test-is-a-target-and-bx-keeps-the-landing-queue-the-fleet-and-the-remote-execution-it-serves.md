@@ -172,6 +172,10 @@ repository builds, generates, checks or packages for itself is a target of that 
 of date: no derive list, no glob of outputs, no ctest fixture that builds the tree (`sce_build_is_current`), no path
 filter as the selector of a check.
 
+One file stands outside that, because the graph is made from it and cannot make it: what crate_universe resolves of
+`Cargo.lock` (`cargo-bazel-lock.json`). It is committed, one declared action writes it, and nobody writes it by hand
+(D6, and the amendment of 2026-12-28).
+
 ### D2. The generator is a target, and each generation is an action with early cutoff
 
 - `sce-codegen` is a `rust_binary` of `sce-build`. Every generation runs the binary that target builds, so the
@@ -248,7 +252,9 @@ actions; under this record that end shape is reached by Bazel itself for this re
   builds with, and the embed package and the CMake modules remain the C and C++ consumer surface (ADR 0059).
 - External dependencies have one source per language, the native lock, which Bazel reads: `Cargo.lock` through
   crate_universe, `go.mod` through `go_deps`, the Python lock through `pip.parse`, the Maven lock through
-  rules_jvm_external, `Package.resolved` through rules_swift_package_manager. No version is written twice.
+  rules_jvm_external, `Package.resolved` through rules_swift_package_manager. No version is authored twice: a rule set
+  that resolves such a lock into a file of its own may have that file committed, where a build needs it, if an action
+  derives it from the native lock and a test holds it to that lock. `cargo-bazel-lock.json` is the one there is.
 - First-party structure is written twice, once per audience, and a test holds them equal: the crates and their
   features of `cargo metadata` against the `rust_library` targets, the Go packages against Gazelle's output, the
   Gradle modules and SwiftPM targets against theirs. A consumer smoke test per language builds a consumer with the
@@ -813,6 +819,36 @@ answer point 7.
 - **The chain after a line of the emitter** is the emitter's build (84 s), the commands that generate (13), the build
   script of `sce-rust-scenarios` (102) and the check of that crate (70). A generation is the longest link of it, and
   the generator is in its key, so nothing answers for it, under Bazel or under cargo.
+
+## Amendment of 2026-12-28: what crate_universe resolves is committed
+
+A module that takes this one (ADR 0238, D5 and order step 5) builds the generator from the crates of `Cargo.lock`. In
+such a build crate_universe resolves nothing: rules_rust 0.75.0 refuses a module that is not the root and gives no
+`lockfile`, since its manifests are read only there and the file could not be written back. So the repository commits
+the file, and D1 and D6 say what they mean by it.
+
+1. **It is a resolution, and no second authorship.** The versions and digests are `Cargo.lock`'s: the module says the
+   lock is not written back (`skip_cargo_lockfile_overwrite`), and crate_universe then takes it as it stands. What the
+   file adds is what a build needs besides: the features and links of each crate on each platform, and its archive's
+   address.
+2. **One action writes it, and the landing queue runs that action.** `regen-bazel-crates` has the pinned Bazel fetch the
+   hub with `CARGO_BAZEL_REPIN` set. Its inputs are what the file is made of: `MODULE.bazel`, `Cargo.lock`, the manifests
+   the module names and the release of Bazel. A landing that moves none of them does not run it: of the 100 before
+   this day, 36 moved one. It runs beside the build of the generator and waits for no action. The registry's
+   self-test refuses an input too few, one too many and one that would have it wait
+   (`the-bazel-crates-are-resolved-beside-the-generator`).
+3. **Two judges hold it.** `sce-repository-tests/tests/the_bazel_crates_are_the_crates_cargo_builds.rs` holds each external
+   crate of it to `Cargo.lock` by version and digest, and each member of the workspace with what its manifest names to
+   it, with no Bazel, so a landing's tests judge it. The gate `bazel-trees` has crate_universe compare the digest it
+   keeps of the settings, the manifests, the releases of cargo, rustc and its own program, and the file itself; it does
+   not read `Cargo.lock`, which is why the test does. A stale file is named as stale, with the command that writes it.
+4. **What a build script or a target cargo finds by its place adds is written with the next change.** crate_universe
+   records the targets of a member as well, and cargo finds a `build.rs` that no manifest names. The digest does not
+   cover that, so the action is not asked for it, and no build reads it: the members are built from their BUILD files.
+5. **The hub is called `sce_crates`,** and `@crates` in this module's own files. Two modules of one build may not each
+   make a hub of one name, and `crates` is the name the documentation of crate_universe gives a consumer's.
+6. **`MODULE.bazel.lock` stays out** (the amendment of 2026-12-17, item 7). Bazel reads that file of the root module
+   alone, so it serves no build that takes this one.
 
 ## References
 

@@ -21,6 +21,21 @@
 //   it may give none, as Bazel asks before it builds anything
 //   (`each_glob_gives_a_file_or_says_that_it_may_give_none`).
 //
+// The external crates are written a second time as well, in cargo-bazel-lock.json:
+// what crate_universe resolves of Cargo.lock, which the module commits so that a
+// module that takes it resolves nothing. No hand writes it, and the action
+// `regen-bazel-crates` that does needs a Bazel. That it is not stale is held here
+// without one:
+//
+// - each external crate it names is one of Cargo.lock, by its version and the
+//   digest of its archive (`each_crate_of_the_resolution_is_one_cargo_lock_holds`);
+// - each member of the workspace is in it, with every external crate its manifest
+//   names and does not make optional, at the version Cargo.lock gives that member
+//   (`the_resolution_holds_what_each_member_depends_on`).
+//
+// crate_universe holds the whole of it to its inputs by a digest, which the gate
+// `bazel-trees` has it do.
+//
 // A dependency of a `[target.<cfg>]` table counts where its cfg holds on every
 // platform MODULE.bazel has crate_universe resolve for, and one that holds on
 // some of them only is refused, since a BUILD file states it only with
@@ -1434,6 +1449,261 @@ fn each_glob_gives_a_file_or_says_that_it_may_give_none() {
         "Bazel builds nothing of a package with such a glob ({} finding(s)):\n{}",
         findings.len(),
         findings.join("\n")
+    );
+}
+
+// ── The resolution of the external crates ────────────────────────────
+
+/// What crate_universe resolves of Cargo.lock, by the path the module commits it
+/// at, and how it is written.
+const RESOLUTION: &str = "cargo-bazel-lock.json";
+const WRITES_THE_RESOLUTION: &str = "bx --action regen-bazel-crates";
+
+/// A package by its name and version.
+type Id = (String, String);
+
+/// What the resolution says of the crates.
+struct Resolution {
+    /// The packages of the workspace.
+    members: BTreeSet<Id>,
+    /// The packages of the registry, each with the digest of its archive.
+    external: BTreeMap<Id, String>,
+}
+
+/// Reads the resolution `text`.
+fn read_resolution(text: &str) -> Resolution {
+    let value: serde_json::Value =
+        serde_json::from_str(text).unwrap_or_else(|e| panic!("{RESOLUTION} is no JSON: {e}"));
+    let crates = value["crates"]
+        .as_object()
+        .unwrap_or_else(|| panic!("{RESOLUTION} lists no crates"));
+    let mut resolution = Resolution {
+        members: BTreeSet::new(),
+        external: BTreeMap::new(),
+    };
+    for (shown, entry) in crates {
+        let said = |key: &str| {
+            entry[key]
+                .as_str()
+                .unwrap_or_else(|| panic!("{RESOLUTION}: {shown} says no {key}"))
+                .to_string()
+        };
+        let id = (said("name"), said("version"));
+        if entry["repository"].is_null() {
+            resolution.members.insert(id);
+        } else {
+            let digest = entry["repository"]["Http"]["sha256"]
+                .as_str()
+                .unwrap_or_else(|| {
+                    panic!("{RESOLUTION}: {shown} is no archive of a registry with a digest")
+                });
+            resolution.external.insert(id, digest.to_string());
+        }
+    }
+    resolution
+}
+
+/// A package of Cargo.lock.
+struct Locked {
+    id: Id,
+    /// The digest of its archive, none for a package of the workspace.
+    checksum: Option<String>,
+    /// The packages it links, as Cargo.lock writes them: a name, with a version
+    /// where the lock holds several of that name.
+    links: Vec<String>,
+}
+
+fn cargo_lock() -> Vec<Locked> {
+    let lock: toml::Value = toml::from_str(&read("Cargo.lock")).expect("Cargo.lock is TOML");
+    let packages = lock["package"].as_array().expect("Cargo.lock has packages");
+    packages
+        .iter()
+        .map(|package| {
+            let text = |key: &str| {
+                package
+                    .get(key)
+                    .and_then(toml::Value::as_str)
+                    .map(str::to_string)
+            };
+            let name = text("name").expect("a package of Cargo.lock has a name");
+            let version = text("version").expect("a package of Cargo.lock has a version");
+            Locked {
+                id: (name, version),
+                checksum: text("checksum"),
+                links: package
+                    .get("dependencies")
+                    .and_then(toml::Value::as_array)
+                    .map(|links| {
+                        links
+                            .iter()
+                            .map(|link| link.as_str().expect("a dependency is text").to_string())
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+            }
+        })
+        .collect()
+}
+
+/// The external crates of `resolution` that Cargo.lock does not hold as it says.
+fn not_in_the_lock(resolution: &Resolution, lock: &[Locked]) -> Vec<String> {
+    let held: BTreeMap<&Id, Option<&String>> = lock
+        .iter()
+        .map(|package| (&package.id, package.checksum.as_ref()))
+        .collect();
+    resolution
+        .external
+        .iter()
+        .filter_map(|(id, digest)| {
+            let (name, version) = id;
+            match held.get(id) {
+                None => Some(format!("{name} {version} is no package of Cargo.lock")),
+                Some(checksum) if *checksum != Some(digest) => Some(format!(
+                    "{name} {version} is the archive {digest}, and Cargo.lock's is {checksum:?}"
+                )),
+                Some(_) => None,
+            }
+        })
+        .collect()
+}
+
+/// The packages of the registry the manifest in `dir` names, in any of its
+/// tables and for any target, and does not make optional.
+fn named_outright(dir: &str, inherited: &toml::value::Table) -> BTreeSet<String> {
+    let file = format!("{dir}/Cargo.toml");
+    let value: toml::Value =
+        toml::from_str(&read(&file)).unwrap_or_else(|e| panic!("{file} is no TOML: {e}"));
+    let mut tables = vec![&value];
+    tables.extend(
+        value
+            .get("target")
+            .and_then(toml::Value::as_table)
+            .into_iter()
+            .flat_map(|targets| targets.values()),
+    );
+    tables
+        .into_iter()
+        .flat_map(|table| {
+            ["dependencies", "build-dependencies", "dev-dependencies"]
+                .map(|key| dependencies(dir, &file, table.get(key), None, inherited))
+        })
+        .flatten()
+        .filter(|dependency| dependency.path.is_none() && !dependency.optional)
+        .map(|dependency| dependency.package)
+        .collect()
+}
+
+#[test]
+fn each_crate_of_the_resolution_is_one_cargo_lock_holds() {
+    let resolution = read_resolution(&read(RESOLUTION));
+    assert!(
+        !resolution.external.is_empty(),
+        "{RESOLUTION} names no external crate"
+    );
+    let findings = not_in_the_lock(&resolution, &cargo_lock());
+    assert!(
+        findings.is_empty(),
+        "{RESOLUTION} is stale: it is not what crate_universe resolves of Cargo.lock. The \
+         landing queue writes it, and `{WRITES_THE_RESOLUTION}` does on a build machine \
+         ({} finding(s)):\n{}",
+        findings.len(),
+        findings.join("\n")
+    );
+}
+
+#[test]
+fn the_resolution_holds_what_each_member_depends_on() {
+    let resolution = read_resolution(&read(RESOLUTION));
+    let (workspace, inherited) = workspace();
+    let lock = cargo_lock();
+    let mut findings = Vec::new();
+    let mut held = 0;
+    for member in workspace["workspace"]["members"]
+        .as_array()
+        .expect("the workspace lists its members")
+    {
+        let dir = member.as_str().expect("a member is a path");
+        let package = read_manifest(dir, &inherited).package;
+        let locked = lock
+            .iter()
+            .find(|locked| locked.id.0 == package && locked.checksum.is_none())
+            .unwrap_or_else(|| panic!("Cargo.lock holds no {package}, a member of the workspace"));
+        if !resolution.members.contains(&locked.id) {
+            findings.push(format!("it lacks the member {package}"));
+        }
+        for name in named_outright(dir, &inherited) {
+            let mut linked = lock.iter().filter(|dependency| {
+                let (found, version) = &dependency.id;
+                *found == name
+                    && locked
+                        .links
+                        .iter()
+                        .any(|link| *link == name || *link == format!("{name} {version}"))
+            });
+            if !linked.any(|dependency| resolution.external.contains_key(&dependency.id)) {
+                findings.push(format!("it lacks {name}, which {dir}/Cargo.toml names"));
+            }
+            held += 1;
+        }
+    }
+    assert!(
+        held > 0,
+        "no member of the workspace names an external crate"
+    );
+    assert!(
+        findings.is_empty(),
+        "{RESOLUTION} is stale: it is not what crate_universe resolves of the workspace's \
+         manifests. The landing queue writes it, and `{WRITES_THE_RESOLUTION}` does on a build \
+         machine ({} finding(s)):\n{}",
+        findings.len(),
+        findings.join("\n")
+    );
+}
+
+/// The reader of the resolution over one of its own, since the committed one is
+/// right: a crate of another version, and one of another archive, are found.
+#[test]
+fn a_crate_of_another_version_or_archive_is_found() {
+    let locked = |name: &str, version: &str, checksum: Option<&str>| Locked {
+        id: (name.to_string(), version.to_string()),
+        checksum: checksum.map(str::to_string),
+        links: Vec::new(),
+    };
+    let lock = [
+        locked("kept", "1.0.0", Some("aa")),
+        locked("moved", "1.1.0", Some("bb")),
+        locked("other", "1.0.0", Some("cc")),
+        locked("member", "0.1.0", None),
+    ];
+    let archive = |name: &str, version: &str, sha256: &str| {
+        serde_json::json!({
+            "name": name,
+            "version": version,
+            "repository": {"Http": {"url": "https://example.com/", "sha256": sha256}},
+        })
+    };
+    let resolution = read_resolution(
+        &serde_json::json!({
+            "crates": {
+                "kept 1.0.0": archive("kept", "1.0.0", "aa"),
+                "moved 1.0.0": archive("moved", "1.0.0", "bb"),
+                "other 1.0.0": archive("other", "1.0.0", "dd"),
+                "member 0.1.0": {"name": "member", "version": "0.1.0", "repository": null},
+            },
+        })
+        .to_string(),
+    );
+    assert_eq!(
+        resolution.members,
+        BTreeSet::from([("member".to_string(), "0.1.0".to_string())])
+    );
+    let findings = not_in_the_lock(&resolution, &lock);
+    assert_eq!(
+        findings,
+        [
+            "moved 1.0.0 is no package of Cargo.lock".to_string(),
+            "other 1.0.0 is the archive dd, and Cargo.lock's is Some(\"cc\")".to_string(),
+        ]
     );
 }
 

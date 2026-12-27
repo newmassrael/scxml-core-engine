@@ -64,13 +64,21 @@ rust_host_tools.host_tools(
 use_repo(rust_host_tools, "rust_host_tools_sce")
 
 # The external crates, from the one lock every Rust build of the repository reads
-# (D6: no version is written twice). Every member of the Cargo workspace is named,
+# (D6: no version is authored twice). Every member of the Cargo workspace is named,
 # as crate_universe requires, and Cargo.lock is never written back: it is cargo's.
+#
+# `lockfile` is what crate_universe resolved of those manifests and that lock, a
+# derived file the repository commits (D1): in the build of a module that takes this
+# one it resolves nothing and reads that file, and refuses a module that gives none.
+# `bx --action regen-bazel-crates` writes it and nobody does by hand. The hub has the
+# module's name in its own, since two modules of one build may not each make a hub
+# `crates`.
 crate = use_extension("@rules_rust//crate_universe:extensions.bzl", "crate")
 crate.from_cargo(
-    name = "crates",
+    name = "sce_crates",
     cargo_lockfile = "//:Cargo.lock",
     host_tools = "@rust_host_tools_sce",
+    lockfile = "//:cargo-bazel-lock.json",
     manifests = [
         "//:Cargo.toml",
         "//:backends/rust/assurance/Cargo.toml",
@@ -139,7 +147,7 @@ crate.from_cargo(
         "x86_64-unknown-linux-gnu",
     ],
 )
-use_repo(crate, "crates")
+use_repo(crate, crates = "sce_crates")
 
 # The clang-format the generator formats C++ with, of its one major
 # (`CLANG_FORMAT_MAJOR` of sce-build/crates/emit/src/formatter.rs): the program alone,

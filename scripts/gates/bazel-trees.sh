@@ -14,6 +14,12 @@
 # here and is built: a file its action does not write as declared ends the build,
 # and so does a document a tree materialized whole refuses or is not given.
 #
+# First of all, that the crates the module builds are the ones Cargo.lock holds: Bazel
+# reads what crate_universe resolved of that lock, which the repository commits
+# (cargo-bazel-lock.json; docs/adr/0237, D6), and crate_universe holds the file to its
+# inputs by a digest. A stale one is said to be stale here, with what writes it again,
+# since crate_universe's own words name neither.
+#
 # Bazel is the pinned release (`SCE_BAZEL_VERSION` of scripts/lib/bazel_pins.sh),
 # found by `sce_bazel_select`: the host image's at BAZEL_ROOT, where the gate
 # runs, or the one bx installs on a build machine
@@ -36,6 +42,19 @@ sce_bazel_select
 
 command -v bazel >/dev/null 2>&1 \
     || sce_gate_cannot_run "no Bazel on this machine (the host image holds the pinned one at BAZEL_ROOT; bx installs it as [platform.linux.tools.bazel] of bx.toml)"
+
+# What crate_universe resolved, held to what it was resolved from. The hub is all that
+# is fetched, which the build below needs in any case. A fetch that ends otherwise is
+# the build's to say, which meets the same.
+sce_gate_step "Bazel $SCE_BAZEL_VERSION: bazel fetch --repo=@crates (cargo-bazel-lock.json)"
+resolving="$(mktemp)"
+sce_gate_on_exit "rm -f '$resolving'"
+bazel fetch --lockfile_mode=off --repo=@crates >"$resolving" 2>&1 || {
+    cat "$resolving"
+    if grep -qF "is out of date for 'sce_crates'" "$resolving"; then
+        sce_gate_fail "cargo-bazel-lock.json is stale: it is not what crate_universe resolves of Cargo.lock and the manifests of MODULE.bazel. The landing queue writes it (bx.toml, [land] derive); by itself: bx --action regen-bazel-crates"
+    fi
+}
 
 # The holding of each committed tree the root package declares to its
 # committed files (`sce_trees` in BUILD.bazel), which gathers the trees, so that

@@ -2874,10 +2874,10 @@ def image_context(containerfile: str) -> str:
 @read_once
 def bx_action_tables(repo_root: Path) -> dict[str, dict]:
     """Each `[actions.<name>]` table of bx.toml, by name: its `run`, its
-    `inputs`, `outputs`, `products` and `bootstrap` patterns, what it says of its
-    products' bytes (`reproducible`, None where it says nothing), and the range
-    of memory it sizes itself to (`memory`, its figures by their names, None
-    where it declares none).
+    `inputs`, `outputs`, `products` and `bootstrap` patterns, the actions it runs
+    after (`deps`), what it says of its products' bytes (`reproducible`, None
+    where it says nothing), and the range of memory it sizes itself to (`memory`,
+    its figures by their names, None where it declares none).
 
     Read by its lines, as `bx_action_runs` in gate_registry.py reads the
     run: a run is one quoted string on one line, and a list of patterns is
@@ -2902,7 +2902,7 @@ def bx_action_tables(repo_root: Path) -> dict[str, dict]:
             current = header.group(1) if header else None
             if current is not None:
                 tables[current] = {"run": "", "inputs": [], "outputs": [],
-                                   "products": [], "bootstrap": [],
+                                   "products": [], "bootstrap": [], "deps": [],
                                    "reproducible": None, "memory": None}
             continue
         if current is None:
@@ -2921,7 +2921,8 @@ def bx_action_tables(repo_root: Path) -> dict[str, dict]:
                 key: int(figure) for key, figure in
                 re.findall(r"(\w+)\s*=\s*(\d+)", held.group(1))}
             continue
-        listed = re.fullmatch(r"(inputs|outputs|products|bootstrap)\s*=\s*(.*)", line)
+        listed = re.fullmatch(r"(inputs|outputs|products|bootstrap|deps)\s*=\s*(.*)",
+                              line)
         if listed:
             key, value = listed.groups()
             tables[current][key].extend(re.findall(r'"([^"]*)"', value))

@@ -376,6 +376,7 @@
         # and the trees' declarations, the Bazel pins, and the manifests of
         # the trees declared with the committed files no trigger here names.
         "MODULE.bazel",
+        "cargo-bazel-lock.json",
         ".bazelversion",
         "BUILD.bazel",
         "tools/bazel/**",
