@@ -7,10 +7,10 @@
 // cache, and mounted by src/machines.rs from the declaration this script writes.
 //
 // This script is the generator of each action it runs
-// (`sce_build::action::build_script`), and it names to Cargo every file a
+// (`sce_gen_commands::action::build_script`), and it names to Cargo every file a
 // generation read, so a document or a template changed reruns it.
 
-use sce_build::action::build_script::{
+use sce_gen_commands::action::build_script::{
     materialize_trees, serve_generator_runs, write_module_declarations,
 };
 

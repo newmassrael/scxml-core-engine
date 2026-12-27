@@ -4,7 +4,7 @@
 //! JSON objects of no schema in a maintained view (docs/adr/0163, "Amendment
 //! (2026-12-27)"), compiled and run.
 //!
-//! `build.rs` Step 11 generates two views of `sce-build/tests/fixtures/view/` whose
+//! `build.rs` generates two views of `sce-build/tests/fixtures/view/` whose
 //! tables hold records that carry such objects: `asset_list`, a selection in order,
 //! and `asset_owners`, a left join, a group and a nest. After every change the value
 //! the circuit keeps has the bytes of the value the reference evaluator computes from
@@ -15,71 +15,28 @@
 //! `asset_list` of it: the objects reach the view's value through an event, the map
 //! and the circuit, and again after the machine was saved and restored.
 
-#![cfg(feature = "alloc")]
-
-mod view_modules {
-    #[allow(clippy::all, unused_imports, dead_code)]
-    pub mod asset {
-        include!(concat!(env!("OUT_DIR"), "/view/asset.rs"));
-    }
-    #[allow(clippy::all, unused_imports, dead_code)]
-    pub mod asset_owner {
-        include!(concat!(env!("OUT_DIR"), "/view/asset_owner.rs"));
-    }
-    #[allow(clippy::all, unused_imports, dead_code)]
-    pub mod asset_line {
-        include!(concat!(env!("OUT_DIR"), "/view/asset_line.rs"));
-    }
-    #[allow(clippy::all, unused_imports, dead_code)]
-    pub mod asset_lines {
-        include!(concat!(env!("OUT_DIR"), "/view/asset_lines.rs"));
-    }
-    #[allow(clippy::all, unused_imports, dead_code)]
-    pub mod asset_group {
-        include!(concat!(env!("OUT_DIR"), "/view/asset_group.rs"));
-    }
-    #[allow(clippy::all, unused_imports, dead_code)]
-    pub mod asset_removed {
-        include!(concat!(env!("OUT_DIR"), "/view/asset_removed.rs"));
-    }
-    #[allow(clippy::all, unused_imports, dead_code)]
-    pub mod asset_list {
-        include!(concat!(env!("OUT_DIR"), "/view/asset_list.rs"));
-    }
-    #[allow(clippy::all, unused_imports, dead_code)]
-    pub mod asset_owners {
-        include!(concat!(env!("OUT_DIR"), "/view/asset_owners.rs"));
-    }
-    #[allow(clippy::all, unused_imports, dead_code)]
-    mod machine {
-        use super::{asset, asset_line, asset_list, asset_removed};
-        include!(concat!(env!("OUT_DIR"), "/view/asset_desk_machine.rs"));
-    }
-    pub use machine::asset_desk_sm;
-}
-
 use std::collections::BTreeMap;
 use std::mem::MaybeUninit;
 use std::path::Path;
 
-use sce_build::forge::parser::parse_forge_with_imports;
-use sce_build::forge::view;
-use sce_build::DocumentLabel;
 use sce_forge_runtime::json_object::{JsonObject, Workspace};
 use sce_forge_runtime::view_maintenance::Atom;
+use sce_gen_emit::forge::parser::parse_forge_with_imports;
+use sce_gen_emit::forge::view;
+use sce_gen_emit::DocumentLabel;
 use sce_portable_bytes::{Heap, ListStorage, SceString};
 use sce_rust_runtime::json::{self, Value as Json};
 use sce_rust_runtime::saved_state::{PersistentPolicy, SavedState, StateRefusal};
 use sce_rust_runtime::{Engine, SceClock};
 use sce_view_reference::{evaluate, Input, Plan, Value};
 
-use view_modules::asset::AssetPayload;
-use view_modules::asset_desk_sm::AssetDeskPolicy as Policy;
-use view_modules::asset_group::AssetGroupPayload;
-use view_modules::asset_line::AssetLinePayload;
-use view_modules::asset_list::{AssetList, AssetListValue};
-use view_modules::asset_owner::AssetOwnerPayload;
-use view_modules::asset_owners::{AssetOwners, AssetOwnersValue};
+use crate::view_modules::asset::AssetPayload;
+use crate::view_modules::asset_desk_sm::AssetDeskPolicy as Policy;
+use crate::view_modules::asset_group::AssetGroupPayload;
+use crate::view_modules::asset_line::AssetLinePayload;
+use crate::view_modules::asset_list::{AssetList, AssetListValue};
+use crate::view_modules::asset_owner::AssetOwnerPayload;
+use crate::view_modules::asset_owners::{AssetOwners, AssetOwnersValue};
 
 /// The seeds the random changes are drawn from.
 const SEEDS: [u64; 3] = [

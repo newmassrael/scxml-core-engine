@@ -249,7 +249,7 @@ Each step lands as a commit with the test that fails without it.
    `object_key_order.json`, `string_escape.json`, `real_text.json` and `float32_text.json`'s writing cases, a
    negative zero, a float that is not finite at its exact pointer, and the largest value printed in exactly
    `MAX_TEXT` bytes with a place one byte short refused by the measure.
-6. **Law 1 against the lift**: `backends/rust/tests/tests/a_printed_value_is_read_back_by_the_lift.rs`.
+6. **Law 1 against the lift**: `backends/rust/generator-judged/tests/judged/a_printed_value_is_read_back_by_the_lift.rs`.
 7. **The statement (D1, D4 to D6, D8, D9)**: the parser, the model, the judge, the XSD, the three codes, the Rust
    lowering, the refusal on the six other targets and the Interpreter, code 19 on every lane, `Construct::TextCodec`;
    `sce-build/tests/a_statechart_prints_a_value_of_a_schema_as_json.rs`, the fixture

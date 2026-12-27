@@ -35,7 +35,7 @@
 //! other build compiles them. Without it a run places no tests.
 //!
 //! This repository's own build scripts take the same steps
-//! (`sce_build::action::build_script`), so the two cannot drift.
+//! (`sce_gen_commands::action::build_script`), so the two cannot drift.
 //!
 //! ```no_run
 //! // The body of a build script's `main`.

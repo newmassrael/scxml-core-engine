@@ -4,9 +4,9 @@
 // Each scenario of the properties judge's turnstile, replayed by the Rust lane
 // (docs/adr/0115, D15 and the converse of D8). A scenario is the run TLC gave
 // of a violation or a witness, with the events its environment put on the
-// external queue (`sce_build::run_trace`); this test gives the machine those
+// external queue (`sce_gen_emit::run_trace`); this test gives the machine those
 // events, on a manual clock, with its trace port on, and holds the run the port
-// is told to be the scenario's, step for step (`sce_build::formal::replay`),
+// is told to be the scenario's, step for step (`sce_gen_formal::formal::replay`),
 // and to the recorded run `<name>.rust.json` beside the scenario, which the
 // same judge reads with the C11 lane's (sce-build/tests/a_scenario_is_the_run_of_every_lane.rs).
 //
@@ -31,18 +31,24 @@
 // replayed on the turnstile with one transition taken out
 // (`turnstile_altered.scxml`), where each that takes it must part. Recording
 // the lane's runs again, after a change that moves a run on purpose:
-//   UPDATE_EXPECT=1 cargo test -p sce-rust-tests --test a_scenario_of_the_turnstile_is_its_run
+//   UPDATE_EXPECT=1 cargo test -p sce-rust-generator-judged a_scenario_of_the_turnstile_is_its_run
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use sce_build::formal::replay::{parting, SCENARIO_SUFFIX};
-use sce_build::run_trace::{Input, InputKind, RunTrace as Scenario, Step};
+use sce_gen_emit::run_trace::{Input, InputKind, RunTrace as Scenario, Step};
+use sce_gen_formal::formal::replay::{parting, SCENARIO_SUFFIX};
 use sce_rust_runtime::trace_port::{RunTrace, TraceStep};
 use sce_rust_runtime::{Engine, IScriptEngine, SceClock, StatePolicy};
-use sce_rust_tests::integration::formal_turnstile::TurnstilePolicy;
-use sce_rust_tests::integration::formal_turnstile_altered::TurnstileAlteredPolicy;
+
+use turnstiles::turnstile_altered_sm::TurnstileAlteredPolicy;
+use turnstiles::turnstile_sm::TurnstilePolicy;
+
+/// The turnstile and its twin, which `build.rs` generates.
+mod turnstiles {
+    include!(concat!(env!("OUT_DIR"), "/turnstiles.rs"));
+}
 
 /// A directory of the turnstile's scenarios and of each lane's run of them:
 /// `scenarios`, a property's, or `paths`, its suite of paths.
@@ -143,7 +149,7 @@ fn holds_to_the_recorded_run(path: &Path, trace: &RunTrace) {
     let recorded = std::fs::read_to_string(path).unwrap_or_else(|e| {
         panic!(
             "{} cannot be read ({e}): record it with `UPDATE_EXPECT=1 cargo test -p \
-             sce-rust-tests --test a_scenario_of_the_turnstile_is_its_run`",
+             sce-rust-generator-judged a_scenario_of_the_turnstile_is_its_run`",
             path.display()
         )
     });

@@ -14,11 +14,11 @@
 //     examples/wss_peer.rs builds its router from.
 //
 // This script is the generator of each action it runs
-// (`sce_build::action::build_script`), and it names to Cargo every file a
+// (`sce_gen_commands::action::build_script`), and it names to Cargo every file a
 // generation read, so a standard document or a template changed reruns it. It
 // runs on the host, so a build for a browser or a device takes it as any other.
 
-use sce_build::action::build_script::{
+use sce_gen_commands::action::build_script::{
     materialize_trees, serve_generator_runs, write_module_declarations,
 };
 

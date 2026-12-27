@@ -920,7 +920,7 @@ Step 8 (2026-12-09), relations and a view with a viewer on the Rust lane:
     stratum over the tuples (`rounds`, `strata`) and the visibility it derives (`derived_visible`), and
     `lemma_t1_over_strata` gives T1 under that visibility: T1 holds for every visibility a content derives, and the
     strata derive one of the content's tuples alone (`lemma_strata_read_the_tuples_alone`).
-51. **Tests.** `backends/rust/forge-conformance/tests/forge_view.rs` holds the lifted board, which reads a document
+51. **Tests.** `backends/rust/generator-judged/tests/judged/forge_view.rs` holds the lifted board, which reads a document
     of relations, to the reference for each viewer kept across random changes of its tables and its tuples
     (`a_maintained_view_with_a_viewer_equals_its_reference_for_each_viewer`), writes
     `a_change_outside_a_viewers_relations_publishes_the_same_bytes`, and holds the work of one deleted membership
@@ -1021,7 +1021,7 @@ Each step lands with a test that fails without it.
    of which TLC must find. Red without it: a machine that holds a view has no translation, and `sce-codegen model`
    refuses it by name.
 5. The Rust operators and the generated circuit, each operator with its T2 contract proved, and held to the
-   reference: `backends/rust/forge-conformance/tests/forge_view.rs` with
+   reference: `backends/rust/generator-judged/tests/judged/forge_view.rs` with
    `a_maintained_view_equals_its_reference_after_every_change` (10 000 rows, two joins, a group and an order, random
    changes from recorded seeds), `a_changed_row_costs_work_in_proportion_to_the_change` (the `ViewWork` of one
    changed task equal at 10 000 and at 20 000 rows, its project of the same size in both; red for a circuit that

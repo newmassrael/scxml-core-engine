@@ -19,20 +19,20 @@
 // generated file opens with inner attributes (`#![allow(...)]`) that `include!`
 // does not accept at a crate's top level but a module body does.
 
-use sce_build::forge::generator::{
+use sce_gen_emit::forge::generator::{
     render_machine_concurrency_artifacts, render_machine_session_runtime_artifacts,
 };
-use sce_build::forge::queryables::render_machine_queryables_artifacts;
-use sce_build::generator::Language;
-use sce_build::mesh::deploy::parse_deploy_str;
-use sce_build::mesh::queryable::resolve_queryables;
+use sce_gen_emit::forge::queryables::render_machine_queryables_artifacts;
+use sce_gen_emit::generator::Language;
+use sce_gen_emit::mesh::deploy::parse_deploy_str;
+use sce_gen_emit::mesh::queryable::resolve_queryables;
 use std::fmt::Write as _;
 use std::path::Path;
 
 fn main() {
     // The library goes as deep as a document asks of it, and the thread of a
     // script's `main` has what its platform gives a program.
-    sce_build::stack::run(script);
+    sce_gen_emit::stack::run(script);
 }
 
 fn script() {

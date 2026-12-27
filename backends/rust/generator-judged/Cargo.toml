@@ -1,0 +1,66 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+#
+# sce-rust-generator-judged -- what the Rust runtimes do, judged by what the generator knows: a
+# recorded run by the checker of its history, a trace by the replay of a scenario, a view by the
+# plan the build makes of it, and a table the runtimes hold by hand by the document it is of
+# (docs/adr/0245, the amendment of 2026-12-28).
+#
+# The tests stood in the packages whose code they run, each of which linked the whole generator
+# for one or three of them. Cargo gives a dev-dependency to every test target of a package, so a
+# line of the generator compiled every test of those packages again, whatever it changed in what is
+# generated. Here the generator is linked where it is asked, and nowhere beside it.
+
+[package]
+name = "sce-rust-generator-judged"
+version.workspace = true
+edition.workspace = true
+# What `sce-gen-emit`, which it builds with, declares.
+rust-version = "1.88"
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "What the Rust runtimes of the SCE do, judged by the generator's own checkers"
+publish = false
+build = "build.rs"
+# Named below with its path, so that a build of any package of the workspace loads this one by its
+# manifest alone: cargo looks for the targets of a package that names none.
+autotests = false
+
+# One program of all of them, since each program links the generator.
+[[test]]
+name = "judged"
+path = "tests/judged/main.rs"
+
+[lints]
+workspace = true
+
+# The printers write the views and the turnstiles into OUT_DIR, in-process. See build.rs.
+[build-dependencies]
+sce-gen-emit = { path = "../../../sce-build/crates/emit" }
+
+[dev-dependencies]
+# The checkers of a queue's, a broadcast log's and an inbox's history, the reader of a run's trace,
+# and by it the core: the readers of a document, the types of a schema and the plan of a view.
+sce-gen-emit = { path = "../../../sce-build/crates/emit" }
+# The replay of a scenario TLC gave (docs/adr/0115, D15).
+sce-gen-formal = { path = "../../../sce-build/crates/formal" }
+# The runtimes judged. `std` gives the locked ring its lock (docs/adr/0157, D3), `view-maintenance`
+# the operators a maintained circuit is printed over (docs/adr/0151, D4), and `grammar-text` the
+# reader a printed value is read back by.
+sce-forge-runtime = { path = "../forge-runtime", features = ["std", "view-maintenance", "grammar-text"] }
+# `trace-port`: the run of a scenario is what the port is told. `inbox-preemption`: the history
+# test that preempts a post to a bounded inbox between the write of its input and its publication
+# (docs/adr/0147, D5).
+sce-rust-runtime = { path = "../runtime", default-features = false, features = ["std", "trace-port", "inbox-preemption"] }
+# The script engine of the turnstile's guards.
+sce-rust-lua = { path = "../lua" }
+# The bounded types the tests build values with.
+sce-portable-bytes = { path = "../portable-bytes", features = ["alloc"] }
+# The encoder of a signed value and the table of what is signed.
+sce-rust-trust = { path = "../trust" }
+# The reference evaluator of a view (docs/adr/0151, D11).
+sce-view-reference = { path = "../view-reference" }
+# `float_roundtrip` makes a JSON real parse to the nearest double, as the conformance harness's
+# own parse does (backends/rust/forge-conformance).
+serde_json = { version = "1", features = ["float_roundtrip"] }

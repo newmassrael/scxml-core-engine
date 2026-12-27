@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+
 //! The Rust broadcast log on real threads, judged for linearizability (RFC
 //! §synth-5-S; ADR 0062 section 6, layer 3).
 //!
@@ -5,7 +8,7 @@
 //! times over, and every call is recorded with the instants it began and ended,
 //! read from one shared clock. The record is sent through the JSON form every
 //! backend writes (`tests/forge/conformance/broadcast_history.schema.json`),
-//! read back, and judged by `sce_build::broadcast_history::check`, the checker the
+//! read back, and judged by `sce_gen_emit::broadcast_history::check`, the checker the
 //! command `sce-codegen check-broadcast-history` runs.
 //!
 //! When `SCE_BROADCAST_HISTORY_DIR` names a directory the text is also written
@@ -24,11 +27,11 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 
-use sce_build::broadcast_history::{
+use sce_forge_runtime::broadcast_log::{BroadcastLog, Read};
+use sce_gen_emit::broadcast_history::{
     check, Call, History, OpenFrom, Operation, Outcome as Observed,
 };
-use sce_build::history_common::Verdict;
-use sce_forge_runtime::broadcast_log::{BroadcastLog, Read};
+use sce_gen_emit::history_common::Verdict;
 
 /// How many entries each run publishes.
 const ENTRIES: u64 = 500;

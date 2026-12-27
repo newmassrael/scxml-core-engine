@@ -10,15 +10,15 @@
 // the schemas, so that a field the part adds, moves, renames or retypes is a failure here and not a
 // signature that leaves it out or writes it otherwise.
 //
-// It lives in this crate because this crate reads both: the schemas through `sce-build`, which
+// It lives in this crate because this crate reads both: the schemas through the generator, which
 // parses them as every generator does, and the table through `sce-rust-trust`.
 
 use std::path::Path;
 
-use sce_build::forge::model::{ForgeDocument, ForgeImport, SceType, SchemaField};
-use sce_build::forge::parser::parse_forge_with_imports;
-use sce_build::forge::value_type::TypeOf;
-use sce_build::DocumentLabel;
+use sce_gen_emit::forge::model::{ForgeDocument, ForgeImport, SceType, SchemaField};
+use sce_gen_emit::forge::parser::parse_forge_with_imports;
+use sce_gen_emit::forge::value_type::TypeOf;
+use sce_gen_emit::DocumentLabel;
 use sce_rust_trust::cbor::{Integer, RecordType, Shape, ValueType};
 use sce_rust_trust::message;
 
@@ -70,7 +70,7 @@ fn integer_of(scalar: &SceType) -> Option<Integer> {
 /// value of the shape (`message`, the reason it holds none).
 fn same_type(
     signed: &ValueType,
-    schema: &TypeOf<sce_build::forge::value_type::Bound>,
+    schema: &TypeOf<sce_gen_emit::forge::value_type::Bound>,
     of: &Declared,
     place: &str,
 ) {

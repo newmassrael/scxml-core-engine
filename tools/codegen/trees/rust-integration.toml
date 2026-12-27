@@ -386,27 +386,6 @@ arguments = ["generate", "sce-build/tests/fixtures/host_processor/statechart_sta
 place = "backends/rust/tests/src/integration/host_processor"
 keep = ["*_sm.rs"]
 
-# The turnstile of the properties judge's fixture (docs/adr/0115, D15): each
-# scenario TLC gives of it, a violation or a witness, is replayed through this
-# machine by tests/a_scenario_of_the_turnstile_is_its_run.rs, the twin of the
-# C11 lane's test of the same name. It is the formal fixture's document, which
-# no channel contract of integration_resources holds.
-[[generation]]
-arguments = ["generate", "sce-build/tests/fixtures/formal_properties/turnstile.scxml", "-l", "rust", "-o", "{out}"]
-place = "backends/rust/tests/src/integration/formal_turnstile"
-keep = ["*.rs"]
-
-# The same turnstile with one transition taken out, as the coverage judge
-# takes it out (docs/adr/0156, D16): each path of the turnstile's suite that
-# takes that transition parts from this machine's run, which
-# tests/a_scenario_of_the_turnstile_is_its_run.rs holds. A machine is named by
-# its file's stem (docs/SCE_ACCEPTED_SUBSET.md 2.1), so its types are
-# `TurnstileAltered*`, apart from the turnstile's.
-[[generation]]
-arguments = ["generate", "sce-build/tests/fixtures/formal_properties/turnstile_altered.scxml", "-l", "rust", "-o", "{out}"]
-place = "backends/rust/tests/src/integration/formal_turnstile_altered"
-keep = ["*.rs"]
-
 # Every machine of the static datamodel that keeps a map or a set for its session, generated for a
 # deployment that keeps the tables by their rows (docs/adr/0249, D1): each holds its tables in the
 # storage that records what moved in them, and gives a store their rows beside the rest of its state.

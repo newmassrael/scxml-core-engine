@@ -1,0 +1,201 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+//
+// What the tests of this package run that the generator writes, generated in-process into OUT_DIR:
+//
+//   - the views of `sce-build/tests/fixtures/view/` and every record they read and write
+//     (docs/adr/0151, steps 5 and 8 of its order of work), which `forge_view`,
+//     `forge_view_everyone`, `forge_view_json_object` and `forge_view_pages` hold to the
+//     reference evaluator;
+//   - `asset_desk` of the same directory, a machine that keeps JSON objects of no schema in the
+//     records of a map and holds a view of it (docs/adr/0163, "Amendment (2026-12-27)"), which
+//     `forge_view_json_object` runs;
+//   - the turnstile of the properties judge's fixture and its twin with one transition taken out
+//     (docs/adr/0115, D15; docs/adr/0156, D16), which `a_scenario_of_the_turnstile_is_its_run`
+//     replays each scenario on.
+//
+// A generated file opens with inner attributes, which `include!` cannot take, so each is declared
+// as a module by `#[path]`, in a file a test includes. A unit names the ones it is generated with
+// as its siblings (`super::task`), so the views and the machine stand side by side in one.
+
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+
+use sce_gen_emit::generator::Language;
+use sce_gen_emit::parser::SCXMLParser;
+use sce_gen_emit::{
+    analyzer, compile_forge_with_imports, compile_set, emit_model_artifacts, find_template_dir_for,
+    host_processor_analyzer, DesignLints, DocumentLabel, ForgeCompileOptions, ModelEmitOptions,
+};
+
+/// The views, the board of D1 lifted over its viewers among them, the records they read and write
+/// and the documents of relations they read.
+const VIEWS: &[&str] = &[
+    "task",
+    "project",
+    "person",
+    "task_line",
+    "task_lines",
+    "board_row",
+    "hours_row",
+    "task_due",
+    "open_board",
+    "floating_hours",
+    "top_tasks",
+    "tuple",
+    "access",
+    "board",
+    "asset",
+    "asset_owner",
+    "asset_line",
+    "asset_lines",
+    "asset_group",
+    "asset_removed",
+    "asset_list",
+    "asset_owners",
+    "event",
+    "event_line",
+    "event_after",
+    "event_page",
+    "event_entry",
+    "event_entry_after",
+    "event_entry_page",
+    "name_count",
+    "name_count_after",
+    "name_count_page",
+    "task_due_after",
+    "task_due_page",
+    "resource_events",
+    "resource_log",
+    "resource_names",
+    "latest_events",
+    "project_tasks",
+    "open_access",
+    "open_tasks",
+    "open_count",
+    "open_counts",
+    "seats",
+    "seated_tasks",
+];
+
+/// The machine that holds a view, among the views it names.
+const VIEW_MACHINE: &str = "asset_desk";
+
+/// The machine TLC gives scenarios and paths of, and the one a path has to part on.
+const TURNSTILES: &[&str] = &["turnstile", "turnstile_altered"];
+
+fn main() {
+    // The library goes as deep as a document asks of it, and the thread of a script's `main` has
+    // what its platform gives a program.
+    sce_gen_emit::stack::run(script);
+}
+
+fn script() {
+    println!("cargo:rerun-if-changed=build.rs");
+    let out_dir = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR"));
+    let fixtures = Path::new("../../../sce-build/tests/fixtures");
+
+    let views = fixtures.join("view");
+    println!("cargo:rerun-if-changed={}", views.display());
+    let mut mounted = String::new();
+    for name in VIEWS {
+        let document = views.join(format!("{name}.scxml"));
+        let text = std::fs::read_to_string(&document)
+            .unwrap_or_else(|e| panic!("read {}: {e}", document.display()));
+        let output = compile_forge_with_imports(
+            &text,
+            DocumentLabel::symmetric(name),
+            Language::Rust,
+            &views,
+            &ForgeCompileOptions::default(),
+        )
+        .unwrap_or_else(|e| panic!("generate {}: {e}", document.display()));
+        for (filename, code) in output.files {
+            let file = out_dir.join(&filename);
+            write(&file, &code);
+            mount(&mut mounted, &file);
+        }
+    }
+    let file = out_dir.join(format!("{VIEW_MACHINE}_sm.rs"));
+    write(
+        &file,
+        &machine(&views.join(format!("{VIEW_MACHINE}.scxml"))),
+    );
+    mount(&mut mounted, &file);
+    write(&out_dir.join("views.rs"), &mounted);
+
+    // The design-time lints refuse the twin for what makes it one, a transition that can never be
+    // taken, so they are not asked, as `sce-codegen generate` does not ask them without `--lint`.
+    let options = ForgeCompileOptions {
+        design_lints: DesignLints::NotAsked,
+        ..ForgeCompileOptions::default()
+    };
+    let mut mounted = String::new();
+    for name in TURNSTILES {
+        let document = fixtures.join(format!("formal_properties/{name}.scxml"));
+        println!("cargo:rerun-if-changed={}", document.display());
+        let set = compile_set(
+            &[document.as_path()],
+            &[],
+            &find_template_dir_for(Language::Rust),
+            Language::Rust,
+            &options,
+            None,
+        )
+        .unwrap_or_else(|e| panic!("generate {}: {e}", document.display()));
+        for (filename, code) in set.outputs.into_iter().flat_map(|one| one.output.files) {
+            let file = out_dir.join(&filename);
+            write(&file, &code);
+            mount(&mut mounted, &file);
+        }
+    }
+    write(&out_dir.join("turnstiles.rs"), &mounted);
+}
+
+/// The machine of the statechart at `document`, of whose imports the units are written apart.
+fn machine(document: &Path) -> String {
+    let path = document.to_str().expect("a path of text");
+    let name = document
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .expect("a document has a stem of text");
+    let mut model = SCXMLParser::new()
+        .parse_file(path)
+        .unwrap_or_else(|e| panic!("parse {path}: {e:?}"));
+    analyzer::analyze(&mut model, path);
+    // None of the host's own surfaces: what is served is what SCE serves with no declaration.
+    host_processor_analyzer::declare_host_surfaces(&mut model, &[], &[])
+        .unwrap_or_else(|e| panic!("declare the host surfaces of {path}: {e}"));
+    let output = emit_model_artifacts(
+        &model,
+        &find_template_dir_for(Language::Rust),
+        name,
+        path,
+        Language::Rust,
+        &ModelEmitOptions::default(),
+    )
+    .unwrap_or_else(|e| panic!("generate {path}: {e:?}"));
+    match output.files.as_slice() {
+        [(_, machine)] => machine.clone(),
+        files => panic!("a statechart writes one file, {name} wrote {}", files.len()),
+    }
+}
+
+/// Declare the generated `file` as a module of its stem in `mounted`. What a generated unit gives
+/// is its contract, unused here only where no test asks for it.
+fn mount(mounted: &mut String, file: &Path) {
+    let module = file
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .expect("a generated file has a stem of text");
+    writeln!(
+        mounted,
+        "#[path = {:?}]\n#[allow(unused)]\npub mod {module};",
+        file.display().to_string()
+    )
+    .expect("a string is written to");
+}
+
+fn write(file: &Path, text: &str) {
+    std::fs::write(file, text).unwrap_or_else(|e| panic!("write {}: {e}", file.display()));
+}

@@ -42,10 +42,19 @@ rm -rf "$BROADCAST_HISTORIES"
 mkdir -p "$BROADCAST_HISTORIES"
 
 part_conformance() {
+    sce_gate_tested -- cargo test --release -p sce-forge-conformance --features alloc ${SCE_GATE_NO_FAIL_FAST:+--no-fail-fast} \
+        || sce_gate_fail "Rust forge conformance"
+}
+
+# What the runtimes do under the optimiser, judged by the generator's own
+# checkers: the queue's and the broadcast log's runs on real threads, the
+# maintained circuit of a view and the rest of `sce-rust-generator-judged`,
+# a package of its own because its tests link the generator (docs/adr/0245).
+part_judged() {
     sce_gate_tested -- env SCE_QUEUE_HISTORY_DIR="$QUEUE_HISTORIES" \
         SCE_BROADCAST_HISTORY_DIR="$BROADCAST_HISTORIES" \
-        cargo test --release -p sce-forge-conformance --features alloc ${SCE_GATE_NO_FAIL_FAST:+--no-fail-fast} \
-        || sce_gate_fail "Rust forge conformance"
+        cargo test --release -p sce-rust-generator-judged ${SCE_GATE_NO_FAIL_FAST:+--no-fail-fast} \
+        || sce_gate_fail "Rust runtimes judged by the generator"
     sce_gate_parts queue_histories broadcast_histories
 }
 
@@ -236,4 +245,4 @@ part_tsan_queue_threads() {
         || sce_gate_fail "Rust forge queue threads under ThreadSanitizer"
 }
 
-sce_gate_parts conformance loom_models loom_inbox loom_pool nightly
+sce_gate_parts conformance judged loom_models loom_inbox loom_pool nightly

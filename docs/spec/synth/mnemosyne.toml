@@ -125,6 +125,10 @@ paths = [
     # moved to a crate of their own so the runtime has no build script. They
     # were scanned under `forge-runtime` and carry a bound §synth-5-B cite.
     "backends/rust/forge-conformance",
+    # What the Rust runtimes do, judged by the generator's own checkers
+    # (`sce-rust-generator-judged`): two of its files stood under `forge-conformance`
+    # until 2026-12-28 and brought their bound §synth-5-P and §synth-5-S cites.
+    "backends/rust/generator-judged",
     # The Rust artifacts SCE writes from a deploy (LinkBus, cooperative scheduler,
     # session runtime), compiled and run. Its tests carry §synth-5-K, §synth-5-N
     # and §synth-5-Q cites, bound to those sections.

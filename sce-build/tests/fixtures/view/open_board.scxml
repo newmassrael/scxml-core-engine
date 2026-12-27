@@ -4,7 +4,7 @@
      counted and the next five by due date with who each is assigned to, the
      projects with the most open tasks first, cut at three so that a change
      moves rows across the cut. Two joins, a filter, a group with a nest and an
-     order: what backends/rust/forge-conformance/tests/forge_view.rs holds to the
+     order: what backends/rust/generator-judged/tests/judged/forge_view.rs holds to the
      reference evaluator, at up to twenty thousand tasks. -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"

@@ -10,18 +10,18 @@
 //! the synth round that introduced the shared `_macros/` family (5-O)
 //! added it to the tree and nothing added it to
 //! the list, and `include_str!` cannot report a template that was never
-//! named. The list now comes from `sce_build::template_registry`, which
-//! `sce-build/build.rs` derives from the template tree itself.
+//! named. The list now comes from `sce_gen_commands::template_registry`, which
+//! the build script of `sce-gen-emit` derives from the template tree itself.
 
 use wasm_bindgen::prelude::*;
 
 use std::collections::BTreeMap;
 
-use sce_build::forge::diagnostic::ToDiagnostics;
-use sce_build::forge::error::{ForgeError, Located};
-use sce_build::forge::static_js::LoweredDocument;
-use sce_build::generator::Language;
-use sce_build::template_registry;
+use sce_gen_commands::forge::diagnostic::ToDiagnostics;
+use sce_gen_commands::forge::error::{ForgeError, Located};
+use sce_gen_commands::forge::static_js::LoweredDocument;
+use sce_gen_commands::generator::Language;
+use sce_gen_commands::template_registry;
 
 /// Languages this build can generate, as the identifiers
 /// [`compile_scxml_lang`] accepts.
@@ -53,8 +53,9 @@ pub fn compile_scxml_lang(
         .map_err(|e| JsValue::from_str(&e))?;
     let templates = template_registry::embedded_templates_for(lang);
 
-    let output = sce_build::compile_from_string_lang(scxml_content, scxml_name, &templates, lang)
-        .map_err(|e| JsValue::from_str(&e))?;
+    let output =
+        sce_gen_commands::compile_from_string_lang(scxml_content, scxml_name, &templates, lang)
+            .map_err(|e| JsValue::from_str(&e))?;
 
     // Serialize as JSON array of [filename, code] pairs
     let files: Vec<(&str, &str)> = output
@@ -68,7 +69,7 @@ pub fn compile_scxml_lang(
 /// What the diagram must be told to draw the annotation family — NL→IR
 /// closure ledger row G2.
 ///
-/// Returns the JSON of [`sce_build::annotation_overlay::AnnotationOverlay`]:
+/// Returns the JSON of [`sce_gen_commands::annotation_overlay::AnnotationOverlay`]:
 /// every node with the requirement ids it claims (empty where nothing
 /// claims it), and per requirement the dependency closure its evidence
 /// rests on.
@@ -86,33 +87,35 @@ pub fn compile_scxml_lang(
 /// of deriving it.
 #[wasm_bindgen]
 pub fn annotation_overlay(scxml_content: &str, scxml_name: &str) -> Result<String, JsValue> {
-    let mut parser = sce_build::parser::SCXMLParser::new();
+    let mut parser = sce_gen_commands::parser::SCXMLParser::new();
     let model = parser
         .parse_string(scxml_content, scxml_name)
         .map_err(|e| JsValue::from_str(&format!("{e}")))?;
-    let overlay =
-        sce_build::annotation_overlay::overlay(sce_build::GENERATOR_SOURCE_DIGEST, &model);
+    let overlay = sce_gen_commands::annotation_overlay::overlay(
+        sce_gen_commands::GENERATOR_SOURCE_DIGEST,
+        &model,
+    );
     serde_json::to_string(&overlay).map_err(|e| JsValue::from_str(&format!("JSON error: {e}")))
 }
 
 /// The statechart structure the visualizer draws, from this crate's
 /// model rather than the C++ engine's parser — so the GUI and every other
 /// surface a reviewer reads show one interpretation. The contract is the
-/// C++ builder's; see [`sce_build::gui_structure`].
+/// C++ builder's; see [`sce_gen_commands::gui_structure`].
 #[wasm_bindgen]
 pub fn gui_structure(scxml_content: &str, scxml_name: &str) -> Result<String, JsValue> {
-    let mut parser = sce_build::parser::SCXMLParser::new();
+    let mut parser = sce_gen_commands::parser::SCXMLParser::new();
     let model = parser
         .parse_string(scxml_content, scxml_name)
         .map_err(|e| JsValue::from_str(&format!("{e}")))?;
-    serde_json::to_string(&sce_build::gui_structure::gui_structure(&model))
+    serde_json::to_string(&sce_gen_commands::gui_structure::gui_structure(&model))
         .map_err(|e| JsValue::from_str(&format!("JSON error: {e}")))
 }
 
 /// Extract the state machine name from SCXML content.
 #[wasm_bindgen]
 pub fn get_machine_name(scxml_content: &str) -> Result<String, JsValue> {
-    let doc = sce_build::nesting::document(scxml_content)
+    let doc = sce_gen_commands::nesting::document(scxml_content)
         .map_err(|e| JsValue::from_str(&format!("XML parse error: {e}")))?;
     let root = doc.root_element();
     Ok(root.attribute("name").unwrap_or("untitled").to_string())
@@ -136,8 +139,8 @@ const SCXML_NAMESPACE: &str = "http://www.w3.org/2005/07/scxml";
 /// so a caller that holds no file system can fetch what the lowering will ask for
 /// before it asks, a document at a time, down to the ones those name.
 fn documents_named_by_content(scxml_content: &str) -> Result<Vec<String>, String> {
-    let doc =
-        sce_build::nesting::document(scxml_content).map_err(|e| format!("XML parse error: {e}"))?;
+    let doc = sce_gen_commands::nesting::document(scxml_content)
+        .map_err(|e| format!("XML parse error: {e}"))?;
     let mut named = Vec::new();
     for node in doc.descendants().filter(|n| n.is_element()) {
         let tag = node.tag_name();
@@ -150,7 +153,7 @@ fn documents_named_by_content(scxml_content: &str) -> Result<Vec<String>, String
             let file = node
                 .attribute("src")
                 .filter(|src| !src.starts_with('#') && !src.starts_with("sce:std/"))
-                .map(sce_build::model::ScxmlInvokeInfo::file_child_name)
+                .map(sce_gen_commands::model::ScxmlInvokeInfo::file_child_name)
                 .filter(|name| !name.is_empty());
             if let Some(name) = file {
                 named.push(format!("{name}.scxml"));
@@ -175,7 +178,7 @@ pub fn documents_named_by(scxml_content: &str) -> Result<String, JsValue> {
 
 /// What the Interpreter runs for `scxml_content`: the document itself or, for
 /// a `datamodel="sce-static"` one, the ECMAScript document that means the
-/// same ([`sce_build::forge::static_js::lower_documents`]), with every
+/// same ([`sce_gen_commands::forge::static_js::lower_documents`]), with every
 /// document its `<invoke>`s may start: a child named by `src` and a candidate of a
 /// hybrid one. The first is the document asked
 /// for, under `<scxml_name>.scxml`; the rest stand beside it under the names the
@@ -205,7 +208,7 @@ fn lowered_for_interpreter(
     siblings: &BTreeMap<String, String>,
 ) -> Result<Vec<LoweredDocument>, Located<ForgeError>> {
     let file_name = format!("{scxml_name}.scxml");
-    let doc = sce_build::nesting::document(scxml_content)
+    let doc = sce_gen_commands::nesting::document(scxml_content)
         .map_err(|e| Located::unread(&e, file_name.clone()))?;
     if doc.root_element().attribute("datamodel") != Some("sce-static") {
         return Ok(vec![LoweredDocument {
@@ -215,7 +218,7 @@ fn lowered_for_interpreter(
     }
     let mut held = siblings.clone();
     held.insert(file_name.clone(), scxml_content.to_string());
-    sce_build::forge::static_js::lower_documents(&file_name, &held)
+    sce_gen_commands::forge::static_js::lower_documents(&file_name, &held)
 }
 
 /// The answer of [`lower_for_interpreter`], as a JSON value: the documents the
@@ -249,7 +252,7 @@ fn lowering_answer(
             let refused = refusal.to_diagnostics();
             let records: Vec<_> = refused
                 .iter()
-                .map(|diagnostic| diagnostic.written_by(sce_build::GENERATOR_SOURCE_DIGEST))
+                .map(|diagnostic| diagnostic.written_by(sce_gen_commands::GENERATOR_SOURCE_DIGEST))
                 .collect();
             let diagnostics =
                 serde_json::to_value(records).map_err(|e| format!("JSON error: {e}"))?;
@@ -276,8 +279,8 @@ pub fn lower_for_interpreter(
 mod tests {
     use std::collections::BTreeMap;
 
-    use sce_build::forge::error::{ForgeError, Located};
-    use sce_build::forge::static_js::LoweredDocument;
+    use sce_gen_commands::forge::error::{ForgeError, Located};
+    use sce_gen_commands::forge::static_js::LoweredDocument;
 
     fn lowered_for_interpreter(content: &str, name: &str) -> Result<String, Located<ForgeError>> {
         let mut set = lowered_with_siblings(content, name, &BTreeMap::new())?;
@@ -446,7 +449,7 @@ mod tests {
         assert!(
             records
                 .iter()
-                .all(|record| record["generator"] == sce_build::GENERATOR_SOURCE_DIGEST),
+                .all(|record| record["generator"] == sce_gen_commands::GENERATOR_SOURCE_DIGEST),
             "a record names the generator this build carries: {answer}"
         );
         let names_it =

@@ -851,7 +851,7 @@ mutation_regen() { MUTATION_REGEN_CMDS+=("$*"); }
 #   - a cargo round builds its selector first (`cargo test --no-run`), which
 #     runs the build scripts that write the trees, and the name stands for
 #     `<OUT_DIR>/sce-trees/<path>` of every package of that build that holds
-#     it (`sce_build::action::build_script`). Each copy is edited, hashed,
+#     it (`sce_gen_commands::action::build_script`). Each copy is edited, hashed,
 #     snapshotted and restored as one target;
 #   - any other runner compiles a tree where its build or its lane writes it,
 #     at `<path>` in the checkout, so the round writes the tree there first

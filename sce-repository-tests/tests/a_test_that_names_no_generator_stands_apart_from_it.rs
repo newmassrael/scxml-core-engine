@@ -12,6 +12,9 @@
 //! What names the generator is its library (`sce_build`), its program
 //! (`CARGO_BIN_EXE_sce-codegen`), or a module of the tests' own shared one,
 //! which is there because it does.
+//!
+//! The same holds of every other package: one that links the generator into its
+//! tests says why.
 
 use sce_repository_tests as common;
 
@@ -29,9 +32,23 @@ const STAND_WITH_THE_GENERATOR: &[(&str, &str)] = &[(
      writes a binding",
 )];
 
-/// The one package of the generator this package may link: what finds a program
-/// on a machine, which names nothing of the generator itself.
+/// The one package of the generator any test may link: what finds a program on a
+/// machine, which names nothing of the generator itself.
 const LINKED: &str = "sce-gen-toolchain";
+
+/// The packages outside `sce-build/` whose library or tests link the generator,
+/// each with what it asks of it.
+const LINK_THE_GENERATOR: &[(&str, &str)] = &[
+    (
+        "backends/rust/generator-judged",
+        "what the Rust runtimes do, judged by the generator's own checkers, in one program",
+    ),
+    ("sce-build-wasm", "the generator, for a page"),
+    (
+        "sce-forge-goldens",
+        "the judge of the goldens the generator writes",
+    ),
+];
 
 /// What the module path `head` is followed by at each place `code` writes it: the
 /// name after it, or each name that begins a path of the braces after it.
@@ -149,23 +166,87 @@ fn a_test_of_the_generators_package_names_the_generator() {
     );
 }
 
-/// Turns red if this package links a crate of the generator, by which its tests
-/// would be compiled again for a change of that crate.
+/// The packages of `generator` that the tables `tables` of `manifest` name, but
+/// [`LINKED`].
+fn linked(
+    manifest: &toml::Value,
+    tables: &[&str],
+    generator: &BTreeSet<String>,
+) -> BTreeSet<String> {
+    tables
+        .iter()
+        .filter_map(|table| manifest.get(*table)?.as_table())
+        .flat_map(|table| table.keys())
+        .filter(|name| generator.contains(*name) && *name != LINKED)
+        .cloned()
+        .collect()
+}
+
+/// Turns red if a package outside the generator links it into its library or its
+/// tests and is not said to have a reason, or if one said to have a reason links
+/// nothing of it or is gone.
+///
+/// Cargo gives a dev-dependency to every test target of a package. So where one
+/// test asks the generator a question, each test beside it is compiled again for
+/// a line of the generator that changes nothing it is generated from, and no
+/// compile cache answers for it. Such a question is asked in a package that is
+/// for them (docs/adr/0245, the amendment of 2026-12-28).
+///
+/// A build script links what generates and not `sce-build`, the program above it,
+/// whose judges of a generation a script never asks: with it, the script is run
+/// again for a line of a judge.
 #[test]
-fn this_package_links_nothing_of_the_generator() {
+fn a_package_that_links_the_generator_has_a_reason() {
     let root = common::repository::root();
-    let text = fs::read_to_string(root.join("sce-repository-tests/Cargo.toml"))
-        .expect("the manifest of this package is read");
-    let manifest: toml::Value = text.parse().expect("the manifest is TOML");
+    let read = |member: &str| -> toml::Value {
+        let path = root.join(member).join("Cargo.toml");
+        fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
+            .parse()
+            .unwrap_or_else(|e| panic!("{} is no TOML: {e}", path.display()))
+    };
     let generator: BTreeSet<String> = packages(&root).into_iter().map(|p| p.name).collect();
     assert!(generator.contains(LINKED), "{generator:?}");
-    let mut linked = BTreeSet::new();
-    for table in ["dependencies", "dev-dependencies", "build-dependencies"] {
-        if let Some(table) = manifest.get(table).and_then(|table| table.as_table()) {
-            linked.extend(table.keys().filter(|name| generator.contains(*name)));
+    let known: BTreeSet<&str> = LINK_THE_GENERATOR.iter().map(|(at, _)| *at).collect();
+
+    let workspace = read("");
+    let members = workspace["workspace"]["members"]
+        .as_array()
+        .expect("the workspace lists its members");
+    let mut linking = BTreeSet::new();
+    let mut scripts = 0;
+    for member in members.iter().filter_map(|member| member.as_str()) {
+        if Path::new(member).starts_with("sce-build") {
+            continue;
         }
+        let manifest = read(member);
+        let of_the_code = linked(&manifest, &["dependencies", "dev-dependencies"], &generator);
+        assert!(
+            of_the_code.is_empty() || known.contains(member),
+            "the library or a test of {member} links {of_the_code:?}, so every test of it is \
+             compiled again for a change of the generator: put the one that asks the generator \
+             into backends/rust/generator-judged, or say in LINK_THE_GENERATOR why it stands here"
+        );
+        if !of_the_code.is_empty() {
+            linking.insert(member);
+        }
+        let of_the_script = linked(&manifest, &["build-dependencies"], &generator);
+        assert!(
+            !of_the_script.contains("sce-build"),
+            "the build script of {member} links the generator's program, its judges among it: \
+             what a script asks for is in sce-gen-emit or sce-gen-commands"
+        );
+        scripts += usize::from(!of_the_script.is_empty());
     }
-    assert_eq!(linked.into_iter().collect::<Vec<_>>(), [LINKED]);
+    assert!(
+        scripts > 5,
+        "{scripts} build scripts link what generates, where a dozen do: the reading broke"
+    );
+    assert_eq!(
+        linking, known,
+        "LINK_THE_GENERATOR gives a reason for a package that links nothing of the generator or \
+         is gone"
+    );
 }
 
 /// Each way a test names the generator, and what only looks like one.

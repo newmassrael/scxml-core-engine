@@ -16,12 +16,12 @@
 // written by one crate, which compiles it for the others too.
 //
 // This script is the generator of each action it runs: Cargo builds no binary
-// of another package for a build script, so it links sce-build with its
-// commands and is started as `sce-codegen` would be
-// (`sce_build::action::build_script`). It names to Cargo every file a
+// of another package for a build script, so it links the commands of
+// sce-build that generate and is started as `sce-codegen` would be
+// (`sce_gen_commands::action::build_script`). It names to Cargo every file a
 // generation read, so a template, a fixture or a manifest changed reruns it.
 
-use sce_build::action::build_script::{
+use sce_gen_commands::action::build_script::{
     materialize_trees, serve_generator_runs, write_module_declarations, Materialized,
 };
 

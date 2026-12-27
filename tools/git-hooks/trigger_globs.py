@@ -448,6 +448,20 @@ def cargo_path_deps(repo_root: Path, crate: str, tables=_CARGO_DEP_TABLE) -> lis
     return found
 
 
+# The core of the generator. Every crate that generates links it, and what stands
+# below it (the toolchain locator, the names of TTCN-3) generates nothing, so a
+# build that compiles it is a build of the generator, whichever crate it asks for:
+# a build script links the crate that writes what it wants (docs/adr/0245) and
+# rarely `sce-build`, the program above them all.
+GENERATOR_CORE = "sce-build/src"
+
+
+def reaches_the_generators_core(closure) -> bool:
+    """Whether a build of the crates `closure` (`cargo_build_closure`) compiles
+    the generator: the one question of it, whatever asks."""
+    return GENERATOR_CORE in closure
+
+
 def generator_witness_globs(repo_root: Path) -> list[str]:
     """What `sce-build`'s build script reads: the generator witness and the
     run-time files it embeds beside it.
@@ -902,7 +916,7 @@ _RUST_DOTS = r'"\.{1,2}(?:/\.{1,2})*/?"'
 _RUST_CLIMB = re.compile(
     _RUST_DOTS + r"(?:\s*,?\s*\)\s*\.join\(\s*" + _RUST_DOTS + r")*")
 # What a script calls to have trees written into its output directory
-# (`sce_build::action::build_script`).
+# (`sce_gen_commands::action::build_script`).
 _WRITES_TREES = "materialize_trees("
 # What a command of the generator reads that no argument of it names:
 # `generate-w3c` finds the conformance registry and the documents under the
@@ -1353,7 +1367,7 @@ def cargo_build_globs(repo_root: Path, crates, in_workspace=True) -> list[str]:
     named: list[str] = (cargo_workspace_manifests(repo_root) if in_workspace
                         else ["Cargo.toml"]) + [
         f"{crate}/Cargo.toml" for crate in sorted(closure)]
-    if "sce-build" in closure:
+    if reaches_the_generators_core(closure):
         named.extend(generator_witness_globs(repo_root))
     trees: list[str] = []
     roots: list[str] = []

@@ -20,77 +20,25 @@
 //!   who may, against the reference.
 //! - `a_value_a_viewer_may_not_name_costs_what_one_nothing_is_of_costs`: the work of a
 //!   read does not tell the two apart.
-#![cfg(feature = "alloc")]
-
-mod view_modules {
-    #[allow(clippy::all, unused_imports, dead_code)]
-    pub mod task {
-        include!(concat!(env!("OUT_DIR"), "/view/task.rs"));
-    }
-    #[allow(clippy::all, unused_imports, dead_code)]
-    pub mod project {
-        include!(concat!(env!("OUT_DIR"), "/view/project.rs"));
-    }
-    #[allow(clippy::all, unused_imports, dead_code)]
-    pub mod task_due {
-        include!(concat!(env!("OUT_DIR"), "/view/task_due.rs"));
-    }
-    #[allow(clippy::all, unused_imports, dead_code)]
-    pub mod task_due_after {
-        include!(concat!(env!("OUT_DIR"), "/view/task_due_after.rs"));
-    }
-    #[allow(clippy::all, unused_imports, dead_code)]
-    pub mod task_due_page {
-        include!(concat!(env!("OUT_DIR"), "/view/task_due_page.rs"));
-    }
-    #[allow(clippy::all, unused_imports, dead_code)]
-    pub mod tuple {
-        include!(concat!(env!("OUT_DIR"), "/view/tuple.rs"));
-    }
-    #[allow(clippy::all, unused_imports, dead_code)]
-    pub mod open_count {
-        include!(concat!(env!("OUT_DIR"), "/view/open_count.rs"));
-    }
-    #[allow(clippy::all, unused_imports, dead_code)]
-    pub mod open_access {
-        include!(concat!(env!("OUT_DIR"), "/view/open_access.rs"));
-    }
-    #[allow(clippy::all, unused_imports, dead_code)]
-    pub mod open_tasks {
-        include!(concat!(env!("OUT_DIR"), "/view/open_tasks.rs"));
-    }
-    #[allow(clippy::all, unused_imports, dead_code)]
-    pub mod open_counts {
-        include!(concat!(env!("OUT_DIR"), "/view/open_counts.rs"));
-    }
-    #[allow(clippy::all, unused_imports, dead_code)]
-    pub mod seats {
-        include!(concat!(env!("OUT_DIR"), "/view/seats.rs"));
-    }
-    #[allow(clippy::all, unused_imports, dead_code)]
-    pub mod seated_tasks {
-        include!(concat!(env!("OUT_DIR"), "/view/seated_tasks.rs"));
-    }
-}
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use sce_build::forge::parser::parse_forge_with_imports;
-use sce_build::forge::view;
-use sce_build::DocumentLabel;
 use sce_forge_runtime::view_maintenance::ViewWork;
+use sce_gen_emit::forge::parser::parse_forge_with_imports;
+use sce_gen_emit::forge::view;
+use sce_gen_emit::DocumentLabel;
 use sce_portable_bytes::{Heap, SceString};
 use sce_view_reference::{evaluate, evaluate_page, Input, PageRead, Plan, Value};
 
-use view_modules::open_counts::{OpenCounts, OpenCountsValue};
-use view_modules::open_tasks::{OpenTasks, OpenTasksParams};
-use view_modules::project::ProjectPayload;
-use view_modules::seated_tasks::{SeatedTasks, SeatedTasksParams};
-use view_modules::task::TaskPayload;
-use view_modules::task_due_after::TaskDueAfterPayload;
-use view_modules::task_due_page::TaskDuePagePayload;
-use view_modules::tuple::TuplePayload;
+use crate::view_modules::open_counts::{OpenCounts, OpenCountsValue};
+use crate::view_modules::open_tasks::{OpenTasks, OpenTasksParams};
+use crate::view_modules::project::ProjectPayload;
+use crate::view_modules::seated_tasks::{SeatedTasks, SeatedTasksParams};
+use crate::view_modules::task::TaskPayload;
+use crate::view_modules::task_due_after::TaskDueAfterPayload;
+use crate::view_modules::task_due_page::TaskDuePagePayload;
+use crate::view_modules::tuple::TuplePayload;
 
 /// The seeds the random changes are drawn from, recorded so that a failure is the
 /// same failure when it is run again.

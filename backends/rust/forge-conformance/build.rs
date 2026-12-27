@@ -30,12 +30,12 @@
 // consumer's build — none of which read a byte of it. Here it runs only
 // when these tests are built.
 
-use sce_build::action::jobs::Jobs;
-use sce_build::forge::body_reads::{ColdCodecs, InlineDecode};
-use sce_build::forge::cross_print::CrossLowering;
-use sce_build::forge::shared_bodies::SharedItem;
-use sce_build::parser::SCXMLParser;
-use sce_build::{
+use sce_gen_commands::action::jobs::Jobs;
+use sce_gen_commands::forge::body_reads::{ColdCodecs, InlineDecode};
+use sce_gen_commands::forge::cross_print::CrossLowering;
+use sce_gen_commands::forge::shared_bodies::SharedItem;
+use sce_gen_commands::parser::SCXMLParser;
+use sce_gen_commands::{
     analyzer, compile_forge_with_imports,
     conformance::{self, Fixture, Manifest},
     emit_carried_children, emit_model_artifacts,
@@ -88,7 +88,7 @@ struct GeneratedForm {
 fn main() {
     // The library goes as deep as a document asks of it, and the thread of a
     // script's `main` has what its platform gives a program.
-    sce_build::stack::run(script);
+    sce_gen_commands::stack::run(script);
 }
 
 fn script() {
@@ -174,7 +174,7 @@ fn script() {
         .iter()
         .map(|fixture| fixture.document_path(&resource_dir).display().to_string())
         .collect();
-    let sites = sce_build::forge::body_reads::of_documents(&documents, &[], |_| true);
+    let sites = sce_gen_commands::forge::body_reads::of_documents(&documents, &[], |_| true);
     let none_hot = sites
         .hot_codecs(core::iter::empty::<&str>())
         .unwrap_or_else(|e| panic!("a list that names no codec is a list: {e}"));
@@ -751,39 +751,8 @@ fn script() {
         &options,
     );
 
-    // Step 11: the maintained circuit of a view (docs/adr/0151, steps 5 and 8
-    // of its order of work). Views of `sce-build/tests/fixtures/view/`, the board
-    // of D1 lifted over its viewers and the document of relations it reads among
-    // them, and every record they read and write, each a sibling module a
-    // circuit names through `super::`; `forge_view.rs` holds each circuit's
-    // value to the reference evaluator after every change. They go to `OUT_DIR/view`,
-    // apart from the catalog's fixtures, some of which carry the same names.
-    let view_fixtures = Path::new(&manifest_dir)
-        .join("../../../sce-build/tests/fixtures/view")
-        .canonicalize()
-        .expect("canonicalize sce-build/tests/fixtures/view");
-    println!("cargo:rerun-if-changed={}", view_fixtures.display());
-    let view_dir = Path::new(&out_dir).join("view");
-    std::fs::create_dir_all(&view_dir)
-        .unwrap_or_else(|e| panic!("create {}: {e}", view_dir.display()));
-    generate_stripped_fixtures(
-        &mut generations,
-        VIEW_DOCUMENTS,
-        &view_fixtures,
-        view_dir.to_str().expect("OUT_DIR is UTF-8"),
-        &Arc::default(),
-    );
-    // A machine that keeps JSON objects of no schema in the records of a map, and
-    // holds a view of it (docs/adr/0163, "Amendment (2026-12-27)");
-    // `forge_view_json_object.rs` runs it.
-    let view_templates = template_base.join(Language::Rust.template_subdir());
-    generate_statechart_module(
-        &mut generations,
-        "asset_desk",
-        &view_fixtures,
-        &view_templates,
-        view_dir.to_str().expect("OUT_DIR is UTF-8"),
-    );
+    // No step is the eleventh: the views are generated beside the test that
+    // judges them (backends/rust/generator-judged/build.rs).
 
     // Step 12: the door of the handles a host holds of what a machine keeps
     // for it (docs/adr/0111, D3, as amended 2026-12-05). A statechart of
@@ -1174,17 +1143,17 @@ fn script() {
     // of those the sweeps drive.
     for (form, form_options) in &table_form_options {
         let items = form_shared.remove(form).unwrap_or_default();
-        let module = sce_build::compile_rust_shared_bodies(&items, form_options)
+        let module = sce_gen_commands::compile_rust_shared_bodies(&items, form_options)
             .unwrap_or_else(|e| panic!("the shared bodies of the {form} form print: {e}"));
         let code: String = module.files.into_iter().map(|(_, text)| text).collect();
-        let stem = sce_build::forge::shared_bodies::MODULE;
+        let stem = sce_gen_commands::forge::shared_bodies::MODULE;
         form_codes
             .entry(stem.to_string())
             .or_default()
             .push_str(&code);
         let target = table_forms_dir
             .join(form)
-            .join(sce_build::forge::shared_bodies::file_name());
+            .join(sce_gen_commands::forge::shared_bodies::file_name());
         write_file(&target, &strip_inner_doc(&code));
     }
     write_table_forms(&table_forms_dir, &sweeps, &laid_out, &form_codes);
@@ -1219,7 +1188,7 @@ fn generate_fixture(
     // statechart fixtures, docs/adr/0108 step 7b) is an input of its own, which
     // the watch of the resources does not cover.
     let mut watched = Vec::new();
-    if !sce_build::forge::stdlib::names_standard(&scxml_path) {
+    if !sce_gen_commands::forge::stdlib::names_standard(&scxml_path) {
         watched.push(scxml_path.clone());
     }
 
@@ -1306,7 +1275,7 @@ fn generate_fixture(
     // `encode`, from the frames its document holds as test vectors.
     let source_trait = format!(
         "pub trait {}Source",
-        sce_build::filters::to_pascal_case(fixture.name.clone())
+        sce_gen_commands::filters::to_pascal_case(fixture.name.clone())
     );
     let has_source = output
         .files
@@ -1439,56 +1408,6 @@ fn statechart_module(name: &str, document: &Path, template_dir: &Path) -> String
     }
     modules
 }
-
-/// The documents of Step 11: the records first, then the views that read and
-/// write them.
-const VIEW_DOCUMENTS: &[&str] = &[
-    "task",
-    "project",
-    "person",
-    "task_line",
-    "task_lines",
-    "board_row",
-    "hours_row",
-    "task_due",
-    "open_board",
-    "floating_hours",
-    "top_tasks",
-    "tuple",
-    "access",
-    "board",
-    "asset",
-    "asset_owner",
-    "asset_line",
-    "asset_lines",
-    "asset_group",
-    "asset_removed",
-    "asset_list",
-    "asset_owners",
-    "event",
-    "event_line",
-    "event_after",
-    "event_page",
-    "event_entry",
-    "event_entry_after",
-    "event_entry_page",
-    "name_count",
-    "name_count_after",
-    "name_count_page",
-    "task_due_after",
-    "task_due_page",
-    "resource_events",
-    "resource_log",
-    "resource_names",
-    "latest_events",
-    "project_tasks",
-    "open_access",
-    "open_tasks",
-    "open_count",
-    "open_counts",
-    "seats",
-    "seated_tasks",
-];
 
 /// Frames a codec's document gives as its wire oracle in a comment, for a codec
 /// that cannot carry test vectors (the grammar holds only always-present
@@ -1722,7 +1641,7 @@ impl SourceSweep {
 /// The forms the generated `files` of the codec `name` hold: whether a view
 /// type of its own and an owned type, and the value type a sweep names.
 fn value_forms(files: &[(String, String)], name: &str) -> (bool, bool, String) {
-    let ty = sce_build::filters::to_pascal_case(name.to_string());
+    let ty = sce_gen_commands::filters::to_pascal_case(name.to_string());
     let (view, owned) = (
         format!("pub struct {ty}View"),
         format!("pub struct {ty}Owned"),
@@ -1751,10 +1670,12 @@ fn value_forms(files: &[(String, String)], name: &str) -> (bool, bool, String) {
 /// The sweep of the codec `name` read from `text`, or `None` when the document
 /// is no codec.
 fn codec_sweep(name: &str, text: &str) -> Option<SourceSweep> {
-    use sce_build::forge::model::ForgeDocument;
-    let parsed =
-        sce_build::forge::parser::parse_forge_with_imports(text, DocumentLabel::symmetric(name))
-            .unwrap_or_else(|e| panic!("parse {name}: {e}"))?;
+    use sce_gen_commands::forge::model::ForgeDocument;
+    let parsed = sce_gen_commands::forge::parser::parse_forge_with_imports(
+        text,
+        DocumentLabel::symmetric(name),
+    )
+    .unwrap_or_else(|e| panic!("parse {name}: {e}"))?;
     let ForgeDocument::Codec(m) = &parsed.document else {
         return None;
     };
@@ -1771,7 +1692,7 @@ fn codec_sweep(name: &str, text: &str) -> Option<SourceSweep> {
     let admits = m.fields.iter().any(|f| {
         matches!(
             &f.bit_size,
-            sce_build::forge::model::BitSize::TlvChain {
+            sce_gen_commands::forge::model::BitSize::TlvChain {
                 admission: Some(_),
                 ..
             }
@@ -1799,7 +1720,7 @@ fn write_source_sweeps(out_dir: &str, modules: &[String], sweeps: &[SourceSweep]
     }
     text.push_str("}\n\n");
     for sweep in sweeps {
-        let ty = sce_build::filters::to_pascal_case(sweep.name.clone());
+        let ty = sce_gen_commands::filters::to_pascal_case(sweep.name.clone());
         let pool = sweep.pool();
         let seeds = sweep.seeds_literal();
         // The view and the party it is read as to be compared with the eager
@@ -1857,7 +1778,7 @@ fn siblings(code: &str) -> impl Iterator<Item = &str> + '_ {
 /// text (docs/adr/0077 §7), and the codec's name where it takes none, which
 /// borrows nothing.
 fn owning_value(code: &str, name: &str) -> String {
-    let ty = sce_build::filters::to_pascal_case(name.to_string());
+    let ty = sce_gen_commands::filters::to_pascal_case(name.to_string());
     if code.contains(&format!("pub struct {ty}In<")) {
         format!("{ty}In<::sce_forge_runtime::codec::Heap>")
     } else {
@@ -1927,7 +1848,7 @@ fn write_table_forms(
         views.join(", ")
     ));
     for sweep in &swept {
-        let ty = sce_build::filters::to_pascal_case(sweep.name.clone());
+        let ty = sce_gen_commands::filters::to_pascal_case(sweep.name.clone());
         let (name, value) = (&sweep.name, &sweep.value);
         let (pool, seeds) = (sweep.pool(), sweep.seeds_literal());
         differential.push_str(&format!(
@@ -2210,16 +2131,16 @@ fn broadcast_log_set(
     out_dir: &Path,
 ) -> Vec<(PathBuf, String)> {
     let documents: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
-    let deploy = sce_build::mesh::deploy::parse_deploy_str(deploy_text)
+    let deploy = sce_gen_commands::mesh::deploy::parse_deploy_str(deploy_text)
         .unwrap_or_else(|e| panic!("parse the broadcast-log deploy: {e:?}"));
     let options = ForgeCompileOptions {
         target_machine: Some("mcu_node".to_string()),
         ..ForgeCompileOptions::default()
     };
-    let outputs = sce_build::compile_scxml_with_imports(
+    let outputs = sce_gen_commands::compile_scxml_with_imports(
         &[],
         &documents,
-        &sce_build::find_template_dir_for(Language::Rust),
+        &sce_gen_commands::find_template_dir_for(Language::Rust),
         Language::Rust,
         &options,
         Some(&deploy),

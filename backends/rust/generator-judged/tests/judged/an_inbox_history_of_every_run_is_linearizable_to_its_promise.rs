@@ -6,7 +6,7 @@
 // record every post each poster made and every item the owner put on a session's
 // external queue, with the end of each session's run, and hold the record
 // linearizable to the promise docs/formal/InboxService.tla states, with the
-// checker every runtime's history is judged by (sce_build::inbox_history):
+// checker every runtime's history is judged by (sce_gen_emit::inbox_history):
 //
 //   * the `std` profile's own inboxes of a tree of two sessions, a root and a
 //     child that joined its tree, posted to from several threads while the
@@ -44,7 +44,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use sce_build::inbox_history::{
+use sce_gen_emit::inbox_history::{
     check, Delivery, Door, History, OwnerCall, OwnerOperation, Post, Refusal, Source, Verdict,
 };
 use sce_rust_runtime::helpers::hierarchy::BoundedVec;

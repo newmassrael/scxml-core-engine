@@ -4,7 +4,7 @@
 // build.rs for the world simulation: the documents under `machines/`, the shared
 // documents every backend replays (`sheet_peer`, `todo_peer`, `presence_peer`, with their schemas,
 // under `sce-build/tests/fixtures/static_datamodel/`), and the standard ones they
-// import, are generated in-process by sce_build into OUT_DIR, and a tests file mounts
+// import, are generated in-process by sce_gen_commands into OUT_DIR, and a tests file mounts
 // them through `machines.rs`, which this script writes. Nothing generated is
 // committed, so there is no tree to regenerate or to drift.
 //
@@ -35,9 +35,9 @@
 
 use std::path::Path;
 
-use sce_build::generator::Language;
-use sce_build::mesh::deploy::PlatformClass;
-use sce_build::{compile_forge_with_imports, DocumentLabel, ForgeCompileOptions};
+use sce_gen_commands::generator::Language;
+use sce_gen_commands::mesh::deploy::PlatformClass;
+use sce_gen_commands::{compile_forge_with_imports, DocumentLabel, ForgeCompileOptions};
 
 /// The shared to-do list, which the builds with other bounds are of.
 const TODO_PEER: &str = "../../../sce-build/tests/fixtures/static_datamodel/todo_peer.scxml";
@@ -209,7 +209,7 @@ const FORGE: &[&str] = &[
 fn main() {
     // The library goes as deep as a document asks of it, and the thread of a
     // script's `main` has what its platform gives a program.
-    sce_build::stack::run(script);
+    sce_gen_commands::stack::run(script);
 }
 
 fn script() {
@@ -233,10 +233,10 @@ fn script() {
     for seam in SIMULATED {
         generate_simulated_world(seam, Path::new(&out_dir));
     }
-    sce_build::compile_scxml_for_class(STATECHARTS, PlatformClass::Ap);
+    sce_gen_commands::compile_scxml_for_class(STATECHARTS, PlatformClass::Ap);
     for (document, types) in KIT_SERVED {
         let types: Vec<String> = types.iter().map(|served| served.to_string()).collect();
-        sce_build::compile_scxml_with_host_processors(&[*document], &[], &types);
+        sce_gen_commands::compile_scxml_with_host_processors(&[*document], &[], &types);
     }
 
     // The to-do list again, built with its bounds moved (`sce:limit`), each build in a
@@ -244,11 +244,11 @@ fn script() {
     // algorithms it calls are siblings of one another, and the build that is given other
     // numbers is another set of them, not the same one.
     for (tier, limits) in TIERS {
-        let given = sce_build::limits::Limits::parse(
+        let given = sce_gen_commands::limits::Limits::parse(
             limits.iter().map(|(name, value)| format!("{name}={value}")),
         )
         .unwrap_or_else(|e| panic!("the limits of {tier}: {e}"));
-        let _scope = sce_build::limits::scope(&given);
+        let _scope = sce_gen_commands::limits::scope(&given);
         let tier_dir = Path::new(&out_dir).join(tier);
         std::fs::create_dir_all(&tier_dir).expect("a directory for the build");
         let documents: Vec<&str> = FORGE
@@ -260,9 +260,18 @@ fn script() {
         // `compile_scxml_for_class` writes where `OUT_DIR` says; this script is the only thing that
         // reads it from here on.
         std::env::set_var("OUT_DIR", &tier_dir);
-        sce_build::compile_scxml_for_class(&[TODO_PEER], PlatformClass::Ap);
+        sce_gen_commands::compile_scxml_for_class(&[TODO_PEER], PlatformClass::Ap);
         std::env::set_var("OUT_DIR", &out_dir);
     }
+
+    // The name of the generator these machines are of, which a test reads when it runs
+    // (tests/common/kotlin.rs): a constant of it would compile every test again for each line
+    // of the generator, whatever the line changes in what is generated.
+    std::fs::write(
+        Path::new(&out_dir).join("generator.txt"),
+        sce_gen_commands::GENERATOR_SOURCE_DIGEST,
+    )
+    .expect("write generator.txt");
 
     let mut mounted = mount(Path::new(&out_dir), "");
     for (tier, _) in TIERS {
@@ -307,10 +316,10 @@ fn generate_simulated_world(document: &str, out_dir: &Path) {
         .file_stem()
         .and_then(|stem| stem.to_str())
         .expect("a document has a name");
-    let code = sce_build::seam_sim_world_file(path, &[], &ForgeCompileOptions::default())
+    let code = sce_gen_commands::seam_sim_world_file(path, &[], &ForgeCompileOptions::default())
         .unwrap_or_else(|e| panic!("the simulated world of {document}: {e}"))
         .unwrap_or_else(|| panic!("{document} is no seam"));
-    let target = out_dir.join(sce_build::seam_sim_world_name(name));
+    let target = out_dir.join(sce_gen_commands::seam_sim_world_name(name));
     std::fs::write(&target, code).unwrap_or_else(|e| panic!("write {}: {e}", target.display()));
 }
 

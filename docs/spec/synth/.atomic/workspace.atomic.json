@@ -5274,10 +5274,6 @@
           "kind": "references"
         },
         {
-          "file": "backends/rust/forge-conformance/tests/forge_queue.rs",
-          "kind": "references"
-        },
-        {
           "file": "scripts/gates/forge-rust.sh",
           "kind": "references"
         },
@@ -5784,6 +5780,10 @@
         {
           "file": "sce-build/crates/commands/src/cli/mod.rs",
           "kind": "references"
+        },
+        {
+          "file": "backends/rust/generator-judged/tests/judged/forge_queue.rs",
+          "kind": "references"
         }
       ]
     },
@@ -6054,10 +6054,6 @@
           "kind": "references"
         },
         {
-          "file": "backends/rust/forge-conformance/tests/forge_broadcast_log.rs",
-          "kind": "references"
-        },
-        {
           "file": "backends/rust/forge-conformance/tests/forge_broadcast_log_generated.rs",
           "kind": "references"
         },
@@ -6111,6 +6107,10 @@
         },
         {
           "file": "sce-build/crates/commands/src/cli/mod.rs",
+          "kind": "references"
+        },
+        {
+          "file": "backends/rust/generator-judged/tests/judged/forge_broadcast_log.rs",
           "kind": "references"
         }
       ]
@@ -10988,6 +10988,18 @@
       "target_kind": "section",
       "target_id": "synth-6.2.6",
       "reason": "The commands that generate moved into the package sce-gen-commands with the file (docs/adr/0245)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-P",
+      "reason": "The test moved into the package sce-rust-generator-judged (docs/adr/0245)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-S",
+      "reason": "The test moved into the package sce-rust-generator-judged (docs/adr/0245)"
     }
   ],
   "frames": {},

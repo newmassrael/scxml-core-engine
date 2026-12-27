@@ -2,18 +2,18 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 //
 // The build computes, by one recursion over a type, how long the deterministic CBOR of the type's
-// largest value is (`sce_build::forge::value_type::cbor_max_len`, docs/adr/0086 section 2.1); the
+// largest value is (`sce_gen_emit::forge::value_type::cbor_max_len`, docs/adr/0086 section 2.1); the
 // trust layer writes that CBOR (`sce_rust_trust::cbor`, section 9). The ADR holds the two to one
 // number (section 2.3: a size is tight, not only an upper bound): this test writes the largest value
 // of every type the conformance fixtures of section 14.1 declare, and of the records they make,
 // through the encoder, and holds its length to the build's size.
 //
-// It lives in this crate because this crate reads both: the types through `sce-build`, which reads
+// It lives in this crate because this crate reads both: the types through the generator, which reads
 // and sizes them as every generator does, and the encoder through `sce-rust-trust`. Each type is
 // mirrored into the descriptor a Rust schema unit declares as its `TYPE` (section 9.4).
 
-use sce_build::forge::model::SceType;
-use sce_build::forge::value_type::{
+use sce_gen_emit::forge::model::SceType;
+use sce_gen_emit::forge::value_type::{
     cbor_max_len, ScopedEnum, ScopedRecord, ScopedVariant, TypeScope, ValueType as BuildType,
     WrittenType,
 };

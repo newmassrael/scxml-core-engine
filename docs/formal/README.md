@@ -261,7 +261,7 @@ observer calls no host: an `<sce:action>` of one is refused.
   judges each such run to be the scenario's, step for step, the configurations as sets. Every lane replays the
   fixture's scenarios, each with the fixture's machine generated in its test tree and its trace port on (D8), and
   `sce-build/tests/a_scenario_is_the_run_of_every_lane.rs` holds each lane's runs to them without TLC:
-  Rust (`backends/rust/tests/tests/a_scenario_of_the_turnstile_is_its_run.rs`), C11
+  Rust (`backends/rust/generator-judged/tests/judged/a_scenario_of_the_turnstile_is_its_run.rs`), C11
   (`backends/c/tests/integration/test_a_scenario_of_the_turnstile_is_its_run.c`), C++
   (`tests/w3c/run_traces/AScenarioOfTheTurnstileIsItsRunTest.cpp`), Go
   (`backends/go/tests/run_trace/a_scenario_of_the_turnstile_is_its_run_test.go`), Kotlin

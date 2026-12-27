@@ -442,7 +442,7 @@ Each step lands with a test that fails without it.
    `by`.
 4. The model's page (D9), with ADR 0151 step 4.
 5. On Rust, after ADR 0151 step 5: the arrangement as an ordered, counted index with its T2 contracts, and the read:
-   `backends/rust/forge-conformance/tests/forge_view_pages.rs`, `a_page_read_costs_its_rows_not_the_tables` (the
+   `backends/rust/generator-judged/tests/judged/forge_view_pages.rs`, `a_page_read_costs_its_rows_not_the_tables` (the
    `ViewWork` of one read equal with 10 000 and with 20 000 rows of other bindings) and
    `a_maintained_page_equals_its_reference_after_every_change`.
 6. The machine, after ADR 0151 step 6: `.page`, `view_<name>` with its arguments, `readable:`, `read_hold_ms`, and

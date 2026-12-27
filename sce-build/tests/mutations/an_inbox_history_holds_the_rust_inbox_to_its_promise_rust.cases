@@ -22,9 +22,9 @@
 # Anchors are literal slices of the source; an edit that moves one is reported
 # INCONCLUSIVE with the anchor quoted, never as a pass.
 
-mutation_tests -p sce-rust-tests --test an_inbox_history_of_every_run_is_linearizable_to_its_promise
+mutation_tests -p sce-rust-generator-judged --test judged an_inbox_history_of_every_run_is_linearizable_to_its_promise
 mutation_targets backends/rust/runtime/src/engine.rs
-mutation_oracles backends/rust/tests/tests/an_inbox_history_of_every_run_is_linearizable_to_its_promise.rs
+mutation_oracles backends/rust/generator-judged/tests/judged/an_inbox_history_of_every_run_is_linearizable_to_its_promise.rs
 
 # ── Arrival order: the drain before an event of the owner's own ────
 

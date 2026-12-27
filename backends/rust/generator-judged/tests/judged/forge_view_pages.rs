@@ -4,7 +4,7 @@
 //! The pages of a maintained view, compiled and run (docs/adr/0194, step 5 of its
 //! order of work, D4, D5 and D9).
 //!
-//! `build.rs` Step 11 generates the views of `sce-build/tests/fixtures/view/` that
+//! `build.rs` generates the views of `sce-build/tests/fixtures/view/` that
 //! are read by pages. After every change of a table the circuit answers a read of a
 //! page with the bytes of the page `sce-view-reference` answers from the whole
 //! tables, by the query with the values in place, which keeps no arrangement.
@@ -23,123 +23,35 @@
 //!   after is a client's, and is only a place in the order.
 //! - `a_page_read_costs_its_rows_not_the_tables`: the work of a read is the same at
 //!   ten and at twenty thousand events, and so is the work of one change.
-#![cfg(feature = "alloc")]
-
-mod view_modules {
-    #[allow(clippy::all, unused_imports, dead_code)]
-    pub mod event {
-        include!(concat!(env!("OUT_DIR"), "/view/event.rs"));
-    }
-    #[allow(clippy::all, unused_imports, dead_code)]
-    pub mod event_line {
-        include!(concat!(env!("OUT_DIR"), "/view/event_line.rs"));
-    }
-    #[allow(clippy::all, unused_imports, dead_code)]
-    pub mod event_after {
-        include!(concat!(env!("OUT_DIR"), "/view/event_after.rs"));
-    }
-    #[allow(clippy::all, unused_imports, dead_code)]
-    pub mod event_page {
-        include!(concat!(env!("OUT_DIR"), "/view/event_page.rs"));
-    }
-    #[allow(clippy::all, unused_imports, dead_code)]
-    pub mod event_entry {
-        include!(concat!(env!("OUT_DIR"), "/view/event_entry.rs"));
-    }
-    #[allow(clippy::all, unused_imports, dead_code)]
-    pub mod event_entry_after {
-        include!(concat!(env!("OUT_DIR"), "/view/event_entry_after.rs"));
-    }
-    #[allow(clippy::all, unused_imports, dead_code)]
-    pub mod event_entry_page {
-        include!(concat!(env!("OUT_DIR"), "/view/event_entry_page.rs"));
-    }
-    #[allow(clippy::all, unused_imports, dead_code)]
-    pub mod name_count {
-        include!(concat!(env!("OUT_DIR"), "/view/name_count.rs"));
-    }
-    #[allow(clippy::all, unused_imports, dead_code)]
-    pub mod name_count_after {
-        include!(concat!(env!("OUT_DIR"), "/view/name_count_after.rs"));
-    }
-    #[allow(clippy::all, unused_imports, dead_code)]
-    pub mod name_count_page {
-        include!(concat!(env!("OUT_DIR"), "/view/name_count_page.rs"));
-    }
-    #[allow(clippy::all, unused_imports, dead_code)]
-    pub mod task {
-        include!(concat!(env!("OUT_DIR"), "/view/task.rs"));
-    }
-    #[allow(clippy::all, unused_imports, dead_code)]
-    pub mod tuple {
-        include!(concat!(env!("OUT_DIR"), "/view/tuple.rs"));
-    }
-    #[allow(clippy::all, unused_imports, dead_code)]
-    pub mod access {
-        include!(concat!(env!("OUT_DIR"), "/view/access.rs"));
-    }
-    #[allow(clippy::all, unused_imports, dead_code)]
-    pub mod task_due {
-        include!(concat!(env!("OUT_DIR"), "/view/task_due.rs"));
-    }
-    #[allow(clippy::all, unused_imports, dead_code)]
-    pub mod task_due_after {
-        include!(concat!(env!("OUT_DIR"), "/view/task_due_after.rs"));
-    }
-    #[allow(clippy::all, unused_imports, dead_code)]
-    pub mod task_due_page {
-        include!(concat!(env!("OUT_DIR"), "/view/task_due_page.rs"));
-    }
-    #[allow(clippy::all, unused_imports, dead_code)]
-    pub mod resource_events {
-        include!(concat!(env!("OUT_DIR"), "/view/resource_events.rs"));
-    }
-    #[allow(clippy::all, unused_imports, dead_code)]
-    pub mod resource_log {
-        include!(concat!(env!("OUT_DIR"), "/view/resource_log.rs"));
-    }
-    #[allow(clippy::all, unused_imports, dead_code)]
-    pub mod resource_names {
-        include!(concat!(env!("OUT_DIR"), "/view/resource_names.rs"));
-    }
-    #[allow(clippy::all, unused_imports, dead_code)]
-    pub mod latest_events {
-        include!(concat!(env!("OUT_DIR"), "/view/latest_events.rs"));
-    }
-    #[allow(clippy::all, unused_imports, dead_code)]
-    pub mod project_tasks {
-        include!(concat!(env!("OUT_DIR"), "/view/project_tasks.rs"));
-    }
-}
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use sce_build::forge::parser::parse_forge_with_imports;
-use sce_build::forge::view;
-use sce_build::DocumentLabel;
 use sce_forge_runtime::view_maintenance::ViewWork;
+use sce_gen_emit::forge::parser::parse_forge_with_imports;
+use sce_gen_emit::forge::view;
+use sce_gen_emit::DocumentLabel;
 use sce_portable_bytes::{Heap, SceString};
 use sce_view_reference::types::encode;
 use sce_view_reference::{evaluate, evaluate_page, Input, PageRead, Plan, Value};
 use serde_json::Value as Json;
 
-use view_modules::event::EventPayload;
-use view_modules::event_after::EventAfterPayload;
-use view_modules::event_entry_after::EventEntryAfterPayload;
-use view_modules::event_entry_page::EventEntryPagePayload;
-use view_modules::event_page::EventPagePayload;
-use view_modules::latest_events::LatestEvents;
-use view_modules::name_count_after::NameCountAfterPayload;
-use view_modules::name_count_page::NameCountPagePayload;
-use view_modules::project_tasks::{ProjectTasks, ProjectTasksParams};
-use view_modules::resource_events::{ResourceEvents, ResourceEventsParams};
-use view_modules::resource_log::{ResourceLog, ResourceLogParams};
-use view_modules::resource_names::{ResourceNames, ResourceNamesParams};
-use view_modules::task::TaskPayload;
-use view_modules::task_due_after::TaskDueAfterPayload;
-use view_modules::task_due_page::TaskDuePagePayload;
-use view_modules::tuple::TuplePayload;
+use crate::view_modules::event::EventPayload;
+use crate::view_modules::event_after::EventAfterPayload;
+use crate::view_modules::event_entry_after::EventEntryAfterPayload;
+use crate::view_modules::event_entry_page::EventEntryPagePayload;
+use crate::view_modules::event_page::EventPagePayload;
+use crate::view_modules::latest_events::LatestEvents;
+use crate::view_modules::name_count_after::NameCountAfterPayload;
+use crate::view_modules::name_count_page::NameCountPagePayload;
+use crate::view_modules::project_tasks::{ProjectTasks, ProjectTasksParams};
+use crate::view_modules::resource_events::{ResourceEvents, ResourceEventsParams};
+use crate::view_modules::resource_log::{ResourceLog, ResourceLogParams};
+use crate::view_modules::resource_names::{ResourceNames, ResourceNamesParams};
+use crate::view_modules::task::TaskPayload;
+use crate::view_modules::task_due_after::TaskDueAfterPayload;
+use crate::view_modules::task_due_page::TaskDuePagePayload;
+use crate::view_modules::tuple::TuplePayload;
 
 /// The seeds the random changes are drawn from, recorded so that a failure is the
 /// same failure when it is run again.

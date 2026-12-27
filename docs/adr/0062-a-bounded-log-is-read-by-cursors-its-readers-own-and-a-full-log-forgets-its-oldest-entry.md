@@ -461,7 +461,7 @@ the removal of its row from the accepted gaps of `a_backend_holds_what_the_other
   stored relaxed and the reload of `head` after a mismatch loaded relaxed, are not observable: the words of an entry reach a
   reader through `head`, and the value a reload needs is ordered by the stamp the reader just saw, so the casefile no longer
   claims them and says why where they stood. The code keeps both orders.
-- **Real threads, judged.** `backends/rust/forge-conformance/tests/forge_broadcast_log.rs` runs one publisher and one or
+- **Real threads, judged.** `backends/rust/generator-judged/tests/judged/forge_broadcast_log.rs` runs one publisher and one or
   two readers on threads over logs of two to four slots, readers opened at the oldest, at the head and at the first
   entry, eight recordings a shape, and judges each recording in process and again, as files, by `sce-codegen
   check-broadcast-history` (five files, 61 to 98 operations each, all linearizable). `scripts/gates/forge-rust.sh` runs

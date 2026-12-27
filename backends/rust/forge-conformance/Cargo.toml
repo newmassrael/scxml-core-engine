@@ -5,7 +5,7 @@
 name = "sce-forge-conformance"
 version.workspace = true
 edition.workspace = true
-# What `sce-build`, which it builds with, declares.
+# What `sce-gen-commands`, which it builds with, declares.
 rust-version = "1.88"
 license.workspace = true
 repository.workspace = true
@@ -23,10 +23,8 @@ path = "src/lib.rs"
 # catalog holds procedure fixtures that need the runtime's procedure module.
 # Off by default so a workspace build compiles these targets the way it did
 # while they lived in the runtime — `cargo test -p sce-forge-conformance
-# --features alloc` runs them, and so does the forge-rust gate. It turns on the
-# runtime's `view-maintenance` too: the circuits `tests/forge_view.rs` holds to
-# the reference evaluator are printed over those operators (docs/adr/0151, D4).
-alloc = ["sce-forge-runtime/alloc", "sce-forge-runtime/view-maintenance", "sce-portable-bytes/alloc"]
+# --features alloc` runs them, and so does the forge-rust gate.
+alloc = ["sce-forge-runtime/alloc", "sce-portable-bytes/alloc"]
 # The build feature the second arm of `fixtures/codec_feature_gated_arm.scxml`
 # is compiled under (docs/adr/0072), and the sliced arm of
 # `fixtures/codec_feature_gated_zbuf.scxml` (docs/adr/0201), on by default as a
@@ -68,20 +66,17 @@ record-stack-bounds = []
 # The generator runs here at build time, in-process, to write the fixtures and
 # the harness into OUT_DIR. See build.rs.
 [build-dependencies]
-sce-build = { path = "../../../sce-build" }
+sce-gen-commands = { path = "../../../sce-build/crates/commands" }
 
 [dev-dependencies]
 # The runtime every generated fixture and every test here is compiled
 # against; the library holds nothing that names it. `std` gives the locked ring
 # its lock (docs/adr/0157, D3), which a generated queue that evicts names.
 sce-forge-runtime = { path = "../forge-runtime", default-features = false, features = ["std"] }
-# The bounded types the hand-written tests build values with (`forge_view`).
+# The bounded types the hand-written tests build values with (`forge_buffer_pool`).
 # Generated code names them through the runtime's `portable` re-export
 # (docs/adr/0053, amendment of 2026-12-07); the tests name the crate.
 sce-portable-bytes = { path = "../portable-bytes", default-features = false }
-# The queue history checker (`sce_build::queue_history`), which the queue arm's
-# tests judge their recorded runs with.
-sce-build = { path = "../../../sce-build" }
 # The `Link` trait a generated link wraps a driver of (`forge_link_events.rs`).
 sce-link-runtime = { path = "../link-runtime" }
 # `float_roundtrip` makes a JSON real parse to the nearest double. serde_json's
@@ -100,9 +95,6 @@ serde_json = { version = "1", features = ["float_roundtrip"] }
 # link instances and the dials it serves (`link_table`), which
 # `tests/forge_link_dials.rs` drives as the machine's host (docs/adr/0111, D1).
 sce-rust-runtime = { path = "../runtime", default-features = false, features = ["record-cbor", "std", "trace-port"] }
-# The reference evaluator of a view (docs/adr/0151, D11), which
-# `tests/forge_view.rs` holds the value of each maintained circuit to.
-sce-view-reference = { path = "../view-reference" }
 
 [[test]]
 name = "numerical_conformance"

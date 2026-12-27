@@ -5,7 +5,7 @@
 name = "sce-feature-conformance"
 version.workspace = true
 edition.workspace = true
-# What `sce-build`, which it builds with, declares.
+# What `sce-gen-emit`, which it builds with, declares.
 rust-version = "1.88"
 license.workspace = true
 repository.workspace = true
@@ -34,7 +34,7 @@ sce-rust-runtime = { path = "../runtime", default-features = false, features = [
 # The generator runs here at build time, in-process, once for the machine of
 # every build and once for each variant alone. See build.rs.
 [build-dependencies]
-sce-build = { path = "../../../sce-build" }
+sce-gen-emit = { path = "../../../sce-build/crates/emit" }
 
 [lints]
 workspace = true

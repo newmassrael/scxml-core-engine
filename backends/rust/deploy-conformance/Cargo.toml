@@ -5,7 +5,7 @@
 name = "sce-deploy-conformance"
 version.workspace = true
 edition.workspace = true
-# What `sce-build`, which it builds with, declares.
+# What `sce-gen-emit`, which it builds with, declares.
 rust-version = "1.88"
 license.workspace = true
 repository.workspace = true
@@ -32,7 +32,7 @@ serde_json = "1"
 # The generator runs here at build time, in-process, to write the artifacts into
 # OUT_DIR. See build.rs.
 [build-dependencies]
-sce-build = { path = "../../../sce-build" }
+sce-gen-emit = { path = "../../../sce-build/crates/emit" }
 
 [lints]
 workspace = true

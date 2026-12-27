@@ -6236,7 +6236,8 @@ def generator_builds(repo_root: Path) -> set[str]:
     """The shared builds (`BUILT_INPUTS`) that compile the generator crate,
     whose build script embeds the schemas a run of the generator reads."""
     return {name for name, (_, crates, _) in BUILT_INPUTS.items()
-            if "sce-build" in cargo_build_closure(repo_root, crates)}
+            if trigger_globs.reaches_the_generators_core(
+                cargo_build_closure(repo_root, crates))}
 
 
 def runs_the_generator(repo_root: Path, slug: str, table=None,
@@ -9712,7 +9713,8 @@ def builds_the_generator(repo_root: Path, run: str, tracked, packages) -> bool:
                 continue
             crates = [crate] + cargo_path_deps(repo_root, crate) \
                 + cargo_dev_path_deps(repo_root, crate)
-            if "sce-build" in cargo_build_closure(repo_root, crates):
+            if trigger_globs.reaches_the_generators_core(
+                    cargo_build_closure(repo_root, crates)):
                 return True
     return False
 
@@ -16985,12 +16987,11 @@ def self_test(repo_root: Path) -> int:
     if with_script != ["./", "backends/", "backends/rust/",
                        "backends/rust/mesh/**", "stdlib/mesh/**",
                        "stdlib/rate/**", "backends/rust/runtime-digest/**",
-                       "sce-build/**", "sce-build/",
+                       "sce-build/",
                        "sce-build/crates/", "sce-build/crates/commands/**",
-                       "sce-build/crates/emit/**",
-                       "sce-build/crates/formal/**", "sce-build/src/**"]:
+                       "sce-build/crates/emit/**", "sce-build/src/**"]:
         failures.append(f"cargo-reads: a build from outside the workspace of a "
-                        f"crate whose build script compiles sce-build was read "
+                        f"crate whose build script links what generates was read "
                         f"as reading {with_script[:12]} beside what it compiles, "
                         f"not that crate, the digest of the runtime it links and "
                         f"those of the generator whole, each directory above them "
@@ -17478,8 +17479,8 @@ def self_test(repo_root: Path) -> int:
             (in_order.format(first=of_a_build, features="cli").replace(
                 "--workspace --test", "-p sce-feature-conformance --test"),
              "of named test targets alone"),
-            (in_order.format(first="forge_queue", features="cli"),
-             "for the test target forge_queue of backends/rust/forge-conformance, "
+            (in_order.format(first="judged", features="cli"),
+             "for the test target judged of backends/rust/generator-judged, "
              "beside the build"),
             (in_order.format(first="tree_wide", features="cli"),
              "for the test target tree_wide of sce-build, beside the build"),

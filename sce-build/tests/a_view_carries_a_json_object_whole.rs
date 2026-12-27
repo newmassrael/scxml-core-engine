@@ -9,7 +9,7 @@
 //! the canonical text of the object, whatever text its table spelled it by.
 //!
 //! The maintained circuit is held to the reference evaluator by
-//! `backends/rust/forge-conformance/tests/forge_view_json_object.rs`.
+//! `backends/rust/generator-judged/tests/judged/forge_view_json_object.rs`.
 
 use std::path::{Path, PathBuf};
 

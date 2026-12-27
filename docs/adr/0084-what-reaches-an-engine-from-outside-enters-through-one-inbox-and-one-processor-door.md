@@ -565,7 +565,7 @@ the Rust `std` profile's; what a post is answered does not change on any runtime
    inbox. The engine's drop of its inbox drops the inbox's two fields and reaches no tree.
 
 What a tree of more than one session does is D2 as amended at step 10, unchanged. ADR 0147's history test
-(`backends/rust/tests/tests/an_inbox_history_of_every_run_is_linearizable_to_its_promise.rs`) runs a tree of two
+(`backends/rust/generator-judged/tests/judged/an_inbox_history_of_every_run_is_linearizable_to_its_promise.rs`) runs a tree of two
 sessions, whose directory opens when the root hands its tree to the child, before either runs and before any post, so
 it holds what `docs/formal/EngineInbox.tla` assumes of `directory`: it starts as both sessions, a session leaves it
 when its run ends (`Engine::leave_tree_inboxes`), and a post through it naming a session it does not hold, ended or

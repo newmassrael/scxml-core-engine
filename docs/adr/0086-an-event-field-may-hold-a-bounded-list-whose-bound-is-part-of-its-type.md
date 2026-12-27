@@ -2066,7 +2066,7 @@ Each step lands with a test that fails without it.
    `sce-build/tests/queue_kind.rs` refuses `<sce:segmented>`, `grown` on an `mcu` machine, `grown` with an
    interrupt-handler side and `grown` at `lock-free` for a `shared` queue, and accepts the two grown documents; the
    contract scenarios (`tests/forge/conformance/queue_contract.json`) run on fixed, lent and grown storage
-   (`backends/rust/forge-conformance/tests/forge_queue.rs`), one of them filling a grown queue to `c`, refused at
+   (`backends/rust/generator-judged/tests/judged/forge_queue.rs`), one of them filling a grown queue to `c`, refused at
    `c` exactly, drained, and filled again (red where a grown queue takes one past `c`); the history checker judges the
    stress runs of a grown locked ring.
 5. **The intrusive bound** (16.5, item 7): the attribute, its reader, the constructors that answer, and the refusal

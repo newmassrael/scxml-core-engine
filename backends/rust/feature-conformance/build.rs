@@ -36,10 +36,10 @@
 
 use std::path::{Path, PathBuf};
 
-use sce_build::generator::Language;
-use sce_build::parser::SCXMLParser;
-use sce_build::variant_lift::Variants;
-use sce_build::{analyzer, CompileError, ModelEmitOptions};
+use sce_gen_emit::generator::Language;
+use sce_gen_emit::parser::SCXMLParser;
+use sce_gen_emit::variant_lift::Variants;
+use sce_gen_emit::{analyzer, CompileError, ModelEmitOptions};
 
 /// The feature sets the crate is built under, each with the module its variant
 /// is generated into.
@@ -55,7 +55,7 @@ const FEATURE_SETS: &[(&str, &[&str])] = &[
 fn main() {
     // The library goes as deep as a document asks of it, and the thread of a
     // script's `main` has what its platform gives a program.
-    sce_build::stack::run(script);
+    sce_gen_emit::stack::run(script);
 }
 
 fn script() {
@@ -80,12 +80,6 @@ fn script() {
     println!("cargo:rerun-if-changed=Cargo.toml");
     println!("cargo:rerun-if-changed={}", product_line.display());
     println!("cargo:rerun-if-changed={}", templates.display());
-    for generator in ["../../../sce-build/src", "../../../sce-build/crates"] {
-        println!(
-            "cargo:rerun-if-changed={}",
-            manifest_dir.join(generator).display()
-        );
-    }
 
     check_manifest(&manifest_dir.join("Cargo.toml"), document);
 
@@ -232,7 +226,7 @@ fn generate(
         )
         .unwrap_or_else(|e| panic!("derive the variants of {document}: {e:?}")),
     };
-    let output = sce_build::emit_model_artifacts(
+    let output = sce_gen_emit::emit_model_artifacts(
         &model,
         template_dir,
         stem,

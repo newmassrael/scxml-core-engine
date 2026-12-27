@@ -4,11 +4,10 @@
 //! The maintained circuit of a view, held to the reference evaluator
 //! (docs/adr/0151, step 5 of its order of work, D4 and D11).
 //!
-//! `build.rs` Step 11 generates the views with no viewer of
-//! `sce-build/tests/fixtures/view/`, and the records they read and write, into
-//! sibling modules; each test here changes the tables a row at a time, gives
-//! each change to the circuit, and compares the value the circuit keeps with
-//! the value `sce-view-reference` computes from the whole tables, byte for byte
+//! `build.rs` generates the views of `sce-build/tests/fixtures/view/`, and the
+//! records they read and write, into sibling modules; each test here changes the
+//! tables a row at a time, gives each change to the circuit, and compares the
+//! value the circuit keeps with the value `sce-view-reference` computes from the whole tables, byte for byte
 //! in the one deterministic form of a value (D7). The changes are drawn from
 //! recorded seeds, so a failure is replayed by running the test again.
 //!
@@ -36,97 +35,32 @@
 //!   of one deleted membership is the same beside a second, unrelated tree of
 //!   ten thousand tuples (D4, D5, step 8).
 //!
-//! Gated on `alloc`, which turns on the runtime's `view-maintenance`: the
-//! circuit's operators are compiled under it, and keep their state on the heap.
-#![cfg(feature = "alloc")]
-
-mod view_modules {
-    // The generated modules open with `#![allow(...)]`, which `build.rs` strips
-    // because an inner attribute cannot sit at an `include!` point; each module
-    // carries them as outer attributes. `dead_code` is added: a generated
-    // module's items are its public contract, unused only because this test
-    // includes it into a private module.
-    #[allow(clippy::all, unused_imports, dead_code)]
-    pub mod task {
-        include!(concat!(env!("OUT_DIR"), "/view/task.rs"));
-    }
-    #[allow(clippy::all, unused_imports, dead_code)]
-    pub mod project {
-        include!(concat!(env!("OUT_DIR"), "/view/project.rs"));
-    }
-    #[allow(clippy::all, unused_imports, dead_code)]
-    pub mod person {
-        include!(concat!(env!("OUT_DIR"), "/view/person.rs"));
-    }
-    #[allow(clippy::all, unused_imports, dead_code)]
-    pub mod task_line {
-        include!(concat!(env!("OUT_DIR"), "/view/task_line.rs"));
-    }
-    #[allow(clippy::all, unused_imports, dead_code)]
-    pub mod task_lines {
-        include!(concat!(env!("OUT_DIR"), "/view/task_lines.rs"));
-    }
-    #[allow(clippy::all, unused_imports, dead_code)]
-    pub mod board_row {
-        include!(concat!(env!("OUT_DIR"), "/view/board_row.rs"));
-    }
-    #[allow(clippy::all, unused_imports, dead_code)]
-    pub mod hours_row {
-        include!(concat!(env!("OUT_DIR"), "/view/hours_row.rs"));
-    }
-    #[allow(clippy::all, unused_imports, dead_code)]
-    pub mod task_due {
-        include!(concat!(env!("OUT_DIR"), "/view/task_due.rs"));
-    }
-    #[allow(clippy::all, unused_imports, dead_code)]
-    pub mod open_board {
-        include!(concat!(env!("OUT_DIR"), "/view/open_board.rs"));
-    }
-    #[allow(clippy::all, unused_imports, dead_code)]
-    pub mod floating_hours {
-        include!(concat!(env!("OUT_DIR"), "/view/floating_hours.rs"));
-    }
-    #[allow(clippy::all, unused_imports, dead_code)]
-    pub mod top_tasks {
-        include!(concat!(env!("OUT_DIR"), "/view/top_tasks.rs"));
-    }
-    #[allow(clippy::all, unused_imports, dead_code)]
-    pub mod tuple {
-        include!(concat!(env!("OUT_DIR"), "/view/tuple.rs"));
-    }
-    #[allow(clippy::all, unused_imports, dead_code)]
-    pub mod access {
-        include!(concat!(env!("OUT_DIR"), "/view/access.rs"));
-    }
-    #[allow(clippy::all, unused_imports, dead_code)]
-    pub mod board {
-        include!(concat!(env!("OUT_DIR"), "/view/board.rs"));
-    }
-}
+//! The circuit's operators are the runtime's `view-maintenance`, and keep their
+//! state on the heap.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use sce_build::forge::parser::parse_forge_with_imports;
-use sce_build::forge::view;
-use sce_build::DocumentLabel;
 use sce_forge_runtime::view_maintenance::{Atom, Updates, ViewWork};
+use sce_gen_emit::forge::parser::parse_forge_with_imports;
+use sce_gen_emit::forge::view;
+use sce_gen_emit::DocumentLabel;
 use sce_portable_bytes::{Heap, SceString};
 use sce_view_reference::{evaluate, Input, Plan, Value};
 
-use view_modules::access::Access;
-use view_modules::board::{Board as LiftedBoard, BoardValue};
-use view_modules::board_row::BoardRowPayload;
-use view_modules::floating_hours::{FloatingHours, FloatingHoursValue};
-use view_modules::hours_row::HoursRowPayload;
-use view_modules::open_board::{OpenBoard, OpenBoardValue};
-use view_modules::person::PersonPayload;
-use view_modules::project::ProjectPayload;
-use view_modules::task::TaskPayload;
-use view_modules::task_due::TaskDuePayload;
-use view_modules::task_line::TaskLinePayload;
-use view_modules::top_tasks::{TopTasks, TopTasksValue};
-use view_modules::tuple::TuplePayload;
+use crate::view_modules::access::Access;
+use crate::view_modules::board::{Board as LiftedBoard, BoardValue};
+use crate::view_modules::board_row::BoardRowPayload;
+use crate::view_modules::floating_hours::{FloatingHours, FloatingHoursValue};
+use crate::view_modules::hours_row::HoursRowPayload;
+use crate::view_modules::open_board::{OpenBoard, OpenBoardValue};
+use crate::view_modules::person::PersonPayload;
+use crate::view_modules::project::ProjectPayload;
+use crate::view_modules::task::TaskPayload;
+use crate::view_modules::task_due::TaskDuePayload;
+use crate::view_modules::task_line::TaskLinePayload;
+use crate::view_modules::top_tasks::{TopTasks, TopTasksValue};
+use crate::view_modules::tuple::TuplePayload;
 
 /// The seeds the random changes are drawn from, recorded so that a failure is
 /// the same failure when it is run again.

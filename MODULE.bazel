@@ -83,6 +83,7 @@ crate.from_cargo(
         "//:backends/rust/feature-conformance/Cargo.toml",
         "//:backends/rust/forge-conformance/Cargo.toml",
         "//backends/rust/forge-runtime:Cargo.toml",
+        "//:backends/rust/generator-judged/Cargo.toml",
         "//:backends/rust/host-features/Cargo.toml",
         "//:backends/rust/host-http/Cargo.toml",
         "//backends/rust/json-text:Cargo.toml",

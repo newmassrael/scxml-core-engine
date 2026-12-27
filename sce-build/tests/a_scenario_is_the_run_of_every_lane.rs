@@ -8,7 +8,7 @@
 //! machine the scenario's inputs and records the run its trace port is told
 //! beside it, `<name>.<lane>.json`:
 //!
-//! - `rust`: `backends/rust/tests/tests/a_scenario_of_the_turnstile_is_its_run.rs`
+//! - `rust`: `backends/rust/generator-judged/tests/judged/a_scenario_of_the_turnstile_is_its_run.rs`
 //! - `c11`: `backends/c/tests/integration/test_a_scenario_of_the_turnstile_is_its_run.c`
 //! - `cpp`: `tests/w3c/run_traces/AScenarioOfTheTurnstileIsItsRunTest.cpp`
 //! - `go`: `backends/go/tests/run_trace/a_scenario_of_the_turnstile_is_its_run_test.go`
@@ -94,7 +94,7 @@ fn model_of(model: &sce_build::model::SCXMLModel) -> String {
 }
 
 /// docs/adr/0156, D16: the altered turnstile the Rust lane replays the paths
-/// on (backends/rust/tests/tests/a_scenario_of_the_turnstile_is_its_run.rs) is
+/// on (backends/rust/generator-judged/tests/judged/a_scenario_of_the_turnstile_is_its_run.rs) is
 /// the turnstile with transition 1 of `unlocked` taken out, as the coverage
 /// judge takes it out, so a path that parts there finds that alteration and no
 /// other. Turns red if the fixture and the alteration say different machines.

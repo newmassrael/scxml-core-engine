@@ -5,7 +5,7 @@
 name = "sce-rust-world"
 version.workspace = true
 edition.workspace = true
-# Not the workspace's 1.75: it builds with `sce-build` (1.88), whose
+# Not the workspace's 1.75: it builds with `sce-gen-commands` (1.88), whose
 # `compile_scxml` its build.rs calls. This crate is a test host that nothing
 # ships or links, so it does not hold the floor the runtimes do.
 rust-version = "1.88"
@@ -41,11 +41,11 @@ serde_json = "1"
 # The socket binding's runtime, which `todo_peer_wss` runs on.
 tokio = { version = "1", default-features = false, features = ["net", "rt", "sync", "time", "macros"] }
 
-# What a test reads the network's record back with, and the locator the generated-code
-# harness finds its toolchains with, so that a test that needs the JVM skips or fails by
-# the one convention every such test follows (`SCE_REQUIRE_TOOLS`).
+# The locator the generated-code harness finds its toolchains with, so that a test that needs the
+# JVM skips or fails by the one convention every such test follows (`SCE_REQUIRE_TOOLS`). It names
+# nothing of the generator, so a line of that compiles no test here again.
 [dev-dependencies]
-sce-build = { path = "../../../sce-build" }
+sce-gen-toolchain = { path = "../../../sce-build/crates/toolchain" }
 # The trace port, which tells the test of the simulation host each step a machine
 # took, so it holds the steps to the hosts' conformance kit
 # (a_simulation_host_runs_a_deployment_from_a_seed_or_a_script).
@@ -74,7 +74,7 @@ sha2 = { workspace = true }
 # The machines under `machines/` are generated at build time, in-process, into
 # OUT_DIR (see build.rs); no generated code is committed for this crate.
 [build-dependencies]
-sce-build = { path = "../../../sce-build" }
+sce-gen-commands = { path = "../../../sce-build/crates/commands" }
 
 [lints]
 workspace = true

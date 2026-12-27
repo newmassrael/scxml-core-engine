@@ -267,7 +267,7 @@ fn the_rust_machine_keeps_the_view_by_its_circuit() {
 /// before a write, after it and where the view is built again, crosses into the record
 /// its unit declares, and a row of the view's value crosses back. Red if the machine is
 /// refused, a value is given in the machine's type, or a field of a row is left out.
-/// backends/rust/forge-conformance/tests/forge_view_json_object.rs runs the machine.
+/// backends/rust/generator-judged/tests/judged/forge_view_json_object.rs runs the machine.
 #[test]
 fn the_rust_machine_gives_its_circuit_a_record_that_holds_a_composition_in_its_units_type() {
     let out = tempdir().expect("tempdir");

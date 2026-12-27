@@ -70,7 +70,7 @@ roxmltree = "0.20"
 # The generator, with its commands (`cli`): the build script writes the machines, the tree
 # `specs`, into OUT_DIR as their generator (docs/adr/0097). It declares Rust 1.88.
 [build-dependencies]
-sce-build = { path = "../sce-build", features = ["cli"] }
+sce-gen-commands = { path = "../sce-build/crates/commands", features = ["cli"] }
 
 [dev-dependencies]
 serde_json = "1"

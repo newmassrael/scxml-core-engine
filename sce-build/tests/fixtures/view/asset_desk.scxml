@@ -5,7 +5,7 @@
   (2026-12-27)"; docs/adr/0151, D9). asset.put puts an asset at its owner's key and
   asset.removed takes one out; each then counts in open the assets whose object says
   "state": "open", read by member() from the map, and in shown the rows of the view
-  that say it, read from the view's value. backends/rust/forge-conformance builds it.
+  that say it, read from the view's value. backends/rust/generator-judged runs it.
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        version="1.0" initial="open" datamodel="sce-static" name="asset_desk">

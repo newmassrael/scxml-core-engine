@@ -44,6 +44,8 @@ members = [
     "sce-build-wasm",
     "backends/rust/forge-runtime",
     "backends/rust/forge-conformance",
+    # What the Rust runtimes do, judged by the generator's own checkers.
+    "backends/rust/generator-judged",
     # The reference evaluator of a view (docs/adr/0151, D11), and the viewer's rules it proves T1 of.
     "backends/rust/view-reference",
     # The reference evaluator of a tensor graph (docs/adr/0177, D9): TOSA's integer operators as

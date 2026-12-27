@@ -16,8 +16,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use sce_build::toolchain;
 use sce_forge_runtime::codec::SceCursor;
+use sce_gen_toolchain::toolchain;
 use sce_rust_mesh::generated::envelope::Envelope;
 use sce_rust_runtime::helpers::session_id::{incarnation_text, Incarnation};
 use sce_rust_runtime::saved_state::SavedState;
@@ -105,15 +105,18 @@ pub fn identity(who: &str) -> [String; 4] {
 }
 
 /// The jars of the step server, where they were built from this tree, its machines by the
-/// generator this test is built with; else why there are none. Asked once: the record is held to
-/// every file the server was built from.
+/// generator the machines of this test are of, whose name `build.rs` writes; else why there are
+/// none. Asked once: the record is held to every file the server was built from.
 fn step_server_jars() -> &'static Result<Vec<PathBuf>, String> {
     static JARS: OnceLock<Result<Vec<PathBuf>, String>> = OnceLock::new();
     JARS.get_or_init(|| {
+        let generator = Path::new(env!("OUT_DIR")).join("generator.txt");
+        let generator = std::fs::read_to_string(&generator)
+            .unwrap_or_else(|e| panic!("read {}: {e}", generator.display()));
         kotlin_product::jars(
             &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."),
             MODULE,
-            Some(sce_build::GENERATOR_SOURCE_DIGEST),
+            Some(&generator),
         )
     })
 }

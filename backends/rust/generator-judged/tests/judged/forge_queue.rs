@@ -11,7 +11,7 @@
 //! - **Linearizability.** Real runs of the one-producer, one-consumer queue
 //!   on two threads, and of the SCQ queue with several producers and several
 //!   consumers, record what each participant observed, and
-//!   `sce_build::queue_history::check` judges the record.
+//!   `sce_gen_emit::queue_history::check` judges the record.
 //!
 //! The checker is tested here as well, against histories built by hand,
 //! because a checker that accepted everything would make the second layer
@@ -26,9 +26,6 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use sce_build::queue_history::{
-    check, Call, EmptyPops, History, OnFull, Operation, Outcome, Refusal, Verdict,
-};
 use sce_forge_runtime::queue::allocator::{Progress, SegmentAllocator};
 use sce_forge_runtime::queue::hazard::HazardDomain;
 use sce_forge_runtime::queue::intrusive::{Mpsc, Node};
@@ -41,6 +38,9 @@ use sce_forge_runtime::queue::ring::{
 use sce_forge_runtime::queue::scq::Scq;
 use sce_forge_runtime::queue::spsc::Spsc;
 use sce_forge_runtime::queue::PushError;
+use sce_gen_emit::queue_history::{
+    check, Call, EmptyPops, History, OnFull, Operation, Outcome, Refusal, Verdict,
+};
 use serde_json::Value;
 
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━

@@ -4002,8 +4002,8 @@ name = "sce-browser-node-kit"
 version = "0.1.0"
 dependencies = [
  "base64",
- "sce-build",
  "sce-forge-runtime",
+ "sce-gen-commands",
  "sce-rust-browser-node",
  "sce-rust-crypto",
  "sce-rust-mesh",
@@ -4053,7 +4053,7 @@ dependencies = [
 name = "sce-build-wasm"
 version = "0.1.0"
 dependencies = [
- "sce-build",
+ "sce-gen-commands",
  "serde_json",
  "wasm-bindgen",
 ]
@@ -4074,7 +4074,7 @@ version = "0.1.0"
 name = "sce-deploy-conformance"
 version = "0.1.0"
 dependencies = [
- "sce-build",
+ "sce-gen-emit",
  "sce-link-runtime",
  "serde_json",
  "tokio",
@@ -4095,7 +4095,7 @@ dependencies = [
 name = "sce-feature-conformance"
 version = "0.1.0"
 dependencies = [
- "sce-build",
+ "sce-gen-emit",
  "sce-rust-runtime",
 ]
 
@@ -4103,12 +4103,11 @@ dependencies = [
 name = "sce-forge-conformance"
 version = "0.1.0"
 dependencies = [
- "sce-build",
  "sce-forge-runtime",
+ "sce-gen-commands",
  "sce-link-runtime",
  "sce-portable-bytes",
  "sce-rust-runtime",
- "sce-view-reference",
  "serde_json",
 ]
 
@@ -4370,6 +4369,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "sce-rust-generator-judged"
+version = "0.1.0"
+dependencies = [
+ "sce-forge-runtime",
+ "sce-gen-emit",
+ "sce-gen-formal",
+ "sce-portable-bytes",
+ "sce-rust-lua",
+ "sce-rust-runtime",
+ "sce-rust-trust",
+ "sce-view-reference",
+ "serde_json",
+]
+
+[[package]]
 name = "sce-rust-host-features"
 version = "0.1.0"
 dependencies = [
@@ -4426,8 +4440,8 @@ dependencies = [
  "rcgen",
  "rustls",
  "rustls-platform-verifier",
- "sce-build",
  "sce-forge-runtime",
+ "sce-gen-commands",
  "sce-portable-bytes",
  "sce-rust-crypto",
  "sce-rust-metrics",
@@ -4577,8 +4591,8 @@ dependencies = [
 name = "sce-rust-scenarios"
 version = "0.1.0"
 dependencies = [
- "sce-build",
  "sce-forge-runtime",
+ "sce-gen-commands",
  "sce-rust-host-features",
  "sce-rust-runtime",
  "sce-rust-session-store",
@@ -4633,8 +4647,8 @@ dependencies = [
  "env_logger",
  "linkme",
  "reqwest",
- "sce-build",
  "sce-forge-runtime",
+ "sce-gen-commands",
  "sce-portable-bytes",
  "sce-rust-crypto",
  "sce-rust-host-features",
@@ -4679,8 +4693,9 @@ dependencies = [
 name = "sce-rust-world"
 version = "0.1.0"
 dependencies = [
- "sce-build",
  "sce-forge-runtime",
+ "sce-gen-commands",
+ "sce-gen-toolchain",
  "sce-rust-mesh",
  "sce-rust-mls",
  "sce-rust-peer",
@@ -4707,8 +4722,8 @@ dependencies = [
  "base64",
  "jsonschema",
  "rustls",
- "sce-build",
  "sce-forge-runtime",
+ "sce-gen-commands",
  "sce-rust-crypto",
  "sce-rust-host-features",
  "sce-rust-mesh",
@@ -4727,8 +4742,8 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "roxmltree",
- "sce-build",
  "sce-forge-runtime",
+ "sce-gen-commands",
  "sce-revision",
  "sce-rust-runtime",
  "sce-specs",

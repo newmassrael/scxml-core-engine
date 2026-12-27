@@ -10,7 +10,7 @@
 //! arrangement a page is sought in (docs/adr/0194, D5); a route that compiles the
 //! document alone and so has no plan is refused by name. What the circuit computes is held to the reference
 //! evaluator by the forge conformance crate
-//! (`backends/rust/forge-conformance/tests/forge_view.rs`).
+//! (`backends/rust/generator-judged/tests/judged/forge_view.rs`).
 
 use std::path::{Path, PathBuf};
 

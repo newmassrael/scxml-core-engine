@@ -12,22 +12,22 @@
 //! the readers as its lift reads them, field by field; the plan is the build's
 //! own, turned into the runtime's tables as the generator prints them.
 
-use sce_build::forge::model::SceType;
-use sce_build::forge::value_type::{
-    json_binding, JsonBinding, JsonMember, JsonSite, JsonSlot, ScopedCase, ScopedEnum,
-    ScopedRecord, ScopedUnion, ScopedVariant, TypeScope, ValueType, WrittenType,
-};
 use sce_forge_runtime::grammar::json::{
     print_into, CasePlan, Member, Plan, Present, PresentUnion, PrintCode, RecordPlan, Show, Shown,
     Site, Slot, Step, UnionPlan,
+};
+use sce_gen_emit::forge::model::SceType;
+use sce_gen_emit::forge::value_type::{
+    json_binding, JsonBinding, JsonMember, JsonSite, JsonSlot, ScopedCase, ScopedEnum,
+    ScopedRecord, ScopedUnion, ScopedVariant, TypeScope, ValueType, WrittenType,
 };
 use sce_portable_bytes::{BoundedList, Inline, SceBytes, SceString};
 use sce_rust_runtime::event_payload::{lift_value, PayloadRefusal, PayloadValue};
 use serde_json::Value;
 
-const STRING_ESCAPE: &str = include_str!("../../../../tests/json_text/string_escape.json");
-const REAL_TEXT: &str = include_str!("../../../../tests/json_text/real_text.json");
-const FLOAT32_TEXT: &str = include_str!("../../../../tests/json_text/float32_text.json");
+const STRING_ESCAPE: &str = include_str!("../../../../../tests/json_text/string_escape.json");
+const REAL_TEXT: &str = include_str!("../../../../../tests/json_text/real_text.json");
+const FLOAT32_TEXT: &str = include_str!("../../../../../tests/json_text/float32_text.json");
 
 /// The room of a refusal record's `path` the lift is handed.
 const PATH_BOUND: u32 = 64;
