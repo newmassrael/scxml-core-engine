@@ -18,6 +18,7 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "answerer_sm.h"
@@ -32,8 +33,10 @@
 
 namespace {
 
+using SCE::Test::Clock;
 using SCE::Test::ComponentMachine;
 using SCE::Test::Configuration;
+using SCE::Test::Crossing;
 using SCE::Test::Duration;
 using SCE::Test::Instant;
 using SCE::Test::LogKind;
@@ -79,7 +82,13 @@ class Responder : public SystemAdapter {
 public:
     Responder(std::optional<std::uint32_t> job, std::uint32_t code) : job_(job), code_(code) {}
 
-    void send(const std::string &systemPort, const Message &message, Instant now) override {
+    Clock start() override {
+        return Clock::virtualTime();
+    }
+
+    void send(const std::string &systemPort, const Crossing &crossing, Instant now) override {
+        // Neither side of the port has a codec, so every message is its value.
+        const auto &message = std::get<Message>(crossing);
         sent.emplace_back(systemPort, message.event);
         const auto *request = message.value.as<Request>();
         if (request == nullptr) {
@@ -96,21 +105,23 @@ public:
                                                                                   SCE::Generated::ReplyOk::canonical)});
     }
 
-    std::optional<Instant> nextInput() const override {
+    std::optional<Instant> nextInput(std::optional<Instant>) override {
         if (pending_.empty()) {
             return std::nullopt;
         }
         return pending_.front().first;
     }
 
-    std::vector<std::pair<std::string, Message>> takeInputsDue(Instant now) override {
-        std::vector<std::pair<std::string, Message>> due;
+    std::vector<std::pair<std::string, Crossing>> takeInputsDue(Instant now) override {
+        std::vector<std::pair<std::string, Crossing>> due;
         while (!pending_.empty() && pending_.front().first <= now) {
             due.emplace_back("sut", std::move(pending_.front().second));
             pending_.erase(pending_.begin());
         }
         return due;
     }
+
+    void close() override {}
 
     /// Each send the adapter was handed: the system port and the event.
     std::vector<std::pair<std::string, std::string>> sent;
@@ -126,17 +137,23 @@ private:
 /// A system under test nothing is mapped to.
 class Silent : public SystemAdapter {
 public:
-    void send(const std::string &, const Message &, Instant) override {
+    Clock start() override {
+        return Clock::virtualTime();
+    }
+
+    void send(const std::string &, const Crossing &, Instant) override {
         ADD_FAILURE() << "no port is mapped, so nothing reaches the system adapter";
     }
 
-    std::optional<Instant> nextInput() const override {
+    std::optional<Instant> nextInput(std::optional<Instant>) override {
         return std::nullopt;
     }
 
-    std::vector<std::pair<std::string, Message>> takeInputsDue(Instant) override {
+    std::vector<std::pair<std::string, Crossing>> takeInputsDue(Instant) override {
         return {};
     }
+
+    void close() override {}
 };
 
 /// The index of the first record of `kind` by `component`, or none.

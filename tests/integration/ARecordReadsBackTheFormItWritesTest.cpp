@@ -26,10 +26,12 @@
 
 #include <gtest/gtest.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <optional>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -49,7 +51,8 @@ using SCE::Saved::JsonValue;
 using SCE::Saved::parseJson;
 using SCE::Saved::writeCanonical;
 using SCE::Test::Trace;
-using SCE::Test::TraceInput;
+using SCE::Test::TraceMessage;
+using SCE::Test::TracePayload;
 using SCE::Test::TraceRefusal;
 using SCE::Test::Verdict;
 
@@ -233,6 +236,27 @@ TEST(ARecord, ReadsBackAValueOfEachFormFromItsCanonicalText) {
     EXPECT_FALSE(paid.priority.has_value());
 }
 
+/// docs/adr/0247, D6: the type the unit names for the values of a message type is
+/// the one its components hold one in, in the storage of the heap, and the message
+/// it makes of a value is one the runtime takes for the type.
+TEST(ARecord, IsMadeAMessageOfByTheUnit) {
+    static_assert(std::is_same_v<Forms::OrderTakenValue, Order>);
+    static_assert(std::is_same_v<UnionForms::OrderPlacedValue, Placed>);
+    const SCE::Test::Message made = Forms::messageOrderTaken(order(vouchers()[0]));
+    EXPECT_EQ(made.event, SCE::Generated::OrderTaken::EVENT_NAME);
+    EXPECT_EQ(made.value.typeName(), "order_taken");
+    ASSERT_NE(made.value.as<Forms::OrderTakenValue>(), nullptr);
+    EXPECT_EQ(writeCanonical(made.value.canonical()), writeCanonical(Forms::canonicalOrderTaken(order(vouchers()[0]))));
+    const SCE::Test::Configuration configuration = Forms::configuration();
+    ASSERT_EQ(configuration.systemPorts.size(), 1u);
+    std::size_t takers = 0;
+    for (const SCE::Test::PortMessage &type : configuration.systemPorts[0].inputs) {
+        takers += type.holds(made.value) ? 1u : 0u;
+        EXPECT_EQ(type.holds(made.value), type.typeName == "order_taken") << type.typeName;
+    }
+    EXPECT_EQ(takers, 1u) << "a message is of one type";
+}
+
 /// docs/adr/0092, section 7: a value of each case of a union reads back in the
 /// case it was written in, holding the record it held.
 TEST(ARecord, ReadsBackEachCaseOfAUnionInItsCase) {
@@ -353,19 +377,20 @@ TEST(ARecord, RefusesAMalformedSpellingOfEachFormByName) {
 
 /// The input of the trace that gives the system port `sut` the record `value`
 /// of the type `type` at `at`.
-TraceInput input(SCE::Test::Instant at, const std::string &type, JsonValue value) {
-    TraceInput made;
+TraceMessage input(SCE::Test::Instant at, const std::string &type, JsonValue value) {
+    TraceMessage made;
     made.at = at;
     made.port = "sut";
     made.messageType = type;
-    made.value = std::move(value);
+    made.payload = TracePayload{std::move(value)};
     return made;
 }
 
 /// The trace of `inputs` for the test case `name` of forms_suite, `testCase`,
 /// replayed: the listener takes one a round and passes at the last input's
 /// instant, 250, and the log holds each value as the trace does.
-void replaysToTheValuesItHolds(const std::string &name, SCE::Test::TestCase testCase, std::vector<TraceInput> inputs) {
+void replaysToTheValuesItHolds(const std::string &name, SCE::Test::TestCase testCase,
+                               std::vector<TraceMessage> inputs) {
     Trace trace;
     trace.suite = "forms_suite";
     trace.testCase = name;
@@ -377,14 +402,16 @@ void replaysToTheValuesItHolds(const std::string &name, SCE::Test::TestCase test
     const auto results =
         SCE::Test::runSuiteWithTraces(suite, {}, [&text](const std::string &) { return Trace::parse(text); });
     ASSERT_EQ(results.size(), 1u);
-    EXPECT_EQ(results[0].result.verdict, Verdict::Pass);
-    EXPECT_EQ(results[0].result.endedAt, 250);
-    const std::string log = results[0].canonicalLog("forms_suite");
-    for (const TraceInput &given : trace.inputs) {
+    ASSERT_NE(results[0].end.result(), nullptr);
+    EXPECT_EQ(results[0].verdict(), Verdict::Pass);
+    EXPECT_EQ(results[0].end.result()->endedAt, 250);
+    const std::string log = results[0].canonicalLog("forms_suite").value_or("");
+    for (const TraceMessage &given : trace.inputs) {
         // docs/adr/0102, section 2.4: each value is written as it is queued and as it is received.
         for (const char *kind : {"message-detected", "message-received"}) {
             const std::string written = std::string("\"kind\":\"") + kind + "\",\"port\":\"sut\",\"type\":\"" +
-                                        given.messageType + "\",\"value\":" + writeCanonical(given.value);
+                                        given.messageType +
+                                        "\",\"value\":" + writeCanonical(given.payload.valueOf(given.messageType));
             EXPECT_NE(log.find(written), std::string::npos) << "`" << written << "` in " << log;
         }
     }
@@ -395,7 +422,7 @@ void replaysToTheValuesItHolds(const std::string &name, SCE::Test::TestCase test
 /// listener, which takes one a round and passes; the log holds each value as
 /// the trace does.
 TEST(ARecord, ATraceOfEveryFormReplaysToTheValuesItHolds) {
-    std::vector<TraceInput> inputs;
+    std::vector<TraceMessage> inputs;
     inputs.push_back(input(0, "order_taken", Forms::canonicalOrderTaken(order(vouchers()[0]))));
     inputs.push_back(input(0, "job_status", Forms::canonicalJobStatus(statuses()[0])));
     inputs.push_back(input(250, "form_extras", Forms::canonicalFormExtras(extras()[0])));
@@ -407,7 +434,7 @@ TEST(ARecord, ATraceOfEveryFormReplaysToTheValuesItHolds) {
 /// in order_taken's place, replays to the listener of the port that takes a
 /// union, and the log holds the union's case as the trace does.
 TEST(ARecord, ATraceOfEveryFormWithAUnionReplaysToTheValuesItHolds) {
-    std::vector<TraceInput> inputs;
+    std::vector<TraceMessage> inputs;
     inputs.push_back(input(0, "order_placed", UnionForms::canonicalOrderPlaced(placed(payments()[0]))));
     inputs.push_back(input(0, "job_status", UnionForms::canonicalJobStatus(statuses()[0])));
     inputs.push_back(input(250, "form_extras", UnionForms::canonicalFormExtras(extras()[0])));

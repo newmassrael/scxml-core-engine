@@ -42,6 +42,14 @@ public:
         }
         return TraceRefusal("'" + systemPort + "' is not a system port of the test case's configuration");
     }
+
+    /// A message of @p typeName given as octets, which is no codec type: only the
+    /// message of a codec type crosses the system adapter as octets
+    /// (docs/adr/0102, section 2.1).
+    static TraceRefusal octetsOfNoCodec(const std::string &typeName) {
+        return TraceRefusal("'" + typeName +
+                            "' is no codec type, and only a message of a codec type is given as its octets");
+    }
 };
 
 }  // namespace SCE::Test

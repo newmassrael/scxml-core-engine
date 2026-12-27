@@ -20,15 +20,13 @@
 #include <sstream>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "answers_the_job.h"
 #include "asking_configuration.h"
 #include "integration/RuntimeSuiteExpectedLogs.h"
-#include "job_reply.h"
-#include "job_request.h"
 #include "keeping_configuration.h"
-#include "reply_ok.h"
 #include "runtime_suite.h"
 #include "serving_configuration.h"
 #include "test/Canonical.h"
@@ -47,6 +45,8 @@ namespace {
 
 using SCE::Test::AdapterFactory;
 using SCE::Test::CaseResult;
+using SCE::Test::Clock;
+using SCE::Test::Crossing;
 using SCE::Test::Duration;
 using SCE::Test::Instant;
 using SCE::Test::LogKind;
@@ -55,8 +55,11 @@ using SCE::Test::SystemAdapter;
 using SCE::Test::Trace;
 using SCE::Test::Verdict;
 
-using Request = SCE::Generated::JobRequest::JobRequestPayload;
-using Reply = SCE::Generated::JobReply::JobReplyPayload;
+// The types the unit of the test case's configuration names for the values that
+// cross its system port, and its maker of an input (docs/adr/0247, D6).
+namespace Asking = SCE::Generated::AskingConfiguration;
+using Request = Asking::JobRequestValue;
+using Reply = Asking::JobReplyValue;
 
 constexpr Duration MILLISECOND = 1000;
 constexpr Duration SECOND = 1000 * MILLISECOND;
@@ -71,36 +74,40 @@ class Responder : public SystemAdapter {
 public:
     Responder(std::uint32_t code, std::vector<std::uint32_t> &requested) : code_(code), requested_(requested) {}
 
-    void send(const std::string &systemPort, const Message &message, Instant now) override {
-        const auto *request = message.value.as<Request>();
+    Clock start() override {
+        return Clock::virtualTime();
+    }
+
+    void send(const std::string &systemPort, const Crossing &crossing, Instant now) override {
+        const auto *message = std::get_if<Message>(&crossing);
+        ASSERT_NE(message, nullptr) << "a request has no codec and crosses as its value";
+        const auto *request = message->value.as<Request>();
         ASSERT_EQ(systemPort, "sut");
         ASSERT_NE(request, nullptr) << "a request travels as its record's value";
         requested_.push_back(request->job);
         Reply reply{};
         reply.job = request->job;
         reply.code = code_;
-        // The reply's canonical form in the test log is the one the unit of a
-        // template over its record writes.
-        pending_.emplace_back(now + ANSWER_DELAY, Message{SCE::Generated::JobReply::EVENT_NAME,
-                                                          SCE::Test::messageValue(reply, SCE::Generated::ReplyOk::TYPE,
-                                                                                  SCE::Generated::ReplyOk::canonical)});
+        pending_.emplace_back(now + ANSWER_DELAY, Asking::messageJobReply(reply));
     }
 
-    std::optional<Instant> nextInput() const override {
+    std::optional<Instant> nextInput(std::optional<Instant>) override {
         if (pending_.empty()) {
             return std::nullopt;
         }
         return pending_.front().first;
     }
 
-    std::vector<std::pair<std::string, Message>> takeInputsDue(Instant now) override {
-        std::vector<std::pair<std::string, Message>> due;
+    std::vector<std::pair<std::string, Crossing>> takeInputsDue(Instant now) override {
+        std::vector<std::pair<std::string, Crossing>> due;
         while (!pending_.empty() && pending_.front().first <= now) {
             due.emplace_back("sut", std::move(pending_.front().second));
             pending_.erase(pending_.begin());
         }
         return due;
     }
+
+    void close() override {}
 
 private:
     std::uint32_t code_;
@@ -110,7 +117,7 @@ private:
 
 /// A fresh Responder for each test case, answering with `code`.
 AdapterFactory responders(std::uint32_t code, std::vector<std::uint32_t> &requested) {
-    return [code, &requested](const std::string &) -> std::unique_ptr<SystemAdapter> {
+    return [code, &requested](const SCE::Test::TestBed &) -> std::unique_ptr<SystemAdapter> {
         return std::make_unique<Responder>(code, requested);
     };
 }
@@ -123,8 +130,14 @@ std::vector<std::string> names(const std::vector<CaseResult> &results) {
     return named;
 }
 
+/// The instant the test case of @p result ended at; none where it did not end.
+std::optional<Instant> endedAt(const CaseResult &result) {
+    const SCE::Test::TestCaseResult *ended = result.end.result();
+    return ended == nullptr ? std::nullopt : std::optional<Instant>(ended->endedAt);
+}
+
 bool logged(const CaseResult &result, LogKind kind) {
-    for (const auto &record : result.result.log) {
+    for (const auto &record : result.end.log()) {
         if (record.kind == kind) {
             return true;
         }
@@ -142,14 +155,14 @@ TEST(ATestSuite, RunsEveryTestCaseOfAWorldWithTheVerdictItExpects) {
                                              responders(0, requested));
     ASSERT_EQ(names(results),
               (std::vector<std::string>{"answers_the_job", "serves_a_ptc", "keeps_a_ptc", "answers_before_the_guard"}));
-    EXPECT_EQ(results[0].result.verdict, Verdict::Pass);
-    EXPECT_EQ(results[0].result.endedAt, ANSWER_DELAY) << "the reply is taken in the round it arrives in";
-    EXPECT_EQ(results[1].result.verdict, Verdict::Pass);
-    EXPECT_EQ(results[1].result.endedAt, 0) << "a branch fired in every round, so time never moved";
-    EXPECT_EQ(results[2].result.verdict, Verdict::Inconclusive);
-    EXPECT_EQ(results[2].result.endedAt, 15 * MILLISECOND);
-    EXPECT_EQ(results[3].result.verdict, Verdict::Error);
-    EXPECT_EQ(results[3].result.endedAt, 100) << "the guard, 0.1ms, ends the case before the answer";
+    EXPECT_EQ(results[0].verdict(), Verdict::Pass);
+    EXPECT_EQ(endedAt(results[0]), ANSWER_DELAY) << "the reply is taken in the round it arrives in";
+    EXPECT_EQ(results[1].verdict(), Verdict::Pass);
+    EXPECT_EQ(endedAt(results[1]), 0) << "a branch fired in every round, so time never moved";
+    EXPECT_EQ(results[2].verdict(), Verdict::Inconclusive);
+    EXPECT_EQ(endedAt(results[2]), 15 * MILLISECOND);
+    EXPECT_EQ(results[3].verdict(), Verdict::Error);
+    EXPECT_EQ(endedAt(results[3]), 100) << "the guard, 0.1ms, ends the case before the answer";
     EXPECT_TRUE(logged(results[3], LogKind::Error));
     EXPECT_EQ(requested, (std::vector<std::uint32_t>{7, 7}))
         << "each asking case asks for the job the suite's module parameter gives";
@@ -162,8 +175,8 @@ TEST(ATestSuite, FailsAJobTheSystemUnderTestAnswersWithAFailure) {
     std::vector<std::uint32_t> requested;
     const auto results = SCE::Test::runSuite(SCE::Generated::RuntimeSuite::suite(), {}, responders(3, requested));
     ASSERT_EQ(names(results), (std::vector<std::string>{"answers_the_job"}));
-    EXPECT_EQ(results[0].result.verdict, Verdict::Fail);
-    EXPECT_EQ(results[0].result.endedAt, SECOND) << "time advances to the timer's instant";
+    EXPECT_EQ(results[0].verdict(), Verdict::Fail);
+    EXPECT_EQ(endedAt(results[0]), SECOND) << "time advances to the timer's instant";
     EXPECT_TRUE(logged(results[0], LogKind::Timeout));
 }
 
@@ -220,14 +233,29 @@ TEST(ATestSuite, ARecordedTraceReplaysToTheTestLogEveryRuntimeWrites) {
             return SCE::Test::Runner::readTrace(tracesDir(), testCase);
         });
     ASSERT_EQ(names(results), (std::vector<std::string>{"answers_the_job"}));
-    EXPECT_EQ(results[0].result.verdict, Verdict::Pass);
+    EXPECT_EQ(results[0].verdict(), Verdict::Pass);
     EXPECT_EQ(results[0].canonicalLog("runtime_suite"), sharedLog("answers_the_job"));
 }
 
-/// §10.2, P13: a trace of another test case, or one the configuration does not
-/// take, ends the test case in error before any component is created, naming
-/// why; the test case reads its trace through its configuration's `input`.
-TEST(ATestSuite, EndsInErrorWhenItsTraceDoesNotFit) {
+/// Why the run of @p result has no verdict, which it must not have: the failure of
+/// the test system it ended by, before any component was created.
+std::string failureOf(const CaseResult &result) {
+    EXPECT_FALSE(result.verdict().has_value());
+    EXPECT_FALSE(result.canonicalLog("runtime_suite").has_value()) << "a log states a verdict";
+    const SCE::Test::FailedRun *failed = result.end.failed();
+    if (failed == nullptr) {
+        ADD_FAILURE() << "the test system failed in no way";
+        return "";
+    }
+    EXPECT_TRUE(failed->log.empty() && failed->records.empty()) << "the test case never started";
+    return failed->failure.text();
+}
+
+/// §10.2, docs/adr/0247, D6: a trace of another test case, or one the configuration
+/// does not take, is a failure of the test system before any component is created,
+/// naming why, and no verdict of the test case; the test case reads its trace
+/// through its configuration's `input`.
+TEST(ATestSuite, HasNoVerdictOfATestCaseWhoseTraceDoesNotFit) {
     EXPECT_TRUE(SCE::Generated::AnswersTheJob::testCase().inputs == &SCE::Generated::AskingConfiguration::input);
     const std::string reply = "{\"inputs\":[{\"at\":\"500\",\"port\":\"oracle\",\"type\":\"job_reply\","
                               "\"value\":{\"code\":\"0\",\"job\":\"7\"}}],\"schema\":\"sce-test-trace.v1\","
@@ -235,10 +263,8 @@ TEST(ATestSuite, EndsInErrorWhenItsTraceDoesNotFit) {
     const auto unmapped = SCE::Test::runSuiteWithTraces(SCE::Generated::RuntimeSuite::suite(), {},
                                                         [&reply](const std::string &) { return Trace::parse(reply); });
     ASSERT_EQ(unmapped.size(), 1u);
-    EXPECT_EQ(unmapped[0].result.verdict, Verdict::Error);
-    ASSERT_FALSE(unmapped[0].result.log.empty());
-    EXPECT_EQ(unmapped[0].result.log[0].detail,
-              "the trace is refused: input 0, at 500: 'oracle' is not a system port of the test case's configuration");
+    EXPECT_EQ(failureOf(unmapped[0]), "trace-unfit: the trace is refused: input 0, at 500: 'oracle' is not a system "
+                                      "port of the test case's configuration");
     const auto other =
         SCE::Test::runSuiteWithTraces(SCE::Generated::RuntimeSuite::suite(), {}, [](const std::string &) {
             Trace trace;
@@ -247,9 +273,8 @@ TEST(ATestSuite, EndsInErrorWhenItsTraceDoesNotFit) {
             return trace;
         });
     ASSERT_EQ(other.size(), 1u);
-    EXPECT_EQ(other[0].result.verdict, Verdict::Error);
-    EXPECT_EQ(other[0].result.log[0].detail,
-              "the trace is of the test case 'serves_a_ptc' of the suite 'runtime_suite'");
+    EXPECT_EQ(failureOf(other[0]),
+              "trace-unfit: the trace is of the test case 'serves_a_ptc' of the suite 'runtime_suite'");
 }
 
 /// A directory for the runner's logs, made empty, which @p name keeps apart
@@ -342,7 +367,7 @@ TEST(ATestSuite, AsksForTheJobAValueGivenItsModuleParameterNames) {
     const auto results =
         SCE::Test::runSuite(SCE::Generated::RuntimeSuite::suite(), {}, responders(0, requested), given);
     ASSERT_EQ(results.size(), 1u);
-    EXPECT_EQ(results[0].result.verdict, Verdict::Pass);
+    EXPECT_EQ(results[0].verdict(), Verdict::Pass);
     EXPECT_EQ(requested, (std::vector<std::uint32_t>{9}));
 }
 

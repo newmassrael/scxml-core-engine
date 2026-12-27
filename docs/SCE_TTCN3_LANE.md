@@ -17,8 +17,8 @@
   answers 1, 3, 8 and 12, §6 (C1 to C3) and §7. The ADR was amended on 2026-11-10 with the repository split and the
   licensing record of §3. ADR 0102 (2026-11-14) decides each message type's codec binding, the wire bytes of the trace
   and the recorder, which §1, §2.1, §3, §12.4 and §14 follow.
-- Amended by: ADR 0247: a test case whose trace is missing or refused has no verdict and no log (§4, §10.5), on Rust so
-  far.
+- Amended by: ADR 0247: a test case whose trace is missing or refused has no verdict and no log (§4, §10.5), on Rust and
+  C++ so far.
 - Semantics: `docs/SCE_TEST_PROFILE.md`, cited as **TP §x**: the scheduler (TP §3), the export (TP §9), what the
   lane requires of the tool (TP §10) and the native runtime (TP §12).
 - Sources, pinned by ADR 0091 answer 2: ETSI ES 201 873-1 V4.17.1 (**-1 §x**) and -4 V4.6.1 (**-4 §x**); -5 V4.9.1,
@@ -219,8 +219,8 @@ started (TP §12.4). Its reason goes to the standard error, no line is printed f
 and the exit status is 2 at the end. A log or a record of it that an earlier run left in the directories is removed; a
 trace never is. C3 compares two logs, and there is one only where there was a run; a missing file is a difference no
 one can overlook, where an `error` written on one side can meet an `error` of another cause on the other and agree
-(docs/adr/0247). The Rust runner does so. On each of the C++, Kotlin, Go, Python, Swift and C11 runners such a test case
-still ends with `error` (P13) and its log is written, the reason on the standard error, until its runtime follows
+(docs/adr/0247). The Rust and the C++ runner do so. On each of the Kotlin, Go, Python, Swift and C11 runners such a test
+case still ends with `error` (P13) and its log is written, the reason on the standard error, until its runtime follows
 (docs/adr/0247, "Order"; the table of TP §12.4).
 
 The Rust and the C++ runner refuse the same way everything else of the command line that does not fit the suite
@@ -609,8 +609,9 @@ to it, so a change of native behaviour shows in SCE before it reaches the lane. 
 - **`link_suite`** (`sce-build/tests/fixtures/ttcn3_export/`) and **`bench_suite`**
   (`sce-build/tests/fixtures/test_profile/bench/`), whose maps hand the system adapter values (docs/adr/0247, D12), are
   exported and validated, and run by the backends that generate such a configuration
-  (`codegen_matrix::MAP_PARAMETER_BACKENDS`: Rust), each against a system adapter that reads the values
-  (`backends/rust/tests/tests/a_system_adapter_is_told_of_its_ports_and_their_values.rs`). A trace holds what crossed an
+  (`codegen_matrix::MAP_PARAMETER_BACKENDS`: Rust and C++) against a system adapter that reads the values: both suites
+  on Rust (`backends/rust/tests/tests/a_system_adapter_is_told_of_its_ports_and_their_values.rs`), `link_suite` on C++
+  (`tests/integration/ASystemAdapterIsToldOfItsPortsAndTheirValuesTest.cpp`). A trace holds what crossed an
   adapter and nothing it was told, so neither suite has one here.
 - **Every test case of `runtime_suite` has a trace and an expected log.** The
   traces are `sce-build/tests/fixtures/test_profile/runtime/traces/<test case>.json`, written by hand, each the

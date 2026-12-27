@@ -367,10 +367,11 @@ pub struct TraceOctetsArm<'a> {
 /// output a recorder may write of it (docs/adr/0102, section 2.6), as its octets
 /// where the record is the view of a codec (`octets`; section 2.1); or the name
 /// of the octets message type on that list, whose output is its octets
-/// (amendment of 2026-12-23).
+/// (amendment of 2026-12-23) and which is no record.
 pub struct TraceOutputArm<'a> {
     pub port: &'a str,
     pub type_name: String,
+    pub(crate) record: Option<&'a ScopedRecord>,
     pub octets: bool,
 }
 
@@ -386,7 +387,8 @@ pub struct TraceRecords<'a> {
     /// type on its `in` list, in document order.
     pub octets: Vec<TraceOctetsArm<'a>>,
     /// An output per system port and record its type's `out` list names, in
-    /// document order, which no unit writes and the check of a trace reads.
+    /// document order: the check of a trace reads them, and the C++ unit says
+    /// them of its system ports.
     pub outputs: Vec<TraceOutputArm<'a>>,
     /// Each record once, in the order the arms first name it: the unit
     /// declares its reader and its writer once.
@@ -558,14 +560,16 @@ pub fn trace_records_of<'a>(
     let outputs = ports
         .iter()
         .flat_map(|port| {
-            let records = port.outputs.iter().map(|record| TraceOutputArm {
+            let records = port.outputs.iter().copied().map(|record| TraceOutputArm {
                 port: port.id,
                 type_name: log_type_name(record),
+                record: Some(record),
                 octets: is_codec_message(record),
             });
             let octets = port.octets_out.map(|max| TraceOutputArm {
                 port: port.id,
                 type_name: crate::forge::model::octets_type_name(max),
+                record: None,
                 octets: true,
             });
             records.chain(octets)

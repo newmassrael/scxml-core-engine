@@ -1079,6 +1079,10 @@ Each step is one landing or a few, and is done when its test is green.
    *In five landings, and codec messages after them (2026-12-27).* First the values, as on Rust: the types, the defaults
    and the features in the tables of the unit and the judgement of D4 before every run. Then the adapter of D6 whole,
    whose calls carry the octets of a codec type from their first form, so that the author of an adapter writes it once.
+   A record's unit is a template there, over the storage its lists and texts stand in, so an adapter that spells the
+   type of a value by itself can hand over one of a C++ type no template of the suite matches. The unit of the
+   configuration names the type of each message type's values and makes the message, and the run refuses a value of
+   another C++ type under a type's name, by the name.
    Then the recorder and `--record-dir`, then `--managed`, then the scripted adapters and the example. Of the exchanges
    the one over octets no codec reads needs the codec door of step 6 of docs/adr/0102, which C++ does not have. It is
    named by the test that runs the others and is played once that door is in place.

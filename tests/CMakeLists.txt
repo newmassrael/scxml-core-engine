@@ -283,8 +283,16 @@ add_executable(sce_scxml_tests
     # any engine.
     core/TracePortTest.cpp
     # docs/SCE_TEST_PROFILE.md §12.2: the test profile's runtime, with
-    # components written by hand, apart from any generated machine.
+    # components written by hand, apart from any generated machine; the stop
+    # and the failures a run may end by instead of its test case, and the clock
+    # an adapter of a real link keeps (§12.4).
     test_runtime/TestCaseRunTest.cpp
+    test_runtime/TestCaseEndTest.cpp
+    test_runtime/StopTest.cpp
+    test_runtime/RealClockTest.cpp
+    # The names of the classes of a failure of the test system, held to the
+    # frames' schema it reads from SCE_PROJECT_ROOT.
+    test_runtime/FailureTest.cpp
     # The length a template's length restriction holds a text to, in
     # characters (docs/SCE_TEST_PROFILE.md §11.4).
     test_runtime/TextLengthTest.cpp
@@ -641,6 +649,7 @@ add_executable(static_datamodel_generated_cpp_test
     integration/ATestSuiteRunsEndToEndTest.cpp
     integration/ARecordReadsBackTheFormItWritesTest.cpp
     integration/ACorpusSuiteReplaysToItsExpectedLogsTest.cpp
+    integration/ASystemAdapterIsToldOfItsPortsAndTheirValuesTest.cpp
     integration/AComposedPayloadIsReadAtAnyDepthTest.cpp
     integration/AComposedValueIsSentByItsNameTest.cpp
     integration/AMachineReadsItsDeploymentsValuesTest.cpp
@@ -1154,6 +1163,29 @@ foreach(_TTCN3_EXPORT_DOCUMENT orders_configuration orders_case orders_suite
     sce_add_algorithm(
         TARGET static_datamodel_generated_cpp_test
         SCXML_FILE ${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/ttcn3_export/${_TTCN3_EXPORT_DOCUMENT}.scxml
+    )
+endforeach()
+
+# ASystemAdapterIsToldOfItsPortsAndTheirValuesTest's (docs/SCE_TEST_PROFILE.md §11.3,
+# §11.6, §12.4): link_suite, whose two system ports are of one type and whose maps hand
+# each adapter values of every type, some of the suite's module parameters and some the
+# configuration fixes. It has no trace, which holds nothing an adapter was told.
+foreach(_LINK_VALUE link_side link_report)
+    sce_add_algorithm(
+        TARGET static_datamodel_generated_cpp_test
+        SCXML_FILE ${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/ttcn3_export/${_LINK_VALUE}.scxml
+    )
+endforeach()
+foreach(_LINK_COMPONENT link_tester link_listener)
+    sce_add_state_machine(
+        TARGET static_datamodel_generated_cpp_test
+        SCXML_FILE ${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/ttcn3_export/${_LINK_COMPONENT}.scxml
+    )
+endforeach()
+foreach(_LINK_DOCUMENT link_configuration link_case link_suite)
+    sce_add_algorithm(
+        TARGET static_datamodel_generated_cpp_test
+        SCXML_FILE ${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/ttcn3_export/${_LINK_DOCUMENT}.scxml
     )
 endforeach()
 

@@ -3,27 +3,29 @@
 //
 // The test profile's runtime (docs/SCE_TEST_PROFILE.md §12.2), held to the
 // rules of §2 to §5 with components written here by hand, before any machine
-// is generated: each one reads its snapshot and calls its context as a
-// generated machine does (§12.3). The runner of a suite (test/Suite.h) is
+// is generated (ScriptedComponents.h). How a run ends otherwise than by its
+// test case is in TestCaseEndTest.cpp. The runner of a suite (test/Suite.h) is
 // held to P11 over test cases made of the same components.
 
 #include <gtest/gtest.h>
 
+#include <cstddef>
 #include <cstdint>
-#include <functional>
-#include <map>
 #include <memory>
 #include <optional>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "ScriptedComponents.h"
 #include "saved/SavedJson.h"
 #include "saved/SavedValues.h"
 #include "test/Canonical.h"
+#include "test/Failure.h"
 #include "test/ModuleParameters.h"
 #include "test/Refusal.h"
 #include "test/Suite.h"
+#include "test/SystemAdapter.h"
 #include "test/TestCaseRun.h"
 #include "test/Trace.h"
 
@@ -32,7 +34,9 @@ namespace {
 using SCE::Test::ComponentContext;
 using SCE::Test::ComponentMachine;
 using SCE::Test::Configuration;
-using SCE::Test::Duration;
+using SCE::Test::Crossing;
+using SCE::Test::EncodedMessage;
+using SCE::Test::ErrorCause;
 using SCE::Test::Instant;
 using SCE::Test::LogKind;
 using SCE::Test::Message;
@@ -44,104 +48,18 @@ using SCE::Test::Timer;
 using SCE::Test::TimerStatus;
 using SCE::Test::Verdict;
 
-constexpr Duration SECOND = 1000000;
+using ScriptedComponents::endsWith;
+using ScriptedComponents::lone;
+using ScriptedComponents::Machines;
+using ScriptedComponents::mapped;
+using ScriptedComponents::message;
+using ScriptedComponents::mtcAndEcho;
+using ScriptedComponents::repliesInTime;
+using ScriptedComponents::Scripted;
+using ScriptedComponents::SECOND;
+using ScriptedComponents::TraceAdapter;
 
-/// A component written by hand: what it does when it starts, and what it does
-/// on each snapshot. Either may end it, as entering a top-level final does.
-class Scripted : public ComponentMachine {
-public:
-    using Step = std::function<void(ComponentContext &, Scripted &)>;
-
-    Scripted(Step onStart, Step onSnapshot) : onStart_(std::move(onStart)), onSnapshot_(std::move(onSnapshot)) {}
-
-    void start(ComponentContext &context) override {
-        context_ = &context;
-        onStart_(context, *this);
-    }
-
-    void deliverSnapshot() override {
-        onSnapshot_(*context_, *this);
-    }
-
-    bool terminated() const override {
-        return final_;
-    }
-
-    void end() {
-        final_ = true;
-    }
-
-private:
-    Step onStart_;
-    Step onSnapshot_;
-    ComponentContext *context_ = nullptr;
-    bool final_ = false;
-};
-
-/// The machines of a test, by component type.
-struct Machines {
-    std::map<std::string, std::pair<Scripted::Step, Scripted::Step>> types;
-
-    SCE::Test::MachineFactory factory() const {
-        return [types = types](const std::string &type) -> std::unique_ptr<ComponentMachine> {
-            const auto &[onStart, onSnapshot] = types.at(type);
-            return std::make_unique<Scripted>(onStart, onSnapshot);
-        };
-    }
-};
-
-/// A record that holds no field.
-struct Empty {};
-
-/// The canonical form of a message whose record holds no field.
-SCE::Saved::JsonValue noFields(const Empty &) {
-    return SCE::Saved::JsonValue(SCE::Saved::JsonObject{});
-}
-
-/// A message of the record `event` that holds no field: `{}` in the test log,
-/// of the record type `empty`.
-Message message(const std::string &event) {
-    return Message{event, SCE::Test::messageValue(Empty{}, "empty", noFields)};
-}
-
-/// A system adapter that replays a trace and records what was sent to it.
-class TraceAdapter : public SystemAdapter {
-public:
-    struct Input {
-        Instant at;
-        std::string systemPort;
-        std::string event;
-    };
-
-    explicit TraceAdapter(std::vector<Input> trace = {}) : trace_(std::move(trace)) {}
-
-    void send(const std::string &systemPort, const Message &message, Instant now) override {
-        sent.push_back({now, systemPort, message.event});
-    }
-
-    std::optional<Instant> nextInput() const override {
-        if (next_ == trace_.size()) {
-            return std::nullopt;
-        }
-        return trace_[next_].at;
-    }
-
-    std::vector<std::pair<std::string, Message>> takeInputsDue(Instant now) override {
-        std::vector<std::pair<std::string, Message>> due;
-        while (next_ < trace_.size() && trace_[next_].at <= now) {
-            due.emplace_back(trace_[next_].systemPort, message(trace_[next_].event));
-            ++next_;
-        }
-        return due;
-    }
-
-    std::vector<Input> sent;
-
-private:
-    std::vector<Input> trace_;
-    std::size_t next_ = 0;
-};
-
+/// Whether the run's log has a line of @p kind by @p component.
 bool logged(const TestCaseResult &result, const std::string &component, LogKind kind) {
     for (const auto &record : result.log) {
         if (record.component == component && record.kind == kind) {
@@ -149,17 +67,6 @@ bool logged(const TestCaseResult &result, const std::string &component, LogKind 
         }
     }
     return false;
-}
-
-/// An MTC and one PTC joined by one connection, the MTC's `p` to the PTC's `q`.
-Configuration mtcAndEcho() {
-    Configuration configuration;
-    configuration.mtcType = "Tester";
-    configuration.ptcTypes = {{"echo", "Echo"}};
-    configuration.portsOfType = {{"Tester", {"p"}}, {"Echo", {"q"}}};
-    configuration.timersOfType = {{"Tester", {"reply"}}};
-    configuration.connections = {{{"mtc", "p"}, {"echo", "q"}}};
-    return configuration;
 }
 
 /// The MTC creates the echo, sends to it, and waits for the answer within a
@@ -170,18 +77,7 @@ std::pair<Scripted::Step, Scripted::Step> tester() {
                 context.send("p", message("ping"));
                 context.startTimer("reply", SECOND);
             },
-            [](ComponentContext &context, Scripted &self) {
-                if (context.snapshotOf("p") != nullptr) {
-                    EXPECT_EQ(context.receive("p").event, "pong");
-                    context.stopTimer("reply");
-                    context.setverdict(Verdict::Pass, "");
-                    self.end();
-                } else if (context.timedOut("reply")) {
-                    context.timeout("reply");
-                    context.setverdict(Verdict::Fail, "no reply in time");
-                    self.end();
-                }
-            }};
+            repliesInTime()};
 }
 
 TEST(TestVerdict, OnlyEverBecomesWorse) {
@@ -254,24 +150,21 @@ TEST(TestCaseRunTest, AnUnansweredRequestFailsWhenItsTimerExpires) {
 /// P13: no branch can fire and no instant is pending, so the test case can
 /// never end; the runtime ends it with error.
 TEST(TestCaseRunTest, ATestCaseThatCanNeverEndIsAnError) {
-    Configuration configuration;
-    configuration.mtcType = "Waiter";
-    configuration.portsOfType = {{"Waiter", {"p"}}};
-    configuration.mappings = {{{"mtc", "p"}, "sut"}};
+    const Configuration configuration = mapped("Waiter");
     Machines machines;
     machines.types["Waiter"] = {[](ComponentContext &, Scripted &) {}, [](ComponentContext &, Scripted &) {}};
     TraceAdapter adapter;
     TestCaseResult result = TestCaseRun(configuration, machines.factory(), adapter, std::nullopt).run();
     EXPECT_EQ(result.verdict, Verdict::Error);
     EXPECT_TRUE(logged(result, "mtc", LogKind::Error));
+    ASSERT_TRUE(result.error.has_value());
+    EXPECT_EQ(result.error->cause, ErrorCause::NeverEnds);
+    EXPECT_EQ(result.error->component, "mtc");
 }
 
 /// P11: the guard instant ends a test case that has not ended, with error.
 TEST(TestCaseRunTest, TheGuardEndsATestCaseWithError) {
-    Configuration configuration;
-    configuration.mtcType = "Waiter";
-    configuration.portsOfType = {{"Waiter", {"p"}}};
-    configuration.mappings = {{{"mtc", "p"}, "sut"}};
+    const Configuration configuration = mapped("Waiter");
     Machines machines;
     machines.types["Waiter"] = {[](ComponentContext &context, Scripted &) { context.setverdict(Verdict::Pass, ""); },
                                 [](ComponentContext &, Scripted &) {}};
@@ -279,6 +172,9 @@ TEST(TestCaseRunTest, TheGuardEndsATestCaseWithError) {
     TestCaseResult result = TestCaseRun(configuration, machines.factory(), adapter, 5 * SECOND).run();
     EXPECT_EQ(result.verdict, Verdict::Error);
     EXPECT_EQ(result.endedAt, 5 * SECOND);
+    ASSERT_TRUE(result.error.has_value());
+    EXPECT_EQ(result.error->cause, ErrorCause::Guard);
+    EXPECT_EQ(result.error->detail, "the test case did not end within its guard of 5000000 microseconds");
 }
 
 /// §2.2, §12.2: a mapped port's sends reach the adapter, and the trace's
@@ -298,6 +194,7 @@ TEST(TestCaseRunTest, AMappedPortTalksToTheSystemAdapterOnTheLogicalClock) {
     TraceAdapter adapter({{500, "sut", "pong"}});
     TestCaseResult result = TestCaseRun(configuration, machines.factory(), adapter, std::nullopt).run();
     EXPECT_EQ(result.verdict, Verdict::Pass);
+    EXPECT_FALSE(result.error.has_value()) << "a verdict that is no error has no cause";
     EXPECT_EQ(result.endedAt, 500);
     ASSERT_EQ(adapter.sent.size(), 1u);
     EXPECT_EQ(adapter.sent[0].systemPort, "sut");
@@ -386,10 +283,7 @@ TEST(TestCaseRunTest, ADoneBranchSeesAPtcThatTerminated) {
 /// record, under its record's event, whose value its `match` holds; the guard
 /// reads the snapshot and removes nothing.
 TEST(TestCaseRunTest, AReceiveWithATemplateMatchesOnlyItsRecordsValue) {
-    Configuration configuration;
-    configuration.mtcType = "Reader";
-    configuration.portsOfType = {{"Reader", {"p"}}};
-    configuration.mappings = {{{"mtc", "p"}, "sut"}};
+    const Configuration configuration = mapped("Reader");
     std::vector<std::string> seen;
     Machines machines;
     machines.types["Reader"] = {[](ComponentContext &, Scripted &) {},
@@ -409,8 +303,8 @@ TEST(TestCaseRunTest, AReceiveWithATemplateMatchesOnlyItsRecordsValue) {
 
     class Inputs : public TraceAdapter {
     public:
-        std::vector<std::pair<std::string, Message>> takeInputsDue(Instant now) override {
-            std::vector<std::pair<std::string, Message>> due;
+        std::vector<std::pair<std::string, Crossing>> takeInputsDue(Instant now) override {
+            std::vector<std::pair<std::string, Crossing>> due;
             if (now == 0 && !given_) {
                 given_ = true;
                 const auto written = [](const std::string &text) { return SCE::Test::Canonical::text(text); };
@@ -434,6 +328,79 @@ TEST(TestCaseRunTest, AReceiveWithATemplateMatchesOnlyItsRecordsValue) {
     EXPECT_EQ(result.verdict, Verdict::None);
 }
 
+/// The run of an MTC that takes whatever comes on `p` and passes, in the
+/// configuration whose system port `sut` takes the message type `number`, a C++
+/// `int`, and which @p input arrives on.
+TestCaseResult runWithInput(Crossing input) {
+    class OneInput : public TraceAdapter {
+    public:
+        explicit OneInput(Crossing input) : input_(std::move(input)) {}
+
+        std::vector<std::pair<std::string, Crossing>> takeInputsDue(Instant) override {
+            std::vector<std::pair<std::string, Crossing>> due;
+            if (input_) {
+                due.emplace_back("sut", std::move(*input_));
+                input_.reset();
+            }
+            return due;
+        }
+
+    private:
+        std::optional<Crossing> input_;
+    };
+
+    Machines machines;
+    machines.types["Taker"] = {[](ComponentContext &, Scripted &) {},
+                               [](ComponentContext &context, Scripted &self) {
+                                   if (context.snapshotOf("p") != nullptr) {
+                                       context.receive("p");
+                                       context.setverdict(Verdict::Pass, "");
+                                       self.end();
+                                   }
+                               }};
+    Configuration configuration = mapped("Taker");
+    configuration.systemPorts = {SCE::Test::SystemPort{"sut", {SCE::Test::PortMessage::value<int>("number")}, {}, {}}};
+    OneInput adapter(std::move(input));
+    return TestCaseRun(configuration, machines.factory(), adapter, std::nullopt).run();
+}
+
+/// The number 7, a message of the type `number`, held as a `Held`.
+template <typename Held> Message number() {
+    return Message{"number", SCE::Test::messageValue(Held{7}, "number",
+                                                     [](const Held &n) { return SCE::Test::Canonical::integer(n); })};
+}
+
+/// docs/adr/0247, D6: an input whose value is of another C++ type than the
+/// configuration's unit gives its message type would match no template, and the
+/// test case would end by a timeout that says nothing of it. It is a dynamic
+/// error which names the type and what to do, and it reaches no queue and no
+/// test log.
+TEST(TestCaseRunTest, AnInputThatIsAValueOfAnotherTypeThanTheUnitsIsRefusedByName) {
+    EXPECT_EQ(runWithInput(number<int>()).verdict, Verdict::Pass);
+
+    const TestCaseResult result = runWithInput(number<std::uint32_t>());
+    EXPECT_EQ(result.verdict, Verdict::Error);
+    ASSERT_TRUE(result.error.has_value());
+    EXPECT_EQ(result.error->cause, ErrorCause::DynamicError);
+    EXPECT_EQ(result.error->component, "mtc");
+    EXPECT_EQ(result.error->detail,
+              "an input of 'number' on system port 'sut' is a value of another C++ type than the configuration's unit "
+              "gives 'number': make the message with the unit");
+    EXPECT_EQ(ScriptedComponents::kinds(result.records),
+              (std::vector<std::string>{"test-case-started", "component-created", "verdict-set", "test-case-ended"}));
+}
+
+/// docs/adr/0102, section 2.2: only a message of a codec type crosses as its
+/// octets; those of any other type are a dynamic error, named.
+TEST(TestCaseRunTest, AnInputOfOctetsOfATypeThatIsNoCodecIsRefusedByName) {
+    const TestCaseResult result = runWithInput(EncodedMessage{"number", {0x07}});
+    EXPECT_EQ(result.verdict, Verdict::Error);
+    ASSERT_TRUE(result.error.has_value());
+    EXPECT_EQ(result.error->cause, ErrorCause::DynamicError);
+    EXPECT_EQ(result.error->detail, "an input of 'number' on system port 'sut' comes as octets, and 'number' is no "
+                                    "codec type of the configuration");
+}
+
 /// §11.5, §11.8: a component reads the module parameters of its run into its
 /// variables before it starts, as a generated machine reads each through the
 /// reader of the type it declares.
@@ -448,12 +415,6 @@ Scripted::Step readsJob(std::optional<std::uint32_t> &job) {
         context.setverdict(Verdict::Pass, "");
         self.end();
     };
-}
-
-Configuration lone(const std::string &type) {
-    Configuration configuration;
-    configuration.mtcType = type;
-    return configuration;
 }
 
 /// §11.8: the value the run is given is the one the component reads, and the
@@ -525,23 +486,11 @@ TEST(TestCaseRunTest, ASendToAnAbsentPeerIsAnError) {
 
 // ── The runner of a suite (test/Suite.h, P11) ────────────────────────
 
-/// A test case whose MTC, of type @p type, sets @p verdict as it starts and
-/// ends there.
-SCE::Test::TestCase endsWith(const std::string &name, const std::string &type, Verdict verdict) {
-    Machines machines;
-    machines.types[type] = {[verdict](ComponentContext &context, Scripted &self) {
-                                context.setverdict(verdict, "");
-                                self.end();
-                            },
-                            [](ComponentContext &, Scripted &) {}};
-    return SCE::Test::TestCase{name, lone(type), machines.factory(), {}, SCE::Test::noInputs};
-}
-
 /// The adapters of a suite's run, each a fresh TraceAdapter, recording the test
 /// case each was built for.
 SCE::Test::AdapterFactory tracing(std::vector<std::string> &built) {
-    return [&built](const std::string &testCase) -> std::unique_ptr<SystemAdapter> {
-        built.push_back(testCase);
+    return [&built](const SCE::Test::TestBed &bed) -> std::unique_ptr<SystemAdapter> {
+        built.push_back(bed.testCase);
         return std::make_unique<TraceAdapter>();
     };
 }
@@ -563,9 +512,9 @@ TEST(TestSuiteRun, RunsTheTestCasesAWorldSelectsInTheSuitesOrder) {
     const auto results = SCE::Test::runSuite(suite, {"y"}, tracing(built));
     ASSERT_EQ(results.size(), 2u);
     EXPECT_EQ(results[0].testCase, "first");
-    EXPECT_EQ(results[0].result.verdict, Verdict::Pass);
+    EXPECT_EQ(results[0].verdict(), Verdict::Pass);
     EXPECT_EQ(results[1].testCase, "third");
-    EXPECT_EQ(results[1].result.verdict, Verdict::Inconclusive);
+    EXPECT_EQ(results[1].verdict(), Verdict::Inconclusive);
     EXPECT_EQ(built, (std::vector<std::string>{"first", "third"})) << "an adapter is built for each case run";
 }
 
@@ -582,10 +531,11 @@ TEST(TestSuiteRun, EachTestCaseIsAFreshRunUnderItsOwnGuard) {
     std::vector<std::string> built;
     const auto results = SCE::Test::runSuite(suite, {}, tracing(built));
     ASSERT_EQ(results.size(), 2u);
-    EXPECT_EQ(results[0].result.verdict, Verdict::Error);
-    EXPECT_EQ(results[0].result.endedAt, 5 * SECOND) << "the guard ends the first";
-    EXPECT_EQ(results[1].result.verdict, Verdict::Pass);
-    EXPECT_EQ(results[1].result.endedAt, 0) << "the second starts again at NOW = 0";
+    ASSERT_TRUE(results[0].end.result() != nullptr && results[1].end.result() != nullptr);
+    EXPECT_EQ(results[0].verdict(), Verdict::Error);
+    EXPECT_EQ(results[0].end.result()->endedAt, 5 * SECOND) << "the guard ends the first";
+    EXPECT_EQ(results[1].verdict(), Verdict::Pass);
+    EXPECT_EQ(results[1].end.result()->endedAt, 0) << "the second starts again at NOW = 0";
 }
 
 /// The suite whose one test case, `reads`, reads the module parameter `job`, a
@@ -630,7 +580,7 @@ TEST(TestSuiteRun, AValueGivenStandsInPlaceOfTheDefaultOfAModuleParameter) {
         std::vector<std::string> built;
         const auto results = SCE::Test::runSuite(suiteThatReadsAJob(standing, job), {}, tracing(built), given);
         EXPECT_EQ(results.size(), 1u);
-        EXPECT_TRUE(!results.empty() && results[0].result.verdict == Verdict::Pass);
+        EXPECT_TRUE(!results.empty() && results[0].verdict() == Verdict::Pass);
         return job;
     };
     SCE::Test::GivenValues nine;
@@ -725,15 +675,153 @@ TEST(TestSuiteRun, ATestCaseTheWorldDoesNotSelectNeedsNoValue) {
               "module-parameter job: missing: a test case reads it and the suite does not declare it");
 }
 
-/// P13: a test case the caller gives no system adapter ends with error.
-TEST(TestSuiteRun, ATestCaseWithNoSystemAdapterIsAnError) {
+/// The suite whose one test case, `linked`, maps two system ports. It hands the
+/// adapter of the first a value the document fixes and the values of three module
+/// parameters, two of which have no default, and the adapter of the second none;
+/// its component reads a fourth.
+SCE::Test::Suite suiteWhoseMapHandsValuesOver() {
+    using SCE::Test::FixedValue;
+    using SCE::Test::FromModuleParameter;
+    using SCE::Test::MapParam;
+    using SCE::Test::ModuleParameter;
+    using SCE::Test::PortMessage;
+    using SCE::Test::SystemPort;
+    namespace ParameterType = SCE::Test::ParameterType;
+    SCE::Test::TestCase linked = endsWith("linked", "Linked", Verdict::Pass);
+    linked.configuration.mappings = {{{"mtc", "control"}, "upper"}, {{"peer", "link"}, "sut"}};
+    linked.moduleParameters = {"patience"};
+    linked.configuration.systemPorts = {
+        SystemPort{"sut",
+                   {PortMessage::value<int>("sign")},
+                   {PortMessage::value<int>("frame")},
+                   {MapParam{"opens_the_link", FixedValue{SCE::Saved::savedWriteBool(true)}},
+                    MapParam{"link_address", FromModuleParameter{"device_address"}},
+                    MapParam{"link_key", FromModuleParameter{"access_key"}},
+                    MapParam{"link_limit", FromModuleParameter{"answer_limit_ms"}}}},
+        SystemPort{"upper", {}, {PortMessage::value<int>("mode_request")}, {}},
+    };
+    SCE::Test::Suite suite;
+    suite.name = "linking";
+    suite.moduleParameters = {
+        ModuleParameter{"device_address", ParameterType::Text{64}, std::nullopt},
+        ModuleParameter{"access_key", ParameterType::Bytes{16}, std::nullopt},
+        ModuleParameter{"answer_limit_ms", ParameterType::Integer::Uint32,
+                        SCE::Test::Canonical::integer(std::uint32_t{500})},
+        ModuleParameter{"patience", ParameterType::Integer::Uint32, SCE::Test::Canonical::integer(std::uint32_t{7})},
+    };
+    suite.executes.push_back(SCE::Test::Execute{linked, std::nullopt, nullptr});
+    return suite;
+}
+
+/// The names of @p types, in their order.
+std::vector<std::string> typeNames(const std::vector<SCE::Test::PortMessage> &types) {
+    std::vector<std::string> names;
+    for (const SCE::Test::PortMessage &type : types) {
+        names.push_back(type.typeName);
+    }
+    return names;
+}
+
+/// docs/adr/0247, D6 and D12: what makes an adapter is told of each system port
+/// the test case maps, in the order its configuration declares them: the port of
+/// the component behind it, the message types of its two lists, and what its map
+/// hands over by the names the type of the port declares, a value the document
+/// fixes beside one that was given and a default. What the components read and no
+/// map names is not told.
+TEST(TestSuiteRun, AnAdapterIsToldOfThePortsItIsMadeForAndWhatTheirMapsHandOver) {
+    SCE::Test::GivenValues given;
+    given.give("device_address", SCE::Test::Canonical::text("bench-3"));
+    given.give("access_key", SCE::Test::Canonical::text("0AFF"));
+    std::vector<SCE::Test::TestBed> beds;
+    const auto results = SCE::Test::runSuite(
+        suiteWhoseMapHandsValuesOver(), {},
+        [&beds](const SCE::Test::TestBed &bed) -> std::unique_ptr<SystemAdapter> {
+            beds.push_back(bed);
+            return std::make_unique<TraceAdapter>();
+        },
+        given);
+    ASSERT_EQ(results.size(), 1u);
+    EXPECT_EQ(results[0].verdict(), Verdict::Pass);
+    ASSERT_EQ(beds.size(), 1u) << "one test case has one test bed";
+    EXPECT_EQ(beds[0].testCase, "linked");
+    ASSERT_EQ(beds[0].ports.size(), 2u);
+    const SCE::Test::TestBedPort &sut = beds[0].ports[0];
+    EXPECT_EQ(sut.systemPort, "sut");
+    EXPECT_TRUE(sut.componentPort == (SCE::Test::Endpoint{"peer", "link"}));
+    EXPECT_EQ(typeNames(sut.inputs), std::vector<std::string>{"sign"});
+    EXPECT_EQ(typeNames(sut.outputs), std::vector<std::string>{"frame"});
+    EXPECT_EQ(sut.values.values().size(), 4u) << "`patience`, which no map names, is not told";
+    EXPECT_TRUE(SCE::Saved::savedReadBool(sut.values.of("opens_the_link"), "opens_the_link"));
+    EXPECT_EQ(SCE::Saved::savedReadString(sut.values.of("link_address"), "link_address"), "bench-3");
+    EXPECT_EQ(SCE::Saved::savedReadBytes(sut.values.of("link_key"), "link_key", 16),
+              (std::vector<std::uint8_t>{0x0a, 0xff}));
+    EXPECT_EQ(SCE::Saved::savedReadUint32(sut.values.of("link_limit"), "link_limit"), 500u);
+    const SCE::Test::TestBedPort &upper = beds[0].ports[1];
+    EXPECT_EQ(upper.systemPort, "upper");
+    EXPECT_TRUE(upper.componentPort == (SCE::Test::Endpoint{"mtc", "control"}));
+    EXPECT_TRUE(upper.inputs.empty());
+    EXPECT_EQ(typeNames(upper.outputs), std::vector<std::string>{"mode_request"});
+    EXPECT_TRUE(upper.values.values().empty());
+}
+
+/// §12.4, docs/adr/0247, D4 and D12: a module parameter a map hands over has to
+/// have a value as one a component reads has, and to be declared.
+TEST(TestSuiteRun, AModuleParameterOnlyAMapNamesHasToHaveAValue) {
+    SCE::Test::Suite suite = suiteWhoseMapHandsValuesOver();
+    const SCE::Test::GivenValues none;
+    EXPECT_EQ(refusals([&] { suite.judged({}, none); }),
+              "module-parameter device_address: missing: linked reads it and it has no default\n"
+              "module-parameter access_key: missing: linked reads it and it has no default");
+    suite.moduleParameters.erase(suite.moduleParameters.begin());
+    EXPECT_EQ(refusals([&] { suite.judged({}, none); }),
+              "module-parameter access_key: missing: linked reads it and it has no default\n"
+              "module-parameter device_address: missing: a test case reads it and the suite does not declare it");
+}
+
+/// §12.4, docs/adr/0247, D6: a test case for which no adapter could be made never
+/// started: it has no verdict, no record and so no test log, which states a
+/// verdict. It says why, and the test case after it is run. Where the wait of the
+/// making was ended by the stop of the run, what the maker answered is no failure,
+/// and the run was stopped.
+TEST(TestSuiteRun, ATestCaseWhoseAdapterCannotBeMadeHasNoVerdict) {
     SCE::Test::Suite suite;
     suite.name = "unadapted";
-    suite.executes.push_back(SCE::Test::Execute{endsWith("only", "Only", Verdict::Pass), std::nullopt, nullptr});
+    for (const char *name : {"unreachable", "none_given", "stopped", "reached"}) {
+        suite.executes.push_back(SCE::Test::Execute{endsWith(name, "Only", Verdict::Pass), std::nullopt, nullptr});
+    }
     const auto results =
-        SCE::Test::runSuite(suite, {}, [](const std::string &) -> std::unique_ptr<SystemAdapter> { return nullptr; });
-    ASSERT_EQ(results.size(), 1u);
-    EXPECT_EQ(results[0].result.verdict, Verdict::Error);
+        SCE::Test::runSuite(suite, {}, [](const SCE::Test::TestBed &bed) -> std::unique_ptr<SystemAdapter> {
+            if (bed.testCase == "reached") {
+                return std::make_unique<TraceAdapter>();
+            }
+            if (bed.testCase == "none_given") {
+                return nullptr;
+            }
+            if (bed.testCase == "stopped") {
+                bed.stop.stop();
+            }
+            throw SCE::Test::TestSystemFailure(SCE::Test::AdapterFailure::UpperTesterUnreachable,
+                                               "the upper tester did not answer");
+        });
+    ASSERT_EQ(results.size(), 4u);
+    const SCE::Test::FailedRun *unreachable = results[0].end.failed();
+    ASSERT_NE(unreachable, nullptr);
+    EXPECT_EQ(unreachable->failure.text(), "upper-tester-unreachable: the upper tester did not answer");
+    EXPECT_EQ(unreachable->failedAt, 0);
+    EXPECT_TRUE(unreachable->log.empty() && unreachable->records.empty());
+    EXPECT_FALSE(unreachable->closeFailure.has_value()) << "there is no adapter to close";
+    const SCE::Test::FailedRun *noneGiven = results[1].end.failed();
+    ASSERT_NE(noneGiven, nullptr);
+    EXPECT_EQ(noneGiven->failure.text(), "adapter-missing: no system adapter is given for the test case");
+    const SCE::Test::StoppedRun *stopped = results[2].end.stopped();
+    ASSERT_NE(stopped, nullptr);
+    EXPECT_TRUE(stopped->log.empty() && stopped->records.empty());
+    for (std::size_t at = 0; at < 3; ++at) {
+        EXPECT_FALSE(results[at].verdict().has_value()) << results[at].testCase;
+        EXPECT_FALSE(results[at].canonicalLog(suite.name).has_value()) << results[at].testCase;
+    }
+    EXPECT_EQ(results[3].verdict(), Verdict::Pass);
+    EXPECT_TRUE(results[3].canonicalLog(suite.name).has_value());
 }
 
 // ── The test log (docs/SCE_TEST_PROFILE.md §12.5; docs/adr/0091, C3) ─
@@ -895,21 +983,6 @@ TEST(TheTestLog, AnErrorTheRuntimeSetsIsLoggedWithoutItsCause) {
               "{\"at\":\"7\",\"kind\":\"test-case-ended\",\"verdict\":\"error\"}"
               "],\"schema\":\"sce-test-log.v1\",\"suite\":\"logged_suite\","
               "\"test_case\":\"waits\",\"verdict\":\"error\"}");
-}
-
-/// P13: a test case that cannot start, for want of an adapter, logs its start
-/// and its end alone, since no component was created.
-TEST(TheTestLog, ATestCaseThatCannotStartLogsItsStartAndEnd) {
-    const SCE::Test::Suite suite =
-        suiteOf(SCE::Test::TestCase{"unplayed", pinging(), pingingMachines().factory(), {}, SCE::Test::noInputs});
-    const auto results =
-        SCE::Test::runSuite(suite, {}, [](const std::string &) -> std::unique_ptr<SystemAdapter> { return nullptr; });
-    ASSERT_EQ(results.size(), 1u);
-    EXPECT_EQ(results[0].canonicalLog(suite.name), "{\"records\":["
-                                                   "{\"at\":\"0\",\"kind\":\"test-case-started\"},"
-                                                   "{\"at\":\"0\",\"kind\":\"test-case-ended\",\"verdict\":\"error\"}"
-                                                   "],\"schema\":\"sce-test-log.v1\",\"suite\":\"logged_suite\","
-                                                   "\"test_case\":\"unplayed\",\"verdict\":\"error\"}");
 }
 
 }  // namespace

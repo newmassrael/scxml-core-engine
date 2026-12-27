@@ -6,20 +6,30 @@
 // backend's runner takes. Each case is the twin of the Rust runtime's of the
 // same subject, in backends/rust/runtime/src/test/runner.rs, with the same
 // lines and the same refusals. What a module parameter's value given on it is
-// judged by is in ModuleParametersTest.cpp, and the program run whole, over a
-// generated suite, is
+// judged by is in ModuleParametersTest.cpp, what it says of a run is held here
+// over runs written by hand, and the program run whole, over a generated suite,
+// is
 // tests/integration/ARunnerProgramWritesTheLogOfEachTraceTest.cpp.
 
 #include <gtest/gtest.h>
 
+#include <filesystem>
+#include <fstream>
+#include <optional>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "ScriptedComponents.h"
 #include "saved/SavedJson.h"
+#include "test/Failure.h"
 #include "test/ModuleParameters.h"
 #include "test/Runner.h"
+#include "test/Suite.h"
+#include "test/TestCaseRun.h"
+#include "test/Verdict.h"
 
 namespace {
 
@@ -72,6 +82,95 @@ TEST(TheRunner, ReadsTheCommandLineAsEveryRunnerReadsIt) {
         EXPECT_NE(reason.find(why), std::string::npos) << why << ": " << reason;
         EXPECT_EQ(reason.find("0A0B"), std::string::npos) << "what may be a secret's value is not repeated: " << reason;
     }
+}
+
+/// A directory for a test's files, which @p name keeps apart from every other
+/// test's, made empty and removed at the end of the test.
+class Scratch {
+public:
+    explicit Scratch(const std::string &name)
+        : path(std::filesystem::temp_directory_path() / ("sce-cpp-runner-test-" + name)) {
+        std::filesystem::remove_all(path);
+        std::filesystem::create_directories(path);
+    }
+
+    ~Scratch() {
+        std::error_code ignored;
+        std::filesystem::remove_all(path, ignored);
+    }
+
+    Scratch(const Scratch &) = delete;
+    Scratch &operator=(const Scratch &) = delete;
+
+    const std::filesystem::path path;
+};
+
+/// Writes @p text as the file at @p path.
+void put(const std::filesystem::path &path, const std::string &text) {
+    std::ofstream(path, std::ios::binary) << text;
+}
+
+/// docs/SCE_TTCN3_LANE.md §4, docs/adr/0247, D6: a test case whose trace is not
+/// given has no verdict: the runner says why, prints no line for it, writes no log
+/// of it, takes away the one an earlier run left, which is not this run's, and
+/// ends with 2. The test cases after it are run and have theirs.
+TEST(TheRunner, ATestCaseWithNoVerdictHasNoLineAndNoLogAndEndsTheProgramWithTwo) {
+    using SCE::Test::Verdict;
+    SCE::Test::Suite suite;
+    suite.name = "half_traced";
+    for (const char *name : {"untraced", "traced"}) {
+        suite.executes.push_back(
+            SCE::Test::Execute{ScriptedComponents::endsWith(name, "Only", Verdict::Fail), std::nullopt, nullptr});
+    }
+    const Scratch scratch("no-verdict");
+    const std::filesystem::path logs = scratch.path / "logs";
+    std::filesystem::create_directories(logs);
+    put(logs / "untraced.log.json", "the log of an earlier run");
+    put(scratch.path / "traced.json",
+        "{\"inputs\":[],\"schema\":\"sce-test-trace.v1\",\"suite\":\"half_traced\",\"test_case\":\"traced\"}");
+    std::ostringstream out;
+    std::ostringstream err;
+    EXPECT_EQ(
+        SCE::Test::Runner::main(suite, {"--trace-dir", scratch.path.string(), "--log-dir", logs.string()}, out, err),
+        2);
+    EXPECT_EQ(out.str(), "traced fail\n") << "a verdict that is no pass is a verdict";
+    EXPECT_EQ(err.str().rfind("untraced: trace-unfit: the trace is refused: ", 0), 0u) << err.str();
+    EXPECT_NE(err.str().find("untraced.json is not read: "), std::string::npos) << err.str();
+    EXPECT_FALSE(std::filesystem::exists(logs / "untraced.log.json"));
+    EXPECT_TRUE(std::filesystem::exists(logs / "traced.log.json"));
+
+    put(scratch.path / "untraced.json", "{\"inputs\":[],\"schema\":\"sce-test-trace.v1\",\"suite\":\"half_traced\","
+                                        "\"test_case\":\"untraced\"}");
+    std::ostringstream every;
+    std::ostringstream nothing;
+    EXPECT_EQ(SCE::Test::Runner::main(suite, {"--trace-dir", scratch.path.string(), "--log-dir", logs.string()}, every,
+                                      nothing),
+              0)
+        << "every test case has a verdict, whatever it is: " << nothing.str();
+    EXPECT_EQ(every.str(), "untraced fail\ntraced fail\n");
+}
+
+/// What the runner says of a run that has no verdict: that it was stopped, or what
+/// failed, with what failed as the adapter was closed on a line of its own.
+TEST(TheRunner, SaysWhyARunHasNoVerdict) {
+    using SCE::Test::AdapterFailure;
+    using SCE::Test::RunFailure;
+    const Scratch scratch("why");
+    const auto said = [&scratch](SCE::Test::TestCaseEnd end) {
+        std::ostringstream out;
+        std::ostringstream err;
+        EXPECT_FALSE(SCE::Test::Runner::report("a_suite", scratch.path, SCE::Test::CaseResult{"a_case", std::move(end)},
+                                               out, err));
+        EXPECT_EQ(out.str(), "");
+        return err.str();
+    };
+    EXPECT_EQ(said(SCE::Test::StoppedRun{}), "a_case: the run was stopped\n");
+    SCE::Test::FailedRun run{
+        0, {}, {}, RunFailure{AdapterFailure::UpperTesterLost, std::nullopt, "it hung up"}, std::nullopt};
+    EXPECT_EQ(said(run), "a_case: upper-tester-lost: it hung up\n");
+    run.closeFailure = RunFailure{AdapterFailure::RecorderFailed, std::string("sut"), "the disk is full"};
+    EXPECT_EQ(said(run), "a_case: upper-tester-lost: it hung up\n"
+                         "a_case: as the adapter was closed: recorder-failed: system port 'sut': the disk is full\n");
 }
 
 }  // namespace

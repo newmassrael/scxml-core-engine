@@ -11,6 +11,11 @@
 // statements of the profile, and the doors of a send and of a PTC. The run
 // knows nothing of the engine or of the record types, so it is written once
 // for every suite and tested on its own.
+//
+// A run has three ends (docs/adr/0247, D6): the test case ends, with its verdict;
+// or a stop ends the run from outside; or the test system fails, which the
+// system adapter says as it is asked. A run looks in one order for what ended
+// it, so that one that could have had two ends has the first (TestCaseEnd).
 
 #ifndef SCE_CPP_TEST_TEST_CASE_RUN_H
 #define SCE_CPP_TEST_TEST_CASE_RUN_H
@@ -23,57 +28,24 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <stdexcept>
 #include <string>
-#include <tuple>
 #include <utility>
+#include <variant>
 #include <vector>
 
+#include "test/Configuration.h"
+#include "test/Crossing.h"
+#include "test/Failure.h"
 #include "test/ModuleParameters.h"
 #include "test/Port.h"
+#include "test/Stop.h"
+#include "test/SystemAdapter.h"
 #include "test/TestLog.h"
 #include "test/Timer.h"
 #include "test/Verdict.h"
 
 namespace SCE::Test {
-
-/// The name of the MTC in a configuration; no PTC takes it (§11.6).
-inline constexpr const char *MTC_NAME = "mtc";
-
-/// A component port named in a configuration: the component's name (`mtc` or a
-/// PTC's id) and the port's id.
-struct Endpoint {
-    std::string component;
-    std::string port;
-
-    friend bool operator<(const Endpoint &a, const Endpoint &b) {
-        return std::tie(a.component, a.port) < std::tie(b.component, b.port);
-    }
-
-    friend bool operator==(const Endpoint &a, const Endpoint &b) {
-        return a.component == b.component && a.port == b.port;
-    }
-};
-
-/**
- * @brief A `test-configuration` as the run reads it (§11.6)
- *
- * Generated from the configuration document. Each port takes part in one
- * connection or one mapping (§2.2), which the build has checked.
- */
-struct Configuration {
-    /// The MTC's component type.
-    std::string mtcType;
-    /// Each PTC's name and its component type.
-    std::map<std::string, std::string> ptcTypes;
-    /// The port ids each component type declares.
-    std::map<std::string, std::vector<std::string>> portsOfType;
-    /// The timer ids each component type declares.
-    std::map<std::string, std::vector<std::string>> timersOfType;
-    /// The `<sce:connect>` pairs (-4 §9.10).
-    std::vector<std::pair<Endpoint, Endpoint>> connections;
-    /// The `<sce:map>` entries: a component port and its system port (-4 §9.32).
-    std::vector<std::pair<Endpoint, std::string>> mappings;
-};
 
 /// What a line of the run's log records (§12.5): the run as a reader follows
 /// it, with the removals of PTCs and the cause of an `error` in the runtime's
@@ -88,10 +60,46 @@ struct LogRecord {
     std::string detail;
 };
 
+/// What of its documents a test case could not be carried out by, which gives it
+/// the verdict `error` (P13).
+enum class ErrorCause : std::uint8_t {
+    /// A dynamic error.
+    DynamicError,
+    /// The guard of the test case was reached (§4.11).
+    Guard,
+    /// No branch can fire and nothing is left to wait for.
+    NeverEnds
+};
+
+/// The name a program reads the cause by.
+constexpr const char *nameOf(ErrorCause cause) {
+    switch (cause) {
+    case ErrorCause::DynamicError:
+        return "dynamic-error";
+    case ErrorCause::Guard:
+        return "guard";
+    case ErrorCause::NeverEnds:
+        break;
+    }
+    return "never-ends";
+}
+
+/// The error of a test case: the one its run ended by, which is the first.
+struct TestCaseError {
+    /// Its cause.
+    ErrorCause cause;
+    /// The component it is of; the MTC, where it is of the whole test case.
+    std::string component;
+    /// Words for a person.
+    std::string detail;
+};
+
 /// The outcome of one test case: its verdict, the instant it ended at, the
 /// lines of its log, and its test log.
 struct TestCaseResult {
     Verdict verdict = Verdict::None;
+    /// Why the verdict is Verdict::Error; none of any other.
+    std::optional<TestCaseError> error;
     Instant endedAt = 0;
     /// The lines of the run's log, for a reader.
     std::vector<LogRecord> log;
@@ -108,26 +116,115 @@ struct TestCaseResult {
 };
 
 /**
- * @brief The SUT's side of the mapped ports (§12.2)
+ * @brief What a stopped run had written, and where its clock stood
  *
- * Shaped after TRI (ES 201 873-5): `send` is `triSend`, and the inputs it
- * returns are what `triEnqueueMsg` would enqueue. The adapter owns the codec
- * and the transport; the run sees values only (ADR 0091 C2). The instants are
- * the logical clock's, so a recorded trace replays to the same run (§3.1).
+ * It holds no verdict, because a test case that did not end has none: the local
+ * verdicts its components set so far are in the records and say nothing of what
+ * the rest of the test case would have set. For the same reason it has no
+ * canonicalLog(), whose text states a verdict.
  */
-class SystemAdapter {
+struct StoppedRun {
+    /// `NOW` where the run was stopped: the instant of its last round, on the
+    /// logical clock; 0 where the test case never started, of which there is no
+    /// record.
+    Instant stoppedAt = 0;
+    /// The lines of the run's log up to the stop, for a reader. The removal of the
+    /// components by the stop is no step of the test case and writes none.
+    std::vector<LogRecord> log;
+    /// The records of the test log up to the stop, in the order the run produced
+    /// them. The last is not TestLog::TestCaseEnded, since the test case did not
+    /// end; there is none at all where the stop was raised before the test case
+    /// started.
+    std::vector<TestLogRecord> records;
+};
+
+/**
+ * @brief What a run the test system failed in had written, where its clock
+ *        stood, and the failure
+ *
+ * It holds no verdict: a failure of the test system says nothing of the test case
+ * nor of the system under test. It has no canonicalLog() either, whose text
+ * states one.
+ */
+struct FailedRun {
+    /// `NOW` where the run stood; 0 where the test case never started, of which
+    /// there is no record.
+    Instant failedAt = 0;
+    /// The lines of the run's log until then, for a reader.
+    std::vector<LogRecord> log;
+    /// The records of the test log until then, in the order the run produced
+    /// them. The last is TestLog::TestCaseEnded only where the adapter failed to
+    /// close, and says the verdict the test case had come to, which may have been
+    /// drawn from what the close lost and counts for nothing.
+    std::vector<TestLogRecord> records;
+    /// What failed first.
+    RunFailure failure;
+    /// What failed as the adapter was closed, where that did as well.
+    std::optional<RunFailure> closeFailure;
+};
+
+/**
+ * @brief How a run came to its end (TestCaseRun::runUnlessStopped())
+ *
+ * One of three, and the first cause stands. At the boundary of a round the run
+ * asks first whether the test system failed, since a test case that ended with a
+ * message its adapter could not send did not have the exchange its verdict is
+ * about; then whether the test case ended; then for the stop. When the adapter
+ * has answered, the run asks for the stop before it looks at the answer, a
+ * failure among them. The adapter is closed last, and a failure of its close
+ * outranks a verdict and a stop.
+ */
+class TestCaseEnd {
 public:
-    virtual ~SystemAdapter() = default;
+    /// The test case ended, with its verdict and its logs.
+    TestCaseEnd(TestCaseResult result) : end_(std::move(result)) {}
 
-    /// A component sent @p message on a port mapped to @p systemPort.
-    virtual void send(const std::string &systemPort, const Message &message, Instant now) = 0;
+    /// The stop ended the run before the test case ended, so it has no verdict.
+    TestCaseEnd(StoppedRun run) : end_(std::move(run)) {}
 
-    /// The instant of the earliest input not yet taken, if any.
-    virtual std::optional<Instant> nextInput() const = 0;
+    /// The test system failed, so the run has no verdict, whatever the test case
+    /// had come to.
+    TestCaseEnd(FailedRun run) : end_(std::move(run)) {}
 
-    /// Every input due at or before @p now, in arrival order, each with the
-    /// system port it arrives on.
-    virtual std::vector<std::pair<std::string, Message>> takeInputsDue(Instant now) = 0;
+    /// The result of the test case, where it ended.
+    const TestCaseResult *result() const {
+        return std::get_if<TestCaseResult>(&end_);
+    }
+
+    /// The run, where the stop ended it.
+    const StoppedRun *stopped() const {
+        return std::get_if<StoppedRun>(&end_);
+    }
+
+    /// The run, where the test system failed.
+    const FailedRun *failed() const {
+        return std::get_if<FailedRun>(&end_);
+    }
+
+    /// The lines of the run's log, however it ended.
+    const std::vector<LogRecord> &log() const {
+        return std::visit([](const auto &end) -> const std::vector<LogRecord> & { return end.log; }, end_);
+    }
+
+private:
+    std::variant<TestCaseResult, StoppedRun, FailedRun> end_;
+};
+
+/// What TestCaseRun::run() throws where the test system failed: the run has no
+/// verdict. The exception's text is the failure.
+class RunFailed : public std::runtime_error {
+public:
+    explicit RunFailed(FailedRun run)
+        : std::runtime_error(run.failure.text()), run_(std::make_shared<const FailedRun>(std::move(run))) {}
+
+    /// The run that failed.
+    const FailedRun &run() const noexcept {
+        return *run_;
+    }
+
+private:
+    // Shared, so that the exception is copied without a throw.
+    std::shared_ptr<const FailedRun> run_;
 };
 
 class TestCaseRun;
@@ -260,22 +357,71 @@ public:
     /// @param guard The test case's guard duration (P11), if it has one.
     /// @param moduleParameters The values of the module parameters the
     ///        components read (§11.8): the suite's, with any the caller overrides.
+    ///
+    /// The run closes @p adapter as it ends (SystemAdapter::close()), so an
+    /// adapter is for one run, and it outlives this.
     TestCaseRun(Configuration configuration, MachineFactory factory, SystemAdapter &adapter,
                 std::optional<Duration> guard, ModuleParameters moduleParameters = ModuleParameters())
         : configuration_(std::move(configuration)), factory_(std::move(factory)), adapter_(adapter), guard_(guard),
           moduleParameters_(std::move(moduleParameters)) {}
 
-    /// Runs the test case to its end and returns its verdict and logs.
+    /// A run an exception left still has its components. Their machines are
+    /// destroyed as those of a run that ended are, while what they may write to is
+    /// still here, and hand the adapter nothing.
+    ~TestCaseRun() {
+        unhanded_ = true;
+        std::exchange(entities_, {}).clear();
+    }
+
+    TestCaseRun(const TestCaseRun &) = delete;
+    TestCaseRun &operator=(const TestCaseRun &) = delete;
+
+    /// Runs the test case to its end and returns its verdict and logs. Throws
+    /// RunFailed where the test system failed, and std::logic_error where this
+    /// was run before.
     TestCaseResult run() {
-        result_ = TestCaseResult{};
-        now_ = 0;
-        trace(TestLog::TestCaseStarted{});
-        createEntity(MTC_NAME, configuration_.mtcType);
-        while (!ended()) {
-            round();
+        const TestCaseEnd end = runUnlessStopped(Stop());
+        if (const FailedRun *failed = end.failed()) {
+            throw RunFailed(*failed);
         }
-        finish();
-        return result_;
+        // No one else holds the stop of this run.
+        return *end.result();
+    }
+
+    /// Runs the test case to its end, or until @p stop is raised or the test
+    /// system fails, and closes the adapter (TestCaseEnd). Throws
+    /// std::logic_error where this was run before.
+    ///
+    /// The stop is looked for before the run starts, where it asks the adapter
+    /// nothing; once the adapter has started the clock, where the run creates no
+    /// component and writes no record; at the boundary of each round, before the
+    /// first one too; and each time the system adapter has answered. A component
+    /// that has taken its branch completes its macrostep. A test case that has
+    /// ended by the time of the look has the verdict it ended with.
+    ///
+    /// An adapter that waits, in SystemAdapter::nextInput() for an input or before
+    /// it starts the clock, holds a copy of @p stop and returns when it is raised
+    /// (Stop::onStop()), or the run stops only when the wait is over. Nothing of an
+    /// answer given once the stop is raised is used, so what the adapter then
+    /// answers does not matter: a stop raised during a wait gives a stopped run,
+    /// and never the error or the timeout that a wait with no input would, nor the
+    /// failure a wait cut short may be taken for.
+    ///
+    /// An exception of the adapter that is no TestSystemFailure leaves the run
+    /// from here, one of a send at the next boundary of a round, and the adapter
+    /// is not closed.
+    TestCaseEnd runUnlessStopped(const Stop &stop) {
+        if (std::exchange(ran_, true)) {
+            throw std::logic_error("a run of a test case is made once, and a second is another TestCaseRun");
+        }
+        TestCaseEnd end = endOf(drive(stop));
+        // Last, once the run is over: what the close says is of the whole run.
+        try {
+            adapter_.close();
+        } catch (const TestSystemFailure &stated) {
+            return failedToClose(end, stated.failure());
+        }
+        return end;
     }
 
 private:
@@ -291,12 +437,142 @@ private:
         bool terminated = false;
     };
 
+    // ── The run, and what ends it (§12.4) ────────────────────────────
+
+    /// What ended a run (TestCaseEnd).
+    enum class Cause : std::uint8_t { End, Stop, Failure };
+
+    /// Runs the test case until it ends, @p stop is raised or the test system
+    /// fails, and answers which.
+    Cause drive(const Stop &stop) {
+        // Before anything is done, not only before the first round: the start of
+        // the MTC may already send to the system under test.
+        if (stop.isStopped()) {
+            return Cause::Stop;
+        }
+        // What moves `NOW` changes nothing the run does: it goes to the instants
+        // the adapter answers, however they come.
+        if (!answerOf([this] { return adapter_.start(); }, stop)) {
+            return failure_ ? Cause::Failure : Cause::Stop;
+        }
+        trace(TestLog::TestCaseStarted{});
+        createEntity(MTC_NAME, configuration_.mtcType);
+        while (true) {
+            if (fault_) {
+                std::rethrow_exception(fault_);
+            }
+            // In this order (TestCaseEnd): a failure outranks the end of the test
+            // case, and a test case that ended has its verdict, however soon after
+            // it the stop was raised.
+            if (failure_) {
+                return Cause::Failure;
+            }
+            if (ended()) {
+                return Cause::End;
+            }
+            if (stop.isStopped()) {
+                return Cause::Stop;
+            }
+            round(stop);
+        }
+    }
+
+    /// The run is over by @p cause: how it ended, with what it wrote.
+    ///
+    /// What the run wrote is taken before its components' machines are destroyed,
+    /// and the adapter is handed nothing more, so one that logs or sends as it is
+    /// destroyed adds nothing to a run that is over.
+    TestCaseEnd endOf(Cause cause) {
+        unhanded_ = true;
+        std::vector<Entity> removed;
+        if (cause == Cause::End) {
+            removed = finish();
+        }
+        TestCaseResult written = std::exchange(result_, TestCaseResult{});
+        removed.clear();
+        // Taken out of the run before one is destroyed, so that a machine that
+        // looks for another as it goes finds none.
+        std::exchange(entities_, {}).clear();
+        switch (cause) {
+        case Cause::End:
+            return TestCaseEnd(std::move(written));
+        case Cause::Stop:
+            return StoppedRun{now_, std::move(written.log), std::move(written.records)};
+        case Cause::Failure:
+            break;
+        }
+        return FailedRun{now_, std::move(written.log), std::move(written.records), *failure_, std::nullopt};
+    }
+
+    /// The run that had the end @p end, where the adapter was then closed and
+    /// failed to for @p failure.
+    static FailedRun failedToClose(const TestCaseEnd &end, const RunFailure &failure) {
+        if (const TestCaseResult *result = end.result()) {
+            return FailedRun{result->endedAt, result->log, result->records, failure, std::nullopt};
+        }
+        if (const StoppedRun *stopped = end.stopped()) {
+            return FailedRun{stopped->stoppedAt, stopped->log, stopped->records, failure, std::nullopt};
+        }
+        FailedRun failed = *end.failed();
+        failed.closeFailure = failure;
+        return failed;
+    }
+
+    /// What the adapter answers @p ask, or none where @p stop was raised by then
+    /// or the test system failed, which failure_ then holds.
+    ///
+    /// An adapter that a stop woke may answer anything, at once, a failure among
+    /// it, and what it then hands over may be cut short; an answer of none does
+    /// not mean then that no input will come. Going on would time out every timer
+    /// due with an input before it left out, or take the test case for one that
+    /// can never end. So the look is here, after the answer and before any of it
+    /// is used.
+    template <typename Ask> auto answerOf(Ask &&ask, const Stop &stop) -> std::optional<decltype(ask())> {
+        std::optional<decltype(ask())> answer;
+        std::optional<RunFailure> stated;
+        try {
+            answer.emplace(ask());
+        } catch (const TestSystemFailure &failure) {
+            stated = failure.failure();
+        } catch (...) {
+            unhanded_ = true;
+            throw;
+        }
+        if (stop.isStopped()) {
+            return std::nullopt;
+        }
+        if (stated) {
+            failed(*stated);
+        }
+        return answer;
+    }
+
+    /// The test system failed. The first failure is the one the run ends by.
+    void failed(const RunFailure &failure) {
+        if (!failure_) {
+            failure_ = failure;
+        }
+    }
+
     // ── The round (§3.2, §12.4) ──────────────────────────────────────
 
-    void round() {
+    /// One round. It is cut short where @p stop is raised while the adapter is
+    /// asked, or the adapter fails, which the look at the next boundary then sees.
+    /// The failure of a send cuts nothing short: each component completes the
+    /// macrostep it is owed.
+    void round(const Stop &stop) {
         // Step 2, the update: inputs and timer expiries due at NOW.
-        for (auto &[systemPort, message] : adapter_.takeInputsDue(now_)) {
-            deliverInput(systemPort, std::move(message));
+        auto due = answerOf([this] { return adapter_.takeInputsDue(now_); }, stop);
+        if (!due) {
+            return;
+        }
+        for (auto &[systemPort, crossing] : *due) {
+            // docs/adr/0102, section 2.3: nothing more is delivered once a dynamic
+            // error ended the run.
+            if (result_.error) {
+                break;
+            }
+            deliverInput(systemPort, std::move(crossing));
         }
         for (auto &[name, entity] : entities_) {
             for (auto &[id, timer] : entity.context->timers_) {
@@ -339,16 +615,16 @@ private:
             anyTaken = anyTaken || entity.context->branchTaken_;
             settle(name);
         }
-        if (ended() || anyTaken) {
+        if (fault_ || failure_ || ended() || anyTaken) {
             return;
         }
-        advance();
+        advance(stop);
     }
 
-    /// No branch fired: time advances to the next instant something can
-    /// happen at (§3.3), or the test case can never end (P13).
-    void advance() {
-        std::optional<Instant> next = adapter_.nextInput();
+    /// The instant of the next timer expiry or of the guard, whichever is first;
+    /// none where no timer runs and the test case has no guard.
+    std::optional<Instant> until() const {
+        std::optional<Instant> next = guard_;
         for (const auto &[name, entity] : entities_) {
             if (entity.terminated) {
                 continue;
@@ -359,16 +635,32 @@ private:
                 }
             }
         }
-        if (guard_) {
-            next = next ? std::min(*next, *guard_) : *guard_;
-        }
-        if (!next) {
-            fail(MTC_NAME, "no branch can fire and no instant is pending: the test case can never end");
+        return next;
+    }
+
+    /// No branch fired: time advances to the next instant something can
+    /// happen at (§3.3), or the test case can never end (P13). Neither where
+    /// @p stop was raised by the time the adapter answered, or the adapter failed.
+    void advance(const Stop &stop) {
+        std::optional<Instant> next = until();
+        const auto answer = answerOf([this, &next] { return adapter_.nextInput(next); }, stop);
+        if (!answer) {
             return;
         }
+        if (const std::optional<Instant> &input = *answer) {
+            next = next ? std::min(*next, *input) : *input;
+        }
+        if (!next) {
+            failBy(ErrorCause::NeverEnds, MTC_NAME,
+                   "no branch can fire and no instant is pending: the test case can never end");
+            return;
+        }
+        // An input read late may have arrived before `NOW`, which does not go back
+        // (docs/adr/0247, D6).
         now_ = std::max(now_, *next);
         if (guard_ && now_ >= *guard_) {
-            fail(MTC_NAME, "the guard of the test case was reached");
+            failBy(ErrorCause::Guard, MTC_NAME,
+                   "the test case did not end within its guard of " + std::to_string(*guard_) + " microseconds");
         }
     }
 
@@ -389,31 +681,36 @@ private:
     }
 
     bool ended() const {
-        return mtcTerminated_ || error_;
+        return mtcTerminated_ || result_.error;
     }
 
     /// The MTC terminated or the run ended in error: every PTC still present is
     /// removed, and the test case verdict is the worst local verdict (P10, P14).
-    void finish() {
+    /// Returns the PTCs it removed.
+    std::vector<Entity> finish() {
         std::vector<std::string> ptcs;
         for (const auto &[name, entity] : entities_) {
             if (name != MTC_NAME) {
                 ptcs.push_back(name);
             }
         }
+        std::vector<Entity> removed;
         for (const auto &name : ptcs) {
-            removeEntity(name);
+            if (auto entity = removeEntity(name)) {
+                removed.push_back(std::move(*entity));
+            }
         }
         Verdict verdict = removedVerdict_;
         if (auto mtc = entities_.find(MTC_NAME); mtc != entities_.end()) {
             verdict = worse(verdict, mtc->second.context->verdict_);
         }
-        if (error_) {
+        if (result_.error) {
             verdict = Verdict::Error;
         }
         result_.verdict = verdict;
         result_.endedAt = now_;
         trace(TestLog::TestCaseEnded{verdict});
+        return removed;
     }
 
     // ── Entities (§2.1, P9) ──────────────────────────────────────────
@@ -467,25 +764,27 @@ private:
     /// the test log records its kill (docs/SCE_TEST_PROFILE.md §12.5); the
     /// kill of one that is not present removes nothing and writes nothing.
     void kill(const std::string &ptc) {
-        if (removeEntity(ptc)) {
+        if (const auto removed = removeEntity(ptc)) {
             trace(TestLog::ComponentKilled{ptc});
         }
     }
 
     /// Removes a PTC: its local verdict still counts (-4 §9.29a.2), and its
-    /// ports are gone, so a send to one of them is an error. False when no
-    /// component of that name is present.
-    bool removeEntity(const std::string &name) {
+    /// ports are gone, so a send to one of them is an error. Returns it, whose
+    /// machine the caller destroys; none when no component of that name is
+    /// present.
+    std::optional<Entity> removeEntity(const std::string &name) {
         auto found = entities_.find(name);
         if (found == entities_.end()) {
-            return false;
+            return std::nullopt;
         }
-        removedVerdict_ = worse(removedVerdict_, found->second.context->verdict_);
-        record(name, LogKind::Kill, "");
+        std::optional<Entity> removed(std::move(found->second));
         entities_.erase(found);
+        removedVerdict_ = worse(removedVerdict_, removed->context->verdict_);
+        record(name, LogKind::Kill, "");
         order_.erase(std::remove(order_.begin(), order_.end(), name), order_.end());
         done_.erase(name);
-        return true;
+        return removed;
     }
 
     // ── Ports (§2.2, P6) ─────────────────────────────────────────────
@@ -508,14 +807,36 @@ private:
         }
         for (const auto &[endpoint, systemPort] : configuration_.mappings) {
             if (endpoint == from) {
-                adapter_.send(systemPort, message, now_);
+                hand(systemPort, std::move(message));
                 return;
             }
         }
         fail(sender, "sends on '" + port + "', which is neither connected nor mapped");
     }
 
-    void deliverInput(const std::string &systemPort, Message message) {
+    /// Hands the adapter a message sent to @p systemPort. After a send that failed
+    /// the adapter is handed nothing: a system under test that got the second of
+    /// two messages and not the first would have seen an exchange no test case
+    /// describes (docs/adr/0247, D8).
+    ///
+    /// The call is made from inside a component's machine, so what it throws is
+    /// kept until the next boundary of a round, and no machine sees it.
+    void hand(const std::string &systemPort, const Crossing &crossing) {
+        if (unhanded_) {
+            return;
+        }
+        try {
+            adapter_.send(systemPort, crossing, now_);
+        } catch (const TestSystemFailure &stated) {
+            unhanded_ = true;
+            failed(stated.failure());
+        } catch (...) {
+            unhanded_ = true;
+            fault_ = std::current_exception();
+        }
+    }
+
+    void deliverInput(const std::string &systemPort, Crossing crossing) {
         for (const auto &[endpoint, mapped] : configuration_.mappings) {
             if (mapped != systemPort) {
                 continue;
@@ -525,23 +846,72 @@ private:
                 fail(endpoint.component, "an input on system port '" + systemPort + "' found no component");
                 return;
             }
+            std::optional<Message> message = readInput(endpoint.component, systemPort, std::move(crossing));
+            if (!message) {
+                return;
+            }
             // docs/adr/0102, section 2.4: the input is recorded as it is queued, before any snapshot of
             // the round.
-            TestLog::MessageDetected detected{endpoint.component, endpoint.port, message.value.typeName(),
-                                              message.value.canonical()};
-            component->second.context->ports_[endpoint.port].enqueue(std::move(message));
+            TestLog::MessageDetected detected{endpoint.component, endpoint.port, message->value.typeName(),
+                                              message->value.canonical()};
+            component->second.context->ports_[endpoint.port].enqueue(std::move(*message));
             trace(std::move(detected));
             return;
         }
         fail(MTC_NAME, "an input on system port '" + systemPort + "', which no port maps");
     }
 
+    /// The message an input that crossed as @p crossing on @p systemPort puts into
+    /// the queue of its port. None where the input is a dynamic error of
+    /// @p component, the component the port is mapped to, which ends the run: octets
+    /// of a type that is no codec type of the configuration, and a value of another
+    /// C++ type than the configuration's unit gives the message type
+    /// (PortMessage), which no template would match and nothing would say why.
+    std::optional<Message> readInput(const std::string &component, const std::string &systemPort, Crossing crossing) {
+        const std::string type = typeNameOf(crossing);
+        const std::string input = "an input of '" + type + "' on system port '" + systemPort + "' ";
+        auto *message = std::get_if<Message>(&crossing);
+        if (message == nullptr) {
+            fail(component, input + "comes as octets, and '" + type + "' is no codec type of the configuration");
+            return std::nullopt;
+        }
+        if (const PortMessage *declared = messageType(type); declared != nullptr && !declared->holds(message->value)) {
+            fail(component, input + "is a value of another C++ type than the configuration's unit gives '" + type +
+                                "': make the message with the unit");
+            return std::nullopt;
+        }
+        return std::move(*message);
+    }
+
+    /// The message type @p typeName of the configuration's system ports, where they
+    /// carry it as its value.
+    const PortMessage *messageType(const std::string &typeName) const {
+        for (const SystemPort &port : configuration_.systemPorts) {
+            for (const std::vector<PortMessage> *list : {&port.inputs, &port.outputs}) {
+                for (const PortMessage &type : *list) {
+                    if (type.typeName == typeName && type.holds != nullptr) {
+                        return &type;
+                    }
+                }
+            }
+        }
+        return nullptr;
+    }
+
     // ── The verdict and the log (§5, §12.5) ──────────────────────────
 
-    /// A dynamic error (P13): the run ends with `error`. The test log records
-    /// the verdict without @p why, which is this runtime's own prose.
+    /// A dynamic error (P13): the run ends with `error`.
     void fail(const std::string &component, const std::string &why) {
-        error_ = true;
+        failBy(ErrorCause::DynamicError, component, why);
+    }
+
+    /// The test case cannot be carried out as its documents say, by @p cause: the
+    /// run ends with `error`. The test log records the verdict without @p why,
+    /// which is this runtime's own prose.
+    void failBy(ErrorCause cause, const std::string &component, const std::string &why) {
+        if (!result_.error) {
+            result_.error = TestCaseError{cause, component, why};
+        }
         record(component, LogKind::Error, why);
         trace(TestLog::VerdictSet{component, Verdict::Error, std::nullopt});
     }
@@ -568,7 +938,16 @@ private:
     std::set<std::string> done_;
     Verdict removedVerdict_ = Verdict::None;
     bool mtcTerminated_ = false;
-    bool error_ = false;
+    /// The failure of the test system the run ends by at the next boundary of a
+    /// round: the first.
+    std::optional<RunFailure> failure_;
+    /// What a send threw that is no failure of the test system, which leaves the
+    /// run there.
+    std::exception_ptr fault_;
+    /// The adapter is handed nothing more: a send failed, or the run is over.
+    bool unhanded_ = false;
+    /// The run was made.
+    bool ran_ = false;
     TestCaseResult result_;
 };
 

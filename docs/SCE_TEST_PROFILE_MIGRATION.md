@@ -102,9 +102,9 @@ document a different run. Each is the first place to look when section 7 finds a
    or guard when no branch can fire (§3.3, §12.4). A run is a function of the document and of the inputs the system
    adapter gives with their instants, so it does not depend on how fast the machine is.
 5. **`error` is not `fail`.** The runtime alone sets `error`: a guard that expires, a test case that can never end, a
-   codec or adapter failure, a dynamic error (§5.2). An answer of the system under test nobody can read is none of
-   these: it is a message a receive any takes and no template matches (§2.2). The document cannot set it. An old test
-   whose harness counted its time limit as `fail` ends in `error` when its guard expires (P11).
+   codec failure, a dynamic error (§5.2); and, but on Rust and C++, a failure of the adapter (§12.4). An answer of the
+   system under test nobody can read is none of these: it is a message a receive any takes and no template matches
+   (§2.2). The document cannot set it. An old test whose harness counted its time limit as `fail` ends in `error` when its guard expires (P11).
 
 ## 4. A worked example
 
@@ -386,7 +386,7 @@ Write the documents from the bottom of the import graph up, so that each one is 
 
    | Backend | Runner | Adapter interface | An adapter to read |
    |---|---|---|---|
-   | C++ | `SCE::Test::runSuite` (`sce/include/test/Suite.h`) | `SCE::Test::SystemAdapter` (`sce/include/test/TestCaseRun.h`) | `tests/integration/ATestSuiteRunsEndToEndTest.cpp` |
+   | C++ | `SCE::Test::runSuite` (`sce/include/test/Suite.h`) | `SCE::Test::SystemAdapter` (`sce/include/test/SystemAdapter.h`) | `tests/integration/ATestSuiteRunsEndToEndTest.cpp` |
    | Rust | `sce_rust_runtime::test::run_suite` | `sce_rust_runtime::test::SystemAdapter` | `backends/rust/suite-runners/tests/a_test_suite_runs_through_its_runner.rs` |
    | Kotlin | `com.sce.runtime.test.runSuite` | `com.sce.runtime.test.SystemAdapter` | `backends/kotlin/tests/src/test/kotlin/com/sce/integration/ATestSuiteRunsThroughItsRunnerTest.kt` |
    | Go | `testprofile.RunSuite` | `testprofile.SystemAdapter` | `backends/go/tests/integration/static_datamodel/a_test_suite_runs_through_its_runner_test.go` |
@@ -396,7 +396,8 @@ Write the documents from the bottom of the import graph up, so that each one is 
 
    The adapter is shaped after TRI: a send is `triSend`, and the inputs it returns with their instants are what
    `triEnqueueMsg` would enqueue (§12.2). It owns the codec and the transport, and the run sees values only (ADR C2).
-   A test case for which the factory builds no adapter ends with `error` (§12.4).
+   A test case for which the factory builds no adapter has no verdict on Rust and C++, where the test system failed, and
+   ends with `error` on the other five (§12.4).
 10. **Read the result.** Each test case's result is its verdict, the lines of its log, and its test log (§12.5).
     The lines are for a reader, and name the cause of an `error`. The test log is the records of TCI's test
     logging interface in one canonical text, which each runtime writes by the function §12.5 names for it, and two
@@ -450,8 +451,9 @@ run once the lane exists (§12.5; ADR C3, answer 8).
    old test had no word for is a finding to explain:
    - `none`: a path reached a top-level `<final>` with no verdict set (P10, P12);
    - `inconclusive`: set by the new document, which the move introduced on purpose or by mistake;
-   - `error`: the guard expired, the test case could never end, the adapter failed, or a dynamic error happened
-     (§5.2); the result's lines name which.
+   - `error`: the guard expired, the test case could never end, or a dynamic error happened (§5.2); the result's lines
+     name which. An adapter that failed is no verdict on Rust and C++, which say so apart, and an `error` on the
+     other five (§12.4).
 4. **Explain every disagreement.** Each is either one of the five points of section 3 or a defect of the move. Fix
    the document, and decide the case by what the old test meant; a disagreement is never settled by taking either
    side's verdict as right, which is the rule C3 applies to the native and the TTCN-3 runs.

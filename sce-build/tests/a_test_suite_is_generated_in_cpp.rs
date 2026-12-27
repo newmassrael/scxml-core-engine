@@ -145,17 +145,16 @@ fn a_configuration_reads_the_inputs_of_its_system_ports() {
         "#include \"test/FromCanonical.h\"",
         "#include \"test/Canonical.h\"",
         "#include \"job_reply.h\"",
-        "inline ::SCE::Generated::JobReply::JobReplyPayload readJobReply(const ::SCE::Saved::JsonValue \
-         &value) {",
-        "inline ::SCE::Saved::JsonValue canonicalJobReply(const \
-         ::SCE::Generated::JobReply::JobReplyPayload &value) {",
+        "inline JobReplyValue readJobReply(const ::SCE::Saved::JsonValue &value) {",
+        "inline ::SCE::Saved::JsonValue canonicalJobReply(const JobReplyValue &value) {",
+        "inline ::SCE::Test::Crossing input(const ::std::string &systemPort, const ::std::string \
+         &typeName,",
         "const ::SCE::Test::FromCanonical::CanonicalRecord record_0 = \
          ::SCE::Test::FromCanonical::record(value, {\"job\", \"code\"}, \"job_reply\");",
         "::SCE::Test::FromCanonical::integer<decltype(::SCE::Generated::JobReply::JobReplyPayload::job)>(\
          ::SCE::Test::FromCanonical::field(record_0, \"job\", \"job_reply.job\"), \"job_reply.job\")",
         "if (systemPort == \"sut\" && typeName == \"job_reply\") {",
-        "return ::SCE::Test::Message{::SCE::Generated::JobReply::EVENT_NAME, \
-         ::SCE::Test::messageValue(readJobReply(value), \"job_reply\", &canonicalJobReply)};",
+        "return messageJobReply(readJobReply(payload.valueOf(typeName)));",
         "throw ::SCE::Test::TraceRefusal::notAnInput(systemPort, typeName, {\"sut\"});",
     ] {
         assert!(asking.contains(needle), "`{needle}` in\n{asking}");
@@ -166,8 +165,8 @@ fn a_configuration_reads_the_inputs_of_its_system_ports() {
         "a record is read by one function"
     );
     assert!(
-        !asking.contains("job_request.h"),
-        "a record the system port only sends is read by no one: {asking}"
+        !asking.contains("readJobRequest") && !asking.contains("messageJobRequest"),
+        "a record the system port only sends is read by no one, and no adapter makes one: {asking}"
     );
     assert!(
         !asking.contains("&record_"),
@@ -184,8 +183,9 @@ fn a_configuration_reads_the_inputs_of_its_system_ports() {
     let serving = header("serving_configuration");
     assert!(
         serving.contains(
-            "inline ::SCE::Test::Message input(const ::std::string &systemPort, const ::std::string \
-             &typeName,\n                                  const ::SCE::Saved::JsonValue &) {\n    \
+            "inline ::SCE::Test::Crossing input(const ::std::string &systemPort, const \
+             ::std::string &typeName,\n                                   const \
+             ::SCE::Test::TracePayload &) {\n    \
              throw ::SCE::Test::TraceRefusal::notAnInput(systemPort, typeName, {});\n}"
         ),
         "a configuration with no system port refuses every input: {serving}"
@@ -502,16 +502,177 @@ fn an_empty_suite_has_empty_tables() {
     assert!(!text.contains("push_back"), "{text}");
 }
 
-/// §11.6, docs/adr/0247, D12: the tables of a configuration hold no value a map
-/// hands the system adapter yet, so a configuration whose map hands it one is
-/// refused by the parameter's name rather than written without it.
+/// The one header the document at `path` generates on C++.
+fn header_at(path: &Path) -> String {
+    let files = generate(path).unwrap_or_else(|e| panic!("{path:?} generates on C++: {e:?}"));
+    assert_eq!(files.len(), 1, "{path:?}");
+    files[0].1.clone()
+}
+
+/// §11.6, docs/adr/0247, D6: a configuration names the C++ type of the values of
+/// each message type its system ports carry, sent or received, in the storage the
+/// components hold one in, once, and makes a message of each an adapter hands
+/// over: an adapter that spelled the type itself could name another instance of
+/// it, which no component matches.
 #[test]
-fn a_map_that_hands_the_adapter_a_value_is_refused_by_name() {
-    let configuration = common::profile_suite::linked_configuration();
-    common::profile_suite::assert_map_parameters_are_not_generated(
-        generate(&configuration),
-        Language::Cpp,
+fn a_configuration_names_and_makes_the_messages_of_an_adapter() {
+    let asking = header("asking_configuration");
+    for needle in [
+        "#include \"job_reply.h\"",
+        "#include \"job_request.h\"",
+        "using JobReplyValue = ::SCE::Generated::JobReply::JobReplyPayload;",
+        "using JobRequestValue = ::SCE::Generated::JobRequest::JobRequestPayload;",
+        "inline ::SCE::Test::Message messageJobReply(JobReplyValue value) {",
+        "return ::SCE::Test::Message{::SCE::Generated::JobReply::EVENT_NAME, \
+         ::SCE::Test::messageValue(::std::move(value), \"job_reply\", &canonicalJobReply)};",
+    ] {
+        assert_eq!(asking.matches(needle).count(), 1, "`{needle}` in\n{asking}");
+    }
+    assert!(
+        at(&asking, "using JobReplyValue") < at(&asking, "PortMessage::value<JobReplyValue>"),
+        "a type is named before the table that says it"
     );
+    let forms = header_at(
+        &Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/test_profile/trace_forms/unionless_forms_configuration.scxml"),
+    );
+    at(
+        &forms,
+        "using OrderTakenValue = \
+         ::SCE::Generated::OrderTaken::OrderTakenPayload<::SCE::Forge::Heap>;",
+    );
+    let serving = header("serving_configuration");
+    assert!(!serving.contains("systemPorts"), "{serving}");
+}
+
+/// The entry of the system port `id` in a configuration's table: the elements
+/// of the lists of its message types and of what its map hands over.
+fn system_port(id: &str, inputs: &[&str], outputs: &[&str], map_params: &[&str]) -> String {
+    let list = |items: &[String]| {
+        if items.is_empty() {
+            return "        {},\n".to_string();
+        }
+        let lines: String = items
+            .iter()
+            .map(|item| format!("            ::SCE::Test::{item},\n"))
+            .collect();
+        format!("        {{\n{lines}        }},\n")
+    };
+    let messages = |types: &[&str]| {
+        let items: Vec<String> = types
+            .iter()
+            .map(|named| format!("PortMessage::value<{named}"))
+            .collect();
+        list(&items)
+    };
+    let params: Vec<String> = map_params
+        .iter()
+        .map(|param| format!("MapParam{{{param}}}"))
+        .collect();
+    format!(
+        "configuration.systemPorts.push_back(::SCE::Test::SystemPort{{\n        \"{id}\",\n{}{}{}    }});",
+        messages(inputs),
+        messages(outputs),
+        list(&params),
+    )
+}
+
+/// §11.6, docs/adr/0247, D6 and D12: a configuration says each of its system
+/// ports to what makes the system adapter: the message types of the two lists
+/// of the port's type, by their names in the test log, and what the port's map
+/// hands over, in the map's order: a module parameter by its id, and a value the
+/// document fixes as a run holds a module parameter's.
+#[test]
+fn a_configuration_says_its_system_ports_and_what_their_maps_hand_over() {
+    let linked = header_at(&common::profile_suite::linked_configuration());
+    let sut = system_port(
+        "sut",
+        &["PongValue>(\"pong\")"],
+        &["PingValue>(\"ping\")"],
+        &[
+            "\"opens_the_link\", ::SCE::Test::FixedValue{::SCE::Saved::savedWriteBool(true)}",
+            "\"device_address\", ::SCE::Test::FromModuleParameter{\"device_address\"}",
+            "\"mode\", ::SCE::Test::FixedValue{::SCE::Saved::JsonValue(\"chatty\")}",
+        ],
+    );
+    at(&linked, &sut);
+    at(&linked, "return {\"limit\"};");
+
+    let asking = header("asking_configuration");
+    at(
+        &asking,
+        &system_port(
+            "sut",
+            &["JobReplyValue>(\"job_reply\")"],
+            &["JobRequestValue>(\"job_request\")"],
+            &[],
+        ),
+    );
+}
+
+/// docs/adr/0247, D12: a value of every type a map fixes is written by the saved
+/// writer of the parameter's declared type, which the system adapter reads it
+/// back by.
+#[test]
+fn a_map_fixes_a_value_of_each_type_as_a_run_holds_it() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let assembly =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/test_profile/runtime");
+    let port = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-port-type" name="fixed_port">
+  <sce:import kind="event-schema" src="{dir}/job_request.scxml" as="JobRequest"/>
+  <sce:import kind="event-schema" src="{dir}/job_reply.scxml" as="JobReply"/>
+  <sce:message type="JobRequest" direction="out"/>
+  <sce:message type="JobReply" direction="in"/>
+  <sce:map-parameter id="number" type="uint16"/>
+  <sce:map-parameter id="below" type="int64"/>
+  <sce:map-parameter id="address" type="string[16]"/>
+  <sce:map-parameter id="key" type="bytes[2]"/>
+</scxml>
+"#,
+        dir = assembly.display()
+    );
+    let configuration = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-configuration" name="fixed_configuration">
+  <sce:import kind="test-component" src="{dir}/param_asker.scxml" as="Asker"/>
+  <sce:import kind="test-port-type" src="fixed_port.scxml" as="FixedPort"/>
+  <sce:mtc type="Asker"/>
+  <sce:system-port id="sut" type="FixedPort"/>
+  <sce:map component="mtc" port="sut" system-port="sut">
+    <sce:map-param name="number" value="4711"/>
+    <sce:map-param name="below" value="-9223372036854775808"/>
+    <sce:map-param name="address" value="127.0.0.1"/>
+    <sce:map-param name="key" value="0aFF"/>
+  </sce:map>
+</scxml>
+"#,
+        dir = assembly.display()
+    );
+    std::fs::write(dir.path().join("fixed_port.scxml"), port).expect("the port type is written");
+    let path = dir.path().join("fixed_configuration.scxml");
+    std::fs::write(&path, configuration).expect("the configuration is written");
+    let fixed = header_at(&path);
+    for (name, value) in [
+        ("number", "savedWriteUint16(uint16_t{4711})"),
+        (
+            "below",
+            "savedWriteInt64(int64_t{(-9223372036854775807LL - 1)})",
+        ),
+        ("address", "savedWriteString(\"127.0.0.1\")"),
+        (
+            "key",
+            "savedWriteBytes(::std::vector<::std::uint8_t>{0x0a, 0xff})",
+        ),
+    ] {
+        at(
+            &fixed,
+            &format!("MapParam{{\"{name}\", ::SCE::Test::FixedValue{{::SCE::Saved::{value}}}}}"),
+        );
+    }
 }
 
 /// §3.3, §12.4: a guard past the microseconds the runtime's clock counts to is
@@ -605,6 +766,29 @@ fn the_kind_examples_generate_their_tables() {
 /// refusal of the shared rows (`test_tables::trace_records`).
 #[test]
 fn two_records_named_alike_are_refused_by_name() {
+    let detail = refusal_of_twins("in");
+    assert!(
+        detail.contains("two records its system ports take are named 'twin': "),
+        "{detail}"
+    );
+}
+
+/// docs/adr/0247, D6: one the system ports take and one they send are named alike
+/// in the same way: the unit gives the C++ type of each record's values one name,
+/// so an adapter would read a message of the one as the other.
+#[test]
+fn a_record_taken_and_a_record_sent_named_alike_are_refused_by_name() {
+    let detail = refusal_of_twins("out");
+    assert!(
+        detail
+            .contains("two records its system ports carry have the one name 'TwinValue' in C++: "),
+        "{detail}"
+    );
+}
+
+/// Why the configuration whose system port takes a record and carries another of
+/// its name in the direction `second` is refused.
+fn refusal_of_twins(second: &str) -> String {
     let dir = tempfile::tempdir().expect("a directory");
     let record = |name: &str| {
         format!(
@@ -623,19 +807,19 @@ fn two_records_named_alike_are_refused_by_name() {
         std::fs::create_dir(&folder).expect("a folder");
         std::fs::write(folder.join("twin.scxml"), record(name)).expect("the record is written");
     }
-    let documents = [
-        (
-            "twins_port.scxml",
-            r#"<?xml version="1.0" encoding="UTF-8"?>
+    let port = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        version="1.0" sce:kind="test-port-type" name="twins_port">
   <sce:import kind="event-schema" src="a/twin.scxml" as="TwinA"/>
   <sce:import kind="event-schema" src="b/twin.scxml" as="TwinB"/>
   <sce:message type="TwinA" direction="in"/>
-  <sce:message type="TwinB" direction="in"/>
+  <sce:message type="TwinB" direction="{second}"/>
 </scxml>
-"#,
-        ),
+"#
+    );
+    let documents = [
+        ("twins_port.scxml", port.as_str()),
         (
             "twins_listener.scxml",
             r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -683,8 +867,5 @@ fn two_records_named_alike_are_refused_by_name() {
         detail.starts_with("test-configuration 'twins_configuration': "),
         "{detail}"
     );
-    assert!(
-        detail.contains("two records its system ports take are named 'twin': "),
-        "{detail}"
-    );
+    detail
 }

@@ -8,8 +8,8 @@
   Where this document and the ADR disagree, the ADR is amended or this document is wrong; neither is read as
   overriding the other.
 - Amended by: ADR 0247, as its steps land: what a map hands the system adapter (§11.3, §11.6), what a suite says of
-  itself and its values (§11.7, §11.8), the whole values of a run, on Rust and C++ so far (§12.4), and, on Rust so far,
-  the calls of the system adapter and the failure of the test system, which is no `error` (§5.2, §12.4, §12.5).
+  itself and its values (§11.7, §11.8), and, on Rust and C++ so far, the whole values of a run
+  (§12.4), the calls of the system adapter and the failure of the test system, which is no `error` (§5.2, §12.4, §12.5).
 - Migration: how a consumer moves its existing test documents onto the profile, and checks that a moved test decides
   what the old one decided, is `docs/SCE_TEST_PROFILE_MIGRATION.md` (ADR 0091 order of work step 7).
 - Sources, pinned by ADR 0091 answer 2:
@@ -352,10 +352,10 @@ not be carried out as its documents say, and it is a verdict on the test case. T
   ends; the profile ends it, and with `error`, because the document did not decide its outcome;
 - a disagreement under ADR 0091 C3, which the lane records after the run.
 
-A failure of the test system is no reason for `error`. It ends the run without a verdict (§12.4). This is so on Rust.
-Each of the C++, Kotlin, Go, Python, Swift and C11 runtimes still makes an `error` of what it can tell of one, a system
-adapter or a trace that is missing or does not fit, so an `error` of theirs may be of the test system. The table of
-§12.4 says it for each.
+A failure of the test system is no reason for `error`. It ends the run without a verdict (§12.4). This is so on Rust
+and C++. Each of the Kotlin, Go, Python, Swift and C11 runtimes still makes an `error` of what it can tell of one, a
+system adapter or a trace that is missing or does not fit, so an `error` of theirs may be of the test system. The table
+of §12.4 says it for each.
 
 ### 5.3 P14 — The test case verdict
 
@@ -1485,10 +1485,10 @@ TTCN-3 export writes the record view of a CBOR or a content-line codec (step 3) 
 grammar codec that no binding binds to a consumer's module, until its step 8.
 
 What a map hands the system adapter (§11.3, §11.6, docs/adr/0247, D12) is parsed and checked on every backend and
-generated on those `codegen_matrix::MAP_PARAMETER_BACKENDS` lists, Rust: the configuration's unit says each system port
-with what its map gives, and the runtime hands the maker of the adapter the values (§12.4). On every other backend a
-configuration one of whose maps gives a parameter is refused by name (`generate/unsupported-feature`, naming the map, the
-parameter and the language) until the backend's runtime does so. The TTCN-3 export writes them (§9.5).
+generated on those `codegen_matrix::MAP_PARAMETER_BACKENDS` lists, Rust and C++: the configuration's unit says each
+system port with what its map gives, and the runtime hands the maker of the adapter the values (§12.4). On every other
+backend a configuration one of whose maps gives a parameter is refused by name (`generate/unsupported-feature`, naming
+the map, the parameter and the language) until the backend's runtime does so. The TTCN-3 export writes them (§9.5).
 
 C++ generates `test-template` (§12.6, slice 3). The unit is a header `<name>.h` in the namespace
 `SCE::Generated::<Name>`, which declares:
@@ -1980,8 +1980,16 @@ type hold what they need of it by name. Each table is a header `<name>.h` in the
 and names only the units of its own imports:
 
 - a configuration declares `configuration()`, the `SCE::Test::Configuration` the runtime reads, its component types
-  named by their machines; `machine(type)`, which makes the `<machine>Component` of each type and none for another
-  type, which the run ends with `error` where it is created; and `moduleParameters()`, the ids its components read;
+  named by their machines, with its system ports in document order, each an `SCE::Test::SystemPort`: the message types
+  of its two lists (`PortMessage`), each by its name in the test log, by whether it crosses the system adapter as
+  octets and by the C++ type of its values, and what its map gives each parameter its type declares (`MapParam`), a
+  module parameter by its id or the value the document fixes; `machine(type)`, which makes the `<machine>Component` of
+  each type and none for another type, which the run ends with `error` where it is created; and `moduleParameters()`,
+  the ids its components read. For who writes a system adapter it names, for each message type its system ports carry,
+  the C++ type of its values, `<Type>Value`, and for each they take the function that makes a message of one,
+  `message<Type>(value)`: a record is a template over the storage it stands in, so a value an adapter spells by itself
+  may be one of another C++ type, which the run refuses by name (§12.4). Two records of one such name are refused by
+  name;
 - a test case declares `NAME` and `testCase()`, the `SCE::Test::TestCase` of its name, its configuration's tables
   and the module parameters they read;
 - a suite declares `suite()`, the `SCE::Test::Suite` of the features of its feature model, each with the features it
@@ -2260,8 +2268,14 @@ The adapter starts the clock of the run as the test case starts, and says what m
 instant of the next timer expiry or of the guard, and an adapter on a real clock waits there, and nowhere else, until
 an input arrives or that instant has come. It may answer an instant before `NOW`, of an input read late; `NOW` stays
 where it is, and the input is taken, and recorded, at it. Rust: `SystemAdapter::start`, which answers a `Clock`, and
-`SystemAdapter::next_input`, which is given that instant; `RealClock` is the clock an adapter of a real link keeps.
-The other six runtimes ask for the instant of the next input alone, until each follows (docs/adr/0247, "Order").
+`SystemAdapter::next_input`, which is given that instant; C++: `SystemAdapter::start` and `SystemAdapter::nextInput`;
+`RealClock` is on both the clock an adapter of a real link keeps. The other five runtimes ask for the instant of the
+next input alone, until each follows (docs/adr/0247, "Order").
+
+An input is a message of the test case where it is one of a type its port takes. On C++ a value handed under the name of
+a message type the configuration knows has to be of the C++ type its unit gives that type (§11.9); one of another C++
+type, which no template would match, is a dynamic error of the component the system port is mapped to, naming the type.
+Octets of a type that is no codec type of the configuration are one the same way.
 
 When no component took a branch and there is no instant to advance to, the test case can never end, and the runtime
 ends it with `error` (P13). The lane's clock does the same (§10), so the two runs agree (C3).
@@ -2274,29 +2288,29 @@ the suite's tables, a world of its features and a factory of system adapters, it
 selects, one at a time on the calling thread, in the suite's order (P11), each a fresh run from `NOW = 0` against a
 fresh adapter, and returns how the run of each one ended. A test case for which no adapter is given, or whose trace
 does not fit it, has no verdict: the test system failed before it started (below). This is so on Rust, where the
-factory answers the adapter or its failure. The other runtimes follow one at a time (docs/adr/0247, "Order"). Until a
-runtime has, the same test case ends there with the verdict `error` (P13) before any of its components is created, and
-an adapter has no way to say that it failed:
+factory answers the adapter or its failure, and on C++, where it answers the adapter or throws its failure. The other
+runtimes follow one at a time (docs/adr/0247, "Order"). Until a runtime has, the same test case ends there with the
+verdict `error` (P13) before any of its components is created, and an adapter has no way to say that it failed:
 
 | Runtime | A test case with no system adapter, or whose trace is missing or does not fit | A system adapter that fails in a run |
 |---|---|---|
 | Rust | no verdict and no log: the test system failed | ends the run with no verdict |
-| C++ | the verdict `error`, in a log | cannot say it |
+| C++ | no verdict and no log: the test system failed | ends the run with no verdict |
 | Kotlin | the verdict `error`, in a log | cannot say it |
 | Go | the verdict `error`, in a log | cannot say it |
 | Python | the verdict `error`, in a log | cannot say it |
 | Swift | the verdict `error`, in a log | cannot say it |
 | C11 | the verdict `error`, in a log | cannot say it |
 
-So on the six an `error` says one of two things, and the reason beside it, which the runner writes to its standard
+So on the five an `error` says one of two things, and the reason beside it, which the runner writes to its standard
 error, says which.
 
-The factory is told what the adapter is for (docs/adr/0247, D6; Rust: a `TestBed`; the other six runtimes hand it the
-name of the test case alone): the test case; each system port it maps, in the order of its configuration, with the
-component port behind it, the message types of the two lists of its type and what its map hands over (§11.6), by the
-names the type of the port declares; and the stop of the run (below). The values of module parameters among them are
-the run's, judged as every value is before any test case runs. No other value of the run is told: what the components
-alone read is no matter of the adapter's.
+The factory is told what the adapter is for (docs/adr/0247, D6; Rust and C++: a `TestBed`; the other five runtimes
+hand it the name of the test case alone): the test case; each system port it maps, in the order of its configuration,
+with the component port behind it, the message types of the two lists of its type and what its map hands over (§11.6),
+by the names the type of the port declares; and the stop of the run (below). The values of module parameters among them
+are the run's, judged as every value is before any test case runs. No other value of the run is told: what the
+components alone read is no matter of the adapter's.
 
 The caller may give a module parameter another value than the suite's default. A test case that reads a module
 parameter the run has no value for, in a component or in a map, is refused before any test case runs, with every other
@@ -2333,9 +2347,8 @@ What crosses the system adapter of a run is recorded by a recorder, an adapter t
 section 3; Rust: `RecordingAdapter`, `record_suite_with_traces`): each input at the `NOW` of the step 1 that takes it,
 as the octets of a codec type or of the octets message type, a value handed for one as the octets the codec door
 encodes it to, or the value of an event schema, and each send to a system port at its `NOW`, as it crossed. A send has
-crossed once the adapter it was handed to has taken it, so one whose send failed is no part of the record (Rust; the
-other six runtimes, whose adapters state no failure, keep each send as it is handed on). Its record is a trace of the
-test case with its outputs, which replays to the same run.
+crossed once the adapter it was handed to has taken it, so one whose send failed is no part of the record. No other
+runtime has a recorder yet. Its record is a trace of the test case with its outputs, which replays to the same run.
 Each generated suite is also a program that runs so and writes each test case's test log (docs/SCE_TTCN3_LANE.md §4;
 Rust: the suite unit's `main`, over `sce_rust_runtime::test::runner`). The other six runtimes follow the Rust one.
 Started with `--managed` the program runs one test case for a test manager in another process (docs/adr/0247; Rust
@@ -2344,41 +2357,43 @@ trace it is handed, and it says each record of the test log and each message tha
 them.
 
 **A stop from outside.** The caller of a run may end it before its test case ends (Rust:
-`TestCaseRun::run_unless_stopped`, beside `run`, which nothing stops; no other runtime has it yet). A stop is outside
+`TestCaseRun::run_unless_stopped`, C++: `TestCaseRun::runUnlessStopped`, beside `run`, which nothing stops; no other
+runtime has it yet). A stop is outside
 the semantics of §2 to §5: it is no step of the test case and no dynamic error, and a run that is not stopped is the run
-`run` makes. The caller makes the stop (Rust: `Stop`, a flag whose clones are one flag) and raises it from any thread,
-and it stays raised. Raising it makes the calls registered with it, on the thread that raises it, by which an adapter
-that waits for something else, a socket or a channel, is woken; an adapter takes its call back when its wait is over
-(Rust: `Stop::on_stop`, whose `StopCallback` takes the call back as it is dropped; docs/adr/0247, D6). The run looks for
-it:
+`run` makes. The caller makes the stop (`Stop`, a flag whose clones, on C++ its copies, are one flag) and raises it from
+any thread, and it stays raised. Raising it makes the calls registered with it, on the thread that raises it, by which
+an adapter that waits for something else, a socket or a channel, is woken; an adapter takes its call back when its wait
+is over (Rust: `Stop::on_stop`, C++: `Stop::onStop`, whose `StopCallback` takes the call back as it is dropped;
+docs/adr/0247, D6). The run looks for it:
 
 - before it starts, and once the adapter has started the clock, where it creates no component, sends nothing and writes
   no record;
 - at the boundary of each round, before the first one too, once it has asked whether the test system failed and whether
   the test case ended: a test case that ended has its verdict, however soon after its end the stop was raised;
 - each time the system adapter has answered, in steps 1 and 4, before any of the answer is used. An adapter on a real
-  clock waits in step 4 and returns early because of the stop, which it holds a clone of (Rust: the `TestBed` its
+  clock waits in step 4 and returns early because of the stop, which it holds a clone of (the `TestBed` its
   factory is given holds the stop of the run it is made for), so its answer does not say what
   the system under test did. Taken at its word, a step 4 with no input pending would be the `error` of a test case that
   can never end, or the guard's, and a step 1 cut short would time out the timers due at an instant that has not come
   outside.
 
-A macrostep under way runs to its end. A stopped run (Rust: `TestCaseEnd::Stopped`, a `StoppedRun`, where a test case
-that ended is `TestCaseEnd::Ended`, its `TestCaseResult`) is the lines and the records written so far and the `NOW` it
+A macrostep under way runs to its end. A stopped run (a `StoppedRun` in a `TestCaseEnd`, where a test case that ended
+is its `TestCaseResult`) is the lines and the records written so far and the `NOW` it
 stands at. It has no verdict, because a test case that did not end has none, and it writes no `test-case-ended`, so its
 records are no test log of §12.5, which states a verdict. Its machines are dropped as those of a test case that ended
 are, and the removal of its components writes nothing.
 
 **A failure of the test system.** The system adapter answers each of its calls with what was asked or with a failure of
 the test system: a class of a closed list, the system port it is of where it is of one, and its own words
-(docs/adr/0247, D6; Rust: a `TestSystemFailure`, whose class is an `AdapterFailure`; no other runtime has it yet). Its
+(docs/adr/0247, D6; Rust and C++: a `TestSystemFailure`, whose class is an `AdapterFailure`, on C++ an exception; no
+other runtime has it yet). Its
 factory and its close may answer so too, and a trace to replay that is missing or does not fit is one the runtime
 states. A failure is outside the semantics of §2 to §5, as a stop is: it is no step of the test case and no dynamic
 error. The run ends at once where the adapter answered as it started the clock and in steps 1 and 4, the stop being
 looked for first; and at the next boundary of a round, before the run asks whether the test case ended, where the
 adapter was handed a message. A message whose send failed has its `message-sent` and did not cross, and no message is
 handed to the adapter after it. The adapter is closed last, once, however its run ended, and a failure of its close
-outranks a verdict and a stop. A failed run (Rust: `TestCaseEnd::Failed`, a `FailedRun`) is the lines and the records
+outranks a verdict and a stop. A failed run (a `FailedRun` in a `TestCaseEnd`) is the lines and the records
 written so far, the `NOW` it stands at and the failure. It has no verdict and its records are no test log, where the
 failure came as the adapter closed as well, after the `test-case-ended`. What the system under test or its host does to
 a link, a close, a reset, a refusal or silence, is no failure: it reaches the test case as the input the suite declares

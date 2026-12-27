@@ -20,27 +20,42 @@
 {% endfor %}
 
 #include "saved/SavedJson.h"
+#include "saved/SavedValues.h"
 {% if readers %}
 #include "test/Canonical.h"
 #include "test/FromCanonical.h"
 {% endif %}
+#include "test/Configuration.h"
+#include "test/Crossing.h"
 #include "test/Port.h"
+#include "test/SystemPort.h"
 #include "test/TestCaseRun.h"
 #include "test/Trace.h"
 {% for header in machine_headers %}
 #include "{{ header }}"
 {% endfor %}
-{# Each record a system port takes, whose unit includes the enums and the records it
+{# Each record a system port carries, whose unit includes the enums and the records it
    holds. #}
-{% for reader in readers %}
-{{ reader.include }}
+{% for include in record_includes %}
+{{ include }}
 {% endfor %}
 
 namespace SCE::Generated::{{ namespace }} {
+{# docs/adr/0247, D6: an adapter that names a record's C++ type by itself may name another
+   instance of it, which no component matches; the alias and the maker are the one spelling. #}
+{% for value in values %}
+
+/// The C++ type of the values of the message type `{{ value.type }}`: what the components of
+/// the configuration send and match a message of it as, and what a system adapter reads one it
+/// is sent by (`message.value.as<{{ value.alias }}>()`).
+using {{ value.alias }} = {{ value.payload }};
+{% endfor %}
 
 /// The test configuration `{{ configuration_name }}` (docs/SCE_TEST_PROFILE.md §11.6) as the
 /// profile's runtime reads it: the MTC's component type and each PTC's, the ports and timers
-/// each type declares, each `<sce:connect>` and each `<sce:map>`.
+/// each type declares, each `<sce:connect>` and each `<sce:map>`; and its system ports, as what
+/// makes its system adapter is told of them (docs/adr/0247, D6 and D12): the message types that
+/// cross each, and what its `<sce:map>` hands over with it.
 inline ::SCE::Test::Configuration configuration() {
     ::SCE::Test::Configuration configuration;
     configuration.mtcType = {{ mtc_type }};
@@ -60,6 +75,22 @@ inline ::SCE::Test::Configuration configuration() {
 {% endfor %}
 {% for mapping in mappings %}
     configuration.mappings.push_back({{ mapping }});
+{% endfor %}
+{% for port in ports %}
+    configuration.systemPorts.push_back(::SCE::Test::SystemPort{
+        {{ port.id }},
+{% for list in ["inputs", "outputs", "params"] %}
+{% if port[list] %}
+        {
+{% for item in port[list] %}
+            {{ item }},
+{% endfor %}
+        },
+{% else %}
+        {},
+{% endif %}
+{% endfor %}
+    });
 {% endfor %}
     return configuration;
 }
@@ -86,42 +117,49 @@ inline ::std::vector<::std::string> moduleParameters() {
    by the one walk of the form both directions share, so the value a recorded trace hands the
    run and the value the test log writes of it are the same bytes. The readers are part of
    the unit's interface, so a host reads and writes a record's form with them as the runner
-   does. #}
+   does; and so is the maker of a message, by which an adapter hands the run an input. #}
 {% for reader in readers %}
 
 /// The record `{{ reader.type }}` read from the canonical form of the test log
 /// (docs/SCE_TEST_PROFILE.md §12.5), as a recorded input trace holds it (docs/SCE_TTCN3_LANE.md
 /// §10.3); `::SCE::Test::TraceRefusal`, naming where its value does not belong to its type,
 /// otherwise. The inverse of `{{ reader.canonical }}`.
-inline {{ reader.payload }} {{ reader.read }}(const ::SCE::Saved::JsonValue &value) {
+inline {{ reader.alias }} {{ reader.read }}(const ::SCE::Saved::JsonValue &value) {
     return {{ reader.read_expr }};
 }
 
 /// The record `{{ reader.type }}` in the canonical form of the test log
 /// (docs/SCE_TEST_PROFILE.md §12.5), which a message of it a trace hands the run carries.
-inline ::SCE::Saved::JsonValue {{ reader.canonical }}(const {{ reader.payload }} &value) {
+inline ::SCE::Saved::JsonValue {{ reader.canonical }}(const {{ reader.alias }} &value) {
     return {{ reader.canonical_expr }};
+}
+
+/// The message of the record `{{ reader.type }}` whose value is `value`, as a system adapter
+/// hands the run an input of it (`::SCE::Test::SystemAdapter::takeInputsDue`).
+inline ::SCE::Test::Message {{ reader.message }}({{ reader.alias }} value) {
+    return ::SCE::Test::Message{ {{- reader.event }}, ::SCE::Test::messageValue(::std::move(value), {{ reader.type_literal }}, &{{ reader.canonical }})};
 }
 {% endfor %}
 
 /// The reader of the inputs of a recorded trace (docs/SCE_TTCN3_LANE.md §10.2,
-/// `::SCE::Test::InputReader`): the message an input of the record type `typeName` on the
-/// system port `systemPort` carries, its value read from the canonical form.
-/// `::SCE::Test::TraceRefusal`, naming why, where the configuration has no such system port,
-/// the `in` list of its type does not name the type, or the value does not belong to it.
+/// `::SCE::Test::InputReader`): what an input of the record type `typeName` on the system port
+/// `systemPort` hands the run, its value read from the canonical form.
+/// `::SCE::Test::TraceRefusal`, naming why, where the configuration has no such system port, the
+/// `in` list of its type does not name the type, the value does not belong to it, or the input
+/// holds octets, which only a message of a codec type is given as.
 {% if inputs %}
-inline ::SCE::Test::Message input(const ::std::string &systemPort, const ::std::string &typeName,
-                                  const ::SCE::Saved::JsonValue &value) {
+inline ::SCE::Test::Crossing input(const ::std::string &systemPort, const ::std::string &typeName,
+                                   const ::SCE::Test::TracePayload &payload) {
 {% for input in inputs %}
     if (systemPort == {{ input.port }} && typeName == {{ input.type }}) {
-        return ::SCE::Test::Message{ {{- input.event }}, ::SCE::Test::messageValue({{ input.read }}(value), {{ input.type }}, &{{ input.canonical }})};
+        return {{ input.message }}({{ input.read }}(payload.valueOf(typeName)));
     }
 {% endfor %}
     throw ::SCE::Test::TraceRefusal::notAnInput(systemPort, typeName, { {{- system_ports | join(", ") -}} });
 }
 {% else %}
-inline ::SCE::Test::Message input(const ::std::string &systemPort, const ::std::string &typeName,
-                                  const ::SCE::Saved::JsonValue &) {
+inline ::SCE::Test::Crossing input(const ::std::string &systemPort, const ::std::string &typeName,
+                                   const ::SCE::Test::TracePayload &) {
     throw ::SCE::Test::TraceRefusal::notAnInput(systemPort, typeName, { {{- system_ports | join(", ") -}} });
 }
 {% endif %}

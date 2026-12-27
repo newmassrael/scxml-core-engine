@@ -25,13 +25,16 @@
 //   of its type (docs/SCE_TEST_PROFILE.md §11.4, §11.8); repeated, one per
 //   parameter.
 //
-// Each test case run prints `<test case> <verdict>` on its own line. A test
-// case whose trace is missing or refused ends with `error` and its log is
-// written, the reason on the standard error (P13). The exit status is 0 when
-// every selected test case ran and its log was written, whatever its verdict:
-// the verdict is the log's. It is 2 when the command line is not one of the
-// above, when what it asks for does not fit the suite (Suite::judged()), each
-// thing of it on a line of the standard error, or when a log cannot be written.
+// Each test case run prints `<test case> <verdict>` on its own line. A test case
+// whose trace is missing or refused has no verdict: the test system failed before
+// it started, so no line is printed for it and no log written, its reason goes to
+// the standard error, and the next test case is run. A log of it that an earlier
+// run left in the directory is removed, so that what the directory holds is of
+// this run. The exit status is 0 when every selected test case ran and its log
+// was written, whatever its verdict: the verdict is the log's. It is 2 when a test
+// case has none, when the command line is not one of the above, when what it asks
+// for does not fit the suite (Suite::judged()), each thing of it on a line of the
+// standard error, or when a log cannot be written.
 // The Rust sibling is `sce_rust_runtime::test::runner`, whose command line,
 // output and refusals these are, word for word.
 
@@ -45,6 +48,7 @@
 #include <filesystem>
 #include <fstream>
 #include <ios>
+#include <optional>
 #include <ostream>
 #include <sstream>
 #include <stdexcept>
@@ -155,6 +159,46 @@ inline Trace readTrace(const std::filesystem::path &dir, const std::string &test
     return Trace::parse(text.str());
 }
 
+/// Writes what the run of @p result in the suite @p suite came to: its reasons on
+/// @p err, its log in @p logDir and its verdict on @p out. Whether it has a
+/// verdict; refused with std::runtime_error, naming the file, where its log cannot
+/// be written, or the one of an earlier run not removed.
+inline bool report(const std::string &suite, const std::filesystem::path &logDir, const CaseResult &result,
+                   std::ostream &out, std::ostream &err) {
+    const std::string &name = result.testCase;
+    for (const LogRecord &line : result.end.log()) {
+        if (line.kind == LogKind::Error) {
+            err << name << ": " << line.component << ": " << line.detail << "\n";
+        }
+    }
+    if (result.end.stopped() != nullptr) {
+        err << name << ": the run was stopped\n";
+    } else if (const FailedRun *failed = result.end.failed()) {
+        err << name << ": " << failed->failure.text() << "\n";
+        if (failed->closeFailure) {
+            err << name << ": as the adapter was closed: " << failed->closeFailure->text() << "\n";
+        }
+    }
+    const std::filesystem::path path = logDir / (name + ".log.json");
+    const std::optional<std::string> log = result.canonicalLog(suite);
+    if (!log) {
+        std::error_code removed;
+        std::filesystem::remove(path, removed);
+        if (removed) {
+            throw std::runtime_error(path.string() + " is not removed: " + removed.message());
+        }
+        return false;
+    }
+    std::ofstream file(path, std::ios::binary | std::ios::trunc);
+    file << *log;
+    file.close();
+    if (!file) {
+        throw std::runtime_error(path.string() + " is not written");
+    }
+    out << name << " " << verdictName(*result.verdict()) << "\n";
+    return true;
+}
+
 /// The runner program of @p suite on the command line @p args, the program's
 /// name not among them (docs/SCE_TTCN3_LANE.md §4), which prints each test
 /// case's verdict on @p out and each reason on @p err: see the header's
@@ -183,24 +227,17 @@ inline int main(const Suite &suite, const std::vector<std::string> &args, std::o
         err << options.logDir.string() << " is not made: " << made.message() << "\n";
         return 2;
     }
+    bool everyVerdict = true;
     for (const CaseResult &result : results) {
-        for (const LogRecord &line : result.result.log) {
-            if (line.kind == LogKind::Error) {
-                err << result.testCase << ": " << line.component << ": " << line.detail << "\n";
-            }
-        }
-        const std::filesystem::path path = options.logDir / (result.testCase + ".log.json");
-        std::ofstream file(path, std::ios::binary | std::ios::trunc);
-        file << result.canonicalLog(suite.name);
-        file.close();
-        if (!file) {
-            err << path.string() << " is not written\n";
+        try {
+            everyVerdict = report(suite.name, options.logDir, result, out, err) && everyVerdict;
+        } catch (const std::runtime_error &refused) {
+            err << refused.what() << "\n";
             return 2;
         }
-        out << result.testCase << " " << verdictName(result.result.verdict) << "\n";
     }
     out.flush();
-    return 0;
+    return everyVerdict ? 0 : 2;
 }
 
 namespace detail {

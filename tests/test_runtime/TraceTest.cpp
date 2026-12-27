@@ -38,7 +38,8 @@ using SCE::Saved::parseJson;
 using SCE::Saved::writeCanonical;
 using SCE::Test::Trace;
 using SCE::Test::TraceAdapter;
-using SCE::Test::TraceInput;
+using SCE::Test::TraceMessage;
+using SCE::Test::TracePayload;
 using SCE::Test::TraceRefusal;
 
 namespace Canonical = SCE::Test::Canonical;
@@ -99,7 +100,8 @@ TEST(TheTrace, IsReadFromItsCanonicalTextAndWrittenBack) {
     EXPECT_EQ(trace.inputs[0].at, 500);
     EXPECT_EQ(trace.inputs[0].port, "sut");
     EXPECT_EQ(trace.inputs[0].messageType, "job_reply");
-    EXPECT_EQ(writeCanonical(trace.inputs[0].value),
+    EXPECT_FALSE(trace.outputs.has_value()) << "a trace no recorder wrote has no outputs";
+    EXPECT_EQ(writeCanonical(trace.inputs[0].payload.valueOf("job_reply")),
               writeCanonical(Canonical::record(
                   {{"code", Canonical::integer(std::uint32_t{0})}, {"job", Canonical::integer(std::uint32_t{7})}})));
     EXPECT_EQ(trace.canonicalText(), ONE_INPUT);
@@ -127,7 +129,14 @@ TEST(TheTrace, ThatIsNotOfItsShapeIsRefusedByName) {
         {changed("\"type\"", "\"kind\""), "input 0 has no member 'kind'"},
         {changed(",\"suite\":\"runtime_suite\"", ""), "the trace has no 'suite'"},
         {changed("{\"inputs\"", "{ \"inputs\""), "one canonical text"},
+        {changed("\"value\"", "\"octets\":\"08\",\"value\""), "input 0 holds both a 'value' and 'octets'"},
+        {changed(",\"value\":{\"code\":\"0\",\"job\":\"7\"}", ""), "input 0 holds neither a 'value' nor 'octets'"},
+        {changed("\"value\":{\"code\":\"0\",\"job\":\"7\"}", "\"octets\":\"0a\""),
+         "the octets of input 0 are not octets"},
+        {changed("\"value\":{\"code\":\"0\",\"job\":\"7\"}", "\"octets\":\"0A0\""),
+         "the octets of input 0 are not octets"},
         {changed("[{", "{"), "not JSON"},
+        {changed("\"schema\"", "\"outputs\":{},\"schema\""), "the trace's outputs are not an array"},
     };
     for (const auto &[text, expected] : cases) {
         const std::string refused = reason([&text = text] { (void)Trace::parse(text); });
@@ -137,6 +146,13 @@ TEST(TheTrace, ThatIsNotOfItsShapeIsRefusedByName) {
                                    "{\"at\":\"4\",\"port\":\"sut\",\"type\":\"t\",\"value\":{}}],"
                                    "\"schema\":\"sce-test-trace.v1\",\"suite\":\"s\",\"test_case\":\"c\"}";
     EXPECT_NE(reason([&] { (void)Trace::parse(outOfOrder); }).find("input 1, at 4, comes after an input at 5"),
+              std::string::npos);
+    const std::string outputsOutOfOrder = "{\"inputs\":[],\"outputs\":[{\"at\":\"5\",\"port\":\"sut\",\"type\":\"t\","
+                                          "\"value\":{}},{\"at\":\"4\",\"port\":\"sut\",\"type\":\"t\",\"value\":{}}],"
+                                          "\"schema\":\"sce-test-trace.v1\",\"suite\":\"s\",\"test_case\":\"c\"}";
+    EXPECT_NE(reason([&] {
+                  (void)Trace::parse(outputsOutOfOrder);
+              }).find("output 1, at 4, comes after an output at 5: the outputs stand"),
               std::string::npos);
 }
 
@@ -174,12 +190,12 @@ TEST(TheTrace, AnInputTheConfigurationDoesNotTakeIsRefusedByName) {
 
 /// The reader of the one input ONE_INPUT holds: a reply on `sut`, which it
 /// carries as its canonical value, under the event `job.reply`.
-SCE::Test::Message reply(const std::string &systemPort, const std::string &typeName, const JsonValue &value) {
+SCE::Test::Crossing reply(const std::string &systemPort, const std::string &typeName, const TracePayload &payload) {
     if (systemPort != "sut" || typeName != "job_reply") {
         throw TraceRefusal::notAnInput(systemPort, typeName, {"sut"});
     }
-    return SCE::Test::Message{"job.reply",
-                              SCE::Test::messageValue(value, typeName, [](const JsonValue &held) { return held; })};
+    return SCE::Test::Message{"job.reply", SCE::Test::messageValue(payload.valueOf(typeName), typeName,
+                                                                   [](const JsonValue &held) { return held; })};
 }
 
 /// docs/SCE_TEST_PROFILE.md §3.2 step 2: the player announces the instant of
@@ -187,20 +203,64 @@ SCE::Test::Message reply(const std::string &systemPort, const std::string &typeN
 /// what the components send.
 TEST(TheTrace, IsPlayedAtTheInstantsItHolds) {
     TraceAdapter adapter(Trace::parse(ONE_INPUT), &reply);
-    EXPECT_EQ(adapter.nextInput(), std::optional<SCE::Test::Instant>{500});
+    EXPECT_TRUE(adapter.start() == SCE::Test::Clock::virtualTime()) << "a trace is played on the run's own clock";
+    EXPECT_EQ(adapter.nextInput(std::nullopt), std::optional<SCE::Test::Instant>{500});
+    EXPECT_EQ(adapter.nextInput(20), std::optional<SCE::Test::Instant>{500}) << "it waits for nothing";
     EXPECT_TRUE(adapter.takeInputsDue(499).empty()) << "an input is not delivered before its instant";
     const auto due = adapter.takeInputsDue(500);
     ASSERT_EQ(due.size(), 1u);
     EXPECT_EQ(due[0].first, "sut");
-    EXPECT_EQ(due[0].second.event, "job.reply");
-    EXPECT_EQ(due[0].second.value.typeName(), "job_reply");
-    EXPECT_EQ(writeCanonical(due[0].second.value.canonical()), "{\"code\":\"0\",\"job\":\"7\"}");
-    EXPECT_EQ(adapter.nextInput(), std::nullopt);
+    const auto *message = std::get_if<SCE::Test::Message>(&due[0].second);
+    ASSERT_NE(message, nullptr);
+    EXPECT_EQ(message->event, "job.reply");
+    EXPECT_EQ(SCE::Test::typeNameOf(due[0].second), "job_reply");
+    EXPECT_EQ(writeCanonical(message->value.canonical()), "{\"code\":\"0\",\"job\":\"7\"}");
+    EXPECT_EQ(adapter.nextInput(std::nullopt), std::nullopt);
     const SCE::Test::SystemOutputs sent = adapter.sent();
     adapter.send("sut", due[0].second, 600);
     ASSERT_EQ(sent->size(), 1u);
     EXPECT_EQ((*sent)[0].at, 600);
     EXPECT_EQ((*sent)[0].systemPort, "sut");
+    EXPECT_EQ(SCE::Test::typeNameOf((*sent)[0].crossing), "job_reply");
+}
+
+/// docs/adr/0102, section 2.1: a message of a codec type holds its octets,
+/// upper-case hex of two digits each and the empty text for none, and a recorder's
+/// outputs follow the inputs; both read back from the text they are written as.
+TEST(TheTrace, HoldsOctetsAndOutputsWhichReadBackFromTheirCanonicalText) {
+    const std::string text = "{\"inputs\":[{\"at\":\"0\",\"octets\":\"00FF0A\",\"port\":\"sut\",\"type\":\"frame\"},"
+                             "{\"at\":\"0\",\"octets\":\"\",\"port\":\"sut\",\"type\":\"frame\"}],"
+                             "\"outputs\":[{\"at\":\"250\",\"octets\":\"7F\",\"port\":\"sut\",\"type\":\"frame\"},"
+                             "{\"at\":\"250\",\"port\":\"sut\",\"type\":\"job_request\",\"value\":{\"job\":\"7\"}}],"
+                             "\"schema\":\"sce-test-trace.v1\",\"suite\":\"s\",\"test_case\":\"c\"}";
+    const Trace trace = Trace::parse(text);
+    using Octets = std::vector<std::uint8_t>;
+    ASSERT_EQ(trace.inputs.size(), 2u);
+    ASSERT_NE(trace.inputs[0].payload.octets(), nullptr);
+    EXPECT_EQ(*trace.inputs[0].payload.octets(), (Octets{0x00, 0xff, 0x0a}));
+    ASSERT_NE(trace.inputs[1].payload.octets(), nullptr);
+    EXPECT_EQ(*trace.inputs[1].payload.octets(), Octets{});
+    ASSERT_TRUE(trace.outputs.has_value());
+    ASSERT_EQ(trace.outputs->size(), 2u);
+    const TraceMessage &sent = (*trace.outputs)[1];
+    EXPECT_EQ(sent.at, 250);
+    EXPECT_EQ(sent.messageType, "job_request");
+    EXPECT_EQ(sent.payload.octets(), nullptr) << "it holds its value";
+    EXPECT_EQ(writeCanonical(sent.payload.valueOf("job_request")), "{\"job\":\"7\"}");
+    EXPECT_EQ(trace.canonicalText(), text);
+}
+
+/// The value of a message of an event schema is read; its octets are refused,
+/// naming the type, since only a codec type crosses as octets. Such an input
+/// refuses its trace whole.
+TEST(TheTrace, TheOctetsOfATypeThatIsNoCodecAreRefusedByName) {
+    const std::string refusal =
+        "'job_reply' is no codec type, and only a message of a codec type is given as its octets";
+    EXPECT_EQ(reason([] { (void)TracePayload{std::vector<std::uint8_t>{1}}.valueOf("job_reply"); }), refusal);
+    const Trace trace =
+        Trace::parse(changed("\"port\":\"sut\",\"type\":\"job_reply\",\"value\":{\"code\":\"0\",\"job\":\"7\"}",
+                             "\"octets\":\"08\",\"port\":\"sut\",\"type\":\"job_reply\""));
+    EXPECT_EQ(reason([&trace] { TraceAdapter adapter(trace, &reply); }), "input 0, at 500: " + refusal);
 }
 
 // ── The readers of each form (test/FromCanonical.h) ─────────────────

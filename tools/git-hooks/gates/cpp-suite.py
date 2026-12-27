@@ -63,6 +63,11 @@
               # The documents of the corpus's orders_suite and
               # nested_suite, which the build generates.
               "sce-build/tests/fixtures/ttcn3_export/**",
+              # The wire schemas the C++ tests of the test profile's runtime hold
+              # its names to, read at run time.
+              "schemas/sce-test-log.v1.schema.json",
+              "schemas/sce-test-trace.v1.schema.json",
+              "schemas/sce-test-run-frame.v1.schema.json",
               # The statecharts that call a seam and the seams they import,
               # which the build generates for AStatechartCallsASeamTest, with
               # the C runtimes the seams' C11 headers and their bodies are

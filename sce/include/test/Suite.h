@@ -29,10 +29,15 @@
 #include <variant>
 #include <vector>
 
+#include "test/Configuration.h"
+#include "test/Failure.h"
 #include "test/ModuleParameters.h"
 #include "test/Refusal.h"
+#include "test/Stop.h"
+#include "test/SystemAdapter.h"
 #include "test/TestCaseRun.h"
 #include "test/Trace.h"
+#include "test/Verdict.h"
 
 namespace SCE::Test {
 
@@ -60,7 +65,8 @@ inline bool enabled(const Features &world, const std::string &feature) {
  *
  * The configuration and the machines of its components are its
  * configuration's; the module parameters are the ids every component of the
- * configuration reads, which the suite must give.
+ * configuration reads, which the suite must give, as it must each a map of a
+ * system port names (needs()).
  */
 struct TestCase {
     /// The test case's name in the suite and in the test log.
@@ -72,6 +78,35 @@ struct TestCase {
     /// is read with (runSuiteWithTraces()): which records each system port
     /// takes, and each record's value from its canonical form.
     InputReader inputs = noInputs;
+
+    /// The ids of the module parameters a run of it needs a value of, each once,
+    /// by name: those its components read, and those the maps of its configuration
+    /// hand its system adapter (docs/adr/0247, D12).
+    std::set<std::string> needs() const {
+        std::set<std::string> ids(moduleParameters.begin(), moduleParameters.end());
+        for (const SystemPort &port : configuration.systemPorts) {
+            for (std::string &id : port.moduleParameters()) {
+                ids.insert(std::move(id));
+            }
+        }
+        return ids;
+    }
+
+    /// The system ports it maps, as what makes its adapter is told of them, with
+    /// the values of @p parameters its maps name. One no component port is mapped
+    /// to is left out, which a generated configuration has none of (§11.6).
+    std::vector<TestBedPort> testBedPorts(const ModuleParameters &parameters) const {
+        std::vector<TestBedPort> ports;
+        for (const SystemPort &port : configuration.systemPorts) {
+            const auto mapped = std::find_if(configuration.mappings.begin(), configuration.mappings.end(),
+                                             [&port](const auto &mapping) { return mapping.second == port.id; });
+            if (mapped != configuration.mappings.end()) {
+                ports.push_back(
+                    TestBedPort{port.id, mapped->first, port.inputs, port.outputs, port.values(parameters)});
+            }
+        }
+        return ports;
+    }
 };
 
 /// A selection (§11.8): whether a world of the suite's features runs a test
@@ -107,8 +142,8 @@ struct Suite {
 
     /**
      * @brief The module parameters a run of the test cases @p world selects
-     *        hands its components: what @p given gives each the suite declares,
-     *        and its default where it gives none
+     *        hands its components and its system adapters: what @p given gives
+     *        each the suite declares, and its default where it gives none
      *
      * Everything that does not fit is refused at once with Refusals
      * (docs/adr/0247, D4): a feature of the world the suite does not have or
@@ -182,12 +217,11 @@ private:
         return refusals;
     }
 
-    /// The first test case of @p toRun whose components read the module parameter
-    /// @p id; none where none does.
+    /// The first test case of @p toRun that reads the module parameter @p id, for a
+    /// component or for its system adapter; none where none does.
     static const TestCase *readerOf(const std::vector<const Execute *> &toRun, const std::string &id) {
         for (const Execute *execute : toRun) {
-            const std::vector<std::string> &read = execute->testCase.moduleParameters;
-            if (std::find(read.begin(), read.end(), id) != read.end()) {
+            if (execute->testCase.needs().count(id) != 0) {
                 return &execute->testCase;
             }
         }
@@ -201,8 +235,7 @@ private:
         const std::vector<std::string> givenNames = given.names();
         std::set<std::string> ids(givenNames.begin(), givenNames.end());
         for (const Execute *execute : toRun) {
-            const std::vector<std::string> &read = execute->testCase.moduleParameters;
-            ids.insert(read.begin(), read.end());
+            ids.merge(execute->testCase.needs());
         }
         for (const ModuleParameter &parameter : moduleParameters) {
             ids.erase(parameter.id);
@@ -211,52 +244,44 @@ private:
     }
 };
 
-/// Builds the system adapter a test case runs against, given the test case's
-/// name: a fresh adapter for each case, so that no case sees another's trace.
-using AdapterFactory = std::function<std::unique_ptr<SystemAdapter>(const std::string &testCase)>;
-
 /// Gives the recorded input trace of a test case, given its name; throws
 /// TraceRefusal, naming why, where there is none or it is not read.
 using TraceSource = std::function<Trace(const std::string &testCase)>;
 
 /// What the runner reports of one test case it ran.
 struct CaseResult {
+    /// The test case's name.
     std::string testCase;
-    TestCaseResult result;
+    /// How its run ended: with a verdict and a test log, or with neither.
+    TestCaseEnd end;
 
     /// The test log of this run of the test case in the suite @p suite, in its
-    /// one canonical text (TestCaseResult::canonicalLog()).
-    std::string canonicalLog(const std::string &suite) const {
-        return result.canonicalLog(suite, testCase);
+    /// one canonical text (TestCaseResult::canonicalLog()); none of a run that was
+    /// stopped or that the test system failed in, which has no verdict for the log
+    /// to state.
+    std::optional<std::string> canonicalLog(const std::string &suite) const {
+        const TestCaseResult *result = end.result();
+        return result == nullptr ? std::nullopt : std::optional<std::string>(result->canonicalLog(suite, testCase));
+    }
+
+    /// The verdict of the test case (P14), where its run has one.
+    std::optional<Verdict> verdict() const {
+        const TestCaseResult *result = end.result();
+        return result == nullptr ? std::nullopt : std::optional<Verdict>(result->verdict);
     }
 };
 
 namespace detail {
 
-/// The adapter a test case runs against, or, where it has none, why.
-struct Adapted {
-    std::unique_ptr<SystemAdapter> adapter;
-    std::string refusal;
-};
-
-/// P13: the test case @p testCase cannot start, so it ends at once with
-/// `error`. No component was created, so the test log holds its start and its
-/// end alone.
-inline CaseResult refusedCase(const std::string &testCase, std::string why) {
-    TestCaseResult result;
-    result.verdict = Verdict::Error;
-    result.log.push_back(LogRecord{0, MTC_NAME, LogKind::Error, std::move(why)});
-    result.records.push_back(TestLogRecord{0, TestLog::TestCaseStarted{}});
-    result.records.push_back(TestLogRecord{0, TestLog::TestCaseEnded{Verdict::Error}});
-    return CaseResult{testCase, std::move(result)};
-}
+/// The adapter a test case runs against, or why it has none.
+using Adapted = std::variant<std::unique_ptr<SystemAdapter>, RunFailure>;
 
 /// The runner of runSuite() and runSuiteWithTraces(): the test cases @p world
 /// selects, with the values @p given gives, each against the adapter
-/// @p adapterOf builds for it, or ended with `error` for the reason it gives
-/// where it builds none.
+/// @p adapterOf makes for its test bed, or failed before it started where it makes
+/// none.
 inline std::vector<CaseResult> runSelected(const Suite &suite, const Features &world, const GivenValues &given,
-                                           const std::function<Adapted(const TestCase &)> &adapterOf) {
+                                           const std::function<Adapted(const TestCase &, const TestBed &)> &adapterOf) {
     const ModuleParameters parameters = suite.judged(world, given);
     std::vector<CaseResult> results;
     for (const Execute &execute : suite.executes) {
@@ -264,13 +289,20 @@ inline std::vector<CaseResult> runSelected(const Suite &suite, const Features &w
             continue;
         }
         const TestCase &testCase = execute.testCase;
-        Adapted adapted = adapterOf(testCase);
-        if (!adapted.adapter) {
-            results.push_back(refusedCase(testCase.name, std::move(adapted.refusal)));
+        // The run's own stop, which its adapter has a copy of and may raise.
+        const TestBed bed{testCase.name, testCase.testBedPorts(parameters), Stop()};
+        const Adapted adapted = adapterOf(testCase, bed);
+        if (const auto *failure = std::get_if<RunFailure>(&adapted)) {
+            // What a wait the stop ended answered is no failure, as it is none of
+            // an adapter's.
+            results.push_back(CaseResult{
+                testCase.name, bed.stop.isStopped() ? TestCaseEnd(StoppedRun{})
+                                                    : TestCaseEnd(FailedRun{0, {}, {}, *failure, std::nullopt})});
             continue;
         }
-        TestCaseRun run(testCase.configuration, testCase.machines, *adapted.adapter, execute.guard, parameters);
-        results.push_back(CaseResult{testCase.name, run.run()});
+        TestCaseRun run(testCase.configuration, testCase.machines, *std::get<std::unique_ptr<SystemAdapter>>(adapted),
+                        execute.guard, parameters);
+        results.push_back(CaseResult{testCase.name, run.runUnlessStopped(bed.stop)});
     }
     return results;
 }
@@ -281,24 +313,30 @@ inline std::vector<CaseResult> runSelected(const Suite &suite, const Features &w
  * @brief Runs the test cases of @p suite that @p world selects (P11)
  *
  * One at a time, on the calling thread, in the suite's order, each a fresh run
- * from `NOW = 0` with fresh entities against the adapter @p adapters builds for
- * it. Each component reads the suite's module parameters, with the values
- * @p given gives in place of their defaults.
+ * from `NOW = 0` with fresh entities against the adapter @p adapters makes for its
+ * TestBed. Each component reads the suite's module parameters, with the values
+ * @p given gives in place of their defaults, and the test bed has those the maps
+ * of the test case hand over.
  *
  * A world that is none of the suite's, and a value that is missing or does not
  * fit, are the caller's mistakes and no verdict of any test case: all of them
  * are refused at once, with Refusals, before any test case runs
- * (Suite::judged()). A test case for which @p adapters builds no adapter ends
- * with `error` (P13) before any component is created.
+ * (Suite::judged()). A test case for which @p adapters throws a TestSystemFailure,
+ * or makes no adapter, has failed before it started (TestCaseEnd::failed()), and
+ * the next is run all the same.
  */
 inline std::vector<CaseResult> runSuite(const Suite &suite, const Features &world, const AdapterFactory &adapters,
                                         const GivenValues &given = GivenValues()) {
-    return detail::runSelected(suite, world, given, [&](const TestCase &testCase) {
-        std::unique_ptr<SystemAdapter> adapter = adapters(testCase.name);
-        if (!adapter) {
-            return detail::Adapted{nullptr, "no system adapter is given for the test case"};
+    return detail::runSelected(suite, world, given, [&](const TestCase &, const TestBed &bed) -> detail::Adapted {
+        try {
+            if (std::unique_ptr<SystemAdapter> adapter = adapters(bed)) {
+                return detail::Adapted(std::move(adapter));
+            }
+            return RunFailure{RuntimeFailure::AdapterMissing, std::nullopt,
+                              "no system adapter is given for the test case"};
+        } catch (const TestSystemFailure &stated) {
+            return stated.failure();
         }
-        return detail::Adapted{std::move(adapter), {}};
     });
 }
 
@@ -312,22 +350,26 @@ inline std::vector<CaseResult> runSuite(const Suite &suite, const Features &worl
  *
  * A test case whose trace is not given, is of another suite or test case, or
  * does not fit its configuration (a port that is no system port of it, a type
- * its port does not take, a value that does not belong to its type) ends with
- * `error` (P13) before any component is created, its log line naming why. What
- * runSuite() refuses is refused here too, before any trace is asked for.
+ * its port does not take, a value that does not belong to its type) has no
+ * verdict: the test system failed before it started
+ * (RuntimeFailure::TraceUnfit), and the failure names why. What runSuite()
+ * refuses is refused here too, before any trace is asked for.
  */
 inline std::vector<CaseResult> runSuiteWithTraces(const Suite &suite, const Features &world, const TraceSource &traces,
                                                   const GivenValues &given = GivenValues()) {
-    return detail::runSelected(suite, world, given, [&](const TestCase &testCase) {
+    const auto unfit = [](std::string why) {
+        return RunFailure{RuntimeFailure::TraceUnfit, std::nullopt, std::move(why)};
+    };
+    return detail::runSelected(suite, world, given, [&](const TestCase &testCase, const TestBed &) -> detail::Adapted {
         try {
             const Trace trace = traces(testCase.name);
             if (trace.suite != suite.name || trace.testCase != testCase.name) {
-                return detail::Adapted{nullptr, "the trace is of the test case '" + trace.testCase +
-                                                    "' of the suite '" + trace.suite + "'"};
+                return unfit("the trace is of the test case '" + trace.testCase + "' of the suite '" + trace.suite +
+                             "'");
             }
-            return detail::Adapted{std::make_unique<TraceAdapter>(trace, testCase.inputs), {}};
+            return std::make_unique<TraceAdapter>(trace, testCase.inputs);
         } catch (const TraceRefusal &refusal) {
-            return detail::Adapted{nullptr, "the trace is refused: " + refusal.reason()};
+            return unfit("the trace is refused: " + refusal.reason());
         }
     });
 }

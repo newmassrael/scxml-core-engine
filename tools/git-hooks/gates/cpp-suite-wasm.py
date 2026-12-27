@@ -37,6 +37,11 @@
               "scripts/lib/ctest_registered_commands.cmake",
               "sce/**", "tests/**", "cmake/**", "CMakeLists.txt",
               "resources/**", "integration_resources/**",
+              # The wire schemas the C++ tests of the test profile's runtime hold
+              # its names to, read at run time.
+              "schemas/sce-test-log.v1.schema.json",
+              "schemas/sce-test-trace.v1.schema.json",
+              "schemas/sce-test-run-frame.v1.schema.json",
               "tools/codegen/templates/**", "sce-build/src/**", "sce-build/crates/**"],
     "deps": ["codegen-build"],
     "ci_only": "the whole emscripten tree, each suite linked with "
