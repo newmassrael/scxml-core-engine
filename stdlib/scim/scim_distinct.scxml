@@ -2,29 +2,33 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
 <!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
 <!--
-  sce:std/scim/scim_distinct.scxml: the values of a resource with each element of
-  an attribute once and the elements that stay numbered from 0.
+  sce:std/scim/scim_distinct.scxml: which values of a resource stay with each
+  element of an attribute once, and the elements that stay numbered from 0.
 
   `values` are in the order of their attribute, their element and their place, as
   a map keyed by the three is walked, so an element is a run of them, and two
   elements are equal exactly when their runs are, value by value. Of equal ones
   the first stays: an attribute holds no value twice (RFC 7643 section 2.4), and
   adding what is there already changes nothing (RFC 7644 section 3.5.2.1).
+
+  It answers where the values that stay are in `values` (scim_kept.scxml) and not
+  the values: their texts are the bulk of a resource, and the caller holds them.
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
        sce:kind="algorithm" name="scim_distinct" version="1.0">
+  <sce:import kind="event-schema" src="scim_kept.scxml" as="ScimKept"/>
   <sce:import kind="event-schema" src="scim_placed.scxml" as="ScimPlaced"/>
   <sce:signature>
     <sce:param name="values" type="list&lt;record:ScimPlaced&gt;[scim_values=256]"/>
-    <sce:return type="list&lt;record:ScimPlaced&gt;[scim_values=256]" may-fail="true"/>
+    <sce:return type="list&lt;record:ScimKept&gt;[scim_values=256]" may-fail="true"/>
     <!-- Each run is compared with those before it: about the square of the
          values, times a comparison of two texts. The sizes are a resource's
          own, and what they come to is the deployment's to judge. -->
     <sce:exempt obligation="cost" reason="each element of one resource is compared with those before it, and a text is compared by its bytes: the work is the resource's own size squared, which scim_values states"/>
   </sce:signature>
   <sce:body>
-    <sce:var name="out" type="list&lt;record:ScimPlaced&gt;[scim_values=256]"/>
+    <sce:var name="out" type="list&lt;record:ScimKept&gt;[scim_values=256]"/>
     <sce:var name="n" type="uint32" init="len(values)"/>
     <sce:var name="i" type="uint32" init="0"/>
     <!-- The number the next element that stays is given. -->
@@ -58,20 +62,15 @@
         <sce:assign target="k" expr="stop"/>
       </sce:while>
       <sce:if cond="!again">
-        <sce:var name="at" type="uint32" init="0"/>
-        <sce:foreach item="value" in="values">
-          <sce:if cond="at &gt;= i &amp;&amp; at &lt; j">
-            <sce:var name="kept" type="record:ScimPlaced">
-              <sce:set name="top" expr="value.top"/>
-              <sce:set name="element" expr="number"/>
-              <sce:set name="place" expr="value.place"/>
-              <sce:set name="kind" expr="value.kind"/>
-              <sce:set name="text" expr="value.text"/>
-            </sce:var>
-            <sce:append target="out" expr="kept"/>
-          </sce:if>
+        <sce:var name="at" type="uint32" init="i"/>
+        <sce:while cond="at &lt; j" max-iter="scim_values=256">
+          <sce:var name="kept" type="record:ScimKept">
+            <sce:set name="at" expr="at"/>
+            <sce:set name="element" expr="number"/>
+          </sce:var>
+          <sce:append target="out" expr="kept"/>
           <sce:assign target="at" expr="at + 1"/>
-        </sce:foreach>
+        </sce:while>
         <sce:assign target="number" expr="number + 1"/>
       </sce:if>
       <sce:assign target="i" expr="j"/>

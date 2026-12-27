@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/scim/scim_kept.scxml: one value of a resource that stays when each
+  element of an attribute is held once (scim_distinct.scxml): the place in the
+  list of the value, which is not written again, and the number its element is
+  given.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="scim_kept"
+       sce:event-name="scim.kept">
+  <datamodel>
+    <data id="at" sce:type="uint32" sce:direction="in"/>
+    <data id="element" sce:type="uint32" sce:direction="in"/>
+  </datamodel>
+</scxml>

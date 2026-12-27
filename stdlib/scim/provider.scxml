@@ -73,6 +73,7 @@
   <sce:import kind="event-schema" src="scim_count.scxml" as="ScimCount"/>
   <sce:import kind="event-schema" src="scim_element.scxml" as="ScimElement"/>
   <sce:import kind="event-schema" src="scim_filter.scxml" as="ScimFilter"/>
+  <sce:import kind="event-schema" src="scim_kept.scxml" as="ScimKept"/>
   <sce:import kind="event-schema" src="scim_membership.scxml" as="ScimMembership"/>
   <sce:import kind="event-schema" src="scim_names.scxml" as="ScimNames"/>
   <sce:import kind="event-schema" src="scim_operand.scxml" as="ScimOperand"/>
@@ -536,6 +537,7 @@
     <data id="work" sce:type="map&lt;record:ScimSlot, record:ScimPlaced, order:SlotBefore&gt;[scim_values=256]"/>
     <data id="picked" sce:type="set&lt;uint32&gt;[scim_values=256]"/>
     <data id="values" sce:type="list&lt;record:ScimPlaced&gt;[scim_values=256]"/>
+    <data id="stays" sce:type="list&lt;record:ScimKept&gt;[scim_values=256]"/>
     <data id="rows" sce:type="list&lt;record:ScimRow&gt;[scim_values=256]"/>
     <data id="before" sce:type="list&lt;record:ScimRow&gt;[scim_values=256]"/>
     <!-- The values of a resource read out of its table: a record that holds a
@@ -1423,26 +1425,27 @@
           <foreach array="work" item="held">
             <sce:append target="values" expr="held"/>
           </foreach>
-          <assign location="values" expr="Distinct(values)"/>
-          <foreach array="values" item="kept">
-            <assign location="attribute" expr="table[kept.place]"/>
+          <assign location="stays" expr="Distinct(values)"/>
+          <foreach array="stays" item="kept">
+            <assign location="placed" expr="values[kept.at]"/>
+            <assign location="attribute" expr="table[placed.place]"/>
             <assign location="row.attribute" expr="attribute.key"/>
             <assign location="row.element" expr="kept.element"/>
-            <assign location="row.kind" expr="kept.kind"/>
-            <assign location="row.text" expr="kept.text"/>
+            <assign location="row.kind" expr="placed.kind"/>
+            <assign location="row.text" expr="placed.text"/>
             <sce:append target="rows" expr="row"/>
             <if cond="attribute.key === 'username'">
-              <assign location="folded" expr="LowerText(kept.text)"/>
+              <assign location="folded" expr="LowerText(placed.text)"/>
               <assign location="w.new_name" expr="folded"/>
             </if>
             <if cond="attribute.key === 'displayname'">
-              <assign location="w.new_display" expr="kept.text"/>
+              <assign location="w.new_display" expr="placed.text"/>
             </if>
             <if cond="attribute.key === w.chosen_key">
-              <assign location="w.new_chosen" expr="kept.text"/>
-              <assign location="w.new_index" expr="kept.text"/>
+              <assign location="w.new_chosen" expr="placed.text"/>
+              <assign location="w.new_index" expr="placed.text"/>
               <if cond="!attribute.exact">
-                <assign location="folded" expr="LowerText(kept.text)"/>
+                <assign location="folded" expr="LowerText(placed.text)"/>
                 <assign location="w.new_index" expr="folded"/>
               </if>
             </if>
@@ -2696,6 +2699,7 @@
       <sce:clear target="work"/>
       <sce:clear target="picked"/>
       <sce:clear target="values"/>
+      <sce:clear target="stays"/>
       <sce:clear target="rows"/>
       <sce:clear target="before"/>
       <sce:clear target="stored"/>
