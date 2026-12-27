@@ -936,7 +936,8 @@ impl SessionStore for SqliteStore {
     }
 
     fn get(&self, key: &str) -> Result<Option<Stored>, Failure> {
-        Ok(stored_of(&self.reading()?, &self.machine, key)?)
+        let connection = self.reading()?;
+        Ok(stored_of(&connection, &self.machine, key)?)
     }
 
     fn load(&self, key: &str) -> Result<Option<Loaded>, Failure> {

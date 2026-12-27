@@ -31,7 +31,7 @@
 
 use alloc::vec::Vec;
 
-use super::storage::{self, Record as _, SlotStore as _};
+use super::storage::{self, SlotStore as _};
 use super::{
     link_to, slot_number, BoundedMap, BoundedSet, MapKey, MapOrder, MapSeed, MapStorage,
     PutOutcome, NIL,

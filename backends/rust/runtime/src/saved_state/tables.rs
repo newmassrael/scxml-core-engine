@@ -64,6 +64,7 @@ pub struct SavedTable {
     pub table: &'static str,
     /// How many rows it has.
     pub rows: u64,
+    /// The rows a store is to write of it.
     pub saved: SavedRows,
 }
 
