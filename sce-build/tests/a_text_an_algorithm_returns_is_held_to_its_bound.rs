@@ -331,6 +331,50 @@ fn an_authors_name_declares_no_failure_that_nothing_records() {
     }
 }
 
+/// A parameter an author named like a local of the generator's own is another
+/// name in the C and the C++ function that declares that local. Turns red where
+/// the shift gives such a name one underscore more, which is how the generator
+/// spells its own (`beside_the_generators`,
+/// `sce-build/src/forge/local_spelling.rs`).
+#[test]
+fn a_parameter_named_like_the_generators_local_is_another_name() {
+    let document = algorithm(
+        "failure_beside",
+        r#"<sce:param name="sce_failure" type="int32"/>
+    <sce:param name="sce_out" type="int32"/>"#,
+        r#"<sce:return type="int32" may-fail="true"/>"#,
+        r#"<sce:return expr="sce_failure / sce_out"/>"#,
+    );
+    for (language, suffix, own) in [
+        (Language::C11, ".h", "int32_t *SCE_RESTRICT sce_out_"),
+        (
+            Language::Cpp,
+            ".h",
+            "SCE::Forge::AlgorithmFailure sce_failure_;",
+        ),
+    ] {
+        let (_, text) = unit("failure_beside", &document, language, suffix);
+        let lane = language.canonical_name();
+        assert!(
+            text.contains(own),
+            "{lane}: no `{own}` in the unit:\n{text}"
+        );
+        for parameter in ["int32_t sce_failure__", "int32_t sce_out__"] {
+            assert!(
+                text.contains(parameter),
+                "{lane}: no `{parameter}` in the unit:\n{text}"
+            );
+        }
+        for met in [
+            "int32_t sce_failure_,",
+            "int32_t sce_out_,",
+            "int32_t sce_out_)",
+        ] {
+            assert!(!text.contains(met), "{lane}: `{met}` in the unit:\n{text}");
+        }
+    }
+}
+
 /// The runtime of `backend` in this tree.
 fn forge_runtime(backend: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))

@@ -370,11 +370,11 @@ pub fn python_local_spelling(id: &str) -> String {
 /// How a generated C function of a forge kind spells a name the author gave a
 /// parameter, a variable or a datum: snake_case, and with one more trailing `_`
 /// when it is one the generated code reaches for itself — a name in
-/// [`C11_RESERVED_NAMES`], one that begins `sce_` (the generator's own prefix:
-/// `sce_failure_`, `sce_self`, `sce_x`), one that begins `_` (`_st`, which is
-/// the state a validator is handed), or one that ends `_t`, which is a typedef
-/// name (POSIX reserves the suffix for them, and the generated code declares
-/// one for each type of the document).
+/// [`C11_RESERVED_NAMES`], one that begins `_` (`_st`, which is the state a
+/// validator is handed), or one that ends `_t`, which is a typedef name (POSIX
+/// reserves the suffix for them, and the generated code declares one for each
+/// type of the document). A name that begins `sce_`, the generator's own
+/// prefix, gets two ([`beside_the_generators`]).
 ///
 /// One function for the declaration, every read and every call, and a SHIFT
 /// like the other backends': a name whose stem (the name without its trailing
@@ -383,24 +383,32 @@ pub fn python_local_spelling(id: &str) -> String {
 pub fn c11_local_spelling(id: &str) -> String {
     let snake = letter_case::to_snake_case(id.to_string());
     let stem = snake.trim_end_matches('_');
-    if snake.starts_with('_')
-        || stem.starts_with("sce_")
-        || stem.ends_with("_t")
-        || C11_RESERVED_NAMES.contains(&stem)
-    {
+    if stem.starts_with("sce_") {
+        beside_the_generators(&snake)
+    } else if snake.starts_with('_') || stem.ends_with("_t") || C11_RESERVED_NAMES.contains(&stem) {
         format!("{snake}_")
     } else {
         snake
     }
 }
 
+/// `id`, a name the author wrote under the prefix the C and C++ generators keep,
+/// with two more trailing `_`. A local they write themselves is `sce_` and ends
+/// in none (`sce_keys`, `sce_self`) or in one (`sce_failure_`, `sce_value_`,
+/// `sce_out_`), so one more would give an author's `sce_failure` the
+/// generator's own name in the same function.
+fn beside_the_generators(id: &str) -> String {
+    format!("{id}__")
+}
+
 /// How a generated C++ function of a forge kind spells a name the author gave a
 /// parameter, a variable or a datum: as written, and with one more trailing `_`
 /// when it is one the generated code reaches for itself — a name in
-/// [`CPP_RESERVED_NAMES`], one under the generator's own prefix (`sce_failure_`,
-/// `sce_keys`; `SCE_FORGE_…_H`, an include guard, which a macro of that name
-/// would expand), or one that already ends in `_`, the spelling of a member of a
-/// generated class (`alarm_`, `prevSpeed_`, `impl_`).
+/// [`CPP_RESERVED_NAMES`], one that begins `SCE_` (`SCE_FORGE_…_H`, an include
+/// guard, which a macro of that name would expand), or one that already ends in
+/// `_`, the spelling of a member of a generated class (`alarm_`, `prevSpeed_`,
+/// `impl_`). A name that begins `sce_`, the prefix of the generator's own
+/// locals, gets two ([`beside_the_generators`]).
 ///
 /// One function for the declaration, every read and every call, and a SHIFT like
 /// the other backends': a name whose stem (the name without its trailing
@@ -409,11 +417,9 @@ pub fn c11_local_spelling(id: &str) -> String {
 /// names meet.
 pub fn cpp_local_spelling(id: &str) -> String {
     let stem = id.trim_end_matches('_');
-    if id.ends_with('_')
-        || stem.starts_with("sce_")
-        || stem.starts_with("SCE_")
-        || CPP_RESERVED_NAMES.contains(&stem)
-    {
+    if stem.starts_with("sce_") {
+        beside_the_generators(id)
+    } else if id.ends_with('_') || stem.starts_with("SCE_") || CPP_RESERVED_NAMES.contains(&stem) {
         format!("{id}_")
     } else {
         id.to_string()

@@ -60780,14 +60780,18 @@ mod tests {
     fn c11_names_the_generator_keeps_are_shifted_off_an_authors() {
         assert_eq!(c11_local_spelling("size_t"), "size_t_");
         assert_eq!(c11_local_spelling("size_t_"), "size_t__");
-        assert_eq!(c11_local_spelling("sceFoo"), "sce_foo_");
-        assert_eq!(c11_local_spelling("sce_failure_"), "sce_failure__");
+        // Two under the generator's own prefix, whose locals end in one.
+        assert_eq!(c11_local_spelling("sceFoo"), "sce_foo__");
+        assert_eq!(c11_local_spelling("sce_failure"), "sce_failure__");
+        assert_eq!(c11_local_spelling("sce_failure_"), "sce_failure___");
         assert_eq!(c11_local_spelling("_st"), "_st_");
         assert_eq!(c11_local_spelling("rpm"), "rpm");
         assert_eq!(c11_local_spelling("engineRpm"), "engine_rpm");
         assert_eq!(c11_local_spelling("scene"), "scene");
         // Injective: no two names the document keeps apart meet.
-        let names = ["size_t", "size_t_", "size_t__", "_st", "_st_", "x", "x_"];
+        let names = [
+            "size_t", "size_t_", "size_t__", "_st", "_st_", "x", "x_", "sce_a", "sce_a_", "sce_a__",
+        ];
         let spelled: std::collections::BTreeSet<String> =
             names.iter().map(|n| c11_local_spelling(n)).collect();
         assert_eq!(spelled.len(), names.len(), "{spelled:?}");
@@ -60803,7 +60807,9 @@ mod tests {
         assert_eq!(cpp_local_spelling("size_t_"), "size_t__");
         assert_eq!(cpp_local_spelling("uint8_t"), "uint8_t_");
         assert_eq!(cpp_local_spelling("ForgeDomain"), "ForgeDomain_");
-        assert_eq!(cpp_local_spelling("sce_failure"), "sce_failure_");
+        // Two under the generator's own prefix, whose locals end in one.
+        assert_eq!(cpp_local_spelling("sce_failure"), "sce_failure__");
+        assert_eq!(cpp_local_spelling("sce_failure_"), "sce_failure___");
         assert_eq!(cpp_local_spelling("SCE_FORGE_X_H"), "SCE_FORGE_X_H_");
         assert_eq!(cpp_local_spelling("alarm_"), "alarm__");
         assert_eq!(cpp_local_spelling("rpm"), "rpm");

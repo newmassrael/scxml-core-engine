@@ -5182,8 +5182,9 @@ was one an author could equally choose. And a local called like the function of
 an imported document hid it. The generator's locals are now under `sce_`, and an
 author's name is spelled by one function (`c11_local_spelling`) for the
 declaration, every read and every call, as the same shift the other backends
-use: a name that begins `sce_` or `_`, or is one of `C11_RESERVED_NAMES`, gets
-one more trailing `_`, so no two names meet. `C11_RESERVED_NAMES` is derived,
+use: a name that begins `_` or is one of `C11_RESERVED_NAMES` gets one more
+trailing `_`, and one that begins `sce_` two, since the generator's own locals end
+in one (`sce_failure_`), so no two names meet. `C11_RESERVED_NAMES` is derived,
 and a second test fails with the name when the committed C starts to use a
 library name it does not carry: it preprocesses the library headers the committed
 C includes and takes every macro, typedef and function they declare. The final
@@ -5212,8 +5213,8 @@ the member's `double` or `bool` instead of itself. And a name that begins `SCE_`
 was a macro of an include guard (`SCE_FORGE_…_H`). An author's name is spelled
 by one function (`cpp_local_spelling`) for the declaration, every read and every
 call, as the same shift the other backends use: a name whose stem is one of
-`CPP_RESERVED_NAMES`, or begins `sce_` or `SCE_`, or ends in `_`, gets one more
-trailing `_`, so no two names meet. The final run built 18 917 accepted renamings
+`CPP_RESERVED_NAMES`, or begins `SCE_`, or ends in `_`, gets one more trailing
+`_`, and one that begins `sce_` two, so no two names meet. The final run built 18 917 accepted renamings
 and none failed; 2 993 more were refused by the generator, 10 are left out
 because two of the author's own names in the document fold to one, and 10
 documents are not renamed because the generator refuses them unrenamed. Taking
