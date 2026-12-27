@@ -297,7 +297,8 @@ fn a_limits_file_builds_what_the_same_limits_on_the_command_line_build() {
 /// its `scratch`, and an algorithm writes its list into storage its caller holds
 /// (docs/adr/0082), so no bound is held on a stack and none is refused: the machine and
 /// the algorithm both take one far past what a stack holds, and the backends whose lists
-/// live on the heap take the same.
+/// live on the heap take the same. C++ holds a list in place (docs/adr/0086, section
+/// 16.12), so it refuses the bound by the bytes it comes to on one stack.
 #[test]
 fn a_c11_build_takes_a_bound_no_stack_could_hold() {
     let (dir, path) = documents(&algorithm(4, ROOM), &machine(4, ROOM));
@@ -320,11 +321,18 @@ fn a_c11_build_takes_a_bound_no_stack_could_hold() {
             assert!(ok, "{}: C11 at {given}:\n{text}", document.display());
         }
     }
-    for language in ["rust", "kotlin", "cpp", "python"] {
+    for language in ["rust", "kotlin", "python"] {
         let (_dir, path) = documents(&algorithm(4, ROOM), &machine(4, ROOM));
         let (ok, out) = codegen(&["--limit", "room=300000", "check", "-l", language], &path);
         assert!(ok, "{language} takes the bound:\n{out}");
     }
+    let (_dir, path) = documents(&algorithm(4, ROOM), &machine(4, ROOM));
+    let (ok, out) = codegen(&["--limit", "room=300000", "check", "-l", "cpp"], &path);
+    assert!(
+        !ok && out.contains("codegen/inline-value-over-stack-budget")
+            && out.contains("room=300000"),
+        "C++ refuses the bound by its bytes on a stack:\n{out}"
+    );
 }
 
 /// The frame of every function of the C11 shared to-do list (`todo_peer`, the machine of a

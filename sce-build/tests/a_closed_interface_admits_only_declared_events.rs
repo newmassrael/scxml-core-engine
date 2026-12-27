@@ -58,7 +58,7 @@ const KEEPS_TO_IT: &str = r##"
     <transition event="credit.timeout" target="idle"/>
   </state>
   <state id="dispensing">
-    <onentry><send event="product.dispense" target="#_parent"/></onentry>
+    <onentry><send event="product.dispense" target="#_parent"><param name="product" expr="1"/></send></onentry>
     <transition event="credit.spent" target="idle"/>
   </state>
 "##;
@@ -234,9 +234,10 @@ fn a_timer_sent_to_the_external_queue_is_an_event_a_caller_can_send_and_is_refus
 /// since then it is part of the interface and no longer undeclared.
 #[test]
 fn the_timer_is_admitted_once_it_is_declared_or_kept_on_the_internal_queue() {
+    // Its schema gives every delivery of it the field `value`, so the send says it.
     let external = KEEPS_TO_IT.replace(
-        r##"event="credit.timeout" delay="30s" target="#_internal""##,
-        r#"event="credit.timeout" delay="30s""#,
+        r##"event="credit.timeout" delay="30s" target="#_internal"/>"##,
+        r#"event="credit.timeout" delay="30s"><param name="value" expr="30"/></send>"#,
     );
     let dir = tempfile::TempDir::new().expect("tempdir");
     for (file, event, field) in SCHEMAS {
