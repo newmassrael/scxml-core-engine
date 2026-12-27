@@ -378,11 +378,6 @@
           "kind": "references"
         },
         {
-          "file": "sce/include/core/EntrySetHelper.h",
-          "symbol": "addDescendantStatesToEnter",
-          "kind": "implements"
-        },
-        {
           "file": "backends/rust/runtime/src/policy.rs",
           "symbol": "History",
           "kind": "references"
@@ -2675,11 +2670,6 @@
           "kind": "references"
         },
         {
-          "file": "sce/include/core/EntrySetHelper.h",
-          "symbol": "addDescendantStatesToEnter",
-          "kind": "implements"
-        },
-        {
           "file": "sce/src/runtime/InterpreterDocument.cpp",
           "symbol": "InterpreterDocument::defaultInitialOf",
           "kind": "implements"
@@ -2922,11 +2912,6 @@
           "file": "backends/rust/runtime/src/policy.rs",
           "symbol": "get_active_states",
           "kind": "references"
-        },
-        {
-          "file": "sce/include/core/EntrySetHelper.h",
-          "symbol": "addRegionDefaults",
-          "kind": "implements"
         },
         {
           "file": "sce/src/common/NodeFactory.cpp",
@@ -3175,11 +3160,6 @@
           "kind": "references"
         },
         {
-          "file": "sce/include/core/EntrySetHelper.h",
-          "symbol": "addDescendantStatesToEnter",
-          "kind": "implements"
-        },
-        {
           "file": "backends/python/runtime/sce_runtime/microstep.py",
           "symbol": "add_descendant_states_to_enter",
           "kind": "references"
@@ -3197,7 +3177,7 @@
         {
           "file": "backends/rust/runtime/src/helpers/microstep.rs",
           "symbol": "walk_entry",
-          "kind": "references"
+          "kind": "implements"
         }
       ],
       "verification_expectation": "by_construction",
@@ -16440,11 +16420,6 @@
       "decision_status": "active",
       "bindings": [
         {
-          "file": "sce/include/core/EntrySetHelper.h",
-          "symbol": "addAncestorStatesToEnter",
-          "kind": "implements"
-        },
-        {
           "file": "backends/python/runtime/sce_runtime/microstep.py",
           "symbol": "add_ancestor_states_to_enter",
           "kind": "implements"
@@ -16491,11 +16466,6 @@
       "parent_section": "scxml-D-ProceduresandFunctions",
       "decision_status": "active",
       "bindings": [
-        {
-          "file": "sce/include/core/EntrySetHelper.h",
-          "symbol": "addDescendantStatesToEnter",
-          "kind": "implements"
-        },
         {
           "file": "backends/python/runtime/sce_runtime/microstep.py",
           "symbol": "add_descendant_states_to_enter",
@@ -16548,11 +16518,6 @@
           "file": "sce-build/src/model.rs",
           "symbol": "Transition",
           "kind": "references"
-        },
-        {
-          "file": "sce/include/core/EntrySetHelper.h",
-          "symbol": "computeEntrySet",
-          "kind": "implements"
         },
         {
           "file": "backends/rust/runtime/src/helpers/microstep.rs",
@@ -16717,11 +16682,6 @@
           "file": "backends/rust/runtime/src/engine.rs",
           "symbol": "is_in_final_state",
           "kind": "implements"
-        },
-        {
-          "file": "sce/include/core/EntrySetHelper.h",
-          "symbol": "computeEntrySet",
-          "kind": "references"
         },
         {
           "file": "sce/include/static/StaticExecutionEngine.h",
@@ -17534,11 +17494,6 @@
       "parent_section": "scxml-D-ProceduresandFunctions",
       "decision_status": "active",
       "bindings": [
-        {
-          "file": "sce/include/core/EntrySetHelper.h",
-          "symbol": "getProperAncestors",
-          "kind": "implements"
-        },
         {
           "file": "backends/python/runtime/sce_runtime/microstep.py",
           "symbol": "_proper_ancestors",
@@ -23708,6 +23663,66 @@
       "target_kind": "section",
       "target_id": "scxml-G-7",
       "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-3.10",
+      "reason": "The entry walk left the C++ headers: both C++ engines enter through the one engine of the C runtime."
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-3.3",
+      "reason": "The entry walk left the C++ headers: both C++ engines enter through the one engine of the C runtime."
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-3.4",
+      "reason": "The entry walk left the C++ headers: both C++ engines enter through the one engine of the C runtime."
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-3.6",
+      "reason": "The entry walk left the C++ headers: both C++ engines enter through the one engine of the C runtime."
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-D-addAncestorStatesToEnter",
+      "reason": "The entry walk left the C++ headers: both C++ engines enter through the one engine of the C runtime."
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-D-addDescendantStatesToEnter",
+      "reason": "The entry walk left the C++ headers: both C++ engines enter through the one engine of the C runtime."
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-D-computeEntrySet",
+      "reason": "The entry walk left the C++ headers: both C++ engines enter through the one engine of the C runtime."
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-D-enterStates",
+      "reason": "The entry walk left the C++ headers: both C++ engines enter through the one engine of the C runtime."
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-D-getProperAncestors",
+      "reason": "The entry walk left the C++ headers: both C++ engines enter through the one engine of the C runtime."
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-3.6",
+      "reason": "It enters the states an initial element names, which implements the section and does not only refer to it."
     }
   ],
   "frames": {},
