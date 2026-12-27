@@ -398,7 +398,7 @@ const INSTANCE_VALIDATION: &[(&str, &str, &str)] = &[
     (
         "schemas/sce-payload-schema.v1.schema.json",
         "every_schema_the_product_writes_validates_against_the_wire_schema",
-        "sce-build/src/forge/payload_schema.rs",
+        "sce-build/tests/a_payload_schema_holds_what_its_type_holds.rs",
     ),
     (
         "schemas/sce-ttcn3-types-manifest.v1.schema.json",
@@ -700,7 +700,7 @@ const NEGATIVE_VALIDATION: &[(&str, &str, &str)] = &[
     (
         "schemas/sce-payload-schema.v1.schema.json",
         "the_wire_schema_rejects_what_the_producer_does_not_write",
-        "sce-build/src/forge/payload_schema.rs",
+        "sce-build/tests/a_payload_schema_holds_what_its_type_holds.rs",
     ),
     (
         "schemas/sce-ttcn3-types-manifest.v1.schema.json",

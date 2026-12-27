@@ -19,6 +19,10 @@ mod a_generic_document_is_checked_once_under_the_classes_of_its_parameters;
 mod a_generic_walks_the_fields_of_a_record_its_parameter_names;
 #[path = "../a_machine_lifts_a_text_into_a_record_that_holds_a_list_on_every_lane.rs"]
 mod a_machine_lifts_a_text_into_a_record_that_holds_a_list_on_every_lane;
+#[path = "../a_payload_records_description_is_one_the_runtime_reads.rs"]
+mod a_payload_records_description_is_one_the_runtime_reads;
+#[path = "../a_payload_schema_holds_what_its_type_holds.rs"]
+mod a_payload_schema_holds_what_its_type_holds;
 #[path = "../a_record_member_is_one_the_record_declares.rs"]
 mod a_record_member_is_one_the_record_declares;
 #[path = "../a_record_variable_that_holds_a_union_is_narrowed_on_every_lane.rs"]

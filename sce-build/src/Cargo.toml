@@ -147,11 +147,9 @@ xsd = ["libxml"]
 swift-reader = ["tree-sitter", "tree-sitter-swift"]
 
 [dev-dependencies]
-# The core every Rust machine runs on, which the unit tests hold the generator's own
-# answers to: what the runtime matches, folds and writes. Dev-only, since a line of the
-# library that named it would compile this crate again for each change of the runtime
-# (docs/adr/0245, D5). No cycle forms, since the runtime depends on nothing of this crate.
-sce-rust-runtime = { path = "../../backends/rust/runtime", default-features = false, features = ["std"] }
+# Not the core every Rust machine runs on: a test that holds an answer of the generator to
+# what the runtime reads or writes stands among the tests of `sce-build`, which link it, so
+# a change of the runtime compiles and runs nothing of this crate (docs/adr/0245).
 # JSON Schema derivation for the JSON form of a model. Dev-only so release
 # builds and downstream consumers don't pick up the extra dependency — the
 # schema is a CI drift guard, not runtime data. The `schema_drift` test in
