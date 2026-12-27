@@ -325,19 +325,38 @@ VwPage(rows, Keys(_), flags, after, limit, bound, Result(_), After(_)) ==
 
 VwEmptyText == VwText(<<>>)
 
+\* The type of the subject that is every principal there is, "everyone", and that
+\* principal (docs/adr/0194, the amendment of 2026-12-27, A3): a fact of it is one
+\* of each viewer, and of no identity a viewer has.
+VwEveryoneType == VwText(<<101, 118, 101, 114, 121, 111, 110, 101>>)
+VwEveryone == <<VwEveryoneType, VwAbsent>>
+
+\* Whether x is the identity everyone is written with, the zero or the empty
+\* value of its type.
+VwBlank(x) == x \in {VwInt(0), VwText(<<>>), VwBytes(<<>>)}
+
 \* What r holds of the relation rel of objects of the type ot, none where
 \* the document declares no such relation.
 VwHeld(r, ot, rel) == IF <<ot, rel>> \in DOMAIN r THEN r[<<ot, rel>>] ELSE {}
 
 \* The subjects of the relation rel of objects of the type ot that its tuples
 \* name, a set of principals expanded through one of subjects, each
-\* <<type, relation>>.
+\* <<type, relation>>. A tuple that names everyone derives nothing here.
 VwDirect(tuples, r, ot, rel, subjects) ==
-    UNION {(IF t.sr = VwEmptyText THEN {<<t.oid, <<t.st, t.sid>> >>}
+    UNION {(IF t.sr = VwEmptyText
+            THEN (IF t.st = VwEveryoneType THEN {} ELSE {<<t.oid, <<t.st, t.sid>> >>})
             ELSE IF <<t.st, t.sr>> \in subjects
                  THEN {<<t.oid, q[2]>> : q \in {q \in VwHeld(r, t.st, t.sr) : q[1] = t.sid}}
                  ELSE {})
            : t \in {t \in VwRange(tuples) : t.ot = ot /\ t.rel = rel}}
+
+\* Everyone, of each object of the type ot a tuple of the relation rel says it
+\* of: beside VwDirect where the rule admits it.
+VwOpen(tuples, ot, rel) ==
+    {<<t.oid, VwEveryone>> :
+        t \in {t \in VwRange(tuples) : /\ t.ot = ot /\ t.rel = rel
+                                       /\ t.st = VwEveryoneType /\ t.sr = VwEmptyText
+                                       /\ VwBlank(t.sid)}}
 
 \* The subjects of the relation other of the same object.
 VwComputed(r, ot, other) == VwHeld(r, ot, other)
@@ -348,12 +367,15 @@ VwThrough(tuples, r, ot, rel, then) ==
     UNION {{<<t.oid, q[2]>> : q \in {q \in VwHeld(r, t.st, then) : q[1] = t.sid}}
            : t \in {t \in VwRange(tuples) : t.ot = ot /\ t.rel = rel /\ t.sr = VwEmptyText}}
 
-\* Whether the principal of the type vt and the identity v stands in the
-\* relation rel to the object of the type ot whose identity is object.
-VwStands(r, vt, v, ot, object, rel) == <<object, <<vt, VwInt(v)>> >> \in VwHeld(r, ot, rel)
+\* Whether the principal of the type vt and the identity v, or everyone, stands
+\* in the relation rel to the object of the type ot whose identity is object.
+VwStands(r, vt, v, ot, object, rel) ==
+    \/ <<object, <<vt, VwInt(v)>> >> \in VwHeld(r, ot, rel)
+    \/ <<object, VwEveryone>> \in VwHeld(r, ot, rel)
 
-\* The objects of the type ot the principal of the type vt and the identity v
-\* stands in the relation rel to.
-VwStoodIn(r, vt, v, ot, rel) == {p[1] : p \in {p \in VwHeld(r, ot, rel) : p[2] = <<vt, VwInt(v)>>}}
+\* The objects of the type ot the principal of the type vt and the identity v,
+\* or everyone, stands in the relation rel to.
+VwStoodIn(r, vt, v, ot, rel) ==
+    {p[1] : p \in {p \in VwHeld(r, ot, rel) : p[2] \in {<<vt, VwInt(v)>>, VwEveryone}}}
 
 =============================================================================

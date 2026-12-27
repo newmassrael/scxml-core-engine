@@ -648,7 +648,10 @@ Step 6, on Rust, everyone (A3 of the amendment below, 2026-12-27):
 35. **A statement of a view read by pages compares every page** a viewer reads of the two copies, in place of the one
     value such a view has not, and what the viewer may name (A4) is of what it may read, held fixed as the rest of it
     is. A view read by another is read as its first rows, whether or not a host reads it by pages.
-36. **The `<sce:visible>` of a parameter takes neither `object` nor `at`.** The object is the value; and the position a
+36. **The model holds everyone as the reference does**: one principal, derived where a rule admits it and carried by the
+    others, and a viewer stands in a relation where a fact of its own or one of everyone says so. A tuple that names
+    everyone of a relation that does not admit it derives nothing, which View.tla did not say while no document could.
+37. **The `<sce:visible>` of a parameter takes neither `object` nor `at`.** The object is the value; and the position a
     row was written under orders a row's writer against the relations' (ADR 0151, D9), and no row is written here.
 
 ## Measured
