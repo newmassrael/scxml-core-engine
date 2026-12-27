@@ -24,7 +24,9 @@ use crate::pace::{Pace, Work};
 use crate::runs::Runs;
 
 /// How often time is let pass for the endpoints of the sessions in memory: the resolution of a
-/// gap's timeout, of a request's deadline and of the wait before a send is made again.
+/// gap's timeout, of a request's deadline and of the wait before a send is made again. A pass of the
+/// clock follows the last one within it too, which is how long the sessions that bind an instance
+/// may go untold that it left: docs/SCE_SERVER_DEPLOY.md, section 2.5, states the number.
 const TICK_EVERY: Duration = Duration::from_millis(100);
 /// The least time between two passes of a machine's clock.
 const APART: Duration = Duration::from_millis(5);

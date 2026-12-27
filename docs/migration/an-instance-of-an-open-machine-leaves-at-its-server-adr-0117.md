@@ -1,10 +1,11 @@
 # An instance of an open machine leaves at its server, ADR 0117
 
 `DELETE <base_path>/sce-mesh/<version>/<machine>/<instance>` under the incarnation in `If-Match` ends that incarnation
-(SCE_MESH.md section 22.4): the sessions that bind the instance are told as they are of a lease that ran out, and the
-place among `max_instances` is free at once. An offer named so is withdrawn, so a proof or an exchange that arrives
-after the leave confirms nobody. The answer is `200`, or `412` where the server held no such incarnation. Such a request
-was answered `405` before.
+(SCE_MESH.md section 22.4): from the answer on the instance is given nothing more, and its place among `max_instances`
+is free. The sessions that bind it are told by the next sweep, as they are of a lease that ran out; a generated server
+makes one at most a tenth of a second after its clock's last pass (docs/SCE_SERVER_DEPLOY.md section 2.5). An offer
+named so is withdrawn, so a proof or an exchange that arrives after the leave confirms nobody. The answer is `200`, or
+`412` where the server held no such incarnation. Such a request was answered `405` before.
 
 A request's method is part of what a signature covers and is no longer `POST` alone: `HttpsRequest` and `Answered` say
 it, and `RequestSigner::sign`, `RequestKey::prepare` and `RequestSignature::verify` take it (`RequestMethod`). The

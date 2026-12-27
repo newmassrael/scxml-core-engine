@@ -509,6 +509,14 @@ What the program does for it:
   and the person it read (`Pool::receive_member_for`), tells the pool a confirmation (`Pool::stand`), and answers
   `Durability::Fenced` when a session found an envelope fenced. Its clock loop calls `Pool::end_members`, which lets
   go of each member whose lease ended, with its records and its outbox.
+- **An instance that leaves** (a page that signs its person out, SCE_MESH.md section 22.4), or whose person is revoked,
+  is ended in two steps. From the answer to its leave on the store holds it ended, for every process: each request it
+  makes under the incarnation is answered `412`, an exchange still held gives it nothing that comes, a run it asked for
+  that has not been kept keeps nothing, and its place among `max_instances` is free. The sessions that bind it are told
+  by the next `Pool::end_members`, and until then may write to it, which reaches nobody. A generated server's clock
+  calls it at most a tenth of a second after its last pass ended, for up to 256 members at a time, those that left or
+  were revoked first; the period is the program's own and no key states another. A host of one's own chooses it by its
+  clock loop, and one that never calls it leaves the sessions untold until they are next loaded.
 - **An instance.** Its host draws the instance id once and keeps it, as it keeps a credential; it builds its router
   speaking as the instance (`Router::speak_as_instance`) and its client with `ClientSettings::instance`. The client
   joins, makes every exchange under its incarnation, and on a fence (`412`) tells the machine an unknown outcome
