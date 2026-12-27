@@ -77,7 +77,12 @@ on:
       - 'sce/include/scripting/**'
       - 'sce/include/static/StaticExecutionEngine.h'
       - 'sce/src/parsing/scxml_content_model.json'
-      # The committed trees the generations are held to:
+      # The committed trees the generations are held to, and the documents of the one whose
+      # documents are its own:
+      - 'backends/rust/link-runtime/src/generated/**'
+      - 'backends/rust/seam-conformance/c11/generated/**'
+      - 'backends/rust/seam-conformance/documents/**'
+      - 'backends/rust/seam-conformance/src/generated/**'
       - 'backends/c/runtime/include/sce/generated/**'
       - 'backends/c/runtime/seams/generated/**'
       - 'backends/go/runtime/generated/**'

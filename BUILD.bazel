@@ -6,12 +6,14 @@
 # them, and the generated trees declared as targets.
 
 load("//tools/bazel:sce_tree.bzl", "sce_trees")
+load("//tools/bazel/trees:link_runtime.bzl", "LINK_RUNTIME")
 load("//tools/bazel/trees:runtime_c.bzl", "RUNTIME_C")
 load("//tools/bazel/trees:runtime_go.bzl", "RUNTIME_GO")
 load("//tools/bazel/trees:runtime_kotlin.bzl", "RUNTIME_KOTLIN")
 load("//tools/bazel/trees:runtime_python.bzl", "RUNTIME_PYTHON")
 load("//tools/bazel/trees:runtime_rust.bzl", "RUNTIME_RUST")
 load("//tools/bazel/trees:runtime_swift.bzl", "RUNTIME_SWIFT")
+load("//tools/bazel/trees:seam_conformance.bzl", "SEAM_CONFORMANCE")
 
 # The members of the generator's witness that are in this package
 # (`WITNESS_FILES` and `WITNESS_TREES` of sce-build/src/generator_witness.rs),
@@ -119,10 +121,12 @@ filegroup(
 # file, and `bazel test //:every_tree_is_the_committed_tree` each file of every
 # tree.
 sce_trees([
+    LINK_RUNTIME,
     RUNTIME_C,
     RUNTIME_GO,
     RUNTIME_KOTLIN,
     RUNTIME_PYTHON,
     RUNTIME_RUST,
     RUNTIME_SWIFT,
+    SEAM_CONFORMANCE,
 ])

@@ -362,6 +362,8 @@
         "tools/bazel/**",
         "scripts/lib/bazel_pins.sh",
         "tools/codegen/trees/runtime-*.toml",
+        "tools/codegen/trees/link-runtime.toml",
+        "tools/codegen/trees/seam-conformance.toml",
         "backends/go/runtime/generated/**",
         "backends/kotlin/runtime/src/commonMain/kotlin/generated/**",
         "backends/python/runtime/sce_runtime/generated/**",

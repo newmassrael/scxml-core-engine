@@ -561,6 +561,9 @@ The tree `runtime-rust` is declared, the first whose files a formatter keeps and
 4. **A committed file is given by the package that holds it.** The runtime crate is a package of the module, so the
    files the tree commits are its files. A declaration names such packages (`packages`), each exports them to the
    root, and the parity test holds both to the BUILD files.
+5. **The committed Rust trees follow.** `link-runtime` and `seam-conformance` are declared the same way, so eight of
+   the 33 trees stand under Bazel. The second has two roots, of which one is formatted and the other (the C11 header)
+   is not, and a document that imports the one beside it, which its action is given as an input.
 
 ## References
 
