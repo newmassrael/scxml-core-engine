@@ -626,10 +626,12 @@ jobs:
     # The image's cargo keeps a home of its own, whose registry download the
     # step after restores. Rust compiles through the shared compile cache
     # (.github/actions/compile-cache), read and never written: `gate_in_container`
-    # hands sccache into the image as Rust's wrapper. The C and C++ of a ctest
-    # round's tree compiled through it as well while the tree was configured on
-    # the runner; in the image they do once the runner hands sccache in as
-    # CMake's compiler launcher too, which is what the paragraph below is for.
+    # hands sccache into the image as Rust's wrapper, and with `cmake` as the
+    # compiler launcher of the CMake tree a ctest round configures there. No job
+    # of the lane asked for the second until 2026-12-27, so from the day the
+    # tree was configured in the image (2026-11-27) no C or C++ unit of a round
+    # came from the cache, and the round said so: "compiles through no compiler
+    # cache this round can count" (run 51180011917).
     #
     # The setup of a ctest round is its first build: the closure of what the
     # casefile's tests run, compiled from nothing on every job. It was 24
@@ -652,6 +654,7 @@ jobs:
       id: compile-cache
       uses: ./.github/actions/compile-cache
       with:
+        cmake: ${{ matrix.runner == 'ctest' }}
         registry: false
         write: false
 

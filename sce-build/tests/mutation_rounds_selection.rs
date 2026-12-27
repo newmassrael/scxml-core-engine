@@ -1614,6 +1614,12 @@ fn a_change_to_an_oracle_selects_the_round_it_belongs_to() {
 
 /// The `env:` mapping of the workflow step carrying the given `name:`.
 fn step_env(workflow: &str, step_name: &str) -> BTreeMap<String, String> {
+    step_mapping(workflow, step_name, "env:")
+}
+
+/// The mapping under `key` (`env:`, `with:`) of the workflow step carrying
+/// the given `name:`, empty where the step has none.
+fn step_mapping(workflow: &str, step_name: &str, key: &str) -> BTreeMap<String, String> {
     let lines: Vec<&str> = workflow.lines().collect();
     let at = lines
         .iter()
@@ -1624,18 +1630,47 @@ fn step_env(workflow: &str, step_name: &str) -> BTreeMap<String, String> {
         .take_while(|line| !line.trim().starts_with("- name:"))
         .copied()
         .collect();
-    let env_at = match step.iter().position(|line| line.trim() == "env:") {
+    let key_at = match step.iter().position(|line| line.trim() == key) {
         Some(at) => at,
         None => return BTreeMap::new(),
     };
-    let outer = indent_of(step[env_at]);
-    step[env_at + 1..]
+    let outer = indent_of(step[key_at]);
+    step[key_at + 1..]
         .iter()
         .take_while(|line| line.trim().is_empty() || indent_of(line) > outer)
         .filter(|line| !line.trim().starts_with('#') && !line.trim().is_empty())
         .filter_map(|line| line.trim().split_once(": "))
         .map(|(key, value)| (key.to_string(), value.trim().to_string()))
         .collect()
+}
+
+/// A ctest round compiles its tree through the shared compile cache, and
+/// stores nothing in it.
+///
+/// Its first build, and the build that restores the tree after a case, compile
+/// what the C++ suite has compiled of the same commit, so they are to be read
+/// from the store and not compiled again. What a round compiles in between is
+/// a mutant: no run asks for it again, and stored it takes the room of an
+/// object some lane would have asked for.
+#[test]
+fn a_ctest_round_reads_the_compile_cache_and_never_writes_it() {
+    let workflow = fs::read_to_string(repo_root().join(".github/workflows/mutation-rounds.yml"))
+        .expect("read the mutation-rounds workflow");
+    let cache = step_mapping(
+        &workflow,
+        "Compile through the shared compile cache",
+        "with:",
+    );
+    assert_eq!(
+        cache.get("cmake").map(String::as_str),
+        Some("${{ matrix.runner == 'ctest' }}"),
+        "⚠ the C and C++ of a ctest round do not compile through the cache: {cache:?}"
+    );
+    assert_eq!(
+        cache.get("write").map(String::as_str),
+        Some("false"),
+        "⚠ a round stores the mutants it compiles: {cache:?}"
+    );
 }
 
 /// The step that chooses and the step that runs are handed the same inputs.
