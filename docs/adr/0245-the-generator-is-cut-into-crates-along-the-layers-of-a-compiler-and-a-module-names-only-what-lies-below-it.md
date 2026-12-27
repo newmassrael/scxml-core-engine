@@ -171,8 +171,8 @@ which the table of D6 counts.
 ### D6. The order
 
 A back reference is taken away before a crate is cut, in landings of their own that move no file, and the gate holds
-what they won. The cut itself then rewrites manifests and paths and no logic. Landing 2 is taken in two (the amendment
-of 2026-12-27).
+what they won. The cut itself then rewrites manifests and paths and no logic. Landing 2 is taken in two, and landing 3
+is not taken (the amendments of 2026-12-27).
 
 | Landing | Crates after | Back references taken away | Names opened |
 |---|---|---|---|
@@ -836,7 +836,7 @@ modelled the same question by code alone, so the two tables are not to be laid b
 | the same, where unchanged answers stop a build | 0.84 | 0.82 | 0.82 |
 
 The core is 23.3 MB of source of the generator's 45.6, the emitter 13.5. Seven commits of ten touch the core, and no cut
-above it is of use to them: that is what landing 3 is for.
+above it is of use to them: that is what landing 3 was for, and the last amendment counts what it would give.
 
 **What was opened.** About 1,250 declarations of the core became `pub`, in 131 files, each by one word. The first
 compile of the opened core found three sorts the reader had not followed: a name a `pub use` gives on is declared
@@ -845,3 +845,65 @@ never names it.
 
 **Not measured yet.** D6 asks each cut for a build from nothing and for the units a build redoes after one line. Both
 are owed for this cut and for the first, and are read on the landed tree.
+
+## Amendment (2026-12-27): landing 3 and the lanes are not taken, by a count of what a commit recompiles
+
+The count above laid a commit to a crate by the path of the file it touched, and the old root of the crate and the two
+`generator.rs` held items of several. It was made again by hunk: each hunk of a commit is laid to the crate that holds
+its lines today, and in the core to the layer `layers.toml` places them in. A commit then recompiles the crates it
+touches and every crate above them, counted in bytes of source, tests and comments included. `tools/crate-layers` holds
+the map; the count was a script of the day and is not kept.
+
+Four stretches of 1,000 commits of main, the newest first, with the commits of each that recompile anything. The first
+figure is cargo's, which compiles the core again for a change of a template, and the second that of a build that stops
+where an answer is what it was.
+
+| | to 2026-12-27 (347) | to 12-17 (509) | to 12-11 (502) | to 12-06 (441) |
+|---|---|---|---|---|
+| one emitter on one core, as the second landing leaves them | 0.88 / 0.83 | 0.77 / 0.72 | 0.81 / 0.76 | 0.81 / 0.75 |
+| and `print`, `mesh`, `records` apart | 0.87 / 0.82 | 0.77 / 0.71 | 0.80 / 0.76 | 0.80 / 0.74 |
+| and landing 3 | 0.80 / 0.73 | 0.71 / 0.63 | 0.75 / 0.68 | 0.75 / 0.67 |
+| and the lanes | 0.80 / 0.72 | 0.70 / 0.63 | 0.75 / 0.68 | 0.74 / 0.66 |
+| the lanes without landing 3 | 0.86 / 0.81 | 0.77 / 0.71 | 0.80 / 0.75 | 0.79 / 0.73 |
+| all six layers of the core apart, and the lanes | 0.79 / 0.71 | 0.69 / 0.62 | 0.73 / 0.66 | 0.73 / 0.65 |
+
+**The level moves with the work and the gain does not.** A stretch in which many commits touch the formal judges alone
+stands lower in every row. Landing 3 takes 5 to 7 points of a hundred under cargo and 7 to 9 where unchanged answers
+stop a build, in each of the four; the lanes take one more or none; and what the trunk of the emitter takes alone is
+one or none.
+
+**Why it is no more.** The three layers landing 3 leaves whole at the bottom, `text`, `diagnostic` and `model`, are
+where changes begin: 112 of the 347 commits of the newest stretch touch one of them, and such a commit recompiles all of
+the generator in every order of these crates. Nor is there a small set of files to cut around instead. Of the 347, 209
+touch the core, in 243 files:
+
+| the files of the core most touched | commits | layer |
+|---|---|---|
+| `forge/diagnostic.rs` | 30 | diagnostic |
+| `forge/model.rs` | 30 | model |
+| `forge/parser.rs` | 29 | read |
+| `forge/static_lowering.rs` | 26 | lower |
+| `forge/expr.rs` | 22 | lower |
+| `forge/error.rs` | 21 | diagnostic |
+| `forge/pseudo.rs` | 18 | read |
+| `forge/encode_plan.rs` | 18 | lower |
+| `parser.rs` | 16 | read |
+| `lib.rs` | 16 | text |
+
+121 of the 209 touch one of the ten, 33 touch no other file of the core, and the first 40 files hold 89 whole. The ten
+stand in five of the six layers.
+
+**What it would cost.** 2,418 places of the core name a layer above their own, and each has to be turned before a cut.
+For that a mean commit would save about a fourteenth of a build of the generator under cargo: some 15 of the 215 CPU
+seconds of a plain build, some 65 of the 935 of a build of its tests, taking the time to follow the source, which no
+build of one crate has yet shown.
+
+**So neither is taken, for what it gives against what it asks.** It gives 5 to 7 points under cargo and 7 to 9 where
+unchanged answers stop a build. It asks 2,418 places to be turned, in files every open branch is writing. The table of
+D6 modelled the same gain, 7 points over the 1,000 commits before it, from a lower level (0.59 to 0.52): it counted code
+alone, with each crate above only those it names, and this count puts the crates one above the other, as they were cut.
+`layers.toml` stays as the map of the core.
+
+**What reopens it.** Either of two: the build that stops where an answer is unchanged (Bazel, ADR 0237) becomes what
+most of CI's compile time is spent in, or the seconds a mean commit would save are measured on compiled crates, and not
+computed as here, and are several times the 15 and the 65.
