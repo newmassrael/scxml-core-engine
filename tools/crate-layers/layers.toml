@@ -316,6 +316,7 @@ modules = [
     "forge::shared_view_reads",
     "forge::size_model",
     "forge::sourcemap",
+    "forge::stack_sum",
     "forge::static_js",
     "forge::static_js_algorithm",
     "forge::static_lowering",
