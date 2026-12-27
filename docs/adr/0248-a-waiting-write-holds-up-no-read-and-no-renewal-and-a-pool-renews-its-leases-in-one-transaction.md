@@ -1,8 +1,9 @@
 # ADR 0248 — A waiting write holds up no read and no renewal, and a pool renews its leases in one transaction
 
-- Status: Accepted (2026-12-26) by the main session, D7 with it. Proposed on 2026-12-25. D1 to D7 are built. The two
-  tests that show the causes were seen red without them on 2026-12-26 ("The tests that show it"). The number of D3 was
-  measured on that day, and showed what D7 repairs; both were measured again with D7 ("What was measured").
+- Status: Accepted (2026-12-26) by the main session, D7 with it, and D8 on 2026-12-27. Proposed on 2026-12-25.
+  D1 to D8 are built. The two tests that show the causes were seen red without them on 2026-12-26 ("The tests that show
+  it"). The number of D3 was measured on that day, and showed what D7 repairs; both were measured again with D7 ("What
+  was measured").
 - Date: 2026-12-25
 - Amends: ADR 0107 D6 (the store contract gains a renewal of many leases, D3, the two kinds of a
   failure, D4, and the giving back of many leases, D6); ADR 0107 D5 and D6 (a request for a key another process holds,
@@ -11,7 +12,8 @@
   time, and the liveness check asks no part, D1); ADR 0113 D4 (an outbox may be ended by a later call than the
   membership it is of, D4, which ADR 0113 took back on 2026-12-27); `docs/SCE_SERVER_DEPLOY.md` ("Waiting for a lock" in section 3, "Choosing the lease" in
   section 6, `max_live` in section 2.2, what the clock loop's tick is for, section 4.1, D6, section 10.4, and the file
-  beside the store with what two processes on one file may count on, D7);
+  beside the store with what two processes on one file may count on, D7, and which SQLite a program beside the store
+  needs, D8);
   `SCE_MESH.md` section 14.4 (what an envelope the store was away for is told, D4; what a request no session takes in
   is told, D5; an orderly stop, D6) and section 22.8 (when an exchange is acknowledged, D5)
 - Related: ADR 0109 D15 (the group commit, whose shape D3 takes); ADR 0112 (the kit a store is held to); ADR 0115 (the
@@ -389,6 +391,51 @@ turn, waits for the database while it has it, and lets it go once it has the dat
 - **What it does not reach.** A process of a build before this one takes no turn, and neither does another program that
   writes the file. Beside either it is as it was.
 
+### D8. The log is written back under the write lock
+
+SQLite writes the log back into the database by itself. A commit that leaves it a thousand pages long is followed by a
+pass that copies them. It comes after the commit, when the write lock is free: the pass of one process is made beside
+the writes of another, and D7 changes nothing of that, since a call lets the turn go as it has the database.
+
+SQLite before 3.51.3 (and 3.50.7 and 3.44.6 of the earlier ones) loses a commit there, in rare cases
+(<https://sqlite.org/wal.html>, section 11, "The WAL-Reset Bug"). A pass reads how long the log is and then how far the
+last pass came. If all of it had been copied, a write of another connection may start the log again between the two; the
+pass then records the length of the log that was, and what is written since counts as copied. Two processes that write
+one store can come to it: the pass of one takes in the last commit of the other, the other begins the pass of that
+commit, and the first writes again. The store links the system's SQLite (ADR 0107, D2), and a version does not show
+whether its maker put the repair into it, so no version is refused.
+
+Nobody starts the log again without the write lock. So a pass is made while the process holds it.
+
+- **In one place.** `SharedFile::begin` has the turn and the database. If the log is a thousand pages long, a third
+  connection writes it back while the transaction stands, and the function that does so takes that transaction as its
+  argument, so there is no calling it without. No connection of the store has a pass of its own.
+- **Then the transaction ends, and the write is made in a new one**, both within the turn. A transaction begun before
+  the pass reads the log, and SQLite starts a log again only by one that does not: a write made in the first would add
+  to a log that then never starts again.
+- **Why not the turn itself.** A pass kept inside the turn would have done as well between processes that all wait for
+  it. But a turn is passed over: a process that was stopped while it had it costs the others half their bound and no
+  more (D7), and one that went on without the turn would write beside a pass again. The write lock is passed over by
+  nobody, a build before this one and another program included.
+- **A reader that stands.** A pass copies no further than the oldest commit a reader still reads, and while one reads
+  the log it does not start again. It then grows by all that is written, for as long as the reader stands, and nothing
+  of the store bounds that but its own readers: they read a page, a row, or a session as it is restored. A pass that
+  was kept from the end is made again once the log has grown by another thousand pages, and not by each write, which
+  would find as little to copy. Once the reader is gone the log starts again within a thousand pages.
+- **What it costs.** The pass is paid by the write after the one that made the log long, before it, and not by that
+  one, after it. The bound of a call does not count it. A write of another process waits for it at the lock, as one of
+  this process always did, and fails if it takes longer than its bound; until now it could write beside the copying.
+  As nobody adds to the log meanwhile, each pass is whole but for a reader.
+- **What else could write the log back.** The connection that reads commits nothing, and SQLite makes a pass only after
+  a commit. The last connection to a file writes it back as it closes, once it has the file to itself, which it does not
+  get while another connection has it open. A log that is recovered, after every process stopped, is so under the write
+  lock and those of the readers. The store sets `journal_mode=WAL` as it opens, outside any turn: on a file in WAL mode
+  that changes nothing, since the layout was read just before and SQLite knows the mode by then, and the first change to
+  it is a transaction in the mode before, which needs the file to itself and has no log.
+- **What it does not reach.** A process of a build before this one, and another program that writes to the file or makes
+  a pass, a backup tool or a person's `sqlite3` among them. For those the repaired SQLite is the answer, and the guide
+  says so.
+
 ## What the fence still guarantees when a transaction of renewals fails as a whole
 
 - **Who may write does not change.** A renewal gives no fence and takes none. A write is judged by its fence and never
@@ -407,6 +454,7 @@ turn, waits for the database while it has it, and lets it go once it has the dat
 |---|---|
 | `CheckpointWrite.tla`, `Renew(p, j)` | Nothing for D3 itself: a transaction of renewals is `Renew(p, j)` for each of its keys with no other step between, and one that failed is no step, so each state it leaves is one the model reaches. |
 | `KeyLease.tla`, a renewal between its asking and its answer | Added, a module of its own. `CheckpointWrite` renews in one step, and by the holder it moves no end there: its clocks count two moments and its lease lasts one. Here a renewal waits, is kept and told later, or kept and not told, and the lease may be given up and granted again meanwhile. What a holder counts ends no later than what the store records, for as long as a renewal counts from the moment read before it was asked, one that failed moves nothing, an answer is of the fence asked for, and one is out at a time. A run without each of the four breaks it. It is what an answer without a write rests on as well (ADR 0238, item 18). |
+| `LogWriteBack.tla`, a pass beside the writes of other processes | Added for D8, a module of its own: the other models take a commit as one step on a medium that keeps it. Taken out in turn: the pass under the write lock (a commit is lost), the transaction begun after it (the log never starts again), the thousand pages to the next pass (one a write while a reader stands), and SQLite's own part, that a pass stops where a reader reads (the reader is given a later commit). |
 | `SessionPool.tla` | Added for D2: a run that ends with inputs left in its inbox, after it applied one. `Wait` was the only end of a run with its session in memory, and asks that nothing is left it may take. The model reaches no state it did not reach before. `Settled` and `StopEnds` hold, since each run takes an input first (the part `TakeFirst`); a run that may end before it did breaks both. Nothing for D6: `Save` saves a session and takes it out of the table in one step, and a transaction of many is that step for each of them, no other step on any between, since each is held until its inbox is closed. The model's stop has no deadline and no store that is away; what the code leaves unsaved for either is held by the tests. |
 | `EventJournal.tla` | Nothing. A renewal is no step of it, and D1 makes a page of the journal one read of one commit, which its reader's step already is. |
 | Verus, `rules/lease.rs` | Nothing: `renewal` judges each item of a transaction of renewals, and `admit_release` each of one that gives leases back, and their contracts stand. |
@@ -542,6 +590,11 @@ Beside the two, in the crates themselves:
 - D7, `backends/rust/session-store/tests/a_sqlite_session_store_survives_its_process.rs`: a process killed while it has
   the turn leaves it free (`a_process_killed_while_it_has_the_turn_leaves_it_free`). What three processes leave each
   other is measured and not tested, since no clock may decide a test.
+- D8, `backends/rust/session-store/src/sqlite/tests.rs`: no connection of a store writes the log back by itself, no
+  commit does and no write that waits for the database, and the write that has it does
+  (`the_log_is_written_back_by_a_write_that_has_the_database_and_by_nothing_else`); while a reader stands a pass is made
+  once a thousand pages, and once it is gone the log starts again
+  (`a_log_a_reader_stands_in_is_tried_again_once_it_grew_as_much`).
 
 ## What was measured
 
@@ -649,6 +702,14 @@ once for a batch.
 12. **A lock of the standard library on the file of turns** (D7), in place of SQLite's. It needs Rust 1.89, and the
     crate is held to 1.87. SQLite locks a file on each system it runs on, and is there. That SQLite itself waits by a
     lock the system queues for is an option of its build, and the store links the system's (ADR 0107, D2).
+
+13. **A refusal of a SQLite before 3.51.3, or a warning** (D8). Systems keep an older version and put the repairs into
+    it, and its number does not say so: a refusal would stop servers that are well.
+14. **A copy of SQLite of the store's own** (D8), with the repair in it. ADR 0107 D2 decided against one for a reason
+    that holds here too: the next repair reaches the system's library and not a copy.
+15. **A thread that writes the log back beside the writes** (D8), so that none waits for the copying. It is what loses a
+    commit, unless a pass begins only while there is something to copy, which one process cannot know of another's. A
+    log that is written to without a pause would then never start again either.
 
 ## Open questions
 

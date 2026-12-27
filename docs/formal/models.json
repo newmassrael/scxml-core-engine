@@ -3470,6 +3470,53 @@
       ]
     },
     {
+      "module": "LogWriteBack",
+      "decision": "docs/adr/0248",
+      "parts": {
+        "PassHoldsLock": "TRUE",
+        "BeginAgain": "TRUE",
+        "Spaced": "TRUE",
+        "StopsAtReader": "TRUE"
+      },
+      "no_progress": "it is of what a pass may do to a log other processes write to, which is safety alone: a pass is made by a write that finds it due, and nothing owes the store a write; how long the log gets meanwhile is what Bounded says",
+      "runs": [
+        {
+          "config": "LogWriteBack.cfg",
+          "expect": "holds",
+          "states": 402158
+        },
+        {
+          "config": "LogWriteBack_long.cfg",
+          "expect": "holds",
+          "states": 194886
+        },
+        {
+          "config": "LogWriteBack_without_pass_holds_lock.cfg",
+          "expect": "violates",
+          "invariant": "ReadsLast",
+          "without": "PassHoldsLock"
+        },
+        {
+          "config": "LogWriteBack_without_begin_again.cfg",
+          "expect": "violates",
+          "invariant": "Bounded",
+          "without": "BeginAgain"
+        },
+        {
+          "config": "LogWriteBack_without_spaced.cfg",
+          "expect": "violates",
+          "invariant": "NotEarly",
+          "without": "Spaced"
+        },
+        {
+          "config": "LogWriteBack_without_stops_at_reader.cfg",
+          "expect": "violates",
+          "invariant": "ReaderKeeps",
+          "without": "StopsAtReader"
+        }
+      ]
+    },
+    {
       "module": "OrderService",
       "decision": "SCE_MESH.md section 10.6",
       "abstract": true,
