@@ -39,6 +39,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 use sha2::{Digest, Sha256};
 
+#[cfg(feature = "https")]
 use sce_rust_runtime::json;
 use sce_rust_session_store::{
     Admission, Delegation, Exchange, Failure, Join, Joined, Joining, Judging, MembershipStore,
@@ -265,6 +266,7 @@ impl SignIn {
     /// Its JSON text, as the server answers it for a machine held to `login`:
     /// `authorization_endpoint`, `parameters`, an object of a text for each, `logout`, an address or
     /// null, and in milliseconds `offer_ms` and `person_ms`.
+    #[cfg(feature = "https")]
     pub(crate) fn to_json(&self, login: &Login) -> String {
         let parameters: Vec<String> = self
             .parameters
@@ -291,8 +293,9 @@ impl SignIn {
 pub trait IdentityProof: Send + Sync {
     /// The person `proof` proves, when it is a proof the port trusts, made for the challenge of
     /// `awaited` and for this server's audience, good at `now_ms`, and of an authentication as new
-    /// as `awaited` asks ([`Awaited::takes`]): their issuer and subject, when and how they proved it. Otherwise why it answers none: [`ProofError::Refused`] when it judged the proof
-    /// and refused it, and [`ProofError::Unavailable`] only when it could not judge it, as when the
+    /// as `awaited` asks ([`Awaited::takes`]): their issuer and subject, when and how they proved
+    /// it. Otherwise why it answers none: [`ProofError::Refused`] when it judged the proof and
+    /// refused it, and [`ProofError::Unavailable`] only when it could not judge it, as when the
     /// identity provider it exchanges a code with does not answer.
     fn verify(
         &self,
