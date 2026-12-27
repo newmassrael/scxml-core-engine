@@ -6,7 +6,7 @@
 Each case states the answer the appendix computes, worked from the pseudo-code,
 and asks the transcription for it. The cases, the document and the answers are
 those of ``backends/rust/runtime/tests/microstep_algorithms.rs``, and through it
-of the C++ engines' ``tests/states/EntrySetAlgorithmsTest.cpp`` and
+of the C and C++ engines' ``backends/c/tests/unit/engine_test.c`` and
 ``tests/states/CompletionAlgorithmsTest.cpp``, so the three transcriptions
 answer one set of questions. Three answers are the reason the entry procedures
 exist and are pinned by name:

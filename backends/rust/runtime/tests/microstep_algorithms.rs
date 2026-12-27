@@ -16,8 +16,8 @@
 //
 // Each case states the answer the appendix computes, worked from the
 // pseudo-code, and asks the transcription for it. The entry-set and completion
-// cases are the ones the C++ engines' shared transcription is held to
-// (`tests/states/EntrySetAlgorithmsTest.cpp`,
+// cases are the ones the C and C++ engines' shared transcription is held to
+// (`backends/c/tests/unit/engine_test.c`,
 // `tests/states/CompletionAlgorithmsTest.cpp`), over the same documents, so
 // the two transcriptions answer one set of questions. Three answers are the
 // reason the entry procedures exist and are pinned by name:

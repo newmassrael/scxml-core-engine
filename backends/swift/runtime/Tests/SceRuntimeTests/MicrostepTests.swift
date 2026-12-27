@@ -9,7 +9,7 @@
 // those of backends/rust/runtime/tests/microstep_algorithms.rs,
 // backends/go/runtime/microstep_test.go and
 // backends/python/tests/microstep/test_microstep_algorithms.py, and through them
-// of the C++ engines' tests/states/EntrySetAlgorithmsTest.cpp and
+// of the C and C++ engines' backends/c/tests/unit/engine_test.c and
 // tests/states/CompletionAlgorithmsTest.cpp, so the transcriptions answer one set
 // of questions. Three answers are the reason the entry procedures exist and are
 // pinned by name:

@@ -1,5 +1,6 @@
 # Mutation cases for §scxml-D-addAncestorStatesToEnter — a state entered only
-# because the transition's target lies inside it takes NO default child.
+# because the transition's target lies inside it takes NO default child — and
+# for what else the entry walk of the C and C++ engines decides.
 #
 # Run with `scripts/mutate sce-build/tests/mutations/ancestor_entry_is_not_default_entry_cpp.cases`.
 #
@@ -7,67 +8,100 @@
 # `addDescendantStatesToEnter` gives a compound state its default child and is
 # called for the transition's TARGET; `addAncestorStatesToEnter` walks the
 # states between the target and the domain and adds them WITHOUT defaults. The
-# C++ engines ask both through `EntrySetAlgorithms` in
-# `sce/include/core/EntrySetHelper.h`, the one transcription of the appendix
-# the generated code and the engine share — so that is where the mutations go.
+# C11 library, the C++ Interpreter and the generated C++ machines ask both of
+# one body, the general walk of `sce/engine/procedures.h` (docs/adr/0242), so
+# that is where the mutations go. The judge is the engine's own unit test,
+# compiled as C and as C++: its cases state what each step enters, state by
+# state, and need no tree of generated machines built.
 #
-# ⚠ This file used to aim at the generated transition code's own `pathChild`
-# walk in `process_transition.jinja2`, measured as the path this shape of
-# transition actually took. That walk is gone: every AOT microstep now enters
-# the entry set `computeEntrySet` returns, so the helper is the code under test
-# and a mutation of it reaches the oracles below through every generated
-# machine.
+# The defect the first two cases restore is not loud. Measured 2026-08-15 on
+# two engines with every W3C fixture green: an engine that gives every entered
+# compound state its default leaves two of one state's children active at once,
+# and in `examples/ai_loop/ai_loop.scxml` the extra child is `priming`, whose
+# `<onentry>` sends the opening prompt. The symptom was a supervised session
+# being re-sent its opening prompt every time a person answered a dialog.
+# Nothing crashed.
 #
-# Why the clause needs a witness at all. It is asserted in three places and
-# was witnessed in none: `integration_resources/ancestor_entry_is_not_default_entry/`
-# pins it across seven channels, `examples/ai_loop/ai_loop.scxml` demonstrates
-# it, and `AnsweringAQuestionDoesNotRePrimeTheSession` asserts it as the
-# supervision bug it shipped as — and until this file nothing under
-# `sce-build/tests/mutations/` broke the entry walk to find out whether any of
-# them would notice.
-#
-# The defect it restores is not loud. Measured 2026-08-15 on both AOT engines
-# with every W3C fixture green: an engine that gives every entered compound
-# state its default leaves two of one state's children active at once, and in
-# the worked example the extra child is `priming`, whose `<onentry>` sends the
-# opening prompt. The symptom was a supervised session being re-sent its
-# opening prompt every time a person answered a dialog. Nothing crashed.
+# These cases were aimed at a walk in `sce/include/core/EntrySetHelper.h` that
+# no engine called any more; it is gone. Not measured since they were aimed at
+# the one engine's.
 
-mutation_ctest --test-dir build -R '^IntegrationTests$'
-mutation_targets sce/include/core/EntrySetHelper.h
-mutation_oracles tests/integration/AncestorEntryIsNotDefaultEntryAotTest.cpp
-mutation_oracles tests/integration/AiLoopAotTest.cpp
+mutation_tests -p sce-repository-tests --test the_engine_is_one_body_c_and_cpp_compile
+mutation_targets backends/c/runtime/include/sce/engine/procedures_general_walk.h backends/c/runtime/include/sce/engine/procedures_parallel.h
+mutation_oracles sce-repository-tests/tests/the_engine_is_one_body_c_and_cpp_compile.rs backends/c/tests/unit/engine_test.c
 
 # ── An ancestor is entered as though it were a target ──────────────
 #
-# The ancestor walk hands each state it adds to addDescendantStatesToEnter
-# instead of adding it alone, so every compound state between the target and
-# the domain takes its default initial child as well as the child the target
-# lies in. It is the shape a reader writing the walk from the prose can land
-# on, because "enter this state" and "enter this state by default" are one
-# call apart.
+# The walk up puts down the step of a target for each compound state it adds,
+# so every one between the target and the domain takes its default initial
+# child as well as the child the target lies in. It is the shape a reader
+# writing the walk from the prose can land on, because "enter this state" and
+# "enter this state by default" are one call apart.
 
 mutation_case "an ancestor on the way to the target takes its default child" <<'PY'
-edit("sce/include/core/EntrySetHelper.h",
-     """            addOnce(entry.statesToEnter, anc);
-            if (doc.isParallel(anc)) {
-                addRegionDefaults(anc, doc, configuration, entry);
-            }""",
-     """            addDescendantStatesToEnter(Target<Doc>::onState(anc), doc, configuration, entry);""")
+edit("backends/c/runtime/include/sce/engine/procedures_general_walk.h",
+     """                call = sce_walk_step(SCE_WALK_REGIONS, from, SCE_ENGINE_CAST(uint16_t, from + 1u), 0u);
+                calls = true;
+            }
+            break;""",
+     """                call = sce_walk_step(SCE_WALK_REGIONS, from, SCE_ENGINE_CAST(uint16_t, from + 1u), 0u);
+                calls = true;
+            } else {
+                call = sce_walk_step(SCE_WALK_DESCENDANTS, SCE_TARGET_STATE(from), 0u, 0u);
+                calls = true;
+            }
+            break;""")
 PY
 
 # ── A region already taken is given its default too ────────────────
 #
 # The same defect reached from the other end: the `<parallel>` exception —
 # every region is entered — applied without its own exception, so the region
-# the entry set already descends into gets its default child as well. Worth
-# pinning separately because it survives any rewrite of the walk above.
+# the entry set already descends into gets its default child as well.
 
 mutation_case "a parallel ancestor defaults the region the target lies in" <<'PY'
-edit("sce/include/core/EntrySetHelper.h",
-     """            if (!taken) {
-                addDescendantStatesToEnter(Target<Doc>::onState(child), doc, configuration, entry);
-            }""",
-     """            (void)taken;
-            addDescendantStatesToEnter(Target<Doc>::onState(child), doc, configuration, entry);""")
+edit("backends/c/runtime/include/sce/engine/procedures_parallel.h",
+     """        if (!sce_set_meets(states_to_enter, words, child + 1u, child_last)) {""",
+     """        (void)sce_set_meets(states_to_enter, words, child + 1u, child_last);
+        if (true) {""")
+PY
+
+# ── The walk up does not end at an active state ────────────────────
+#
+# docs/adr/0191: an active ancestor is no state to enter, and the regions of an
+# active `<parallel>` are not filled again. Without that a history taken below
+# its parent enters states that are active already.
+
+mutation_case "the walk up goes on through active ancestors" <<'PY'
+edit("backends/c/runtime/include/sce/engine/procedures_general_walk.h",
+     """            if (sce_set_contains(store->configuration, from)) {
+                break;
+            }
+            /* Appendix D's addAncestorStatesToEnter""",
+     """            /* Appendix D's addAncestorStatesToEnter""")
+PY
+
+# ── A list of targets is not followed to its end ───────────────────
+#
+# A state's initial transition and a history's default may name a state in each
+# of several regions. The first alone is entered, and the others are left to
+# their defaults.
+
+mutation_case "a list of targets is entered to its first target alone" <<'PY'
+edit("backends/c/runtime/include/sce/engine/procedures_general_walk.h",
+     """                resume = sce_walk_step(SCE_WALK_LISTED, step.a, next, step.flags);
+                resumes = true;""",
+     """                resume = sce_walk_step(SCE_WALK_LISTED, step.a, next, step.flags);""")
+PY
+
+# ── An internal transition leaves its source ───────────────────────
+#
+# getTransitionDomain answers the source of an internal transition whose
+# targets all lie below it. Without that the source is exited and entered
+# again, as an external transition's is.
+
+mutation_case "an internal transition exits and enters its source" <<'PY'
+edit("backends/c/runtime/include/sce/engine/procedures_general_walk.h",
+     """    if (is_internal && sce_tables_is_compound(tables, source) &&""",
+     """    if (false && is_internal && sce_tables_is_compound(tables, source) &&""")
 PY

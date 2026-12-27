@@ -2,10 +2,11 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 //
 // The one C11 engine (sce/engine/engine.h, docs/adr/0224) over tables written
-// by hand, as the generator writes them for two documents: one the general
+// by hand, as the generator writes them for three documents: one the general
 // walk serves, with a <parallel>, a shallow <history>, <final> regions and
-// selection rows, and one the row walk serves, with entry rows and candidate
-// rows. Each case runs the engine's procedures and holds the hooks they
+// selection rows; one it serves too, wide enough to hold what a set of targets,
+// a deep <history> and a nested <parallel> enter; and one the row walk serves,
+// with entry rows and candidate rows. Each case runs the engine's procedures and holds the hooks they
 // called, in the order they called them, to what Appendix D does there.
 //
 // Nothing here allocates; the workspace is a local of each call, as a
@@ -51,8 +52,9 @@ static const int TAKE = 700;
 /* A machine of the tests: its run store and the log of its hooks. */
 typedef struct recorder {
     sce_state_word_t configuration[1];
-    sce_state_word_t records[1];
-    bool recorded[1];
+    /* One word and one flag for each history, two in the wide document. */
+    sce_state_word_t records[2];
+    bool recorded[2];
     int log[64];
     unsigned count;
     /* A transition whose guard does not hold; SCE_ENGINE_ABSENT for none. */
@@ -385,6 +387,345 @@ static void general_walk_ends_in_a_top_level_final(void) {
     CHECK(recorder.configuration[0] == 0u, "exitInterpreter left 0x%x", (unsigned)recorder.configuration[0]);
 }
 
+/* ── The entry sets of one document ───────────────────────────────────
+ *
+ *   <scxml initial="s">
+ *     <state id="s" initial="p">                                0
+ *       <history id="hs" type="deep"> -> "a2 b2" </history>     history 1
+ *       <transition type="internal" event="1" target="q1"/>     t0
+ *       <transition event="2" target="q1"/>                     t1
+ *       <parallel id="p">                                       1
+ *         <state id="r1" initial="a1">                          2
+ *           <transition event="3" target="a2"/>                 t2
+ *           <transition type="internal" event="4" target="a2"/> t3
+ *           <state id="a1">                                     3
+ *             <transition event="5" target="hb"/>               t4
+ *             <transition event="6" target="hs"/>               t5
+ *             <transition event="7" target="a2"/>               t6
+ *             <transition event="12"><log/></transition>        t7
+ *           </state>
+ *           <state id="a2"/>                                    4
+ *         </state>
+ *         <state id="r2" initial="b1">                          5
+ *           <history id="hb"> -> "b2" </history>                history 0
+ *           <state id="b1">                                     6
+ *             <transition event="7" target="b2"/>               t8
+ *           </state>
+ *           <state id="b2"/>                                    7
+ *         </state>
+ *         <state id="r3"> c1 c2 </state>                        8, 9, 10
+ *       </parallel>
+ *       <state id="q" initial="q1">                             11
+ *         <transition type="internal" event="8" target="hs"/>   t9
+ *         <state id="q1"/> <final id="qf"/>                     12, 13
+ *       </state>
+ *       <state id="m" initial="m1a m2b">                        14
+ *         <parallel id="mp">                                    15
+ *           <state id="m1"> m1a m1b </state>                    16, 17, 18
+ *           <state id="m2"> m2a m2b </state>                    19, 20, 21
+ *         </parallel>
+ *       </state>
+ *     </state>
+ *     <state id="t">                                            22
+ *       <transition event="9" target="a2 b2"/>                  t10
+ *       <transition event="10" target="hs"/>                    t11
+ *       <transition event="11" target="m"/>                     t12
+ *     </state>
+ *   </scxml>
+ *
+ * Then the initial transitions of the compound states, t13 to t20, the
+ * histories' defaults, t21 and t22, and the document's own, t23. Each case is
+ * one microstep, and what it enters is worked by hand from Appendix D's
+ * pseudo-code, as docs/adr/0191 amends it. */
+enum {
+    W_S,
+    W_P,
+    W_R1,
+    W_A1,
+    W_A2,
+    W_R2,
+    W_B1,
+    W_B2,
+    W_R3,
+    W_C1,
+    W_C2,
+    W_Q,
+    W_Q1,
+    W_QF,
+    W_M,
+    W_MP,
+    W_M1,
+    W_M1A,
+    W_M1B,
+    W_M2,
+    W_M2A,
+    W_M2B,
+    W_T,
+    W_STATES
+};
+
+enum { W_HB, W_HS, W_HISTORIES, W_NO_HISTORY = W_HISTORIES };
+
+static const sce_state_row_t WIDE_STATES[] = {
+    SCE_STATE_ROW(SCE_ENGINE_ABSENT, SCE_STATE_KIND_COMPOUND, W_M2B, 13),
+    SCE_STATE_ROW(W_S, SCE_STATE_KIND_PARALLEL, W_C2, SCE_ENGINE_ABSENT),
+    SCE_STATE_ROW(W_P, SCE_STATE_KIND_COMPOUND, W_A2, 14),
+    SCE_STATE_ROW(W_R1, SCE_STATE_KIND_ATOMIC, W_A1, SCE_ENGINE_ABSENT),
+    SCE_STATE_ROW(W_R1, SCE_STATE_KIND_ATOMIC, W_A2, SCE_ENGINE_ABSENT),
+    SCE_STATE_ROW(W_P, SCE_STATE_KIND_COMPOUND, W_B2, 15),
+    SCE_STATE_ROW(W_R2, SCE_STATE_KIND_ATOMIC, W_B1, SCE_ENGINE_ABSENT),
+    SCE_STATE_ROW(W_R2, SCE_STATE_KIND_ATOMIC, W_B2, SCE_ENGINE_ABSENT),
+    SCE_STATE_ROW(W_P, SCE_STATE_KIND_COMPOUND, W_C2, 16),
+    SCE_STATE_ROW(W_R3, SCE_STATE_KIND_ATOMIC, W_C1, SCE_ENGINE_ABSENT),
+    SCE_STATE_ROW(W_R3, SCE_STATE_KIND_ATOMIC, W_C2, SCE_ENGINE_ABSENT),
+    SCE_STATE_ROW(W_S, SCE_STATE_KIND_COMPOUND, W_QF, 17),
+    SCE_STATE_ROW(W_Q, SCE_STATE_KIND_ATOMIC, W_Q1, SCE_ENGINE_ABSENT),
+    SCE_STATE_ROW(W_Q, SCE_STATE_KIND_FINAL, W_QF, SCE_ENGINE_ABSENT),
+    SCE_STATE_ROW(W_S, SCE_STATE_KIND_COMPOUND, W_M2B, 18),
+    SCE_STATE_ROW(W_M, SCE_STATE_KIND_PARALLEL, W_M2B, SCE_ENGINE_ABSENT),
+    SCE_STATE_ROW(W_MP, SCE_STATE_KIND_COMPOUND, W_M1B, 19),
+    SCE_STATE_ROW(W_M1, SCE_STATE_KIND_ATOMIC, W_M1A, SCE_ENGINE_ABSENT),
+    SCE_STATE_ROW(W_M1, SCE_STATE_KIND_ATOMIC, W_M1B, SCE_ENGINE_ABSENT),
+    SCE_STATE_ROW(W_MP, SCE_STATE_KIND_COMPOUND, W_M2B, 20),
+    SCE_STATE_ROW(W_M2, SCE_STATE_KIND_ATOMIC, W_M2A, SCE_ENGINE_ABSENT),
+    SCE_STATE_ROW(W_M2, SCE_STATE_KIND_ATOMIC, W_M2B, SCE_ENGINE_ABSENT),
+    SCE_STATE_ROW(SCE_ENGINE_ABSENT, SCE_STATE_KIND_ATOMIC, W_T, SCE_ENGINE_ABSENT),
+};
+
+static const sce_history_row_t WIDE_HISTORIES[] = {
+    SCE_HISTORY_ROW(W_R2, 21, 0),
+    SCE_HISTORY_ROW(W_S, 22, 1),
+};
+
+static const sce_target_t WIDE_TARGETS[] = {
+    SCE_TARGET_COUNT(2), SCE_TARGET_STATE(W_A2),  SCE_TARGET_STATE(W_B2),
+    SCE_TARGET_COUNT(2), SCE_TARGET_STATE(W_M1A), SCE_TARGET_STATE(W_M2B),
+};
+
+static const sce_transition_row_t WIDE_TRANSITIONS[] = {
+    SCE_TRANSITION_ROW(W_S, SCE_TARGET_STATE(W_Q1), 1, 0),
+    SCE_TRANSITION_ROW(W_S, SCE_TARGET_STATE(W_Q1), 0, 0),
+    SCE_TRANSITION_ROW(W_R1, SCE_TARGET_STATE(W_A2), 0, 0),
+    SCE_TRANSITION_ROW(W_R1, SCE_TARGET_STATE(W_A2), 1, 0),
+    SCE_TRANSITION_ROW(W_A1, SCE_TARGET_HISTORY(W_HB), 0, 0),
+    SCE_TRANSITION_ROW(W_A1, SCE_TARGET_HISTORY(W_HS), 0, 0),
+    SCE_TRANSITION_ROW(W_A1, SCE_TARGET_STATE(W_A2), 0, 0),
+    SCE_TRANSITION_ROW(W_A1, SCE_TARGET_NONE, 0, 1),
+    SCE_TRANSITION_ROW(W_B1, SCE_TARGET_STATE(W_B2), 0, 0),
+    SCE_TRANSITION_ROW(W_Q, SCE_TARGET_HISTORY(W_HS), 1, 0),
+    SCE_TRANSITION_ROW(W_T, SCE_TARGET_LIST(0), 0, 0),
+    SCE_TRANSITION_ROW(W_T, SCE_TARGET_HISTORY(W_HS), 0, 0),
+    SCE_TRANSITION_ROW(W_T, SCE_TARGET_STATE(W_M), 0, 0),
+    SCE_TRANSITION_ROW(W_S, SCE_TARGET_STATE(W_P), 0, 0),
+    SCE_TRANSITION_ROW(W_R1, SCE_TARGET_STATE(W_A1), 0, 0),
+    SCE_TRANSITION_ROW(W_R2, SCE_TARGET_STATE(W_B1), 0, 0),
+    SCE_TRANSITION_ROW(W_R3, SCE_TARGET_STATE(W_C1), 0, 0),
+    SCE_TRANSITION_ROW(W_Q, SCE_TARGET_STATE(W_Q1), 0, 0),
+    SCE_TRANSITION_ROW(W_M, SCE_TARGET_LIST(3), 0, 0),
+    SCE_TRANSITION_ROW(W_M1, SCE_TARGET_STATE(W_M1A), 0, 0),
+    SCE_TRANSITION_ROW(W_M2, SCE_TARGET_STATE(W_M2A), 0, 0),
+    SCE_TRANSITION_ROW(W_R2, SCE_TARGET_STATE(W_B2), 0, 0),
+    SCE_TRANSITION_ROW(W_S, SCE_TARGET_LIST(0), 0, 0),
+    SCE_TRANSITION_ROW(SCE_ENGINE_ABSENT, SCE_TARGET_STATE(W_S), 0, 0),
+};
+
+static const uint16_t WIDE_FIRST_WRITTEN[] = {0,  2,  2,  4,  8,  8,  8,  9,  9,  9,  9,  9,
+                                              10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 13};
+/* Event `e` enables the transitions whose list stands at `2 * (e - 1)`. */
+static const uint16_t WIDE_TRIGGERS[] = {
+    0,
+    2,
+    4,
+    6,
+    8,
+    10,
+    12,
+    22,
+    12,
+    14,
+    16,
+    18,
+    20,
+    SCE_ENGINE_ABSENT,
+    SCE_ENGINE_ABSENT,
+    SCE_ENGINE_ABSENT,
+    SCE_ENGINE_ABSENT,
+    SCE_ENGINE_ABSENT,
+    SCE_ENGINE_ABSENT,
+    SCE_ENGINE_ABSENT,
+    SCE_ENGINE_ABSENT,
+    SCE_ENGINE_ABSENT,
+    SCE_ENGINE_ABSENT,
+    SCE_ENGINE_ABSENT,
+};
+static const uint16_t WIDE_TRIGGER_EVENTS[] = {1, 1, 1, 2, 1, 3, 1, 4,  1, 5,  1, 6,
+                                               1, 7, 1, 8, 1, 9, 1, 10, 1, 11, 1, 12};
+static const sce_selection_rows_t WIDE_SELECTION = {WIDE_FIRST_WRITTEN, WIDE_TRIGGERS, WIDE_TRIGGER_EVENTS};
+
+static const sce_document_tables_t WIDE = {
+    .states = WIDE_STATES,
+    .histories = WIDE_HISTORIES,
+    .transitions = WIDE_TRANSITIONS,
+    .targets = WIDE_TARGETS,
+    .state_count = W_STATES,
+    .history_count = W_HISTORIES,
+    .transition_count = 24u,
+    .initial = 23u,
+    .null_event = NULL_EVENT,
+    .walk = &sce_engine_general_walk,
+    .entry_rows = NULL,
+    .entry_paths = NULL,
+    .history = &sce_engine_history,
+    .parallel = &sce_engine_parallel,
+    .selection = &WIDE_SELECTION,
+    .candidates = NULL,
+};
+
+#define BIT(state) ((sce_state_word_t)1u << (unsigned)(state))
+
+/* The configurations the cases start from: `p` with one child of each region. */
+#define IN_P(first, second, third)                                                                                     \
+    (BIT(W_S) | BIT(W_P) | BIT(W_R1) | BIT(first) | BIT(W_R2) | BIT(second) | BIT(W_R3) | BIT(third))
+
+/* One microstep on `event` from `configuration`, `history` having recorded
+   `record` (`W_NO_HISTORY`: none has), held to the hooks it calls. */
+static void wide_step(const char *what, sce_state_word_t configuration, int history, sce_state_word_t record,
+                      sce_event_id_t event, const int *log, unsigned count) {
+    recorder_t recorder;
+    sce_behaviour_t behaviour = behaviour_of(&recorder);
+    recorder.configuration[0] = configuration;
+    if (history != W_NO_HISTORY) {
+        recorder.records[history] = record;
+        recorder.recorded[history] = true;
+    }
+    sce_transition_id_t selected[4];
+    uint16_t taken;
+    (void)step(&WIDE, &behaviour, event, selected, &taken);
+    expect_log(&recorder, log, count, what);
+}
+
+#define WIDE_STEP(what, configuration, history, record, event, log)                                                    \
+    wide_step(what, configuration, history, record, event, log, (unsigned)(sizeof(log) / sizeof((log)[0])))
+
+/* A state entered as a target is entered by default, and so is every region
+   of a <parallel>, which itself is not compound and has no initial content. */
+static void general_walk_enters_a_target_and_every_region_below_it_by_default(void) {
+    recorder_t recorder;
+    sce_behaviour_t behaviour = behaviour_of(&recorder);
+    WORKSPACE(workspace);
+    (void)sce_engine_enter_initial_configuration(&WIDE, &behaviour, &workspace);
+    const int log[] = {ENTER_BY_DEFAULT + W_S,  ENTER + W_P,  ENTER_BY_DEFAULT + W_R1, ENTER + W_A1,
+                       ENTER_BY_DEFAULT + W_R2, ENTER + W_B1, ENTER_BY_DEFAULT + W_R3, ENTER + W_C1};
+    expect_log(&recorder, log, 8u, "the initial entry of the wide document");
+}
+
+/* A target set enters every target. The states above them are entered as
+   ancestors, so their initial content does not run; the one region no target
+   lies in is entered by default. */
+static void general_walk_enters_a_target_set_and_the_region_none_of_it_reaches(void) {
+    const int log[] = {GUARD + 10,   EXIT + W_T,   ENTER + W_S,
+                       ENTER + W_P,  ENTER + W_R1, ENTER + W_A2,
+                       ENTER + W_R2, ENTER + W_B2, ENTER_BY_DEFAULT + W_R3,
+                       ENTER + W_C1};
+    WIDE_STEP("t to a2 b2", BIT(W_T), W_NO_HISTORY, 0u, 9u, log);
+}
+
+/* A history of a state the step exits stands for what the exit recorded, and
+   the region the source lies in is entered again by default. */
+static void general_walk_enters_what_the_same_step_recorded(void) {
+    const int log[] = {GUARD + 4,    EXIT + W_C1,
+                       EXIT + W_R3,  EXIT + W_B1,
+                       EXIT + W_R2,  EXIT + W_A1,
+                       EXIT + W_R1,  EXIT + W_P,
+                       ENTER + W_P,  ENTER_BY_DEFAULT + W_R1,
+                       ENTER + W_A1, ENTER + W_R2,
+                       ENTER + W_B1, ENTER_BY_DEFAULT + W_R3,
+                       ENTER + W_C1};
+    WIDE_STEP("a1 to hb", IN_P(W_A1, W_B1, W_C1), W_NO_HISTORY, 0u, 5u, log);
+}
+
+/* A deep history that recorded a state in every region enters all of them,
+   and nothing by default: each compound state above them is an ancestor. */
+static void general_walk_restores_every_region_a_deep_history_recorded(void) {
+    const int log[] = {GUARD + 11,   EXIT + W_T,   ENTER + W_S,  ENTER + W_P,  ENTER + W_R1,
+                       ENTER + W_A2, ENTER + W_R2, ENTER + W_B1, ENTER + W_R3, ENTER + W_C2};
+    WIDE_STEP("t to hs, recorded", BIT(W_T), W_HS, BIT(W_A2) | BIT(W_B1) | BIT(W_C2), 10u, log);
+}
+
+/* A deep history that recorded nothing enters its default target set, and
+   its default content runs after its parent's entry. */
+static void general_walk_enters_the_whole_default_of_a_deep_history(void) {
+    const int log[] = {GUARD + 11,   EXIT + W_T,   ENTER + W_S,  HISTORY_DEFAULT + W_HS,  ENTER + W_P, ENTER + W_R1,
+                       ENTER + W_A2, ENTER + W_R2, ENTER + W_B2, ENTER_BY_DEFAULT + W_R3, ENTER + W_C1};
+    WIDE_STEP("t to hs, not recorded", BIT(W_T), W_NO_HISTORY, 0u, 10u, log);
+}
+
+/* An internal transition to a descendant leaves its source active; an
+   external one exits it and enters it again, as an ancestor. */
+static void general_walk_enters_the_source_of_an_external_transition_alone(void) {
+    const sce_state_word_t in_q = BIT(W_S) | BIT(W_Q) | BIT(W_QF);
+    const int internal[] = {GUARD + 0, EXIT + W_QF, EXIT + W_Q, ENTER + W_Q, ENTER + W_Q1};
+    WIDE_STEP("s to q1, internal", in_q, W_NO_HISTORY, 0u, 1u, internal);
+    const int external[] = {GUARD + 1, EXIT + W_QF, EXIT + W_Q, EXIT + W_S, ENTER + W_S, ENTER + W_Q, ENTER + W_Q1};
+    WIDE_STEP("s to q1, external", in_q, W_NO_HISTORY, 0u, 2u, external);
+}
+
+/* A <parallel> is no domain, so an external transition of a region exits
+   every region, and its siblings are entered again at their defaults; an
+   internal one stays in its region. */
+static void general_walk_enters_the_sibling_regions_of_an_external_transition(void) {
+    const int external[] = {GUARD + 2,    EXIT + W_C2,
+                            EXIT + W_R3,  EXIT + W_B2,
+                            EXIT + W_R2,  EXIT + W_A1,
+                            EXIT + W_R1,  EXIT + W_P,
+                            ENTER + W_P,  ENTER + W_R1,
+                            ENTER + W_A2, ENTER_BY_DEFAULT + W_R2,
+                            ENTER + W_B1, ENTER_BY_DEFAULT + W_R3,
+                            ENTER + W_C1};
+    WIDE_STEP("r1 to a2, external", IN_P(W_A1, W_B2, W_C2), W_NO_HISTORY, 0u, 3u, external);
+    const int internal[] = {GUARD + 3, EXIT + W_A1, ENTER + W_A2};
+    WIDE_STEP("r1 to a2, internal", IN_P(W_A1, W_B2, W_C2), W_NO_HISTORY, 0u, 4u, internal);
+}
+
+/* The states of two transitions are entered in document order, in whichever
+   order the transitions are given. */
+static void general_walk_enters_in_document_order_whatever_the_transitions_order(void) {
+    recorder_t recorder;
+    sce_behaviour_t behaviour = behaviour_of(&recorder);
+    recorder.configuration[0] = IN_P(W_A1, W_B1, W_C1);
+    WORKSPACE(workspace);
+    const sce_transition_id_t later_first[] = {8u, 6u};
+    (void)sce_engine_microstep(&WIDE, &behaviour, later_first, 2u, &workspace);
+    const int log[] = {EXIT + W_B1, EXIT + W_A1, ENTER + W_A2, ENTER + W_B2};
+    expect_log(&recorder, log, 4u, "b1 to b2 and a1 to a2");
+}
+
+/* A compound state whose initial transition names two deep states is entered
+   by default; the states between it and them, and those above it, are not. */
+static void general_walk_defaults_only_the_state_whose_initial_names_the_set(void) {
+    const int log[] = {GUARD + 12,   EXIT + W_T,    ENTER + W_S,  ENTER_BY_DEFAULT + W_M, ENTER + W_MP,
+                       ENTER + W_M1, ENTER + W_M1A, ENTER + W_M2, ENTER + W_M2B};
+    WIDE_STEP("t to m", BIT(W_T), W_NO_HISTORY, 0u, 11u, log);
+}
+
+/* A transition without a target runs its content, and exits and enters
+   nothing. */
+static void general_walk_enters_nothing_for_a_transition_without_a_target(void) {
+    const int log[] = {GUARD + 7, CONTENT + 7};
+    WIDE_STEP("a1 without a target", IN_P(W_A1, W_B1, W_C1), W_NO_HISTORY, 0u, 12u, log);
+}
+
+/* docs/adr/0191: `hs` stands for `a2`, so the step exits `a1` alone. The
+   ancestors of `a2` up to the history's parent are active and are entered no
+   second time, and neither are the regions of `p` filled again. */
+static void general_walk_enters_no_active_ancestor_of_what_a_history_stands_for(void) {
+    const int in_the_region[] = {GUARD + 5, EXIT + W_A1, ENTER + W_A2};
+    WIDE_STEP("a1 to hs", IN_P(W_A1, W_B2, W_C1), W_HS, BIT(W_A2), 6u, in_the_region);
+    /* The domain is asked of the state recorded, which lies in the source. */
+    const int in_the_source[] = {GUARD + 9, EXIT + W_QF, ENTER + W_Q1};
+    WIDE_STEP("q to hs", BIT(W_S) | BIT(W_Q) | BIT(W_QF), W_HS, BIT(W_Q1), 8u, in_the_source);
+}
+
 /* ── The row walk's document ──────────────────────────────────────────
  *
  *   <scxml initial="s">
@@ -537,6 +878,17 @@ int main(void) {
     general_walk_runs_a_history_default_after_its_parent();
     general_walk_leaves_out_a_transition_whose_guard_fails();
     general_walk_ends_in_a_top_level_final();
+    general_walk_enters_a_target_and_every_region_below_it_by_default();
+    general_walk_enters_a_target_set_and_the_region_none_of_it_reaches();
+    general_walk_enters_what_the_same_step_recorded();
+    general_walk_restores_every_region_a_deep_history_recorded();
+    general_walk_enters_the_whole_default_of_a_deep_history();
+    general_walk_enters_the_source_of_an_external_transition_alone();
+    general_walk_enters_the_sibling_regions_of_an_external_transition();
+    general_walk_enters_in_document_order_whatever_the_transitions_order();
+    general_walk_defaults_only_the_state_whose_initial_names_the_set();
+    general_walk_enters_nothing_for_a_transition_without_a_target();
+    general_walk_enters_no_active_ancestor_of_what_a_history_stands_for();
     row_walk_reads_its_sets_and_its_selection_from_the_rows();
     row_walk_selects_nothing_from_no_configuration();
     a_cold_text_is_read_at_its_number();

@@ -10,7 +10,7 @@ package sce
 // pseudo-code, and asks the transcription for it. The cases, the document and
 // the answers are those of backends/rust/runtime/tests/microstep_algorithms.rs
 // and backends/python/tests/microstep/test_microstep_algorithms.py, and through
-// them of the C++ engines' tests/states/EntrySetAlgorithmsTest.cpp and
+// them of the C and C++ engines' backends/c/tests/unit/engine_test.c and
 // tests/states/CompletionAlgorithmsTest.cpp, so the four transcriptions answer
 // one set of questions. Three answers are the reason the entry procedures exist
 // and are pinned by name:
