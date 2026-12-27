@@ -71,5 +71,7 @@ mod an_inline_child_is_named_by_the_document_that_holds_it;
 mod an_instance_is_generated_once_per_set_and_names_no_parameter;
 #[path = "../forge_preprocessor_expansion.rs"]
 mod forge_preprocessor_expansion;
+#[path = "../the_rows_of_a_document_are_read_once.rs"]
+mod the_rows_of_a_document_are_read_once;
 #[path = "../what_nests_is_read_to_the_limit_and_refused_past_it.rs"]
 mod what_nests_is_read_to_the_limit_and_refused_past_it;

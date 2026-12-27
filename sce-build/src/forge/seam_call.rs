@@ -67,6 +67,7 @@
 //!   refuses the machine by name at the import, as does a machine whose seam
 //!   the build did not read, which a document parsed without its imports is.
 
+use crate::rows::Placed as _;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -494,7 +495,7 @@ pub fn read(
         Some(journal) => Some(journal.value().trim().to_string()),
         None => None,
     };
-    let pos = node.document().text_pos_at(attribute.range_value().start);
+    let pos = node.document().place_at(attribute.range_value().start);
     Ok(Some(SeamCallInvoke {
         alias: alias.to_string(),
         operation: operation.to_string(),

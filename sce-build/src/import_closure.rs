@@ -46,6 +46,7 @@
 //! why it was read.
 
 use crate::document_source::DocumentLabel;
+use crate::rows::Placed as _;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Component, Path, PathBuf};
 
@@ -945,7 +946,7 @@ fn element_references(text: &str) -> Vec<Reference> {
         }
         found.push(Reference {
             src: element_type.to_string(),
-            line: Some(document.text_pos_at(node.range().start).row),
+            line: Some(document.place_at(node.range().start).row),
             by: By::Element,
             actual: None,
             read: None,
@@ -969,7 +970,7 @@ fn statechart_references(text: &str) -> Vec<Reference> {
     };
     let mut found = Vec::new();
     for node in document.descendants().filter(|node| node.is_element()) {
-        let line = Some(document.text_pos_at(node.range().start).row);
+        let line = Some(document.place_at(node.range().start).row);
         // The `src` as written, where the whole of it sits on the element's
         // own row: the row a site of this reference names.
         let src_spelled = || {
@@ -1041,7 +1042,7 @@ fn statechart_references(text: &str) -> Vec<Reference> {
         node.tag_name().name() == "host-handle"
             && node.tag_name().namespace() == Some(crate::template::SCE_EXT_NS)
     }) {
-        let line = Some(document.text_pos_at(declared.range().start).row);
+        let line = Some(document.place_at(declared.range().start).row);
         for src in [
             crate::model::SLOT_INDEX_SRC,
             crate::model::HOST_HANDLE_END_SRC,
@@ -1067,7 +1068,7 @@ fn statechart_references(text: &str) -> Vec<Reference> {
             && node.tag_name().namespace() == Some(crate::template::SCE_EXT_NS)
             && node.attribute("kind") == Some("link")
     }) {
-        let line = Some(document.text_pos_at(imported.range().start).row);
+        let line = Some(document.place_at(imported.range().start).row);
         for src in [
             crate::model::SLOT_INDEX_SRC,
             crate::model::LINK_OPENED_SRC,

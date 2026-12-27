@@ -29,6 +29,7 @@
 //! Every lane generates the unit, since the instance is a written document,
 //! and the Interpreter lowers it as it lowers one.
 
+use crate::rows::Placed as _;
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -399,7 +400,7 @@ pub(crate) fn type_aliases(ty: &WrittenType) -> Vec<&str> {
 
 /// The 1-based line `node` starts on.
 pub(crate) fn line_of(node: &roxmltree::Node) -> Option<u32> {
-    Some(node.document().text_pos_at(node.range().start).row)
+    Some(node.document().place_at(node.range().start).row)
 }
 
 /// `node`'s attribute `attr`, or the refusal of its absence.

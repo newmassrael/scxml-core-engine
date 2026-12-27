@@ -21,6 +21,8 @@
 // no libxml2 dependency, so the embedded deployment constraints in
 // SCE_FORGE.md §2.1 are unaffected.
 
+#[cfg(feature = "xsd")]
+use crate::rows::Placed as _;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -416,7 +418,7 @@ fn placed_where_written(diag: XsdDiag, written: &roxmltree::Document) -> XsdDiag
             None => return diag,
         },
     };
-    let at = written.text_pos_at(offset);
+    let at = written.place_at(offset);
     XsdDiag {
         line: Some(at.row),
         col: Some(at.col),
@@ -473,7 +475,7 @@ fn start_tag_rows(node: &roxmltree::Node) -> std::ops::RangeInclusive<u32> {
         .max()
         .unwrap_or(start + 1);
     let end = input[after..].find('>').map_or(after, |i| after + i);
-    document.text_pos_at(start).row..=document.text_pos_at(end).row
+    document.place_at(start).row..=document.place_at(end).row
 }
 
 /// Why a document was not validated. Never a failure — each variant is a

@@ -45,7 +45,7 @@ PY
 # no longer reads it and an unused parameter is a warning the tree denies.
 mutation_case "recorded rows reach the wire in expanded coordinates" <<'PY'
 edit("sce-build/src/model.rs",
-     "    let (line, col) = (line?, col.unwrap_or(1));\n    let offset = crate::position_map::rowcol_to_offset(expanded, line, col);\n    let pos = map.lookup(offset);\n    Some((pos.file.display().to_string(), pos.row, pos.col))",
+     "    let (line, col) = (line?, col.unwrap_or(1));\n    let pos = map.lookup(map.offset_of(expanded, line, col));\n    Some((pos.file.display().to_string(), pos.row, pos.col))",
      "    let _ = (line, col, expanded);\n    None")
 PY
 

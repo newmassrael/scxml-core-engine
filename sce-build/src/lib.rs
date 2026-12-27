@@ -304,6 +304,8 @@ pub mod requirement_tree;
 /// [`xinclude`] and [`template`] and mirrored by the C++ runtime's
 /// `FragmentResolver.h`.
 pub mod resolve;
+// Where a byte of a text stands, asked of a table that is made of it once.
+pub mod rows;
 // Where a run reads the generator's run-time files, its templates and its
 // schemas: the SCE source tree, or the copies compiled into the binary for a
 // run on a checkout that does not hold the generator's sources. See

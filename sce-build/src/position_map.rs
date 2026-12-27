@@ -51,25 +51,25 @@
 // `lookup(expanded_offset)` returns a [`SourcePos`] naming the
 // author file and 1-based (row, col) in that file. Callers that
 // have an expanded (row, col) instead of a byte offset use
-// [`rowcol_to_offset`] first — (row, col) ↔ byte conversion over
-// the expanded text is kept as a free function rather than stashed
-// on the map so the map stays cheap to construct even when the
-// expanded text is never handed over.
+// [`PositionMap::offset_of`] first, which takes the expanded text
+// and reads it once: every line marker and sourcemap row of a
+// machine is asked that way, and a map nobody asks reads nothing.
 //
 // # Memory shape
 //
-// The map owns the *text* of every source file it references, held
-// as `Arc<str>` so composition across preprocessor stages can share
-// buffers. This is intentional: a diagnostic that maps back to an
-// included file needs the included file's text to translate an
-// offset into (row, col), and re-reading the file on every lookup
-// is both slow and racy (the file can be modified between read and
-// lookup). Total memory is O(Σ source file sizes) — bounded and
-// dominated by the outer document in practice.
+// The map owns the *row table* ([`crate::rows::Table`]) of every
+// source file it references, held behind an `Arc` so composition
+// across preprocessor stages shares it. This is intentional: a
+// diagnostic that maps back to an included file needs that file's
+// lines to translate an offset into (row, col), and re-reading the
+// file on every lookup is both slow and racy (the file can be
+// modified between read and lookup).
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
+
+use crate::rows::Table;
 
 /// An origin-specific source location: the author file, 1-based
 /// row, 1-based column — matching roxmltree's [`roxmltree::TextPos`]
@@ -112,33 +112,15 @@ struct Entry {
     origin: Origin,
 }
 
-/// Line-start byte offsets for a source file, keyed alongside its
-/// text so offset → (row, col) translation stays O(log N) per
-/// lookup (binary search into `line_starts`, then a linear
-/// char-count inside the matched line).
-#[derive(Debug, Clone)]
-struct FileText {
-    text: Arc<str>,
-    line_starts: Arc<[usize]>,
-}
-
-impl FileText {
-    fn new(text: &str) -> Self {
-        let arc: Arc<str> = Arc::from(text);
-        let line_starts = build_line_starts(&arc);
-        Self {
-            text: arc,
-            line_starts: Arc::from(line_starts),
-        }
-    }
-}
-
 /// A byte-range mapping from the expanded document back to source
 /// origins. See the module comment for semantics.
 #[derive(Debug, Clone, Default)]
 pub struct PositionMap {
     entries: Vec<Entry>,
-    files: HashMap<PathBuf, FileText>,
+    files: HashMap<PathBuf, Arc<Table>>,
+    /// The rows of the expanded text, read at the first question about one
+    /// ([`Self::offset_of`]).
+    expanded: OnceLock<Table>,
 }
 
 impl PositionMap {
@@ -152,7 +134,7 @@ impl PositionMap {
         let path = file.into();
         let len = text.len();
         let mut files = HashMap::new();
-        files.insert(path.clone(), FileText::new(text));
+        files.insert(path.clone(), Arc::new(Table::of(text)));
         Self {
             entries: vec![Entry {
                 expanded_start: 0,
@@ -163,6 +145,7 @@ impl PositionMap {
                 },
             }],
             files,
+            expanded: OnceLock::new(),
         }
     }
 
@@ -189,15 +172,15 @@ impl PositionMap {
             } => {
                 let delta = expanded_offset.saturating_sub(entry.expanded_start);
                 let src_offset = source_offset + delta;
-                let ft = self.files.get(path).expect(
-                    "Origin::File referenced a path with no stored text — PositionMap \
+                let rows = self.files.get(path).expect(
+                    "Origin::File referenced a path with no stored rows — PositionMap \
                      construction must register the file before adding the entry",
                 );
-                let (row, col) = offset_to_rowcol(&ft.text, &ft.line_starts, src_offset);
+                let at = rows.at(src_offset);
                 SourcePos {
                     file: path.clone(),
-                    row,
-                    col,
+                    row: at.row,
+                    col: at.col,
                 }
             }
             Origin::CallSite { path, row, col } => SourcePos {
@@ -224,9 +207,10 @@ impl PositionMap {
     /// depth-1 rule: nested expansions already collapse to the
     /// outermost `<sce:use>` when the map is composed.
     pub fn call_site_within(&self, start: usize, end: usize) -> Option<SourcePos> {
-        self.entries
+        let first = self.entries.partition_point(|e| e.expanded_end <= start);
+        self.entries[first..]
             .iter()
-            .filter(|e| e.expanded_start < end && start < e.expanded_end)
+            .take_while(|e| e.expanded_start < end)
             .find_map(|e| match &e.origin {
                 Origin::CallSite { path, row, col } => Some(SourcePos {
                     file: path.clone(),
@@ -235,6 +219,16 @@ impl PositionMap {
                 }),
                 Origin::File { .. } => None,
             })
+    }
+
+    /// The byte of `expanded`, the text this map is of, that stands at the
+    /// 1-based `row` and `col`: what a caller that was told a row and a
+    /// column asks before [`Self::lookup`]. A place past the end of a line or
+    /// of the text is the end ([`Table::offset_of`]).
+    pub fn offset_of(&self, expanded: &str, row: u32, col: u32) -> usize {
+        self.expanded
+            .get_or_init(|| Table::of(expanded))
+            .offset_of(row, col)
     }
 
     /// Return the entry covering `offset`, clamped to the last
@@ -278,7 +272,7 @@ impl PositionMap {
     pub(crate) fn register_file(&mut self, path: PathBuf, text: &str) {
         self.files
             .entry(path)
-            .or_insert_with(|| FileText::new(text));
+            .or_insert_with(|| Arc::new(Table::of(text)));
     }
 
     /// Append an entry covering `[expanded_start, expanded_end)`.
@@ -311,6 +305,8 @@ impl PositionMap {
             expanded_end,
             origin,
         });
+        // The text the map is of has grown.
+        self.expanded = OnceLock::new();
     }
 
     /// Append entries from `inner` that overlap `[inner_start,
@@ -342,8 +338,10 @@ impl PositionMap {
     ) {
         debug_assert!(inner_end >= inner_start, "inner range must be non-negative");
         // Copy inner's file texts — idempotent.
-        for (path, ft) in &inner.files {
-            self.files.entry(path.clone()).or_insert_with(|| ft.clone());
+        for (path, rows) in &inner.files {
+            self.files
+                .entry(path.clone())
+                .or_insert_with(|| Arc::clone(rows));
         }
         // Walk inner's entries, clip to [inner_start, inner_end),
         // and remap to outer coordinates.
@@ -383,86 +381,6 @@ impl PositionMap {
             self.push_entry(new_start, new_end, new_origin);
         }
     }
-}
-
-/// Build the line-start byte-offset table for `text`.
-///
-/// Returns a vector whose length equals `1 + newline_count`.
-/// Element 0 is always 0 (start of line 1). Each subsequent
-/// element is the byte offset *immediately after* a newline.
-fn build_line_starts(text: &str) -> Vec<usize> {
-    let mut starts = Vec::with_capacity(1 + text.bytes().filter(|&b| b == b'\n').count());
-    starts.push(0);
-    for (i, b) in text.bytes().enumerate() {
-        if b == b'\n' {
-            starts.push(i + 1);
-        }
-    }
-    starts
-}
-
-/// Translate a byte offset into 1-based (row, col) within `text`,
-/// using the precomputed `line_starts` table.
-///
-/// Column counts Unicode *scalar values* rather than bytes, to
-/// match the convention roxmltree's [`roxmltree::TextPos`] uses and
-/// to match the way every existing `forge::error::SourceLocation`
-/// is rendered. Byte-based counting would under-report column on
-/// multibyte characters and create an invisible skew between
-/// remapped and non-remapped diagnostics.
-fn offset_to_rowcol(text: &str, line_starts: &[usize], byte_offset: usize) -> (u32, u32) {
-    debug_assert!(
-        !line_starts.is_empty(),
-        "line_starts always has at least element 0"
-    );
-    let clamped = byte_offset.min(text.len());
-    // Largest line-start ≤ clamped. partition_point returns the
-    // first index where `start > clamped`, so the row index is
-    // one less.
-    let row_idx = line_starts
-        .partition_point(|&s| s <= clamped)
-        .saturating_sub(1);
-    let row = (row_idx as u32).saturating_add(1);
-    let line_start = line_starts[row_idx];
-    let line_prefix = &text[line_start..clamped];
-    let col_chars = line_prefix.chars().count();
-    let col = (col_chars as u32).saturating_add(1);
-    (row, col)
-}
-
-/// Translate 1-based (row, col) within `expanded_text` into a byte
-/// offset, for callers that receive row/col from roxmltree /
-/// libxml2 but need a byte offset to pass to
-/// [`PositionMap::lookup`].
-///
-/// Exposed as a free function (not a method on `PositionMap`)
-/// because the map does not own the expanded text — callers that
-/// already hold the string in `parse_impl` pass it explicitly.
-/// Clamps `row` and `col` so diagnostics at or past EOF still
-/// translate to a valid offset rather than panicking.
-pub fn rowcol_to_offset(expanded_text: &str, row: u32, col: u32) -> usize {
-    // 1-based → 0-based; saturate on underflow so row=0 / col=0
-    // (which roxmltree never emits but defensive callers might)
-    // map to the document start.
-    let row0 = row.saturating_sub(1) as usize;
-    let col0 = col.saturating_sub(1) as usize;
-    let line_starts = build_line_starts(expanded_text);
-    let line_idx = row0.min(line_starts.len().saturating_sub(1));
-    let line_start = line_starts[line_idx];
-    // Walk `col0` chars into the matched line, clamping at the
-    // line's end (next newline or EOF).
-    let line_end = line_starts
-        .get(line_idx + 1)
-        .map_or(expanded_text.len(), |&s| s - 1);
-    let line_slice = &expanded_text[line_start..line_end];
-    let mut bytes_into_line = line_slice.len();
-    for (i, (b, _)) in line_slice.char_indices().enumerate() {
-        if i == col0 {
-            bytes_into_line = b;
-            break;
-        }
-    }
-    line_start + bytes_into_line
 }
 
 #[cfg(test)]
@@ -619,7 +537,7 @@ mod tests {
         let text = "<root/>";
         let map = PositionMap::identity("main.scxml", text);
         // One past end is tolerated by both entry_for (via min
-        // clamp) and offset_to_rowcol (via saturating/clamp). The
+        // clamp) and `Table::at` (via its own clamp). The
         // result names EOF as (row 1, col len+1) — consistent with
         // roxmltree's text_pos_at behaviour.
         let pos = map.lookup(text.len() + 1);
@@ -776,71 +694,20 @@ mod tests {
         assert!(!map.is_identity());
     }
 
+    /// A row and a column of the expanded text lead to its byte, and from there
+    /// to the author's file, in a text that has a character of more than one
+    /// byte. The text is read once for all of them.
     #[test]
-    fn rowcol_to_offset_ascii() {
-        let text = "<root>\n  <state/>\n</root>";
-        // (1, 1) → 0
-        assert_eq!(rowcol_to_offset(text, 1, 1), 0);
-        // (2, 1) → after "<root>\n" = 7
-        assert_eq!(rowcol_to_offset(text, 2, 1), 7);
-        // (2, 3) → '<state/>' = 9
-        assert_eq!(rowcol_to_offset(text, 2, 3), 9);
-        // (3, 1) → after "<root>\n  <state/>\n" = 18
-        assert_eq!(rowcol_to_offset(text, 3, 1), 18);
-    }
-
-    #[test]
-    fn rowcol_to_offset_past_eof_clamps() {
-        let text = "<a/>";
-        // Defensive: row past EOF clamps to last line; col past
-        // EOL clamps to line end.
-        let offset = rowcol_to_offset(text, 99, 99);
-        assert!(offset <= text.len());
-    }
-
-    #[test]
-    fn rowcol_to_offset_unicode_column() {
-        // `\u{D55C}` is 3 bytes but 1 char, so (1, 2) must point at the
-        // byte *after* it = byte offset 3. Escape rather than glyph, and
-        // the width asserted, for the reason given in
-        // `column_counts_unicode_scalars_not_bytes`.
-        let wide = "\u{D55C}";
-        assert_eq!(wide.len(), 3, "the fixture must be three UTF-8 bytes");
-        assert_eq!(wide.chars().count(), 1, "and exactly one scalar");
-
-        let text = "\u{D55C}abc";
-        assert_eq!(rowcol_to_offset(text, 1, 2), wide.len());
-        assert_eq!(rowcol_to_offset(text, 1, 3), wide.len() + 1);
-    }
-
-    #[test]
-    fn rowcol_to_offset_zero_saturates_to_start() {
-        // Defensive: row=0 or col=0 (roxmltree never emits these,
-        // but defensive callers might) saturates to row 1 / col 1
-        // rather than underflowing. A 0-valued coordinate is
-        // treated as if it were 1 on that axis — so (0, 0) maps
-        // to the document start, (0, 5) maps to col 5 of line 1
-        // (clamped to line end if shorter), and (1, 0) maps to
-        // the start of line 1.
-        let text = "abc";
-        assert_eq!(rowcol_to_offset(text, 0, 0), 0);
-        // (0, 5) → (1, 5) → clamp to line end = 3 (|"abc"|).
-        assert_eq!(rowcol_to_offset(text, 0, 5), 3);
-        assert_eq!(rowcol_to_offset(text, 1, 0), 0);
-    }
-
-    #[test]
-    fn build_line_starts_no_newlines() {
-        let starts = build_line_starts("abc");
-        assert_eq!(starts, vec![0]);
-    }
-
-    #[test]
-    fn build_line_starts_trailing_newline() {
-        let starts = build_line_starts("a\nb\n");
-        // Lines start at 0, 2, 4 — the offset *after* the final
-        // newline is a valid (empty) line start.
-        assert_eq!(starts, vec![0, 2, 4]);
+    fn a_row_of_the_expanded_text_leads_to_its_byte() {
+        let text = "<root>\n  <c a=\"\u{D55C}\"/>\n</root>";
+        let map = PositionMap::identity("main.scxml", text);
+        let read = crate::rows::bytes_read();
+        for (offset, _) in text.char_indices() {
+            let at = map.lookup(offset);
+            assert_eq!(map.offset_of(text, at.row, at.col), offset);
+        }
+        assert_eq!(map.offset_of(text, 99, 99), text.len());
+        assert_eq!(crate::rows::bytes_read() - read, text.len());
     }
 
     #[test]

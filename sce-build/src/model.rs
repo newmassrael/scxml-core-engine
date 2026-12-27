@@ -301,7 +301,7 @@ pub struct Transition {
     /// SCE Protocol-Synthesis RFC §synth-5-O source traceability: post-preprocessor source
     /// position of the `<transition>` element, populated by
     /// [`crate::parser::SCXMLParser::parse_transition`] from
-    /// `roxmltree::Document::text_pos_at`. Templates emit
+    /// [`crate::rows::Placed::place_at`]. Templates emit
     /// per-backend SCE-MAP markers above the transition's emitted
     /// handler function (Rust `// SCE-MAP:` + `#[doc]`, C/C++
     /// `#line`, Go `//line`, Kotlin `// SCE-MAP:`).
@@ -5455,8 +5455,7 @@ pub(crate) fn resolve_authored(
         return None;
     }
     let (line, col) = (line?, col.unwrap_or(1));
-    let offset = crate::position_map::rowcol_to_offset(expanded, line, col);
-    let pos = map.lookup(offset);
+    let pos = map.lookup(map.offset_of(expanded, line, col));
     Some((pos.file.display().to_string(), pos.row, pos.col))
 }
 
@@ -5471,8 +5470,8 @@ pub(crate) fn call_site_on_row(
         return None;
     }
     let line = line?;
-    let start = crate::position_map::rowcol_to_offset(expanded, line, 1);
-    let end = crate::position_map::rowcol_to_offset(expanded, line + 1, 1);
+    let start = map.offset_of(expanded, line, 1);
+    let end = map.offset_of(expanded, line + 1, 1);
     let end = if end <= start { expanded.len() } else { end };
     let pos = map.call_site_within(start, end)?;
     Some((pos.file.display().to_string(), pos.row, pos.col))

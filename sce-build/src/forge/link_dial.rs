@@ -38,6 +38,7 @@
 //!   a transition of the machine, or every such instance is closed as
 //!   unclaimed when it opens.
 
+use crate::rows::Placed as _;
 use std::path::Path;
 
 use crate::event_descriptor::attribute_matches;
@@ -219,7 +220,7 @@ pub fn read(
             ),
         ));
     }
-    let pos = node.document().text_pos_at(attribute.range_value().start);
+    let pos = node.document().place_at(attribute.range_value().start);
     Ok(Some(LinkDialInvoke {
         link: written.to_string(),
         link_at: Some(SourceLocation {

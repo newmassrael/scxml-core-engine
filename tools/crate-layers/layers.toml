@@ -81,6 +81,7 @@ modules = [
     "query",
     "read_ledger",
     "resolve",
+    "rows",
     "run_time_files",
     "rust_derive_policy",
     "rust_lint_policy",

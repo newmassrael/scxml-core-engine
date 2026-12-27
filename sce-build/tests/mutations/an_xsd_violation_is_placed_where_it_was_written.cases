@@ -43,7 +43,7 @@ PY
 
 mutation_case "a start tag is taken to end on the row it opens" <<'PY'
 edit("sce-build/src/forge/xsd_validator.rs",
-     r'''    document.text_pos_at(start).row..=document.text_pos_at(end).row''',
+     r'''    document.place_at(start).row..=document.place_at(end).row''',
      r'''    let _ = end;
-    document.text_pos_at(start).row..=document.text_pos_at(start).row''')
+    document.place_at(start).row..=document.place_at(start).row''')
 PY

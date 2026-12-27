@@ -33,6 +33,7 @@
 //! line and column of the same text in the source, and a diagnostic raised against
 //! a variant points into the document the author wrote.
 
+use crate::rows::Placed as _;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
@@ -418,7 +419,7 @@ impl Walk<'_, '_> {
                 if let Some(id) = node.attribute_node("id") {
                     // Where the id's value begins, so a `referent` site
                     // naming it stands where its `actual` does.
-                    let written = node.document().text_pos_at(id.range_value().start);
+                    let written = node.document().place_at(id.range_value().start);
                     self.states
                         .insert(id.value().to_string(), (effective.clone(), written));
                 }
@@ -432,7 +433,7 @@ impl Walk<'_, '_> {
                 if let Some(written) = node.attribute_node(attribute) {
                     let ids = written.value();
                     // Placed on the value, where the id the record quotes is.
-                    let pos = node.document().text_pos_at(written.range_value().start);
+                    let pos = node.document().place_at(written.range_value().start);
                     self.references.push(Reference {
                         element: tag.to_string(),
                         attribute,
@@ -618,7 +619,7 @@ fn spelled(condition: &PresenceCondition, model: &FeatureModel) -> String {
 }
 
 fn row(node: &roxmltree::Node) -> u32 {
-    node.document().text_pos_at(node.range().start).row
+    node.document().place_at(node.range().start).row
 }
 
 fn location(file: &str, line: u32, col: Option<u32>) -> SourceLocation {
@@ -641,6 +642,6 @@ fn at_offset(
     source_name: &str,
     error: ValidationError,
 ) -> Located<ForgeError> {
-    let pos = node.document().text_pos_at(offset);
+    let pos = node.document().place_at(offset);
     Located::new(error.into(), source_name, Some(pos.row), Some(pos.col))
 }

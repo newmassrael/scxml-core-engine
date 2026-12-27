@@ -56,6 +56,7 @@
 //! the inline kind's elements too and a read is a read whichever reader
 //! made it.
 
+use crate::rows::Placed as _;
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -326,7 +327,7 @@ pub(crate) fn unread_sce_attributes(ledger: &Ledger, root: &Node) -> Vec<Unread>
             {
                 continue;
             }
-            let pos = document.text_pos_at(attribute.range().start);
+            let pos = document.place_at(attribute.range().start);
             let prefix = node.lookup_prefix(SCE_NAMESPACE).unwrap_or("sce");
             out.push(Unread {
                 element: node.tag_name().name().to_string(),

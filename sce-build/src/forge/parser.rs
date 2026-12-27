@@ -20,6 +20,7 @@ use crate::forge::value_type::{
     Bound, Composition, CountPlace, TypeRefusal, ValueType, WrittenType,
 };
 use crate::read_ledger;
+use crate::rows::Placed as _;
 
 mod seam;
 mod tensor_graph;
@@ -33,7 +34,7 @@ mod tensor_graph;
 /// or downstream tooling loses the `.scxml` suffix it needs to open
 /// the source.
 ///
-/// Uses `roxmltree::Document::text_pos_at` on the node's byte range
+/// Asks [`crate::rows::Placed::place_at`] of the node's byte range
 /// start to recover the (line, col) from libxml2's point of view.
 /// Every raise-site in this module that has a node in scope runs
 /// through here so location data on diagnostics is uniform: a consumer
@@ -143,7 +144,7 @@ fn token_place(
         (Some(attribute), None) => attribute.range().start,
         (None, None) => node.range().start,
     };
-    (node.document().text_pos_at(start), as_written)
+    (node.document().place_at(start), as_written)
 }
 
 /// The byte range of `node`'s start tag: from its `<` to the first `>`
@@ -160,7 +161,7 @@ fn start_tag(node: &roxmltree::Node) -> std::ops::Range<usize> {
 /// The 1-based row `node` starts on — what a model element records as its
 /// `line`.
 fn row_of(node: &roxmltree::Node) -> u32 {
-    node.document().text_pos_at(node.range().start).row
+    node.document().place_at(node.range().start).row
 }
 
 /// The column `node`'s start tag begins in, counted as [`row_of`] counts.
@@ -387,7 +388,7 @@ fn located_at_line<E: Into<ForgeError>>(
 /// Mirrors [`crate::parser::source_location_of`] so the SCXML and Forge
 /// halves of the parser populate the same provenance shape and the
 /// `forge::provenance` walker can keep one invariant. Computes (line,
-/// col) from `roxmltree::Document::text_pos_at` on the node's byte-range
+/// col) from [`crate::rows::Placed::place_at`] of the node's byte-range
 /// start so XInclude / sce:template composition flow through unchanged
 /// — the outer `expand_preprocessors` already remaps `node.range()` to
 /// the authored source file before the parse_* helpers see the node.
@@ -414,7 +415,7 @@ fn located_at_line<E: Into<ForgeError>>(
 /// give is the one whose output is committed.
 #[inline]
 fn forge_source_location_of(node: &roxmltree::Node, source_name: &str) -> Option<SourceLocation> {
-    let pos = node.document().text_pos_at(node.range().start);
+    let pos = node.document().place_at(node.range().start);
     Some(SourceLocation {
         file: crate::parser::artifact_label(source_name),
         line: Some(pos.row),
@@ -8236,7 +8237,7 @@ fn parse_grammar_codec(
 
 /// The 1-based row `node` starts on, as a grammar's elements carry it.
 fn node_row(node: &roxmltree::Node) -> u32 {
-    node.document().text_pos_at(node.range().start).row
+    node.document().place_at(node.range().start).row
 }
 
 /// The type a grammar codec or one of its rules names: a value of the language,
@@ -14584,7 +14585,7 @@ fn parse_one_codec_test_vector(
         decoded: DecodedValue::Plain {
             fields: decoded_fields,
         },
-        source_line: node.document().text_pos_at(node.range().start).row as usize,
+        source_line: node.document().place_at(node.range().start).row as usize,
     })
 }
 
@@ -16795,7 +16796,7 @@ fn parse_one_test_vector(
         args,
         value_text: value.kept_spelling(value_attr),
         value,
-        source_line: node.document().text_pos_at(node.range().start).row as usize,
+        source_line: node.document().place_at(node.range().start).row as usize,
     })
 }
 
@@ -22948,12 +22949,7 @@ pub fn parse_imports(
                     },
                 ));
             }
-            let dispatch_line = Some(
-                grandchild
-                    .document()
-                    .text_pos_at(grandchild.range().start)
-                    .row,
-            );
+            let dispatch_line = Some(grandchild.document().place_at(grandchild.range().start).row);
             embed_dispatch = Some(crate::forge::model::EmbedDispatch {
                 flag_source,
                 line: dispatch_line,

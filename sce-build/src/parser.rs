@@ -8,6 +8,7 @@ use crate::attribute_spelling::AttributeSpelling;
 use crate::document_source::DocumentLabel;
 use crate::forge::delay_count::DelayUnit;
 use crate::model::*;
+use crate::rows::Placed as _;
 use crate::scxml_semantic::{ScxmlSemanticError, UnsupportedDatamodelKind};
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -168,7 +169,7 @@ impl InheritedNames {
         ranking.assign_document_order(&root);
         ranking.assign_anonymous_state_ids(&root);
         let at = |node: &roxmltree::Node| {
-            let pos = doc.text_pos_at(node.range().start);
+            let pos = doc.place_at(node.range().start);
             (pos.row, pos.col)
         };
         let mut names = InheritedNames::default();
@@ -261,8 +262,7 @@ pub fn expand_preprocessors(
     // instead of host-file post-XInclude coordinates. Mirrors the C++
     // side's `inputMap.lookup` at the useLocation stamp.
     let in_the_source = |error: XmlError, row: u32, col: u32| {
-        let byte = crate::position_map::rowcol_to_offset(&included, row, col);
-        let origin = xinclude_map.lookup(byte);
+        let origin = xinclude_map.lookup(xinclude_map.offset_of(&included, row, col));
         let origin_path = origin.file.to_string_lossy().into_owned();
         Located::new(
             ForgeError::Xml(error),
@@ -356,7 +356,7 @@ pub fn reject_unexpanded_directives(
             continue;
         };
 
-        let pos = node.document().text_pos_at(node.range().start);
+        let pos = node.document().place_at(node.range().start);
         return Err(Located::new(
             ForgeError::Xml(XmlError::PreprocessorNotRun {
                 element: element.to_string(),
@@ -385,7 +385,7 @@ pub(crate) fn source_location_of(
     node: &roxmltree::Node,
     source_name: &str,
 ) -> Option<crate::forge::error::SourceLocation> {
-    let pos = node.document().text_pos_at(node.range().start);
+    let pos = node.document().place_at(node.range().start);
     Some(crate::forge::error::SourceLocation {
         file: artifact_label(source_name),
         line: Some(pos.row),
@@ -986,7 +986,7 @@ pub(crate) fn owning_state(node: &roxmltree::Node) -> String {
             None => format!(
                 "<{} at line {}>",
                 state.tag_name().name(),
-                state.document().text_pos_at(state.range().start).row
+                state.document().place_at(state.range().start).row
             ),
         },
         None => String::new(),
@@ -2169,7 +2169,7 @@ pub(crate) fn collect_sce_unresolved(
     // was reported on a row without it (measured 2026-09-21,
     // `SCE_ERROR_CONTRACT.md` §3.1.1).
     let at = |n: &roxmltree::Node, offset: usize| {
-        let pos = n.document().text_pos_at(offset);
+        let pos = n.document().place_at(offset);
         Some(SourceLocation {
             file: artifact_label(source_name),
             line: Some(pos.row),
@@ -2322,7 +2322,7 @@ fn collect_typed_invoke_attrs(
             // the model's operation and its alias an import is judged where the
             // imports resolve, under its own code.
             crate::sce_attr::note(node, &attribute);
-            let pos = node.document().text_pos_at(attribute.range_value().start);
+            let pos = node.document().place_at(attribute.range_value().start);
             if !host_runnable {
                 return Err(Located::new(
                     ValidationError::ModelAnswerSchema {
@@ -2355,7 +2355,7 @@ fn collect_typed_invoke_attrs(
             // audit's operation and its alias an import is judged where the
             // imports resolve, under its own code.
             crate::sce_attr::note(node, &attribute);
-            let pos = node.document().text_pos_at(attribute.range_value().start);
+            let pos = node.document().place_at(attribute.range_value().start);
             if !host_runnable {
                 return Err(Located::new(
                     ValidationError::AuditEntrySchema {
@@ -2388,7 +2388,7 @@ fn collect_typed_invoke_attrs(
             // operation and its alias an import is judged where the imports
             // resolve, under its own code.
             crate::sce_attr::note(node, &attribute);
-            let pos = node.document().text_pos_at(attribute.range_value().start);
+            let pos = node.document().place_at(attribute.range_value().start);
             if !host_runnable {
                 return Err(Located::new(
                     ValidationError::PayloadRecordSchema {
@@ -2421,7 +2421,7 @@ fn collect_typed_invoke_attrs(
             // each names is judged where the imports resolve, under its own
             // code.
             crate::sce_attr::note(node, &attribute);
-            let pos = node.document().text_pos_at(attribute.range_value().start);
+            let pos = node.document().place_at(attribute.range_value().start);
             let at = Some(crate::forge::error::SourceLocation {
                 file: artifact_label(source_name),
                 line: Some(pos.row),
@@ -2495,7 +2495,7 @@ fn collect_typed_invoke_attrs(
         } else {
             None
         };
-        let pos = node.document().text_pos_at(attribute.range_value().start);
+        let pos = node.document().place_at(attribute.range_value().start);
         if let Some(detail) = refusal {
             return Err(Located::new(
                 ValidationError::TypedInvokeSchema {
@@ -4355,7 +4355,7 @@ impl SCXMLParser {
         // (This comment used to credit the error-path mapping with the
         // correctness; that mapping never touched a success-path
         // position.)
-        let root_pos = root.document().text_pos_at(root.range().start);
+        let root_pos = root.document().place_at(root.range().start);
         let root_source_location = Some(crate::forge::error::SourceLocation {
             file: artifact_label(diag_label),
             line: Some(root_pos.row),
@@ -5668,7 +5668,7 @@ impl SCXMLParser {
             .descendants()
             .filter(roxmltree::Node::is_element)
         {
-            let pos = doc.text_pos_at(node.range().start);
+            let pos = doc.place_at(node.range().start);
             let id = node.id().get_usize();
             if let Some(rank) = inherited.order.get(&(pos.row, pos.col)) {
                 self.document_order_by_node.insert(id, *rank);
@@ -7849,7 +7849,7 @@ impl SCXMLParser {
                 let synth_name = synthesised_child_name(&model.name, &field_suffix);
                 // Placed where the name the library does not hold begins: the
                 // `src` value (SCE_ERROR_CONTRACT.md §2.2).
-                let at = elem.document().text_pos_at(
+                let at = elem.document().place_at(
                     elem.attribute_node("src")
                         .map_or(elem.range().start, |attribute| {
                             attribute.range_value().start
@@ -8937,7 +8937,7 @@ impl SCXMLParser {
                     },
                 )
             })?;
-            let pos = child.document().text_pos_at(child.range().start);
+            let pos = child.document().place_at(child.range().start);
             let source_location = Some(SourceLocation {
                 file: artifact_label(source_name),
                 line: Some(pos.row),
@@ -9733,7 +9733,7 @@ fn document_positions(
 ) -> Option<crate::model::DocumentPositions> {
     type Position = (u32, u32);
     let start = |node: &roxmltree::Node| -> Position {
-        let pos = node.document().text_pos_at(node.range().start);
+        let pos = node.document().place_at(node.range().start);
         (pos.row, pos.col)
     };
     let written = crate::nesting::document(source).ok()?;
@@ -11552,7 +11552,7 @@ impl ChildReference {
                 actual: token.on_one_row().map(str::to_string),
             },
             None => {
-                let at = elem.document().text_pos_at(elem.range().start);
+                let at = elem.document().place_at(elem.range().start);
                 Self {
                     location: crate::forge::error::SourceLocation {
                         file: source_name.to_string(),

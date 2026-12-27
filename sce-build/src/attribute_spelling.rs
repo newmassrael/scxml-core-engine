@@ -56,6 +56,7 @@
 //! instruction contributes nothing. Every question above is then answered
 //! for a body exactly as for an attribute.
 
+use crate::rows::Placed as _;
 use std::ops::Range;
 
 /// An attribute value — or an element's character data — as written, and
@@ -179,7 +180,7 @@ impl AttributeSpelling {
         crate::sce_attr::note(node, &attribute);
         let document = node.document();
         let range = attribute.range_value();
-        let at = document.text_pos_at(range.start);
+        let at = document.place_at(range.start);
         Some(Self {
             row: at.row,
             col: at.col,
@@ -207,7 +208,7 @@ impl AttributeSpelling {
         let start = node.first_child()?.range().start;
         let element = &input[node.range()];
         let end = node.range().start + element.rfind("</")?;
-        let at = document.text_pos_at(start);
+        let at = document.place_at(start);
         let spelling = Self {
             row: at.row,
             col: at.col,

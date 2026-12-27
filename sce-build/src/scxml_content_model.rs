@@ -69,6 +69,7 @@
 //!   inline child machine its own parse judges, an inline forge kind its own
 //!   reader judges), not structure.
 
+use crate::rows::Placed as _;
 use std::sync::LazyLock;
 
 use roxmltree::Node;
@@ -427,7 +428,7 @@ fn record<'a, 'input>(
 ) -> OutsideContentModel {
     let at = child.unwrap_or(parent);
     let (written, start) = tag_as_written(at);
-    let pos = at.document().text_pos_at(start);
+    let pos = at.document().place_at(start);
     OutsideContentModel {
         parent: tag_as_written(parent).0.to_string(),
         child: child.map(|_| written.to_string()),

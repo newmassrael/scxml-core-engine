@@ -44,6 +44,7 @@
 //!   value as written (an XML datamodel's tree, an inline child machine that
 //!   its own parse judges), so nothing under one is read here.
 
+use crate::rows::Placed as _;
 use roxmltree::Node;
 
 use crate::forge::error::{ForgeError, Located, ValidationError};
@@ -181,7 +182,7 @@ fn collect(node: &Node, out: &mut Vec<NotAnScxmlAttribute>) {
                 if takes.contains(&attribute.name()) {
                     continue;
                 }
-                let at = node.document().text_pos_at(attribute.range().start);
+                let at = node.document().place_at(attribute.range().start);
                 out.push(NotAnScxmlAttribute {
                     element: name.to_string(),
                     attribute: attribute.name().to_string(),

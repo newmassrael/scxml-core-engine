@@ -66,19 +66,44 @@ pub(crate) fn too_deep(subject: &str) -> String {
     format!("{subject} more than {DEEPEST} levels deep, which is the most the generator reads")
 }
 
+/// A document read through [`document`], and the table its rows are asked of
+/// ([`crate::rows`]), kept as long as it is.
+pub struct Read<'text> {
+    document: roxmltree::Document<'text>,
+    _rows: crate::rows::Kept,
+}
+
+impl<'text> std::ops::Deref for Read<'text> {
+    type Target = roxmltree::Document<'text>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.document
+    }
+}
+
+impl std::fmt::Debug for Read<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.document.fmt(f)
+    }
+}
+
 /// The document `text` writes, held to [`DEEPEST`] levels of elements. Every
 /// reader of an XML text of the generator reads it through here.
-pub fn document(text: &str) -> Result<roxmltree::Document<'_>, Refused> {
+pub fn document(text: &str) -> Result<Read<'_>, Refused> {
     shallow(text)?;
     // The one call of the reader: it is given what is known to be shallow.
-    roxmltree::Document::parse(text).map_err(Refused::Malformed)
+    let document = roxmltree::Document::parse(text).map_err(Refused::Malformed)?;
+    Ok(Read {
+        document,
+        _rows: crate::rows::Kept::of(text),
+    })
 }
 
 /// Holds `text` to [`DEEPEST`] levels of elements and reads it no further, for
 /// what hands it to another reader first, the schema's or the preprocessors'.
 pub fn shallow(text: &str) -> Result<(), Refused> {
     match first_too_deep(text) {
-        Some(at) => Err(Refused::TooDeep(position(text, at))),
+        Some(at) => Err(Refused::TooDeep(crate::rows::Table::of(text).at(at))),
         None => Ok(()),
     }
 }
@@ -132,18 +157,6 @@ fn end_of_tag(text: &str, from: usize) -> usize {
         }
     }
     text.len()
-}
-
-/// The row and the column of the byte `at`, counted as the reader counts them.
-fn position(text: &str, at: usize) -> roxmltree::TextPos {
-    let before = &text[..at];
-    let line = before.rfind('\n').map_or(0, |end| end + 1);
-    let row = 1 + before.matches('\n').count();
-    let col = 1 + before[line..].chars().count();
-    roxmltree::TextPos::new(
-        u32::try_from(row).unwrap_or(u32::MAX),
-        u32::try_from(col).unwrap_or(u32::MAX),
-    )
 }
 
 /// How deep a reader stands in its text, and how deep what it has built of it

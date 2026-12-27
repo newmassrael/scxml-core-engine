@@ -20,7 +20,7 @@ namespace SCE::parsing {
 namespace {
 
 // Build the line-start byte-offset table for `text`. Mirrors Rust
-// `build_line_starts`. Returns a vector whose length equals
+// `rows::Table::of`. Returns a vector whose length equals
 // `1 + newline_count`. Element 0 is always 0 (start of line 1);
 // each subsequent element is the byte offset *immediately after* a
 // newline. A trailing newline therefore produces a valid (empty)
@@ -59,7 +59,7 @@ size_t line_index_for(const std::vector<size_t> &line_starts, size_t value) {
 
 // Translate a byte offset into 1-based (row, col) within `text`
 // using the precomputed `line_starts` table. Column counts Unicode
-// scalar values rather than bytes — mirrors Rust `offset_to_rowcol`.
+// scalar values rather than bytes — mirrors Rust `rows::Table::at`.
 //
 // UTF-8 continuation bytes are the 10xxxxxx range (0x80..0xBF);
 // counting bytes that are NOT continuation bytes yields the
@@ -200,7 +200,7 @@ const PositionMap::Entry &PositionMap::entry_for(size_t offset) const {
 size_t rowcol_to_offset(std::string_view expanded_text, uint32_t row, uint32_t col) {
     // 1-based → 0-based; saturating on underflow so row=0 / col=0
     // (which roxmltree never emits but defensive callers might)
-    // map to the document start. Mirrors Rust `rowcol_to_offset`.
+    // map to the document start. Mirrors Rust `PositionMap::offset_of`.
     const size_t row0 = row > 0 ? static_cast<size_t>(row - 1) : 0;
     const size_t col0 = col > 0 ? static_cast<size_t>(col - 1) : 0;
     const std::vector<size_t> line_starts = build_line_starts(expanded_text);

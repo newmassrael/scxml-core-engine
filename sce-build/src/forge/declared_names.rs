@@ -47,6 +47,7 @@
 //! the declarations in [`SCOPES`] are compared, and a declaration that is not
 //! listed there is not known to be safe, only not measured.
 
+use crate::rows::Placed as _;
 use std::collections::HashMap;
 
 use crate::forge::error::{ForgeError, Located, ValidationError};
@@ -541,7 +542,7 @@ pub fn reject_colliding(
                             Some(earlier) if earlier.value != value => {
                                 let spellings = shared_spellings(earlier, value, slot_index);
                                 let document = node.document();
-                                let pos = document.text_pos_at(attribute.range_value().start);
+                                let pos = document.place_at(attribute.range_value().start);
                                 let written =
                                     document.input_text()[attribute.range_value()].to_string();
                                 let other_slot = &SCOPES[earlier.scope].slots[earlier.slot];

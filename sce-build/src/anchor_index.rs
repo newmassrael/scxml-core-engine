@@ -70,6 +70,7 @@
 
 use crate::forge::error::SourceLocation;
 use crate::provenance::SpecProvenance;
+use crate::rows::Placed as _;
 
 /// A row/column position in the expanded document, ordered the way a
 /// reader scans: by row, then by column within the row.
@@ -155,8 +156,8 @@ impl AnchorIndex {
                 _ => continue,
             };
             let range = node.range();
-            let start = doc.text_pos_at(range.start);
-            let end = doc.text_pos_at(range.end);
+            let start = doc.place_at(range.start);
+            let end = doc.place_at(range.end);
             regions.push(AnchoredRegion {
                 start: (start.row, start.col),
                 end: (end.row, end.col),

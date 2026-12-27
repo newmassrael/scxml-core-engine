@@ -153,6 +153,7 @@
 //! document binds is held to it too (`forge::static_datamodel`).
 
 use crate::forge::error::{ForgeError, Located, ValidationError};
+use crate::rows::Placed as _;
 
 /// The grammar one attribute is held to — W3C's, or SCE's for a name the
 /// generated code spells verbatim.
@@ -1333,7 +1334,7 @@ pub fn reject_malformed(
                 continue;
             };
             let document = node.document();
-            let pos = document.text_pos_at(attribute.range_value().start);
+            let pos = document.place_at(attribute.range_value().start);
             let element = spelled_tag(&node);
             let attr = attribute.name().to_string();
             // As the document spells it, which is what a consumer finds on

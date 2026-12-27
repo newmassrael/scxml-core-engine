@@ -40,6 +40,7 @@
 //! is of format 4. A state of format 1, which spells an enum by the alias it was
 //! imported under, is not migrated, and is judged as it always was.
 
+use crate::rows::Placed as _;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -305,7 +306,7 @@ fn required(
 
 /// Where `node` is written.
 fn location_of(node: &roxmltree::Node, diag_label: &str) -> SourceLocation {
-    let pos = node.document().text_pos_at(node.range().start);
+    let pos = node.document().place_at(node.range().start);
     SourceLocation {
         file: crate::parser::artifact_label(diag_label),
         line: Some(pos.row),

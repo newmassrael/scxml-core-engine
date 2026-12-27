@@ -41,6 +41,7 @@
 //   stream (RFC §6.2).
 
 use crate::position_map::{Origin, PositionMap};
+use crate::rows::Placed as _;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -904,11 +905,11 @@ pub fn is_sce_use_element(node: &roxmltree::Node) -> bool {
 }
 
 /// Convert a byte offset into a 1-based (row, col) pair via
-/// [`roxmltree::Document::text_pos_at`]. Used to tag the offending
+/// [`crate::rows::Placed::place_at`]. Used to tag the offending
 /// `<sce:use>` node with a position the diagnostic pipeline can
 /// surface.
 fn doc_loc(doc: &roxmltree::Document, offset: usize) -> TemplateLocation {
-    let pos = doc.text_pos_at(offset);
+    let pos = doc.place_at(offset);
     TemplateLocation {
         row: pos.row,
         col: pos.col,

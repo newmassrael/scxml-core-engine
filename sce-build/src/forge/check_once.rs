@@ -41,6 +41,7 @@
 
 use crate::document_source::DocumentLabel;
 use crate::forge::algorithm_types::AlgorithmTypes;
+use crate::rows::Placed as _;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -1709,7 +1710,7 @@ impl<'p> Generic<'p> {
                     }
                 }
                 Value::Imported(value) => {
-                    let position = node.document().text_pos_at(node.range().start);
+                    let position = node.document().place_at(node.range().start);
                     residual.push(Residual {
                         line: Some(position.row),
                         col: Some(position.col),

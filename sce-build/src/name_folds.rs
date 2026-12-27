@@ -49,6 +49,7 @@
 //! ([`crate::model::invoke_identifier`], which escapes instead of refusing)
 //! and a forge document's declarations ([`crate::forge::declared_names`]).
 
+use crate::rows::Placed as _;
 use std::collections::{BTreeMap, HashMap};
 
 use crate::forge::declared_names::{Ns, Row};
@@ -358,7 +359,7 @@ pub fn reject_folded(
                     continue;
                 };
                 let document = node.document();
-                let pos = document.text_pos_at(attribute.range_value().start);
+                let pos = document.place_at(attribute.range_value().start);
                 return Err(Located::new(
                     ValidationError::FoldedCodeIdentifier {
                         element: crate::scxml_identifier::spelled_tag(&node),

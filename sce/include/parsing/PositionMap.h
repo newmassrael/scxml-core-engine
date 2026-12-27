@@ -141,7 +141,7 @@ private:
 // as a free function (not a method on PositionMap) because the map
 // does not own the expanded text. Clamps `row` and `col` so
 // diagnostics at or past EOF still translate to a valid offset
-// rather than asserting. Mirrors Rust `rowcol_to_offset`.
+// rather than asserting. Mirrors Rust `PositionMap::offset_of`.
 size_t rowcol_to_offset(std::string_view expanded_text, uint32_t row, uint32_t col);
 
 }  // namespace SCE::parsing

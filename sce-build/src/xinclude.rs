@@ -52,6 +52,7 @@
 // machine-readable location.
 
 use crate::position_map::{Origin, PositionMap};
+use crate::rows::Placed as _;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
@@ -607,7 +608,7 @@ fn written_name(element: &str) -> &str {
 /// roxmltree's TextPos. Used to tag the offending `<xi:include>`
 /// node with a position the diagnostic pipeline can surface.
 fn doc_loc(doc: &roxmltree::Document, offset: usize) -> XIncludeLocation {
-    let pos = doc.text_pos_at(offset);
+    let pos = doc.place_at(offset);
     XIncludeLocation {
         row: pos.row,
         col: pos.col,
