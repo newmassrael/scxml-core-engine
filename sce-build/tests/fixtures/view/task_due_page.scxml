@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A page of the tasks of one project a viewer may read (docs/adr/0194, D4). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="task_due_page"
+       sce:event-name="board.task_due_page">
+  <sce:import kind="event-schema" src="task_due.scxml" as="TaskDue"/>
+  <sce:import kind="event-schema" src="task_due_after.scxml" as="TaskDueAfter"/>
+  <datamodel>
+    <data id="rows" sce:type="list&lt;record:TaskDue&gt;[task_page=4]" sce:direction="in"/>
+    <data id="total" sce:type="uint32" sce:direction="in"/>
+    <data id="next" sce:type="optional&lt;record:TaskDueAfter&gt;" sce:direction="in"/>
+  </datamodel>
+</scxml>

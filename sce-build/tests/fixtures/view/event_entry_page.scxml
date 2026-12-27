@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A page of the log of one resource (docs/adr/0194, D4). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="event_entry_page"
+       sce:event-name="audit.event_entry_page">
+  <sce:import kind="event-schema" src="event_entry.scxml" as="EventEntry"/>
+  <sce:import kind="event-schema" src="event_entry_after.scxml" as="EventEntryAfter"/>
+  <datamodel>
+    <data id="rows" sce:type="list&lt;record:EventEntry&gt;[log_page=100]" sce:direction="in"/>
+    <data id="total" sce:type="uint32" sce:direction="in"/>
+    <data id="next" sce:type="optional&lt;record:EventEntryAfter&gt;" sce:direction="in"/>
+  </datamodel>
+</scxml>

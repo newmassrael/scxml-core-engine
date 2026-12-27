@@ -1,7 +1,7 @@
 # ADR 0194 — A view is read by pages sought in its total order, and its parameters are values a read supplies that key the arrangement it keeps
 
 - Status: Accepted (2026-12-05), under the owner's standing order to decide: the most long-term correct, textbook
-  structure, cost ignored, decided rather than asked. Steps 2 and 3 of "Order of work" are built;
+  structure, cost ignored, decided rather than asked. Steps 2, 3 and 5 of "Order of work" are built;
   "Decided while building" records what they decided.
 - Date: 2026-12-05
 - Written under the owner's scope rule of 2026-11-22: built on the backend a consumer needs, Rust; the contract is
@@ -435,7 +435,7 @@ Each step lands with a test that fails without it.
    `by`.
 4. The model's page (D9), with ADR 0151 step 4.
 5. On Rust, after ADR 0151 step 5: the arrangement as an ordered, counted index with its T2 contracts, and the read:
-   `backends/rust/forge-conformance/tests/forge_view.rs`, `a_page_read_costs_its_rows_not_the_tables` (the
+   `backends/rust/forge-conformance/tests/forge_view_pages.rs`, `a_page_read_costs_its_rows_not_the_tables` (the
    `ViewWork` of one read equal with 10 000 and with 20 000 rows of other bindings) and
    `a_maintained_page_equals_its_reference_after_every_change`.
 6. The machine, after ADR 0151 step 6: `.page`, `view_<name>` with its arguments, `readable:`, `read_hold_ms`, and
@@ -577,9 +577,19 @@ Step 5, on Rust (2026-12-27):
 17. **What a change gives.** A view without parameters has its first page as its value (D4), and the arrangement gives
     the change of the first rows of each viewer, as a cut does. One with parameters has no value a subscription or
     another view reads (D10), and it gives the change of its rows.
-18. **An optional column takes no seek bound**, and needs no rule here: the expression language orders no value that may
-    be absent (ADR 0055), so the conjunct is refused before D2 reads it. A seek bound's rows are then one run whatever
-    place an order gives its absent values.
+18. **An optional column takes no seek bound** (`view/parameter-not-keyed`). The expression language orders no value
+    that may be absent (ADR 0055), and a seek bound means the conjunct it is written as; the build takes that conjunct
+    out of the `<sce:where>` before the language judges it, so D2's reader refuses it itself. A seek bound's rows are
+    then one run whatever place an order gives its absent values. An optional column may still be ordered by, and
+    looked up.
+19. **A seek behind a column a lookup fixes.** An order may name a lookup's own column before the seek column (item 4 of
+    the review). The bound is then sought at the values the lookups give those columns, which every row of the binding
+    holds, so the rows it admits are still one run.
+20. **A read of a page changes nothing.** `page` borrows the circuit and adds its work to a `ViewWork` the reader
+    gives, so a guard, or a host between two macrosteps, reads one from a machine it only observes (D6), and the work
+    of a read is told apart from the work of the changes, which the circuit counts.
+21. **A machine holds a paged view with no parameter by its first page**, as it holds a view cut at its bound, and
+    refuses one that declares a parameter by its name until D6's read of a page is built (step 6).
 
 ## Sources
 

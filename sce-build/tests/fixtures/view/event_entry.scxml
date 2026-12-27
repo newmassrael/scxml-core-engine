@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A row of the log of one resource (docs/adr/0194, D4): the resource, when the event happened, the event, and its name. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="event_entry"
+       sce:event-name="audit.event_entry">
+  <datamodel>
+    <data id="resource" sce:type="string[36]" sce:direction="in"/>
+    <data id="at" sce:type="uint64" sce:direction="in"/>
+    <data id="id" sce:type="string[36]" sce:direction="in"/>
+    <data id="name" sce:type="string[64]" sce:direction="in"/>
+  </datamodel>
+</scxml>

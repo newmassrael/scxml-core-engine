@@ -1158,6 +1158,19 @@ impl Build<'_> {
                 line,
             ));
         }
+        // A seek bound stands for the conjunct it is written as, and no expression
+        // orders a value that may be absent: the place an order gives an absent
+        // value would decide whether the bound takes it.
+        if seek.is_some() && matches!(column_ty, ValueType::Optional { .. }) {
+            return Err(self.not_keyed(
+                name,
+                format!(
+                    "stands in `{text}`, and `{path}` is a {column_ty}: a value that may be \
+                     absent has no order, so no seek bound"
+                ),
+                line,
+            ));
+        }
         let judged = self.judge(&scope, &path, Expected::Hint(InferredType::Unknown), line)?;
         let used = format!("the parameter '{name}' is compared with it");
         self.compared(&judged, &path, &used, line)?;

@@ -6,8 +6,9 @@
 //! maintains it, over the operators of `sce_forge_runtime::view_maintenance`,
 //! from the plan its compile carries; a view with a viewer as the circuit
 //! lifted over its viewers, and a document of relations as a unit of its own
-//! (D5, D6); a route that compiles the document alone and so has no plan is
-//! refused by name. What the circuit computes is held to the reference
+//! (D5, D6); a view read by pages as a circuit that keeps its rows in an
+//! arrangement a page is sought in (docs/adr/0194, D5); a route that compiles the
+//! document alone and so has no plan is refused by name. What the circuit computes is held to the reference
 //! evaluator by the forge conformance crate
 //! (`backends/rust/forge-conformance/tests/forge_view.rs`).
 
@@ -181,6 +182,71 @@ fn rust_prints_the_unit_of_a_document_of_relations() {
             "-> vm::PairChanges {",
             "self.relations.apply(removed, added, &mut self.work)",
             "pub fn relations(&self) -> &vm::Relations {",
+        ],
+    );
+}
+
+/// A view read by pages with a lookup and a seek bound (docs/adr/0194, D2 to D5):
+/// its rows of every resource stand in one arrangement in place of a cut, the values
+/// of a read are a struct of its own, and the unit has a page and no value.
+#[test]
+fn rust_prints_the_arrangement_of_a_view_read_by_pages() {
+    let unit = rust_unit("resource_events.scxml");
+    assert_holds(
+        &unit,
+        &[
+            "vm::Arrangement::new(1, usize::MAX)",
+            "pub struct ResourceEventsParams<SceStorage: ::sce_forge_runtime::portable::ListStorage> {",
+            "pub until: u64,",
+            "pub fn page<SceStorage: ::sce_forge_runtime::portable::ListStorage>(&self, params: &ResourceEventsParams<SceStorage>, after: Option<&super::event_after::EventAfterPayload::<SceStorage>>, limit: u32, work: &mut vm::ViewWork) -> super::event_page::EventPagePayload::<SceStorage> {",
+            ".min(100);",
+            "asked.seek(vm::SeekOp::Le, [], vm::Term::new(",
+            "total: vm::count(shown.total)",
+        ],
+    );
+    assert!(!unit.contains("vm::Cut"), "{unit}");
+    assert!(!unit.contains("ResourceEventsValue"), "{unit}");
+    assert!(!unit.contains("pub fn value"), "{unit}");
+
+    // The order names the column of the lookup first, so the seek bound stands
+    // behind the value the lookup gives it.
+    let unit = rust_unit("resource_log.scxml");
+    assert!(
+        !unit.contains("vm::SeekOp::Le, [],"),
+        "the seek column stands behind the resource:\n{unit}"
+    );
+}
+
+/// A view read by pages with no parameter has its first page as its value, so its
+/// circuit gives the change of that page's rows.
+#[test]
+fn rust_reads_the_first_page_as_the_value_of_a_view_with_no_parameter() {
+    let unit = rust_unit("latest_events.scxml");
+    assert_holds(
+        &unit,
+        &[
+            "vm::Arrangement::new(0, 100)",
+            "pub struct LatestEventsValue<",
+            "vm::Asked::first([], 100)",
+            "pub fn page<",
+        ],
+    );
+    assert!(!unit.contains("LatestEventsParams"), "{unit}");
+}
+
+/// A view with a viewer: a read names its viewer beside the values it supplies, and
+/// the viewer is the first thing a page is sought by.
+#[test]
+fn rust_seeks_a_page_of_a_viewer_by_the_viewer_first() {
+    let unit = rust_unit("project_tasks.scxml");
+    assert_holds(
+        &unit,
+        &[
+            "vm::Arrangement::new(2, usize::MAX)",
+            "pub struct ProjectTasksParams {",
+            "(&self, viewer: &Atom, params: &ProjectTasksParams, after: Option<&super::task_due_after::TaskDueAfterPayload>, limit: u32, work: &mut vm::ViewWork)",
+            "vm::Asked::first([vm::Term::new(viewer.clone(), false, ",
+            "vm::SeekOp::Ge",
         ],
     );
 }

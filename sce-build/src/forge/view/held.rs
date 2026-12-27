@@ -684,8 +684,9 @@ pub(crate) fn site_named(block: &ContentBlock<'_>) -> String {
 /// Refuse `model` on `lane` where it holds a view the lane does not keep: a
 /// view with a viewer on every lane, whose value is published to each viewer
 /// kept (D9) and whose viewers are persons (docs/adr/0116); a view on any lane
-/// but Rust's, the one that prints a view's circuit (D11); and a view the build
-/// did not resolve, read without its imports.
+/// but Rust's, the one that prints a view's circuit (D11); a view that declares
+/// parameters, whose pages a machine does not read yet (docs/adr/0194, D6); and
+/// a view the build did not resolve, read without its imports.
 pub fn refuse_unkept(model: &SCXMLModel, lane: HostLane) -> Result<(), GenerateError> {
     model.views.iter().try_for_each(|held| unkept(held, lane))
 }
@@ -707,6 +708,17 @@ fn unkept(held: &HeldView, lane: HostLane) -> Result<(), GenerateError> {
             view: view.document.clone(),
             language: lane.wire_name().to_string(),
         });
+    }
+    if view.parameters {
+        return Err(GenerateError::unsupported_at(
+            format!(
+                "{construct}: the view '{}' declares parameters, so its value is a page of the \
+                 rows of the values a read supplies, and a machine reads no page yet \
+                 (docs/adr/0194, D6)",
+                view.document
+            ),
+            held.source_location.clone(),
+        ));
     }
     if !view.viewer {
         return Ok(());

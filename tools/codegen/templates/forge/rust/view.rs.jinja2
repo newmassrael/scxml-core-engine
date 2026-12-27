@@ -15,6 +15,7 @@
 use ::sce_forge_runtime::view_maintenance as vm;
 use vm::Atom;
 
+{% if has_value %}
 /// The value of the view `{{ view_name }}` (docs/adr/0151, D2): the first rows of
 /// its result in its total order, at most {{ bound }}, and the count of every row.
 {{ value_derives_attr }}
@@ -25,6 +26,19 @@ pub struct {{ struct_name }}Value<SceStorage: ::sce_forge_runtime::portable::Lis
     pub total: {{ total_type }},
 }
 
+{% endif %}
+{% if page and page.params %}
+/// The values a read of the view `{{ view_name }}` supplies, one for each of its
+/// parameters (docs/adr/0194, D1).
+{{ value_derives_attr }}
+pub struct {{ struct_name }}Params{% if page.generic %}<SceStorage: ::sce_forge_runtime::portable::ListStorage>{% endif %} {
+{% for p in page.params %}
+    /// `{{ p.name }}`.
+    pub {{ p.ident }}: {{ p.ty }},
+{% endfor %}
+}
+
+{% endif %}
 {% if lifted %}
 /// The identity of a viewer of the view `{{ view_name }}`, of the type a
 /// tuple's subject is (docs/adr/0151, D5): what a machine that holds the view
@@ -73,6 +87,20 @@ impl {{ struct_name }} {
 {% endfor %}
     }
 {% endfor %}
+{% if page %}
+
+    /// The page of the rows{% if page.params %} the values `params` select{% endif %}{% if lifted %} `viewer` may read{% endif %}, after the row whose
+    /// seek key is `after`, or the first page: at most `limit` rows and never more
+    /// than {{ bound }}, the count of every row, and the seek key the next page is
+    /// read after where a row follows (docs/adr/0194, D4). It is found by descents
+    /// in the order, so its work, which it adds to `work`, is of its own rows and
+    /// not of the tables. It changes nothing the circuit holds.
+    pub fn page<SceStorage: ::sce_forge_runtime::portable::ListStorage>(&self, {% if lifted %}viewer: &Atom, {% endif %}{% if page.params %}params: &{{ struct_name }}Params{% if page.generic %}<SceStorage>{% endif %}, {% endif %}after: Option<&{{ page.after }}>, limit: u32, work: &mut vm::ViewWork) -> {{ page.record }} {
+{% for line in page.lines %}
+        {{ line }}
+{% endfor %}
+    }
+{% endif %}
 {% if lifted %}
 
     /// The atom of the viewer `viewer`, as `keep`, `release` and `value` take
@@ -80,22 +108,30 @@ impl {{ struct_name }} {
     pub fn viewer_atom(viewer: &{{ viewer_type }}) -> Atom {
         {{ viewer_atom }}
     }
+{% endif %}
+{% if has_value and lifted %}
 
     /// The value of the view for `viewer`, as the tables are now: no row where
     /// it is not kept, or may read none (docs/adr/0151, D9).
     pub fn value<SceStorage: ::sce_forge_runtime::portable::ListStorage>(&self, viewer: &Atom) -> {{ struct_name }}Value<SceStorage> {
+{% if read.first_page %}
+        let shown = {{ read.first_page }};
+{% endif %}
         {{ struct_name }}Value {
-            rows: vm::list_in(self.op{{ cut }}.rows(viewer), |row| {{ result_of_atom }}(&Self::record_of_row(row))),
-            total: vm::count(self.op{{ cut }}.total(viewer)),
+            rows: vm::list_in({{ read.rows }}, |row| {{ result_of_atom }}(&Self::record_of_row(row))),
+            total: vm::count({{ read.total }}),
         }
     }
-{% else %}
+{% elif has_value %}
 
     /// The value of the view, as the tables are now.
     pub fn value<SceStorage: ::sce_forge_runtime::portable::ListStorage>(&self) -> {{ struct_name }}Value<SceStorage> {
+{% if read.first_page %}
+        let shown = {{ read.first_page }};
+{% endif %}
         {{ struct_name }}Value {
-            rows: vm::list_in(self.op{{ cut }}.rows(), |row| {{ result_of_atom }}(&Self::record_of_row(row))),
-            total: vm::count(self.op{{ cut }}.total()),
+            rows: vm::list_in({{ read.rows }}, |row| {{ result_of_atom }}(&Self::record_of_row(row))),
+            total: vm::count({{ read.total }}),
         }
     }
 {% endif %}

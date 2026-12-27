@@ -51,8 +51,16 @@
 //! reads it holds it, and grants and refuses its filters' viewers the objects
 //! the change names.
 //!
+//! A view read by pages (docs/adr/0194) keeps its rows of every binding uncut in
+//! an arrangement, the field of its order, in place of a cut, and its unit
+//! declares `page`, which reads the page after a seek key of the rows the values
+//! of the parameters select, given as a `<V>Params` where the view declares any,
+//! as the record of the document's `<sce:page>`. A view with parameters has no
+//! value but its pages, so its unit declares no `<V>Value` and no `value`; one
+//! without has its first page as its value.
+//!
 //! A route that compiles the document alone, which has no plan, is refused by
-//! name, and so is a view read by pages.
+//! name.
 
 use crate::forge::import_context::ImportContext;
 use crate::forge::lang_ctx::LangCtx;
@@ -64,8 +72,9 @@ use sce_view_reference::expr::{BinaryOp, Expr, LatticeOp, RingOp, ShiftOp, Unary
 use sce_view_reference::Value;
 
 use super::plan::{
-    Accumulator, Operator, OperatorId, PlanAggregate, PlanBody, PlanExpr, PlanNode, PlanOrderKey,
-    PlanTable, PlanVisibility, QueryPlan, RelationsPlan, TableSource, ViewPlan, VIEWER,
+    Accumulator, Operator, OperatorId, ParameterRole, PlanAggregate, PlanBody, PlanExpr, PlanNode,
+    PlanOrderKey, PlanPage, PlanParameter, PlanTable, PlanVisibility, QueryPlan, RelationsPlan,
+    SeekOp, TableSource, ViewPlan, VIEWER,
 };
 use super::{TableRow, TableTyping, Typing};
 
@@ -93,6 +102,10 @@ const OWN_METHODS: &[&str] = &[
     "release",
     "viewer_atom",
 ];
+
+/// The name of the method that reads a page, which no table's method of a view
+/// read by pages may take.
+const PAGE_METHOD: &str = "page";
 
 /// The names of a document of relations' own methods, which its table's
 /// method may not take.
@@ -325,11 +338,6 @@ fn term_code(term: &RewriteTerm) -> String {
 /// The query of `plan`, or why no circuit of it is printed.
 fn query_of(plan: &ViewPlan) -> Result<&QueryPlan, String> {
     match &plan.body {
-        PlanBody::Query(query) if query.page.is_some() => Err(format!(
-            "the view '{}' is read by pages, and the arrangement a page is sought in is not \
-             printed on Rust (docs/adr/0194, D5)",
-            plan.view
-        )),
         PlanBody::Query(query) if query.lifted != plan.viewer.is_some() => Err(format!(
             "the plan of '{}' is lifted where the view has no viewer, or not where it has one \
              (docs/adr/0151, D6)",
@@ -1002,26 +1010,30 @@ impl<'p, 't> Printer<'p, 't> {
     fn order(&mut self, keys: &[PlanOrderKey]) -> Result<String, String> {
         let terms = keys
             .iter()
-            .map(|key| {
-                Ok(format!(
-                    "vm::Term::new({}, {}, {})",
-                    self.atom(&key.expr.tree)?,
-                    key.descending,
-                    key.absent_first
-                ))
-            })
+            .map(|key| Ok(term_of(key, &self.atom(&key.expr.tree)?)))
             .collect::<Result<Vec<_>, String>>()?;
         Ok(format!("vm::SortKey::of([{}])", terms.join(", ")))
     }
 }
 
-/// Whether `node` hands its input's change on as it is: an order, whose cut
-/// keeps it, and a filter of a plan not lifted, which passes every row (D6).
-fn hands_on(node: &PlanNode) -> bool {
-    match node.op {
-        Operator::Order { .. } => true,
-        Operator::Filter { .. } => !node.carries_viewer,
-        _ => false,
+/// The key `key` of an order whose value is the atom `atom`, as the runtime
+/// compares it (D2).
+fn term_of(key: &PlanOrderKey, atom: &str) -> String {
+    format!(
+        "vm::Term::new({atom}, {}, {})",
+        key.descending, key.absent_first
+    )
+}
+
+/// The column of the result the key `key` of an order reads, where it reads one.
+fn column_of(key: &PlanOrderKey) -> Result<&str, String> {
+    match &key.expr.tree {
+        Expr::Name { path } if path.len() == 1 => Ok(&path[0]),
+        _ => Err(format!(
+            "the key `{}` of the order of a view read by pages is no column of its result \
+             (docs/adr/0194, D4)",
+            key.expr.text
+        )),
     }
 }
 
@@ -1258,6 +1270,36 @@ struct Field {
     init: String,
 }
 
+/// How a view's value is read of its state, as its template prints it.
+#[derive(serde::Serialize)]
+struct ValueRead {
+    /// The first page, bound as `shown`, of a view read by pages.
+    first_page: Option<String>,
+    rows: String,
+    total: String,
+}
+
+/// The read of a page, as its template prints it (docs/adr/0194, D4).
+#[derive(serde::Serialize)]
+struct PageRead {
+    /// The parameters, each a field of the struct a read supplies them in.
+    params: Vec<ParamField>,
+    /// Whether that struct holds storage.
+    generic: bool,
+    /// The record a page is, and the one of the seek key it is read after.
+    record: String,
+    after: String,
+    lines: Vec<String>,
+}
+
+/// A parameter of a view, as a field.
+#[derive(serde::Serialize)]
+struct ParamField {
+    name: String,
+    ident: String,
+    ty: String,
+}
+
 /// What a circuit reads under an alias, and holds as a field: the circuit of a
 /// view a table of it reads (D3), or the unit of a document of relations a
 /// filter of it reads (D5).
@@ -1445,6 +1487,42 @@ impl<'a> Circuit<'a> {
             .ok_or_else(|| format!("the table '{name}' is not planned"))
     }
 
+    /// Whether the operator `at` hands its input's change on as it is: an order,
+    /// whose cut keeps it, and a filter of a plan not lifted, which passes every
+    /// row (D6). The order of a view read by pages is the arrangement its plan
+    /// ends at, which keeps its rows (docs/adr/0194, D5).
+    fn hands_on(&self, at: OperatorId) -> bool {
+        let node = &self.query.operators[at];
+        match node.op {
+            Operator::Order { .. } => !self.arranged(at),
+            Operator::Filter { .. } => !node.carries_viewer,
+            _ => false,
+        }
+    }
+
+    /// Whether the operator `at` is the arrangement of a view read by pages.
+    fn arranged(&self, at: OperatorId) -> bool {
+        self.query.page.is_some() && at == self.query.output
+    }
+
+    /// The type of the parameter `parameter`.
+    fn param_type(&self, parameter: &PlanParameter) -> Result<&'a ValueType, String> {
+        self.typing
+            .params
+            .iter()
+            .find(|(name, _)| *name == parameter.name)
+            .map(|(_, ty)| ty)
+            .ok_or_else(|| format!("the parameter '{}' is not typed", parameter.name))
+    }
+
+    /// The parameter whose lookup's column the column `name` carries
+    /// (docs/adr/0194, D3).
+    fn carried_by(&self, name: &str) -> Option<&'a PlanParameter> {
+        self.query.parameters.iter().find(
+            |parameter| matches!(&parameter.role, ParameterRole::Lookup { carried } if carried == name),
+        )
+    }
+
     /// Whether the plan is lifted over its viewers (D6).
     fn lifted(&self) -> bool {
         self.query.lifted
@@ -1561,7 +1639,8 @@ impl<'a> Circuit<'a> {
 
     /// How the rows of `node` are named: the viewer first where they carry it
     /// (D6), then by alias where every other column is a part of an alias, and
-    /// by the result's fields after a projection.
+    /// by the result's fields, after the columns its lookups carry, after a
+    /// projection.
     fn shape(&self, node: &PlanNode) -> Result<Shape<'a>, String> {
         let viewer = node.carries_viewer;
         let own = if viewer {
@@ -1582,6 +1661,10 @@ impl<'a> Circuit<'a> {
             let columns = own
                 .iter()
                 .map(|column| {
+                    if let Some(parameter) = self.carried_by(&column.name) {
+                        let ty = self.param_type(parameter)?;
+                        return Ok((column.name.clone(), Typed::Value(ty, &self.typing.types)));
+                    }
                     result
                         .fields
                         .iter()
@@ -1715,6 +1798,9 @@ impl<'a> Circuit<'a> {
             }
         }
         let mut seen: BTreeSet<&str> = OWN_METHODS.iter().copied().collect();
+        if self.query.page.is_some() {
+            seen.insert(PAGE_METHOD);
+        }
         for (signature, _) in &out {
             if language_words::RUST_KEYWORDS.contains(&signature.name.as_str()) {
                 return Err(format!(
@@ -2193,13 +2279,13 @@ impl<'a> Circuit<'a> {
             // A filter of a view with no viewer passes every row (D6), and an
             // order is the cut's to keep: each hands its input's change on.
             if let Operator::Filter { input, .. } | Operator::Order { input, .. } = &node.op {
-                if hands_on(node) {
+                if self.hands_on(at) {
                     flow.holder[at] = flow.holder[*input];
                 }
             }
         }
         for (at, node) in operators.iter().enumerate() {
-            if !affected[at] || starts.contains(&at) || hands_on(node) {
+            if !affected[at] || starts.contains(&at) || self.hands_on(at) {
                 continue;
             }
             for input in node.op.inputs() {
@@ -2217,8 +2303,12 @@ impl<'a> Circuit<'a> {
                 continue;
             }
             match &node.op {
-                Operator::Scan { .. } | Operator::Order { .. } => {}
-                Operator::Filter { .. } if hands_on(node) => {}
+                Operator::Scan { .. } => {}
+                Operator::Order { .. } if self.hands_on(at) => {}
+                Operator::Order { input, by } => {
+                    lines.push(self.kept_in_order(at, by, &flow.take(*input))?);
+                }
+                Operator::Filter { .. } if self.hands_on(at) => {}
                 // D6: the rows of the table go to the viewers kept that may
                 // read them, each carrying its viewer.
                 Operator::Filter { input, .. } => {
@@ -2425,15 +2515,7 @@ impl<'a> Circuit<'a> {
                     let Operator::Order { by, .. } = &operators[*input].op else {
                         return Err(format!("the cut {at} is of no order"));
                     };
-                    let shape = self.shape(node)?;
-                    let mut printer = Printer::new(&shape);
-                    let order = printer.order(by)?;
-                    lines.push(format!(
-                        "let d{at} = self.op{at}.apply({}, {}, {}, &mut self.work);",
-                        flow.take(*input),
-                        printer.closure(&order),
-                        self.key(at)?
-                    ));
+                    lines.push(self.kept_in_order(at, by, &flow.take(*input))?);
                 }
             }
         }
@@ -2442,6 +2524,24 @@ impl<'a> Circuit<'a> {
         } else {
             "vm::Updates::new()".to_string()
         })
+    }
+
+    /// The line that gives the change `input` to the operator `at`, which keeps
+    /// its rows in the order `by`: a cut, or an arrangement.
+    fn kept_in_order(
+        &self,
+        at: OperatorId,
+        by: &[PlanOrderKey],
+        input: &str,
+    ) -> Result<String, String> {
+        let shape = self.shape(&self.query.operators[at])?;
+        let mut printer = Printer::new(&shape);
+        let order = printer.order(by)?;
+        Ok(format!(
+            "let d{at} = self.op{at}.apply({input}, {}, {}, &mut self.work);",
+            printer.closure(&order),
+            self.key(at)?
+        ))
     }
 
     /// The fields of the circuit: the state of each join, group and cut, by
@@ -2469,6 +2569,21 @@ impl<'a> Circuit<'a> {
                     ("vm::Cuts", format!("vm::Cuts::new({})", bound.max))
                 }
                 Operator::Cut { bound, .. } => ("vm::Cut", format!("vm::Cut::new({})", bound.max)),
+                // Without parameters its value is its first page, whose change
+                // it gives; with them it gives the change of its rows
+                // (docs/adr/0194, D4).
+                Operator::Order { .. } if self.arranged(at) => {
+                    let fixed = self.query.page.as_ref().map_or(0, |page| page.fixed);
+                    let first = if self.query.parameters.is_empty() {
+                        self.query.result.bound.max.to_string()
+                    } else {
+                        "usize::MAX".to_string()
+                    };
+                    (
+                        "vm::Arrangement",
+                        format!("vm::Arrangement::new({fixed}, {first})"),
+                    )
+                }
                 // The filter of a table of a view of the same viewer holds
                 // nothing: the rows it passes on are that view's (D3).
                 Operator::Filter { table, .. }
@@ -2510,6 +2625,195 @@ impl<'a> Circuit<'a> {
         Ok(fields)
     }
 
+    /// The atom of the value a read supplies of `parameter`.
+    fn param_atom(
+        &self,
+        parameter: &PlanParameter,
+        converters: &mut Converters<'_>,
+    ) -> Result<String, String> {
+        let place = Place::Value(format!(
+            "params.{}",
+            event_schema_field_ident(&parameter.name, Language::Rust)
+        ));
+        converters.atom_expr(self.param_type(parameter)?, &self.typing.types, place, 0)
+    }
+
+    /// The lookup that fixes the column `name` of the result, the projection
+    /// `projection` giving it the lookup's own column (docs/adr/0194, D2).
+    fn fixing(&self, name: &str, projection: OperatorId) -> Option<&'a PlanParameter> {
+        let field = match &self.query.operators[projection].op {
+            Operator::Select { fields, .. } => fields.iter().find(|field| field.name == name),
+            Operator::Group { outputs, .. } => outputs.iter().find_map(|output| match output {
+                PlanAggregate::Field(field) if field.name == name => Some(field),
+                _ => None,
+            }),
+            _ => None,
+        }?;
+        self.query.parameters.iter().find(|parameter| {
+            matches!(parameter.role, ParameterRole::Lookup { .. })
+                && parameter.column.tree == field.expr.tree
+        })
+    }
+
+    /// The read of the page `page` of the rows `projection` gives, kept in the
+    /// order `by` (docs/adr/0194, D4 and D5): a row of them is read by `shape`,
+    /// and its record converted by `row_converter`.
+    fn page(
+        &self,
+        page: &PlanPage,
+        projection: OperatorId,
+        by: &[PlanOrderKey],
+        shape: &Shape<'a>,
+        row_converter: &str,
+        converters: &mut Converters<'_>,
+    ) -> Result<PageRead, String> {
+        let types = &self.typing.types;
+        let (fixed, seek_key) = by.split_at_checked(page.fixed).ok_or_else(|| {
+            format!(
+                "a binding of the view '{}' fixes more keys than its order has",
+                self.plan.view
+            )
+        })?;
+        let mut binding = Vec::with_capacity(fixed.len());
+        for key in fixed {
+            let column = column_of(key)?;
+            let atom = if column == VIEWER {
+                "viewer.clone()".to_string()
+            } else {
+                let parameter = self.carried_by(column).ok_or_else(|| {
+                    format!("the key '{column}' a binding fixes is the column of no lookup")
+                })?;
+                self.param_atom(parameter, converters)?
+            };
+            binding.push(term_of(key, &atom));
+        }
+        let bound = self.query.result.bound.max;
+        let mut lines = vec![
+            format!("let limit = usize::try_from(limit).unwrap_or(usize::MAX).min({bound});"),
+            format!(
+                "let asked = vm::Asked::first([{}], limit);",
+                binding.join(", ")
+            ),
+        ];
+        for parameter in &self.query.parameters {
+            let ParameterRole::Seek { op, seek } = &parameter.role else {
+                continue;
+            };
+            let mut before = Vec::new();
+            let mut bounded = None;
+            for key in seek_key {
+                let column = column_of(key)?;
+                if column == seek {
+                    bounded = Some(key);
+                    break;
+                }
+                let lookup = self.fixing(column, projection).ok_or_else(|| {
+                    format!(
+                        "the column '{column}' stands before the seek column '{seek}' in the \
+                         order, and no lookup fixes it (docs/adr/0194, D2)"
+                    )
+                })?;
+                before.push(term_of(key, &self.param_atom(lookup, converters)?));
+            }
+            let key = bounded
+                .ok_or_else(|| format!("the seek column '{seek}' is no key of the order"))?;
+            let op = match op {
+                SeekOp::Lt => "Lt",
+                SeekOp::Le => "Le",
+                SeekOp::Gt => "Gt",
+                SeekOp::Ge => "Ge",
+            };
+            lines.push(format!(
+                "let asked = asked.seek(vm::SeekOp::{op}, [{}], {});",
+                before.join(", "),
+                term_of(key, &self.param_atom(parameter, converters)?)
+            ));
+        }
+        let after = record_in(types, &page.after)?;
+        let record = record_in(types, &page.record)?;
+        let mut terms = Vec::with_capacity(seek_key.len());
+        for key in seek_key {
+            let column = column_of(key)?;
+            let (_, ty) = after
+                .fields
+                .iter()
+                .find(|(name, _)| name == column)
+                .ok_or_else(|| format!("the record '{}' declares no '{column}'", after.name))?;
+            let place = Place::Value(format!(
+                "after.{}",
+                event_schema_field_ident(column, Language::Rust)
+            ));
+            let atom = converters.atom_expr(ty, &after.scope, place, 0)?;
+            terms.push(term_of(key, &atom));
+        }
+        lines.push("let asked = match after {".to_string());
+        lines.push(format!(
+            "    Some(after) => asked.after([{}]),",
+            terms.join(", ")
+        ));
+        lines.push("    None => asked,".to_string());
+        lines.push("};".to_string());
+        lines.push(format!(
+            "let shown = self.op{}.read(&asked);",
+            self.query.output
+        ));
+        let mut printer = Printer::new(shape);
+        let parts = after
+            .fields
+            .iter()
+            .map(|(name, _)| {
+                Ok(format!(
+                    "{}.clone()",
+                    printer.name(std::slice::from_ref(name))?
+                ))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        let next = printer.closure(&format!(
+            "{}(&{})",
+            converters.of_atom(after)?,
+            record_of(&parts)
+        ));
+        lines.push(format!(
+            "let page = {} {{ rows: vm::list_in(shown.rows.iter().copied(), |row| {row_converter}(&Self::record_of_row(row))), total: vm::count(shown.total), next: shown.next().map({next}) }};",
+            rust_payload_path(record, self.options)
+        ));
+        lines.push("*work = work.plus(shown.work);".to_string());
+        lines.push("page".to_string());
+
+        let mut params = Vec::with_capacity(self.typing.params.len());
+        let mut generic = false;
+        for (name, ty) in &self.typing.params {
+            generic |= holds_storage(ty, types);
+            let ident = event_schema_field_ident(name, Language::Rust);
+            if language_words::RUST_KEYWORDS.contains(&ident.as_str()) {
+                return Err(format!(
+                    "the parameter '{name}' is read as the field '{ident}', a word Rust reserves"
+                ));
+            }
+            if let Some(other) = params
+                .iter()
+                .find(|other: &&ParamField| other.ident == ident)
+            {
+                return Err(format!(
+                    "the parameters '{}' and '{name}' are one field '{ident}' on Rust",
+                    other.name
+                ));
+            }
+            params.push(ParamField {
+                name: name.clone(),
+                ident,
+                ty: rust_scope_type(ty, types, self.options)?,
+            });
+        }
+        Ok(PageRead {
+            params,
+            generic,
+            record: rust_record_type(record, self.options),
+            after: rust_record_type(after, self.options),
+            lines,
+        })
+    }
+
     /// Put in `ctx` what the template prints the unit from, and declare in
     /// `converters` the converters it names.
     fn fill(
@@ -2518,12 +2822,14 @@ impl<'a> Circuit<'a> {
         converters: &mut Converters<'_>,
     ) -> Result<(), String> {
         let output = self.query.output;
-        let cut = &self.query.operators[output];
-        let Operator::Cut { bound, .. } = &cut.op else {
-            return Err("the plan's output is not the cut of its order".to_string());
+        let kept = &self.query.operators[output];
+        let bound = match &kept.op {
+            Operator::Cut { bound, .. } => bound,
+            Operator::Order { .. } if self.arranged(output) => &self.query.result.bound,
+            _ => return Err("the plan's output is not the cut of its order".to_string()),
         };
         let result = self.result()?;
-        let shape = self.shape(cut)?;
+        let shape = self.shape(kept)?;
         let Names::Columns(columns) = &shape.names else {
             return Err(
                 "the rows of its result are the rows of its tables, and a result is a \
@@ -2612,7 +2918,43 @@ impl<'a> Circuit<'a> {
             "total_type".into(),
             format!("u{}", self.query.result.total_bits).into(),
         );
-        ctx.insert("cut".into(), output.into());
+        let page = match (&self.query.page, &kept.op) {
+            (Some(page), Operator::Order { input, by }) => {
+                let printed = self.page(page, *input, by, &shape, &result_of_atom, converters)?;
+                json(serde_json::to_value(printed))?
+            }
+            _ => serde_json::Value::Null,
+        };
+        // Where the value is read: the cut of its viewer, or the first page.
+        let read = match (&self.query.page, &kept.op, self.lifted()) {
+            (Some(_), Operator::Order { by, .. }, lifted) => {
+                let binding = by.first().filter(|_| lifted);
+                let binding: Vec<String> = binding
+                    .map(|key| term_of(key, "viewer.clone()"))
+                    .into_iter()
+                    .collect();
+                ValueRead {
+                    first_page: Some(format!(
+                        "self.op{output}.read(&vm::Asked::first([{}], {}))",
+                        binding.join(", "),
+                        bound.max
+                    )),
+                    rows: "shown.rows.iter().copied()".to_string(),
+                    total: "shown.total".to_string(),
+                }
+            }
+            (_, _, lifted) => {
+                let viewer = if lifted { "viewer" } else { "" };
+                ValueRead {
+                    first_page: None,
+                    rows: format!("self.op{output}.rows({viewer})"),
+                    total: format!("self.op{output}.total({viewer})"),
+                }
+            }
+        };
+        ctx.insert("page".into(), page);
+        ctx.insert("has_value".into(), self.query.parameters.is_empty().into());
+        ctx.insert("read".into(), json(serde_json::to_value(read))?);
         ctx.insert("result_of_atom".into(), result_of_atom.into());
         ctx.insert(
             "row_param".into(),

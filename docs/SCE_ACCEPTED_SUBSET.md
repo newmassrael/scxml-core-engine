@@ -888,8 +888,8 @@ every operator after it as the column `_param_<name>` (a group holding it in its
 begins the order and the result's key with those columns after the viewer, and ends the
 plan of a view read by pages at its order, uncut. It refuses a parameter no expression
 names (`view/parameter-unused`); a parameter that stands in no top-level conjunct, in
-two, in a bound of another column than the seek column, or in a document of relations
-(`view/parameter-not-keyed`); a parameter of another type than its column
+two, in a bound of another column than the seek column or of a column that may be
+absent, or in a document of relations (`view/parameter-not-keyed`); a parameter of another type than its column
 (`view/parameter-type-mismatch`); parameters with no page, and a page or an `after`
 record of another shape (`view/page-mismatch`); a page of a view that states no order
 (`view/bound-without-order`); and a view that reads a view with parameters as a table
@@ -898,8 +898,12 @@ deployment, a `subscribable:` value that holds one (`view/parameterized-view-sub
 after `after`, the first `min(limit, bound)` of them, `total` the count of the binding's
 rows and `next` the seek key of the last row read where a row follows it: the reference
 evaluator answers it, and `sce-codegen view eval --param NAME=JSON --after JSON
---page-limit N` prints it. Rust refuses a view read by pages by name
-(`generate/unsupported-feature`) until its arrangement is printed (ADR 0194, D5).
+--page-limit N` prints it. On Rust the circuit of a view read by pages keeps every
+binding's rows in an ordered, counted arrangement and its `page(params, after, limit)`
+reads one by descents in it (ADR 0194, D5), its `value` the first page where the view
+declares no parameter; a machine that holds a view with a parameter is refused by name
+(`generate/unsupported-feature`) until it reads a page (D6). Every other backend refuses
+a view by name (`view/backend-unsupported`).
 
 A `sce-static` statechart holds a view's value in a variable (docs/adr/0151, D9).
 Amended by: ADR 0151 (D8, D9 and D10, steps 6, 7 and 8 of its order of work):

@@ -422,6 +422,44 @@ fn a_parameter_computed_with_is_refused() {
     assert_eq!(code_of(&refusal), DiagnosticCode::ViewParameterNotKeyed);
 }
 
+/// A lookup of a value that may be absent selects the rows of that value or of none
+/// (docs/adr/0194, "Amended on review", 1); a seek bound on one is refused, as
+/// an ordering of one is in every expression. Red if the bound is taken and the place
+/// the order gives an absent value decides whether it holds.
+#[test]
+fn a_seek_bound_on_a_value_that_may_be_absent_is_refused() {
+    let dir = tempfile::tempdir().expect("a directory of the test's own");
+    let written = |name: &str, change: &[(&str, &str)]| {
+        let mut text = std::fs::read_to_string(fixture(name)).expect("the fixture reads");
+        for (from, to) in change {
+            assert_eq!(text.matches(from).count(), 1, "{name} holds {from} once");
+            text = text.replace(from, to);
+        }
+        let path = dir.path().join(name);
+        std::fs::write(&path, &text).expect("the document is written");
+        (text, path)
+    };
+    written(
+        "event.scxml",
+        &[("\"uint64\"", "\"optional&lt;uint64&gt;\"")],
+    );
+    for name in ["event_line.scxml", "event_after.scxml", "event_page.scxml"] {
+        written(name, &[]);
+    }
+    let (text, path) = written(
+        "resource_events.scxml",
+        &[(
+            "name=\"until\" type=\"uint64\"",
+            "name=\"until\" type=\"optional&lt;uint64&gt;\"",
+        )],
+    );
+    let refusal = read_text(&text, &path).expect_err("an absent value has no order");
+    assert_eq!(code_of(&refusal), DiagnosticCode::ViewParameterNotKeyed);
+    let message = refusal.error.to_string();
+    assert!(message.contains("may be absent"), "{message}");
+    assert!(message.contains("`e.row.at <= $until`"), "{message}");
+}
+
 #[test]
 fn a_parameter_of_another_type_than_its_column_is_refused() {
     let (code, refusal) = refused("parameter_type_mismatch.scxml");

@@ -1465,6 +1465,23 @@ const VIEW_DOCUMENTS: &[&str] = &[
     "asset_removed",
     "asset_list",
     "asset_owners",
+    "event",
+    "event_line",
+    "event_after",
+    "event_page",
+    "event_entry",
+    "event_entry_after",
+    "event_entry_page",
+    "name_count",
+    "name_count_after",
+    "name_count_page",
+    "task_due_after",
+    "task_due_page",
+    "resource_events",
+    "resource_log",
+    "resource_names",
+    "latest_events",
+    "project_tasks",
 ];
 
 /// Frames a codec's document gives as its wire oracle in a comment, for a codec

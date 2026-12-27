@@ -70,9 +70,23 @@ const BINDING: &str = r#"    <data id="board" sce:view="FirstDue">
 /// beside the documents it imports, and return `(exit_ok, output, every file the run
 /// wrote under `-o`, joined)`. `out` asks for `-o` to a directory of the run's own.
 fn run(args: &[&str], out: bool, doc: &str) -> (bool, String, String) {
+    run_beside(args, out, doc, &[])
+}
+
+/// [`run`], with the documents `beside`, each a file's name and its text, in place
+/// of those the machine imports under the same name.
+fn run_beside(
+    args: &[&str],
+    out: bool,
+    doc: &str,
+    beside: &[(&str, String)],
+) -> (bool, String, String) {
     let dir = tempdir().expect("tempdir");
     for name in IMPORTED {
         std::fs::copy(fixtures().join(name), dir.path().join(name)).expect("copy an import");
+    }
+    for (name, text) in beside {
+        std::fs::write(dir.path().join(name), text).expect("write an import");
     }
     let path = dir.path().join("held_board.scxml");
     std::fs::write(&path, doc).expect("write the machine");
@@ -318,6 +332,110 @@ fn every_lane_but_rust_refuses_a_view_held_by_name() {
     assert!(
         !ok && out.contains("view/backend-unsupported"),
         "the Interpreter's lowering refuses the view by name:\n{out}"
+    );
+}
+
+/// The view `first_due` read by pages, and the records its page is made of; with a
+/// parameter where `parameter` says so.
+fn paged_first_due(parameter: bool) -> Vec<(&'static str, String)> {
+    let record = |name: &str, fields: &str| {
+        format!(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="{name}" sce:event-name="board.{name}">
+{fields}
+</scxml>"#
+        )
+    };
+    let mut view =
+        std::fs::read_to_string(fixtures().join("first_due.scxml")).expect("the view reads");
+    for (from, to) in [
+        (
+            r#"  <sce:table name="tasks""#,
+            r#"  <sce:import kind="event-schema" src="due_after.scxml" as="DueAfter"/>
+  <sce:import kind="event-schema" src="due_page.scxml" as="DuePage"/>
+  <sce:param name="until" type="uint32"/>
+  <sce:table name="tasks""#,
+        ),
+        (
+            r#"    <sce:select>"#,
+            r#"    <sce:where cond="t.row.due &lt;= $until"/>
+    <sce:select>"#,
+        ),
+        (
+            r#"bound="top=3"/>"#,
+            r#"bound="top=3"/>
+  <sce:page type="record:DuePage" after="record:DueAfter"/>"#,
+        ),
+    ] {
+        assert_eq!(
+            view.matches(from).count(),
+            1,
+            "the view holds `{from}` once"
+        );
+        view = view.replace(from, to);
+    }
+    if !parameter {
+        view = view
+            .replace("  <sce:param name=\"until\" type=\"uint32\"/>\n", "")
+            .replace("    <sce:where cond=\"t.row.due &lt;= $until\"/>\n", "");
+    }
+    vec![
+        ("first_due.scxml", view),
+        (
+            "due_after.scxml",
+            record(
+                "due_after",
+                r#"  <datamodel>
+    <data id="due" sce:type="uint32" sce:direction="in"/>
+    <data id="task" sce:type="uint64" sce:direction="in"/>
+  </datamodel>"#,
+            ),
+        ),
+        (
+            "due_page.scxml",
+            record(
+                "due_page",
+                r#"  <sce:import kind="event-schema" src="held_task_due.scxml" as="TaskDue"/>
+  <sce:import kind="event-schema" src="due_after.scxml" as="DueAfter"/>
+  <datamodel>
+    <data id="rows" sce:type="list&lt;record:TaskDue&gt;[top=3]" sce:direction="in"/>
+    <data id="total" sce:type="uint32" sce:direction="in"/>
+    <data id="next" sce:type="optional&lt;record:DueAfter&gt;" sce:direction="in"/>
+  </datamodel>"#,
+            ),
+        ),
+    ]
+}
+
+/// docs/adr/0194, D4 and D6: a machine holds a view read by pages by its first page,
+/// as it holds a view cut at its bound; one that declares a parameter has a page per
+/// value of it, which a machine does not read yet, and is refused by its name. Red if
+/// the parameter is dropped and the machine told a page of every row.
+#[test]
+fn the_rust_machine_refuses_a_view_held_whose_rows_a_parameter_selects() {
+    let doc = board();
+    let (ok, out, written) = run_beside(
+        &["generate", "-l", "rust"],
+        true,
+        &doc,
+        &paged_first_due(false),
+    );
+    assert!(ok, "the Rust machine holds the first page:\n{out}");
+    assert!(
+        written.contains("self.sce_publish_view_board();"),
+        "{written}"
+    );
+
+    let (ok, out, _) = run_beside(
+        &["check", "-l", "rust"],
+        false,
+        &doc,
+        &paged_first_due(true),
+    );
+    assert!(
+        !ok && out.contains("generate/unsupported-feature")
+            && out.contains("the view 'first_due' declares parameters"),
+        "the parameter is refused by name:\n{out}"
     );
 }
 

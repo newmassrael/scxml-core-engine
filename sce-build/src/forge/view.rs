@@ -76,6 +76,9 @@ pub struct Typing {
     pub tables: Vec<TableTyping>,
     /// The record a row of the result is; `None` for a document of relations.
     pub result: Option<ScopedRecord>,
+    /// The parameters a read supplies, by name, in the order the document
+    /// declares them (docs/adr/0194, D1).
+    pub params: Vec<(String, ValueType)>,
     /// The same of each view the document reads, by the alias it imports it
     /// under, in the order of [`ViewPlan::reads`].
     pub reads: Vec<(String, Typing)>,
@@ -293,6 +296,11 @@ impl Planner {
             types: types.clone(),
             tables,
             result: result.clone(),
+            params: view
+                .params
+                .iter()
+                .map(|param| (param.name.clone(), param.ty.clone()))
+                .collect(),
             reads: read_typings,
         };
         let plan = ViewPlan {

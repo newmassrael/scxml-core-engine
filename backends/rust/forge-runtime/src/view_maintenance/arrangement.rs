@@ -42,17 +42,15 @@ pub enum SeekOp {
 /// A seek bound of a read: the rows whose seek column stands to a value as an
 /// operator says.
 #[derive(Debug, Clone)]
-pub struct Seek {
+struct Seek {
     op: SeekOp,
+    /// The keys of the order after the binding's and before the seek column,
+    /// each fixed by a lookup, so one value of the whole binding.
+    before: Vec<Term>,
     value: Term,
 }
 
 impl Seek {
-    /// The bound `column op value`, `value` a key of the order as the column is.
-    pub fn new(op: SeekOp, value: Term) -> Self {
-        Self { op, value }
-    }
-
     /// Whether the bound says where its rows begin in the order, or where they
     /// end, and whether that end is past the rows of the value itself.
     fn end(&self) -> (Side, Reach) {
@@ -98,14 +96,45 @@ impl Reach {
 }
 
 /// What a read of a page asks (docs/adr/0194, D4): the values of the columns a
-/// binding fixes, the viewer first where the view has one, its seek bounds, the
-/// seek key it is read after, and how many rows it may show.
+/// binding fixes, its seek bounds, the seek key it is read after, and how many
+/// rows it may show.
 #[derive(Debug, Clone)]
 pub struct Asked {
-    pub binding: Vec<Term>,
-    pub seeks: Vec<Seek>,
-    pub after: Option<Vec<Term>>,
-    pub limit: usize,
+    binding: Vec<Term>,
+    seeks: Vec<Seek>,
+    after: Option<Vec<Term>>,
+    limit: usize,
+}
+
+impl Asked {
+    /// The first page of at most `limit` rows of the binding whose columns hold
+    /// the values `binding`, the viewer first where the view has one.
+    pub fn first(binding: impl IntoIterator<Item = Term>, limit: usize) -> Self {
+        Self {
+            binding: binding.into_iter().collect(),
+            seeks: Vec::new(),
+            after: None,
+            limit,
+        }
+    }
+
+    /// Of the rows `column op value` holds of as well, the column the first of the
+    /// order after the binding's and after those of `before`, which lookups fix.
+    pub fn seek(mut self, op: SeekOp, before: impl IntoIterator<Item = Term>, value: Term) -> Self {
+        self.seeks.push(Seek {
+            op,
+            before: before.into_iter().collect(),
+            value,
+        });
+        self
+    }
+
+    /// The page after the row whose seek key is `key`, every key of the order after
+    /// the binding's.
+    pub fn after(mut self, key: impl IntoIterator<Item = Term>) -> Self {
+        self.after = Some(key.into_iter().collect());
+        self
+    }
 }
 
 /// The page a read is answered with: its rows in their order, the count of
@@ -118,6 +147,14 @@ pub struct Shown<'a> {
     pub more: bool,
     /// What the read cost: one row for each descent, and the rows shown.
     pub work: ViewWork,
+}
+
+impl<'a> Shown<'a> {
+    /// The row the next page is read after, the last shown; none where no row
+    /// follows it, and none of a page that shows no row.
+    pub fn next(&self) -> Option<&'a Atom> {
+        self.rows.last().copied().filter(|_| self.more)
+    }
 }
 
 /// The rows of every binding of a view read by pages, in the view's order.
@@ -192,6 +229,7 @@ impl Arrangement {
         let (mut start, mut end): (Option<usize>, Option<usize>) = (None, None);
         for seek in &asked.seeks {
             let mut keys = binding.clone();
+            keys.extend(&seek.before);
             keys.push(&seek.value);
             let (side, reach) = seek.end();
             let at = descend(&keys, reach);
@@ -357,14 +395,15 @@ impl Arrangement {
 
 #[cfg(test)]
 mod tests {
-    use super::{Arrangement, Asked, Seek, SeekOp};
+    use super::{Arrangement, Asked, SeekOp};
     use crate::view_maintenance::{Atom, SortKey, Term, Update, ViewWork};
     use alloc::collections::BTreeMap;
     use alloc::vec;
     use alloc::vec::Vec;
 
     /// An event of a viewer: `[viewer, resource, at, id, name]`, read by its
-    /// viewer and its resource, the newest first, then by its id.
+    /// viewer and its resource, in the order of its resource, which a binding
+    /// fixes, then the newest first, then of its id.
     type Event = [i128; 5];
 
     fn atom(event: Event) -> Atom {
@@ -387,6 +426,7 @@ mod tests {
         let [viewer, resource, at, id, _] = event(row);
         SortKey::of([
             ascending(viewer),
+            ascending(resource),
             ascending(resource),
             newest(at),
             ascending(id),
@@ -479,15 +519,14 @@ mod tests {
             let after =
                 (next(&mut state, 2) == 0).then(|| (next(&mut state, 7), next(&mut state, 9)));
             let limit = next(&mut state, 5) as usize;
-            let shown = arrangement.read(&Asked {
-                binding: vec![ascending(viewer), ascending(resource)],
-                seeks: bounds
-                    .iter()
-                    .map(|&(op, value)| Seek::new(op, newest(value)))
-                    .collect(),
-                after: after.map(|(at, id)| vec![newest(at), ascending(id)]),
-                limit,
-            });
+            let mut asked = Asked::first([ascending(viewer), ascending(resource)], limit);
+            for &(op, value) in &bounds {
+                asked = asked.seek(op, [ascending(resource)], newest(value));
+            }
+            if let Some((at, id)) = after {
+                asked = asked.after([ascending(resource), newest(at), ascending(id)]);
+            }
+            let shown = arrangement.read(&asked);
             let mut binding = of_binding(&rows, viewer, resource);
             binding.retain(|row| bounds.iter().all(|&(op, value)| holds(op, row[2], value)));
             let following: Vec<Event> = binding
@@ -500,6 +539,11 @@ mod tests {
             assert_eq!(read, following[..page], "the rows of a page");
             assert_eq!(shown.total, binding.len(), "the count of its binding");
             assert_eq!(shown.more, page > 0 && page < following.len());
+            assert_eq!(
+                shown.next().map(event),
+                following[..page].last().copied().filter(|_| shown.more),
+                "the row the next page is read after"
+            );
             walked += page;
         }
         assert!(walked > 500, "the pages read {walked} rows");
@@ -514,12 +558,11 @@ mod tests {
                 (0..others).map(|id| change(None, Some([1 + id % 7, id % 5, id, id, 0])));
             let own = (0..30).map(|id| change(None, Some([4, 9, id, id, 0])));
             arrangement.apply(of_others.chain(own).collect(), place, key, &mut work);
-            let shown = arrangement.read(&Asked {
-                binding: vec![ascending(4), ascending(9)],
-                seeks: vec![Seek::new(SeekOp::Le, newest(25))],
-                after: Some(vec![newest(20), ascending(20)]),
-                limit: 5,
-            });
+            let shown = arrangement.read(
+                &Asked::first([ascending(4), ascending(9)], 5)
+                    .seek(SeekOp::Le, [ascending(9)], newest(25))
+                    .after([ascending(9), newest(20), ascending(20)]),
+            );
             assert_eq!((shown.rows.len(), shown.total, shown.more), (5, 26, true));
             let work = shown.work;
             let changed = arrangement.apply(
@@ -624,12 +667,7 @@ mod tests {
             name,
             &mut work,
         );
-        let shown = arrangement.read(&Asked {
-            binding: vec![ascending(1), ascending(1)],
-            seeks: Vec::new(),
-            after: None,
-            limit: 9,
-        });
+        let shown = arrangement.read(&Asked::first([ascending(1), ascending(1)], 9));
         let read: Vec<Event> = shown.rows.iter().map(|row| event(row)).collect();
         assert_eq!(read, [a_there, b_there]);
     }
