@@ -59,10 +59,11 @@ cmake_consumer() {
         || sce_gate_fail "embed consumer smoke build"
 }
 
-# The Bazel channels: the same freshly packaged tree as a Bzlmod module, and the
-# checkout through scripts/sce_repo.bzl, both at the pinned Bazel. Bazel 9
-# removed the native C++ rules, so a BUILD file that does not load them from
-# rules_cc fails here and not in a consumer's build.
+# The Bazel channels of a C and C++ consumer: the same freshly packaged tree as a
+# Bzlmod module, and the checkout through scripts/sce_repo.bzl, both at the pinned
+# Bazel. Bazel 9 removed the native C++ rules, so a BUILD file that does not load them
+# from rules_cc fails here and not in a consumer's build. The channel of a consumer
+# that builds Rust builds the generator too, and is `bazel-trees`'s.
 bazel_consumers() {
     sce_gate_step "Bazel consumers through both channels, the COSE probe on the image's libsodium"
     # The checkout channel's COSE probe (@sce//:sce_host_cose) is built on the
@@ -83,7 +84,7 @@ bazel_consumers() {
     # The smoke ends 3 when no Bazel is on the machine: nothing was measured, which
     # is "could not run", never the tree's failure.
     local bazel_rc=0
-    SCE_BAZEL_SODIUM_PREFIX="$sodium_prefix" bash scripts/smoke_bazel_consumer.sh || bazel_rc=$?
+    SCE_BAZEL_SODIUM_PREFIX="$sodium_prefix" bash scripts/smoke_bazel_consumer.sh cc || bazel_rc=$?
     case "$bazel_rc" in
         0) ;;
         3) sce_gate_cannot_run "no Bazel on this machine (bx installs the pinned one: [platform.linux.tools.bazel] in bx.toml)" ;;

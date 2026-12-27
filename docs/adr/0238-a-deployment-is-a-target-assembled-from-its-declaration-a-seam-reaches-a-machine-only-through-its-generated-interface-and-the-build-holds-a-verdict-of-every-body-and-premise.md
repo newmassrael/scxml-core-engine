@@ -421,6 +421,33 @@ Each step lands with the test that is red without it.
    step 5 gives the Rust lane, and its bodies take no package: an attribute that gives a proof its archives comes with
    the first body that needs one.
 
+## Decided while building step 5 (2026-12-28)
+
+In two landings. The first is the Rust lane, SCE as a module and the consumer the step is accepted by. The second is
+`sce_deployment` over `orchestrate --server` (item 1 of step 7), with the host core's crates as targets.
+
+1. **One crate for each document, and a unit is compiled once.** A generated unit names one it imports as its sibling
+   (`super::dispenser`), which is one crate for a whole set of documents, and D2 asks for a library of each. So a crate
+   gives its unit as a module of its root and re-exports there the modules of every crate it imports: `super` finds the
+   sibling, and the seam's trait is one type in the machine, in the body and in the program. A machine that is edited
+   compiles alone.
+2. **A body names its interface as the judge reads it.** The judge is given the body's sources and the generated unit in
+   one crate, `crate::generated::<seam>`. The build writes that module as a re-export of the interface's crate, so one
+   source is what is proved and what runs, and no `cfg` tells the two apart.
+3. **A library has no visibility to give.** The rules are symbolic macros of the module, whose targets are visible to
+   the macros of the package that defines them and to no BUILD file, the one that calls them included. So the edge D2
+   refuses cannot be written, and no attribute opens it: a program names its machines and bodies to `sce_program`, the
+   one rule that puts them together.
+4. **A generation is given the documents of the libraries it imports.** The list of what a document imports is not
+   written beside it a second time: it is the `imports` its crate needs anyway, and a seam left out of it is a document
+   the generator cannot read. The number of a named bound goes the same way, from the library that states it to those
+   that import it, and two numbers for one bound are refused when the build is analysed.
+5. **What a unit may name is given, not asked.** The runtimes of the lane are three crates, given to every library,
+   where D2 has the plan name them: a plan is asked of a built generator, which this build builds (item 3 of step 4). A unit
+   of a kind that names another crate (a link's, the mesh's) does not compile here, until those are targets.
+6. **The consumer is judged with the generator.** Its build makes the generator first, so `bazel-trees`, which every
+   source of it starts, runs that part of the smoke, and `embed-vendor` the C and C++ ones, given a generator as before.
+
 ## Decided while building step 7 (2026-12-25)
 
 1. **The command is `orchestrate --server`, where D1 wrote `generate`.** A server serves several machines, and

@@ -39,6 +39,10 @@
 # (docs/adr/0237 Q3, monadic): `sce_materialized_tree`, which runs the generator's
 # own `materialize` over the tree's manifest and the files the declaration gives it.
 #
+# A document that imports another names the generation of it (`imports`). The run is
+# then given the documents that generation was given, and the limits it was, so the
+# number of a bound is written once, where the document that names it is generated.
+#
 # A generation's output names are a function of its document's name (`{stem}`, or
 # `{pascal}` where a file is named for the type it holds; docs/adr/0237 Q3,
 # applicative): they are declared before anything runs.
@@ -62,6 +66,14 @@ _PASCAL = "{pascal}"
 
 # The part of an index's line that the name of a module is given as.
 _MODULE = "{module}"
+
+SceGenerationInfo = provider(
+    doc = "What a generation that imports this one's document is given.",
+    fields = {
+        "documents": "A depset of the document and of every file its generation reads.",
+        "limits": "The number of each named bound the document was generated with, by its name.",
+    },
+)
 
 # What every run is given, as `base_environment` of
 # sce-build/crates/commands/src/action/generation.rs gives a run whose generator reads the
@@ -121,6 +133,27 @@ for name in $names; do
 done
 """
 
+def _limits(ctx):
+    """The limits of a generation: its own, and those of the generations it imports, which have to agree."""
+    limits = {}
+    of = {}
+    given = [(ctx.label, ctx.attr.limits)]
+    given += [(target.label, target[SceGenerationInfo].limits) for target in ctx.attr.imports]
+    for label, numbers in given:
+        for bound, number in numbers.items():
+            if limits.get(bound, number) != number:
+                fail("%s: the bound %s is %s in %s and %s in %s" % (
+                    ctx.label,
+                    bound,
+                    limits[bound],
+                    of[bound],
+                    number,
+                    label,
+                ))
+            limits[bound] = number
+            of[bound] = label
+    return limits
+
 def _sce_generation_impl(ctx):
     document = ctx.file.document
     outputs = ctx.outputs.outs
@@ -144,6 +177,13 @@ def _sce_generation_impl(ctx):
             arguments.append(argument.replace(_SOURCE, document.path))
     if _OUTPUT not in arguments:
         fail("%s: a generation is given its output directory as %s" % (ctx.label, _OUTPUT))
+    limits = _limits(ctx)
+    for bound in sorted(limits):
+        arguments += ["--limit", "%s=%s" % (bound, limits[bound])]
+    documents = depset(
+        [document] + ctx.files.inputs,
+        transitive = [target[SceGenerationInfo].documents for target in ctx.attr.imports],
+    )
 
     args = ctx.actions.args()
     args.add(ctx.executable._generator)
@@ -165,7 +205,7 @@ def _sce_generation_impl(ctx):
     ctx.actions.run_shell(
         command = _RUN,
         arguments = [args],
-        inputs = [document] + ctx.files.inputs,
+        inputs = documents,
         tools = [ctx.attr._generator[DefaultInfo].files_to_run] + programs,
         outputs = outputs,
         env = environment,
@@ -173,7 +213,10 @@ def _sce_generation_impl(ctx):
         mnemonic = "SceGeneration",
         progress_message = "Generating %{output} from " + document.short_path,
     )
-    return [DefaultInfo(files = depset(outputs))]
+    return [
+        DefaultInfo(files = depset(outputs)),
+        SceGenerationInfo(documents = documents, limits = limits),
+    ]
 
 sce_generation = rule(
     implementation = _sce_generation_impl,
@@ -191,9 +234,16 @@ sce_generation = rule(
         "environment": attr.string_dict(
             doc = "What the generation's run is given beside the base environment.",
         ),
+        "imports": attr.label_list(
+            doc = "The generations of the documents this one imports.",
+            providers = [SceGenerationInfo],
+        ),
         "inputs": attr.label_list(
             doc = "Files the run reads beside its document.",
             allow_files = True,
+        ),
+        "limits": attr.string_dict(
+            doc = "The number of each named bound the document is generated with, by its name.",
         ),
         "outs": attr.output_list(
             doc = "The files the generation writes, each in one directory.",

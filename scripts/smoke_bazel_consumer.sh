@@ -2,17 +2,26 @@
 # SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 # SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 #
-# smoke_bazel_consumer.sh — build and run a Bazel consumer through both of SCE's
-# Bazel channels, with Bzlmod and the pinned Bazel (scripts/lib/bazel_pins.sh):
+# smoke_bazel_consumer.sh [cc|rust] — build and run a Bazel consumer through each of
+# SCE's Bazel channels, with Bzlmod and the pinned Bazel (scripts/lib/bazel_pins.sh):
 #
 #   embed      a freshly packaged embed/ tree, taken as module `sce` with
 #              `local_path_override`, as a vendoring consumer does;
-#   src_tree   this checkout, through scripts/sce_repo.bzl and `use_repo_rule`.
+#   src_tree   this checkout, through scripts/sce_repo.bzl and `use_repo_rule`;
+#   module     this checkout, taken as module `sce` with `local_path_override`,
+#              as a consumer that builds Rust takes it (docs/adr/0238, D5).
 #
-# The consumer is tests/bazel_consumer/app. Bazel 9 is the pin because it is the
-# major that refuses what older ones accepted (it removed the native C++ rules),
-# and Bazel 7 and 8 accept the same files. Every step's output goes to a log
-# that is printed when the step fails.
+# The argument names the part to run: `cc` is the first two channels, whose
+# consumers are C and C++, and `rust` is the third. Without one, both are run. They
+# are apart because the third builds the generator with Bazel, some fifteen minutes
+# where nothing is built, and the first two are given one: the gate `embed-vendor`
+# runs `cc`, and `bazel-trees`, which every source of the generator starts, runs
+# `rust`.
+#
+# The consumer of the first two is tests/bazel_consumer/app. Bazel 9 is the pin
+# because it is the major that refuses what older ones accepted (it removed the
+# native C++ rules), and Bazel 7 and 8 accept the same files. Every step's output
+# goes to a log that is printed when the step fails.
 #
 # The src_tree consumer also generates (docs/adr/0111, the amendments of
 # 2026-12-08): tests/bazel_consumer/seam declares no generated file and builds
@@ -32,6 +41,13 @@
 # answers under the packaged one, which is no checkout (a registry's @sce has
 # that shape).
 #
+# The module consumer is tests/bazel_consumer/rust (order step 5 of docs/adr/0238): the
+# documents and the body of tests/seam_consumer, declared as a machine, the interface
+# of the seam it calls, a body and a program, whose generations run the generator its
+# own build builds. It names no Rust release, so it builds with the one rules_rust
+# gives a root module that names none. SCE's module pins its Rust and its crates for
+# Linux hosts alone, so elsewhere this part is not built, which the verdict line says.
+#
 # SCE_BAZEL_SODIUM_PREFIX, when set, names the prefix of an installed libsodium:
 # its headers in `include/`, its library in `lib/` (and its DLL in `bin/`, as
 # vcpkg lays it out) or, on a multiarch system (Debian, Ubuntu), in
@@ -44,10 +60,20 @@
 # It runs where bash does, a Windows machine's Git Bash among them: a path
 # written into a MODULE.bazel is given in the form the native Bazel reads.
 #
-# Exit codes: 0 both channels built and the probe exited 0; 1 a channel failed;
-# 3 no `bazel` (bazelisk) on PATH, so nothing could be measured.
+# Exit codes: 0 every channel asked for built and its probes exited 0; 1 a channel
+# failed; 2 the argument names no part; 3 no `bazel` (bazelisk) on PATH, so nothing
+# could be measured.
 
 set -euo pipefail
+
+PART="${1:-all}"
+case "${PART}" in
+    all | cc | rust) ;;
+    *)
+        echo "smoke_bazel_consumer: ${PART} is no part of this smoke; it has cc and rust" >&2
+        exit 2
+        ;;
+esac
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SCE_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
@@ -163,6 +189,87 @@ cc_library(
 )
 EOF
 }
+
+failures=0
+not_built=""
+# A Bazel label is handed to Bazel with the shell's rewriting of a native
+# program's arguments turned off for that one call: Git Bash and MSYS2 read
+# `//app:probe` as a path and pass `/app:probe`, which Bazel refuses as a
+# package name. Only this call: the other native programs the script runs
+# (the Windows Python of package_embed.sh among them) are handed `/c/...`
+# paths and need that rewriting. Elsewhere the two variables name nothing.
+run_probe() {
+    local consumer="$1" target="$2"
+    echo "Bazel ${SCE_BAZEL_VERSION}: ${consumer} — build and run ${target}"
+    if ! (cd "${WORK}/${consumer}" &&
+        run_logged "${consumer} ${target}" "${WORK}/${consumer}.log" \
+            env MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' bazel run "${target}"); then
+        failures=$((failures + 1))
+    fi
+}
+# expect_refused <consumer> <target> <phrase>: Bazel refuses to build <target>,
+# and says <phrase> as it does. A target that is built, or one refused for
+# another reason (a rule that no longer loads, a name that moved), is a failure.
+expect_refused() {
+    local consumer="$1" target="$2" phrase="$3"
+    local log="${WORK}/${consumer}.refused.log"
+    echo "Bazel ${SCE_BAZEL_VERSION}: ${consumer} — ${target} has to be refused"
+    if (cd "${WORK}/${consumer}" &&
+        env MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' bazel build "${target}") >"${log}" 2>&1; then
+        echo "smoke_bazel_consumer: ${consumer} ${target} was built, and Bazel has to refuse it" >&2
+        failures=$((failures + 1))
+    elif ! grep -qF -- "${phrase}" "${log}"; then
+        echo "smoke_bazel_consumer: ${consumer} ${target} failed without saying \"${phrase}\"; its output:" >&2
+        cat "${log}" >&2
+        failures=$((failures + 1))
+    fi
+}
+# rust_consumer: the consumer that takes this checkout as its module `sce`, built and
+# run. Its settings are the module's own share of a machine, which Bazel reads from
+# the root module alone.
+rust_consumer() {
+    if [[ "$(uname -s)" != Linux ]]; then
+        echo "Bazel ${SCE_BAZEL_VERSION}: consumer_module not built: SCE's module pins its Rust for Linux hosts alone"
+        not_built="${not_built}; //kiosk:serve not built (SCE's module pins its Rust for Linux hosts alone)"
+        return
+    fi
+    local dir="${WORK}/consumer_module"
+    mkdir -p "${dir}/kiosk/documents"
+    cp -R "${SCE_ROOT}/tests/bazel_consumer/rust/." "${dir}/kiosk/"
+    cp "${SCE_ROOT}/tests/seam_consumer/documents/dispenser.scxml" \
+        "${SCE_ROOT}/tests/seam_consumer/documents/kiosk.scxml" "${dir}/kiosk/documents/"
+    cp "${SCE_ROOT}/tests/seam_consumer/src/cup_dispenser.rs" "${dir}/kiosk/cups/src/"
+    : > "${dir}/BUILD.bazel"
+    echo "${SCE_BAZEL_VERSION}" > "${dir}/.bazelversion"
+    grep '^build --local_resources=' "${SCE_ROOT}/.bazelrc" > "${dir}/.bazelrc"
+    cat > "${dir}/MODULE.bazel" <<EOF
+module(name = "consumer_module")
+
+bazel_dep(name = "sce")
+
+local_path_override(
+    module_name = "sce",
+    path = "${SCE_ROOT}",
+)
+EOF
+    run_probe consumer_module //kiosk:serve
+    (cd "${dir}" && bazel shutdown >/dev/null 2>&1) || true
+}
+
+# verdict <channels>: what the smoke says of the channels it ran, and its status.
+verdict() {
+    if [ "${failures}" -ne 0 ]; then
+        echo "smoke_bazel_consumer: ${failures} channel(s) failed" >&2
+        exit 1
+    fi
+    echo "smoke_bazel_consumer: PASS ($1, Bazel ${SCE_BAZEL_VERSION})${not_built}"
+}
+
+if [[ "${PART}" == rust ]]; then
+    rust_consumer
+    verdict module
+    exit 0
+fi
 
 echo "Packaging embed/ into a scratch tree..."
 run_logged "package_embed.sh" "${WORK}/package.log" \
@@ -404,40 +511,6 @@ ${SODIUM_ATTRIBUTE}
 ${SEAM_REPOSITORIES}
 EOF
 
-failures=0
-not_built=""
-# A Bazel label is handed to Bazel with the shell's rewriting of a native
-# program's arguments turned off for that one call: Git Bash and MSYS2 read
-# `//app:probe` as a path and pass `/app:probe`, which Bazel refuses as a
-# package name. Only this call: the other native programs the script runs
-# (the Windows Python of package_embed.sh among them) are handed `/c/...`
-# paths and need that rewriting. Elsewhere the two variables name nothing.
-run_probe() {
-    local consumer="$1" target="$2"
-    echo "Bazel ${SCE_BAZEL_VERSION}: ${consumer} — build and run ${target}"
-    if ! (cd "${WORK}/${consumer}" &&
-        run_logged "${consumer} ${target}" "${WORK}/${consumer}.log" \
-            env MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' bazel run "${target}"); then
-        failures=$((failures + 1))
-    fi
-}
-# expect_refused <consumer> <target> <phrase>: Bazel refuses to build <target>,
-# and says <phrase> as it does. A target that is built, or one refused for
-# another reason (a rule that no longer loads, a name that moved), is a failure.
-expect_refused() {
-    local consumer="$1" target="$2" phrase="$3"
-    local log="${WORK}/${consumer}.refused.log"
-    echo "Bazel ${SCE_BAZEL_VERSION}: ${consumer} — ${target} has to be refused"
-    if (cd "${WORK}/${consumer}" &&
-        env MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' bazel build "${target}") >"${log}" 2>&1; then
-        echo "smoke_bazel_consumer: ${consumer} ${target} was built, and Bazel has to refuse it" >&2
-        failures=$((failures + 1))
-    elif ! grep -qF -- "${phrase}" "${log}"; then
-        echo "smoke_bazel_consumer: ${consumer} ${target} failed without saying \"${phrase}\"; its output:" >&2
-        cat "${log}" >&2
-        failures=$((failures + 1))
-    fi
-}
 for consumer in consumer_embed consumer_src_tree; do
     run_probe "${consumer}" //app:probe
     if [[ "${consumer}" == consumer_embed && -z "${SEAM_NOT_BUILT}" ]]; then
@@ -455,7 +528,7 @@ for consumer in consumer_embed consumer_src_tree; do
             run_probe "${consumer}" //app:cose_probe
         else
             echo "Bazel ${SCE_BAZEL_VERSION}: ${consumer} — //app:cose_probe not built: SCE_BAZEL_SODIUM_PREFIX names no libsodium"
-            not_built="; //app:cose_probe not built (SCE_BAZEL_SODIUM_PREFIX names no libsodium)"
+            not_built="${not_built}; //app:cose_probe not built (SCE_BAZEL_SODIUM_PREFIX names no libsodium)"
         fi
         if [[ -z "${SEAM_NOT_BUILT}" ]]; then
             run_probe "${consumer}" //seam:seam_probe
@@ -475,8 +548,9 @@ for consumer in consumer_embed consumer_src_tree; do
     (cd "${WORK}/${consumer}" && bazel shutdown >/dev/null 2>&1) || true
 done
 
-if [ "${failures}" -ne 0 ]; then
-    echo "smoke_bazel_consumer: ${failures} channel(s) failed" >&2
-    exit 1
+if [[ "${PART}" == cc ]]; then
+    verdict "embed + src_tree"
+else
+    rust_consumer
+    verdict "embed + src_tree + module"
 fi
-echo "smoke_bazel_consumer: PASS (embed + src_tree, Bazel ${SCE_BAZEL_VERSION})${not_built}"

@@ -13,7 +13,7 @@
 #           host of the standard host features (its system clock among them),
 #           its COSE operations on libsodium, and the generated C++ machines that
 #           ask for them, linked against sce_base alone.
-#   Bazel   scripts/smoke_bazel_consumer.sh, both channels, with the libsodium of
+#   Bazel   scripts/smoke_bazel_consumer.sh cc, both channels, with the libsodium of
 #           the same vcpkg named to the checkout's channel, so the COSE probe is
 #           built and run through @sce//:sce_host_cose.
 #
@@ -102,7 +102,7 @@ part_standard_host() {
 part_bazel_consumers() {
     sce_gate_step "Bazel consumers through both channels, the COSE probe on vcpkg's libsodium"
     bazel_rc=0
-    SCE_BAZEL_SODIUM_PREFIX="$VCPKG_PREFIX" bash scripts/smoke_bazel_consumer.sh || bazel_rc=$?
+    SCE_BAZEL_SODIUM_PREFIX="$VCPKG_PREFIX" bash scripts/smoke_bazel_consumer.sh cc || bazel_rc=$?
     case "$bazel_rc" in
         0) ;;
         3) sce_gate_cannot_run "the Bazel smoke found no bazel to run" ;;

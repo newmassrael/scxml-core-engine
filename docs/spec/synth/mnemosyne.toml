@@ -303,6 +303,9 @@ scan_exclusions = [
     # The deployment whose Bazel build holds the verdict of its seams (ADR 0238 order step
     # 4). Measured 2026-12-28 over its 3 Rust sources: no citation of any ledger.
     "tests/seam_deployment/",
+    # The consumer of the Bazel module's Rust lane (ADR 0238 order step 5). Measured
+    # 2026-12-28 over its 2 Rust sources: no citation of any ledger.
+    "tests/bazel_consumer/",
 ]
 severity_missing = "reject"
 # Path B curated: all 2590 §synth- citations are bound to a

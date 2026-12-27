@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+#
+# A consumer that builds Rust with SCE's Bazel module (docs/adr/0238, D5, order step 5):
+# a statechart that calls a seam, the seam's body, and a program that runs the one over
+# the other. scripts/smoke_bazel_consumer.sh copies this package into a module of its
+# own, beside the documents and the body of tests/seam_consumer, whose Cargo build runs
+# the same machine.
+
+load("@sce//tools/bazel:generated_library.bzl", "sce_body_library", "sce_generated_library", "sce_program")
+
+# The seam, with the number this consumer gives its named bound. The machine that
+# imports it is generated with the same one.
+sce_generated_library(
+    name = "dispenser",
+    document = "documents/dispenser.scxml",
+    limits = {"label_max": "16"},
+)
+
+sce_generated_library(
+    name = "kiosk",
+    imports = [":dispenser"],
+    statechart = "documents/kiosk.scxml",
+)
+
+sce_body_library(
+    name = "cups",
+    srcs = [
+        "cups/src/cup_dispenser.rs",
+        "cups/src/lib.rs",
+    ],
+    crate_root = "cups/src/lib.rs",
+    generated = "cups/src/generated",
+    interfaces = [":dispenser"],
+)
+
+sce_program(
+    name = "serve",
+    srcs = ["src/main.rs"],
+    bodies = [":cups"],
+    crate_root = "src/main.rs",
+    interfaces = [":dispenser"],
+    machines = [":kiosk"],
+)

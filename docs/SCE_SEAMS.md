@@ -965,6 +965,10 @@ entries of ADR 0111 D6 ("Amendment, 2026-12-06: the build entry"), which take a 
   declared once, in the consumer's MODULE.bazel or WORKSPACE, with the generator as a file, the documents, the language
   and the limits (`limits = ["label_max=16"]`); a BUILD file loads its `PLAN` and names no generated file.
 
+- **Bazel, for Rust**: the macros of `@sce//tools/bazel:generated_library.bzl`, for a consumer that takes SCE as a Bazel
+  module (ADR 0238, D5). `sce_generated_library` compiles one document as a crate, `sce_body_library` a seam's body and
+  `sce_program` a program over them; the generator is a target of the same build.
+
 `tests/seam_consumer` is the worked example of the first two. Its statechart `documents/kiosk.scxml` imports the seam
 `documents/dispenser.scxml`, whose label is a `string[label_max=8]`, and the consumer gives `label_max` 16. Its crate's
 `build.rs` generates the statechart and the seam it imports:
@@ -1091,6 +1095,60 @@ no plan, is a `cc_library` that names them (`@sce//:sce_forge_runtime_c`, `@sce/
 `--experimental_cc_implementation_deps`, which the consumer states in its `.bazelrc`. A statechart that starts a child
 machine, a C11 machine that needs a compiled tier of the C runtime, and the packaged `embed/` tree are not served by
 these rules yet (the amendment's order).
+
+A program whose machine and bodies are Rust is the package `tests/bazel_consumer/rust`, the kiosk of
+`tests/seam_consumer` once more, which the same smoke builds and runs (`scripts/gate bazel-trees`). It takes SCE as a
+Bazel module, and each document, body and program is a target:
+
+```python
+load("@sce//tools/bazel:generated_library.bzl", "sce_body_library", "sce_generated_library", "sce_program")
+
+sce_generated_library(
+    name = "dispenser",
+    document = "documents/dispenser.scxml",
+    limits = {"label_max": "16"},
+)
+
+sce_generated_library(
+    name = "kiosk",
+    imports = [":dispenser"],
+    statechart = "documents/kiosk.scxml",
+)
+
+sce_body_library(
+    name = "cups",
+    srcs = [
+        "cups/src/cup_dispenser.rs",
+        "cups/src/lib.rs",
+    ],
+    crate_root = "cups/src/lib.rs",
+    generated = "cups/src/generated",
+    interfaces = [":dispenser"],
+)
+
+sce_program(
+    name = "serve",
+    srcs = ["src/main.rs"],
+    bodies = [":cups"],
+    crate_root = "src/main.rs",
+    interfaces = [":dispenser"],
+    machines = [":kiosk"],
+)
+```
+
+- Each library is a crate of its target's name, and a generated unit is a module of it: `dispenser::dispenser`, and
+  `kiosk::kiosk_sm` for the machine. A library of a document that imports others names theirs in `imports`, and gives
+  their units beside its own.
+- A statechart whose seam has no library named there is not generated, since its generation is given the documents of
+  those libraries and no other.
+- A named bound gets its number at the library of the document that states it, and every library that imports it is
+  generated with that number.
+- The body's crate declares the module `generated` with the units of its interfaces, as the crate the judge reads does,
+  and the build writes them at the directory `generated` names.
+- A library can be named to these macros alone. Another target that depends on one is refused, in the same package too
+  (ADR 0238, D2).
+- The documents a library may be generated from are files of a package. A standard document (`sce:std/...`) has no
+  library yet, and neither has a kind whose unit names more than the runtimes, as a link's does.
 
 The generated unit's `source-hash` folds the document, every document it imports and the limits, and the judge of seams
 holds the unit a body compiles against to it (section 6.1).

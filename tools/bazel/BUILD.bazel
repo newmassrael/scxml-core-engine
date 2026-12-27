@@ -3,9 +3,11 @@
 #
 # The rules that declare the generated trees as targets (sce_tree.bzl,
 # docs/adr/0237, step b), those that make the repositories the judge of seams
-# runs its tools from (seam_tools.bzl, docs/adr/0238, order step 3), and those that
+# runs its tools from (seam_tools.bzl, docs/adr/0238, order step 3), those that
 # judge a deployment's seams and hold the verdict in its build (seam_verdict.bzl,
-# order step 4). A package so that its files can be loaded and named.
+# order step 4), and those that compile a document's Rust, the body of a seam and a
+# program over them (generated_library.bzl, order step 5). A package so that its files
+# can be loaded and named, and the one whose macros see the libraries of that last file.
 
 # The clang-format of the machine an action runs on, from the archives MODULE.bazel
 # pins. The tool `clang-format` of a declaration (sce_tree.bzl).

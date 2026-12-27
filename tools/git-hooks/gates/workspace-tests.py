@@ -409,6 +409,14 @@
         # `a_deployments_verdict_is_given_what_its_units_name` holds to the units
         # of the judge (docs/adr/0238, order step 4).
         "tests/seam_deployment/**",
+        # The consumer of the Bazel module's Rust lane, whose documents
+        # `a_rust_library_of_a_document_is_what_the_generator_writes` generates as
+        # the rules do (docs/adr/0238, order step 5): its package, and what the
+        # smoke gives it from the crate that runs the same machine.
+        "tests/bazel_consumer/rust/**",
+        "tests/seam_consumer/documents/dispenser.scxml",
+        "tests/seam_consumer/documents/kiosk.scxml",
+        "tests/seam_consumer/src/cup_dispenser.rs",
     ],
     # The crate whose test suite this gate runs. `include-str-coverage`
     # in the self-test reads it: every file the sources under this root
