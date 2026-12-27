@@ -12,9 +12,9 @@
 //! text of the list the document answers.
 //!
 //! The two are one bijection up to white space and the spelling of an escape:
-//! what [`read`] answers [`write`] writes back to a text of the same value, and
-//! every list [`write`] takes is the one [`read`] answers for the text it wrote.
-//! So [`write`] refuses a list that is no text's, rather than guess what it was
+//! what [`read`] answers [`write()`] writes back to a text of the same value, and
+//! every list [`write()`] takes is the one [`read`] answers for the text it wrote.
+//! So [`write()`] refuses a list that is no text's, rather than guess what it was
 //! to say.
 //!
 //! `std` only, like the reader and the writer of [`crate::json`] it stands on.
