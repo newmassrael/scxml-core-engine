@@ -2176,7 +2176,7 @@ pub fn the_first_secret_for_addresses_ends_every_member_and_stays(
         );
     }
     let mut swept = store.end_expired(0, 10).expect("a sweep");
-    swept.sort_by(|a, b| a.incarnation.cmp(&b.incarnation));
+    swept.sort_by_key(|a| a.incarnation);
     assert_eq!(
         swept,
         [
