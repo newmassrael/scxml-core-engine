@@ -28,6 +28,7 @@ rust_library(
     deps = [
         "//backends/rust/runtime:sce_rust_runtime",
         "//sce-build/crates/emit:sce_gen_emit",
+        "//sce-build/crates/ttcn3-names:sce_ttcn3_names",
     ] + crate_deps([
         "minijinja",
         "serde",

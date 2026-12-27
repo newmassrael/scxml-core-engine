@@ -64,6 +64,7 @@ cargo_build_script(
         "//sce-build/crates/formal:witness",
         "//sce-build/crates/toolchain:witness",
         "//sce-build/crates/ttcn3:witness",
+        "//sce-build/crates/ttcn3-names:witness",
         "//sce-build/src:witness",
         "//:witness",
         "//backends/rust/runtime:witness",

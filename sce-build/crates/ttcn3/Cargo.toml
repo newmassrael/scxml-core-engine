@@ -32,6 +32,8 @@ document-private-items = true
 # The readers the export reads a suite by, and the names and texts its lanes share. Its
 # defaults are forwarded by the table below.
 sce-gen-emit = { path = "../emit", default-features = false }
+# What a name of TTCN-3 is, which `ttcn3_export::names` holds a document's names to and gives on.
+sce-ttcn3-names = { path = "../ttcn3-names" }
 # The one Appendix D core every Rust machine runs on (docs/adr/0064). The export asks it
 # which states a branch of a test component exits and enters, rather than computing them a
 # second time (`ttcn3_export::macrostep`, docs/SCE_TEST_PROFILE.md §9.5). The check of a

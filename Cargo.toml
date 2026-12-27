@@ -35,6 +35,8 @@ members = [
     "sce-build/crates/formal",
     "sce-build/crates/toolchain",
     "sce-build/crates/ttcn3",
+    # What a name of TTCN-3 is, which a program that writes TTCN-3 links without the generator.
+    "sce-build/crates/ttcn3-names",
     # The build-script client of the sce-codegen program (docs/adr/0111, D6): a consumer's
     # build.rs runs the generator's command line through it, and links nothing of sce-build.
     "sce-codegen-build",
@@ -226,6 +228,9 @@ debug = false
 debug = false
 
 [profile.dev.package.sce-gen-ttcn3]
+debug = false
+
+[profile.dev.package.sce-ttcn3-names]
 debug = false
 
 # The scenario replay's machines are compiled as the wasm32 lane compiles them,

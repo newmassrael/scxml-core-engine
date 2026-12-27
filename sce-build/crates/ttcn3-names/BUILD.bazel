@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+#
+# What a name of TTCN-3 is (docs/SCE_TEST_PROFILE.md §9.5), which the TTCN-3
+# export of the generator reads and gives on. It has no feature and takes
+# nothing beside the standard library.
+
+load("@rules_rust//rust:defs.bzl", "rust_library")
+
+# This package's members of the generator's witness
+# (sce-build/src/generator_witness.rs), which sce-build's build script reads.
+filegroup(
+    name = "witness",
+    srcs = glob(["**"]),
+    visibility = ["//sce-build:__pkg__"],
+)
+
+rust_library(
+    name = "sce_ttcn3_names",
+    srcs = glob(["src/**/*.rs"]),
+    crate_root = "src/lib.rs",
+    edition = "2021",
+    version = "0.1.0",
+    visibility = ["//sce-build/crates/ttcn3:__pkg__"],
+)

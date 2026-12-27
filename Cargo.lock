@@ -4236,6 +4236,7 @@ dependencies = [
  "minijinja",
  "sce-gen-emit",
  "sce-rust-runtime",
+ "sce-ttcn3-names",
  "serde",
  "serde_json",
 ]
@@ -4708,6 +4709,10 @@ dependencies = [
 
 [[package]]
 name = "sce-tensor-graph-reference"
+version = "0.1.0"
+
+[[package]]
+name = "sce-ttcn3-names"
 version = "0.1.0"
 
 [[package]]

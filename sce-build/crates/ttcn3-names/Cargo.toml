@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+#
+# sce-ttcn3-names — what a name of TTCN-3 is (docs/SCE_TEST_PROFILE.md §9.5).
+#
+# The words the language keeps for itself and the form of an identifier. They stood in the export
+# of a test suite, so a program that writes a TTCN-3 module of its own against the export's
+# compiled the whole generator to read one list. The export reads them from here, and
+# `sce_build::ttcn3_export::names` gives them on under the names they had. It takes nothing beside
+# the standard library. It carries no published version.
+
+[package]
+name = "sce-ttcn3-names"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "Which words TTCN-3 takes as an identifier, and which it reserves"
+publish = false
+
+[lints]
+workspace = true
