@@ -352,15 +352,7 @@ fn test_case<'r>(
     name: &str,
 ) -> Result<Option<&'r Reached>, ExportError> {
     for execute in &suite.executes {
-        let case = executed_case(
-            suite,
-            execute,
-            &read.parsed.imports,
-            &read.dir,
-            &read.at,
-            &read.reach,
-        )
-        .map_err(|e| read.refused(e))?;
+        let case = executed_case(read, suite, execute).map_err(|e| read.refused(e))?;
         if matches!(&case.parsed.document, ForgeDocument::TestCase(m) if m.name == name) {
             return Ok(Some(case));
         }

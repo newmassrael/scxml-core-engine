@@ -14747,6 +14747,62 @@ mod tests {
         assert_eq!(moved.location.col, Some(3));
     }
 
+    /// An element is named by the file and the row its start tag is written
+    /// on, and a position no tag starts at names none, where a resolution of
+    /// it answers the nearest row it has.
+    ///   expanded = "<a><b/><c/>\n</a>": `<b/>` is row 2 of frag.xml, and
+    ///   the rest is outer.xml, whose include stood before `<c/>` on row 2.
+    #[test]
+    fn an_element_is_written_where_its_start_tag_leads_and_nowhere_else() {
+        use crate::position_map::{Origin, PositionMap};
+        use std::path::PathBuf;
+
+        let origin = |path: &str, source_offset| Origin::File {
+            path: PathBuf::from(path),
+            source_offset,
+        };
+        let mut map = PositionMap::default();
+        map.register_file(PathBuf::from("outer.xml"), "<a>\n<i/><c/>\n</a>");
+        map.register_file(PathBuf::from("frag.xml"), "<f>\n<b/></f>");
+        map.push_entry(0, 3, origin("outer.xml", 0));
+        map.push_entry(3, 7, origin("frag.xml", 4));
+        map.push_entry(7, 16, origin("outer.xml", 8));
+        let positions = crate::model::AuthoredPositions::new("outer.xml", "<a><b/><c/>\n</a>", map);
+
+        let at = |file: &str, row| Some((file.to_string(), row));
+        assert_eq!(positions.written_at(1, Some(1)), at("outer.xml", 1));
+        assert_eq!(positions.written_at(1, Some(4)), at("frag.xml", 2));
+        assert_eq!(positions.written_at(1, Some(8)), at("outer.xml", 2));
+
+        for (line, col) in [
+            (1, None),
+            (1, Some(0)),
+            (1, Some(5)),
+            (1, Some(99)),
+            (0, Some(1)),
+            (9, Some(1)),
+        ] {
+            assert_eq!(positions.written_at(line, col), None, "{line}:{col:?}");
+        }
+        assert!(
+            positions.resolve(Some(1), None).is_some(),
+            "a diagnostic is moved to the row it has"
+        );
+        assert!(positions.resolve(Some(9), Some(1)).is_some());
+
+        let whole = "<a>\n<b/></a>";
+        let plain = crate::model::AuthoredPositions::new(
+            "plain.xml",
+            whole,
+            PositionMap::identity("plain.xml", whole),
+        );
+        assert_eq!(
+            plain.written_at(2, None),
+            at("plain.xml", 2),
+            "a text nothing was spliced into is the document's own"
+        );
+    }
+
     /// An enclosing document that is not the one the cut leads into is not
     /// asked: its rows are another text's.
     #[test]

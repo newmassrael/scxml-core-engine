@@ -854,3 +854,36 @@ once as a module parameter and once in each duration, and the two could disagree
    timer for `lease / per`, a third of a lease of 10 s, 3333333 microseconds, then for `lease * 3 / 2`, and passes; two
    more test cases divide by a module parameter of zero and subtract the lease from a smaller one, each ending with
    `error`. The suite is replayed to one expected log on all seven backends, and its export is validated.
+
+## Amendment (2026-12-28): what an include brings is named by the document that includes it, on the row it is written on
+
+The components of a suite share states by `<xi:include>`, one file in several documents. The exporter expands an
+include before it reads a document, and wrote into the witness the rows of the expanded text under the name of the
+document. So the row of everything an include brought was no row of the document, and **the row of every construct after
+an include was wrong**, in every witness of a suite with an include written until now. The validator read no document
+with an include, so nothing held a row against it.
+
+**Decision.**
+
+1. **A construct's document is the one it is part of once its includes are expanded, the one that includes.** Its node
+   is counted there: the machine a component describes has the state, and two components that include one file have two
+   constructs, each with its own place in the modules. The file is part of no suite by itself.
+2. **Its row is the row its author wrote it on**, in the document or in the file included.
+3. **`file`, a new member of a construct, names the file of that row, and only where it is not the document.** A witness
+   of a suite without an include does not change by a byte. The file is named by its path from the suite's directory,
+   and one that is not below it by the way there as the file system resolves both, never by an absolute path.
+4. **A row the exporter cannot lead back is refused**, never written as the nearest one. A diagnostic may be placed on a
+   neighbouring row and still help its reader; a witness that names another row is believed.
+5. **The validator reads the same documents, by a reader of its own.** It accepts the forms
+   docs/SCE_ACCEPTED_SUBSET.md §2.7 accepts and refuses every other by name, and takes the suite's include directories
+   as the exporter does (`-I`), for the suite alone: a component is searched for beside itself and from the working
+   directory, by both. It expands elements, where the exporter splices text, so a defect of the one is not a defect of
+   the other. Every file it reads is held to `SCE_FILE_ROOT`, the directory the exporter's reads are confined to.
+
+The last place an include is searched in is the working directory (§2.7), so what a suite means can depend on where the
+export ran, and a witness that named only a row did not say so. `file` names the file that was read, so the witness says
+which it was, and a validator run elsewhere that finds another file finds another construct.
+
+**What this leaves out.** A `<sce:use>`, which the validator still refuses to read. A file included twice in one
+document whose states have ids: the second state has the id of the first, and a state's id is one of its document.
+

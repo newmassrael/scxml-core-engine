@@ -325,7 +325,8 @@ pub fn export_suite(path: &Path, include_dirs: &[PathBuf]) -> Result<Ttcn3Export
     // where it is written, after them.
     let suite_scope = crate::forge::import_source::type_scope(&parsed.imports, dir);
     let parameter_views =
-        behaviour::module_parameters(suite, &suite_scope, at, &mut names).map_err(refused)?;
+        behaviour::module_parameters(suite, &suite_scope, at, &read.loaded.positions, &mut names)
+            .map_err(refused)?;
     // The consumer modules the suite binds codec message types to (E16):
     // names of the documents, in the scope of the module definitions.
     let bindings = types::Bindings::read(suite, &parsed.imports, dir, at).map_err(refused)?;
@@ -340,16 +341,8 @@ pub fn export_suite(path: &Path, include_dirs: &[PathBuf]) -> Result<Ttcn3Export
     let port_type_views = port_types::port_types(reached, &mut names).map_err(refused)?;
     let template_views = templates::templates(reached, &mut names).map_err(refused)?;
     let behaviour = behaviour::behaviour(reached, &mut names).map_err(refused)?;
-    let execution = execution::execution(
-        suite,
-        &parsed.imports,
-        dir,
-        at,
-        features.as_ref(),
-        reached,
-        &mut names,
-    )
-    .map_err(refused)?;
+    let execution =
+        execution::execution(&read, suite, features.as_ref(), &mut names).map_err(refused)?;
 
     let in_suite = |e: ForgeError| ExportError::Refused(Located::in_file(e, label));
     let env = render::environment().map_err(in_suite)?;

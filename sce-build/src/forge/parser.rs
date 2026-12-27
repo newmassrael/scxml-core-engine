@@ -163,6 +163,11 @@ fn row_of(node: &roxmltree::Node) -> u32 {
     node.document().text_pos_at(node.range().start).row
 }
 
+/// The column `node`'s start tag begins in, counted as [`row_of`] counts.
+fn col_of(node: &roxmltree::Node) -> u32 {
+    node.document().text_pos_at(node.range().start).col
+}
+
 /// The attribute of `node` that holds the value `actual` a record reports as
 /// observed — its value, else its qualified name, else the first value
 /// containing it — or `None` when no attribute does. `actual` is not empty:
@@ -3829,6 +3834,7 @@ fn parse_test_suite(
             description,
             secret,
             source_line: Some(row_of(&node)),
+            source_col: Some(col_of(&node)),
         });
     }
 
@@ -3894,6 +3900,7 @@ fn parse_test_suite(
             guard_us,
             requires,
             source_line: Some(row_of(&node)),
+            source_col: Some(col_of(&node)),
         });
     }
 

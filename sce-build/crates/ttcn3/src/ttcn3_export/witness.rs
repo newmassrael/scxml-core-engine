@@ -43,7 +43,9 @@
 //! A document is named by its path relative to the directory of the suite's
 //! document, `.` and `..` folded, and a document of the standard library by
 //! its `sce:std/` name, so the witness is the same bytes wherever the suite
-//! is read from.
+//! is read from. A construct an `<xi:include>` brings is one of the document
+//! that includes it, and its row names the file its author wrote it in by
+//! that file's path relative to the same directory.
 
 use std::collections::BTreeMap;
 use std::path::{Component, Path};
@@ -277,6 +279,52 @@ pub fn document_name(label: &str, base: &Path) -> String {
     folded(path.strip_prefix(base).unwrap_or(path))
 }
 
+/// The name the witness gives the included file labelled `label`, the
+/// suite's document being in `base`: its path relative to `base`, as it is
+/// written where it leads from there, and otherwise the way there as the file
+/// system resolves both. An include is looked for in directories that have
+/// nothing to do with the suite's (docs/SCE_ACCEPTED_SUBSET.md §2.7), the
+/// working directory the last, so the name says which file the export read,
+/// and is never absolute.
+fn file_name(label: &str, base: &Path) -> String {
+    let path = Path::new(label);
+    if let Ok(below) = path.strip_prefix(base) {
+        if below.is_relative() {
+            return folded(below);
+        }
+    }
+    let resolved = |path: &Path| {
+        crate::confine::canonicalize(if path.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            path
+        })
+    };
+    let found = path
+        .file_name()
+        .zip(path.parent().and_then(|parent| resolved(parent).ok()))
+        .map(|(file, parent)| parent.join(file));
+    match (resolved(base), found) {
+        (Ok(base), Some(found)) => way(&base, &found),
+        _ => folded(path),
+    }
+}
+
+/// The way from the directory `from` to `to`, both resolved.
+fn way(from: &Path, to: &Path) -> String {
+    let shared = from
+        .components()
+        .zip(to.components())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let up = from.components().skip(shared).map(|_| "..".to_string());
+    let down = to
+        .components()
+        .skip(shared)
+        .map(|part| part.as_os_str().to_string_lossy().into_owned());
+    up.chain(down).collect::<Vec<_>>().join("/")
+}
+
 /// `path` with each `.` dropped and each `..` folded into the segment before
 /// it, where there is one to fold it into.
 fn folded(path: &Path) -> String {
@@ -314,9 +362,10 @@ fn extended(path: &[Segment], segment: Segment) -> Vec<Segment> {
     path
 }
 
-/// An entry's key: the construct's document, its row and its node, and the
-/// rule, in the order the entries are written.
-type Key = (String, Option<u32>, String, &'static str);
+/// An entry's key: the construct's document, the file of its row where that
+/// is another, its row and its node, and the rule, in the order the entries
+/// are written.
+type Key = (String, Option<String>, Option<u32>, String, &'static str);
 
 /// The entries as they are collected, each its places in the order they are
 /// met, which is the order of the modules.
@@ -347,12 +396,19 @@ impl<'b> Entries<'b> {
             document: document_name(&construct.document, self.base),
             node: construct.node.clone(),
             line: construct.line,
+            file: self.file(construct.file.as_deref()),
         }
+    }
+
+    /// The included file `label` as the witness names it.
+    fn file(&self, label: Option<&str>) -> Option<String> {
+        label.map(|label| file_name(label, self.base))
     }
 
     fn add(&mut self, source: &Source, location: Location) {
         let key = (
             document_name(&source.document, self.base),
+            self.file(source.file.as_deref()),
             source.line,
             source.node.clone(),
             source.rule,
@@ -363,11 +419,12 @@ impl<'b> Entries<'b> {
     fn finish(self) -> Vec<Entry> {
         self.entries
             .into_iter()
-            .map(|((document, line, node, rule), produced)| Entry {
+            .map(|((document, file, line, node, rule), produced)| Entry {
                 construct: Construct {
                     document,
                     node,
                     line,
+                    file,
                 },
                 rule,
                 produced,
@@ -563,12 +620,43 @@ mod tests {
         );
     }
 
+    /// An included file is named as it is written below the suite's
+    /// directory, and by the way there as the file system resolves it where
+    /// it is anywhere else, so an absolute path never enters the witness. The
+    /// tests of a package run in its directory, here `crates/ttcn3`.
+    #[test]
+    fn an_included_file_is_named_by_the_way_from_the_suites_directory() {
+        let package = Path::new(crate::PACKAGE_DIR);
+        let base = package.join("src");
+        let absolute = |path: &str| package.join(path).to_string_lossy().into_owned();
+        assert_eq!(
+            file_name(&absolute("src/shared/./settling.xml"), &base),
+            "shared/settling.xml",
+            "a file below the suite is named as it is written, there or not"
+        );
+        assert_eq!(
+            file_name(&absolute("src/../Cargo.toml"), &base),
+            "../Cargo.toml"
+        );
+        assert_eq!(
+            file_name(&absolute("Cargo.toml"), &base),
+            "../Cargo.toml",
+            "a file found by another way is named by the way from the suite"
+        );
+        assert_eq!(
+            file_name("Cargo.toml", &base),
+            "../crates/ttcn3/Cargo.toml",
+            "a file found in the working directory says where that was"
+        );
+    }
+
     fn source(rule: &'static str, document: &str, node: &str, line: Option<u32>) -> Source {
         Source {
             rule,
             document: document.to_string(),
             node: node.to_string(),
             line,
+            file: None,
         }
     }
 
@@ -577,6 +665,7 @@ mod tests {
             document: "c.scxml".to_string(),
             node: node.to_string(),
             line: Some(line),
+            file: None,
         }
     }
 

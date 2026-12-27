@@ -5208,6 +5208,31 @@ impl AuthoredPositions {
         }
     }
 
+    /// The file and the row the author wrote the element on whose start tag
+    /// stands at `line`, `col` of [`Self::expanded`], for what names an
+    /// element by where it is written and is wrong if it names another row.
+    ///
+    /// `None` where that cannot be said: a row and no column in a text
+    /// something was spliced into, whose one row may hold text of two files,
+    /// or a position no tag starts at, which was not recorded against this
+    /// text. [`Self::resolve`] clamps both to a neighbouring position, which
+    /// is what a diagnostic wants and this does not.
+    pub fn written_at(&self, line: u32, col: Option<u32>) -> Option<(String, u32)> {
+        if self.map.is_identity() {
+            return Some((self.document.clone(), line));
+        }
+        let row = self
+            .expanded
+            .split('\n')
+            .nth(usize::try_from(line.checked_sub(1)?).ok()?)?;
+        let at = usize::try_from(col?.checked_sub(1)?).ok()?;
+        if row.chars().nth(at) != Some('<') {
+            return None;
+        }
+        self.resolve(Some(line), col)
+            .map(|(file, row, _)| (file, row))
+    }
+
     /// Where the author wrote `location`, a position recorded against
     /// [`Self::expanded`] that is not a refusal — a marker, a manifest cause
     /// — spelled as a diagnostic spells it: in the fragment it was spliced

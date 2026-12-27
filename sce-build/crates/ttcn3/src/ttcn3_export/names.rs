@@ -45,7 +45,22 @@ pub(super) struct Origin {
     pub(super) line: Option<u32>,
 }
 
+/// Where the author of a document wrote a construct of it, its includes
+/// expanded: the row, and the file of it, by its path, where that is not the
+/// document.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Row {
+    pub(super) line: u32,
+    pub(super) file: Option<String>,
+}
+
 impl Origin {
+    /// Its row, as a construct is written on one: for the root of a document,
+    /// which no include brings.
+    pub(super) fn row(&self) -> Option<Row> {
+        self.line.map(|line| Row { line, file: None })
+    }
+
     /// This document, on `line`.
     pub(super) fn at(&self, line: Option<u32>) -> Self {
         Self {

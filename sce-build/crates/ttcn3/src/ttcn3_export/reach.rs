@@ -24,8 +24,9 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use super::behaviour::Source;
-use super::names::{unit_name, Origin};
-use crate::forge::error::{ForgeError, ImportError, Located};
+use super::names::{unit_name, Origin, Row};
+use super::types::Site;
+use crate::forge::error::{ForgeError, ImportError, Located, SourceLocation};
 use crate::forge::import_source::{type_scope, ImportSource};
 use crate::forge::model::{ForgeDocument, ForgeImport, ForgeKind, ParsedForge};
 use crate::forge::stdlib;
@@ -76,12 +77,12 @@ impl Reached {
     /// The document as the construct `rule` translates whole: its root,
     /// `scxml`, on the row of its root element.
     pub(super) fn source(&self, rule: &'static str) -> Source {
-        Source {
+        Source::new(
             rule,
-            document: self.label.clone(),
-            node: "scxml".to_string(),
-            line: root_line(&self.parsed.document),
-        }
+            &self.label,
+            "scxml".to_string(),
+            root_row(&self.parsed.document).as_ref(),
+        )
     }
 }
 
@@ -104,6 +105,13 @@ pub(super) fn root_line(document: &ForgeDocument) -> Option<u32> {
     at.as_ref().and_then(|at| at.line)
 }
 
+/// The row of the root element of `document` as a construct is written on
+/// one: in the document, since nothing an include brings stands before the
+/// root.
+pub(super) fn root_row(document: &ForgeDocument) -> Option<Row> {
+    root_line(document).map(|line| Row { line, file: None })
+}
+
 /// A test component the suite reaches: a statechart, read by the statechart
 /// parser, which holds it to the rules of the profile as it reads it
 /// (docs/SCE_TEST_PROFILE.md §11.5).
@@ -120,14 +128,40 @@ pub(super) struct ReachedComponent {
 }
 
 impl ReachedComponent {
-    /// Where a name written in this component is refused, on `line`.
-    pub(super) fn origin(&self, line: Option<u32>) -> Origin {
+    /// Where a name written in this component is refused, on `row`: in the
+    /// file of the row, which an include of the component may name.
+    pub(super) fn origin(&self, row: Option<&Row>) -> Origin {
         Origin {
             kind: ForgeKind::TestComponent,
             document: self.model.name.clone(),
-            label: self.label.clone(),
-            line,
+            label: row
+                .and_then(|row| row.file.clone())
+                .unwrap_or_else(|| self.label.clone()),
+            line: row.map(|row| row.line),
         }
+    }
+
+    /// The row what the model records at `location` is written on; none where
+    /// it records none. The model records it in the document's text with its
+    /// includes expanded, and the witness names it where its author wrote it
+    /// ([`Site::row`]).
+    pub(super) fn row(
+        &self,
+        location: &Option<SourceLocation>,
+    ) -> Result<Option<Row>, Located<ForgeError>> {
+        let Some(location) = location else {
+            return Ok(None);
+        };
+        let site = Site {
+            origin: self.origin(None),
+            subject: format!("test-component '{}'", self.model.name),
+        };
+        let positions = self
+            .model
+            .authored_positions
+            .as_ref()
+            .ok_or_else(|| site.refuse("it was read with no record of where it is written"))?;
+        site.row(positions, location.line, location.col)
     }
 }
 

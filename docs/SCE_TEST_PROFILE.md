@@ -565,7 +565,14 @@ two programs.
 
 **Constructs.** A document is named by its path relative to the directory of the suite's document, `.` and `..`
 folded and `/` its separator, or a document of the standard library by its `sce:std/` name, so the witness is the
-same bytes wherever the suite is read from. A node is an element by its kind and id (`state 'requesting'`,
+same bytes wherever the suite is read from. What an `<xi:include>` brings (docs/SCE_ACCEPTED_SUBSET.md §2.7) is of the
+document that includes it: its construct names that document, and a child its position there, so a file several
+documents include is a construct of each of them. The row is the one its author wrote the node on, and `file` names
+the file of that row where it is not the document, so a state `tester.scxml` includes is
+`{"document": "tester.scxml", "node": "state 'settling'", "line": 3, "file": "shared/settling.xml"}`. A file below
+the suite's directory is named by its path from there, and any other by the way there as the file system resolves both,
+never by an absolute path. A row the export cannot lead back to one its author wrote is refused, never written as
+another. A node is an element by its kind and id (`state 'requesting'`,
 `final 'failed'`, `invoke 'helper'`, `sce:test-port 'sut'`, `sce:execute 'CompletesInTime'`), or a child by its kind
 and its position from 1 under one (`state 'requesting' / transition 1`, `state 'requesting' / onentry 1 / send 1`); a
 document a rule translates whole is its root, `scxml`. The eight integer types of the types module translate no
@@ -595,7 +602,8 @@ So in the job suite the receive branch of `requesting` is the place
 of the module `job_suite`, and the `goto` that ends its block is that path followed by `{"statement": 4}`. Each
 definition, member of a component type and statement of the model the modules are written from (**Provenance** in
 §9.5) is exactly one place, and each place is in exactly one entry. The entries stand in the order of the construct's
-document, its row, its node and the rule; an entry's places in the order of the modules, the types module first.
+document, the file of its row (the document's own rows first), its row, its node and the rule; an entry's places in the
+order of the modules, the types module first.
 
 **Claims.** An `alt` and each of its alternatives also state what the third check computes again. The `alt` (E7)
 claims its atomic state and the transition each alternative is, in textual order. An alternative (E8) claims its

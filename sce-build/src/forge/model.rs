@@ -13176,6 +13176,9 @@ pub struct TestModuleParameter {
     /// Source line of the `<sce:module-parameter>`.
     #[serde(skip, default)]
     pub source_line: Option<u32>,
+    /// Its column there.
+    #[serde(skip, default)]
+    pub source_col: Option<u32>,
 }
 
 /// One `<sce:execute test-case guard requires>` of a [`TestSuiteModel`].
@@ -13194,6 +13197,9 @@ pub struct TestExecute {
     /// Source line of the `<sce:execute>`.
     #[serde(skip, default)]
     pub source_line: Option<u32>,
+    /// Its column there.
+    #[serde(skip, default)]
+    pub source_col: Option<u32>,
 }
 
 // ── Text-template kind ─────────────────────────────────────────

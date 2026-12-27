@@ -56,7 +56,7 @@ use serde::Serialize;
 
 use super::expression::{self, octetstring, Reading};
 use super::macrostep::{Content, Machine, Step, Taken};
-use super::names::{written, Declared, Namespace, Origin, Scope};
+use super::names::{written, Declared, Namespace, Origin, Row, Scope};
 use super::reach::{Reach, Reached, ReachedComponent};
 use super::types::{type_expr, Site, TypeExpr};
 use crate::forge::error::{ForgeError, Located};
@@ -68,7 +68,7 @@ use crate::forge::model::{
 use crate::forge::type_ctx::{StaticEnum, StaticEnumSpelling, StaticScope};
 use crate::forge::types::InferredType;
 use crate::forge::value_type::{TypeOf, TypeScope, ValueType};
-use crate::model::{Action, BlockRole, NestedBlock, State, Transition};
+use crate::model::{Action, AuthoredPositions, BlockRole, NestedBlock, State, Transition};
 use crate::test_component::{TemplateUse, TestInvocation, TestStatement, Verdict};
 
 /// The prefix of the event a done branch names (docs/SCE_TEST_PROFILE.md
@@ -88,27 +88,46 @@ pub struct Source {
     pub node: String,
     /// The row the node is written on, where the model keeps one.
     pub line: Option<u32>,
+    /// The file of that row, by its path, where it is not the document: an
+    /// `<xi:include>` of the document brought the node.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
 }
 
 impl Source {
+    /// The node `node` of the document labelled `document`, written on
+    /// `row`, that `rule` translates.
+    pub(super) fn new(rule: &'static str, document: &str, node: String, row: Option<&Row>) -> Self {
+        Self {
+            rule,
+            document: document.to_string(),
+            node,
+            line: row.map(|row| row.line),
+            file: row.and_then(|row| row.file.clone()),
+        }
+    }
+
     /// The construct the rule translated: this source without its rule.
     pub fn construct(&self) -> Construct {
         Construct {
             document: self.document.clone(),
             node: self.node.clone(),
             line: self.line,
+            file: self.file.clone(),
         }
     }
 }
 
 /// A construct of a document, named as a [`Source`] names it: the document,
-/// the node and the row of the node. A state is the node `state 'id'`, or
-/// `final 'id'` where it is a `<final>`.
+/// the node, and the row of the node with the file it is in. A state is the
+/// node `state 'id'`, or `final 'id'` where it is a `<final>`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Construct {
     pub document: String,
     pub node: String,
     pub line: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
 }
 
 /// A module parameter of the behaviour module, as
@@ -198,7 +217,7 @@ pub struct LocalView {
 /// variable, the record, and the row of the branch.
 struct Alternative {
     branch: Branch,
-    stored: Option<(String, String, Option<u32>)>,
+    stored: Option<(String, String, Option<Row>)>,
 }
 
 /// A template as a send or a receive names it, with the variables bound to
@@ -429,11 +448,12 @@ fn literal(ty: &ValueType, text: &str) -> Option<String> {
 }
 
 /// Each module parameter `suite` declares, read in `scope`, every name
-/// entered in `names`; `at` is the suite.
+/// entered in `names`; `at` is the suite, and `positions` its text.
 pub(super) fn module_parameters(
     suite: &TestSuiteModel,
     scope: &TypeScope,
     at: &Origin,
+    positions: &AuthoredPositions,
     names: &mut Namespace,
 ) -> Result<Vec<ModuleParameterView>, Located<ForgeError>> {
     let mut views = Vec::new();
@@ -459,17 +479,18 @@ pub(super) fn module_parameters(
                     .ok_or_else(|| site.refuse(format!("'{value}' is no literal of its type")))
             })
             .transpose()?;
+        let row = site.row(positions, parameter.source_line, parameter.source_col)?;
         views.push(ModuleParameterView {
             name: parameter.id.clone(),
             ty,
             value,
             description: parameter.description.clone(),
-            source: Source {
-                rule: "E15",
-                document: at.label.clone(),
-                node: format!("sce:module-parameter '{}'", parameter.id),
-                line: parameter.source_line,
-            },
+            source: Source::new(
+                "E15",
+                &at.label,
+                format!("sce:module-parameter '{}'", parameter.id),
+                row.as_ref(),
+            ),
         });
     }
     Ok(views)
@@ -759,7 +780,7 @@ impl<'r> Writer<'r> {
                 continue;
             }
             let site = Site {
-                origin: component.origin(variable.source_location.as_ref().and_then(|l| l.line)),
+                origin: component.origin(component.row(&variable.source_location)?.as_ref()),
                 subject: format!(
                     "test-component '{}': the variable '{}'",
                     model.name, variable.id
@@ -813,18 +834,13 @@ impl<'r> Writer<'r> {
             .map_or(&[], |p| p.invocations.as_slice())
     }
 
-    fn source(&self, rule: &'static str, node: String, line: Option<u32>) -> Source {
-        Source {
-            rule,
-            document: self.component.label.clone(),
-            node,
-            line,
-        }
+    fn source(&self, rule: &'static str, node: String, row: Option<&Row>) -> Source {
+        Source::new(rule, &self.component.label, node, row)
     }
 
-    fn site(&self, node: &str, line: Option<u32>) -> Site {
+    fn site(&self, node: &str, row: Option<&Row>) -> Site {
         Site {
-            origin: self.component.origin(line),
+            origin: self.component.origin(row),
             subject: format!("test-component '{}': {node}", self.component.model.name),
         }
     }
@@ -880,18 +896,19 @@ impl<'r> Writer<'r> {
         let profile = model.test_component.clone().unwrap_or_default();
         let mut ports = Vec::new();
         for port in &profile.ports {
-            let line = port.source_location.as_ref().and_then(|l| l.line);
+            let row = self.component.row(&port.source_location)?;
+            let row = row.as_ref();
             names.local(
                 &[],
                 scope,
                 &port.id,
-                Declared::read("the port", component.origin(line)),
+                Declared::read("the port", component.origin(row)),
             )?;
             let node = format!("sce:test-port '{}'", port.id);
             let port_type = self
                 .imported(&port.port_type, ForgeKind::TestPortType)
                 .ok_or_else(|| {
-                    self.site(&node, line).refuse(format!(
+                    self.site(&node, row).refuse(format!(
                         "'{}' names no port type the suite reaches",
                         port.port_type
                     ))
@@ -899,28 +916,29 @@ impl<'r> Writer<'r> {
             ports.push(PortView {
                 name: port.id.clone(),
                 port_type,
-                source: self.source("E4", node, line),
+                source: self.source("E4", node, row),
             });
         }
         let mut timers = Vec::new();
         for timer in &profile.timers {
-            let line = timer.source_location.as_ref().and_then(|l| l.line);
+            let row = self.component.row(&timer.source_location)?;
+            let row = row.as_ref();
             names.local(
                 &[],
                 scope,
                 &timer.id,
-                Declared::read("the timer", component.origin(line)),
+                Declared::read("the timer", component.origin(row)),
             )?;
             let node = format!("sce:test-timer '{}'", timer.id);
             let duration = timer
                 .duration
                 .as_deref()
-                .map(|d| self.duration(d, &self.site(&node, line)))
+                .map(|d| self.duration(d, &self.site(&node, row)))
                 .transpose()?;
             timers.push(TimerView {
                 name: timer.id.clone(),
                 duration,
-                source: self.source("E4", node, line),
+                source: self.source("E4", node, row),
             });
         }
         let mut variables = Vec::new();
@@ -928,21 +946,22 @@ impl<'r> Writer<'r> {
             let Some(ty) = self.variables.get(&variable.id) else {
                 continue;
             };
-            let line = variable.source_location.as_ref().and_then(|l| l.line);
+            let row = self.component.row(&variable.source_location)?;
+            let row = row.as_ref();
             names.local(
                 &[],
                 scope,
                 &variable.id,
-                Declared::read("the variable", component.origin(line)),
+                Declared::read("the variable", component.origin(row)),
             )?;
             let node = format!("data '{}'", variable.id);
-            let site = self.site(&node, line);
+            let site = self.site(&node, row);
             let init = self.value_for(ty, &variable.expr, None, &site)?;
             variables.push(VariableView {
                 name: variable.id.clone(),
                 ty: type_expr(ty, &model.imported_type_scope, &site)?,
                 init,
-                source: self.source("E4", node, line),
+                source: self.source("E4", node, row),
             });
         }
         Ok(ComponentTypeView {
@@ -1084,14 +1103,14 @@ impl<'r> Writer<'r> {
         actions: &[Action],
         message: Option<&Message>,
         node: &str,
-        line: Option<u32>,
+        row: Option<&Row>,
     ) -> Result<Vec<Statement>, Located<ForgeError>> {
         let mut statements = Vec::new();
         for (position, action) in actions.iter().enumerate() {
             let node = format!("{node} / {} {}", action.action_type, position + 1);
-            let site = self.site(&node, line);
+            let site = self.site(&node, row);
             if let Some(statement) = &action.test_statement {
-                statements.push(self.test_statement(statement, message, &node, line, &site)?);
+                statements.push(self.test_statement(statement, message, &node, row, &site)?);
                 continue;
             }
             match action.action_type.as_str() {
@@ -1105,7 +1124,7 @@ impl<'r> Writer<'r> {
                     statements.push(Statement::Assign {
                         location: action.location.clone(),
                         value: self.value_for(place, &action.expr, message, &site)?,
-                        source: self.source("E8", node, line),
+                        source: self.source("E8", node, row),
                     });
                 }
                 "log" => {
@@ -1128,7 +1147,7 @@ impl<'r> Writer<'r> {
                     items.extend(value);
                     statements.push(Statement::Log {
                         items,
-                        source: self.source("E13", node, line),
+                        source: self.source("E13", node, row),
                     });
                 }
                 "send" => {
@@ -1139,10 +1158,10 @@ impl<'r> Writer<'r> {
                     statements.push(Statement::Send {
                         port: action.target.clone(),
                         template: self.template_call(used, &site)?,
-                        source: self.source("E9", node, line),
+                        source: self.source("E9", node, row),
                     });
                 }
-                "if" => statements.push(self.conditional(action, message, &node, line)?),
+                "if" => statements.push(self.conditional(action, message, &node, row)?),
                 other => {
                     return Err(
                         site.refuse(format!("<{other}> has no TTCN-3 form the export writes"))
@@ -1161,9 +1180,9 @@ impl<'r> Writer<'r> {
         action: &Action,
         message: Option<&Message>,
         node: &str,
-        line: Option<u32>,
+        row: Option<&Row>,
     ) -> Result<Statement, Located<ForgeError>> {
-        let site = self.site(node, line);
+        let site = self.site(node, row);
         let blocks = action.nested_blocks();
         let mut then: &[Action] = &[];
         let mut elseifs: Vec<&NestedBlock<'_>> = Vec::new();
@@ -1177,7 +1196,7 @@ impl<'r> Writer<'r> {
                 BlockRole::Body => return Err(site.refuse("an <if> holds no loop body")),
             }
         }
-        let mut otherwise = self.actions(otherwise, message, &format!("{node} / else"), line)?;
+        let mut otherwise = self.actions(otherwise, message, &format!("{node} / else"), row)?;
         for (position, branch) in elseifs.iter().enumerate().rev() {
             let branch_node = format!("{node} / elseif {}", position + 1);
             let cond = branch
@@ -1185,16 +1204,16 @@ impl<'r> Writer<'r> {
                 .ok_or_else(|| site.refuse("an <elseif> holds its condition"))?;
             otherwise = vec![Statement::If {
                 condition: self.expression(cond, message, &site)?.1,
-                then: self.actions(branch.actions, message, &branch_node, line)?,
+                then: self.actions(branch.actions, message, &branch_node, row)?,
                 otherwise,
-                source: self.source("E8", branch_node, line),
+                source: self.source("E8", branch_node, row),
             }];
         }
         Ok(Statement::If {
             condition: self.expression(&action.cond, message, &site)?.1,
-            then: self.actions(then, message, node, line)?,
+            then: self.actions(then, message, node, row)?,
             otherwise,
-            source: self.source("E8", node.to_string(), line),
+            source: self.source("E8", node.to_string(), row),
         })
     }
 
@@ -1203,7 +1222,7 @@ impl<'r> Writer<'r> {
         statement: &TestStatement,
         message: Option<&Message>,
         node: &str,
-        line: Option<u32>,
+        row: Option<&Row>,
         site: &Site,
     ) -> Result<Statement, Located<ForgeError>> {
         Ok(match statement {
@@ -1218,7 +1237,7 @@ impl<'r> Writer<'r> {
                     .as_deref()
                     .map(|reason| self.expression(reason, message, site).map(|(_, text)| text))
                     .transpose()?,
-                source: self.source("E13", node.to_string(), line),
+                source: self.source("E13", node.to_string(), row),
             },
             TestStatement::StartTimer {
                 timer,
@@ -1233,11 +1252,11 @@ impl<'r> Writer<'r> {
                         .map(|d| self.duration(d, site))
                         .transpose()?,
                 },
-                source: self.source("E10", node.to_string(), line),
+                source: self.source("E10", node.to_string(), row),
             },
             TestStatement::StopTimer { timer } => Statement::StopTimer {
                 timer: timer.clone(),
-                source: self.source("E10", node.to_string(), line),
+                source: self.source("E10", node.to_string(), row),
             },
             // The lowering writes it for a generated machine, after the
             // export has read the document: TTCN-3's `replace` raises it
@@ -1266,15 +1285,17 @@ impl<'r> Writer<'r> {
     }
 
     /// The state `id` as a construct of the component.
-    fn state_construct(&self, id: &str) -> Construct {
-        Construct {
+    fn state_construct(&self, id: &str) -> Result<Construct, Located<ForgeError>> {
+        let row = match self.state(id) {
+            Some(state) => self.component.row(&state.source_location)?,
+            None => None,
+        };
+        Ok(Construct {
             document: self.component.label.clone(),
             node: self.state_node(id),
-            line: self
-                .state(id)
-                .and_then(|state| state.source_location.as_ref())
-                .and_then(|l| l.line),
-        }
+            line: row.as_ref().map(|row| row.line),
+            file: row.and_then(|row| row.file),
+        })
     }
 
     /// `leaf` and each of its ancestors, innermost first.
@@ -1328,20 +1349,18 @@ impl<'r> Writer<'r> {
                     let Some(state) = self.state(id) else {
                         continue;
                     };
-                    let line = state.source_location.as_ref().and_then(|l| l.line);
+                    let row = self.component.row(&state.source_location)?;
+                    let row = row.as_ref();
                     for (position, block) in state.on_exit_blocks.iter().enumerate() {
                         let node = format!("{} / onexit {}", self.state_node(id), position + 1);
-                        statements.extend(self.actions(block, None, &node, line)?);
+                        statements.extend(self.actions(block, None, &node, row)?);
                     }
                     for invocation in self.invocations().iter().filter(|i| &i.state == id) {
                         let ptc = invocation.id.clone().unwrap_or_default();
+                        let row = self.component.row(&invocation.source_location)?;
                         statements.push(Statement::Kill {
                             reference: format!("v_{ptc}"),
-                            source: self.source(
-                                "E11",
-                                format!("invoke '{ptc}'"),
-                                invocation.source_location.as_ref().and_then(|l| l.line),
-                            ),
+                            source: self.source("E11", format!("invoke '{ptc}'"), row.as_ref()),
                         });
                     }
                 }
@@ -1352,18 +1371,20 @@ impl<'r> Writer<'r> {
                         continue;
                     };
                     let node = format!("{} / transition {}", self.state_node(state), index + 1);
-                    let line = transition.source_location.as_ref().and_then(|l| l.line);
-                    statements.extend(self.actions(&transition.actions, message, &node, line)?);
+                    let row = self.component.row(&transition.source_location)?;
+                    let row = row.as_ref();
+                    statements.extend(self.actions(&transition.actions, message, &node, row)?);
                 }
                 Step::Content(Content::Initial(id)) => {
                     if let Some(state) = self.state(id) {
                         let node = format!("{} / initial", self.state_node(id));
-                        let line = state.source_location.as_ref().and_then(|l| l.line);
+                        let row = self.component.row(&state.source_location)?;
+                        let row = row.as_ref();
                         statements.extend(self.actions(
                             &state.initial_transition_actions,
                             None,
                             &node,
-                            line,
+                            row,
                         )?);
                     }
                 }
@@ -1372,10 +1393,11 @@ impl<'r> Writer<'r> {
                     let Some(state) = self.state(id) else {
                         continue;
                     };
-                    let line = state.source_location.as_ref().and_then(|l| l.line);
+                    let row = self.component.row(&state.source_location)?;
+                    let row = row.as_ref();
                     for (position, block) in state.on_entry_blocks.iter().enumerate() {
                         let node = format!("{} / onentry {}", self.state_node(id), position + 1);
-                        statements.extend(self.actions(block, None, &node, line)?);
+                        statements.extend(self.actions(block, None, &node, row)?);
                     }
                     if *default {
                         let node = format!("{} / initial", self.state_node(id));
@@ -1383,7 +1405,7 @@ impl<'r> Writer<'r> {
                             &state.initial_transition_actions,
                             None,
                             &node,
-                            line,
+                            row,
                         )?);
                     }
                 }
@@ -1399,22 +1421,23 @@ impl<'r> Writer<'r> {
         &self,
         taken: &Taken,
         node: &str,
-        line: Option<u32>,
+        row: Option<&Row>,
     ) -> Result<Vec<Statement>, Located<ForgeError>> {
         if self.machine.is_top_level_final(&taken.leaf) {
             let mut statements = self.steps(&self.machine.halt(&taken.leaf), None)?;
-            let line = self
-                .state(&taken.leaf)
-                .and_then(|s| s.source_location.as_ref())
-                .and_then(|l| l.line);
+            let row = match self.state(&taken.leaf) {
+                Some(state) => self.component.row(&state.source_location)?,
+                None => None,
+            };
+            let row = row.as_ref();
             statements.push(Statement::Return {
-                source: self.source("E12", self.state_node(&taken.leaf), line),
+                source: self.source("E12", self.state_node(&taken.leaf), row),
             });
             return Ok(statements);
         }
         Ok(vec![Statement::Goto {
             label: taken.leaf.clone(),
-            source: self.source("E8", node.to_string(), line),
+            source: self.source("E8", node.to_string(), row),
         }])
     }
 
@@ -1430,22 +1453,22 @@ impl<'r> Writer<'r> {
         message: Option<&Message>,
     ) -> Result<Block, Located<ForgeError>> {
         let node = format!("{} / transition {}", self.state_node(&state.id), index + 1);
-        let line = state.transitions[index]
-            .source_location
-            .as_ref()
-            .and_then(|l| l.line);
+        let row = self
+            .component
+            .row(&state.transitions[index].source_location)?;
+        let row = row.as_ref();
         let taken = self.machine.take(leaf, &state.id, index).ok_or_else(|| {
-            self.site(&node, line)
+            self.site(&node, row)
                 .refuse("it is no transition of the tables")
         })?;
         let mut statements = self.steps(&taken.steps, message)?;
-        statements.extend(self.ending(&taken, &node, line)?);
+        statements.extend(self.ending(&taken, &node, row)?);
         let mut exited = Vec::new();
         let mut entered = Vec::new();
         for step in &taken.steps {
             match step {
-                Step::Exit(id) => exited.push(self.state_construct(id)),
-                Step::Enter { state: id, .. } => entered.push(self.state_construct(id)),
+                Step::Exit(id) => exited.push(self.state_construct(id)?),
+                Step::Enter { state: id, .. } => entered.push(self.state_construct(id)?),
                 Step::Content(_) => {}
             }
         }
@@ -1478,17 +1501,18 @@ impl<'r> Writer<'r> {
         let mut scope = Scope::default();
         let mut locals = Vec::new();
         for invocation in self.invocations() {
-            let line = invocation.source_location.as_ref().and_then(|l| l.line);
+            let row = self.component.row(&invocation.source_location)?;
+            let row = row.as_ref();
             let ptc = invocation.id.clone().unwrap_or_default();
-            written(&ptc, &Declared::read("the PTC", component.origin(line)))?;
+            written(&ptc, &Declared::read("the PTC", component.origin(row)))?;
             let reference = format!("v_{ptc}");
             names.local(
                 &[component_scope],
                 &mut scope,
                 &reference,
-                Declared::made("the reference to the PTC", component.origin(line)),
+                Declared::made("the reference to the PTC", component.origin(row)),
             )?;
-            let site = self.site(&format!("invoke '{ptc}'"), line);
+            let site = self.site(&format!("invoke '{ptc}'"), row);
             let ptc_component = configuration
                 .and_then(|c| c.ptc(&ptc))
                 .ok_or_else(|| site.refuse("no configuration of the suite declares the PTC"))?;
@@ -1498,7 +1522,7 @@ impl<'r> Writer<'r> {
                     name: ptc_component.name.clone(),
                 },
                 starts_null: true,
-                source: self.source("E11", format!("invoke '{ptc}'"), line),
+                source: self.source("E11", format!("invoke '{ptc}'"), row),
             });
         }
 
@@ -1506,7 +1530,7 @@ impl<'r> Writer<'r> {
         let start = self.machine.start();
         body.extend(self.steps(&start.steps, None)?);
         body.extend(self.ending(&start, "scxml", None)?);
-        let mut messages: BTreeMap<String, (String, Option<u32>)> = BTreeMap::new();
+        let mut messages: BTreeMap<String, (String, Option<Row>)> = BTreeMap::new();
         let mut labels = Vec::new();
         let mut leaves: Vec<&State> = model
             .states
@@ -1516,11 +1540,12 @@ impl<'r> Writer<'r> {
             .collect();
         leaves.sort_by_key(|s| s.document_order);
         for leaf in leaves {
-            let line = leaf.source_location.as_ref().and_then(|l| l.line);
-            labels.push((leaf.id.clone(), line));
+            let row = self.component.row(&leaf.source_location)?;
+            let row = row.as_ref();
+            labels.push((leaf.id.clone(), row.cloned()));
             body.push(Statement::Label {
                 name: leaf.id.clone(),
-                source: self.source("E6", self.state_node(&leaf.id), line),
+                source: self.source("E6", self.state_node(&leaf.id), row),
             });
             let chain = self.chain(&leaf.id);
             let mut ended = false;
@@ -1531,18 +1556,19 @@ impl<'r> Writer<'r> {
                     }
                     let block = self.take(&leaf.id, state, index, None)?.statements;
                     let node = format!("{} / transition {}", self.state_node(&state.id), index + 1);
-                    let tline = transition.source_location.as_ref().and_then(|l| l.line);
+                    let own = self.component.row(&transition.source_location)?;
+                    let own = own.as_ref();
                     if transition.cond.trim().is_empty() {
                         body.extend(block);
                         ended = true;
                         break 'eventless;
                     }
-                    let site = self.site(&node, tline);
+                    let site = self.site(&node, own);
                     body.push(Statement::If {
                         condition: self.expression(&transition.cond, None, &site)?.1,
                         then: block,
                         otherwise: Vec::new(),
-                        source: self.source("E6", node, tline),
+                        source: self.source("E6", node, own),
                     });
                 }
             }
@@ -1558,8 +1584,8 @@ impl<'r> Writer<'r> {
             for state in &chain {
                 for (index, transition) in state.transitions.iter().enumerate() {
                     if let Some(alternative) = self.branch(&leaf.id, state, index, transition)? {
-                        if let Some((variable, record, line)) = alternative.stored {
-                            messages.insert(variable, (record, line));
+                        if let Some((variable, record, row)) = alternative.stored {
+                            messages.insert(variable, (record, row));
                         }
                         branches.push(alternative.branch);
                     }
@@ -1567,17 +1593,17 @@ impl<'r> Writer<'r> {
             }
             body.push(Statement::Alt {
                 branches,
-                source: self.source("E7", self.state_node(&leaf.id), line),
+                source: self.source("E7", self.state_node(&leaf.id), row),
             });
         }
-        for (variable, (record, line)) in &messages {
+        for (variable, (record, row)) in &messages {
             names.local(
                 &[component_scope],
                 &mut scope,
                 variable,
                 Declared::made(
                     "the variable a received message is stored in",
-                    component.origin(*line),
+                    component.origin(row.as_ref()),
                 ),
             )?;
             locals.push(LocalView {
@@ -1586,15 +1612,15 @@ impl<'r> Writer<'r> {
                     name: record.clone(),
                 },
                 starts_null: false,
-                source: self.source("E8", format!("received {record}"), *line),
+                source: self.source("E8", format!("received {record}"), row.as_ref()),
             });
         }
-        for (label, line) in &labels {
+        for (label, row) in &labels {
             names.local(
                 &[component_scope],
                 &mut scope,
                 label,
-                Declared::read("the state", component.origin(*line)),
+                Declared::read("the state", component.origin(row.as_ref())),
             )?;
         }
         Ok(FunctionView {
@@ -1620,8 +1646,9 @@ impl<'r> Writer<'r> {
         transition: &Transition,
     ) -> Result<Option<Alternative>, Located<ForgeError>> {
         let node = format!("{} / transition {}", self.state_node(&state.id), index + 1);
-        let line = transition.source_location.as_ref().and_then(|l| l.line);
-        let site = self.site(&node, line);
+        let row = self.component.row(&transition.source_location)?;
+        let row = row.as_ref();
+        let site = self.site(&node, row);
         let profile_branch = transition.test_branch.as_ref();
         let done = transition.event.strip_prefix(DONE_INVOKE_PREFIX);
         if profile_branch.is_none() && done.is_none() {
@@ -1660,7 +1687,7 @@ impl<'r> Writer<'r> {
         };
         let stored = message
             .filter(|m| m.read.get())
-            .map(|m| (m.variable, m.record, line));
+            .map(|m| (m.variable, m.record, row.cloned()));
         Ok(Some(Alternative {
             branch: Branch {
                 guard,
@@ -1668,7 +1695,7 @@ impl<'r> Writer<'r> {
                 block: taken.statements,
                 exited: taken.exited,
                 entered: taken.entered,
-                source: self.source("E8", node, line),
+                source: self.source("E8", node, row),
             },
             stored,
         }))
@@ -1682,9 +1709,10 @@ impl<'r> Writer<'r> {
         configuration: Option<&Configuration<'_>>,
     ) -> Result<Statement, Located<ForgeError>> {
         let ptc = invocation.id.clone().unwrap_or_default();
-        let line = invocation.source_location.as_ref().and_then(|l| l.line);
+        let row = self.component.row(&invocation.source_location)?;
+        let row = row.as_ref();
         let node = format!("invoke '{ptc}'");
-        let site = self.site(&node, line);
+        let site = self.site(&node, row);
         let configuration = configuration
             .ok_or_else(|| site.refuse("no configuration of the suite declares the PTC"))?;
         let created = configuration
@@ -1754,7 +1782,7 @@ impl<'r> Writer<'r> {
             connections,
             // The PTC's own behaviour, in the same configuration.
             function: function_name(created, configuration),
-            source: self.source("E11", node, line),
+            source: self.source("E11", node, row),
         })
     }
 }

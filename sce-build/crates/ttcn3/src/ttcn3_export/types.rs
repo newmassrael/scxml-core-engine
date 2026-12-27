@@ -29,7 +29,7 @@ use std::path::Path;
 use serde::Serialize;
 
 use super::behaviour::Source;
-use super::names::{unit_name, written, Declared, Namespace, Origin};
+use super::names::{unit_name, written, Declared, Namespace, Origin, Row};
 use super::reach::{Reach, Reached};
 use crate::forge::error::{ForgeError, GenerateError, Located, SourceLocation};
 use crate::forge::model::{
@@ -42,6 +42,7 @@ use crate::forge::test_profile_assembly::{reach_types, TypeNames};
 use crate::forge::value_type::{
     declaration_key, ScopedEnum, ScopedRecord, ScopedUnion, TypeOf, TypeScope, ValueType,
 };
+use crate::model::AuthoredPositions;
 
 /// The version of the manifest's shape, its `v`.
 pub const MANIFEST_VERSION: u32 = 1;
@@ -389,6 +390,32 @@ pub(super) struct Site {
 }
 
 impl Site {
+    /// The row the element is written on whose start tag stands at `line`,
+    /// `col` of the text `positions` holds, its document's with its includes
+    /// expanded; none where the model keeps none. A row that leads to none
+    /// its author wrote is refused, since a witness that named another would
+    /// be believed.
+    pub(super) fn row(
+        &self,
+        positions: &AuthoredPositions,
+        line: Option<u32>,
+        col: Option<u32>,
+    ) -> Result<Option<Row>, Located<ForgeError>> {
+        let Some(line) = line else {
+            return Ok(None);
+        };
+        let (file, row) = positions.written_at(line, col).ok_or_else(|| {
+            self.refuse(format!(
+                "row {line} of the document with its includes expanded is no row of it or of a \
+                 file it includes that the correspondence witness can name"
+            ))
+        })?;
+        Ok(Some(Row {
+            line: row,
+            file: (file != positions.document).then_some(file),
+        }))
+    }
+
     /// The refusal of a type the export has no TTCN-3 form for, for `why`
     /// (`generate/unsupported-feature`).
     pub(super) fn refuse(&self, why: impl std::fmt::Display) -> Located<ForgeError> {
@@ -659,12 +686,7 @@ pub(super) fn types_module(
 ) -> Result<TypesModule, Located<ForgeError>> {
     // The integer types translate no document's construct: the types module
     // of every suite states them (§6.3), so the witness names the suite.
-    let suite_source = Source {
-        rule: "E1",
-        document: at.label.clone(),
-        node: "scxml".to_string(),
-        line: at.line,
-    };
+    let suite_source = Source::new("E1", &at.label, "scxml".to_string(), at.row().as_ref());
     let mut types = Vec::new();
     for scalar in &INTEGERS {
         let name = scalar.as_attr();

@@ -229,6 +229,144 @@ pub fn write_suite(dir: &Path, message: &str, matched: bool) -> PathBuf {
     )
 }
 
+/// The namespaces a document that includes a part writes beside the ones
+/// [`document`] writes.
+const XI: &str = "xmlns:xi=\"http://www.w3.org/2001/XInclude\"";
+
+/// The part two components of [`write_suite_of_shared_states`] include,
+/// `shared/settling.xml`: a state, and an include of [`REPORTED`].
+pub const SETTLING: &str = r#"<fragment xmlns="http://www.w3.org/2005/07/scxml"
+          xmlns:sce="http://sce.dev/ext"
+          xmlns:xi="http://www.w3.org/2001/XInclude">
+  <state id="settling">
+    <onentry>
+      <log label="settling"/>
+    </onentry>
+    <transition sce:receive="sut" target="reported">
+      <sce:setverdict value="pass"/>
+    </transition>
+  </state>
+  <xi:include href="parts/reported.xml"/>
+</fragment>
+"#;
+
+/// The part [`SETTLING`] includes, `shared/parts/reported.xml`: its state
+/// stands on the row its root does.
+pub const REPORTED: &str = r#"<fragment xmlns="http://www.w3.org/2005/07/scxml"><state id="reported">
+    <transition target="done"/>
+  </state>
+</fragment>
+"#;
+
+/// The part the suite of [`write_suite_of_shared_states`] includes,
+/// `shared/parameters.xml`: one row, its root and a module parameter.
+pub const PARAMETERS: &str = "<fragment xmlns:sce=\"http://sce.dev/ext\">\
+<sce:module-parameter id=\"shared\" type=\"uint8\" value=\"1\"/></fragment>\n";
+
+/// Write `text` to the file `name` in `dir`, with the directories it stands
+/// in.
+pub fn write_file(dir: &Path, name: &str, text: &str) {
+    let path = dir.join(name);
+    let holds = path.parent().expect("a file stands in a directory");
+    std::fs::create_dir_all(holds).unwrap_or_else(|e| panic!("make {}: {e}", holds.display()));
+    std::fs::write(&path, text).unwrap_or_else(|e| panic!("write {}: {e}", path.display()));
+}
+
+/// Write the component `<stem>.scxml` to `dir`: it waits for a report on its
+/// port, then goes to `target`; `declared` stands between its port and its
+/// first state, and `included` between that state and its `<final>`.
+pub fn write_component_that_includes(
+    dir: &Path,
+    stem: &str,
+    target: &str,
+    declared: &str,
+    included: &str,
+) {
+    write(
+        dir,
+        stem,
+        &document(
+            &format!(
+                "{XI} sce:kind=\"test-component\" name=\"{stem}\" datamodel=\"sce-static\" \
+                 initial=\"waiting\""
+            ),
+            &format!(
+                "  <sce:import kind=\"test-port-type\" src=\"probe_port.scxml\" as=\"ProbePort\"/>\n  \
+                 <sce:test-port id=\"sut\" type=\"ProbePort\"/>\n{declared}  \
+                 <state id=\"waiting\">\n    <transition sce:receive=\"sut\" target=\"{target}\"/>\n  \
+                 </state>\n{included}  <final id=\"done\"/>\n"
+            ),
+        ),
+    );
+}
+
+/// Write the suite `probe_suite.scxml` to `dir` as [`write_suite`] does, its
+/// message the record of one number, and its component holding `included`
+/// before its `<final>`; answer the suite's path.
+pub fn write_suite_that_includes(dir: &Path, included: &str) -> PathBuf {
+    write_event_schema(
+        dir,
+        "report",
+        "probe.report",
+        "",
+        "    <data id=\"level\" sce:type=\"uint8\" sce:direction=\"in\"/>\n",
+    );
+    let suite = write_suite(dir, "report", false);
+    write_component_that_includes(dir, "probe_tester", "done", "", included);
+    suite
+}
+
+/// Write to `dir` a suite whose two components hold the states of one file:
+/// `probe_tester.scxml` and `second_tester.scxml` each include [`SETTLING`],
+/// at another row, and hold a `<final>` after it; the suite includes
+/// [`PARAMETERS`] and declares a module parameter after it. Answer the
+/// suite's path.
+pub fn write_suite_of_shared_states(dir: &Path) -> PathBuf {
+    let shared = "  <xi:include href=\"shared/settling.xml\"/>\n";
+    write_suite_that_includes(dir, "");
+    write_file(dir, "shared/settling.xml", SETTLING);
+    write_file(dir, "shared/parts/reported.xml", REPORTED);
+    write_file(dir, "shared/parameters.xml", PARAMETERS);
+    write_component_that_includes(dir, "probe_tester", "settling", "", shared);
+    write_component_that_includes(
+        dir,
+        "second_tester",
+        "settling",
+        "  <sce:test-timer id=\"late\" duration=\"1s\"/>\n",
+        shared,
+    );
+    for (stem, from, to) in [
+        ("configuration", "probe_tester", "second_tester"),
+        ("case", "probe_configuration", "second_configuration"),
+    ] {
+        let path = dir.join(format!("probe_{stem}.scxml"));
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+        let name = format!("name=\"probe_{stem}\"");
+        assert!(text.contains(from) && text.contains(&name), "{text}");
+        write(
+            dir,
+            &format!("second_{stem}"),
+            &text
+                .replace(from, to)
+                .replace(&name, &format!("name=\"second_{stem}\"")),
+        );
+    }
+    write(
+        dir,
+        "probe_suite",
+        &document(
+            &format!("{XI} sce:kind=\"test-suite\" name=\"probe_suite\""),
+            "  <sce:import kind=\"test-case\" src=\"probe_case.scxml\" as=\"ProbeCase\"/>\n  \
+             <sce:import kind=\"test-case\" src=\"second_case.scxml\" as=\"SecondCase\"/>\n  \
+             <xi:include href=\"shared/parameters.xml\"/>\n  \
+             <sce:module-parameter id=\"own\" type=\"uint8\" value=\"2\"/>\n  \
+             <sce:execute test-case=\"ProbeCase\"/>\n  \
+             <sce:execute test-case=\"SecondCase\"/>\n",
+        ),
+    )
+}
+
 /// The committed test configuration whose map hands the system adapter three
 /// values (docs/adr/0247, D12), `opens_the_link` the first its map writes.
 pub fn linked_configuration() -> PathBuf {

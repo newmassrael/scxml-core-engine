@@ -23,7 +23,8 @@ use std::path::{Path, PathBuf};
 
 use common::profile_suite::{
     document, write, write_event_schema, write_suite, write_suite_of_component,
-    write_suite_of_enum, write_suite_without_defaults,
+    write_suite_of_enum, write_suite_of_shared_states, write_suite_without_defaults, REPORTED,
+    SETTLING,
 };
 use sce_build::forge::diagnostic::ToDiagnostics;
 use sce_build::ttcn3_export::behaviour::{Source, Statement};
@@ -2305,6 +2306,128 @@ fn every_witness_the_export_writes_validates_against_the_wire_schema() {
             witness["modules"],
             serde_json::json!([export.types_module_name(), export.suite])
         );
+    }
+}
+
+/// The row `needle` stands on in `text`, from 1.
+fn row_of(text: &str, needle: &str) -> usize {
+    let at = text
+        .find(needle)
+        .unwrap_or_else(|| panic!("no {needle} in {text}"));
+    text[..at].matches('\n').count() + 1
+}
+
+/// Every construct `value` holds, an entry's and those of a claim alike.
+fn constructs<'w>(value: &'w serde_json::Value, found: &mut Vec<&'w serde_json::Value>) {
+    match value {
+        serde_json::Value::Object(members) => {
+            if members.contains_key("document") && members.contains_key("node") {
+                found.push(value);
+            }
+            for member in members.values() {
+                constructs(member, found);
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                constructs(item, found);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// A construct an `<xi:include>` brings is named by the document that holds
+/// it once the include is expanded, on the row of the file its author wrote it
+/// in, and the file is named; one of the document's own keeps the row it is
+/// written on there, after an include as before one, and names no file
+/// (docs/SCE_TEST_PROFILE.md §9.4). One file two components include is two
+/// constructs, one of each.
+#[test]
+fn a_construct_an_include_brings_is_named_by_where_it_is_written() {
+    let dir = scratch();
+    let suite = write_suite_of_shared_states(dir.path());
+    let export = exported(&suite);
+    let witness = witness_of(&export);
+    assert_eq!(
+        violations(&witness_schema(), &witness),
+        Vec::<String>::new()
+    );
+    let mut found = Vec::new();
+    constructs(&witness, &mut found);
+
+    let mut expected = Vec::new();
+    for tester in ["probe_tester.scxml", "second_tester.scxml"] {
+        let own = std::fs::read_to_string(dir.path().join(tester)).expect("the component");
+        for (node, text, tag, file) in [
+            (
+                "state 'waiting'",
+                own.as_str(),
+                "<state id=\"waiting\"",
+                None,
+            ),
+            (
+                "state 'settling'",
+                SETTLING,
+                "<state id=\"settling\"",
+                Some("shared/settling.xml"),
+            ),
+            (
+                "state 'settling' / onentry 1 / log 1",
+                SETTLING,
+                "<state id=\"settling\"",
+                Some("shared/settling.xml"),
+            ),
+            (
+                "state 'settling' / transition 1",
+                SETTLING,
+                "<transition ",
+                Some("shared/settling.xml"),
+            ),
+            (
+                "state 'reported'",
+                REPORTED,
+                "<state id=\"reported\"",
+                Some("shared/parts/reported.xml"),
+            ),
+            ("final 'done'", own.as_str(), "<final id=\"done\"", None),
+        ] {
+            expected.push((tester, node, row_of(text, tag), file));
+        }
+    }
+    let own = std::fs::read_to_string(&suite).expect("the suite");
+    for (node, row, file) in [
+        (
+            "sce:module-parameter 'shared'",
+            1,
+            Some("shared/parameters.xml"),
+        ),
+        (
+            "sce:module-parameter 'own'",
+            row_of(&own, "<sce:module-parameter id=\"own\""),
+            None,
+        ),
+        (
+            "sce:execute 'SecondCase'",
+            row_of(&own, "<sce:execute test-case=\"SecondCase\""),
+            None,
+        ),
+    ] {
+        expected.push(("probe_suite.scxml", node, row, file));
+    }
+    for (document, node, row, file) in expected {
+        let mut named = serde_json::json!({"document": document, "node": node, "line": row});
+        if let Some(file) = file {
+            named["file"] = file.into();
+        }
+        let held: Vec<&&serde_json::Value> = found
+            .iter()
+            .filter(|c| c["document"] == document && c["node"] == node)
+            .collect();
+        assert!(!held.is_empty(), "no construct {document} {node}");
+        for construct in held {
+            assert_eq!(**construct, named);
+        }
     }
 }
 

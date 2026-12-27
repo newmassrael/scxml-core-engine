@@ -25,21 +25,20 @@
 //! Every view carries the construct it was translated from and its rule
 //! ([`Source`]), as the views of E4 to E13 do.
 
-use std::path::Path;
-
 use serde::Serialize;
 
 use super::behaviour::{
     configurations, function_name, seconds, ComponentTypeView, Configuration, ConnectionView,
     ModuleParameterView, PortView, Source,
 };
-use super::names::{Declared, Namespace, Origin, Scope};
+use super::names::{Declared, Namespace, Row, Scope};
 use super::reach::{Reach, Reached};
 use super::types::{Site, TypeExpr};
+use super::ReadSuite;
 use crate::feature_model::{upper_spelling, FeatureModel};
 use crate::forge::error::{ForgeError, Located};
 use crate::forge::model::{
-    ForgeDocument, ForgeImport, ForgeKind, TestConfigurationModel, TestExecute, TestSuiteModel,
+    ForgeDocument, ForgeKind, TestConfigurationModel, TestExecute, TestSuiteModel,
 };
 use crate::presence_condition::PresenceCondition;
 
@@ -106,26 +105,20 @@ pub struct Execution {
 /// One `<sce:execute>`, the test case it runs and that test case's
 /// configuration.
 struct Executed<'a> {
-    test_case: &'a str,
-    guard_us: Option<u64>,
-    requires: Option<&'a str>,
-    line: Option<u32>,
+    execute: &'a TestExecute,
     case: &'a Reached,
     configuration: &'a Configuration<'a>,
 }
 
-/// What `suite`, whose imports are `imports`, read in `dir` and at `at`,
-/// runs, `features` its feature model where it imports one, every name
-/// written entered in `names`.
+/// What the suite `suite`, read as `read`, runs, `features` its feature model
+/// where it imports one, every name written entered in `names`.
 pub(super) fn execution(
+    read: &ReadSuite,
     suite: &TestSuiteModel,
-    imports: &[ForgeImport],
-    dir: &Path,
-    at: &Origin,
     features: Option<&Reached>,
-    reach: &Reach,
     names: &mut Namespace,
 ) -> Result<Execution, Located<ForgeError>> {
+    let (at, reach) = (&read.at, &read.reach);
     let site = |node: &str, line: Option<u32>| Site {
         origin: at.at(line),
         subject: format!("test-suite '{}': {node}", suite.name),
@@ -150,12 +143,12 @@ pub(super) fn execution(
                 ty: TypeExpr::Boolean,
                 value: None,
                 description: None,
-                source: Source {
-                    rule: "E15",
-                    document: document.label.clone(),
-                    node: format!("sce:feature '{feature}'"),
-                    line: None,
-                },
+                source: Source::new(
+                    "E15",
+                    &document.label,
+                    format!("sce:feature '{feature}'"),
+                    None,
+                ),
             });
         }
     }
@@ -163,13 +156,10 @@ pub(super) fn execution(
     let configurations = configurations(reach)?;
     let mut executed = Vec::new();
     for execute in &suite.executes {
-        let case = executed_case(suite, execute, imports, dir, at, reach)?;
+        let case = executed_case(read, suite, execute)?;
         let configuration = run_in(case, reach, &configurations)?;
         executed.push(Executed {
-            test_case: &execute.test_case,
-            guard_us: execute.guard_us,
-            requires: execute.requires.as_deref(),
-            line: execute.source_line,
+            execute,
             case,
             configuration,
         });
@@ -208,27 +198,35 @@ pub(super) fn execution(
     let resolved = model.map(|(_, model)| (model.name.as_str(), model.feature_model()));
     let mut executes = Vec::new();
     for e in &executed {
-        let node = format!("sce:execute '{}'", e.test_case);
+        let node = format!("sce:execute '{}'", e.execute.test_case);
+        let site = site(&node, e.execute.source_line);
         let condition = e
+            .execute
             .requires
+            .as_deref()
             .map(|text| {
                 selection(
                     text,
                     resolved.as_ref().map(|(name, model)| (*name, model)),
-                    &site(&node, e.line),
+                    &site,
                 )
             })
             .transpose()?;
         executes.push(ExecuteView {
             test_case: e.case.name.clone(),
-            guard: e.guard_us.map(seconds),
+            guard: e.execute.guard_us.map(seconds),
             condition,
-            source: Source {
-                rule: "E15",
-                document: at.label.clone(),
+            source: Source::new(
+                "E15",
+                &at.label,
                 node,
-                line: e.line,
-            },
+                site.row(
+                    &read.loaded.positions,
+                    e.execute.source_line,
+                    e.execute.source_col,
+                )?
+                .as_ref(),
+            ),
         });
     }
     Ok(Execution {
@@ -237,35 +235,27 @@ pub(super) fn execution(
         test_cases,
         control: ControlView {
             executes,
-            source: Source {
-                rule: "E15",
-                document: at.label.clone(),
-                node: "scxml".to_string(),
-                line: at.line,
-            },
+            source: Source::new("E15", &at.label, "scxml".to_string(), at.row().as_ref()),
         },
     })
 }
 
-/// The test case the `<sce:execute>` `execute` of `suite` runs: the document
-/// the suite, whose imports are `imports` read in `dir` and which is refused
-/// at `at`, imports as a test case under the alias it names, among the
-/// documents `reach` holds.
+/// The test case the `<sce:execute>` `execute` of the suite `suite`, read as
+/// `read`, runs: the document the suite imports as a test case under the alias
+/// it names, among the documents the suite reaches.
 pub(super) fn executed_case<'r>(
+    read: &'r ReadSuite,
     suite: &TestSuiteModel,
     execute: &TestExecute,
-    imports: &[ForgeImport],
-    dir: &Path,
-    at: &Origin,
-    reach: &'r Reach,
 ) -> Result<&'r Reached, Located<ForgeError>> {
-    imports
+    read.parsed
+        .imports
         .iter()
         .find(|i| i.alias == execute.test_case && i.kind == ForgeKind::TestCase)
-        .and_then(|import| reach.imported(dir, import))
+        .and_then(|import| read.reach.imported(&read.dir, import))
         .ok_or_else(|| {
             Site {
-                origin: at.at(execute.source_line),
+                origin: read.at.at(execute.source_line),
                 subject: format!(
                     "test-suite '{}': sce:execute '{}'",
                     suite.name, execute.test_case
@@ -367,12 +357,14 @@ fn system_type(
         ports.push(PortView {
             name: port.id.clone(),
             port_type: port_type.name.clone(),
-            source: Source {
-                rule: "E14",
-                document: document.label.clone(),
+            source: Source::new(
+                "E14",
+                &document.label,
                 node,
-                line: port.source_line,
-            },
+                port.source_line
+                    .map(|line| Row { line, file: None })
+                    .as_ref(),
+            ),
         });
     }
     Ok(ComponentTypeView {
@@ -418,7 +410,10 @@ fn selection(
 
 #[cfg(test)]
 mod tests {
+    use super::super::names::Origin;
     use super::*;
+    use crate::model::AuthoredPositions;
+    use std::path::Path;
 
     /// A feature's module parameter is its name upper-cased, each hyphen an
     /// underscore, after `PICS_`: the spelling of the feature's C macro after
@@ -432,6 +427,73 @@ mod tests {
             feature_parameter("session-unicast")["PICS_".len()..],
             crate::feature_model::macro_spelling("session-unicast")["SCE_FEATURE_".len()..]
         );
+    }
+
+    /// A row that leads to none its author wrote is refused by the element it
+    /// is of, never written as the nearest one, and a file is named only
+    /// where the row is in another than the document.
+    #[test]
+    fn a_row_that_leads_to_none_its_author_wrote_is_refused() {
+        let dir = Path::new(crate::PACKAGE_DIR).join("tests/fixtures/input_closure");
+        let read = |name: &str| std::fs::read_to_string(dir.join(name)).expect("a fixture");
+        let label = dir.join("included_fragment.scxml").display().to_string();
+        let document = read("included_fragment.scxml");
+        let (expanded, map, _) =
+            crate::parser::expand_preprocessors(&document, &label, Some(&dir), &[])
+                .expect("its include is expanded");
+        let positions = AuthoredPositions::new(label.as_str(), expanded.as_str(), map);
+        // The row and the column the one `tag` of `text` starts at.
+        let at = |text: &str, tag: &str| {
+            let before = &text[..text.find(tag).expect("the tag")];
+            let row = before.matches('\n').count() + 1;
+            let col = before
+                .rsplit('\n')
+                .next()
+                .map_or(0, |held| held.chars().count())
+                + 1;
+            (
+                u32::try_from(row).expect("a row"),
+                u32::try_from(col).expect("a column"),
+            )
+        };
+        let site = Site {
+            origin: Origin {
+                kind: ForgeKind::TestSuite,
+                document: "probe_suite".to_string(),
+                label,
+                line: Some(1),
+            },
+            subject: "test-suite 'probe_suite': sce:execute 'ProbeCase'".to_string(),
+        };
+        let row = |line, col| site.row(&positions, line, col);
+
+        // After the include, the document's own row; inside it, the file's.
+        let (line, col) = at(&expanded, "<final");
+        assert_eq!(
+            row(Some(line), Some(col)).expect("a row"),
+            Some(Row {
+                line: at(&document, "<final").0,
+                file: None
+            })
+        );
+        let (line, col) = at(&expanded, "<transition");
+        let included = row(Some(line), Some(col)).expect("a row").expect("a row");
+        assert_eq!(included.line, at(&read("fragment.xml"), "<transition").0);
+        assert!(
+            included
+                .file
+                .as_deref()
+                .is_some_and(|file| file.ends_with("fragment.xml")),
+            "{included:?}"
+        );
+        assert_eq!(row(None, None).expect("no row"), None);
+
+        for (line, col) in [(line, None), (line, Some(col + 1)), (9999, Some(1))] {
+            let refusal = row(Some(line), col).expect_err("no row its author wrote");
+            let said = refusal.to_string();
+            assert!(said.contains("sce:execute 'ProbeCase'"), "{said}");
+            assert!(said.contains(&format!("row {line} ")), "{said}");
+        }
     }
 
     /// A selection is written over the features' module parameters: a
