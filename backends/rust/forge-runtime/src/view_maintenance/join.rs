@@ -24,6 +24,13 @@
 //! that each carry their viewer as their first part, indexed by it first, so
 //! it meets the rows of one viewer with that viewer's alone (docs/adr/0151,
 //! D6); the joined row carries the viewer once, the left row's.
+//!
+//! A join of a plan that keeps the rows every viewer may read once
+//! ([`Join::shared`]; docs/adr/0194, the amendment of 2026-12-27, A3) meets a
+//! viewer's rows with that viewer's and with everyone's, and everyone's with
+//! those of each. Two rows of everyone join to one of everyone, and any other pair
+//! to one of its viewer. Each side is indexed by its viewer last, so the rows of
+//! one value of the condition stand together, everyone's among them.
 
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
@@ -63,20 +70,56 @@ pub struct Join {
     /// The parts of a right row the joined row does not repeat: its viewer,
     /// in a lifted plan.
     right_skip: usize,
+    /// Whether everyone's rows stand once and meet every viewer's.
+    shared: bool,
     left: BTreeMap<Atom, BTreeMap<Atom, Met>>,
     right: BTreeMap<Atom, BTreeMap<Atom, Atom>>,
 }
 
 /// The row of a join of `left` and `right`: the left row's parts, and the
 /// right row's after its first `right_skip` beside them, each of its
-/// `right_aliases` aliases absent where the right row is.
+/// `right_aliases` aliases absent where the right row is. Where each row carries its
+/// viewer, the joined one is of the left row's, or of the right row's where the
+/// left is everyone's.
 fn joined(left: &Atom, right: Option<&Atom>, right_aliases: usize, right_skip: usize) -> Atom {
     let mut parts = left.parts().to_vec();
+    if let (1, Some(right), Some(viewer @ Atom::Absent)) = (right_skip, right, parts.first_mut()) {
+        *viewer = right.part(0).clone();
+    }
     match right {
         Some(right) => parts.extend(right.parts().iter().skip(right_skip).cloned()),
         None => parts.extend(iter::repeat_n(Atom::Absent, right_aliases)),
     }
     Atom::Record(parts)
+}
+
+/// The values of `index` that the rows of the other side under the value `on`
+/// meet: `on` itself, and, where `shared`, whose values end with the viewer, those
+/// of everyone too, or, for a row of everyone, those of every viewer.
+fn meets<T>(index: &BTreeMap<Atom, T>, on: &Atom, shared: bool) -> Vec<Atom> {
+    let Some((viewer, values)) = on.parts().split_last().filter(|_| shared) else {
+        return index
+            .get_key_value(on)
+            .map(|(on, _)| on.clone())
+            .into_iter()
+            .collect();
+    };
+    if viewer.is_present() {
+        let everyone = Atom::record(values.iter().cloned().chain([Atom::Absent]));
+        return [&everyone, on]
+            .into_iter()
+            .filter(|on| index.contains_key(on))
+            .cloned()
+            .collect();
+    }
+    // A record stands before every record it begins.
+    let first = Atom::record(values.iter().cloned());
+    index
+        .range(first..)
+        .map(|(on, _)| on)
+        .take_while(|on| on.parts().split_last().is_some_and(|(_, of)| of == values))
+        .cloned()
+        .collect()
 }
 
 impl Join {
@@ -87,6 +130,7 @@ impl Join {
             outer,
             right_aliases,
             right_skip: 0,
+            shared: false,
             left: BTreeMap::new(),
             right: BTreeMap::new(),
         }
@@ -98,6 +142,15 @@ impl Join {
         Self {
             right_skip: 1,
             ..Self::new(outer, right_aliases)
+        }
+    }
+
+    /// An empty inner join of a plan lifted over its viewers that keeps
+    /// everyone's rows once: the values a side is indexed by end with its viewer.
+    pub fn shared(right_aliases: usize) -> Self {
+        Self {
+            shared: true,
+            ..Self::lifted(false, right_aliases)
         }
     }
 
@@ -115,7 +168,11 @@ impl Join {
         out: &mut Changes,
         work: &mut ViewWork,
     ) {
+        // Every row that leaves leaves before one comes: a row of everyone and one
+        // of a viewer may join to rows of one key.
+        let mut coming = Vec::new();
         for update in input {
+            coming.extend(update.new.map(|new| (update.key.clone(), new)));
             if let Some(old) = update.old {
                 let on = (rule.left_on)(&old);
                 let mut met = 0;
@@ -126,8 +183,8 @@ impl Join {
                     }
                 }
                 work.count_read(1);
-                if let Some(rights) = self.right.get(&on) {
-                    for right in rights.values() {
+                for on in meets(&self.right, &on, self.shared) {
+                    for right in self.right.get(&on).into_iter().flat_map(BTreeMap::values) {
                         work.count_read(1);
                         let row = self.row(&old, Some(right));
                         if (rule.on)(&row) {
@@ -140,28 +197,28 @@ impl Join {
                     out.remove((rule.key)(&row), row);
                 }
             }
-            if let Some(new) = update.new {
-                let on = (rule.left_on)(&new);
-                let mut met = 0;
-                if let Some(rights) = self.right.get(&on) {
-                    for right in rights.values() {
-                        work.count_read(1);
-                        let row = self.row(&new, Some(right));
-                        if (rule.on)(&row) {
-                            met += 1;
-                            out.insert((rule.key)(&row), row);
-                        }
+        }
+        for (key, new) in coming {
+            let at = (rule.left_on)(&new);
+            let mut met = 0;
+            for on in meets(&self.right, &at, self.shared) {
+                for right in self.right.get(&on).into_iter().flat_map(BTreeMap::values) {
+                    work.count_read(1);
+                    let row = self.row(&new, Some(right));
+                    if (rule.on)(&row) {
+                        met += 1;
+                        out.insert((rule.key)(&row), row);
                     }
                 }
-                if self.outer && met == 0 {
-                    let row = self.row(&new, None);
-                    out.insert((rule.key)(&row), row);
-                }
-                self.left
-                    .entry(on)
-                    .or_default()
-                    .insert(update.key, Met { row: new, met });
             }
+            if self.outer && met == 0 {
+                let row = self.row(&new, None);
+                out.insert((rule.key)(&row), row);
+            }
+            self.left
+                .entry(at)
+                .or_default()
+                .insert(key, Met { row: new, met });
         }
     }
 
@@ -175,7 +232,9 @@ impl Join {
         work: &mut ViewWork,
     ) {
         let (right_aliases, right_skip) = (self.right_aliases, self.right_skip);
+        let mut coming = Vec::new();
         for update in input {
+            coming.extend(update.new.map(|new| (update.key.clone(), new)));
             if let Some(old) = update.old {
                 let on = (rule.right_on)(&old);
                 if let Some(rows) = self.right.get_mut(&on) {
@@ -185,8 +244,9 @@ impl Join {
                     }
                 }
                 work.count_read(1);
-                if let Some(lefts) = self.left.get_mut(&on) {
-                    for left in lefts.values_mut() {
+                for on in meets(&self.left, &on, self.shared) {
+                    let lefts = self.left.get_mut(&on).into_iter();
+                    for left in lefts.flat_map(BTreeMap::values_mut) {
                         work.count_read(1);
                         let row = joined(&left.row, Some(&old), right_aliases, right_skip);
                         if (rule.on)(&row) {
@@ -200,24 +260,25 @@ impl Join {
                     }
                 }
             }
-            if let Some(new) = update.new {
-                let on = (rule.right_on)(&new);
-                if let Some(lefts) = self.left.get_mut(&on) {
-                    for left in lefts.values_mut() {
-                        work.count_read(1);
-                        let row = joined(&left.row, Some(&new), right_aliases, right_skip);
-                        if (rule.on)(&row) {
-                            if self.outer && left.met == 0 {
-                                let alone = joined(&left.row, None, right_aliases, right_skip);
-                                out.remove((rule.key)(&alone), alone);
-                            }
-                            left.met += 1;
-                            out.insert((rule.key)(&row), row);
+        }
+        for (key, new) in coming {
+            let at = (rule.right_on)(&new);
+            for on in meets(&self.left, &at, self.shared) {
+                let lefts = self.left.get_mut(&on).into_iter();
+                for left in lefts.flat_map(BTreeMap::values_mut) {
+                    work.count_read(1);
+                    let row = joined(&left.row, Some(&new), right_aliases, right_skip);
+                    if (rule.on)(&row) {
+                        if self.outer && left.met == 0 {
+                            let alone = joined(&left.row, None, right_aliases, right_skip);
+                            out.remove((rule.key)(&alone), alone);
                         }
+                        left.met += 1;
+                        out.insert((rule.key)(&row), row);
                     }
                 }
-                self.right.entry(on).or_default().insert(update.key, new);
             }
+            self.right.entry(at).or_default().insert(key, new);
         }
     }
 }
@@ -226,6 +287,7 @@ impl Join {
 mod tests {
     use super::{Join, JoinRule};
     use crate::view_maintenance::{Atom, Changes, Update, ViewWork};
+    use alloc::collections::{BTreeMap, BTreeSet};
     use alloc::vec;
     use alloc::vec::Vec;
 
@@ -335,5 +397,98 @@ mod tests {
         // One row of the right side meets it, and one joined row is written.
         assert_eq!(work.since(before).read, 1);
         assert_eq!(work.since(before).written, 1);
+    }
+
+    /// A row a side of a shared join holds: its viewer, everyone where it is none,
+    /// and its number, whose remainder by two the condition equates.
+    type Stood = (Option<i128>, i128);
+
+    fn stood((viewer, number): Stood) -> Atom {
+        Atom::record([
+            viewer.map_or(Atom::Absent, Atom::Integer),
+            Atom::record([Atom::Integer(number)]),
+        ])
+    }
+
+    /// The changes from the rows `old` to the rows `new`, in the order of the keys.
+    fn changed(old: &BTreeSet<Stood>, new: &BTreeSet<Stood>) -> Vec<Update> {
+        old.symmetric_difference(new)
+            .map(|&row| Update {
+                key: stood(row),
+                old: old.contains(&row).then(|| stood(row)),
+                new: new.contains(&row).then(|| stood(row)),
+            })
+            .collect()
+    }
+
+    /// Over random rows of everyone, of one viewer or of two, moved between them on
+    /// both sides in one step: every pair of rows the condition holds of is joined
+    /// once, of everyone where both are, and of the viewer of either where one is,
+    /// two viewers' rows never.
+    #[test]
+    fn everyones_rows_stand_once_and_meet_every_viewers() {
+        let value = |row: &Atom| Atom::Integer(row.at(&[1, 0]).as_integer::<i128>() % 2);
+        let last = |row: &Atom| Atom::record([value(row), row.part(0).clone()]);
+        let rule = JoinRule {
+            left_on: &last,
+            right_on: &last,
+            on: &|row| {
+                row.at(&[1, 0]).as_integer::<i128>() % 2 == row.at(&[2, 0]).as_integer::<i128>() % 2
+            },
+            key: &|row| {
+                Atom::record([
+                    row.part(0).clone(),
+                    row.at(&[1, 0]).clone(),
+                    row.at(&[2, 0]).clone(),
+                ])
+            },
+        };
+        let mut state: u64 = 0x2545_f491_4f6c_dd1d;
+        let mut next = |below: u64| {
+            // xorshift, Marsaglia 2003.
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 33) % below
+        };
+        let mut join = Join::shared(1);
+        let mut work = ViewWork::default();
+        let mut sides = [BTreeSet::<Stood>::new(), BTreeSet::new()];
+        let mut held: BTreeMap<Atom, Atom> = BTreeMap::new();
+        for _ in 0..2000 {
+            let was = sides.clone();
+            for side in &mut sides {
+                let number = i128::from(next(4));
+                side.retain(|row| row.1 != number);
+                let viewers: &[Option<i128>] =
+                    [&[None][..], &[Some(1)], &[Some(1), Some(2)], &[]][next(4) as usize];
+                side.extend(viewers.iter().map(|viewer| (*viewer, number)));
+            }
+            let mut out = Changes::new();
+            let [left, right] = &sides;
+            join.left(changed(&was[0], left), &rule, &mut out, &mut work);
+            join.right(changed(&was[1], right), &rule, &mut out, &mut work);
+            for update in out.into_updates(&mut work) {
+                assert_eq!(held.get(&update.key), update.old.as_ref());
+                match update.new {
+                    Some(new) => held.insert(update.key, new),
+                    None => held.remove(&update.key),
+                };
+            }
+            let mut expected = Vec::new();
+            for &(l, a) in left {
+                for &(r, b) in right {
+                    if a % 2 == b % 2 && (l.is_none() || r.is_none() || l == r) {
+                        let viewer = l.or(r).map_or(Atom::Absent, Atom::Integer);
+                        let number = |n| Atom::record([Atom::Integer(n)]);
+                        expected.push(Atom::record([viewer, number(a), number(b)]));
+                    }
+                }
+            }
+            expected.sort();
+            let mut rows: Vec<Atom> = held.values().cloned().collect();
+            rows.sort();
+            assert_eq!(rows, expected);
+        }
     }
 }

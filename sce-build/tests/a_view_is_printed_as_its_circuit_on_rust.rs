@@ -254,6 +254,36 @@ fn rust_seeks_a_page_of_a_viewer_by_the_viewer_first() {
     );
 }
 
+/// A view read by pages some of whose rows everyone may read keeps them once, under
+/// the viewer that is everyone: a page is read of both, and of neither for a viewer
+/// that is not kept. A view that counts the rows of one viewer keeps them for each.
+#[test]
+fn rust_keeps_the_rows_everyone_may_read_once_where_each_is_read_alone() {
+    let unit = rust_unit("open_tasks.scxml");
+    assert_holds(
+        &unit,
+        &[
+            "vm::Join::shared(1)",
+            "], 2, usize::MAX)",
+            "if let Some((viewer, stands)) = vm::viewer_of(&change, \"person\", &self.viewers) {",
+            "self.read_access.relations().own_objects(",
+            "if self.viewers.contains(viewer) {",
+            ".and_everyones()) } else { vm::Shown::none() };",
+        ],
+    );
+    assert!(!unit.contains(".standing("), "{unit}");
+
+    let unit = rust_unit("open_counts.scxml");
+    assert_holds(
+        &unit,
+        &[
+            "self.read_access.relations().standing(&change, \"person\", &self.viewers, &mut self.work)",
+            "self.read_access.relations().objects(",
+        ],
+    );
+    assert!(!unit.contains("viewer_of("), "{unit}");
+}
+
 /// A route that compiles the document alone reads none of its imports, so it
 /// has no plan to print a circuit from, and says so.
 #[test]

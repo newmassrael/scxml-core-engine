@@ -622,6 +622,19 @@ Step 6, on Rust, everyone (A3 of the amendment below, 2026-12-27):
 27. **No object is of the type `everyone`.** The build refuses a relation of such objects, in every document, since a
     tuple's subject of that type would mean two things.
 28. **The model refuses a relation that admits everyone by its name**, until `docs/formal/View.tla` states the principal.
+29. **The plan says how everyone's rows are kept** (`QueryPlan::everyone`): `once`, or `per-viewer` from the operator that
+    reads several rows of one viewer together on, a group, a left join or a cut, with the most rows that is of for each
+    viewer kept. This is the report of A3: it is in the plan's data beside the parts of the state, each a term of the
+    named bounds. A view none of whose tables may hold a row of everyone says neither, and its circuit is as it was.
+30. **Everyone is a viewer of the circuit, the absent value.** The filter gives a row to it alone while everyone may read
+    the row's object; the join indexes a side by the condition's values and then by the viewer, so a row of everyone
+    finds each viewer's beside it and a viewer's row finds its own and everyone's, each by its key. A join's step lets
+    every row that leaves leave before one comes, since a row that goes from a viewer to everyone may join, there and
+    here, to rows of one key.
+31. **A page reads the first `limit` rows of either run**, so at most twice the rows it shows, and shows the first of
+    their merge. A viewer that is not kept is answered no row, everyone's neither: a read is of a viewer the host holds.
+32. **A view whose rows of everyone are kept once is a table of no other view**, refused by name
+    (`generate/unsupported-feature`): what another view reads of it is a first page of each viewer, which nothing keeps.
 
 ## Measured
 
@@ -751,7 +764,7 @@ for each of them that is held. The partition of the rows gains one member, `ever
   the page is the first `limit` rows of the merge; `total` is the sum of the two counts, and counts no row twice;
   `next` is the seek key of the last row shown wherever either run has a row left, and is a place in that one order, so
   the next read seeks both runs after it. A row that changes parts between two reads keeps its seek key, so a walk
-  reads it once (T4). A read costs the descents of two runs in place of one, and the rows it shows.
+  reads it once (T4). A read costs the descents of two runs in place of one, and at most twice the rows it shows.
 
 A reader that does not want `total` is given it all the same. The two ends of a run are found to know where the page
 stops, so the count is their difference; a read of a first page spends nothing on it, and a later page one descent of

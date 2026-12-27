@@ -163,7 +163,8 @@ pub(super) fn plan(
         }
     }
 
-    refuse_everyone_out_of_a_union(relations, document)?;
+    let everyone = holding_for_everyone(relations);
+    refuse_everyone_out_of_a_union(relations, &everyone, document)?;
 
     let component = components(ids.len(), &edges);
     if let Some(edge) = edges
@@ -223,10 +224,12 @@ pub(super) fn plan(
         },
         relations: relations
             .iter()
-            .map(|r| RelationRule {
+            .zip(everyone)
+            .map(|(r, everyone)| RelationRule {
                 object: r.object.clone(),
                 name: r.name.clone(),
                 rewrite: r.rewrite.clone(),
+                everyone,
             })
             .collect(),
         strata: strata.into_values().collect(),
@@ -286,18 +289,18 @@ fn term_for_everyone(
     }
 }
 
-/// Refuse a rewrite that reads a relation a tuple may say everyone stands in
-/// other than as a member of a union: "everyone but the banned", and everyone
+/// Refuse a rewrite that reads a relation a tuple may say everyone stands in, by
+/// their places in `may`, other than as a member of a union: "everyone but the banned", and everyone
 /// intersected with a list, are sets with no finite list of members, which the
 /// fact that carries everyone does not say.
 fn refuse_everyone_out_of_a_union(
     relations: &[ViewRelation],
+    may: &[bool],
     document: &str,
 ) -> Result<(), Located<ForgeError>> {
-    let may = holding_for_everyone(relations);
     for relation in relations {
         let everyone =
-            |term: &RewriteTerm| term_for_everyone(term, &relation.object, relations, &may);
+            |term: &RewriteTerm| term_for_everyone(term, &relation.object, relations, may);
         let Some(element) = everyone_out_of_a_union(&relation.rewrite, &everyone) else {
             continue;
         };

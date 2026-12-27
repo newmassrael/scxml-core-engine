@@ -72,9 +72,9 @@ use sce_view_reference::expr::{BinaryOp, Expr, LatticeOp, RingOp, ShiftOp, Unary
 use sce_view_reference::Value;
 
 use super::plan::{
-    Accumulator, Operator, OperatorId, ParameterRole, PlanAggregate, PlanBody, PlanExpr, PlanNode,
-    PlanOrderKey, PlanPage, PlanParameter, PlanTable, PlanVisibility, QueryPlan, RelationsPlan,
-    SeekOp, TableSource, ViewPlan, VIEWER,
+    Accumulator, EveryoneRows, Operator, OperatorId, ParameterRole, PlanAggregate, PlanBody,
+    PlanExpr, PlanNode, PlanOrderKey, PlanPage, PlanParameter, PlanTable, PlanVisibility,
+    QueryPlan, RelationsPlan, SeekOp, TableSource, ViewPlan, VIEWER,
 };
 use super::{TableRow, TableTyping, Typing};
 
@@ -1528,6 +1528,12 @@ impl<'a> Circuit<'a> {
         self.query.lifted
     }
 
+    /// Whether the circuit keeps the rows every viewer may read once, under the
+    /// viewer that is everyone (docs/adr/0194, the amendment of 2026-12-27, A3).
+    fn shares_everyones(&self) -> bool {
+        self.query.everyone == Some(EveryoneRows::Once)
+    }
+
     /// The filters of the plan's tables, each with who may read its table's
     /// rows, where it is lifted; none where it is not, whose filters pass
     /// every row.
@@ -1960,16 +1966,24 @@ impl<'a> Circuit<'a> {
             lines.extend(self.filter_rule(f, &f.to_string())?);
             lines.push(format!("let mut out{f} = vm::Changes::new();"));
         }
-        // A change of everyone's reaches every viewer kept, and one of a viewer's
-        // own takes nothing everyone may read (docs/adr/0194, the amendment of
-        // 2026-12-27, A3).
+        // Everyone is one viewer of the filters where its rows are kept once.
+        // Where they are kept for each viewer, a change of everyone's reaches every
+        // viewer kept, and one of a viewer's own takes nothing everyone may read
+        // (docs/adr/0194, the amendment of 2026-12-27, A3).
         let field = &self.read(alias)?.field;
+        let standing = if self.shares_everyones() {
+            format!(
+                "if let Some((viewer, stands)) = vm::viewer_of(&change, \"{viewer_type}\", &self.viewers)"
+            )
+        } else {
+            format!(
+                "for (viewer, stands) in self.{field}.relations().standing(&change, \"{viewer_type}\", &self.viewers, &mut self.work)"
+            )
+        };
         lines.push("for change in changes {".to_string());
         for (place, filters) in &by_relation {
             lines.push(format!("    if change.relation == {place} {{"));
-            lines.push(format!(
-                "        for (viewer, stands) in self.{field}.relations().standing(&change, \"{viewer_type}\", &self.viewers, &mut self.work) {{"
-            ));
+            lines.push(format!("        {standing} {{"));
             for f in filters {
                 lines.push("            if stands {".to_string());
                 lines.push(format!(
@@ -2013,6 +2027,8 @@ impl<'a> Circuit<'a> {
         for (f, visibility) in self.filters()? {
             let object = match visibility {
                 PlanVisibility::PassedOn { .. } => continue,
+                // Everyone's rows, kept once, are there already.
+                PlanVisibility::Public if self.shares_everyones() => continue,
                 PlanVisibility::Public => None,
                 PlanVisibility::Relation {
                     relations,
@@ -2047,8 +2063,13 @@ impl<'a> Circuit<'a> {
                 None => lines.push(each("Atom::Absent")),
                 Some((field, place)) => {
                     let viewer = if keep { "&viewer" } else { "viewer" };
+                    let objects = if self.shares_everyones() {
+                        "own_objects"
+                    } else {
+                        "objects"
+                    };
                     lines.push(format!(
-                        "for object in self.{field}.relations().objects({place}, &vm::principal(\"{viewer_type}\", {viewer}), &mut self.work) {{"
+                        "for object in self.{field}.relations().{objects}({place}, &vm::principal(\"{viewer_type}\", {viewer}), &mut self.work) {{"
                     ));
                     lines.push(format!("    {}", each("object")));
                     lines.push("}".to_string());
@@ -2375,14 +2396,21 @@ impl<'a> Circuit<'a> {
                         let mut lparts = Vec::new();
                         let mut rparts = Vec::new();
                         // A lifted join meets the rows of one viewer alone:
-                        // each side is indexed by its viewer first (D6).
-                        if *on_viewers {
+                        // each side is indexed by its viewer first (D6), or last
+                        // where everyone's rows meet each viewer's, which then
+                        // stand together under the values the condition equates.
+                        let viewer_first = *on_viewers && !self.shares_everyones();
+                        if viewer_first {
                             lparts.push(lp.viewer());
                             rparts.push(rp.viewer());
                         }
                         for (l, r) in &pairs {
                             lparts.push(format!("{}.clone()", lp.name(l)?));
                             rparts.push(format!("{}.clone()", rp.name(r)?));
+                        }
+                        if *on_viewers && !viewer_first {
+                            lparts.push(lp.viewer());
+                            rparts.push(rp.viewer());
                         }
                         (
                             lp.closure(&record_of(&lparts)),
@@ -2586,6 +2614,21 @@ impl<'a> Circuit<'a> {
                     kind,
                     on_viewers,
                     ..
+                } if *on_viewers && self.shares_everyones() => {
+                    if matches!(kind, ViewJoinKind::Left) {
+                        return Err(format!(
+                            "the left join {at} is of a plan that keeps everyone's rows once \
+                             (docs/adr/0194, the amendment of 2026-12-27, A3)"
+                        ));
+                    }
+                    let aliases = self.shape(&self.query.operators[*right])?.aliases();
+                    ("vm::Join", format!("vm::Join::shared({aliases})"))
+                }
+                Operator::Join {
+                    right,
+                    kind,
+                    on_viewers,
+                    ..
                 } => (
                     "vm::Join",
                     format!(
@@ -2601,12 +2644,13 @@ impl<'a> Circuit<'a> {
                 }
                 Operator::Cut { bound, .. } => ("vm::Cut", format!("vm::Cut::new({})", bound.max)),
                 // Without parameters its value is its first page, whose change
-                // it gives; with them it gives the change of its rows
+                // it gives; with them, or where that page is a merge of
+                // everyone's rows, it gives the change of its rows
                 // (docs/adr/0194, D4).
                 Operator::Order { by, .. } if self.arranged(at) => {
                     let keys = self.order_keys(node, by)?;
                     let fixed = self.query.page.as_ref().map_or(0, |page| page.fixed);
-                    let first = if self.query.parameters.is_empty() {
+                    let first = if self.query.parameters.is_empty() && !self.shares_everyones() {
                         self.query.result.bound.max.to_string()
                     } else {
                         "usize::MAX".to_string()
@@ -2625,7 +2669,14 @@ impl<'a> Circuit<'a> {
                             PlanVisibility::PassedOn { .. }
                         ) =>
                 {
-                    ("vm::Filter", "vm::Filter::new()".to_string())
+                    let public =
+                        matches!(self.plan_table(table)?.visibility, PlanVisibility::Public);
+                    let init = if public && self.shares_everyones() {
+                        "vm::Filter::of_everyone()"
+                    } else {
+                        "vm::Filter::new()"
+                    };
+                    ("vm::Filter", init.to_string())
                 }
                 _ => continue,
             };
@@ -2655,6 +2706,20 @@ impl<'a> Circuit<'a> {
             init: "vm::ViewWork::default()".to_string(),
         });
         Ok(fields)
+    }
+
+    /// The page of the arrangement the expression `asked` asks: where everyone's rows
+    /// are kept once, of those and the viewer's, and of neither to a viewer that is
+    /// not kept.
+    fn shown(&self, asked: &str) -> String {
+        let output = self.query.output;
+        if self.shares_everyones() {
+            format!(
+                "if self.viewers.contains(viewer) {{ self.op{output}.read(&{asked}.and_everyones()) }} else {{ vm::Shown::none() }}"
+            )
+        } else {
+            format!("self.op{output}.read(&{asked})")
+        }
     }
 
     /// The atom of the value a read supplies of `parameter`.
@@ -2785,10 +2850,7 @@ impl<'a> Circuit<'a> {
         ));
         lines.push("    None => asked,".to_string());
         lines.push("};".to_string());
-        lines.push(format!(
-            "let shown = self.op{}.read(&asked);",
-            self.query.output
-        ));
+        lines.push(format!("let shown = {};", self.shown("asked")));
         let mut printer = Printer::new(shape);
         let parts = after
             .fields
@@ -2965,12 +3027,9 @@ impl<'a> Circuit<'a> {
                     .map(|key| term_of(key, "viewer.clone()"))
                     .into_iter()
                     .collect();
+                let asked = format!("vm::Asked::first([{}], {})", binding.join(", "), bound.max);
                 ValueRead {
-                    first_page: Some(format!(
-                        "self.op{output}.read(&vm::Asked::first([{}], {}))",
-                        binding.join(", "),
-                        bound.max
-                    )),
+                    first_page: Some(self.shown(&asked)),
                     rows: "shown.rows.iter().copied()".to_string(),
                     total: "shown.total".to_string(),
                 }

@@ -16,10 +16,10 @@
 use std::collections::BTreeMap;
 
 use super::plan::{
-    carried_column, count_bits, Accumulator, Operator, OperatorId, ParameterRole, PlanAggregate,
-    PlanBound, PlanColumn, PlanExpr, PlanField, PlanNest, PlanNode, PlanOrderKey, PlanPage,
-    PlanParameter, PlanResult, PlanSum, PlanTable, PlanVisibility, QueryPlan, RelationsPlan,
-    SeekOp, SizeTerm, StatePart, TableSource, VIEWER,
+    carried_column, count_bits, Accumulator, EveryoneRows, Operator, OperatorId, ParameterRole,
+    PlanAggregate, PlanBound, PlanColumn, PlanExpr, PlanField, PlanNest, PlanNode, PlanOrderKey,
+    PlanPage, PlanParameter, PlanResult, PlanSum, PlanTable, PlanVisibility, QueryPlan,
+    RelationsPlan, SeekOp, SizeTerm, StatePart, TableSource, VIEWER,
 };
 use super::scope::{self, Judged, RowType, Scope};
 use super::Read;
@@ -340,7 +340,12 @@ pub(super) fn query(
             cut_size,
         )
     };
-    Ok(QueryPlan {
+    let may_be_everyones = build.lifted
+        && build
+            .tables
+            .iter()
+            .any(|table| build.may_be_everyones(&table.visibility));
+    let mut plan = QueryPlan {
         lifted: build.lifted,
         tables: build.tables,
         operators: build.operators,
@@ -353,11 +358,50 @@ pub(super) fn query(
         },
         parameters,
         page,
+        everyone: None,
         state: build.state,
-    })
+    };
+    plan.everyone = may_be_everyones.then(|| match plan.reads_a_viewers_rows_together() {
+        None => EveryoneRows::Once,
+        Some(at) => EveryoneRows::PerViewer {
+            at,
+            rows: SizeTerm::Sum(
+                plan.operators[at]
+                    .op
+                    .inputs()
+                    .iter()
+                    .map(|input| plan.operators[*input].size.clone())
+                    .collect(),
+            ),
+        },
+    });
+    Ok(plan)
 }
 
 impl Build<'_> {
+    /// Whether some row of a table whose rows `visibility` says who may read may be
+    /// one every viewer may (docs/adr/0194, the amendment of 2026-12-27, A3).
+    fn may_be_everyones(&self, visibility: &PlanVisibility) -> bool {
+        match visibility {
+            PlanVisibility::Public => true,
+            PlanVisibility::Relation {
+                relations,
+                relation,
+                object_type,
+                ..
+            } => self
+                .read_view(relations)
+                .and_then(Read::relations)
+                .is_some_and(|derived| {
+                    derived.relations.iter().any(|rule| {
+                        rule.everyone && rule.name == *relation && rule.object == *object_type
+                    })
+                }),
+            // Those rows are one viewer's each, whoever may read them there.
+            PlanVisibility::PassedOn { .. } => false,
+        }
+    }
+
     /// `error` placed on the row `line` of the document.
     fn at(&self, error: impl Into<ForgeError>, line: Option<u32>) -> Located<ForgeError> {
         Located::new(error.into(), self.document, line, None)
@@ -491,6 +535,20 @@ impl Build<'_> {
                             table: table.name.clone(),
                             read: alias.clone(),
                         },
+                        table.line,
+                    ));
+                }
+                // Its value is one of each viewer, whose change no operator that
+                // keeps everyone's rows once gives.
+                if read.keeps_everyones_rows_once() {
+                    return Err(self.at(
+                        GenerateError::unsupported(format!(
+                            "<sce:table name=\"{}\" view=\"{alias}\">: that view is read by pages \
+                             and keeps the rows every viewer may read once, not in a first page of \
+                             each viewer (docs/adr/0194, the amendment of 2026-12-27, A3): read \
+                             its tables",
+                            table.name
+                        )),
                         table.line,
                     ));
                 }
@@ -2407,6 +2465,15 @@ impl Read {
     /// Whether it is a query view that declares parameters (docs/adr/0194, D10).
     fn has_parameters(&self) -> bool {
         matches!(&self.plan.body, super::plan::PlanBody::Query(query) if !query.parameters.is_empty())
+    }
+
+    /// Whether it is a query view that keeps the rows of everyone once, beside its
+    /// viewers' (docs/adr/0194, the amendment of 2026-12-27, A3).
+    fn keeps_everyones_rows_once(&self) -> bool {
+        matches!(
+            &self.plan.body,
+            super::plan::PlanBody::Query(query) if query.everyone == Some(EveryoneRows::Once)
+        )
     }
 
     /// The record, the key and the bound of the result a read query view has.

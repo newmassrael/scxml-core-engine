@@ -24,8 +24,8 @@ use sce_build::forge::model::{ViewJoinKind, ViewerOf};
 use sce_build::forge::parser::parse_forge_with_imports;
 use sce_build::forge::view;
 use sce_build::forge::view::plan::{
-    Accumulator, Operator, PlanAggregate, PlanBody, PlanDefect, PlanOrderKey, PlanVisibility,
-    QueryPlan, RelationId, SizeTerm, ViewPlan, VIEWER,
+    Accumulator, EveryoneRows, Operator, PlanAggregate, PlanBody, PlanDefect, PlanOrderKey,
+    PlanVisibility, QueryPlan, RelationId, SizeTerm, ViewPlan, VIEWER,
 };
 use sce_build::generator::Language;
 use sce_build::{DocumentLabel, ForgeCompileOptions};
@@ -590,6 +590,60 @@ fn a_relation_that_may_hold_for_everyone_is_read_by_a_union_alone() {
         refusal.error.to_string().contains("everyone"),
         "{}",
         refusal.error
+    );
+}
+
+/// The plan says how a view with a viewer keeps the rows everyone may read: once
+/// where every operator reads each row alone, or for each viewer from the operator
+/// that reads several together on, with the most rows that is of. A view none of
+/// whose rows may be everyone's says neither.
+#[test]
+fn a_plan_says_how_the_rows_of_everyone_are_kept() {
+    assert_eq!(
+        query(&planned("open_tasks.scxml")).everyone,
+        Some(EveryoneRows::Once)
+    );
+    let counts = planned("open_counts.scxml");
+    let counts = query(&counts);
+    let Some(EveryoneRows::PerViewer { at, rows }) = &counts.everyone else {
+        panic!("a count is of one viewer's rows: {:?}", counts.everyone);
+    };
+    assert!(matches!(counts.operators[*at].op, Operator::Group { .. }));
+    assert_eq!(rows.to_string(), "tasks_max");
+    assert_eq!(query(&planned("project_tasks.scxml")).everyone, None);
+    // A left join reads every right row to know that none meets a left one.
+    let path = fixture("open_tasks.scxml");
+    let text = std::fs::read_to_string(&path).expect("the fixture reads");
+    let text = text
+        .replacen(
+            "on=\"p.key === t.row.project\"",
+            "on=\"p.key === t.row.project\" kind=\"left\"",
+            1,
+        )
+        .replacen("expr=\"p.row.title\"", "expr=\"t.row.title\"", 1);
+    let left = read_text(&text, &path).unwrap_or_else(|e| panic!("the left join: {e:?}"));
+    let left = query(&left);
+    assert!(
+        matches!(left.everyone, Some(EveryoneRows::PerViewer { at, .. })
+            if matches!(left.operators[at].op, Operator::Join { .. })),
+        "{:?}",
+        left.everyone
+    );
+}
+
+/// A view that keeps the rows of everyone once keeps no first page of each viewer,
+/// which is what a view that reads it would read, so it is a table of no other view.
+#[test]
+fn a_view_that_keeps_everyones_rows_once_is_a_table_of_no_other_view() {
+    assert_eq!(
+        query(&planned("open_due.scxml")).everyone,
+        Some(EveryoneRows::Once)
+    );
+    let (code, refusal) = refused("everyones_rows_once_read.scxml");
+    assert_eq!(code, DiagnosticCode::GenerateUnsupportedFeature);
+    assert_eq!(
+        refusal.location.line,
+        Some(row("everyones_rows_once_read.scxml", "<sce:table"))
     );
 }
 

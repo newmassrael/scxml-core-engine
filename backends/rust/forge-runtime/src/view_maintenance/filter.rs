@@ -12,6 +12,12 @@
 //! given or taken each row of it. So the work of a change is the rows it
 //! reaches for the viewers that read them, and none for the others (D4, D6).
 //!
+//! A viewer may be everyone, the absent value (docs/adr/0194, the amendment of
+//! 2026-12-27, A3), where the plan keeps the rows every viewer may read once: the
+//! rows of an object everyone may read are given to it alone, whoever else may
+//! read the object, and go back to those as everyone no longer may. So a row
+//! stands for everyone or for viewers, and never for both.
+//!
 //! A row that names the position of the relations' stream its writer read is
 //! given to no viewer while that position is above the one the relations were
 //! followed to; following them past it gives it as any change does (D9). The
@@ -67,6 +73,14 @@ impl Filter {
     /// No row, and no viewer.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// No row, of a table every row of which everyone may read.
+    pub fn of_everyone() -> Self {
+        Self {
+            readers: BTreeMap::from([(Atom::Absent, BTreeSet::from([Atom::Absent]))]),
+            ..Self::default()
+        }
     }
 
     /// Whether a row written under `at` is shown at the position followed.
@@ -136,15 +150,11 @@ impl Filter {
         out: &mut Changes,
         work: &mut ViewWork,
     ) {
-        if !self
-            .readers
-            .entry(object.clone())
-            .or_default()
-            .insert(viewer.clone())
-        {
+        let readers = self.readers.entry(object.clone()).or_default();
+        if !readers.insert(viewer.clone()) {
             return;
         }
-        self.each_shown(&object, &viewer, true, rule, out, work);
+        self.move_over(&object, &viewer, true, rule, out, work);
     }
 
     /// `viewer` may no longer read the rows of `object`, or is no longer kept:
@@ -157,16 +167,44 @@ impl Filter {
         out: &mut Changes,
         work: &mut ViewWork,
     ) {
-        let Some(viewers) = self.readers.get_mut(object) else {
+        let Some(readers) = self.readers.get_mut(object) else {
             return;
         };
-        if !viewers.remove(viewer) {
+        if !readers.remove(viewer) {
             return;
         }
-        if viewers.is_empty() {
+        if readers.is_empty() {
             self.readers.remove(object);
         }
-        self.each_shown(object, viewer, false, rule, out, work);
+        self.move_over(object, viewer, false, rule, out, work);
+    }
+
+    /// `viewer` has come among the readers of `object`, or has left them where
+    /// `!comes`: give the rows of the object where they now stand, and take them
+    /// from where they stood. A viewer's own coming or going moves nothing while
+    /// everyone may read the object; everyone's takes the rows from every viewer
+    /// that reads it, or gives them back.
+    fn move_over(
+        &self,
+        object: &Atom,
+        viewer: &Atom,
+        comes: bool,
+        rule: &FilterRule<'_>,
+        out: &mut Changes,
+        work: &mut ViewWork,
+    ) {
+        let readers = self.readers.get(object);
+        if viewer.is_present() {
+            if !readers.is_some_and(|readers| readers.contains(&Atom::Absent)) {
+                self.each_shown(object, viewer, comes, rule, out, work);
+            }
+            return;
+        }
+        let others = readers.into_iter().flatten().filter(|v| v.is_present());
+        for other in others {
+            self.each_shown(object, other, !comes, rule, out, work);
+        }
+        self.each_shown(object, viewer, comes, rule, out, work);
     }
 
     /// The relations are followed to `position`: give each viewer the rows it
@@ -215,8 +253,8 @@ impl Filter {
         out: &mut Changes,
         work: &mut ViewWork,
     ) {
-        if let Some(viewers) = self.readers.get(object) {
-            for viewer in viewers {
+        if let Some(readers) = self.readers.get(object) {
+            for viewer in given(readers) {
                 work.count_read(1);
                 put(lift(viewer, row), insert, rule, out);
             }
@@ -251,6 +289,14 @@ impl Filter {
             }
         }
     }
+}
+
+/// The viewers the rows of an object read by `readers` are given to: everyone
+/// alone where it is one of them, and each of them where it is not.
+fn given(readers: &BTreeSet<Atom>) -> impl Iterator<Item = &Atom> {
+    let everyone = readers.get(&Atom::Absent);
+    let each = everyone.is_none().then_some(readers);
+    everyone.into_iter().chain(each.into_iter().flatten())
 }
 
 /// Write the lifted row `lifted` to `out`, coming where `insert`, leaving
@@ -387,5 +433,83 @@ mod tests {
             *shown[0].new.as_ref().unwrap().at(&[1, 0]),
             Atom::Integer(2)
         );
+    }
+
+    #[test]
+    fn a_row_stands_for_everyone_or_for_viewers_and_never_for_both() {
+        let rule = FilterRule {
+            object: &object,
+            at: None,
+            key: &key,
+        };
+        // Everyone, before the viewers in the order of D2, as 0 here.
+        let of = |updates: &[Update]| -> Vec<(i128, bool)> {
+            updates
+                .iter()
+                .map(|update| {
+                    let row = update.new.as_ref().or(update.old.as_ref()).unwrap();
+                    let viewer = match row.part(0) {
+                        Atom::Absent => 0,
+                        viewer => viewer.as_integer(),
+                    };
+                    (viewer, update.new.is_some())
+                })
+                .collect()
+        };
+        let mut filter = Filter::new();
+        let mut work = ViewWork::default();
+        let mut step = |filter: &mut Filter, viewer: Option<i128>, comes: bool| {
+            let mut out = Changes::new();
+            let viewer = viewer.map_or(Atom::Absent, Atom::Integer);
+            if comes {
+                filter.grant(Atom::Integer(10), viewer, &rule, &mut out, &mut work);
+            } else {
+                filter.revoke(&Atom::Integer(10), &viewer, &rule, &mut out, &mut work);
+            }
+            of(&out.into_updates(&mut work))
+        };
+        let mut out = Changes::new();
+        filter.rows(
+            vec![task(1, 10, 0)],
+            &rule,
+            &mut out,
+            &mut ViewWork::default(),
+        );
+        assert_eq!(step(&mut filter, Some(7), true), [(7, true)]);
+        // Everyone may read it: it leaves 7, and 8 that comes is given nothing.
+        assert_eq!(step(&mut filter, None, true), [(0, true), (7, false)]);
+        assert!(step(&mut filter, Some(8), true).is_empty());
+        assert!(step(&mut filter, Some(7), false).is_empty());
+        // A row that comes meanwhile is everyone's alone.
+        let mut out = Changes::new();
+        filter.rows(
+            vec![task(2, 10, 0)],
+            &rule,
+            &mut out,
+            &mut ViewWork::default(),
+        );
+        assert_eq!(of(&out.into_updates(&mut ViewWork::default())), [(0, true)]);
+        // Everyone no longer may: both rows go to who still does.
+        assert_eq!(
+            step(&mut filter, None, false),
+            [(0, false), (0, false), (8, true), (8, true)]
+        );
+    }
+
+    #[test]
+    fn a_table_everyone_may_read_gives_its_rows_to_everyone() {
+        let no_object = |_: &Atom| Atom::Absent;
+        let rule = FilterRule {
+            object: &no_object,
+            at: None,
+            key: &key,
+        };
+        let mut filter = Filter::of_everyone();
+        let mut out = Changes::new();
+        let mut work = ViewWork::default();
+        filter.rows(vec![task(1, 10, 0)], &rule, &mut out, &mut work);
+        let given = out.into_updates(&mut work);
+        assert_eq!(given.len(), 1);
+        assert_eq!(*given[0].new.as_ref().unwrap().part(0), Atom::Absent);
     }
 }

@@ -93,6 +93,21 @@ fn subject(ty: &str, id: &Atom) -> Option<Principal> {
     blank.then(everyone)
 }
 
+/// The viewer a circuit that keeps everyone's rows once gives `change` to, and whether
+/// it now stands there: everyone, the absent value, or the principal of the change
+/// where it is one of `viewers`, of the type `ty`.
+pub fn viewer_of(change: &PairChange, ty: &str, viewers: &KeptViewers) -> Option<(Atom, bool)> {
+    let (of, id) = &change.principal;
+    let viewer = if is_everyone(&change.principal) {
+        Atom::Absent
+    } else if of == ty && viewers.contains(id) {
+        id.clone()
+    } else {
+        return None;
+    };
+    Some((viewer, change.holds))
+}
+
 /// The changes of what the relations derive one change of their tuples gives.
 pub type PairChanges = Vec<PairChange>;
 
@@ -299,6 +314,25 @@ impl Relations {
                 .cloned()
         };
         let objects: Vec<Atom> = of(principal).chain(of(&everyone())).collect();
+        work.count_read(objects.len() as u64);
+        objects
+    }
+
+    /// Every object `principal` itself stands in the relation at `relation` to, in
+    /// the order of D2, without those everyone does: what a circuit that keeps
+    /// everyone's rows once gives a viewer. Each is counted as read.
+    pub fn own_objects(
+        &self,
+        relation: usize,
+        principal: &Principal,
+        work: &mut ViewWork,
+    ) -> Vec<Atom> {
+        let objects: Vec<Atom> = self.principals[relation]
+            .get(principal)
+            .into_iter()
+            .flatten()
+            .cloned()
+            .collect();
         work.count_read(objects.len() as u64);
         objects
     }

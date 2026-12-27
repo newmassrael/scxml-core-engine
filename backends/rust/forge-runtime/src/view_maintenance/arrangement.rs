@@ -15,6 +15,12 @@
 //! run's first and the page's is read. The ends are of the binding, whose first
 //! column is the viewer, so neither the rows nor the count of a page tells of
 //! another viewer's rows, or of another binding's.
+//!
+//! Where the plan keeps the rows every viewer may read once, under the viewer that
+//! is everyone (docs/adr/0194, the amendment of 2026-12-27, A3), a read finds two
+//! runs in the same way, its viewer's and everyone's, which have no row in common
+//! and one order. The page is the first rows of their merge, and `total` the sum of
+//! the two counts.
 
 use alloc::vec::Vec;
 use core::cmp::Ordering;
@@ -131,6 +137,7 @@ pub struct Asked {
     seeks: Vec<Seek>,
     after: Option<Vec<Term>>,
     limit: usize,
+    everyone: bool,
 }
 
 impl Asked {
@@ -142,6 +149,7 @@ impl Asked {
             seeks: Vec::new(),
             after: None,
             limit,
+            everyone: false,
         }
     }
 
@@ -160,6 +168,12 @@ impl Asked {
     /// the binding's.
     pub fn after(mut self, key: impl IntoIterator<Item = Term>) -> Self {
         self.after = Some(key.into_iter().collect());
+        self
+    }
+
+    /// Of the rows everyone may read as well, which stand under the absent viewer.
+    pub fn and_everyones(mut self) -> Self {
+        self.everyone = true;
         self
     }
 }
@@ -189,11 +203,58 @@ pub struct Shown<'a> {
 }
 
 impl<'a> Shown<'a> {
+    /// The page of a viewer that is not kept: no row, and a count of none.
+    pub fn none() -> Self {
+        Self {
+            rows: Vec::new(),
+            total: 0,
+            more: false,
+            work: ViewWork::default(),
+        }
+    }
+
     /// The row the next page is read after, the last shown; none where no row
     /// follows it, and none of a page that shows no row.
     pub fn next(&self) -> Option<&'a Atom> {
         self.rows.last().copied().filter(|_| self.more)
     }
+}
+
+/// The rows a read is of under one viewer: those of its binding within its seek
+/// bounds from `start` up to `end`, and those after its seek key from `from` on.
+#[derive(Debug, Clone, Copy, Default)]
+struct Run {
+    start: usize,
+    from: usize,
+    end: usize,
+}
+
+/// The first `limit` rows of `own` and `others` in the one order `keys`, each of the
+/// two in it already and no row in both.
+fn merged<'a>(
+    keys: &[OrderKey],
+    own: Vec<&'a Atom>,
+    others: Vec<&'a Atom>,
+    limit: usize,
+) -> Vec<&'a Atom> {
+    let mut rows = Vec::with_capacity(limit.min(own.len() + others.len()));
+    let (mut own, mut others) = (own.into_iter().peekable(), others.into_iter().peekable());
+    while rows.len() < limit {
+        let next = match (own.peek(), others.peek()) {
+            (Some(mine), Some(theirs)) => {
+                if by_keys(keys, mine, theirs) == Ordering::Greater {
+                    others.next()
+                } else {
+                    own.next()
+                }
+            }
+            (Some(_), None) => own.next(),
+            (None, _) => others.next(),
+        };
+        let Some(next) = next else { break };
+        rows.push(next);
+    }
+    rows
 }
 
 /// The rows of every binding of a view read by pages, in the view's order.
@@ -255,14 +316,46 @@ impl Arrangement {
     }
 
     /// The page `asked`, found by a descent to each end of its rows and, where
-    /// it is read after a seek key, by one more.
+    /// it is read after a seek key, by one more; of everyone's rows as well where it
+    /// asks them, by as many again and at most as many rows read as it shows.
     pub fn read(&self, asked: &Asked) -> Shown<'_> {
         let mut work = ViewWork::default();
+        let binding: Vec<&Term> = asked.binding.iter().collect();
+        let own = self.run_of(asked, binding.clone(), &mut work);
+        let others = match binding.split_first().filter(|_| asked.everyone) {
+            None => Run::default(),
+            Some((viewer, lookups)) => {
+                let everyone = viewer.holding(Atom::Absent);
+                let binding = [&everyone].into_iter().chain(lookups.iter().copied());
+                self.run_of(asked, binding.collect(), &mut work)
+            }
+        };
+        let mut first = |run: &Run| {
+            let rows = self
+                .rows
+                .run(run.from, run.from + asked.limit.min(run.end - run.from));
+            work.count_read(rows.len() as u64);
+            rows
+        };
+        // Two rows of one binding whose viewers, the first key, are read past.
+        let behind = self.keys.get(1..).unwrap_or_default();
+        let rows = merged(behind, first(&own), first(&others), asked.limit);
+        let after = (own.end - own.from) + (others.end - others.from);
+        Shown {
+            total: (own.end - own.start) + (others.end - others.start),
+            more: !rows.is_empty() && rows.len() < after,
+            rows,
+            work,
+        }
+    }
+
+    /// The run of the rows `asked` whose first keys are `binding`, within its seek
+    /// bounds.
+    fn run_of(&self, asked: &Asked, binding: Vec<&Term>, work: &mut ViewWork) -> Run {
         let mut descend = |keys: &[&Term], reach: Reach| {
             work.count_read(1);
             self.descend(keys, reach)
         };
-        let binding: Vec<&Term> = asked.binding.iter().collect();
         let (mut start, mut end): (Option<usize>, Option<usize>) = (None, None);
         for seek in &asked.seeks {
             let mut keys = binding.clone();
@@ -290,15 +383,7 @@ impl Arrangement {
                 descend(&keys, Reach::Past).clamp(start, end)
             }
         };
-        let shown = asked.limit.min(end - from);
-        let rows: Vec<&Atom> = self.rows.run(from, from + shown);
-        work.count_read(shown as u64);
-        Shown {
-            rows,
-            total: end - start,
-            more: shown > 0 && from + shown < end,
-            work,
-        }
+        Run { start, from, end }
     }
 
     /// The count of the rows of every binding.
@@ -457,12 +542,30 @@ mod tests {
     /// fixes, then the newest first, then of its id.
     type Event = [i128; 5];
 
-    fn atom(event: Event) -> Atom {
-        Atom::record(event.map(Atom::Integer))
+    /// The viewer that is everyone, whose rows carry the absent one.
+    const EVERYONE: i128 = -1;
+
+    fn viewer_atom(viewer: i128) -> Atom {
+        if viewer == EVERYONE {
+            Atom::Absent
+        } else {
+            Atom::Integer(viewer)
+        }
+    }
+
+    fn atom([viewer, of @ ..]: Event) -> Atom {
+        Atom::record(
+            [viewer_atom(viewer)]
+                .into_iter()
+                .chain(of.map(Atom::Integer)),
+        )
     }
 
     fn event(row: &Atom) -> Event {
-        core::array::from_fn(|at| row.part(at).as_integer())
+        core::array::from_fn(|at| match row.part(at) {
+            Atom::Absent => EVERYONE,
+            part => part.as_integer(),
+        })
     }
 
     fn ascending(value: i128) -> Term {
@@ -646,6 +749,87 @@ mod tests {
         expected[18][4] = 9;
         expected.remove(17);
         assert_eq!(walk(&arrangement), expected);
+    }
+
+    /// Events of a viewer or of everyone, never of both, moved from one to the other
+    /// as they change: each viewer's page is that of the two together, whatever
+    /// key it is read after, and its count is of each once.
+    #[test]
+    fn a_page_is_the_merge_of_a_viewers_rows_and_everyones() {
+        let mut state = 0x0bad_cafe_0194_0a03;
+        let mut arrangement = Arrangement::new(ORDER, 2, usize::MAX);
+        // By the resource and the id, which one row at a time has.
+        let mut rows: BTreeMap<[i128; 2], Event> = BTreeMap::new();
+        let mut work = ViewWork::default();
+        let (mut mixed, mut limited) = (0, 0);
+        for name in 0..3000 {
+            let key_of = [next(&mut state, 2), next(&mut state, 14)];
+            let old = rows.get(&key_of).copied();
+            let new = (next(&mut state, 5) != 0).then(|| {
+                let viewer = next(&mut state, 3) + EVERYONE;
+                [viewer, key_of[0], next(&mut state, 6), key_of[1], name]
+            });
+            match new {
+                Some(new) => rows.insert(key_of, new),
+                None => rows.remove(&key_of),
+            };
+            // A row that changes parts leaves one and comes to the other.
+            let input = match (old, new) {
+                (Some(was), Some(is)) if was[0] != is[0] => {
+                    vec![change(None, new), change(old, None)]
+                }
+                _ => vec![change(old, new)],
+            };
+            arrangement.apply(input, key, &mut work);
+
+            let (viewer, resource) = (next(&mut state, 2), next(&mut state, 2));
+            let op = OPS[next(&mut state, 4) as usize];
+            let bound = (next(&mut state, 2) == 0).then(|| next(&mut state, 7));
+            let after =
+                (next(&mut state, 2) == 0).then(|| (next(&mut state, 7), next(&mut state, 14)));
+            let limit = next(&mut state, 6) as usize;
+            let mut asked =
+                Asked::first([ascending(viewer), ascending(resource)], limit).and_everyones();
+            if let Some(value) = bound {
+                asked = asked.seek(op, [ascending(resource)], newest(value));
+            }
+            if let Some((at, id)) = after {
+                asked = asked.after([ascending(resource), newest(at), ascending(id)]);
+            }
+            let shown = arrangement.read(&asked);
+            let mut binding: Vec<Event> = rows
+                .values()
+                .filter(|row| [viewer, EVERYONE].contains(&row[0]) && row[1] == resource)
+                .filter(|row| bound.is_none_or(|value| holds(op, row[2], value)))
+                .copied()
+                .collect();
+            binding.sort_by_key(|row| (-row[2], row[3]));
+            let following: Vec<Event> = binding
+                .iter()
+                .filter(|row| after.is_none_or(|(at, id)| (-row[2], row[3]) > (-at, id)))
+                .copied()
+                .collect();
+            let page = limit.min(following.len());
+            let read: Vec<Event> = shown.rows.iter().map(|row| event(row)).collect();
+            assert_eq!(read, following[..page], "the rows of a page");
+            assert_eq!(shown.total, binding.len(), "each row counted once");
+            assert_eq!(shown.more, page > 0 && page < following.len());
+            // Two descents to the ends of each run and one to its key, and no row
+            // read but those a page of either run alone would show.
+            let descents = 2 * (2 + usize::from(after.is_some()));
+            assert!(
+                shown.work.read <= (descents + 2 * page) as u64,
+                "{:?}",
+                shown.work
+            );
+            mixed += usize::from(
+                read.iter().any(|row| row[0] == EVERYONE)
+                    && read.iter().any(|row| row[0] != EVERYONE),
+            );
+            limited += usize::from(shown.more);
+        }
+        assert!(mixed > 300, "{mixed} pages hold rows of both");
+        assert!(limited > 300, "{limited} pages end before their rows do");
     }
 
     #[test]

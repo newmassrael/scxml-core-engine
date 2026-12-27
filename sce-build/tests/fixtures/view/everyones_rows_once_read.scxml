@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A view of a view that keeps the rows of everyone once, refused
+     (docs/adr/0194, the amendment of 2026-12-27, A3): no first page of each viewer
+     is kept there for this one to read. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="view"
+       name="everyones_rows_once_read">
+  <sce:import kind="event-schema" src="task_due.scxml" as="TaskDue"/>
+  <sce:import kind="view" src="open_due.scxml" as="OpenDue"/>
+  <sce:viewer of="person"/>
+  <sce:table name="due" view="OpenDue"/>
+  <sce:query>
+    <sce:from table="due" as="d"/>
+    <sce:select>
+      <sce:field name="task" expr="d.row.task"/>
+      <sce:field name="title" expr="d.row.title"/>
+      <sce:field name="due" expr="d.row.due"/>
+    </sce:select>
+    <sce:order by="due asc"/>
+  </sce:query>
+  <sce:result type="record:TaskDue" key="task" bound="task_page=4"/>
+</scxml>

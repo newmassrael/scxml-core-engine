@@ -16,5 +16,8 @@ the attribute mean what they meant; the generated circuit of a view with a viewe
 - Read such a relation, and every relation that reads it, as a member of a union: under `<sce:all>`, and on either side of
   `<sce:but-not>`, it is refused as `generate/unsupported-feature`.
 - Name no object type `everyone`: a relation of its objects is refused.
+- Expect a view read by pages with no group and no left join to keep the rows of everyone, and those of a table declared
+  `public="true"`, once however many viewers are held; every other view keeps them for each viewer held, from the
+  operator its plan names. The first is refused as a table of another view: read its tables.
 - Rust is the lane. The formal model refuses a machine whose view reads such a relation, by the relation's name.
 - A host that builds `vm::RewriteTerm::Direct` by hand gives it `everyone`, `false` for what it meant before.

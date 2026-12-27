@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0194, the amendment of 2026-12-27, A3: for each person, the tasks the
+     person, or everyone, may view, the first due first, read by pages: a view that
+     keeps the rows of everyone once and declares no parameter. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="view"
+       name="open_due">
+  <sce:import kind="event-schema" src="task.scxml" as="Task"/>
+  <sce:import kind="event-schema" src="task_due.scxml" as="TaskDue"/>
+  <sce:import kind="event-schema" src="task_due_after.scxml" as="TaskDueAfter"/>
+  <sce:import kind="event-schema" src="task_due_page.scxml" as="TaskDuePage"/>
+  <sce:import kind="view" src="open_access.scxml" as="Access"/>
+  <sce:viewer of="person"/>
+  <sce:table name="tasks" type="map&lt;uint64, record:Task&gt;[tasks_max=10000]">
+    <sce:visible relations="Access" relation="viewer" object="row.project"/>
+  </sce:table>
+  <sce:query>
+    <sce:from table="tasks" as="t"/>
+    <sce:select>
+      <sce:field name="task" expr="t.key"/>
+      <sce:field name="title" expr="t.row.title"/>
+      <sce:field name="due" expr="t.row.due"/>
+    </sce:select>
+    <sce:order by="due asc"/>
+  </sce:query>
+  <sce:result type="record:TaskDue" key="task" bound="task_page=4"/>
+  <sce:page type="record:TaskDuePage" after="record:TaskDueAfter"/>
+</scxml>

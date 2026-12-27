@@ -68,8 +68,8 @@ pub use group::{Aggregate, Group};
 pub use join::{Join, JoinRule};
 pub use ranked::Ranked;
 pub use relations::{
-    name_of, principal, PairChange, PairChanges, Principal, RelationRule, Relations, Rewrite,
-    RewriteTerm, Tuple,
+    name_of, principal, viewer_of, PairChange, PairChanges, Principal, RelationRule, Relations,
+    Rewrite, RewriteTerm, Tuple,
 };
 pub use sce_portable_bytes::exact_sum::Format;
 pub use viewers::{ForeignHold, KeptViewers, ViewHold, Viewers, ViewersFull};

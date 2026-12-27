@@ -109,6 +109,10 @@ pub struct QueryPlan {
     /// How the view is read by pages, where it is (docs/adr/0194, D4).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page: Option<PlanPage>,
+    /// How the rows every viewer may read are kept, where the plan is lifted and
+    /// some row of its tables may be one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub everyone: Option<EveryoneRows>,
     /// What the view holds between two changes, part by part, each a term of
     /// the named bounds (D8; docs/adr/0118, D3).
     pub state: Vec<StatePart>,
@@ -520,6 +524,20 @@ pub fn carried_column(name: &str) -> String {
     format!("_param_{name}")
 }
 
+/// How a plan lifted over its viewers keeps the rows every viewer may read, those
+/// of a table declared public and those a tuple of everyone makes readable
+/// (docs/adr/0194, the amendment of 2026-12-27, A3).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kept", rename_all = "kebab-case")]
+pub enum EveryoneRows {
+    /// Once, however many viewers are kept: every operator reads one row at a
+    /// time, and a page is the merge of everyone's rows and its viewer's.
+    Once,
+    /// Once for each viewer kept, since the operator `at` reads several rows of one
+    /// viewer at once: at most `rows` of them for each.
+    PerViewer { at: OperatorId, rows: SizeTerm },
+}
+
 /// A part of what a view holds between two changes, and its most rows: `size`,
 /// or `size` for each viewer kept, at most `max_viewers` of them, where
 /// `per_viewer` says so (D8).
@@ -643,6 +661,10 @@ pub struct RelationRule {
     pub object: String,
     pub name: String,
     pub rewrite: RelationRewrite,
+    /// Whether a tuple may say that everyone stands in it, by a direct term that
+    /// admits it or through a relation it reads.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub everyone: bool,
 }
 
 /// A relation, by its object type and its name.
@@ -754,6 +776,25 @@ impl ViewPlan {
 }
 
 impl QueryPlan {
+    /// The first operator that reads several rows of one viewer at once: a group,
+    /// with its nests, a left join, whose lack of a match is of every right row, and
+    /// a cut. None of a plan whose every operator reads one row, or one of each
+    /// side, at a time (docs/adr/0194, the amendment of 2026-12-27, A3).
+    pub fn reads_a_viewers_rows_together(&self) -> Option<OperatorId> {
+        self.operators.iter().position(|node| match &node.op {
+            Operator::Group { .. } | Operator::Cut { .. } => true,
+            Operator::Join { kind, .. } => match kind {
+                ViewJoinKind::Left => true,
+                ViewJoinKind::Inner => false,
+            },
+            Operator::Scan { .. }
+            | Operator::Filter { .. }
+            | Operator::Where { .. }
+            | Operator::Select { .. }
+            | Operator::Order { .. } => false,
+        })
+    }
+
     /// [`ViewPlan::verify`] of one query.
     pub fn verify(&self) -> Result<(), PlanDefect> {
         // The rule T1 rests on (D6, D7): every operator reads only operators

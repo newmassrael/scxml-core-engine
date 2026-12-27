@@ -45,6 +45,14 @@ impl Term {
         &self.value
     }
 
+    /// The key of the same order whose value is `value`.
+    pub(super) fn holding(&self, value: Atom) -> Self {
+        Self {
+            value,
+            ..self.clone()
+        }
+    }
+
     /// Whether the key is descending.
     pub(super) fn is_descending(&self) -> bool {
         self.descending

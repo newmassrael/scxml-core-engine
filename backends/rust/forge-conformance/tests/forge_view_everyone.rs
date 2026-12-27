@@ -13,6 +13,8 @@
 //!   each viewer's page and counts are the reference's for it.
 //! - `a_walk_goes_on_across_a_project_that_opens_and_closes`: a row that is
 //!   everyone's in one read and the viewer's own in the next is read once.
+//! - `a_viewer_that_comes_to_what_everyone_may_read_costs_nothing`: those rows are
+//!   kept once, whoever is kept.
 #![cfg(feature = "alloc")]
 
 mod view_modules {
@@ -606,4 +608,32 @@ fn a_walk_goes_on_across_a_project_that_opens_and_closes() {
     }
     assert_eq!(walked, [0, 3, 1, 4, 2, 5]);
     assert_eq!(read.after, None, "the walk is over");
+}
+
+/// What everyone may read is kept once: a viewer no tuple names comes to a list of
+/// ten and of a thousand tasks everyone may read, and nothing is read, written or
+/// given for it; its page is of all of them at the cost of the page.
+///
+/// Red if the rows of everyone are copied to a viewer that is kept.
+#[test]
+fn a_viewer_that_comes_to_what_everyone_may_read_costs_nothing() {
+    let cost = |tasks: u64| {
+        let mut circuit = OpenTasks::new();
+        circuit.projects(&1, None, Some(&project_payload("one")));
+        circuit.access_tuples(&open(1, "viewer").payload(), false, true);
+        for key in 0..tasks {
+            circuit.tasks(&key, None, Some(&task_payload(&(1, key as u32))));
+        }
+        let before = circuit.work();
+        let viewer = OpenTasks::viewer_atom(&9);
+        assert!(circuit.keep(viewer.clone()).is_empty());
+        assert_eq!(circuit.work().since(before), ViewWork::default());
+        let mut work = ViewWork::default();
+        let page: TaskDuePagePayload<Heap> =
+            circuit.page(&viewer, &OpenTasksParams { project: 1 }, None, 4, &mut work);
+        assert_eq!(u64::from(page.total), tasks);
+        assert_eq!(page.rows.as_slice().len(), 4);
+        work
+    };
+    assert_eq!(cost(10), cost(1000));
 }
