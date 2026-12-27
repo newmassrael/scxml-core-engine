@@ -474,6 +474,56 @@ fn root_budget(
     crate::forge::parser::read_budget_ticks(&first, diag_label, false).map(Some)
 }
 
+/// Refuse the first `<state>`, `<parallel>`, `<final>` or `<history>` of the
+/// document whose id an earlier one has, at its own id, with the earlier one
+/// as the related site (SCE_ERROR_CONTRACT.md §2.4).
+///
+/// §scxml-3.14: an id is unique within the session. The model holds a state by
+/// its id, so a second one took the place of the first, and what the author
+/// wrote in the first was in no machine generated from the document. One file
+/// included twice, or a template of states used twice, writes such a pair as
+/// two elements of the document do; `crate::model::AuthoredPositions` leads
+/// both sites back to the files they are written in.
+///
+/// A child written in-line in an `<invoke>`'s `<content>` is a document of its
+/// own, whose ids are its session's, and is not read here.
+fn refuse_repeated_state_ids(
+    root: &roxmltree::Node<'_, '_>,
+    diag_label: &str,
+) -> Result<(), crate::forge::error::Located<crate::forge::error::ForgeError>> {
+    const WITH_AN_ID: &[&str] = &["state", "parallel", "final", "history"];
+    fn read<'a, 'input: 'a>(
+        parent: &roxmltree::Node<'a, 'input>,
+        first: &mut BTreeMap<&'a str, roxmltree::Node<'a, 'input>>,
+        diag_label: &str,
+    ) -> Result<(), crate::forge::error::Located<crate::forge::error::ForgeError>> {
+        for child in scxml_children_any_of(parent, WITH_AN_ID) {
+            if let Some(id) = child.attribute("id") {
+                if let Some(earlier) = first.insert(id, child) {
+                    return Err(crate::forge::parser::located(
+                        &child,
+                        diag_label,
+                        crate::forge::error::ValidationError::DuplicateId {
+                            kind: crate::forge::model::ForgeKind::Statechart,
+                            what: "state id".into(),
+                            id: id.to_string(),
+                        },
+                    )
+                    .related_to(crate::forge::parser::related_at(
+                        &earlier,
+                        diag_label,
+                        crate::forge::error::RelatedRole::ConflictingUse,
+                        Some(id.to_string()),
+                    )));
+                }
+            }
+            read(&child, first, diag_label)?;
+        }
+        Ok(())
+    }
+    read(root, &mut BTreeMap::new(), diag_label)
+}
+
 /// The obligations of the machine the `<sce:exempt>` children of `root` waive
 /// (docs/adr/0169, D4), read as a signature's are.
 fn root_exemptions(
@@ -4496,6 +4546,9 @@ impl SCXMLParser {
         )?;
         model.migrations = migrations;
         self.preprocessor_deps.extend(shape_files);
+
+        // Every pass from here on names a state element by its id.
+        refuse_repeated_state_ids(&root, diag_label)?;
 
         // Rank state elements by document position before parsing them —
         // `parse_states` visits one element name at a time, so it cannot
@@ -14094,6 +14147,119 @@ mod tests {
             },
             other => panic!("expected DuplicateId for <invoke id>, got: {other:?}"),
         }
+    }
+
+    /// The refusal of `document`, parsed under `test.scxml`: the id, its row
+    /// and the row of the state that has the id already.
+    fn repeated_state_id(document: &str) -> Option<(String, Option<u32>, Option<u32>)> {
+        use crate::forge::error::{ForgeError, RelatedRole, ValidationError};
+
+        let refusal = SCXMLParser::new()
+            .parse_string(document, "test.scxml")
+            .err()?;
+        let ForgeError::Validation(why) = &refusal.error else {
+            panic!("another refusal: {refusal:?}");
+        };
+        let ValidationError::DuplicateId { what, id, .. } = why.as_ref() else {
+            panic!("another refusal: {refusal:?}");
+        };
+        assert_eq!(what, "state id");
+        let mut earlier = refusal
+            .related()
+            .iter()
+            .filter(|site| site.role == RelatedRole::ConflictingUse);
+        let (Some(first), None) = (earlier.next(), earlier.next()) else {
+            panic!("one earlier state: {refusal:?}");
+        };
+        assert_eq!(first.actual.as_deref(), Some(id.as_str()));
+        Some((id.clone(), refusal.location.line, first.location.line))
+    }
+
+    /// §scxml-3.14: an id is one element's in a document. A state element of
+    /// any kind with the id of an earlier one, of any kind and at any depth, is
+    /// refused where it stands, with the earlier one named; the second took the
+    /// place of the first in the model until this was refused.
+    #[test]
+    fn a_state_with_the_id_of_an_earlier_one_is_refused() {
+        let kinds = [
+            r#"<state id="twice"/>"#,
+            r#"<parallel id="twice"><state id="r"/></parallel>"#,
+            r#"<final id="twice"/>"#,
+            r#"<history id="twice"><transition target="deep"/></history>"#,
+        ];
+        for first in kinds {
+            for second in kinds {
+                // Two elements of one id in one document, not of one id each.
+                let second = second.replace(r#""r""#, r#""q""#);
+                let document = format!(
+                    "<scxml xmlns=\"http://www.w3.org/2005/07/scxml\" version=\"1.0\">\n\
+                     <state id=\"outer\">\n<state id=\"deep\"/>\n{first}\n</state>\n\
+                     <state id=\"other\">{second}</state>\n</scxml>"
+                );
+                assert_eq!(
+                    repeated_state_id(&document),
+                    Some(("twice".to_string(), Some(6), Some(4))),
+                    "{document}"
+                );
+            }
+        }
+    }
+
+    /// A child written in-line is a document of its own: a state of it may have
+    /// the id of one of its parent's, and two of its own may not.
+    #[test]
+    fn an_in_line_childs_state_ids_are_its_own() {
+        let document = |child: &str| {
+            format!(
+                "<scxml xmlns=\"http://www.w3.org/2005/07/scxml\" version=\"1.0\">\n\
+                 <state id=\"a\">\n<invoke id=\"i\" type=\"scxml\"><content>\n\
+                 <scxml version=\"1.0\">\n<state id=\"a\"/>\n{child}\n</scxml>\n\
+                 </content></invoke>\n</state>\n</scxml>"
+            )
+        };
+        assert_eq!(repeated_state_id(&document(r#"<state id="b"/>"#)), None);
+        assert_eq!(
+            repeated_state_id(&document(r#"<state id="a"/>"#)),
+            Some(("a".to_string(), Some(6), Some(5)))
+        );
+    }
+
+    /// A file included twice writes its states twice. Both sites are the row
+    /// of that file, which is where they are written.
+    #[test]
+    fn a_file_of_states_included_twice_is_refused_in_that_file() {
+        let dir = tempfile::tempdir().expect("a scratch directory");
+        let write = |name: &str, text: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, text).expect("the document is written");
+            path
+        };
+        write(
+            "part.xml",
+            "<fragment xmlns=\"http://www.w3.org/2005/07/scxml\">\n\n<state id=\"shared\"/>\n</fragment>",
+        );
+        let main = write(
+            "main.scxml",
+            "<scxml xmlns=\"http://www.w3.org/2005/07/scxml\" \
+             xmlns:xi=\"http://www.w3.org/2001/XInclude\" version=\"1.0\">\n\
+             <xi:include href=\"part.xml\"/>\n<state id=\"own\"/>\n\
+             <xi:include href=\"part.xml\"/>\n</scxml>",
+        );
+        let refusal = SCXMLParser::new()
+            .parse_file(main.to_str().expect("a path"))
+            .expect_err("the state is written twice");
+        assert!(refusal.to_string().contains("duplicate state id: 'shared'"));
+        assert!(
+            refusal.location.file.ends_with("part.xml"),
+            "{:?}",
+            refusal.location
+        );
+        assert_eq!(refusal.location.line, Some(3));
+        let [first] = refusal.related() else {
+            panic!("one earlier state: {refusal:?}");
+        };
+        assert!(first.location.file.ends_with("part.xml"), "{first:?}");
+        assert_eq!(first.location.line, Some(3));
     }
 
     #[test]

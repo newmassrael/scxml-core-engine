@@ -13238,6 +13238,22 @@ passed because it read the same model. Measured 2026-10-16 on a document of
 events "undeclared". Of the 1198 `.scxml` documents tracked in this
 repository, none carried such an element as a state of the document.
 
+#### Two state elements with one `id`
+
+W3C SCXML §3.14: an id is unique within a document. A `<state>`,
+`<parallel>`, `<final>` or `<history>` whose `id` an earlier one of the
+document has, whatever kind either is and wherever it stands, is
+`validation/duplicate-id` at the later one's `id`, with the earlier one as a
+`conflicting-use` site (SCE_ERROR_CONTRACT.md §2.4). The document is read as
+it stands once its includes and its templates are expanded, so a file of states
+included twice, or a template of states used twice with one id, is refused too,
+each site in the file it is written in. A child written in-line in an
+`<invoke>`'s `<content>` is a document of its own, and may name its states as
+its parent does. ⚠ Before this rule the later element took the place of the
+earlier one with no diagnostic, and what the author wrote in the earlier one
+was in no generated machine. Of the documents tracked in this repository, none
+held such a pair.
+
 #### An SCXML element where executable content stands
 
 W3C SCXML §4.2: an `<onentry>`, `<onexit>`, `<transition>`, `<foreach>` or
