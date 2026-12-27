@@ -34,6 +34,12 @@
 //! for each sealing key that has rows of it. A re-seal pass moves them from the one to the other a
 //! page at a time ([`Sealed::reseal_rows`]).
 //!
+//! A table staged in pieces (D10) is digested as its pieces are sealed, and the digest is what the
+//! caller holds between them ([`Sealed::stage_rows`]). Its rows are in no digest of a session yet, so
+//! a pass that looks for the rows of a key to be destroyed does not find them. The write that names
+//! them therefore takes none that is under another key than the active one, which is what holds of
+//! the rows a write seals itself.
+//!
 //! What is left open: every row and the record of one earlier version, put back together, open. They
 //! were once the session.
 //!
@@ -49,8 +55,8 @@ use sce_forge_runtime::cbor::{
 use sce_forge_runtime::codec::{CodecError, SceCursor, VecSink};
 use sce_rust_session_store::tables;
 use sce_rust_session_store::{
-    Change, Failure, SessionStore, TableChange, TableRow, TableRows, TableWrite, TablesRefused,
-    Write,
+    Change, Failure, SessionStore, Stage, Staged, TableChange, TableRow, TableRows, TableWrite,
+    TablesRefused, Write, WriteError,
 };
 use zeroize::Zeroizing;
 
@@ -258,6 +264,9 @@ enum SealedChange {
     Whole {
         rows: Vec<TableRow>,
     },
+    Staged {
+        number: u64,
+    },
     Dropped,
 }
 
@@ -270,6 +279,10 @@ impl SealedTable<'_> {
             change: match &self.change {
                 SealedChange::Moved { removed, put } => TableChange::Moved { removed, put },
                 SealedChange::Whole { rows } => TableChange::Whole { rows },
+                SealedChange::Staged { number } => TableChange::Staged {
+                    number: *number,
+                    bound: &[],
+                },
                 SealedChange::Dropped => TableChange::Dropped,
             },
         }
@@ -451,6 +464,10 @@ impl<S: SessionStore> Sealed<S> {
                         rows: self.seal_rows(session, table, rows)?,
                     }
                 }
+                TableChange::Staged { number, bound } => {
+                    digest = self.staged_digest(table, bound)?;
+                    SealedChange::Staged { number }
+                }
                 TableChange::Dropped => {
                     digest = TableDigest::default();
                     SealedChange::Dropped
@@ -459,7 +476,8 @@ impl<S: SessionStore> Sealed<S> {
             let put = match &change {
                 SealedChange::Moved { put, .. } => put.as_slice(),
                 SealedChange::Whole { rows } => rows.as_slice(),
-                SealedChange::Dropped => &[],
+                // Digested as they were staged.
+                SealedChange::Staged { .. } | SealedChange::Dropped => &[],
             };
             for row in put {
                 let (id, item) = self.item_of(row)?;
@@ -483,6 +501,49 @@ impl<S: SessionStore> Sealed<S> {
             });
         }
         Ok((sealed, digests))
+    }
+
+    /// The digest of the rows of `table` staged so far, which `bound` holds as [`Self::stage_rows`]
+    /// answered it: refused when one is sealed under a key that is the active one no more.
+    fn staged_digest(&self, table: &str, bound: &[u8]) -> Result<TableDigest, Failure> {
+        let digests = Digests::of_bytes(bound)?;
+        if digests.count_under_another(self.keys().active()) {
+            return Err(Failure::refused(TablesRefused::Unstaged {
+                table: table.to_string(),
+            }));
+        }
+        Ok(digests.0.into_values().next().unwrap_or_default())
+    }
+
+    /// Stage the piece `stage` of a table of the session `session`, sealed: the wrapped store's
+    /// number, and the digest of the rows staged so far.
+    pub(super) fn stage_rows(
+        &self,
+        session: &OfSession<'_>,
+        stage: &Stage<'_>,
+    ) -> Result<Staged, WriteError> {
+        let mut digest = self.staged_digest(stage.table, stage.bound)?;
+        let rows = self.seal_rows(session, stage.table, stage.rows)?;
+        for row in &rows {
+            let (id, item) = self.item_of(row).map_err(Failure::from)?;
+            digest.add(&id, &item);
+        }
+        let staged = self.inner.stage(
+            session.entry,
+            &Stage {
+                rows: &rows,
+                bound: &[],
+                ..*stage
+            },
+        )?;
+        let mut digests = Digests::default();
+        if digest.count() > 0 {
+            digests.0.insert(stage.table.to_string(), digest);
+        }
+        Ok(Staged {
+            number: staged.number,
+            bound: digests.bytes(),
+        })
     }
 
     /// Count `held`, a row of `table` the wrapped store holds, in `digest` no more.

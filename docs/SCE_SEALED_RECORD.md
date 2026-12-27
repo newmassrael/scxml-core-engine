@@ -148,6 +148,9 @@ of is refused whole, before any of it reaches a machine.
   and adds that of each it puts. The digests it moves are the ones its process holds from its last write or its load, and
   never read again from the medium. A digest left with no row and a sum that is not zero refuses the write, and so does a
   table that then has another number of rows than the machine counts.
+- **A table put in the store in pieces** (ADR 0249, D10) is digested as its pieces are sealed, in the process that seals
+  them. The record of the write that names the rows holds the digest, and only rows under the key that seals then are
+  named, since a pass that seals again finds no row that is of no session yet.
 - **A load** adds up the items of the rows it read and compares every table's digests with the record's.
 
 ## 6. What it does not give

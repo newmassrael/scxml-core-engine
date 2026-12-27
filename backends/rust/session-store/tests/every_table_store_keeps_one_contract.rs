@@ -19,6 +19,8 @@ macro_rules! kit {
                 a_write_whose_tables_say_two_things_is_refused,
                 one_write_keeps_the_state_and_its_rows_or_neither,
                 a_removal_takes_every_row_of_its_session_and_of_no_other,
+                a_table_staged_in_pieces_is_the_sessions_once_a_write_names_it,
+                a_staging_given_up_is_let_go_of_and_its_next_piece_refused,
                 a_load_is_of_one_version,
                 rows_are_read_by_their_keys_and_a_page_at_a_time,
             ]
@@ -121,7 +123,10 @@ mod sqlite_kit {
                 ),
                 self.refuses("a row it puts", "AFTER INSERT ON session_rows"),
                 self.refuses("a row it removes", "AFTER DELETE ON session_rows"),
-                self.refuses("a table it drops", "AFTER DELETE ON session_tables"),
+                self.refuses(
+                    "a table it drops, or names the staged rows of",
+                    "AFTER UPDATE ON session_tables",
+                ),
             ]
         }
     }

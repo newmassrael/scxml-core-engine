@@ -14,6 +14,13 @@
 //! A restore reads the state and every row in one transaction ([`SessionStore::load`]), and so at
 //! one version.
 //!
+//! A table too large for one transaction is written in pieces (ADR 0249, D10; `StagedRows.tla`
+//! beside the model): its rows are **staged**, a piece to a call ([`SessionStore::stage`]), under a
+//! number no session names, and one write of the session then names the number
+//! ([`TableChange::Staged`]). Until then a load answers the session as it was. The rows no session
+//! names, those of a staging given up and those a table had before, are deleted a piece at a time
+//! too ([`SessionStore::let_go`]).
+//!
 //! What a store **binds** the rows by, so that a row an earlier write kept is told from the one of
 //! the last, is the store's own: bytes it answers with each load and each write, which its caller
 //! gives back with the next write and does not read ([`Loaded::bound`], [`Written::bound`],
@@ -23,6 +30,8 @@
 //! [`Write::bound`]: crate::Write::bound
 //! [`Written::bound`]: crate::Written::bound
 //! [`SessionStore::load`]: crate::SessionStore::load
+//! [`SessionStore::stage`]: crate::SessionStore::stage
+//! [`SessionStore::let_go`]: crate::SessionStore::let_go
 
 use std::collections::HashSet;
 use std::error::Error;
@@ -63,6 +72,10 @@ pub enum TableChange<'a> {
     /// `rows` are the table, in place of whatever the store holds of it: the first write of a
     /// session by rows, and that of a table its machine cannot say the changes of.
     Whole { rows: &'a [TableRow] },
+    /// The rows staged under `number` are the table, in place of whatever the store holds of it:
+    /// `Whole` of a table too large for one transaction. `number` and `bound` are what the last
+    /// piece was answered ([`Staged`]).
+    Staged { number: u64, bound: &'a [u8] },
     /// No row of the table is held any more.
     Dropped,
 }
@@ -77,6 +90,114 @@ pub struct TableWrite<'a> {
     /// them.
     pub rows: u64,
     pub change: TableChange<'a>,
+}
+
+/// A piece of a table that is staged: rows put under a number no session names
+/// ([`SessionStore::stage`]).
+///
+/// [`SessionStore::stage`]: crate::SessionStore::stage
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stage<'a> {
+    /// The fence of the lease held on the session's key.
+    pub fence: u64,
+    pub table: &'a str,
+    /// The number the piece before this one was answered; `None` for the first piece, which takes a
+    /// new one and gives up any the session was staging the table under.
+    pub number: Option<u64>,
+    /// The rows of the piece, none of whose keys an earlier piece gave.
+    pub rows: &'a [TableRow],
+    /// What the piece before this one was answered as bound, given back as it was; empty for the
+    /// first.
+    pub bound: &'a [u8],
+}
+
+/// What a store answers of a piece it staged: what the next piece and the write that names the
+/// number give it back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Staged {
+    /// The number the rows are under. No other staging ever has it.
+    pub number: u64,
+    /// What binds the rows staged so far; empty from a store that binds nothing.
+    pub bound: Vec<u8>,
+}
+
+/// How much is written of tables: so many rows, and so many bytes of keys and values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Extent {
+    pub rows: usize,
+    pub bytes: usize,
+}
+
+/// What one transaction writes of tables at most, for the saves of other sessions, which wait for
+/// it: a table of more is staged, and its write names it (ADR 0249, D10). About a second of the
+/// five a save waits for its turn, sealed and on a disk, by the measure of
+/// docs/SCE_SERVER_DEPLOY.md, section 3.1.
+pub const IN_ONE_WRITE: Extent = Extent {
+    rows: 16_384,
+    bytes: 4 * 1024 * 1024,
+};
+
+/// What a piece of a table holds at most: a transaction of it lasts about as long as one that
+/// writes a row and syncs it (ADR 0248's rule for writes made together), by the same measure.
+pub const PIECE: Extent = Extent {
+    rows: 1_024,
+    bytes: 256 * 1024,
+};
+
+impl Extent {
+    /// That of no row.
+    pub const NONE: Self = Self { rows: 0, bytes: 0 };
+
+    /// That of a row of `key` and `value`.
+    fn of_row(row: &TableRow) -> Self {
+        Self {
+            rows: 1,
+            bytes: row.key.len() + row.value.len(),
+        }
+    }
+
+    /// That of `rows`.
+    pub fn of(rows: &[TableRow]) -> Self {
+        rows.iter().map(Self::of_row).fold(Self::NONE, Self::with)
+    }
+
+    /// It and `other` together.
+    pub fn with(self, other: Self) -> Self {
+        Self {
+            rows: self.rows + other.rows,
+            bytes: self.bytes + other.bytes,
+        }
+    }
+
+    /// What is left of it once `part` is taken from it; `None` when it does not hold as much.
+    pub fn less(self, part: Self) -> Option<Self> {
+        Some(Self {
+            rows: self.rows.checked_sub(part.rows)?,
+            bytes: self.bytes.checked_sub(part.bytes)?,
+        })
+    }
+
+    /// `rows` in pieces, in their order, each as long as it stays within this extent, and of one row
+    /// where that alone does not.
+    pub fn pieces(self, rows: &[TableRow]) -> impl Iterator<Item = &[TableRow]> {
+        let mut left = rows;
+        std::iter::from_fn(move || {
+            let mut room = self;
+            let within = left
+                .iter()
+                .take_while(|row| match room.less(Self::of_row(row)) {
+                    Some(less) => {
+                        room = less;
+                        true
+                    }
+                    None => false,
+                })
+                .count();
+            let (piece, rest) = left.split_at(within.max(1).min(left.len()));
+            left = rest;
+            (!piece.is_empty()).then_some(piece)
+        })
+    }
 }
 
 /// A session with the rows of its tables, read at one version ([`SessionStore::load`]).
@@ -121,6 +242,10 @@ pub enum TablesRefused {
     /// The write says that `table` has `said` rows after it, and it has `held`: by the rows the
     /// write gives, where it gives them all, or by those a store that binds them has counted.
     Miscounted { table: String, said: u64, held: u64 },
+    /// No rows of `table` may be named by the number given, for this session and under this lease:
+    /// they were let go of, or were sealed under a key that is no longer the one that seals. The
+    /// table is staged again from its first piece.
+    Unstaged { table: String },
 }
 
 impl fmt::Display for TablesRefused {
@@ -145,6 +270,12 @@ impl fmt::Display for TablesRefused {
                 f,
                 "the write says that the table '{table}' has {said} rows after it, and it has \
                  {held}"
+            ),
+            Self::Unstaged { table } => write!(
+                f,
+                "the rows staged of the table '{table}' may not be named: they were let go of, or \
+                 are sealed under a key that seals no more, and the table is staged again from its \
+                 beginning"
             ),
         }
     }
@@ -202,6 +333,9 @@ pub fn admit(write: &Write<'_>) -> Result<(), TablesRefused> {
                 }
                 Some(rows.len() as u64)
             }
+            // The rows are the store's by now, and no more of them are read than it needs to name
+            // them: a store that binds them counts them, and a load counts them all.
+            TableChange::Staged { .. } => None,
             TableChange::Dropped => Some(0),
         };
         if let Some(held) = whole.filter(|&held| held != each.rows) {
@@ -220,4 +354,44 @@ fn are_distinct<'k>(keys: impl Iterator<Item = &'k Vec<u8>>, count: usize) -> bo
     let mut seen = HashSet::with_capacity(count);
     let mut keys = keys;
     keys.all(|key| seen.insert(key.as_slice()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The rows of a table are in pieces that stay within the extent, in their order and none left
+    /// out: by the count, by the bytes of keys and values, and a row larger than any piece alone in
+    /// one. Red if the bytes are not counted, or if a row that is too large is never given.
+    #[test]
+    fn a_table_is_in_pieces_within_an_extent() {
+        let rows: Vec<TableRow> = [1, 1, 1, 9, 2, 3]
+            .into_iter()
+            .zip(0..)
+            .map(|(bytes, place)| TableRow {
+                key: Vec::new(),
+                place,
+                value: vec![0; bytes],
+            })
+            .collect();
+        let places = |extent: Extent, rows: &[TableRow]| -> Vec<Vec<u64>> {
+            extent
+                .pieces(rows)
+                .map(|piece| piece.iter().map(|row| row.place).collect())
+                .collect()
+        };
+        let of = |rows, bytes| Extent { rows, bytes };
+        assert_eq!(places(of(4, 100), &rows), [vec![0, 1, 2, 3], vec![4, 5]]);
+        assert_eq!(
+            places(of(2, 5), &rows),
+            [vec![0, 1], vec![2], vec![3], vec![4, 5]]
+        );
+        assert_eq!(places(of(2, 5), &[]), Vec::<Vec<u64>>::new());
+
+        assert_eq!(Extent::of(&rows), of(6, 17));
+        assert_eq!(of(6, 17).with(of(1, 2)), of(7, 19));
+        assert_eq!(of(6, 17).less(Extent::of(&rows)), Some(of(0, 0)));
+        assert_eq!(of(5, 17).less(Extent::of(&rows)), None);
+        assert_eq!(of(6, 16).less(Extent::of(&rows)), None);
+    }
 }

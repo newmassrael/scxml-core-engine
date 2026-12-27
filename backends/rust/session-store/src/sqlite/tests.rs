@@ -11,6 +11,7 @@ use std::time::Instant;
 use rusqlite::{ErrorCode, TransactionBehavior};
 
 use super::*;
+use crate::tables::TableWrite;
 
 #[path = "../../tests/common/mod.rs"]
 mod common;
@@ -52,6 +53,326 @@ fn the_turn_is_had(scratch: &Scratch) -> bool {
         Ok(_) => false,
         Err(error) if error.sqlite_error_code() == Some(ErrorCode::DatabaseBusy) => true,
         Err(error) => panic!("the turn could not be looked at: {error}"),
+    }
+}
+
+/// How the commits of the connection `transaction` is on sync the log: 2 is FULL and 1 NORMAL.
+fn synchronous(transaction: &Transaction<'_>) -> i64 {
+    transaction
+        .pragma_query_value(None, "synchronous", |row| row.get(0))
+        .expect("the setting")
+}
+
+/// The commit of a piece does not sync the log, and that of any write after it does, whichever way the
+/// piece ended (docs/adr/0249, D10): it was kept, it was refused, or its thread panicked. What a
+/// write's commit syncs by is read inside its transaction, where SQLite lets nobody change it. Red if
+/// the setting is put back where a piece succeeds and nowhere else.
+#[test]
+fn a_write_after_a_piece_syncs_the_log_however_the_piece_ended() {
+    let scratch = Scratch::new("sync");
+    let (store, _, lease) = holding_one(&scratch);
+    let synced = |after: &str| {
+        let mut writing = store.writing().expect("a turn");
+        let transaction = begin(&mut writing).expect("a transaction");
+        assert_eq!(synchronous(&transaction), 2, "a write {after}");
+    };
+    let piece = |fence, number| {
+        let row = TableRow {
+            key: b"a".to_vec(),
+            place: 1,
+            value: b"one".to_vec(),
+        };
+        store.stage(
+            "k",
+            &Stage {
+                fence,
+                table: "accounts",
+                number,
+                rows: &[row],
+                bound: &[],
+            },
+        )
+    };
+    synced("before any piece");
+    piece(lease.fence, None).expect("a piece");
+    synced("after a piece that was kept");
+    piece(lease.fence + 1, None).expect_err("a piece under no lease");
+    synced("after a piece that was refused");
+    let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mut writing = store.writing().expect("a turn");
+        let left = writing.turn.left();
+        let mut unsynced = writing.file.unsynced().expect("the log");
+        let transaction = unsynced.begin(left).expect("a transaction");
+        assert_eq!(synchronous(&transaction), 1, "a piece");
+        panic!("in the middle of a piece");
+    }));
+    let said = panicked.expect_err("a panic");
+    assert_eq!(
+        said.downcast_ref::<&str>(),
+        Some(&"in the middle of a piece")
+    );
+    synced("after a piece whose thread panicked");
+}
+
+/// What a piece leaves unsynced rests on the log being one file, so in another journal mode a piece
+/// syncs as every write does. Red if the journal mode is not asked for.
+#[test]
+fn a_piece_syncs_where_the_database_keeps_no_log() {
+    let scratch = Scratch::new("no-log");
+    let database = Connection::open(scratch.path().join("other.db")).expect("a database");
+    let mut file =
+        SharedFile::of(database, &scratch.path().join("other.db")).expect("its file of turns");
+    file.database
+        .pragma_update(None, "synchronous", "FULL")
+        .expect("the setting");
+    let mut unsynced = file.unsynced().expect("the journal mode");
+    let transaction = unsynced.begin(LONG).expect("a transaction");
+    assert_eq!(synchronous(&transaction), 2);
+}
+
+/// Rows no session names are deleted from the file, and the numbers they were under with them, at
+/// most as many to a call as it is told; and with none left a call asks for no turn. Red if a table
+/// taken from its session stays in the file.
+#[test]
+fn rows_no_session_names_leave_the_file_a_piece_at_a_time() {
+    let scratch = Scratch::new("let-go");
+    let (store, version, lease) = holding_one(&scratch);
+    let rows: Vec<TableRow> = (0..5)
+        .map(|place| TableRow {
+            key: vec![place],
+            place: place.into(),
+            value: b"one".to_vec(),
+        })
+        .collect();
+    let tables = [TableWrite {
+        table: "accounts",
+        rows: 5,
+        change: TableChange::Whole { rows: &rows },
+    }];
+    let written = SessionStore::write(
+        &store,
+        "k",
+        &Write {
+            tables: &tables,
+            ..Write::put(b"by rows", None, version, lease.fence)
+        },
+    )
+    .expect("a write by rows");
+    let held = || -> (i64, i64) {
+        store
+            .reading()
+            .expect("a read")
+            .query_row(
+                "SELECT (SELECT count(*) FROM session_rows), \
+                 (SELECT count(*) FROM session_tables)",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .expect("the counts")
+    };
+    assert!(!store.let_go(0, 2).expect("nothing to let go of"));
+    assert_eq!(held(), (5, 1), "the rows of a session");
+    SessionStore::write(&store, "k", &Write::delete(written.version, lease.fence))
+        .expect("the removal");
+    assert_eq!(held(), (5, 1), "they are left where they are");
+    for expected in [(3, 1), (1, 1)] {
+        assert!(store.let_go(0, 2).expect("a piece"));
+        assert_eq!(held(), expected);
+    }
+    assert!(!store.let_go(0, 2).expect("the last piece"));
+    assert_eq!(held(), (0, 0));
+    let _turn = store.writing().expect("the turn");
+    assert!(!store.let_go(0, 2).expect("an answer without a turn"));
+}
+
+/// `count` rows of a table, from `first` on, each of a kilobyte.
+fn kilobytes(first: u64, count: u64) -> Vec<TableRow> {
+    (first..first + count)
+        .map(|place| TableRow {
+            key: place.to_be_bytes().to_vec(),
+            place,
+            value: vec![7; 1_000],
+        })
+        .collect()
+}
+
+/// Leave the file of `store` room for `more` pages past those it has.
+fn leave_pages(store: &SqliteStore, more: i64) {
+    let file = store
+        .writer
+        .file
+        .lock()
+        .expect("the connection that writes");
+    let has: i64 = file
+        .database
+        .pragma_query_value(None, "page_count", |row| row.get(0))
+        .expect("the pages it has");
+    let bound: i64 = file
+        .database
+        .pragma_update_and_check(None, "max_page_count", has + more, |row| row.get(0))
+        .expect("a bound on the file");
+    assert_eq!(bound, has + more);
+}
+
+/// Let go of whatever no session names, though the lease of the session is held all along; how many
+/// rows the file is left with.
+fn left_after_letting_go(store: &SqliteStore) -> i64 {
+    while store.let_go(0, 64).expect("rows let go of in a full file") {}
+    store
+        .reading()
+        .expect("a read")
+        .query_row("SELECT count(*) FROM session_rows", [], |row| row.get(0))
+        .expect("the count")
+}
+
+/// A medium that has no room for a piece leaves the session as it was, says so, and is given back
+/// the room of the pieces before it at once, while the lease is still held (docs/adr/0249, D10):
+/// the next staging needs it. Red if the staging stands until the table is staged again, which
+/// gives it up in the transaction that finds no room.
+#[test]
+fn a_file_that_runs_full_at_a_piece_is_given_the_room_of_those_before_it() {
+    let scratch = Scratch::new("full-at-a-piece");
+    let (store, version, lease) = holding_one(&scratch);
+    leave_pages(&store, 100);
+    let mut number = None;
+    let mut pieces = 0;
+    let error = loop {
+        let staged = store.stage(
+            "k",
+            &Stage {
+                fence: lease.fence,
+                table: "accounts",
+                number,
+                rows: &kilobytes(pieces * 32, 32),
+                bound: &[],
+            },
+        );
+        match staged {
+            Ok(staged) => {
+                number = Some(staged.number);
+                pieces += 1;
+            }
+            Err(error) => break error,
+        }
+        assert!(pieces < 100, "a file of a bounded size took every piece");
+    };
+    assert!(pieces > 3, "it ran full at the piece {pieces}");
+    let WriteError::Failed(failure) = error else {
+        panic!("a full medium is no conflict: {error}");
+    };
+    assert_eq!(failure.kind(), FailureKind::Away);
+    assert!(failure.to_string().contains("full"), "{failure}");
+
+    let kept = store.load("k").expect("a read").expect("the session");
+    assert_eq!(kept.stored.state, b"before");
+    assert_eq!(kept.stored.version, version);
+    assert!(kept.tables.is_empty());
+
+    assert_eq!(left_after_letting_go(&store), 0);
+    // Half as many find the room again: how full SQLite makes the pages it uses again is its own.
+    let mut number = None;
+    for piece in 0..pieces / 2 {
+        let staged = store.stage(
+            "k",
+            &Stage {
+                fence: lease.fence,
+                table: "accounts",
+                number,
+                rows: &kilobytes(piece * 32, 32),
+                bound: &[],
+            },
+        );
+        number = Some(staged.expect("a piece there was room for").number);
+    }
+}
+
+/// As at a piece, so at the write that names the rows, alone and with others in one commit: the
+/// session stays as it was, and what was staged for the write is let go of. The write beside it in
+/// the commit is told of the medium too, or is kept. Red if either way of writing leaves what it
+/// had been given staged.
+#[test]
+fn a_file_that_runs_full_at_the_write_that_names_rows_is_given_their_room() {
+    let scratch = Scratch::new("full-at-the-name");
+    let (store, version, lease) = holding_one(&scratch);
+    leave_pages(&store, 100);
+    let more = kilobytes(0, 200);
+    for together in [false, true] {
+        let staged = store
+            .stage(
+                "k",
+                &Stage {
+                    fence: lease.fence,
+                    table: "accounts",
+                    number: None,
+                    rows: &kilobytes(0, 200),
+                    bound: &[],
+                },
+            )
+            .expect("a piece there is room for");
+        let tables = [
+            TableWrite {
+                table: "accounts",
+                rows: 200,
+                change: TableChange::Staged {
+                    number: staged.number,
+                    bound: &[],
+                },
+            },
+            TableWrite {
+                table: "groups",
+                rows: 200,
+                change: TableChange::Whole { rows: &more },
+            },
+        ];
+        let write = Write {
+            tables: &tables,
+            ..Write::put(b"by rows", None, version, lease.fence)
+        };
+        let said = if together {
+            match store.write_many(&[Batched::Write { key: "k", write }]) {
+                Ok(decided) => {
+                    let [Err(error)] = decided.as_slice() else {
+                        panic!("a full medium took the write");
+                    };
+                    error.to_string()
+                }
+                Err(failure) => failure.to_string(),
+            }
+        } else {
+            SessionStore::write(&store, "k", &write)
+                .expect_err("a full medium took the write")
+                .to_string()
+        };
+        assert!(said.contains("full"), "{said}");
+        let kept = store.load("k").expect("a read").expect("the session");
+        assert_eq!(kept.stored.state, b"before");
+        assert_eq!(left_after_letting_go(&store), 0, "together: {together}");
+    }
+}
+
+/// Whether rows are to be deleted is asked again and again by every host, so it is answered by the
+/// numbers no session names and never by a look at every table. Red if a condition is not said in
+/// the words of the index, which SQLite then leaves aside.
+#[test]
+fn the_rows_to_delete_are_found_by_an_index() {
+    let scratch = Scratch::new("unnamed-plan");
+    let (store, ..) = holding_one(&scratch);
+    let connection = store.reading().expect("a read");
+    let mut statement = connection
+        .prepare(&format!("EXPLAIN QUERY PLAN {}", unnamed_query()))
+        .expect("the statement");
+    let steps: Vec<String> = statement
+        .query_map((0_u64,), |row| row.get(3))
+        .expect("the plan")
+        .collect::<rusqlite::Result<_>>()
+        .expect("its steps");
+    let looks: Vec<&String> = steps
+        .iter()
+        .filter(|step| step.contains("session_tables"))
+        .collect();
+    assert_eq!(looks.len(), 2, "{steps:?}");
+    for look in looks {
+        assert!(look.contains("session_tables_unnamed"), "{steps:?}");
     }
 }
 

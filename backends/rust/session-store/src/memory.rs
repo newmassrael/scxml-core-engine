@@ -36,7 +36,9 @@ use crate::queue::{Enqueue, Queue, QueueEntry, QueueName, QueuePage, QueueStore,
 use crate::rules::{self, Holding};
 use crate::subscriptions::rules as subscription_rules;
 use crate::subscriptions::{Named, Subscribing, Subscription, SubscriptionStore};
-use crate::tables::{self, Loaded, TableChange, TableRow, TableRows, TableWrite};
+use crate::tables::{
+    self, Loaded, Stage, Staged, TableChange, TableRow, TableRows, TableWrite, TablesRefused,
+};
 use crate::values::rules::{self as value_rules, Reading};
 use crate::values::{
     Address, CaughtUp, Changelog, Cursor, Edit, Generation, Owed, Owing, Published, Removed, Row,
@@ -128,6 +130,20 @@ type TablePlace = (Session, String);
 /// The rows of a table by their keys, each its place and its value.
 type HeldRows = BTreeMap<Vec<u8>, (u64, Vec<u8>)>;
 
+/// The rows of a table that are staged ([`SessionStore::stage`]): the number they are under, and the
+/// fence of the lease they are staged by.
+struct StagedRows {
+    number: u64,
+    fence: u64,
+    rows: HeldRows,
+}
+
+/// `rows` as the store holds them.
+fn held_rows(rows: &[TableRow]) -> impl Iterator<Item = (Vec<u8>, (u64, Vec<u8>))> + '_ {
+    rows.iter()
+        .map(|row| (row.key.clone(), (row.place, row.value.clone())))
+}
+
 /// The row of `key`, held as `row`.
 fn table_row(key: &[u8], row: &(u64, Vec<u8>)) -> TableRow {
     let (place, value) = row;
@@ -205,6 +221,9 @@ struct Records {
     /// The tables of sessions that are kept by their rows (module [`crate::tables`]), each that has
     /// a row.
     tables: BTreeMap<TablePlace, HeldRows>,
+    /// The tables whose rows are staged, and the last number a staging took.
+    staged: BTreeMap<TablePlace, StagedRows>,
+    staged_last: u64,
     /// The queues of store bindings (module [`crate::queue`]): each queue's head, and its rows by
     /// the queue and their positions.
     queue_heads: BTreeMap<QueueName, QueueHead>,
@@ -506,6 +525,11 @@ impl Records {
         value_rules::admit(matches!(write.change, Change::Remove), write.values, &held)
             .map_err(Failure::refused)?;
         tables::admit(write).map_err(Failure::refused)?;
+        for each in write.tables {
+            if let TableChange::Staged { number, .. } = each.change {
+                self.staged_under(&named, each.table, write.fence, number)?;
+            }
+        }
         // Before anything is changed, since a fact's or an envelope's bytes may fail to be made.
         // The observations take their positions first, the facts after them.
         let (observed, observed_entries) = self.observed_entries(write.observed, write.now_ms)?;
@@ -1102,7 +1126,6 @@ impl Records {
 
     /// Write `tables`, admitted ([`tables::admit`]), to the rows of `session`.
     fn keep_tables(&mut self, session: &Session, tables: &[TableWrite<'_>]) {
-        let row = |row: &TableRow| (row.key.clone(), (row.place, row.value.clone()));
         for write in tables {
             let place = (session.clone(), write.table.to_string());
             let rows = match write.change {
@@ -1111,10 +1134,15 @@ impl Records {
                     for key in removed {
                         rows.remove(key);
                     }
-                    rows.extend(put.iter().map(row));
+                    rows.extend(held_rows(put));
                     rows
                 }
-                TableChange::Whole { rows } => rows.iter().map(row).collect(),
+                TableChange::Whole { rows } => held_rows(rows).collect(),
+                TableChange::Staged { .. } => self
+                    .staged
+                    .remove(&place)
+                    .map(|staged| staged.rows)
+                    .unwrap_or_default(),
                 TableChange::Dropped => HeldRows::new(),
             };
             if rows.is_empty() {
@@ -1125,8 +1153,53 @@ impl Records {
         }
     }
 
-    /// Remove every row of the tables of `session`.
+    /// The rows `session` stages of `table` under `number` by the lease of `fence`: refused when
+    /// there are none.
+    fn staged_under(
+        &mut self,
+        session: &Session,
+        table: &str,
+        fence: u64,
+        number: u64,
+    ) -> Result<&mut StagedRows, Failure> {
+        self.staged
+            .get_mut(&(session.clone(), table.to_string()))
+            .filter(|staged| staged.number == number && staged.fence == fence)
+            .ok_or_else(|| {
+                Failure::refused(TablesRefused::Unstaged {
+                    table: table.to_string(),
+                })
+            })
+    }
+
+    /// [`SessionStore::stage`] of a table of `session`.
+    fn stage(&mut self, session: &Session, stage: &Stage<'_>) -> Result<u64, WriteError> {
+        // The version is judged by the write that names the number, so none is presented here.
+        rules::admit_write(self.leases.get(session), stage.fence, 0, 0)?;
+        let number = match stage.number {
+            Some(number) => number,
+            None => {
+                self.staged_last += 1;
+                self.staged.insert(
+                    (session.clone(), stage.table.to_string()),
+                    StagedRows {
+                        number: self.staged_last,
+                        fence: stage.fence,
+                        rows: HeldRows::new(),
+                    },
+                );
+                self.staged_last
+            }
+        };
+        self.staged_under(session, stage.table, stage.fence, number)?
+            .rows
+            .extend(held_rows(stage.rows));
+        Ok(number)
+    }
+
+    /// Remove every row of the tables of `session`, those it stages among them.
     fn drop_tables_of(&mut self, session: &Session) {
+        self.staged.retain(|(of, _), _| of != session);
         let ended: Vec<TablePlace> = self
             .tables_of(session)
             .map(|(name, _)| (session.clone(), name.clone()))
@@ -1334,6 +1407,28 @@ impl SessionStore for MemoryStore {
             }
         }
         Ok(pages)
+    }
+
+    fn stage(&self, key: &str, stage: &Stage<'_>) -> Result<Staged, WriteError> {
+        let number = self.records().stage(&self.session(key), stage)?;
+        Ok(Staged {
+            number,
+            bound: Vec::new(),
+        })
+    }
+
+    /// The rows a write takes from a session are dropped by that write, whatever their number, so
+    /// what is left to let go of is what a staging given up holds: as much of it as there is, since
+    /// nobody waits for a disk here.
+    fn let_go(&self, now_ms: u64, _limit: usize) -> Result<bool, Failure> {
+        let mut records = self.records();
+        let Records { staged, leases, .. } = &mut *records;
+        staged.retain(|(session, _), staged| {
+            leases
+                .get(session)
+                .is_some_and(|held| held.fence == staged.fence && held.expires_ms > now_ms)
+        });
+        Ok(false)
     }
 
     fn write(&self, key: &str, write: &Write<'_>) -> Result<Written, WriteError> {

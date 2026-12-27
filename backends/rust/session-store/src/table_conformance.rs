@@ -26,6 +26,10 @@
 //!   harness can make its store fail at leaves neither its state nor a row, for every handle opened
 //!   after.
 //! * [`a_removal_takes_every_row_of_its_session_and_of_no_other`].
+//! * [`a_table_staged_in_pieces_is_the_sessions_once_a_write_names_it`]: until then a load answers
+//!   the session as it was, and letting go of rows takes none a session names.
+//! * [`a_staging_given_up_is_let_go_of_and_its_next_piece_refused`]: begun again, under a lease that
+//!   is held no more, or left by a process that stopped.
 //! * [`a_session_of_another_machine_has_rows_of_its_own`].
 //! * [`a_load_is_of_one_version`]: a load made while another handle writes answers the state and
 //!   the rows of one write.
@@ -45,7 +49,9 @@ use std::thread;
 use crate::batch::{Batched, Committed};
 use crate::journal_conformance::Fault;
 use crate::outbox::{Change, Write, Written};
-use crate::tables::{Loaded, TableChange, TableRow, TableRows, TableWrite, TablesRefused};
+use crate::tables::{
+    Loaded, Stage, Staged, TableChange, TableRow, TableRows, TableWrite, TablesRefused,
+};
 use crate::{Conflict, FailureKind, SessionStore, Stored, WriteError, LATEST_MOMENT};
 
 /// What gives the functions of this module their store.
@@ -100,6 +106,26 @@ fn whole<'a>(table: &'a str, rows: &'a [TableRow]) -> TableWrite<'a> {
         rows: rows.len() as u64,
         change: TableChange::Whole { rows },
     }
+}
+
+/// `table`, whose `rows` rows are the ones `staged` answers for.
+fn named<'a>(table: &'a str, rows: u64, staged: &'a Staged) -> TableWrite<'a> {
+    TableWrite {
+        table,
+        rows,
+        change: TableChange::Staged {
+            number: staged.number,
+            bound: &staged.bound,
+        },
+    }
+}
+
+/// Let go of every row no session names, one to a call, `now_ms` being the moment. Panics when a
+/// store never comes to an end of it.
+fn let_go(store: &impl SessionStore, now_ms: u64) {
+    // More calls than any history here leaves rows and tables.
+    let ended = (0..64).any(|_| !store.let_go(now_ms, 1).expect("rows let go of"));
+    assert!(ended, "there is always more to let go of");
 }
 
 /// `table`, no row of which is kept any more.
@@ -162,6 +188,25 @@ impl<'s, S: SessionStore> Holding<'s, S> {
         self.take(written);
     }
 
+    /// The answer of the piece `rows` of `table`, after the piece answered `staged` or as the first.
+    fn stage(
+        &self,
+        table: &str,
+        staged: Option<&Staged>,
+        rows: &[TableRow],
+    ) -> Result<Staged, WriteError> {
+        self.store.stage(
+            self.key,
+            &Stage {
+                fence: self.fence,
+                table,
+                number: staged.map(|staged| staged.number),
+                rows,
+                bound: staged.map_or(&[], |staged| &staged.bound),
+            },
+        )
+    }
+
     /// Take what the store answered of a write it kept.
     fn take(&mut self, written: Written) {
         self.version = written.version;
@@ -205,8 +250,16 @@ impl<'s, S: SessionStore> Holding<'s, S> {
 
 /// Why the store refused a write for its tables.
 fn refusal(answer: Result<Written, WriteError>) -> TablesRefused {
-    let Err(WriteError::Failed(failure)) = answer else {
-        panic!("a write that should have been refused was answered {answer:?}");
+    match answer {
+        Err(refused) => refused_for(refused),
+        Ok(_) => panic!("a write that should have been refused was answered {answer:?}"),
+    }
+}
+
+/// What `refused` says of the tables it was refused for.
+fn refused_for(refused: WriteError) -> TablesRefused {
+    let WriteError::Failed(failure) = refused else {
+        panic!("a refusal of the tables was answered {refused:?}");
     };
     assert_eq!(failure.kind(), FailureKind::Refused, "{failure}");
     failure
@@ -655,9 +708,13 @@ pub fn one_write_keeps_the_state_and_its_rows_or_neither(harness: &impl TableHar
         let gone = keys(&["a"]);
         let put = [row("b", 2, "changed"), row("c", 3, "three")];
         let regrouped = [row("h", 1, "another")];
+        // Staged before the fault: it is the write that names the number whose parts are one.
+        let members = [row("m", 1, "member")];
+        let staged = held.stage("members", None, &members).expect("a piece");
         let changes = [
             moved("accounts", 2, &gone, &put),
             whole("groups", &regrouped),
+            named("members", 1, &staged),
             whole("subjects", &names),
             dropped("names"),
         ];
@@ -679,11 +736,138 @@ pub fn one_write_keeps_the_state_and_its_rows_or_neither(harness: &impl TableHar
             &[
                 read("accounts", &put),
                 read("groups", &regrouped),
+                read("members", &members),
                 read("subjects", &names),
             ],
             "the same write once nothing fails",
         );
     }
+}
+
+/// A table staged in pieces is the session's from the write that names its number on, and nothing of
+/// it is before: a load answers the session as it was after every piece. Its rows are moved by later
+/// writes as any table's are, a table that had rows has the staged ones alone, and letting go of what
+/// no session names, a row at a time, takes none of them. Red if the pieces are put where the session
+/// finds them, or if the rows of the table before are let go of with the number that replaced it.
+pub fn a_table_staged_in_pieces_is_the_sessions_once_a_write_names_it(harness: &impl TableHarness) {
+    let store = harness.handle();
+    let mut held = Holding::of(&store, "k");
+    held.keep("whole", &[]);
+    let rows = [row("b", 1, "one"), row("a", 2, "two"), row("c", 3, "three")];
+    let first = held
+        .stage("accounts", None, &rows[..2])
+        .expect("a first piece");
+    held.is(harness, "whole", &[], "the first piece");
+    let second = held
+        .stage("accounts", Some(&first), &rows[2..])
+        .expect("a second piece");
+    assert_eq!(second.number, first.number, "the pieces are of one staging");
+    held.is(harness, "whole", &[], "the last piece");
+    held.keep("by rows", &[named("accounts", 3, &second)]);
+    held.is(
+        harness,
+        "by rows",
+        &[read("accounts", &rows)],
+        "the write that names them",
+    );
+    let_go(&store, 0);
+    held.is(
+        harness,
+        "by rows",
+        &[read("accounts", &rows)],
+        "what no session names was let go of",
+    );
+
+    let gone = keys(&["b"]);
+    held.keep("moved", &[moved("accounts", 2, &gone, &[])]);
+    // Staged over a table the session has, beside one written with the state.
+    let others = [row("a", 1, "another"), row("d", 2, "four")];
+    let staged = held
+        .stage("accounts", None, &others)
+        .expect("a staging of a table that has rows");
+    assert_ne!(staged.number, second.number, "a number is given once");
+    held.is(
+        harness,
+        "moved",
+        &[read("accounts", &rows[1..])],
+        "a staging of a table that has rows",
+    );
+    let names = [row("a", 1, "Ada")];
+    held.keep(
+        "replaced",
+        &[named("accounts", 2, &staged), whole("names", &names)],
+    );
+    let every = [read("accounts", &others), read("names", &names)];
+    held.is(harness, "replaced", &every, "the table replaced");
+    let_go(&store, 0);
+    held.is(harness, "replaced", &every, "the rows it had let go of");
+}
+
+/// A staging that was given up is let go of, and nothing more is put in it: one begun again, one
+/// whose lease another grant replaced, which a piece is refused under, and one of a process that
+/// stopped, whose lease ran out. One under way is let go of by nobody. The session stays as it was
+/// through all of it. Red if a piece or the write that names it is judged by its number alone, or if
+/// rows are let go of while their lease is held.
+pub fn a_staging_given_up_is_let_go_of_and_its_next_piece_refused(harness: &impl TableHarness) {
+    let store = harness.handle();
+    let mut held = Holding::of(&store, "k");
+    let accounts = [row("a", 1, "one")];
+    held.keep("one", &[whole("accounts", &accounts)]);
+    let before = [read("accounts", &accounts)];
+    let rows = [row("b", 1, "two"), row("c", 2, "three")];
+    let unstaged = TablesRefused::Unstaged {
+        table: "accounts".to_string(),
+    };
+
+    let given_up = held.stage("accounts", None, &rows[..1]).expect("a piece");
+    let again = held.stage("accounts", None, &rows[..1]).expect("a piece");
+    assert_ne!(given_up.number, again.number, "a number is given once");
+    let refused = held
+        .stage("accounts", Some(&given_up), &rows[1..])
+        .expect_err("a piece of the staging given up");
+    assert_eq!(refused_for(refused), unstaged);
+    assert_eq!(
+        held.refusal(&[named("accounts", 1, &given_up)]),
+        unstaged,
+        "the write that would name it"
+    );
+    let_go(&store, 0);
+    held.is(harness, "one", &before, "the staging given up let go of");
+    let again = held
+        .stage("accounts", Some(&again), &rows[1..])
+        .expect("a piece of the staging under way");
+
+    // The holder asks again, as a process that started again does: the first grant is fenced out.
+    let taken = store
+        .acquire("k", "a", 1_000, 0)
+        .expect("a lease its owner asks for again");
+    assert!(
+        matches!(
+            held.stage("accounts", Some(&again), &rows[1..]),
+            Err(WriteError::Conflict(Conflict::Fence { .. }))
+        ),
+        "a piece under a fence another grant replaced"
+    );
+    held.fence = taken.fence;
+    let refused = held
+        .stage("accounts", Some(&again), &rows[1..])
+        .expect_err("a piece of a staging another grant began");
+    assert_eq!(refused_for(refused), unstaged);
+
+    // A process stops in the middle, and another handle finds its staging once the lease ran out.
+    let left = held.stage("accounts", None, &rows[..1]).expect("a piece");
+    let another = harness.handle();
+    let_go(&another, 999);
+    let left = held
+        .stage("accounts", Some(&left), &rows[1..])
+        .expect("a piece of a staging whose lease is held");
+    let_go(&another, 1_000);
+    assert_eq!(
+        held.refusal(&[named("accounts", 2, &left)]),
+        unstaged,
+        "its lease ran out"
+    );
+    held.is(harness, "one", &before, "every staging let go of");
 }
 
 /// A removal of a session removes every row of it and none of another session's: the same key

@@ -3158,6 +3158,8 @@ mod tables_in_memory {
             a_write_whose_tables_say_two_things_is_refused,
             one_write_keeps_the_state_and_its_rows_or_neither,
             a_removal_takes_every_row_of_its_session_and_of_no_other,
+            a_table_staged_in_pieces_is_the_sessions_once_a_write_names_it,
+            a_staging_given_up_is_let_go_of_and_its_next_piece_refused,
             a_load_is_of_one_version,
             rows_are_read_by_their_keys_and_a_page_at_a_time,
         ]
@@ -3187,6 +3189,8 @@ mod tables_on_sqlite {
             a_write_whose_tables_say_two_things_is_refused,
             one_write_keeps_the_state_and_its_rows_or_neither,
             a_removal_takes_every_row_of_its_session_and_of_no_other,
+            a_table_staged_in_pieces_is_the_sessions_once_a_write_names_it,
+            a_staging_given_up_is_let_go_of_and_its_next_piece_refused,
             a_load_is_of_one_version,
             rows_are_read_by_their_keys_and_a_page_at_a_time,
         ]
@@ -3211,7 +3215,8 @@ mod tables_sealed {
 
     use sce_rust_crypto::sealed::DIGEST_PREFIX;
     use sce_rust_session_store::{
-        Failure, FailureKind, Loaded, TableChange, TableRow, TableWrite, TablesRefused, Written,
+        Failure, FailureKind, Loaded, Stage, Staged, TableChange, TableRow, TableWrite,
+        TablesRefused, Written,
     };
 
     use super::*;
@@ -3301,6 +3306,20 @@ mod tables_sealed {
                     tables,
                     bound: &self.bound,
                     ..Write::put(state.as_bytes(), None, self.version, self.fence)
+                },
+            )
+        }
+
+        /// The answer to the piece `rows` of the table `accounts`, after the one answered `staged`.
+        fn stage(&self, staged: Option<&Staged>, rows: &[TableRow]) -> Result<Staged, WriteError> {
+            self.store.stage(
+                self.key,
+                &Stage {
+                    fence: self.fence,
+                    table: "accounts",
+                    number: staged.map(|staged| staged.number),
+                    rows,
+                    bound: staged.map_or(&[], |staged| &staged.bound),
                 },
             )
         }
@@ -3395,6 +3414,31 @@ mod tables_sealed {
 
     fn sealed() -> Sealed<MemoryStore> {
         Sealed::new(MemoryStore::new(), first_keys())
+    }
+
+    /// The table `accounts`, whose rows are the `rows` that `staged` answers for.
+    fn named(rows: u64, staged: &Staged) -> TableWrite<'_> {
+        TableWrite {
+            table: "accounts",
+            rows,
+            change: TableChange::Staged {
+                number: staged.number,
+                bound: &staged.bound,
+            },
+        }
+    }
+
+    /// Why the store refused `answer` for the tables of a session.
+    fn refused_tables<T: std::fmt::Debug>(answer: Result<T, WriteError>) -> TablesRefused {
+        let Err(WriteError::Failed(failure)) = answer else {
+            panic!("what should have been refused was answered {answer:?}");
+        };
+        assert_eq!(failure.kind(), FailureKind::Refused, "{failure}");
+        failure
+            .source()
+            .and_then(|cause| cause.downcast_ref::<TablesRefused>())
+            .cloned()
+            .unwrap_or_else(|| panic!("refused for another reason: {failure}"))
     }
 
     /// The keys that hold both sealing keys and seal under the second.
@@ -3650,6 +3694,56 @@ mod tables_sealed {
         );
         assert_eq!(run.on_medium("accounts").len(), 1, "nothing was written");
         assert_eq!(run.refused_for(), "accounts", "a row fewer");
+    }
+
+    /// A pass that seals again what is under a key to be destroyed looks at the rows of sessions, and
+    /// staged rows are of none yet. So once another key seals, no piece is put after those of the key
+    /// before and no write names them, and the table is staged again. Red if the write that names
+    /// them takes the digest as it is: the session would hold rows of a key the pass had answered for.
+    #[test]
+    fn rows_staged_under_a_key_that_seals_no_more_are_staged_again() {
+        let store = sealed();
+        let mut run = Running::of(&store, "k");
+        run.keep("whole", &[]);
+        let rows = [row("x", 1, "one"), row("y", 2, "why")];
+        let earlier = run.stage(None, &rows[..1]).expect("a piece");
+        store.set_keys(both_keys());
+        let unstaged = TablesRefused::Unstaged {
+            table: "accounts".to_string(),
+        };
+        assert_eq!(
+            refused_tables(run.stage(Some(&earlier), &rows[1..])),
+            unstaged
+        );
+        assert_eq!(
+            refused_tables(run.write("by rows", &[named(1, &earlier)])),
+            unstaged
+        );
+        let staged = run.stage(None, &rows[..1]).expect("a piece");
+        let staged = run.stage(Some(&staged), &rows[1..]).expect("a piece");
+        run.keep("by rows", &[named(2, &staged)]);
+        assert_eq!(run.values("accounts"), ["one", "why"]);
+        assert_eq!(sealed_under(&run.on_medium("accounts"), ID_2), 2);
+    }
+
+    /// The machine counts the rows of a table staged as it does those of any write: one whose pieces
+    /// gave another number of them is not named. Red if the digest of the pieces is taken uncounted.
+    #[test]
+    fn a_table_staged_with_another_count_of_rows_is_not_named() {
+        let store = sealed();
+        let mut run = Running::of(&store, "k");
+        run.keep("whole", &[]);
+        let staged = run.stage(None, &[row("x", 1, "one")]).expect("a piece");
+        assert_eq!(
+            refused_tables(run.write("by rows", &[named(2, &staged)])),
+            TablesRefused::Miscounted {
+                table: "accounts".to_string(),
+                said: 2,
+                held: 1,
+            }
+        );
+        run.keep("by rows", &[named(1, &staged)]);
+        assert_eq!(run.values("accounts"), ["one"]);
     }
 
     /// A session keeps the record it always had until a table of it has a row, and has it again

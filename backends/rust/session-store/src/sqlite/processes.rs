@@ -41,6 +41,9 @@ pub(super) struct SharedFile {
     pub(super) database: Connection,
     /// Nothing is written to its file: a transaction on it is a lock, and is rolled back.
     turns: Connection,
+    /// Whether the commits of `database` sync the log (`synchronous=FULL`). They do but while an
+    /// [`Unsynced`] stands.
+    synced: bool,
 }
 
 impl SharedFile {
@@ -72,17 +75,58 @@ impl SharedFile {
                 beside.display()
             ))
         })?;
-        Ok(Self { database, turns })
+        Ok(Self {
+            database,
+            turns,
+            synced: true,
+        })
+    }
+
+    /// The file for transactions whose commits need not be durable when they return: a commit of
+    /// [`Self::begin`] after them makes them so, and a loss of power before it takes them, the last
+    /// first.
+    ///
+    /// That holds of the log alone. Every commit appends to one file, a commit that syncs it syncs
+    /// what stands before it, and a page is written to the database only after the log that holds it
+    /// was synced (`synchronous=NORMAL` in WAL mode). So a database found in another journal mode
+    /// keeps its syncs.
+    pub(super) fn unsynced(&mut self) -> rusqlite::Result<Unsynced<'_>> {
+        let journal: String = self
+            .database
+            .pragma_query_value(None, "journal_mode", |row| row.get(0))?;
+        if journal.eq_ignore_ascii_case("wal") {
+            // Before the setting is changed, so that no way out of here leaves it changed and
+            // not known to be.
+            self.synced = false;
+            self.database.pragma_update(None, "synchronous", "NORMAL")?;
+        }
+        Ok(Unsynced { file: self })
+    }
+
+    /// Have every commit sync the log again.
+    fn sync_again(&mut self) -> rusqlite::Result<()> {
+        if !self.synced {
+            // SQLite refuses it inside a transaction, so a connection left in one writes nothing.
+            self.database.pragma_update(None, "synchronous", "FULL")?;
+            self.synced = true;
+        }
+        Ok(())
     }
 
     /// A transaction that holds the database's write lock from its start, had in the turn of this
     /// process; or SQLite's word that another connection held the database until `within` had
-    /// passed.
+    /// passed. Its commit syncs the log.
     ///
     /// The turn is waited for half of `within` at most, and the database is then asked for without
     /// it: a process that was stopped while it had the turn, and has it still, keeps nobody from a
     /// database that is free.
     pub(super) fn begin(&mut self, within: Duration) -> rusqlite::Result<Transaction<'_>> {
+        self.sync_again()?;
+        self.begin_as_it_is(within)
+    }
+
+    /// [`Self::begin`], its commit syncing the log or not as the connection is set.
+    fn begin_as_it_is(&mut self, within: Duration) -> rusqlite::Result<Transaction<'_>> {
         let asked = Instant::now();
         // Let go of as this returns, whether the database was had or not.
         let _turn = match locked(&self.turns, asked + within / 2) {
@@ -91,6 +135,27 @@ impl SharedFile {
             Err(error) => return Err(error),
         };
         locked(&self.database, asked + within)
+    }
+}
+
+/// A [`SharedFile`] whose commits do not sync the log ([`SharedFile::unsynced`]), for as long as this
+/// stands. However it ends, by a refusal, an error or a panic, the next transaction syncs again:
+/// as this is dropped, or, should that fail, before [`SharedFile::begin`] begins one.
+pub(super) struct Unsynced<'a> {
+    file: &'a mut SharedFile,
+}
+
+impl Unsynced<'_> {
+    /// [`SharedFile::begin`], its commit not synced.
+    pub(super) fn begin(&mut self, within: Duration) -> rusqlite::Result<Transaction<'_>> {
+        self.file.begin_as_it_is(within)
+    }
+}
+
+impl Drop for Unsynced<'_> {
+    fn drop(&mut self) {
+        // One that fails is asked for again, and told, by the next transaction.
+        let _ = self.file.sync_again();
     }
 }
 

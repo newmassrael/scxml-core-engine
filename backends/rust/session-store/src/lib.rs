@@ -222,7 +222,10 @@ pub use queue::{Enqueue, NoQueue, Queue, QueueEntry, QueueName, QueuePage, Queue
 #[cfg(feature = "sqlite")]
 pub use sqlite::SqliteStore;
 pub use subscriptions::{Named, Subscribing, Subscription, SubscriptionStore};
-pub use tables::{Loaded, NoTables, TableChange, TableRow, TableRows, TableWrite, TablesRefused};
+pub use tables::{
+    Extent, Loaded, NoTables, Stage, Staged, TableChange, TableRow, TableRows, TableWrite,
+    TablesRefused,
+};
 pub use tenure::{Operation, Tenure};
 pub use values::{
     Address, CaughtUp, Changelog, Cursor, Edit, Generation, Markers, NoValues, Owed, Owing,
@@ -313,6 +316,40 @@ pub trait SessionStore: Send + Sync {
     ) -> Result<Vec<TableRows>, Failure> {
         let _ = (key, after, limit);
         Err(Failure::refused(NoTables))
+    }
+
+    /// Put a piece of a table that is too large for one transaction under a number no session names
+    /// (ADR 0249, D10; module [`tables`]), in a transaction of its own: the number, and what binds
+    /// the rows staged so far, which the next piece and the write that names them
+    /// ([`TableChange::Staged`]) give back.
+    ///
+    /// Refused ([`WriteError::Conflict`]) unless [`Stage::fence`] is that of the lease held on
+    /// `key`, and ([`TablesRefused::Unstaged`]) when the rows of the pieces before were let go of
+    /// ([`Self::let_go`]). The session's version is not judged: the write that names the number
+    /// judges it.
+    ///
+    /// A piece may be answered before it is durable. The write that names the number makes it so,
+    /// with the pieces before it. What a process that stops leaves is let go of.
+    ///
+    /// A caller stages a table from its beginning again after a piece, or the write that names it,
+    /// failed. When that was for want of room, the store gives up what the lease had staged for the
+    /// session, so that its rows are let go of and the next attempt has the room they took.
+    fn stage(&self, key: &str, stage: &Stage<'_>) -> Result<Staged, WriteError> {
+        let _ = (key, stage);
+        Err(Failure::refused(NoTables).into())
+    }
+
+    /// Delete at most `limit` rows that no session names, of every machine of the store, in one
+    /// transaction: those a table had before a write replaced, dropped or removed it, and those of a
+    /// staging whose lease is no longer held at `now_ms` ([`Self::stage`]). Whether more may be
+    /// deleted by another call at that moment: a host that calls this now and then keeps up with
+    /// them, whatever it is answered.
+    ///
+    /// As it stands, there are none: right for a store that keeps no rows, or that deletes them with
+    /// the write that takes the name from them.
+    fn let_go(&self, now_ms: u64, limit: usize) -> Result<bool, Failure> {
+        let _ = (now_ms, limit);
+        Ok(false)
     }
 
     /// The contract's one write of a session, in one transaction: keep or remove the session

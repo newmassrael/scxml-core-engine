@@ -3,6 +3,7 @@
 
 //! The reference session store: SQLite in WAL mode.
 
+use std::error::Error as _;
 use std::ops::Deref;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -43,7 +44,7 @@ use crate::queue::{Enqueue, Queue, QueueEntry, QueueName, QueuePage, QueueStore,
 use crate::rules::{self, Holding};
 use crate::subscriptions::rules as subscription_rules;
 use crate::subscriptions::{Named, Subscribing, Subscription, SubscriptionStore};
-use crate::tables::{self, Loaded, TableChange, TableRow, TableRows, TableWrite};
+use crate::tables::{self, Loaded, Stage, Staged, TableChange, TableRow, TableRows, TablesRefused};
 use crate::values::rules::{self as value_rules, Reading};
 use crate::values::{
     Address, CaughtUp, Changelog, Cursor, Edit, Generation, Owed, Owing, Published, Removed, Row,
@@ -582,17 +583,25 @@ const LAYOUT_23: &str = "
 
 /// What layout 24 adds to layout 23: the rows of the tables of sessions that are kept by their
 /// rows (ADR 0249, D3; module [`crate::tables`]). A table is a row by its session (the machine and
-/// the key) and its name, numbered by its row id; a row of it is found by that number and the
-/// entry's key, and holds the entry's place and its value. A session of layout 23 is kept whole and
-/// has none, and is not written here: it changes its form at its own next write.
+/// the key) and its name, numbered by its row id, which is never given twice; a row of it is found
+/// by that number and the entry's key, and holds the entry's place and its value. `standing` says
+/// whether the session finds the table by the number (0), stages rows under it (1), or nobody has
+/// it any more and its rows are deleted (2); `fence` is that of the lease the number was given
+/// under (ADR 0249, D10; [`Standing`]). A session of layout 23 is kept whole and has none, and is
+/// not written here: it changes its form at its own next write.
 const LAYOUT_24: &str = "
     CREATE TABLE session_tables (
-        number INTEGER PRIMARY KEY NOT NULL,
+        number INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
         machine TEXT NOT NULL,
         session TEXT NOT NULL,
-        name TEXT NOT NULL
+        name TEXT NOT NULL,
+        standing INTEGER NOT NULL,
+        fence INTEGER NOT NULL
     );
-    CREATE UNIQUE INDEX session_tables_by_name ON session_tables (machine, session, name);
+    CREATE UNIQUE INDEX session_tables_by_name ON session_tables (machine, session, name)
+        WHERE standing = 0;
+    CREATE INDEX session_tables_unnamed ON session_tables (standing, number)
+        WHERE standing > 0;
     CREATE TABLE session_rows (
         number INTEGER NOT NULL,
         key BLOB NOT NULL,
@@ -726,6 +735,98 @@ impl SqliteStore {
     /// The connection that writes, for one write, at its turn.
     fn writing(&self) -> Result<Writing<'_>, Failure> {
         self.writer.take(Asks::Write)
+    }
+
+    /// Put one piece of a table that is staged, in a transaction of its own.
+    fn stage_piece(&self, key: &str, stage: &Stage<'_>) -> Result<Staged, WriteError> {
+        let mut writing = self.writing()?;
+        let left = writing.turn.left();
+        let mut unsynced = writing.file.unsynced()?;
+        let transaction = unsynced.begin(left)?;
+        let number = stage_in(&transaction, &self.machine, key, stage)?;
+        transaction.commit()?;
+        Ok(Staged {
+            number,
+            bound: Vec::new(),
+        })
+    }
+
+    /// Write one session, in a transaction of its own.
+    fn write_alone(&self, key: &str, write: &Write<'_>) -> Result<Written, WriteError> {
+        let mut connection = self.writing()?;
+        let transaction = begin(&mut connection)?;
+        let written = write_in(&transaction, &self.machine, key, write)?;
+        transaction.commit()?;
+        Ok(written)
+    }
+
+    /// What [`SessionStore::write_many`] does, but for the rows it leaves of a medium that is full.
+    fn write_batch(&self, batch: &[Batched<'_>]) -> Result<Vec<Decided>, Failure> {
+        let mut connection = self.writing()?;
+        let mut transaction = begin(&mut connection)?;
+        let mut decided = Vec::with_capacity(batch.len());
+        for item in batch {
+            let savepoint = transaction.savepoint()?;
+            let done = match *item {
+                Batched::Write { key, write } => {
+                    write_in(&savepoint, &self.machine, key, &write).map(Committed::Written)
+                }
+                Batched::Acknowledge {
+                    client,
+                    incarnation,
+                    through,
+                    now_ms,
+                } => acknowledge_in(&savepoint, client, incarnation, through, now_ms)
+                    .map(Committed::Acknowledged)
+                    .map_err(WriteError::from),
+            };
+            // A savepoint that cannot be released or rolled back leaves the transaction in a
+            // state no item can be judged against: the batch fails whole, and keeps nothing.
+            decided.push(match done {
+                Ok(committed) => {
+                    savepoint.commit()?;
+                    Ok(committed)
+                }
+                Err(error) => match (savepoint.finish(), error) {
+                    (Ok(()), error) => Err(error),
+                    // SQLite ends the transaction itself for some failures of a medium, one that
+                    // is full among them: what it failed of is what there is to say.
+                    (Err(_), WriteError::Failed(failure)) => return Err(failure),
+                    (Err(ended), WriteError::Conflict(_)) => return Err(ended.into()),
+                },
+            });
+        }
+        transaction.commit()?;
+        Ok(decided)
+    }
+
+    /// Give up what the session `key` has staged under `fence` when `error` is that of a medium with
+    /// no room left (docs/adr/0249, D10): the next staging would need the room those rows take, and
+    /// would fail before it gave them up. A failure of this is not said beside the one it follows:
+    /// it leaves the rows to the end of the lease, as a process that stopped does.
+    fn leave_room(&self, key: &str, fence: u64, error: &WriteError) {
+        let WriteError::Failed(failure) = error else {
+            return;
+        };
+        if out_of_room(failure) {
+            let _ = self.give_up_staged(key, fence);
+        }
+    }
+
+    /// Give up every table the session `key` has staged under `fence`. The commit does not sync the
+    /// log, as that of a piece does not.
+    fn give_up_staged(&self, key: &str, fence: u64) -> Result<(), Failure> {
+        let mut writing = self.writing()?;
+        let left = writing.turn.left();
+        let mut unsynced = writing.file.unsynced()?;
+        let transaction = unsynced.begin(left)?;
+        transaction.execute(
+            "UPDATE session_tables SET standing = 2 WHERE standing > 0 AND standing = 1 \
+             AND machine = ?1 AND session = ?2 AND fence = ?3",
+            (&self.machine, key, fence),
+        )?;
+        transaction.commit()?;
+        Ok(())
     }
 
     /// The connection that writes, for a renewal of leases, at the next turn.
@@ -1008,47 +1109,67 @@ impl SessionStore for SqliteStore {
         Ok(pages)
     }
 
-    fn write(&self, key: &str, write: &Write<'_>) -> Result<Written, WriteError> {
-        let mut connection = self.writing()?;
-        let transaction = begin(&mut connection)?;
-        let written = write_in(&transaction, &self.machine, key, write)?;
+    /// The commit does not sync the log: that of the write that names the rows does
+    /// ([`SharedFile::unsynced`]).
+    fn stage(&self, key: &str, stage: &Stage<'_>) -> Result<Staged, WriteError> {
+        let staged = self.stage_piece(key, stage);
+        if let Err(error) = &staged {
+            self.leave_room(key, stage.fence, error);
+        }
+        staged
+    }
+
+    /// It asks for no turn when there is nothing to delete. Nor does the commit sync the log: rows
+    /// that a loss of power brings back are nobody's still.
+    fn let_go(&self, now_ms: u64, limit: usize) -> Result<bool, Failure> {
+        if !unnamed(&*self.reading()?, now_ms)? {
+            return Ok(false);
+        }
+        let mut writing = self.writing()?;
+        let left = writing.turn.left();
+        let mut unsynced = writing.file.unsynced()?;
+        let transaction = unsynced.begin(left)?;
+        let_go_in(&transaction, now_ms, limit)?;
+        let more = unnamed(&transaction, now_ms)?;
         transaction.commit()?;
-        Ok(written)
+        Ok(more)
+    }
+
+    fn write(&self, key: &str, write: &Write<'_>) -> Result<Written, WriteError> {
+        let written = self.write_alone(key, write);
+        if let Err(error) = &written {
+            if names_staged_rows(write) {
+                self.leave_room(key, write.fence, error);
+            }
+        }
+        written
     }
 
     /// One `IMMEDIATE` transaction, one savepoint per item: an item refused or failed is rolled
     /// back to its savepoint, and the others are kept. The commit syncs the log once
     /// (`synchronous=FULL`), so the batch is durable as a whole when this returns.
     fn write_many(&self, batch: &[Batched<'_>]) -> Result<Vec<Decided>, Failure> {
-        let mut connection = self.writing()?;
-        let mut transaction = begin(&mut connection)?;
-        let mut decided = Vec::with_capacity(batch.len());
-        for item in batch {
-            let savepoint = transaction.savepoint()?;
-            let done = match *item {
-                Batched::Write { key, write } => {
-                    write_in(&savepoint, &self.machine, key, &write).map(Committed::Written)
-                }
-                Batched::Acknowledge {
-                    client,
-                    incarnation,
-                    through,
-                    now_ms,
-                } => acknowledge_in(&savepoint, client, incarnation, through, now_ms)
-                    .map(Committed::Acknowledged)
-                    .map_err(WriteError::from),
+        let decided = self.write_batch(batch);
+        for (at, item) in batch.iter().enumerate() {
+            let Batched::Write { key, write } = item else {
+                continue;
             };
-            // A savepoint that cannot be released or rolled back leaves the transaction in a
-            // state no item can be judged against: the batch fails whole, and keeps nothing.
-            if done.is_ok() {
-                savepoint.commit()?;
-            } else {
-                savepoint.finish()?;
+            if !names_staged_rows(write) {
+                continue;
             }
-            decided.push(done);
+            match &decided {
+                Ok(decided) => {
+                    if let Err(error) = &decided[at] {
+                        self.leave_room(key, write.fence, error);
+                    }
+                }
+                Err(failure) if out_of_room(failure) => {
+                    let _ = self.give_up_staged(key, write.fence);
+                }
+                Err(_) => {}
+            }
         }
-        transaction.commit()?;
-        Ok(decided)
+        decided
     }
 
     fn due_before(&self, ms: u64, limit: usize) -> Result<Vec<Due>, Failure> {
@@ -1392,7 +1513,7 @@ fn write_in(
                 version,
                 write.now_ms,
             )?;
-            tables_in(connection, machine, key, write.tables)?;
+            tables_in(connection, machine, key, write)?;
             version
         }
         Change::Remove => {
@@ -4444,15 +4565,20 @@ fn stored_of(
         .optional()
 }
 
-/// Write `tables`, admitted ([`tables::admit`]), to the rows of the session of `machine` that
-/// `key` names, in the transaction (or the savepoint of one) `connection` holds.
+/// Write the tables of `write`, admitted ([`tables::admit`]), to the rows of the session of
+/// `machine` that `key` names, in the transaction (or the savepoint of one) `connection` holds.
+///
+/// The rows a table no longer has are left where they are, under a number no session names, and
+/// deleted later a piece at a time ([`SessionStore::let_go`]): this transaction is as long as what
+/// the write puts, and not as long as what it takes the place of.
 fn tables_in(
     connection: &Connection,
     machine: &str,
     key: &str,
-    tables: &[TableWrite<'_>],
-) -> rusqlite::Result<()> {
-    for write in tables {
+    write: &Write<'_>,
+) -> Result<(), Failure> {
+    let fence = write.fence;
+    for write in write.tables {
         let held = table_of(connection, machine, key, write.table)?;
         let put = match write.change {
             TableChange::Moved { removed, put } => {
@@ -4468,16 +4594,31 @@ fn tables_in(
             }
             TableChange::Whole { rows } => {
                 if let Some(number) = held {
-                    drop_rows(connection, number)?;
+                    leave(connection, number)?;
                 }
                 rows
             }
+            TableChange::Staged { number, .. } => {
+                if let Some(number) = held {
+                    leave(connection, number)?;
+                }
+                let staging = Staging {
+                    machine,
+                    key,
+                    table: write.table,
+                    fence,
+                };
+                if !staging.stands(connection, number)? {
+                    return Err(Failure::refused(TablesRefused::Unstaged {
+                        table: write.table.to_string(),
+                    }));
+                }
+                stand(connection, number, Standing::Named)?;
+                continue;
+            }
             TableChange::Dropped => {
                 if let Some(number) = held {
-                    drop_rows(connection, number)?;
-                    connection
-                        .prepare_cached("DELETE FROM session_tables WHERE number = ?1")?
-                        .execute((number,))?;
+                    leave(connection, number)?;
                 }
                 continue;
             }
@@ -4486,30 +4627,201 @@ fn tables_in(
         if put.is_empty() {
             continue;
         }
-        let number = match held {
-            Some(number) => number,
-            None => number_table(connection, machine, key, write.table)?,
+        let number = match (write.change, held) {
+            (TableChange::Moved { .. }, Some(number)) => number,
+            _ => {
+                let staging = Staging {
+                    machine,
+                    key,
+                    table: write.table,
+                    fence,
+                };
+                staging.number(connection, Standing::Named)?
+            }
         };
         put_rows(connection, number, put)?;
     }
     Ok(())
 }
 
-/// Give the table `name` of the session of `machine` that `key` names a number, and answer it.
-fn number_table(
+/// What a number of `session_tables` stands for: `standing`, as the statements write it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Standing {
+    /// Its session finds the table's rows by it.
+    Named = 0,
+    /// Rows are staged under it ([`SessionStore::stage`]).
+    Staged = 1,
+    /// Its rows are nobody's, and are deleted ([`SessionStore::let_go`]).
+    Left = 2,
+}
+
+/// Have `number` stand for `standing`.
+fn stand(connection: &Connection, number: u64, standing: Standing) -> rusqlite::Result<()> {
+    connection
+        .prepare_cached("UPDATE session_tables SET standing = ?2 WHERE number = ?1")?
+        .execute((number, standing as i64))?;
+    Ok(())
+}
+
+/// Take `number` from its session, its rows to be deleted.
+fn leave(connection: &Connection, number: u64) -> rusqlite::Result<()> {
+    stand(connection, number, Standing::Left)
+}
+
+/// The table a write of the session of `machine` that `key` names gives a number, under the lease of
+/// `fence`.
+struct Staging<'a> {
+    machine: &'a str,
+    key: &'a str,
+    table: &'a str,
+    fence: u64,
+}
+
+impl Staging<'_> {
+    /// A number of its own for the table, that stands for `standing`: one above every number given
+    /// before, those of rows deleted since included.
+    fn number(&self, connection: &Connection, standing: Standing) -> rusqlite::Result<u64> {
+        connection
+            .prepare_cached(
+                "INSERT INTO session_tables (machine, session, name, standing, fence) \
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+            )?
+            .execute((
+                self.machine,
+                self.key,
+                self.table,
+                standing as i64,
+                self.fence,
+            ))?;
+        Ok(connection.last_insert_rowid().unsigned_abs())
+    }
+
+    /// Whether rows of the table are staged under `number`, for this session and by this lease.
+    fn stands(&self, connection: &Connection, number: u64) -> rusqlite::Result<bool> {
+        connection
+            .prepare_cached(
+                "SELECT count(*) FROM session_tables WHERE number = ?1 AND machine = ?2 \
+                 AND session = ?3 AND name = ?4 AND fence = ?5 AND standing = 1",
+            )?
+            .query_row(
+                (number, self.machine, self.key, self.table, self.fence),
+                |row| row.get(0),
+            )
+    }
+
+    /// Give up whatever the session was staging the table under.
+    fn give_up(&self, connection: &Connection) -> rusqlite::Result<()> {
+        connection
+            .prepare_cached(
+                "UPDATE session_tables SET standing = 2 \
+                 WHERE standing > 0 AND standing = 1 \
+                 AND machine = ?1 AND session = ?2 AND name = ?3",
+            )?
+            .execute((self.machine, self.key, self.table))?;
+        Ok(())
+    }
+}
+
+/// Put the piece `stage` of a table of the session of `machine` that `key` names under its number, in
+/// the transaction `connection` holds; the number.
+fn stage_in(
     connection: &Connection,
     machine: &str,
     key: &str,
-    name: &str,
-) -> rusqlite::Result<i64> {
+    stage: &Stage<'_>,
+) -> Result<u64, WriteError> {
+    // The version is judged by the write that names the number, so none is presented here.
+    rules::admit_write(
+        holding(connection, machine, key)?.as_ref(),
+        stage.fence,
+        0,
+        0,
+    )?;
+    let staging = Staging {
+        machine,
+        key,
+        table: stage.table,
+        fence: stage.fence,
+    };
+    let number = match stage.number {
+        Some(number) if staging.stands(connection, number)? => number,
+        Some(_) => {
+            return Err(Failure::refused(TablesRefused::Unstaged {
+                table: stage.table.to_string(),
+            })
+            .into())
+        }
+        None => {
+            staging.give_up(connection)?;
+            staging.number(connection, Standing::Staged)?
+        }
+    };
+    put_rows(connection, number, stage.rows)?;
+    Ok(number)
+}
+
+/// The stagings whose lease is no longer held at `now_ms`: that of another grant is, or none, or it
+/// ran out. As every condition on numbers no session names, it says so (`standing > 0`) in the
+/// words of the index they are found by.
+const ABANDONED: &str = "standing > 0 AND standing = 1 AND NOT EXISTS (SELECT 1 FROM leases \
+     WHERE leases.machine = session_tables.machine AND leases.session = session_tables.session \
+     AND leases.fence = session_tables.fence AND leases.expires_ms > ?1)";
+
+/// Whether `connection` finds rows that no session names and that may be deleted at `now_ms`.
+fn unnamed(connection: &Connection, now_ms: u64) -> rusqlite::Result<bool> {
     connection
-        .prepare_cached("INSERT INTO session_tables (machine, session, name) VALUES (?1, ?2, ?3)")?
-        .execute((machine, key, name))?;
-    Ok(connection.last_insert_rowid())
+        .prepare_cached(&unnamed_query())?
+        .query_row((now_ms,), |row| row.get(0))
+}
+
+/// The statement of [`unnamed`], which every host asks again and again.
+fn unnamed_query() -> String {
+    format!(
+        "SELECT EXISTS (SELECT 1 FROM session_tables WHERE standing > 0 AND standing = 2) \
+         OR EXISTS (SELECT 1 FROM session_tables WHERE {ABANDONED})"
+    )
+}
+
+/// Delete at most `limit` rows that no session names at `now_ms`, in the transaction `connection`
+/// holds.
+fn let_go_in(connection: &Connection, now_ms: u64, limit: usize) -> rusqlite::Result<()> {
+    connection
+        .prepare_cached(&format!(
+            "UPDATE session_tables SET standing = 2 WHERE {ABANDONED}"
+        ))?
+        .execute((now_ms,))?;
+    let mut left = limit;
+    while left > 0 {
+        let number: Option<u64> = connection
+            .prepare_cached(
+                "SELECT number FROM session_tables WHERE standing > 0 AND standing = 2 \
+                 ORDER BY number LIMIT 1",
+            )?
+            .query_row([], |row| row.get(0))
+            .optional()?;
+        let Some(number) = number else {
+            break;
+        };
+        let deleted = connection
+            .prepare_cached(
+                "DELETE FROM session_rows WHERE rowid IN \
+                 (SELECT rowid FROM session_rows WHERE number = ?1 LIMIT ?2)",
+            )?
+            .execute((number, i64::try_from(left).unwrap_or(i64::MAX)))?;
+        if deleted < left {
+            // None is left under it.
+            connection
+                .prepare_cached("DELETE FROM session_tables WHERE number = ?1")?
+                .execute((number,))?;
+        }
+        // A table that had no row costs a piece one all the same, so that a call ends.
+        left -= deleted.max(1);
+    }
+    Ok(())
 }
 
 /// Put `rows` in the table `number`, each in place of the row of its key.
-fn put_rows(connection: &Connection, number: i64, rows: &[TableRow]) -> rusqlite::Result<()> {
+fn put_rows(connection: &Connection, number: u64, rows: &[TableRow]) -> rusqlite::Result<()> {
     let mut statement = connection.prepare_cached(
         "INSERT OR REPLACE INTO session_rows (number, key, place, value) \
          VALUES (?1, ?2, ?3, ?4)",
@@ -4520,22 +4832,17 @@ fn put_rows(connection: &Connection, number: i64, rows: &[TableRow]) -> rusqlite
     Ok(())
 }
 
-/// Delete every row of the table `number`.
-fn drop_rows(connection: &Connection, number: i64) -> rusqlite::Result<()> {
-    connection
-        .prepare_cached("DELETE FROM session_rows WHERE number = ?1")?
-        .execute((number,))?;
-    Ok(())
-}
-
-/// Delete every row of every table of the session of `machine` that `key` names.
+/// Take every table of the session of `machine` that `key` names from it, and those it stages.
 fn drop_tables_of(connection: &Connection, machine: &str, key: &str) -> rusqlite::Result<()> {
-    for (number, _) in tables_of(connection, machine, key)? {
-        drop_rows(connection, number)?;
+    // Those it finds, and those it stages, each by its own index.
+    for standing in ["standing = 0", "standing > 0 AND standing = 1"] {
+        connection
+            .prepare_cached(&format!(
+                "UPDATE session_tables SET standing = 2 \
+                 WHERE machine = ?1 AND session = ?2 AND {standing}"
+            ))?
+            .execute((machine, key))?;
     }
-    connection
-        .prepare_cached("DELETE FROM session_tables WHERE machine = ?1 AND session = ?2")?
-        .execute((machine, key))?;
     Ok(())
 }
 
@@ -4546,11 +4853,11 @@ fn table_of(
     machine: &str,
     key: &str,
     name: &str,
-) -> rusqlite::Result<Option<i64>> {
+) -> rusqlite::Result<Option<u64>> {
     connection
         .prepare_cached(
             "SELECT number FROM session_tables \
-             WHERE machine = ?1 AND session = ?2 AND name = ?3",
+             WHERE machine = ?1 AND session = ?2 AND name = ?3 AND standing = 0",
         )?
         .query_row((machine, key, name), |row| row.get(0))
         .optional()
@@ -4562,11 +4869,11 @@ fn tables_of(
     connection: &Connection,
     machine: &str,
     key: &str,
-) -> rusqlite::Result<Vec<(i64, String)>> {
+) -> rusqlite::Result<Vec<(u64, String)>> {
     connection
         .prepare_cached(
             "SELECT number, name FROM session_tables \
-             WHERE machine = ?1 AND session = ?2 ORDER BY name",
+             WHERE machine = ?1 AND session = ?2 AND standing = 0 ORDER BY name",
         )?
         .query_map((machine, key), |row| Ok((row.get(0)?, row.get(1)?)))?
         .collect()
@@ -4576,7 +4883,7 @@ fn tables_of(
 /// `after` when it is given.
 fn rows_from(
     connection: &Connection,
-    number: i64,
+    number: u64,
     after: Option<&[u8]>,
     limit: usize,
 ) -> rusqlite::Result<Vec<TableRow>> {
@@ -4894,6 +5201,22 @@ impl From<rusqlite::Error> for Failure {
     fn from(error: rusqlite::Error) -> Self {
         Self::of(kind_of(&error), error)
     }
+}
+
+/// Whether `failure` is that of a database with no room left, on its disk or under its bound.
+fn out_of_room(failure: &Failure) -> bool {
+    let cause = failure
+        .source()
+        .and_then(|cause| cause.downcast_ref::<rusqlite::Error>());
+    cause.and_then(rusqlite::Error::sqlite_error_code) == Some(rusqlite::ErrorCode::DiskFull)
+}
+
+/// Whether `write` names rows that were staged for it.
+fn names_staged_rows(write: &Write<'_>) -> bool {
+    write
+        .tables
+        .iter()
+        .any(|table| matches!(table.change, TableChange::Staged { .. }))
 }
 
 /// What `error` of SQLite says of the next call (ADR 0248, D4), named here and nowhere else.

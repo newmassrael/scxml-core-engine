@@ -21,8 +21,8 @@ use sce_forge_runtime::codec::CodecError;
 use sce_rust_session_store::{
     AcquireError, Append, Appended, Batched, Change, Committed, Decided, Due, Enqueue, Expiry,
     Fact, Failure, FailureKind, HeldLease, Journal, KeptIdentity, Lease, LeaseError, Loaded,
-    NoValues, Note, Observed, Outbox, PersonKey, SessionStore, Stored, TableRow, TableRows,
-    TableWrite, Under, Write, WriteError, Written,
+    NoValues, Note, Observed, Outbox, PersonKey, SessionStore, Stage, Staged, Stored, TableRow,
+    TableRows, TableWrite, Under, Write, WriteError, Written,
 };
 use zeroize::Zeroizing;
 
@@ -557,6 +557,21 @@ impl<S: SessionStore> SessionStore for Sealed<S> {
             binding: &self.session_binding(&entry),
         };
         self.sealed_rows_after(&session, after, limit)
+    }
+
+    /// The rows of the piece sealed for the session and the table, and counted by the digest the
+    /// caller holds until a write names them (module `tables`).
+    fn stage(&self, key: &str, stage: &Stage<'_>) -> Result<Staged, WriteError> {
+        let entry = self.digest_of(key);
+        let session = OfSession {
+            entry: &entry,
+            binding: &self.session_binding(&entry),
+        };
+        self.stage_rows(&session, stage)
+    }
+
+    fn let_go(&self, now_ms: u64, limit: usize) -> Result<bool, Failure> {
+        self.inner.let_go(now_ms, limit)
     }
 
     /// The session sealed under the entry of its key, each append sealed for its client's entry

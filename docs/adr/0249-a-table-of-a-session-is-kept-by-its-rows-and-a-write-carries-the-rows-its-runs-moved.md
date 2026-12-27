@@ -365,21 +365,30 @@ is a shadow page and its root (Lorie 1977): until the root is written, a restore
 - **Nothing moves meanwhile.** The pool holds the machine from its save to the answer, as for every write (D3), so there
   is nothing to catch up with, and no second hand on the session. Its callers wait that long, once, as they would for
   one transaction; the callers of every other session wait for one piece.
-- **A piece is judged.** The store refuses one whose session is held under another fence, and one whose number was let go
-  of. The session's lease is renewed between two pieces like any other. A process that lost it stops at its next piece.
+- **A piece is judged.** The store refuses one whose session is held under another fence, and one whose number was let
+  go of. The code asks both; the model has the number alone, and so shows which of the two the promise needs: a piece of
+  a process that lost the session goes where nobody reads, and the fence only stops it sooner. The session's lease is
+  renewed between two pieces like any other. A process that lost it stops at its next piece.
 - **A piece is no promise, so it need not be synced.** What the last write names is durable with it, because the medium
   syncs what stands in its log before it. That is so of a log alone (WAL), so a store that finds another journal mode
   syncs each piece. No other write is ever made without its sync.
 - **What no session names is let go of**, in pieces too: the number a session named before, a staging given up, by a
-  stop, a failed write or a lost lease, and the tables of a session that was removed or is kept whole again. The rows are
-  marked in the transaction that takes the name from them, and deleted after it, at the next staging and at a start.
-  Until then the file holds them beside the new ones. A number a session names is never let go of.
-- **When a write is made so** is decided by the time it would hold the file, and not by its form: one transaction as long
-  as that stays well under what a save waits. Above it the write is of the whole table under a new number, a change that
-  moves so many rows among them (a group's end with all its memberships), since a whole write is right wherever the rows
-  that moved are.
+  stop, a failed write or a lost lease, and the tables of a session that was removed or is kept whole again. The rows
+  are marked in the transaction that takes the name from them. A staging is given up when its medium has no room for its
+  next piece, when its table is staged anew, or when the lease it was put under is no longer held. Every process that
+  serves the file deletes a piece now and then until none are left, so a stop needs no start of its own to be cleaned up
+  after. Until then the file holds them beside the new ones. A number a session names is never let go of.
+- **When a write is made so** is decided by the time it would hold the file, and not by its form: one transaction as
+  long as that stays about a fifth of what a save waits, counted in rows and in bytes (`IN_ONE_WRITE`, whose figures
+  `docs/SCE_SERVER_DEPLOY.md` section 3.1 gives with the measure they are from). Above it the write is of the whole
+  table under a new number, a change that moves so many rows among them (a group's end with all its memberships), since
+  a whole write is right wherever the rows that moved are. A commit of several sessions together (ADR 0109, D15) moves
+  no more.
 - **The sealed store** seals each piece as it is put and counts it into the digests the process holds; the last write
-  seals them into the session's record, so a hand on a staged row is found as one on any other is (D7).
+  seals them into the session's record, so a hand on a staged row is found as one on any other is (D7). A pass that
+  looks for the rows of a key to be destroyed finds none that are staged, since they are of no session. So the write
+  that names them takes only rows under the key that seals now, as a write that seals them itself does, and a table
+  staged across a rotation is staged again.
 
 ## The write of one entry, at two sizes
 
