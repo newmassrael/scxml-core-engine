@@ -51,6 +51,8 @@
 //! * [`an_offer_for_a_proof_is_confirmed_by_one_alone`]: a join that says a proof follows is
 //!   offered an incarnation that waits as long as it was given, and only an exchange that carries
 //!   a person confirms it.
+//! * [`an_offer_is_judged_by_as_many_proofs_as_may_be`]: every proof judged for an offer is counted
+//!   before it is judged, to every handle, and the one past the bound ends the offer.
 //! * [`a_confirmation_binds_its_person_to_its_incarnation_alone`] (`without_one_person`,
 //!   `without_one_person_kept`): the exchange that confirms binds the person; no later exchange
 //!   under the incarnation changes it, and the next incarnation acts for nobody unless its own
@@ -80,9 +82,9 @@
 
 use crate::batch::{Batched, Decided};
 use crate::membership::{
-    Admission, Delegation, Ended, Exchange, Holder, Join, Joined, Joining, Member, Membership,
-    MembershipStore, Offer, Offered, Person, PersonKey, Renewal, Revocation, RevokedMember, Terms,
-    Under,
+    Admission, Delegation, Ended, Exchange, Holder, Join, Joined, Joining, Judging, Member,
+    Membership, MembershipStore, Offer, Offered, Person, PersonKey, Renewal, Revocation,
+    RevokedMember, Terms, Under,
 };
 use crate::outbox::{Append, Appended, Expired, OutboxEntry, Write, Written};
 use crate::{AcquireError, Conflict, Lease, SessionStore, WriteError};
@@ -286,6 +288,7 @@ pub fn a_join_offers_and_the_exchange_that_names_it_confirms(harness: &impl Memb
                 expires_ms: 1_100,
                 joining: Joining::Exchange,
                 credential: None,
+                judged: 0,
             }),
         },
         "a join offers and makes no member"
@@ -1653,6 +1656,7 @@ pub fn an_offer_for_a_proof_is_confirmed_by_one_alone(harness: &impl MembershipH
                 expires_ms: 5_100,
                 joining: Joining::Proof,
                 credential: None,
+                judged: 0,
             }),
         },
         "an exchange without a proof takes nothing in, and the offer stands"
@@ -1679,6 +1683,78 @@ pub fn an_offer_for_a_proof_is_confirmed_by_one_alone(harness: &impl MembershipH
         plain.incarnation, proved.incarnation,
         "a join that says no proof follows is another join"
     );
+}
+
+/// ADR 0116, the amendment of 2026-12-27: a proof about to be judged for an offer is counted in the
+/// store, whichever handle asks and whatever became of the one before, and one past the bound ends
+/// the offer, so that its incarnation is fenced; a repeated join of the offer gives no judgement
+/// back, and the next join's offer has its own. Red where the count is a handle's, or is given
+/// back by a join.
+pub fn an_offer_is_judged_by_as_many_proofs_as_may_be(harness: &impl MembershipHarness) {
+    let (store, other) = (harness.handle(), harness.handle());
+    let judged = |handle: &dyn MembershipStore, incarnation, now_ms| {
+        handle
+            .judge_offer(PHONE, incarnation, 2, now_ms)
+            .expect("a count")
+    };
+    let waiting = offer_for_a_proof(&store, PHONE, "n1", 5_000, 100);
+    assert_eq!(
+        judged(&store, waiting.incarnation, 200),
+        Judging::Counted { number: 1 }
+    );
+    assert_eq!(
+        offer_for_a_proof(&other, PHONE, "n1", 5_000, 200),
+        waiting,
+        "a repeated join is offered it again"
+    );
+    assert_eq!(
+        judged(&other, waiting.incarnation, 300),
+        Judging::Counted { number: 2 }
+    );
+    assert_eq!(held(&store, PHONE).offer.map(|offer| offer.judged), Some(2));
+    assert_eq!(
+        judged(&store, waiting.incarnation + 1, 300),
+        Judging::Nothing
+    );
+    assert!(
+        held(&store, PHONE).offer.is_some(),
+        "another incarnation's proof ends nothing"
+    );
+    assert_eq!(judged(&store, waiting.incarnation, 400), Judging::Nothing);
+    assert_eq!(
+        held(&other, PHONE),
+        Membership::default(),
+        "the one past the bound ended the offer"
+    );
+    let alice = delegation("alice", 50_000);
+    assert_eq!(
+        admit_as(&other, PHONE, waiting.incarnation, 1, &alice, 500),
+        Admission::Fenced { current: None }
+    );
+
+    let next = offer_for_a_proof(&store, PHONE, "n2", 5_000, 600);
+    assert_eq!(
+        judged(&store, next.incarnation, 700),
+        Judging::Counted { number: 1 }
+    );
+    assert!(matches!(
+        admit_as(&store, PHONE, next.incarnation, 1, &alice, 800),
+        Admission::Confirmed { .. }
+    ));
+    assert_eq!(
+        judged(&other, next.incarnation, 900),
+        Judging::Nothing,
+        "a member waits for no proof"
+    );
+    let plain = offer(&store, OTHER, "n1", 900);
+    assert_eq!(
+        store
+            .judge_offer(OTHER, plain.incarnation, 2, 900)
+            .expect("a count"),
+        Judging::Nothing,
+        "an offer no proof was announced for waits for none"
+    );
+    assert!(held(&store, OTHER).offer.is_some());
 }
 
 /// A join of `member` with `nonce` that brings `credential`, answered at `now_ms`.

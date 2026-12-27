@@ -45,12 +45,14 @@ const LAYOUT_1_WITH_A_SESSION: &str = "
 ";
 
 /// The layout this build writes, which a file of an earlier one is brought to when it is opened.
-const LAYOUT: i64 = 25;
+const LAYOUT: i64 = 26;
 
 /// What each layout brought a file to, undone in a file this build made, the latest layout first:
 /// undoing every one after a layout leaves the file as a build of that layout left it
 /// ([`left_by_layout`]). A layout that is not here is undone with the one before it.
-const UNDONE: [(i64, &str); 19] = [
+const UNDONE: [(i64, &str); 20] = [
+    // The count of the proofs judged for an offer (ADR 0116, the amendment of 2026-12-27).
+    (26, "ALTER TABLE member_offers DROP COLUMN judged;"),
     // What a sealing store gives beside a row of a published value and beside the names of a
     // subscription (ADR 0109, D8).
     (
@@ -1806,8 +1808,8 @@ mod journal {
 mod members {
     use rusqlite::Connection;
     use sce_rust_session_store::{
-        Admission, Conflict, Delegation, Exchange, Holder, Join, Joined, Joining, MembershipStore,
-        Person, SessionStore, SqliteStore, Terms, Under, Write, WriteError,
+        Admission, Conflict, Delegation, Exchange, Holder, Join, Joined, Joining, Judging,
+        MembershipStore, Person, SessionStore, SqliteStore, Terms, Under, Write, WriteError,
     };
 
     use super::{left_by_layout, LAYOUT};
@@ -1844,6 +1846,42 @@ mod members {
         INSERT INTO member_offers (member, incarnation, nonce, expires_ms)
             VALUES ('phone/c3', 8, 'n1', 5000);
     ";
+
+    /// docs/adr/0116, the amendment of 2026-12-27: a file a build of layout 25 kept is brought to
+    /// this layout, and an offer that waited in it is judged by as many proofs as a new one. Red if
+    /// such a file is refused, or its offer counts as judged.
+    #[test]
+    fn a_file_of_layout_25_is_brought_to_this_layout_and_its_offers_were_judged_by_no_proof() {
+        let scratch = Scratch::new("layout-25");
+        let join = Join {
+            nonce: "n1",
+            joining: Joining::Proof,
+            credential: Some("key-a"),
+        };
+        let offered = {
+            let store = SqliteStore::open(scratch.database()).expect("making the store");
+            match store.offer_as("phone/a1", &join, 1_000, 100) {
+                Ok(Joined::Offered(offered)) => offered,
+                other => panic!("an offer, and not {other:?}"),
+            }
+        };
+        left_by_layout(&scratch, 25);
+        let store = SqliteStore::open(scratch.database()).expect("opening a file of layout 25");
+        assert_eq!(
+            store
+                .judge_offer("phone/a1", offered.incarnation, 1, 200)
+                .expect("a count"),
+            Judging::Counted { number: 1 }
+        );
+        let reopened = SqliteStore::open(scratch.database()).expect("opening it again");
+        assert_eq!(
+            reopened
+                .judge_offer("phone/a1", offered.incarnation, 1, 200)
+                .expect("a count"),
+            Judging::Nothing,
+            "the count is the file's"
+        );
+    }
 
     /// ADR 0113, D4 (amended 2026-12-27): a file of layout 22 is brought to this build's layout when
     /// it is opened, in place: its member and its offer hold their names by no credential until an

@@ -29,10 +29,10 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use sce_rust_session_store::{
     AcquireError, Address, Admission, Append, Appended, AsOf, AsOfCursor, AsOfError, Batched,
     Change, Changelog, Committed, Conflict, Cursor, Decided, Due, Ended, Exchange, Expiry, Fact,
-    Failure, HeldLease, Join, Joined, JournalPage, JournalStore, Lease, LeaseError, Loaded,
-    Membership, MembershipStore, Named, Note, Observation, Outbox, Owing, PersonKey, Published,
-    Queue, QueueName, QueuePage, QueueStore, Renewal, Revocation, RevokedMember, RowPlace,
-    SealedRow, SessionStore, Stage as StagedPiece, Staged, Stored, Stream, Subscribing,
+    Failure, HeldLease, Join, Joined, JournalPage, JournalStore, Judging, Lease, LeaseError,
+    Loaded, Membership, MembershipStore, Named, Note, Observation, Outbox, Owing, PersonKey,
+    Published, Queue, QueueName, QueuePage, QueueStore, Renewal, Revocation, RevokedMember,
+    RowPlace, SealedRow, SessionStore, Stage as StagedPiece, Staged, Stored, Stream, Subscribing,
     Subscription, SubscriptionStore, TableRow, TableRows, Terms, ValueStore, Write, WriteError,
     Written,
 };
@@ -918,6 +918,16 @@ impl<S: MembershipStore> MembershipStore for Watched<S> {
         now_ms: u64,
     ) -> Result<Admission, Failure> {
         self.reach().admit_as(member, exchange, terms, now_ms)
+    }
+
+    fn judge_offer(
+        &self,
+        member: &str,
+        incarnation: u64,
+        most: u32,
+        now_ms: u64,
+    ) -> Result<Judging, Failure> {
+        self.reach().judge_offer(member, incarnation, most, now_ms)
     }
 
     fn membership(&self, member: &str) -> Result<Membership, Failure> {

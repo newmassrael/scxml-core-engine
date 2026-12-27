@@ -29,9 +29,9 @@ use crate::journal::{
 };
 use crate::keys::{KeyRow, KeyState, KeyStore, KeyUse};
 use crate::kv::{rules as kv_rules, Identity, KvEntry, KvStore, Put, PutIf};
-use crate::membership::judge::{self, JoinJudged, Judged};
+use crate::membership::judge::{self, JoinJudged, Judged, OfferJudged};
 use crate::membership::{
-    Admission, Delegation, Ended, Exchange, Join, Joined, Joining, Member, Membership,
+    Admission, Delegation, Ended, Exchange, Join, Joined, Joining, Judging, Member, Membership,
     MembershipStore, Offer, Offered, Person, PersonKey, Renewal, Revocation, RevokedMember, Terms,
 };
 use crate::outbound_credentials::{
@@ -67,7 +67,7 @@ use turns::{Asks, Turn, Turns};
 /// The layout this store writes, kept in the database's `user_version`; a database of a layout a
 /// later build wrote is refused rather than read as this one, and one of an earlier layout is
 /// brought to this one when it is opened, in one transaction.
-const LAYOUT_VERSION: i64 = 25;
+const LAYOUT_VERSION: i64 = 26;
 
 /// The tables of layout 1. A session's state, version and earliest due are one row, so
 /// that the index of dues, which SQLite keeps in the transaction that writes the row, cannot
@@ -621,6 +621,12 @@ const LAYOUT_25: &str = "
     ALTER TABLE subscriptions ADD COLUMN sealed BLOB NOT NULL DEFAULT x'';
 ";
 
+/// What layout 26 adds to layout 25: how many proofs of a person were judged for an offer (ADR
+/// 0116, the amendment of 2026-12-27). None is counted for an offer of layout 25.
+const LAYOUT_26: &str = "
+    ALTER TABLE member_offers ADD COLUMN judged INTEGER NOT NULL DEFAULT 0;
+";
+
 /// A session store in one SQLite database file.
 ///
 /// The database is in WAL mode, so that reads go on while a write is made, with
@@ -931,10 +937,11 @@ fn end_read(connection: &Connection) -> rusqlite::Result<()> {
 /// the database is waited for `within` at most.
 fn lay_out(file: &mut SharedFile, within: Duration) -> Result<(), Failure> {
     // Each layout's additions, in order: layout `n` is the first `n` of them.
-    const ADDITIONS: [&str; 25] = [
+    const ADDITIONS: [&str; 26] = [
         LAYOUT_1, LAYOUT_2, LAYOUT_3, LAYOUT_4, LAYOUT_5, LAYOUT_6, LAYOUT_7, LAYOUT_8, LAYOUT_9,
         LAYOUT_10, LAYOUT_11, LAYOUT_12, LAYOUT_13, LAYOUT_14, LAYOUT_15, LAYOUT_16, LAYOUT_17,
         LAYOUT_18, LAYOUT_19, LAYOUT_20, LAYOUT_21, LAYOUT_22, LAYOUT_23, LAYOUT_24, LAYOUT_25,
+        LAYOUT_26,
     ];
     let transaction = file.begin(within)?;
     let layout: i64 = transaction.pragma_query_value(None, "user_version", |row| row.get(0))?;
@@ -1809,7 +1816,7 @@ fn subscription_of(
 fn offer_of(connection: &Connection, member: &str) -> rusqlite::Result<Option<Offer>> {
     connection
         .prepare_cached(
-            "SELECT incarnation, nonce, expires_ms, proof, credential FROM member_offers \
+            "SELECT incarnation, nonce, expires_ms, proof, credential, judged FROM member_offers \
              WHERE member = ?1",
         )?
         .query_row((member,), |row| {
@@ -1824,6 +1831,7 @@ fn offer_of(connection: &Connection, member: &str) -> rusqlite::Result<Option<Of
                     Joining::Exchange
                 },
                 credential: row.get(4)?,
+                judged: row.get(5)?,
             })
         })
         .optional()
@@ -3184,6 +3192,34 @@ impl MembershipStore for SqliteStore {
         };
         transaction.commit()?;
         Ok(judged.admission(&undelivered))
+    }
+
+    fn judge_offer(
+        &self,
+        member: &str,
+        incarnation: u64,
+        most: u32,
+        now_ms: u64,
+    ) -> Result<Judging, Failure> {
+        let mut connection = self.writing()?;
+        let transaction = begin(&mut connection)?;
+        let offer = offer_of(&transaction, member)?;
+        let judged = judge::one_more_proof(offer.as_ref(), incarnation, most, now_ms);
+        match judged {
+            OfferJudged::Count { number } => {
+                transaction
+                    .prepare_cached("UPDATE member_offers SET judged = ?2 WHERE member = ?1")?
+                    .execute((member, number))?;
+            }
+            OfferJudged::End => {
+                transaction
+                    .prepare_cached("DELETE FROM member_offers WHERE member = ?1")?
+                    .execute((member,))?;
+            }
+            OfferJudged::Nothing => {}
+        }
+        transaction.commit()?;
+        Ok(judged.judging())
     }
 
     fn membership(&self, member: &str) -> Result<Membership, Failure> {

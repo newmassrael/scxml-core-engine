@@ -23,8 +23,8 @@ use sce_forge_runtime::cbor::{
     read_bytes, read_text, read_uint, write_array_head, write_bytes, write_text, write_uint,
 };
 use sce_rust_session_store::{
-    moment, Admission, Delegation, Ended, Exchange, Failure, Join, Joined, Member, Membership,
-    MembershipStore, Person, PersonKey, Renewal, Revocation, RevokedMember, Terms,
+    moment, Admission, Delegation, Ended, Exchange, Failure, Join, Joined, Judging, Member,
+    Membership, MembershipStore, Person, PersonKey, Renewal, Revocation, RevokedMember, Terms,
 };
 use zeroize::Zeroizing;
 
@@ -257,6 +257,17 @@ impl<S: MembershipStore> MembershipStore for Sealed<S> {
             ..*exchange
         };
         self.inner.admit_as(&entry, &exchange, terms, now_ms)
+    }
+
+    fn judge_offer(
+        &self,
+        member: &str,
+        incarnation: u64,
+        most: u32,
+        now_ms: u64,
+    ) -> Result<Judging, Failure> {
+        self.inner
+            .judge_offer(&self.digest_of(member), incarnation, most, now_ms)
     }
 
     fn membership(&self, member: &str) -> Result<Membership, Failure> {

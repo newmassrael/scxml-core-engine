@@ -207,9 +207,9 @@ pub use journal::{
 pub use keys::{KeyRow, KeyState, KeyStore, KeyUse, MemoryKeys};
 pub use kv::{Identity, KvEntry, KvStore, Put, PutIf};
 pub use membership::{
-    Admission, Delegation, Ended, Exchange, Holder, Join, Joined, Joining, Member, Membership,
-    MembershipStore, NoMembership, Offer, Offered, Person, PersonKey, Renewal, Revocation,
-    RevokedMember, Terms, Under,
+    Admission, Delegation, Ended, Exchange, Holder, Join, Joined, Joining, Judging, Member,
+    Membership, MembershipStore, NoMembership, Offer, Offered, Person, PersonKey, Renewal,
+    Revocation, RevokedMember, Terms, Under,
 };
 pub use memory::MemoryStore;
 pub use outbound_credentials::{

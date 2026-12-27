@@ -579,7 +579,7 @@ offer could have it beat on the provider until the client is locked out. So:
   judged, since its first answer is on its way.
 
 **An exchange repeated because its answer was lost.** The store is asked before the provider: an incarnation that stands
-takes the exchange as one of its own, answers `200`, and its body, a proof already judged, is dropped. A provider that
+takes the exchange as one of its own, answers `200`, and drops its body, a JSON object, which no envelope begins as. A provider that
 refuses a code asks the store once more before the refusal is said, for the server beside this one that redeemed it
 meanwhile. A server that ends between the redemption and the write has lost the code, which is redeemed once: the
 repeat is refused, the offer stands, and the person signs in again under the same challenge.

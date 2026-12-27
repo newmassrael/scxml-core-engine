@@ -40,7 +40,8 @@ use base64::Engine as _;
 use sha2::{Digest, Sha256};
 
 use sce_rust_session_store::{
-    Admission, Delegation, Exchange, Failure, Join, Joined, Joining, MembershipStore, Person, Terms,
+    Admission, Delegation, Exchange, Failure, Join, Joined, Joining, Judging, MembershipStore,
+    Person, Terms,
 };
 
 use crate::peers::instance_peer;
@@ -269,6 +270,11 @@ pub enum Proved {
     Unavailable(Unjudged),
 }
 
+/// How many proofs are judged for one offer (docs/adr/0116, the amendment of 2026-12-27). Each has
+/// the port ask its identity provider with the server's own credentials, so whoever holds an offer
+/// could have it ask on and on; the next one ends the offer.
+pub const PROOFS_AN_OFFER: u32 = 5;
+
 /// The edge of a server machine whose open machine's instances act for people: the store its
 /// members are kept in, the port its proofs are judged by, and the terms of both.
 pub struct Edge<'a, S: ?Sized, P: ?Sized> {
@@ -306,13 +312,52 @@ impl<S: MembershipStore + ?Sized, P: IdentityProof + ?Sized> Edge<'_, S, P> {
         )
     }
 
+    /// How the store judges `exchange` at `now_ms`, binding `delegation` where it confirms an offer.
+    fn admitted(
+        &self,
+        exchange: &Confirming<'_>,
+        delegation: Option<&Delegation>,
+        now_ms: u64,
+    ) -> Result<Admission, Failure> {
+        self.store.admit_as(
+            &instance_peer(exchange.machine, exchange.instance),
+            &Exchange {
+                incarnation: exchange.incarnation,
+                mark: exchange.mark,
+                credential: exchange.credential,
+                delegation,
+            },
+            self.terms,
+            now_ms,
+        )
+    }
+
     /// Judge `exchange` at `now_ms`: the port judges its proof against the challenge of the offer it
     /// names, made with the key that signed it, and refuses it, answers that it could not judge it
     /// (D8), or answers the person; the store then judges the exchange, binding that person to the
     /// incarnation it confirms until `person_ttl_ms` from `now_ms` (docs/adr/0116, D2 and D6). An
     /// exchange that names the member's own incarnation, a confirmation repeated, is an exchange
     /// under it, which changes whom it acts for in nothing.
+    ///
+    /// The store is asked before the port, so an exchange repeated because its answer was lost
+    /// judges nothing, and [`PROOFS_AN_OFFER`] proofs are judged for one offer, each counted in the
+    /// store before it is: one past them ends the offer, and is answered as an exchange under an
+    /// incarnation that does not stand.
     pub fn confirm(&self, exchange: &Confirming<'_>, now_ms: u64) -> Result<Proved, Failure> {
+        if exchange.proof.is_empty() {
+            return self.admitted(exchange, None, now_ms).map(Proved::Judged);
+        }
+        match self.store.judge_offer(
+            &instance_peer(exchange.machine, exchange.instance),
+            exchange.incarnation,
+            PROOFS_AN_OFFER,
+            now_ms,
+        )? {
+            Judging::Counted { .. } => {}
+            Judging::Nothing => {
+                return self.admitted(exchange, None, now_ms).map(Proved::Judged);
+            }
+        }
         let challenge = Challenge::of(&Offering {
             server: self.server,
             machine: exchange.machine,
@@ -322,6 +367,14 @@ impl<S: MembershipStore + ?Sized, P: IdentityProof + ?Sized> Edge<'_, S, P> {
         });
         let person = match self.port.verify(exchange.proof, &challenge, now_ms) {
             Ok(person) => person,
+            // A code is redeemed once: another server of the store that was asked the same may have
+            // redeemed it, and bound its person, while this one was refused it.
+            Err(ProofError::Refused(ProofRefused::Code)) => {
+                return Ok(match self.admitted(exchange, None, now_ms)? {
+                    Admission::Unproved => Proved::Refused(ProofRefused::Code),
+                    judged => Proved::Judged(judged),
+                });
+            }
             Err(ProofError::Refused(refused)) => return Ok(Proved::Refused(refused)),
             Err(ProofError::Unavailable(why)) => return Ok(Proved::Unavailable(why)),
         };
@@ -330,18 +383,7 @@ impl<S: MembershipStore + ?Sized, P: IdentityProof + ?Sized> Edge<'_, S, P> {
             until_ms: now_ms.saturating_add(self.login.person_ttl_ms),
             sealed: Vec::new(),
         };
-        self.store
-            .admit_as(
-                &instance_peer(exchange.machine, exchange.instance),
-                &Exchange {
-                    incarnation: exchange.incarnation,
-                    mark: exchange.mark,
-                    credential: exchange.credential,
-                    delegation: Some(&delegation),
-                },
-                self.terms,
-                now_ms,
-            )
+        self.admitted(exchange, Some(&delegation), now_ms)
             .map(Proved::Judged)
     }
 }
@@ -350,6 +392,7 @@ impl<S: MembershipStore + ?Sized, P: IdentityProof + ?Sized> Edge<'_, S, P> {
 mod tests {
     use super::*;
     use crate::https::principal_conformance::TestProof;
+    use core::sync::atomic::{AtomicU32, Ordering};
     use sce_rust_session_store::{
         Conflict, MemoryStore, Offered, SessionStore, Under, Write, WriteError,
     };
@@ -641,5 +684,138 @@ mod tests {
                 ..
             }))
         ));
+    }
+
+    /// A port that is refused every code, and is asked while another server of the store may judge
+    /// the same proof (`elsewhere`), as a provider redeems a code for the first that asks.
+    struct Refusing<'a> {
+        elsewhere: Option<&'a MemoryStore>,
+        asked: AtomicU32,
+    }
+
+    impl IdentityProof for Refusing<'_> {
+        fn verify(&self, proof: &[u8], _: &Challenge, now_ms: u64) -> Result<Person, ProofError> {
+            self.asked.fetch_add(1, Ordering::Relaxed);
+            if let Some(store) = self.elsewhere {
+                let port = port();
+                let edge = Edge {
+                    store,
+                    port: &port,
+                    server: SERVER,
+                    terms: TERMS,
+                    login: LOGIN,
+                };
+                let offer = store
+                    .membership("phone/a1")
+                    .expect("reading")
+                    .offer
+                    .expect("the offer both are asked for");
+                assert!(matches!(
+                    edge.confirm(&confirming(offer.incarnation, proof), now_ms),
+                    Ok(Proved::Judged(Admission::Confirmed { .. }))
+                ));
+            }
+            Err(ProofRefused::Code.into())
+        }
+    }
+
+    /// docs/adr/0116, the amendment of 2026-12-27: a code refused because another server of the
+    /// store redeemed it meanwhile is answered as what the store then holds, and one refused by the
+    /// provider alone as a refusal. Red if a person whose login went through is told it did not.
+    #[test]
+    fn a_code_another_server_redeemed_is_answered_from_the_store() {
+        for elsewhere in [true, false] {
+            let store = MemoryStore::new();
+            let port = Refusing {
+                elsewhere: elsewhere.then_some(&store),
+                asked: AtomicU32::new(0),
+            };
+            let edge = Edge {
+                store: &store,
+                port: &port,
+                server: SERVER,
+                terms: TERMS,
+                login: LOGIN,
+            };
+            let offered = joined(&edge, 100);
+            let good = proof("alice", &offering("key-a", offered.incarnation), 200);
+            let expected = if elsewhere {
+                Proved::Judged(Admission::Current { mark: 1 })
+            } else {
+                Proved::Refused(ProofRefused::Code)
+            };
+            let exchange = confirming(offered.incarnation, &good);
+            assert_eq!(edge.confirm(&exchange, 300).expect("judged"), expected);
+            assert_eq!(
+                store
+                    .membership("phone/a1")
+                    .expect("reading")
+                    .member
+                    .is_some(),
+                elsewhere
+            );
+        }
+    }
+
+    /// docs/adr/0116, the amendment of 2026-12-27: the port is asked [`PROOFS_AN_OFFER`] times for
+    /// one offer and never for a member that stands, and an exchange that carries no proof asks
+    /// nothing and counts for none. Red if whoever holds an offer can have the port asked on and on.
+    #[test]
+    fn the_port_is_asked_a_bounded_number_of_times_for_one_offer() {
+        let store = MemoryStore::new();
+        let port = Refusing {
+            elsewhere: None,
+            asked: AtomicU32::new(0),
+        };
+        let edge = Edge {
+            store: &store,
+            port: &port,
+            server: SERVER,
+            terms: TERMS,
+            login: LOGIN,
+        };
+        let offered = joined(&edge, 100);
+        for asked in 1..=PROOFS_AN_OFFER {
+            assert_eq!(
+                edge.confirm(&confirming(offered.incarnation, b"code"), 200)
+                    .expect("judged"),
+                Proved::Refused(ProofRefused::Code)
+            );
+            assert_eq!(
+                edge.confirm(&confirming(offered.incarnation, b""), 200)
+                    .expect("judged"),
+                Proved::Judged(Admission::Unproved)
+            );
+            assert_eq!(port.asked.load(Ordering::Relaxed), asked);
+        }
+        for _ in 0..2 {
+            assert_eq!(
+                edge.confirm(&confirming(offered.incarnation, b"code"), 200)
+                    .expect("judged"),
+                Proved::Judged(Admission::Fenced { current: None })
+            );
+        }
+        assert_eq!(port.asked.load(Ordering::Relaxed), PROOFS_AN_OFFER);
+
+        let next = joined(&edge, 300);
+        let answering = Edge {
+            store: &store,
+            port: &self::port(),
+            server: SERVER,
+            terms: TERMS,
+            login: LOGIN,
+        };
+        let good = proof("alice", &offering("key-a", next.incarnation), 300);
+        assert!(matches!(
+            answering.confirm(&confirming(next.incarnation, &good), 400),
+            Ok(Proved::Judged(Admission::Confirmed { .. }))
+        ));
+        assert_eq!(
+            edge.confirm(&confirming(next.incarnation, &good), 500)
+                .expect("judged"),
+            Proved::Judged(Admission::Current { mark: 1 }),
+            "a confirmation repeated"
+        );
+        assert_eq!(port.asked.load(Ordering::Relaxed), PROOFS_AN_OFFER);
     }
 }

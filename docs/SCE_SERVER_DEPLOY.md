@@ -825,8 +825,8 @@ with `SqliteStore::open(path)`, which makes the file when it is not there.
 - **Many saves and many leases at a stop** (ADR 0248, D6). `Pool::stop` saves up to 250 sessions in one transaction and
   gives their leases back in the next (`SessionStore::release_many`), each lease judged alone. Section 4.1 says when it
   ends.
-- **Its layout.** The database's `user_version` names the layout, `25` today. A file of layout `1` to `24` is brought to
-  `25` when it is opened, in one transaction, its sessions, leases, keys, credentials, outboxes, values, audit log,
+- **Its layout.** The database's `user_version` names the layout, `26` today. A file of layout `1` to `25` is brought to
+  `26` when it is opened, in one transaction, its sessions, leases, keys, credentials, outboxes, values, audit log,
   journal and members kept; layout 12 keeps a session by its machine and its key (ADR 0114, D2), and the sessions of an
   earlier file are the one machine's the empty name stands for, which `SqliteStore::open` gives a handle of; layout 13
   keeps who each fact of the journal was said for (ADR 0116, D7), and an entry of an earlier file was said for nobody;
@@ -847,9 +847,11 @@ with `SqliteStore::open(path)`, which makes the file when it is not there.
   layout 24 keeps the tables of a session by their rows, beside its state (ADR 0249, D6), and a session of an earlier
   file has its tables in its state until its machine writes them by rows;
   layout 25 keeps what a sealing store kept beside a published value's row and beside a subscription (ADR 0109, D8), and
-  a row and a subscription of an earlier file have nothing beside them.
+  a row and a subscription of an earlier file have nothing beside them;
+  layout 26 counts the proofs of a person judged for an offer in the offer's row (ADR 0116, the amendment of
+  2026-12-27), and none is counted for an offer of an earlier file.
   A file of a layout this build does not know, or one that holds tables the store did not make, is refused. A later
-  build that changes the layout makes a rollback to an earlier build refuse the file: a build before layout 25 refuses
+  build that changes the layout makes a rollback to an earlier build refuse the file: a build before layout 26 refuses
   a file this one opened.
 - **The tables of a session** (ADR 0249, D3, D4 and D6). A session may keep a table, a `map` or a `set` its document
   declares, by its rows beside its state, so that a write costs what it moved and not what the session holds. What a
@@ -969,6 +971,7 @@ value; a column the last column does not name is kept in the clear, since the st
 | 23, the credential an instance's name is held by (ADR 0113, D4) | `members` and `member_offers` gain `credential`: the thumbprint of the key, or the digest of the installation secret, the instance's join brought, kept for as long as the row is; null where the name is proved by something else, and in a row of an earlier file | `credential` an entry |
 | 24, the tables a session keeps by their rows (ADR 0249, D6) | `session_tables` (`number`, `machine`, `session`, `name`, `standing`, `fence`), the number a table of a session is given by the write that puts it whole, never given again; `standing` 0 where the session finds the table by it, 1 while rows are staged under it and 2 once nobody has them and they are to be deleted, and `fence` that of the lease it was given under; `session_rows` (`number`, `key`, `place`, `value`), the rows of a table by its number, each an entry's key, its place in the table's order and its value; none for an earlier file | `session` and `key` entries, `value` a record; `machine`, a table's `name` and `place` in the clear; the rows are bound to the session's record (`docs/SCE_SEALED_RECORD.md` section 5) |
 | 25, what seals a published value's row and a subscription (ADR 0109, D8) | `value_rows` gains `sealed_key` and `sealed`, what the write that keeps a row gives beside its key, which a removal's marker keeps, and beside its bytes, which end with them; `subscriptions` gains `sealed`, what the subscriber's write gives beside the names; empty in a store left clear and for a row of an earlier file | each a record: of the row's key, of its bytes and its blobs' addresses, and of a subscription's names, bound to the row or the subscription |
+| 26, the proofs judged for an offer (ADR 0116, the amendment of 2026-12-27) | `member_offers` gains `judged`: how many proofs of a person were judged for the offer, counted before each is; 0 in a row of an earlier file | none: a number |
 
 Every moment is milliseconds since the Unix epoch.
 

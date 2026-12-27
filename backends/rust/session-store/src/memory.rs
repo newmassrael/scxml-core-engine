@@ -21,10 +21,10 @@ use crate::journal::{
     StreamName,
 };
 use crate::kv::{rules as kv_rules, Identity, KvEntry, KvStore, Put, PutIf};
-use crate::membership::judge::{self, JoinJudged, Judged};
+use crate::membership::judge::{self, JoinJudged, Judged, OfferJudged};
 use crate::membership::{
-    Admission, Ended, Exchange, Join, Joined, Member, Membership, MembershipStore, Offer, Offered,
-    PersonKey, Renewal, Revocation, RevokedMember, Terms,
+    Admission, Ended, Exchange, Join, Joined, Judging, Member, Membership, MembershipStore, Offer,
+    Offered, PersonKey, Renewal, Revocation, RevokedMember, Terms,
 };
 use crate::outbound_credentials::{
     OutboundCredentialRow, OutboundCredentialStore, OutboundWrite, OutboundWritten,
@@ -1735,6 +1735,7 @@ impl MembershipStore for MemoryStore {
                 expires_ms: offered.expires_ms,
                 joining: join.joining,
                 credential,
+                judged: 0,
             },
         );
         Ok(Joined::Offered(offered))
@@ -1783,6 +1784,29 @@ impl MembershipStore for MemoryStore {
             Judged::Refuse(_) => {}
         }
         Ok(admission)
+    }
+
+    fn judge_offer(
+        &self,
+        member: &str,
+        incarnation: u64,
+        most: u32,
+        now_ms: u64,
+    ) -> Result<Judging, Failure> {
+        let mut records = self.records();
+        let judged = judge::one_more_proof(records.offers.get(member), incarnation, most, now_ms);
+        match judged {
+            OfferJudged::Count { number } => {
+                if let Some(offer) = records.offers.get_mut(member) {
+                    offer.judged = number;
+                }
+            }
+            OfferJudged::End => {
+                records.offers.remove(member);
+            }
+            OfferJudged::Nothing => {}
+        }
+        Ok(judged.judging())
     }
 
     fn membership(&self, member: &str) -> Result<Membership, Failure> {

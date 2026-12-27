@@ -6,8 +6,8 @@
 use super::*;
 use sce_rust_session_store::{
     Address, Admission, Appended, AsOf, AsOfCursor, AsOfError, Changelog, Cursor, Ended, Exchange,
-    Expiry, Join, Joined, JournalPage, Membership, Named, Note, Observation, Outbox, Owing,
-    PersonKey, Queue, QueueName, QueuePage, QueueStore, Renewal, Revocation, RevokedMember,
+    Expiry, Join, Joined, JournalPage, Judging, Membership, Named, Note, Observation, Outbox,
+    Owing, PersonKey, Queue, QueueName, QueuePage, QueueStore, Renewal, Revocation, RevokedMember,
     RowPlace, SealedRow, Stream, Subscribing, Subscription, SubscriptionStore, Terms,
 };
 
@@ -157,6 +157,16 @@ impl MembershipStore for HalfDown {
         now_ms: u64,
     ) -> Result<Admission, Failure> {
         self.inner.admit_as(member, exchange, terms, now_ms)
+    }
+
+    fn judge_offer(
+        &self,
+        member: &str,
+        incarnation: u64,
+        most: u32,
+        now_ms: u64,
+    ) -> Result<Judging, Failure> {
+        self.inner.judge_offer(member, incarnation, most, now_ms)
     }
 
     fn membership(&self, member: &str) -> Result<Membership, Failure> {

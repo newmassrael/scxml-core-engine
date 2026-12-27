@@ -276,6 +276,18 @@ pub struct Offer {
     /// The credential the name is held by while the offer stands ([`Join::credential`]), as the
     /// store keeps it ([`MembershipStore::credential_entry`]).
     pub credential: Option<String>,
+    /// How many proofs of a person were judged for it ([`MembershipStore::judge_offer`]).
+    pub judged: u32,
+}
+
+/// Whether an offer is to be judged by one more proof ([`MembershipStore::judge_offer`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Judging {
+    /// It waits for one, and this is the `number`-th judged for it, kept before it is judged.
+    Counted { number: u32 },
+    /// No offer of that incarnation waits for a proof, now that this was asked: there is nothing to
+    /// judge.
+    Nothing,
 }
 
 /// What the store holds of one member's name: the member, and an offer, each when it holds one.
@@ -463,6 +475,20 @@ pub trait MembershipStore: SessionStore {
         now_ms: u64,
     ) -> Result<Admission, Failure>;
 
+    /// Count, at `now_ms`, one more proof about to be judged for the offer `incarnation` of
+    /// `member` (ADR 0116, the amendment of 2026-12-27): when it stands, waits for a proof and fewer
+    /// than `most` were judged for it, [`Judging::Counted`]. One that `most` were judged for is
+    /// ended by this, and of it as of an incarnation no offer that waits has, the answer is
+    /// [`Judging::Nothing`]. The count is kept before the proof is judged, so neither a process that
+    /// ends nor another of the store gives a judgement back.
+    fn judge_offer(
+        &self,
+        member: &str,
+        incarnation: u64,
+        most: u32,
+        now_ms: u64,
+    ) -> Result<Judging, Failure>;
+
     /// What the store holds of `member`.
     fn membership(&self, member: &str) -> Result<Membership, Failure>;
 
@@ -563,8 +589,8 @@ impl Error for NoMembership {}
 /// are.
 pub(crate) mod judge {
     use super::{
-        Admission, Delegation, Exchange, Holder, Join, Joining, Member, Offer, Offered, Person,
-        PersonKey, Renewal, Revocation, Terms,
+        Admission, Delegation, Exchange, Holder, Join, Joining, Judging, Member, Offer, Offered,
+        Person, PersonKey, Renewal, Revocation, Terms,
     };
     use crate::outbox::Expired;
     use crate::{moment, rules, Conflict};
@@ -746,6 +772,47 @@ pub(crate) mod judge {
         }
     }
 
+    /// What counting one more proof for an offer writes.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(crate) enum OfferJudged {
+        /// The count.
+        Count { number: u32 },
+        /// The offer is ended: as many were judged for it as may be.
+        End,
+        /// Nothing.
+        Nothing,
+    }
+
+    impl OfferJudged {
+        pub(crate) fn judging(self) -> Judging {
+            match self {
+                Self::Count { number } => Judging::Counted { number },
+                Self::End | Self::Nothing => Judging::Nothing,
+            }
+        }
+    }
+
+    /// Judge one more proof for the offer `incarnation`, of at most `most`, at `now_ms`, over the
+    /// offer `offered` of the name (standing or not).
+    pub(crate) fn one_more_proof(
+        offered: Option<&Offer>,
+        incarnation: u64,
+        most: u32,
+        now_ms: u64,
+    ) -> OfferJudged {
+        match offered.filter(|offer| {
+            offer.incarnation == incarnation
+                && offer.joining == Joining::Proof
+                && stands(offer.expires_ms, now_ms)
+        }) {
+            Some(offer) if offer.judged < most => OfferJudged::Count {
+                number: offer.judged + 1,
+            },
+            Some(_) => OfferJudged::End,
+            None => OfferJudged::Nothing,
+        }
+    }
+
     /// `delegation` as a store keeps it: no moment of it later than the latest a store holds.
     fn kept_delegation(delegation: &Delegation) -> Delegation {
         Delegation {
@@ -875,7 +942,8 @@ pub(crate) mod judge {
 #[cfg(test)]
 mod tests {
     use super::judge::{
-        admit, admit_under, join, kept, renew, revoke, revoked, revokes, JoinJudged, Judged,
+        admit, admit_under, join, kept, one_more_proof, renew, revoke, revoked, revokes,
+        JoinJudged, Judged, OfferJudged,
     };
     use super::*;
     use crate::outbox::OutboxEntry;
@@ -906,6 +974,7 @@ mod tests {
             expires_ms,
             joining: Joining::Exchange,
             credential: None,
+            judged: 0,
         }
     }
 
@@ -1436,6 +1505,29 @@ mod tests {
             &hers
         ));
     }
+
+    /// ADR 0116, the amendment of 2026-12-27: an offer that waits for a proof is judged by as many
+    /// as may be and ends at the next one; an offer that waits for none, one that ran out, and one
+    /// of another incarnation count nothing.
+    #[test]
+    fn an_offer_is_judged_by_a_bounded_number_of_proofs() {
+        let waiting = |judged| Offer {
+            joining: Joining::Proof,
+            judged,
+            ..offer(9, 450)
+        };
+        let at = |offer: &Offer, incarnation, now_ms| {
+            one_more_proof(Some(offer), incarnation, 2, now_ms)
+        };
+        assert_eq!(at(&waiting(0), 9, 449), OfferJudged::Count { number: 1 });
+        assert_eq!(at(&waiting(1), 9, 449), OfferJudged::Count { number: 2 });
+        assert_eq!(at(&waiting(2), 9, 449), OfferJudged::End);
+        assert_eq!(at(&waiting(0), 9, 450), OfferJudged::Nothing, "it ran out");
+        assert_eq!(at(&waiting(2), 8, 449), OfferJudged::Nothing, "another's");
+        assert_eq!(at(&offer(9, 450), 9, 449), OfferJudged::Nothing);
+        assert_eq!(one_more_proof(None, 9, 2, 449), OfferJudged::Nothing);
+    }
+
     /// ADR 0116, D2: an offer made for a proof is confirmed only by the exchange that carries
     /// one, and stands meanwhile; one made for an exchange is confirmed by any. Red if an exchange
     /// without a proof confirms an offer that waits for one, and the incarnation acts for nobody

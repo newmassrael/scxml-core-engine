@@ -2384,13 +2384,23 @@ async fn exchange(shared: Arc<Shared>, request: Request<Incoming>, came: Came) -
                                 delegation: None,
                             };
                             let admitted = store.admit_as(&member, &exchange, terms, now)?;
+                            // docs/adr/0116, the amendment of 2026-12-27: a proof sent again because
+                            // the answer it was confirmed by was lost. It is a JSON object, which no
+                            // envelope begins as, and it was judged.
+                            let repeated = people.is_some()
+                                && key.is_some()
+                                && proof.first() == Some(&b'{')
+                                && matches!(
+                                    admitted,
+                                    sce_rust_session_store::Admission::Current { .. }
+                                );
                             let (
                                 sce_rust_session_store::Admission::Unproved,
                                 Some((port, login)),
                                 Some(key),
                             ) = (admitted, people, key)
                             else {
-                                break 'judged (Proved::Judged(admitted), false);
+                                break 'judged (Proved::Judged(admitted), repeated);
                             };
                             let edge = PersonEdge {
                                 store: &*store,
@@ -2449,9 +2459,12 @@ async fn exchange(shared: Arc<Shared>, request: Request<Incoming>, came: Came) -
                     match admitted {
                         Ok(Ok((
                             Proved::Judged(sce_rust_session_store::Admission::Current { mark }),
-                            _,
+                            with_proof,
                             acting,
-                        ))) => Some(judgement(mark, false, acting)),
+                        ))) => {
+                            proof_taken = with_proof;
+                            Some(judgement(mark, false, acting))
+                        }
                         Ok(Ok((
                             Proved::Judged(sce_rust_session_store::Admission::Confirmed {
                                 mark,
@@ -5910,6 +5923,71 @@ mod tests {
             person(&judgement),
             alice,
             "read from the store's delegation"
+        );
+    }
+
+    /// docs/adr/0116, the amendment of 2026-12-27: the exchange that confirmed, sent again because
+    /// its answer was lost, is an exchange under the incarnation that stands, and the proof in it is
+    /// no envelope the second time either. Red if a client that repeats its login is told it sent an
+    /// envelope that does not decode, or if the proof is judged again.
+    #[test]
+    fn a_proof_sent_again_is_answered_from_the_store_and_is_no_envelope() {
+        struct Json(TestProof);
+
+        impl IdentityProof for Json {
+            fn verify(
+                &self,
+                proof: &[u8],
+                challenge: &Challenge,
+                now_ms: u64,
+            ) -> Result<sce_rust_session_store::Person, ProofError> {
+                self.0.verify(&proof[1..], challenge, now_ms)
+            }
+        }
+
+        let proving = Proving::new(Arc::new(Json(TestProof::new(
+            PROOF_KEY, ISSUER, OPEN.name, 60_000,
+        ))));
+        let offer = proving.join();
+        let under = under_offer(offer);
+        let mut proof = alloc::vec![b'{'];
+        proof.extend(proving.proof("alice", offer));
+        for confirmed in [true, false] {
+            assert_eq!(proving.send(proof.clone(), &under).status, 200);
+            let judged = proving.host.judged.lock().expect("held");
+            let (judgement, carried) = judged.last().cloned().expect("the host was told");
+            assert_eq!(judgement.confirmed, confirmed);
+            assert_eq!(carried, 0, "a proof is no envelope");
+        }
+    }
+
+    /// docs/adr/0116, the amendment of 2026-12-27: as many proofs are judged for one offer as may
+    /// be; the exchange past them ends the offer and is answered as one under an incarnation that
+    /// does not stand, `412`, whatever it carries. Red if an offer has its identity provider asked
+    /// without end.
+    #[test]
+    fn an_offer_ends_past_the_proofs_it_may_be_judged_by() {
+        use super::super::principal::PROOFS_AN_OFFER;
+
+        let proving = Proving::new(Arc::new(TestProof::new(
+            PROOF_KEY, ISSUER, OPEN.name, 60_000,
+        )));
+        let offer = proving.join();
+        let under = under_offer(offer);
+        for _ in 0..PROOFS_AN_OFFER {
+            assert_eq!(proving.send(alloc::vec![b'x'], &under).status, 401);
+            assert_eq!(
+                proving.send(Vec::new(), &under).status,
+                401,
+                "an exchange that carries no proof counts for none"
+            );
+        }
+        let good = proving.proof("alice", offer);
+        assert_eq!(proving.send(good, &under).status, 412);
+        assert_eq!(
+            proving.store.membership("phone/a1").expect("read"),
+            sce_rust_session_store::Membership::default(),
+            "the offer ended and nobody was bound"
         );
     }
 
