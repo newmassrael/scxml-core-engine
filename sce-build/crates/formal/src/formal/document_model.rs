@@ -1887,6 +1887,93 @@ const INSTANCE_ID_LONGEST: usize = 64;
 /// TLA+ set (`origin_instance`, `backends/rust/runtime/src/helpers/send.rs`).
 const INSTANCE_ID_CODES: &str = "({45, 46, 95} \\cup 48..57 \\cup 65..90 \\cup 97..122)";
 
+/// What follows the id in the address of an instance (`instance_address`,
+/// `backends/rust/runtime/src/helpers/send.rs`; docs/adr/0116, the amendment
+/// of 2026-12-28). None of the characters of an id is the `;` two of the forms
+/// begin with, so a text is of one form at most.
+#[derive(Debug, Clone, Copy)]
+enum AddressForm {
+    /// Nothing: the address does not say for whom it was given.
+    Unsaid,
+    /// `;for=nobody`.
+    Nobody,
+    /// `;for=` and a person's tag, base64url of 16 bytes in its one spelling.
+    Person,
+}
+
+impl AddressForm {
+    const EVERY: [Self; 3] = [Self::Unsaid, Self::Nobody, Self::Person];
+
+    /// The code points of a tag, `A-Z a-z 0-9 _ -`, as a TLA+ set.
+    const TAG_CODES: &'static str = "({45, 95} \\cup 48..57 \\cup 65..90 \\cup 97..122)";
+
+    /// The last code points a tag may end in, `A Q g w`: the ones whose four
+    /// bits past the 16 bytes are none.
+    const TAG_ENDS: &'static str = "{65, 81, 103, 119}";
+
+    /// How many characters follow the id.
+    fn length(self) -> usize {
+        match self {
+            Self::Unsaid => 0,
+            Self::Nobody => ";for=nobody".len(),
+            Self::Person => ";for=".len() + 22,
+        }
+    }
+
+    /// The condition under which `to`, whose first `route` characters are a
+    /// route, is an id and this form after them.
+    fn is(self, to: &str, route: usize) -> String {
+        let after = self.length();
+        let end = match after {
+            0 => format!("Len({to})"),
+            after => format!("(Len({to}) - {after})"),
+        };
+        let id = format!(
+            "Len({to}) > {} /\\ Len({to}) <= {} /\\ (\\A i \\in {}..{end} : {to}[i] \\in \
+             {INSTANCE_ID_CODES})",
+            route + after,
+            route + INSTANCE_ID_LONGEST + after,
+            route + 1
+        );
+        let said = |text: &str| {
+            let last = after - text.len();
+            format!(
+                "SubSeq({to}, Len({to}) - {}, Len({to}) - {last}) = {}",
+                after - 1,
+                static_terms::code_points(text)
+            )
+        };
+        match self {
+            Self::Unsaid => format!("({id})"),
+            Self::Nobody => format!("({id} /\\ {})", said(";for=nobody")),
+            Self::Person => format!(
+                "({id} /\\ {} /\\ (\\A i \\in (Len({to}) - 21)..Len({to}) : {to}[i] \\in {}) /\\ \
+                 {to}[Len({to})] \\in {})",
+                said(";for="),
+                Self::TAG_CODES,
+                Self::TAG_ENDS
+            ),
+        }
+    }
+
+    /// How many characters follow the id of `to`, an address of any form: by
+    /// where its `;` is.
+    fn after_the_id(to: &str) -> String {
+        let [person, nobody] = [Self::Person, Self::Nobody].map(|form| form.length());
+        let at = |after: usize| {
+            format!(
+                "Len({to}) > {after} /\\ {to}[Len({to}) - {}] = 59",
+                after - 1
+            )
+        };
+        format!(
+            "(IF {} THEN {person} ELSE IF {} THEN {nobody} ELSE 0)",
+            at(person),
+            at(nobody)
+        )
+    }
+}
+
 /// Why a pair of a `<send>`'s data is refused where its event's schema
 /// declares no field of its name, or the event has no schema of fields.
 const NO_SCHEMA_FIELD: &str =
@@ -9240,9 +9327,11 @@ impl<'m> Writer<'m> {
     /// The send of the event `name` that `making` reads to an instance of
     /// the open machine `machine` (docs/adr/0214, the amendment of
     /// 2026-12-09, S17), where the text `to` its `targetexpr` computes is
-    /// the machine's route, `mesh://<machine>/`, and an id after it as the
-    /// runtime reads an instance's: the condition under which it is, and the
-    /// output that tells the send to the instance of that id.
+    /// the machine's route, `mesh://<machine>/`, an id after it as the
+    /// runtime reads an instance's, and for whom the address was given or
+    /// nothing ([`AddressForm`]): the condition under which it is, and the
+    /// output that tells the send to the instance of that id. Whom an address
+    /// reaches is its server's to judge, so the output names the instance.
     fn send_to_instance(
         &mut self,
         place: &str,
@@ -9253,14 +9342,18 @@ impl<'m> Writer<'m> {
     ) -> Option<(String, String)> {
         let route = format!("{MESH_PREFIX}{machine}/");
         let length = route.chars().count();
+        let forms = AddressForm::EVERY
+            .map(|form| form.is(to, length))
+            .join(" \\/ ");
         let is = format!(
-            "(Len({to}) > {length} /\\ Len({to}) <= {} /\\ SubSeq({to}, 1, {length}) = {} /\\ \\A \
-             i \\in {}..Len({to}) : {to}[i] \\in {INSTANCE_ID_CODES})",
-            length + INSTANCE_ID_LONGEST,
+            "(Len({to}) > {length} /\\ SubSeq({to}, 1, {length}) = {} /\\ ({forms}))",
             static_terms::code_points(&route),
-            length + 1
         );
-        let id = format!("SubSeq({to}, {}, Len({to}))", length + 1);
+        let id = format!(
+            "SubSeq({to}, {}, Len({to}) - {})",
+            length + 1,
+            AddressForm::after_the_id(to)
+        );
         let sent = self.send_to(
             place,
             making,
@@ -15861,8 +15954,9 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
     /// any other text raises error.communication; the type of the calls and
     /// their invariant gain the output, and the tables name it. Turns red if
     /// the route is refused again, the id is read with the route, a text
-    /// past the longest id or of another character is taken, or the output
-    /// is told as a send to a target.
+    /// past the longest id or of another character is taken, an address that
+    /// says for whom it was given is sent nowhere (docs/adr/0116, the
+    /// amendment of 2026-12-28), or the output is told as a send to a target.
     #[test]
     fn a_send_to_the_route_of_an_open_machines_instances_is_an_output() {
         let mut model = static_fixture(KNOCK);
@@ -15908,9 +16002,17 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
         let route = static_terms::code_points("mesh://phone/");
         for expected in [
             format!("{SEND_INSTANCE_TAG}({{machine: Str, instance: Seq(Int), event: $event}})"),
-            " <= 77 /\\ SubSeq(".to_string(),
-            format!(", 1, 13) = {route} /\\ \\A i \\in 14..Len("),
+            format!(", 1, 13) = {route} /\\ (("),
+            // The id alone, then the two forms that say for whom it was given.
+            " <= 77 /\\ (\\A i \\in 14..Len(".to_string(),
+            " <= 88 /\\ (\\A i \\in 14..(Len(".to_string(),
+            " <= 104 /\\ (\\A i \\in 14..(Len(".to_string(),
             format!("\\in {INSTANCE_ID_CODES})"),
+            format!(" - 0) = {})", static_terms::code_points(";for=nobody")),
+            format!(" - 22) = {} /\\ ", static_terms::code_points(";for=")),
+            format!("] \\in {})", AddressForm::TAG_ENDS),
+            " THEN 27 ELSE IF ".to_string(),
+            " THEN 11 ELSE 0)".to_string(),
             "Variant(\"SendInstance\", [machine |-> \"phone\", instance |-> SubSeq(".to_string(),
             format!("event |-> Variant(\"Ev_answer\", [data |-> UNIT, origin |-> {NO_ORIGIN}])"),
             "VariantGetUnsafe(\"SendInstance\", c).machine = \"phone\"".to_string(),

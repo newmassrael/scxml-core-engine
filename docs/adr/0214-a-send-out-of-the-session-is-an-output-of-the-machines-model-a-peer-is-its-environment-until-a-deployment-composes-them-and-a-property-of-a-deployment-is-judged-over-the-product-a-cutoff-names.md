@@ -873,7 +873,10 @@ stands under its id. This amendment also amends `schemas/sce-forge-ext.xsd` (`<s
 - **S17. A `targetexpr` over the route of an open machine's instances.** A value the expression computes takes the
   route `mesh://<machine>/{instance}` where it is `mesh://<machine>/` and an instance id after it, 1 to 64 of
   `A-Z a-z 0-9 . _ -`, as the Rust core reads an origin (`origin_instance`,
-  `backends/rust/runtime/src/helpers/send.rs` line 175), tried in the order the values are declared. Such a send is
+  `backends/rust/runtime/src/helpers/send.rs` line 175), tried in the order the values are declared. Since the
+  amendment of ADR 0116 of 2026-12-28 the address of an instance may also say for whom it was given, `;for=nobody` or
+  `;for=` and a person's tag after the id: such a text takes the route too, and the output names the id alone. Whom it
+  reaches there is judged by the server and is no part of the model. Such a send is
   the output `Variant("SendInstance", [machine |-> "<machine>", instance |-> <the id>, event |-> e])`, the id as
   its code points, of the type `$call`, which gains `SendInstance({machine: Str, instance: Seq(Int), event:
   $event})` exactly where the document makes one; the document's sends name it `to` the route as written. Judged
