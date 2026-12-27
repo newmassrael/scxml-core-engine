@@ -635,7 +635,16 @@ edit was bent until no lint spoke, and the mutant judged was not the one meant.
   that judged nothing.
 - **The round's own builds keep the variable and overrule it on cargo's command line**, the case the
   limit above provides for: they share the compiled dependencies of the gates.
+- **The same for C and C++, by the launcher of the round's tree.** There the refusal is an argument of
+  the compiler, `-Werror`, and a compile cache answers for the arguments. A tree configured without it
+  would share no compile with the C++ suite, whose entries hold nearly all that a round builds. So
+  `scripts/prepare_ctest_tree.sh` puts `scripts/lib/compile_showing_warnings.sh` in front of the
+  compilers. It compiles as the gates do, and where a warning alone refused that, compiles once more
+  without `-Werror`. It does so only for what a round starts (`SCE_COMPILER_WARNINGS`), so a gate that
+  builds in the same tree refuses what it always did.
 - **A mutant no compiler takes stays INCONCLUSIVE**, with the compiler's first error in the verdict.
 
 What holds it: `sce-repository-tests/tests/mutation_a_mutant_that_warns_is_judged.rs` starts a round as the gate
-does, over a crate that warns, with a mutant that leaves its parameter unread.
+does, over a crate that warns, with a mutant that leaves its parameter unread, and holds the launcher to
+what it compiles. `a_mutation_round_rebuilds_only_what_its_tests_run` runs a round over a C project that
+refuses warnings, and `mutation_rounds_selection` holds the preparation to the launcher.

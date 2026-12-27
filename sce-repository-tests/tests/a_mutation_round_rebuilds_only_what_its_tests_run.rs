@@ -132,7 +132,14 @@ enum Shape {
 /// Two executables over one source. Only the oracle is a test, and every test
 /// requires a fixture whose setup builds the whole tree, as this repository's
 /// tests require `sce_built`.
-fn cmakelists(shape: Shape) -> String {
+///
+/// A project that `refuses` warnings says so to the compiler, as SCE's own does.
+fn cmakelists(shape: Shape, refuses: bool) -> String {
+    let warnings = if refuses {
+        "add_compile_options(-Wall -Werror)\n"
+    } else {
+        ""
+    };
     let test = match shape {
         Shape::Direct => "add_test(NAME g7_oracle COMMAND g7_oracle)\n",
         Shape::Wrapped => {
@@ -149,7 +156,7 @@ fn cmakelists(shape: Shape) -> String {
     format!(
         r#"cmake_minimum_required(VERSION 3.16)
 project(g7_closure C)
-enable_testing()
+{warnings}enable_testing()
 add_executable(g7_oracle oracle.c subject.c)
 add_executable(g7_bystander bystander.c subject.c)
 target_compile_definitions(g7_bystander PRIVATE G7_BYSTANDER=1)
@@ -171,6 +178,16 @@ const LABEL: &str = "doubling is not adding";
 const CASES: &str = r##"
 mutation_case "doubling is not adding" <<'PY'
 edit(TARGET, "    return x * 2;", "#ifdef G7_BYSTANDER\n#error a target no selected test runs\n#endif\n    return x + 2;")
+PY
+"##;
+
+const WARNS_LABEL: &str = "doubling reads what it is given into nothing";
+
+/// A mutant that is wrong for the oracle and leaves a variable unread, which a
+/// tree that refuses warnings does not compile.
+const CASES_THAT_WARN: &str = r##"
+mutation_case "doubling reads what it is given into nothing" <<'PY'
+edit(TARGET, "    return x * 2;", "    int unread = x;\n    return 4;")
 PY
 "##;
 
@@ -248,6 +265,20 @@ fn project_with(
     ninja: &Path,
     launcher: Option<(&str, &str)>,
 ) -> Project {
+    project_that(false, name, generator, shape, ninja, launcher)
+}
+
+/// [`project_with`], and where it `refuses` warnings, with a mutant that warns
+/// and with the launcher `scripts/prepare_ctest_tree.sh` puts in front of the
+/// other in the tree of a round.
+fn project_that(
+    refuses: bool,
+    name: &str,
+    generator: &str,
+    shape: Shape,
+    ninja: &Path,
+    launcher: Option<(&str, &str)>,
+) -> Project {
     let root = repo_root().join("tmp").join(format!("g7-{name}"));
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(&root).expect("create the fixture directory");
@@ -258,15 +289,22 @@ fn project_with(
     fs::write(root.join("run.sh"), RUN).expect("write run.sh");
     fs::write(root.join("helper.c"), HELPER).expect("write helper.c");
     fs::write(root.join("driver.c"), DRIVER).expect("write driver.c");
-    fs::write(root.join("CMakeLists.txt"), cmakelists(shape)).expect("write CMakeLists.txt");
-    let mut configure_args: Vec<String> = Vec::new();
+    fs::write(root.join("CMakeLists.txt"), cmakelists(shape, refuses))
+        .expect("write CMakeLists.txt");
+    let mut launchers: Vec<String> = Vec::new();
+    if refuses {
+        let shows = repo_root().join("scripts/lib/compile_showing_warnings.sh");
+        launchers.push(shows.display().to_string());
+    }
     if let Some((name, body)) = launcher {
         let bin = root.join("bin");
         fs::create_dir_all(&bin).expect("create the launcher's directory");
         let script = bin.join(name);
         common::executable::install_executable(&script, body).expect("install the launcher");
-        configure_args.push(format!("-DCMAKE_C_COMPILER_LAUNCHER={}", script.display()));
+        launchers.push(script.display().to_string());
     }
+    let launched = (!launchers.is_empty())
+        .then(|| format!("-DCMAKE_C_COMPILER_LAUNCHER={}", launchers.join(";")));
 
     let ninja_dir = ninja.parent().expect("ninja lives in a directory");
     let path = match std::env::var_os("PATH") {
@@ -292,7 +330,7 @@ fn project_with(
             .arg("-G")
             .arg(generator)
             .arg("-DCMAKE_BUILD_TYPE=Release")
-            .args(configure_args),
+            .args(launched),
         "cmake configure",
     );
     // A spawning tree is configured and not built, as the lane hands a round
@@ -315,7 +353,8 @@ fn project_with(
         format!(
             "mutation_ctest --test-dir {build} -R '^g7_oracle$'\n\
              mutation_targets {subject}\n\
-             mutation_oracles {oracle}\n{CASES}",
+             mutation_oracles {oracle}\n{cases}",
+            cases = if refuses { CASES_THAT_WARN } else { CASES },
             build = build.display(),
             subject = rel("subject.c"),
             oracle = rel("oracle.c"),
@@ -515,5 +554,39 @@ fn the_first_build_counts_what_sccache_answered() {
     assert!(
         output.contains("the compiler cache answered 2 of the first build's 3 compilation(s)"),
         "the first build did not count what sccache answered of it:\n{output}"
+    );
+}
+
+/// A mutant that only warns is judged by the test, in a tree whose compiles
+/// refuse a warning; and the tree's compiler cache is counted behind the
+/// launcher that shows it.
+///
+/// SCE's C and C++ is compiled with `-Werror`, and until 2026-12-27 a mutant that
+/// left a variable unread was INCONCLUSIVE for it: a lint had answered, and no
+/// test was asked (docs/adr/0053).
+#[test]
+fn a_mutant_that_only_warns_is_judged_in_a_tree_that_refuses_warnings() {
+    let Some(ninja) = ninja() else { return };
+    let p = project_that(
+        true,
+        "warns",
+        "Ninja",
+        Shape::Spawned,
+        &ninja,
+        Some(("sccache", COUNTING_SCCACHE)),
+    );
+    let output = p.round();
+
+    assert!(
+        output.contains(&format!("CAUGHT        {WARNS_LABEL}")),
+        "a lint and not the oracle judged the mutant:\n{output}"
+    );
+    assert!(
+        output.contains("the compiler cache answered 2 of the first build's 3 compilation(s)"),
+        "the first build did not count the cache behind the launcher:\n{output}"
+    );
+    assert!(
+        !output.contains("compiles through no launcher that shows warnings"),
+        "the round does not know its tree's launcher:\n{output}"
     );
 }

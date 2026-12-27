@@ -97,10 +97,14 @@
     # suite's shards: the commands a configured tree registers, and the
     # fixtures whose setup builds the whole tree.
     #
+    # And the launcher the C and C++ of a round compile through, which decides
+    # whether a warning ends a mutant before its test runs.
+    #
     # And the image the rounds run in, and the installer of the rev-pinned
     # validator the gate runs there.
     "extra": ["scripts/mutate", "scripts/lib/mutation_rounds_cost.sh", "Cargo.lock",
               "scripts/prepare_ctest_tree.sh",
+              "scripts/lib/compile_showing_warnings.sh",
               "tools/ci-images/host/**", "scripts/install_mnemosyne_cli.sh",
               "scripts/lib/ctest_registered_commands.cmake",
               "scripts/lib/ctest_shards.py"],

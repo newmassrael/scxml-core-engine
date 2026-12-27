@@ -10,10 +10,16 @@
 // (scripts/lib/rust_warnings.sh), so the round here is started the way the gate
 // starts it, over a crate that warns before anything is mutated and warns once
 // more in the mutant.
+//
+// C and C++ refuse a warning by an argument of the compiler, and there the
+// launcher of a round's tree takes it away (scripts/lib/compile_showing_warnings.sh).
 
 use std::ffi::OsStr;
+use std::process::Command;
 
+use sce_repository_tests::executable::install_executable;
 use sce_repository_tests::mutation_probe::{verdict_of, Probe};
+use sce_repository_tests::repository::root;
 
 const MANIFEST: &str = "[package]\n\
      name = \"warnprobe\"\n\
@@ -64,4 +70,88 @@ fn a_mutant_that_leaves_a_binding_unused_is_judged_by_the_tests() {
         verdict_of(&round, noticed).starts_with("CAUGHT"),
         "a lint and not the test judged this mutant:\n{round}"
     );
+}
+
+/// A compiler that writes down what it is asked and knows two sources: one that
+/// warns, refused under `-Werror` in the words of GCC, and one that is wrong.
+const COMPILER: &str = r#"#!/bin/sh
+echo "$*" >> "$COMPILED"
+case "$*" in
+    *unread.c*)
+        case "$*" in
+            *-Werror*)
+                echo "unread.c:1:9: error: unused variable 'a' [-Werror=unused-variable]" >&2
+                exit 1 ;;
+        esac
+        echo "unread.c:1:9: warning: unused variable 'a' [-Wunused-variable]" >&2 ;;
+    *wrong.c*)
+        echo "wrong.c:1:1: error: expected ';' before '}' token" >&2
+        exit 3 ;;
+esac
+"#;
+
+/// The launcher in front of the C and C++ compilers of a round's tree. It tries
+/// each compile as the gates write it, so a compile cache answers for it, and
+/// takes the refusal of a warning away only where one refused and the round
+/// asked for that. Everywhere else it is the compiler and nothing more.
+#[test]
+fn a_compile_is_tried_as_it_stands_and_again_only_where_a_warning_refused_it() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let compiler = dir.path().join("cc");
+    install_executable(&compiler, COMPILER).expect("install the compiler");
+    let refusing = |source: &str| format!("-Wall -Werror -Werror=vla -c {source}");
+    let shown = |source: &str| format!("-Wall -c {source}");
+
+    for (source, asked, ends, says, compiled) in [
+        ("right.c", Some("shown"), 0, "", vec![refusing("right.c")]),
+        (
+            "unread.c",
+            Some("shown"),
+            0,
+            "warning: unused variable",
+            vec![refusing("unread.c"), shown("unread.c")],
+        ),
+        (
+            "unread.c",
+            None,
+            1,
+            "error: unused variable",
+            vec![refusing("unread.c")],
+        ),
+        (
+            "wrong.c",
+            Some("shown"),
+            3,
+            "error: expected ';'",
+            vec![refusing("wrong.c")],
+        ),
+    ] {
+        let log = dir.path().join("compiled");
+        let _ = std::fs::remove_file(&log);
+        let mut command = Command::new(root().join("scripts/lib/compile_showing_warnings.sh"));
+        command
+            .arg(&compiler)
+            .args(refusing(source).split(' '))
+            .env("COMPILED", &log)
+            .env_remove("SCE_COMPILER_WARNINGS");
+        if let Some(asked) = asked {
+            command.env("SCE_COMPILER_WARNINGS", asked);
+        }
+        let out = command.output().expect("run the launcher");
+        let said = String::from_utf8_lossy(&out.stderr);
+        let ran = std::fs::read_to_string(&log).expect("the compiler ran");
+        let case = format!("{source}, SCE_COMPILER_WARNINGS={asked:?}");
+
+        assert_eq!(
+            ran.lines().collect::<Vec<_>>(),
+            compiled,
+            "{case}: what was compiled"
+        );
+        assert_eq!(
+            out.status.code(),
+            Some(ends),
+            "{case}: how it ended\n{said}"
+        );
+        assert!(said.contains(says), "{case}: what it said:\n{said}");
+    }
 }

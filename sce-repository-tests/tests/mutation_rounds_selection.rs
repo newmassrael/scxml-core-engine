@@ -1901,9 +1901,21 @@ fn an_event_that_means_everything_is_handed_the_whole_corpus() {
 /// pays in CI, and asserting over it here would buy nothing the recorded
 /// argument lists do not already say.
 fn prepared_by(body: &str) -> (Vec<String>, String) {
+    prepared_over(None, body)
+}
+
+/// The same in a checkout whose `build/` was configured before, with `cache` as
+/// its `CMakeCache.txt`.
+fn prepared_over(cache: Option<&str>, body: &str) -> (Vec<String>, String) {
     let dir = tempdir().expect("tempdir");
     let root = dir.path();
     copy_tree(&repo_root().join("scripts"), &root.join("scripts"));
+    if let Some(cache) = cache {
+        let build = root.join("build");
+        fs::create_dir(&build).expect("create the configured tree");
+        fs::write(build.join("CMakeCache.txt"), cache).expect("write its cache");
+        fs::write(build.join("build.ninja"), "").expect("write its build file");
+    }
 
     // `scripts/gates/lib.sh` resolves the repository root with git, so the
     // fixture has to be one. Nothing is committed: the preparation reads
@@ -1918,9 +1930,20 @@ fn prepared_by(body: &str) -> (Vec<String>, String) {
     let log = root.join("commands.log");
     let shims = root.join("shims");
     fs::create_dir(&shims).expect("create the shim directory");
+    // What a configure keeps of the environment it is started in, the cmake shim
+    // keeps too: the launcher of a tree is read back from its cache.
     write_shim(
         &shims.join("cmake"),
-        "printf 'cmake %s\\n' \"$*\" >> \"$SCE_SHIM_LOG\"\n",
+        "printf 'cmake %s\\n' \"$*\" >> \"$SCE_SHIM_LOG\"\n\
+         if [[ \"$1\" == -B && ! -f \"$2/CMakeCache.txt\" ]]; then\n\
+         \x20 mkdir -p \"$2\"\n\
+         \x20 printf 'CMAKE_CXX_COMPILER_LAUNCHER:STRING=%s\\n' \\\n\
+         \x20   \"${CMAKE_CXX_COMPILER_LAUNCHER:-}\" > \"$2/CMakeCache.txt\"\n\
+         fi\n",
+    );
+    write_shim(
+        &shims.join("ninja"),
+        "printf 'ninja %s\\n' \"$*\" >> \"$SCE_SHIM_LOG\"\n",
     );
     // The cargo shim leaves a binary behind because the real one would, and
     // because the resolver asks again afterwards: a shim that only recorded
@@ -1962,6 +1985,9 @@ fn prepared_by(body: &str) -> (Vec<String>, String) {
         // A developer with a build directory pinned in their environment would
         // otherwise have the fixture point at their tree.
         .env_remove("SCE_W3C_BUILD_DIR")
+        // The compiler cache a lane hands its image.
+        .env("CMAKE_C_COMPILER_LAUNCHER", "/cache/sccache")
+        .env("CMAKE_CXX_COMPILER_LAUNCHER", "/cache/sccache")
         .output()
         .expect("run the tree preparation");
 
@@ -2551,6 +2577,50 @@ fn the_lane_prepares_the_tree_the_rounds_judge() {
          `scripts/mutate` builds the closure of the selected tests itself, and a \
          whole-tree build first is the setup cost that put C++ rounds past the \
          lane's ceiling. Commands were: {lane:?}\n{lane_log}"
+    );
+}
+
+/// The tree of a round compiles through the launcher that shows a warning, in
+/// front of the compiler cache the lane handed over, whoever configured the tree
+/// first: one a gate configured is told, and one made here is configured once.
+#[test]
+fn a_tree_a_gate_configured_is_given_the_launcher_that_shows_warnings() {
+    let round = "bash scripts/prepare_ctest_tree.sh\n";
+    let told = |commands: &[String]| -> Vec<String> {
+        commands
+            .iter()
+            .filter(|command| command.contains("COMPILER_LAUNCHER="))
+            .cloned()
+            .collect()
+    };
+    let of_a_gate = "CMAKE_BUILD_TYPE:STRING=RelWithDebInfo\nCMAKE_GENERATOR:INTERNAL=Ninja\n";
+
+    let (commands, log) = prepared_over(Some(of_a_gate), round);
+    let configures = told(&commands);
+    assert_eq!(configures.len(), 1, "{commands:?}\n{log}");
+    for lang in ["C", "CXX"] {
+        let launcher = format!(" -DCMAKE_{lang}_COMPILER_LAUNCHER=");
+        let given = configures[0]
+            .split_once(&launcher)
+            .unwrap_or_else(|| panic!("no launcher for {lang}: {}", configures[0]))
+            .1;
+        let given = given.split(' ').next().expect("a value");
+        assert!(
+            given.ends_with("/scripts/lib/compile_showing_warnings.sh;/cache/sccache"),
+            "the launcher of {lang} is {given}"
+        );
+    }
+
+    // A tree made here is configured once, with the launcher in the environment.
+    let (commands, log) = prepared_by(round);
+    assert_eq!(told(&commands), Vec::<String>::new(), "{log}");
+    assert_eq!(
+        commands
+            .iter()
+            .filter(|command| command.starts_with("cmake "))
+            .count(),
+        1,
+        "{commands:?}\n{log}"
     );
 }
 

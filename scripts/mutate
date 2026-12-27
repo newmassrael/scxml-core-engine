@@ -265,7 +265,12 @@ source "$SCE_REPO_ROOT/scripts/lib/sce_build_jobs.sh"
 # and a test that runs cargo itself, whose refusal would read as a test that
 # noticed the mutation. So a mutant is judged alike run by hand or by
 # `mutation-rounds`.
+#
+# In C and C++ the refusal is an argument of the compiler (-Werror), so it is the
+# tree's launcher that is told: scripts/lib/compile_showing_warnings.sh, which
+# scripts/prepare_ctest_tree.sh puts there.
 unset CARGO_BUILD_WARNINGS
+export SCE_COMPILER_WARNINGS=shown
 # And the parser that reads a refused build for what refused it, which is the
 # half of an INCONCLUSIVE verdict this harness used to throw away.
 # shellcheck source=scripts/lib/mutation_build_refusal.sh
@@ -2097,24 +2102,26 @@ mutation_ctest_build_dir() {
     return 1
 }
 
-# The compiler cache this tree compiles through, ccache or sccache, as the
-# launcher CMake wrote into its build file; nothing for a tree that names none,
-# or names another launcher. The CI lanes compile through sccache
+# The compiler cache this tree compiles through, ccache or sccache, among the
+# launchers CMake wrote into its build file (a round's tree has another in front
+# of it); nothing for a tree that names none. The CI lanes compile through sccache
 # (.github/actions/compile-cache), a workstation through ccache.
 #
 # Asked of the tree and not of PATH, because the question is what the round's
 # builds go through: a cache on PATH that the tree does not launch answers for
 # nothing the round compiles.
 mutation_ctest_compiler_cache() {
-    local line launcher
+    local line launcher launchers=()
     [[ -f "$MUTATION_BUILD_DIR/build.ninja" ]] || return 0
     line="$(sed -n '/^  LAUNCHER = /{s/^  LAUNCHER = //;p;q;}' \
         "$MUTATION_BUILD_DIR/build.ninja" 2>/dev/null || true)"
-    read -r launcher _ <<<"$line" || true
-    [[ -n "${launcher:-}" && -x "$launcher" ]] || return 0
-    case "$(basename "$launcher")" in
-        ccache|sccache) printf '%s\n' "$launcher" ;;
-    esac
+    read -r -a launchers <<<"$line" || true
+    for launcher in ${launchers[@]+"${launchers[@]}"}; do
+        [[ -x "$launcher" ]] || continue
+        case "$(basename "$launcher")" in
+            ccache|sccache) printf '%s\n' "$launcher"; return 0 ;;
+        esac
+    done
 }
 
 # What the compiler cache `$1` has answered so far, as `hits misses`; nothing
@@ -2179,6 +2186,12 @@ mutation_ctest_resolve() {
         exit 2
     }
     MUTATION_BUILD_DIR="$build_dir"
+    # A round takes the tree it is given, and one a gate or a person configured
+    # has no launcher that would show a warning (SCE_COMPILER_WARNINGS above).
+    if ! grep -q -F compile_showing_warnings.sh "$build_dir/CMakeCache.txt" 2>/dev/null; then
+        dim "$build_dir compiles through no launcher that shows warnings: where it refuses one, a"
+        dim "mutant that only warns is not judged (scripts/prepare_ctest_tree.sh configures one that does)"
+    fi
 
     # Build BEFORE resolving, because resolution below is a file-existence test
     # and a test registered in this same change has no binary yet.

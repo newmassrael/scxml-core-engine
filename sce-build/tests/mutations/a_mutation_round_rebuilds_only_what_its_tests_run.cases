@@ -79,6 +79,22 @@ PY
 # launcher's name says it compiled through no cache it can count.
 mutation_case "a tree that compiles through sccache is read as compiling through none" <<'PY'
 edit("scripts/mutate",
-     """        ccache|sccache) printf '%s\\n' "$launcher" ;;""",
-     """        ccache) printf '%s\\n' "$launcher" ;;""")
+     """            ccache|sccache) printf '%s\\n' "$launcher"; return 0 ;;""",
+     """            ccache) printf '%s\\n' "$launcher"; return 0 ;;""")
+PY
+
+# A round's tree has the launcher that shows warnings in front of its cache.
+mutation_case "only the first launcher of a tree is asked whether it is a cache" <<'PY'
+edit("scripts/mutate",
+     """    read -r -a launchers <<<"$line" || true
+""",
+     """    read -r -a launchers <<<"${line%% *}" || true
+""")
+PY
+
+# What the round starts is what asks the launcher to show a warning.
+mutation_case "a C mutant that only warns is refused by the lint again" <<'PY'
+edit("scripts/mutate",
+     "export SCE_COMPILER_WARNINGS=shown",
+     "export SCE_COMPILER_WARNINGS=")
 PY

@@ -38,6 +38,17 @@
 
 source "$(dirname "${BASH_SOURCE[0]}")/gates/lib.sh"
 
+# A round's compiles go through a launcher that shows a warning where the round
+# asks for that and refuses it everywhere else, so the tree is the gates' own in
+# every other respect. It stands in front of the compiler cache the tree would
+# have had: the one this run was handed, or the ccache the root CMakeLists.txt
+# takes where none was.
+for lang in C CXX; do
+    launcher="CMAKE_${lang}_COMPILER_LAUNCHER"
+    cache="${!launcher:-$(command -v ccache || true)}"
+    export "$launcher=$SCE_REPO_ROOT/scripts/lib/compile_showing_warnings.sh${cache:+;$cache}"
+done
+
 #
 # Configured and not built. The round builds what its tests run and what those
 # are built from (`mutation_ctest_closure_of_selection` in `scripts/mutate`),
@@ -47,3 +58,15 @@ source "$(dirname "${BASH_SOURCE[0]}")/gates/lib.sh"
 # on run 39948952108 (2026-10-23), that build was 60 to 75 minutes of every
 # C++ round job, spent mostly on targets the round never ran.
 sce_main_build_dir
+
+# CMake reads those variables where its cache holds no launcher yet. A tree
+# configured before keeps the one it has, so it is told.
+configured="$(sed -n 's/^CMAKE_CXX_COMPILER_LAUNCHER:[A-Z]*=//p' "$SCE_MAIN_BUILD_DIR/CMakeCache.txt")"
+if [[ "$configured" != "$CMAKE_CXX_COMPILER_LAUNCHER" ]]; then
+    sce_gate_step "configuring $SCE_MAIN_BUILD_DIR to compile through scripts/lib/compile_showing_warnings.sh"
+    cmake -B "$SCE_MAIN_BUILD_DIR" -Wno-dev \
+          -DCMAKE_C_COMPILER_LAUNCHER="$CMAKE_C_COMPILER_LAUNCHER" \
+          -DCMAKE_CXX_COMPILER_LAUNCHER="$CMAKE_CXX_COMPILER_LAUNCHER" \
+          >>"$SCE_MAIN_BUILD_DIR/sce_gate_configure.log" 2>&1 \
+        || sce_gate_fail "configuring the compiler launcher (the whole output: $SCE_MAIN_BUILD_DIR/sce_gate_configure.log)"
+fi
