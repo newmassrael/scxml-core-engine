@@ -2073,6 +2073,17 @@ impl<'a> Judge<'a> {
         self.statechart_record_alias(payload.as_ref()?)
     }
 
+    /// Whether `written` is the payload of the event the transition is on, taken
+    /// whole, and the payload is of the schema `alias` names, which holds a
+    /// composition: a value of the very record a map keeps at a key (docs/adr/0108,
+    /// D12 rule 9). One of another schema is no such record whatever fields it
+    /// declares, and one of entries is judged by them ([`Self::record_named`]).
+    fn payload_is_composed(&self, written: &str, alias: &str) -> bool {
+        written == crate::forge::event_schema_check::EVENT_DATA_PATH
+            && !self.schemas.contains_key(alias)
+            && self.payload_alias().as_deref() == Some(alias)
+    }
+
     /// `expr` with each call of an algorithm that takes a record or a list rewritten
     /// into the call the rest of the judge reads ([`StaticScope::rewrite_state_calls`]).
     fn rewrite_state(
@@ -3718,6 +3729,10 @@ impl<'a> Judge<'a> {
                     )));
                 }
                 match &value.ty {
+                    // A record that holds a composition, whose schema is of no
+                    // entries, is the payload where the event's schema is the
+                    // record's own.
+                    ValueType::Record { alias } if self.payload_is_composed(written, alias) => {}
                     ValueType::Record { alias } => {
                         self.record_named("sce:put", "expr", written, spelling, alias, state)?;
                     }

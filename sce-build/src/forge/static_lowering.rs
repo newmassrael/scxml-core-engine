@@ -4962,6 +4962,14 @@ pub trait StaticTarget {
     fn nested_value(&self, _named: Option<(&str, CopiedKind)>) -> Option<String> {
         None
     }
+    /// A record that holds a composition, of the machine's type `ty`, made of
+    /// `fields`, each a copy of the payload's field in the type the record holds
+    /// it in: what a `<sce:put>` of the payload taken whole puts at a key
+    /// (docs/adr/0108, D12 rule 9). `None` for a target that takes no such
+    /// payload whole yet.
+    fn composed_payload_record(&self, _ty: &str, _fields: &[(String, String)]) -> Option<String> {
+        None
+    }
     /// How the body of a `<foreach>` over a map (`set` false) or a set reads
     /// what the loop binds its item to, spelled `item` ([`MapEntry`]), for a
     /// target that runs the document's own loop. `None` for a target whose
@@ -10172,6 +10180,9 @@ impl StaticTarget for RustTarget<'_> {
             None => RUST_EMPTY_VALUE.to_string(),
         })
     }
+    fn composed_payload_record(&self, ty: &str, fields: &[(String, String)]) -> Option<String> {
+        Some(self.record_value(ty, fields))
+    }
     // A loop of its own over the map's positions, which holds no borrow of the
     // map between two reads: a body that writes the map walks a copy of it
     // (docs/adr/0108, D6 item 3), and any other walks the map itself, which
@@ -11706,7 +11717,9 @@ fn nested_place_not_lowered(element: &str, lang: &str) -> GenerateError {
 /// (docs/adr/0108, D3), `written` for a place of `ty`, lowered as that place
 /// takes it: a record by the name of a record of its schema (a record variable,
 /// the item or key of a `<foreach>`, which a target reaches by its local
-/// spelling) or the payload taken whole, copied as a record variable takes one;
+/// spelling) or the payload taken whole, copied as a record variable takes one
+/// ([`payload_record_value`], or, for a record that holds a composition,
+/// [`composed_payload_value`]);
 /// a text and a byte string held to the bound of `ty`, which fails past it; and
 /// every other value as an assignment to a place of its type is lowered. A
 /// value only a lowering of a nested value holds (D12), a map, a set or a list
@@ -11763,6 +11776,11 @@ fn map_part(
                 && written != crate::forge::event_schema_check::EVENT_DATA_PATH =>
         {
             nested(Some(named()))
+        }
+        // ... and the payload of an event of its schema is made that record,
+        // which the payload's own struct is not.
+        ValueType::Record { alias } if held_whole_at_a_key(ty, rewrites) => {
+            composed_payload_value(alias, ctx, renames, rewrites)
         }
         ValueType::Record { alias } => {
             let schema = rewrites.schemas.get(alias).ok_or_else(|| {
@@ -34614,6 +34632,61 @@ fn payload_record_value(
         text: target.record_value(&ty, &values),
         can_fail: bounded,
     })
+}
+
+/// [`payload_record_value`] of a record that holds a composition: the machine's
+/// record `alias` made of the payload of the event the walk is in, whose schema is
+/// that record's (validation judged it to be), each field copied by its type as a
+/// value of one place is copied into another ([`composed::copier`]). The payload
+/// holds each field in the type the record does, held to its bounds where the event
+/// was read, so nothing here can fail. Refused by name for a target that takes no
+/// such payload whole ([`StaticTarget::composed_payload_record`]).
+///
+/// [`composed::copier`]: crate::forge::composed_lowering::copier
+fn composed_payload_value(
+    alias: &str,
+    ctx: &crate::forge::types::TypeCtx<'_>,
+    renames: &HashMap<&str, &str>,
+    rewrites: &Rewrites<'_>,
+) -> Result<Receiving, GenerateError> {
+    use crate::forge::composed_lowering::{self as composed, RecordEnv as _};
+    let target = rewrites.target();
+    let payload = crate::forge::event_schema_check::EVENT_DATA_PATH;
+    let refused = |why: String| {
+        GenerateError::unsupported(format!(
+            "`{payload}` taken whole as record:{alias}, which holds a composition: {why} ({})",
+            crate::forge::value_type::MAP_VALUE_LANDING
+        ))
+    };
+    let unlowered = || refused(format!("it has no {} lowering yet", target.name()));
+    let (Some(names), Some(spelling)) = (
+        rewrites.composed.as_ref(),
+        target.composed_spelling(rewrites.machine),
+    ) else {
+        return Err(unlowered());
+    };
+    let held = names.records.record(None, alias).map_err(refused)?;
+    let mut fields = Vec::with_capacity(held.schema.fields.len());
+    for field in &held.schema.fields {
+        let path = format!("{payload}.{}", field.id);
+        let read = place_text(&path, ctx, renames, target, &*spelling).map_err(refused)?;
+        let copy = composed::copier(
+            &field.sce_type,
+            Some(held.alias),
+            &field.sce_type,
+            Some(held.alias),
+            &names.records,
+            &names.enums,
+            &*spelling,
+            &read,
+        )
+        .map_err(refused)?;
+        fields.push((target.record_field(&field.id), copy));
+    }
+    target
+        .composed_payload_record(&spelling.record_type(held.alias), &fields)
+        .map(Receiving::cannot_fail)
+        .ok_or_else(unlowered)
 }
 
 /// How a target reads a field of a payload where an expression names it

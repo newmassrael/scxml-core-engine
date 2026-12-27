@@ -2230,6 +2230,10 @@ stand, a variable of a statechart among them, since a table of a view is bound t
 of a table and a row of a result, of a nest and of a view that another view reads may hold one, or an `optional` of
 one. The key of a map or a set still holds none, nor does a parameter of a view.
 
+No variable of a record starts where the record holds an object that is never absent (A1), so such a record is put into
+a map from an event: the payload whole, where its schema is the record's (`<sce:put target="assets"
+key="_event.data.owner" expr="_event.data"/>`, ADR 0108 D12 rule 9), or each item of a list the payload holds.
+
 ### V2. What a view does with one
 
 It carries one whole, from a row to a field of its result, and tests an `optional` one for `null`, in a `where` or a

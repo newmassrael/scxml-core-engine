@@ -2,8 +2,8 @@
 <!--
   A machine that keeps assets in a map, each a record that carries JSON objects of
   no schema, and holds the view asset_list of them (docs/adr/0163, "Amendment
-  (2026-12-27)"; docs/adr/0151, D9). asset.put puts an asset at a key and asset.removed
-  takes one out; each then counts in open the assets whose object says
+  (2026-12-27)"; docs/adr/0151, D9). asset.put puts an asset at its owner's key and
+  asset.removed takes one out; each then counts in open the assets whose object says
   "state": "open", read by member() from the map, and in shown the rows of the view
   that say it, read from the view's value. backends/rust/forge-conformance builds it.
 -->
@@ -11,7 +11,6 @@
        version="1.0" initial="open" datamodel="sce-static" name="asset_desk">
   <sce:import kind="event-schema" src="asset.scxml" as="Asset"/>
   <sce:import kind="event-schema" src="asset_line.scxml" as="AssetLine"/>
-  <sce:import kind="event-schema" src="asset_put.scxml" as="AssetPut"/>
   <sce:import kind="event-schema" src="asset_removed.scxml" as="AssetRemoved"/>
   <sce:import kind="view" src="asset_list.scxml" as="AssetList"/>
   <datamodel>
@@ -24,7 +23,7 @@
   </datamodel>
   <state id="open">
     <transition event="asset.put" type="internal" target="counted">
-      <sce:put target="assets" key="_event.data.key" expr="_event.data.asset"/>
+      <sce:put target="assets" key="_event.data.owner" expr="_event.data"/>
     </transition>
     <transition event="asset.removed" type="internal" target="counted">
       <sce:remove target="assets" key="_event.data.key"/>

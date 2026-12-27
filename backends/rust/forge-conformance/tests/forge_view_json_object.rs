@@ -39,10 +39,6 @@ mod view_modules {
         include!(concat!(env!("OUT_DIR"), "/view/asset_group.rs"));
     }
     #[allow(clippy::all, unused_imports, dead_code)]
-    pub mod asset_put {
-        include!(concat!(env!("OUT_DIR"), "/view/asset_put.rs"));
-    }
-    #[allow(clippy::all, unused_imports, dead_code)]
     pub mod asset_removed {
         include!(concat!(env!("OUT_DIR"), "/view/asset_removed.rs"));
     }
@@ -56,7 +52,7 @@ mod view_modules {
     }
     #[allow(clippy::all, unused_imports, dead_code)]
     mod machine {
-        use super::{asset, asset_line, asset_list, asset_put, asset_removed};
+        use super::{asset, asset_line, asset_list, asset_removed};
         include!(concat!(env!("OUT_DIR"), "/view/asset_desk_machine.rs"));
     }
     pub use machine::asset_desk_sm;
@@ -412,12 +408,10 @@ fn save(engine: &Engine<Policy>) -> SavedState {
         .unwrap_or_else(|refusal| panic!("the machine saves: {refusal}"))
 }
 
-fn put(engine: &mut Engine<Policy>, key: u64, name: &str, extra: &str, note: &str) {
+fn put(engine: &mut Engine<Policy>, owner: u64, name: &str, extra: &str, note: &str) {
     engine.raise_external_by_name(
         "asset.put",
-        &format!(
-            r#"{{"key":{key},"asset":{{"owner":1,"name":"{name}","extra":{extra},"note":{note}}}}}"#
-        ),
+        &format!(r#"{{"owner":{owner},"name":"{name}","extra":{extra},"note":{note}}}"#),
     );
     engine.step();
 }

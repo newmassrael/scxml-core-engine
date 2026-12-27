@@ -552,6 +552,13 @@ lowers a map:
    record that holds a list is held in the machine's record (`{ size_t len; T data[N]; }`, ADR 0086 section 7). A
    map of such records lent to an algorithm is refused by name until the algorithm's slot holds the machine's record
    too.
+   *Amended 2026-12-27.* The record put is a variable's, an item's of a loop, or the payload of an event whose schema
+   is the record's: `<sce:put target="m" key="_event.data.id" expr="_event.data"/>`. The machine's record is made of
+   the payload's fields, each a copy of a value held to its bounds when the event was read, so the put fails only
+   where every put does. A record with a field that has no value to start at, a JSON object of no schema that is never
+   absent (ADR 0163), can be a variable of no machine, and reaches a map this way or as an item of a list the payload
+   holds. Rust puts it. C11 and the Interpreter hold such a record and refuse the payload whole by name, naming this
+   section, until each makes the record of it.
 
 The saved form nests as D8 states, each value in the form its type has: `[[k,[[k2,v],...]],...]`,
 `[[k,[e1,e2]],...]`, `[[k,{...,"tags":[...]}],...]`. A host is lent the nested value as it is lent a map (Rust

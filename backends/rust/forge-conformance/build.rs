@@ -1462,7 +1462,6 @@ const VIEW_DOCUMENTS: &[&str] = &[
     "asset_line",
     "asset_lines",
     "asset_group",
-    "asset_put",
     "asset_removed",
     "asset_list",
     "asset_owners",

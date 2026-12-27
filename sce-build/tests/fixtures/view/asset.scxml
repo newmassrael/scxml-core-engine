@@ -6,7 +6,7 @@
        version="1.0"
        sce:kind="event-schema"
        name="asset"
-       sce:event-name="desk.asset">
+       sce:event-name="asset.put">
   <datamodel>
     <data id="owner" sce:type="uint64" sce:direction="in"/>
     <data id="name" sce:type="string[32]" sce:direction="in"/>

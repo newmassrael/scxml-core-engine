@@ -2054,6 +2054,79 @@ fn a_map_of_a_nested_value_is_lowered_by_the_interpreter_c11_and_rust() {
     }
 }
 
+/// docs/adr/0108, D12 rule 9: the payload of an event whose schema is the record a
+/// map holds, a list among its fields, is put whole at a key. Rust makes the
+/// machine's record of the payload's fields; C11 and the Interpreter, which hold the
+/// record and take no such payload whole yet, refuse it by name. A payload of
+/// another schema is no such record, whatever fields it declares.
+#[test]
+fn a_payload_that_holds_a_list_is_put_whole_at_a_key_on_rust() {
+    let row = "schema_map_row.scxml";
+    let machine = "static_map_record_list.scxml";
+    let committed = |name: &str| {
+        std::fs::read_to_string(static_fixtures().join(name))
+            .unwrap_or_else(|e| panic!("read {name}: {e}"))
+    };
+    let put = edited(
+        &edited(
+            &committed(machine),
+            r#"<transition event="open""#,
+            r#"<transition event="row.listed""#,
+        ),
+        r#"key="1" expr="row"/>"#,
+        r#"key="_event.data.id" expr="_event.data"/>"#,
+    );
+    let documents = vec![(row, committed(row)), (machine, put.clone())];
+
+    let (ok, out, files) = generate_rust_beside(&documents, machine, false);
+    assert!(ok, "Rust puts the payload:\n{out}");
+    let code: String = files
+        .iter()
+        .flat_map(|(_, text)| text.chars())
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    assert!(
+        code.contains("RowRecord{id:ev.id,tags:ev.tags.clone()}"),
+        "the record is made of the payload's fields:\n{files:?}"
+    );
+
+    let whole = "`_event.data` taken whole as record:Row, which holds a composition: it has no";
+    let (ok, out, _) = generate_c11_among(&documents, machine);
+    assert!(!ok && out.contains(whole), "C11 refuses it by name:\n{out}");
+    let dir = tempfile::tempdir().expect("a scratch directory");
+    for (name, text) in &documents {
+        std::fs::write(dir.path().join(name), text).expect("write a document");
+    }
+    let path = dir.path().join(machine);
+    let refusal =
+        sce_build::forge::static_js::lower_file(path.to_str().expect("a utf-8 path"), Vec::new())
+            .expect_err("the Interpreter refuses it by name");
+    assert!(format!("{refusal:?}").contains(whole), "{refusal:?}");
+
+    let other = edited(
+        &edited(
+            &committed(row),
+            r#"name="schema_map_row""#,
+            r#"name="other_row""#,
+        ),
+        r#""row.listed""#,
+        r#""other.listed""#,
+    );
+    std::fs::write(dir.path().join("other_row.scxml"), other).expect("write the schema");
+    let of_another = edited(
+        &edited(&put, r#"event="row.listed""#, r#"event="other.listed""#),
+        "  <datamodel>\n",
+        "  <sce:import kind=\"event-schema\" src=\"other_row.scxml\" as=\"Other\"/>\n  <datamodel>\n",
+    );
+    std::fs::write(&path, of_another).expect("write the statechart");
+    let (ok, out) = run(&["check"], &path);
+    assert!(
+        !ok && out.contains("\"code\":\"scxml/static-datamodel-rule\"")
+            && out.contains("a whole record of the schema Row is taken by name"),
+        "a payload of another schema:\n{out}"
+    );
+}
+
 /// docs/adr/0108, D13 item 2: a map whose value is a record that holds a map
 /// (`static_map_record_map`) is judged by `check` and lowered by the
 /// Interpreter's lowering, the inner map written through the place

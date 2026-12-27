@@ -8911,9 +8911,12 @@ raises `error.execution` (`out-of-range`) and ends the block, and nothing is cre
 at it, so a document puts the entry first, guarded by `has(m, k)`.
 `<sce:put target="m" key="k"/>` with no `expr`, where the value is a map, a set or a
 list, puts the empty value, and replaces a present key's value with it where it
-stands; an `expr` names a variable of exactly the value's type, copied whole. The
-outcome of a put or a remove through a place is the inner map's: `full` says the
-inner map is full. Reads compose by the type: `m[k][k2]`, `has(m[k], k2)`,
+stands; an `expr` names a variable of exactly the value's type, copied whole. A record
+that holds a list, or any other composition, is put from a record variable, a loop's item,
+or `_event.data` whole where the event's schema is the record's own: Rust makes the record
+of the payload's fields, and C11 and the Interpreter refuse the payload whole by name
+(`generate/unsupported-feature`). The outcome of a put or a remove through a place is
+the inner map's: `full` says the inner map is full. Reads compose by the type: `m[k][k2]`, `has(m[k], k2)`,
 `len(m[k])`, `m[k].tags[i]`, and `<foreach array="m[k]">`, which walks the value held
 at the key, a body that writes the variable along any path writing the variable and
 not the walk. A map, a set or a list held at a key is no operand. A map or a set is
