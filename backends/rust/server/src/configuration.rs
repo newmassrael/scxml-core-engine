@@ -48,6 +48,9 @@ pub struct Configuration {
     /// `identity`: the identity provider the server is proved its persons by; given exactly when the
     /// declaration has the server proved some.
     pub identity: Option<IdentityConfiguration>,
+    /// `settled`: of each value the store holds the server to that an operator changes on purpose, by
+    /// its name, the old one it `replaces`.
+    pub settled: BTreeMap<String, String>,
     /// `metrics.address`: where the metrics and the health checks are read; none are served
     /// without it.
     pub metrics: Option<String>,
@@ -420,6 +423,21 @@ impl Configuration {
         let identity = (!declared.people.is_empty())
             .then(|| identity_of(&root.require("identity")?, directory))
             .transpose()?;
+        let mut settled = BTreeMap::new();
+        let settles = declared.settles();
+        if !settles.is_empty() {
+            if let Some(at) = root.take("settled") {
+                let mut stated = at.members()?;
+                for name in settles {
+                    if let Some(at) = stated.take(name) {
+                        let mut change = at.members()?;
+                        settled.insert(name.to_string(), change.require("replaces")?.text()?);
+                        change.end()?;
+                    }
+                }
+                stated.end()?;
+            }
+        }
         let metrics = root
             .take("metrics")
             .map(|at| -> Result<String, ConfigurationError> {
@@ -475,6 +493,7 @@ impl Configuration {
             key_encryption_key,
             listeners,
             identity,
+            settled,
             metrics,
             keys,
             credentials,
@@ -687,6 +706,7 @@ mod tests {
             },
         }],
         people: &[],
+        settled: &[],
         destinations: None,
         exchanges: None,
         credentials: &[],
@@ -760,6 +780,7 @@ mod tests {
             (r#""keys": {}"#, "/keys"),
             (r#""credentials": {}"#, "/credentials"),
             (r#""identity": {}"#, "/identity"),
+            (r#""settled": {}"#, "/settled"),
             (r#""seams": {}"#, "/seams"),
         ] {
             let text = format!(
@@ -1123,6 +1144,65 @@ mod tests {
         }
         let (_, reason) = refused(r#"{"owner": "a", "store": "s"}"#, &PROVED);
         assert!(reason.contains("`identity`"), "{reason}");
+    }
+
+    /// docs/adr/0116, the amendment of 2026-12-27: an operator changes a value the store holds by the
+    /// one it replaces, under a name the server settles and no other. Red if a change of a value no
+    /// one settles is passed over, whose operator would believe it made.
+    #[test]
+    fn a_settled_value_is_changed_by_the_one_it_replaces() {
+        const SETTLED: Declaration = Declaration {
+            settled: &[crate::declaration::SettledValue {
+                name: "scim.subject",
+                machine: "provider",
+                value: "subject",
+            }],
+            listeners: &[],
+            ..PLAIN
+        };
+        let text =
+            |settled: &str| format!(r#"{{"owner": "a", "store": "s", "settled": {settled}}}"#);
+        let configuration = read(
+            &text(r#"{"scim.subject": {"replaces": "user_name"}}"#),
+            &SETTLED,
+        )
+        .expect("a whole configuration");
+        assert_eq!(
+            configuration.settled,
+            BTreeMap::from([("scim.subject".to_string(), "user_name".to_string())])
+        );
+        let configuration = read(r#"{"owner": "a", "store": "s"}"#, &SETTLED).expect("no change");
+        assert!(configuration.settled.is_empty());
+        for (settled, pointer) in [
+            (
+                r#"{"identity.issuer": {"replaces": "a"}}"#,
+                "/settled/identity.issuer",
+            ),
+            (r#"{"scim.subject": {}}"#, "/settled/scim.subject"),
+            (
+                r#"{"scim.subject": {"replaces": "a", "with": "b"}}"#,
+                "/settled/scim.subject/with",
+            ),
+            (
+                r#"{"scim.subject": {"replaces": 1}}"#,
+                "/settled/scim.subject/replaces",
+            ),
+        ] {
+            assert_eq!(refused(&text(settled), &SETTLED).0, pointer, "{settled}");
+        }
+        let proved = Declaration {
+            settled: &[],
+            people: &[crate::declaration::People {
+                machine: "phone",
+                login_ms: 1,
+                proof: crate::declaration::PersonProof::Accepted,
+            }],
+            ..SETTLED
+        };
+        assert_eq!(
+            proved.settles().into_iter().collect::<Vec<_>>(),
+            ["identity.issuer", "identity.subject"]
+        );
     }
 
     /// The keys a document names: a trust set's signers in their order, and each secret key by

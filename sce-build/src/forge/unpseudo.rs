@@ -4991,7 +4991,7 @@ fn split_top_level_commas(text: &str) -> Vec<&str> {
     parts
 }
 
-/// `data <id>[: <type>] [sce-type <t>] [capacity <n>] [direction <d>] [from deployment] [src <s>] [= <expr>] [content <c>]`,
+/// `data <id>[: <type>] [sce-type <t>] [capacity <n>] [direction <d>] [from deployment] [settled <name>] [src <s>] [= <expr>] [content <c>]`,
 /// and for a record variable one nested `<field> = <expr>` line per field —
 /// the lines an algorithm's record local nests.
 fn parse_variable(
@@ -5035,6 +5035,7 @@ fn parse_variable(
         direction: None,
         input_range: None,
         from_deployment: false,
+        settled: None,
         from_journal: false,
         from_open: false,
         open_range: None,
@@ -5149,6 +5150,13 @@ fn parse_variable(
                 })
             }
         }
+        tail = more;
+    }
+    // docs/adr/0116, the amendment of 2026-12-27: the name a server's store
+    // holds the value under.
+    if let Some(after) = tail.strip_prefix("settled ") {
+        let (name, more) = after.split_once(' ').unwrap_or((after, ""));
+        v.settled = Some(name.to_string());
         tail = more;
     }
     if let Some(after) = tail.strip_prefix("src ") {

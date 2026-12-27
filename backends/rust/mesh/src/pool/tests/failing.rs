@@ -8,7 +8,8 @@ use sce_rust_session_store::{
     Address, Admission, Appended, AsOf, AsOfCursor, AsOfError, Changelog, Cursor, Ended, Exchange,
     Expiry, Join, Joined, JournalPage, Judging, Membership, Named, Note, Observation, Outbox,
     Owing, PersonKey, Queue, QueueName, QueuePage, QueueStore, Renewal, Revocation, RevokedMember,
-    RowPlace, SealedRow, Stream, Subscribing, Subscription, SubscriptionStore, Terms,
+    RowPlace, SealedRow, Settlement, Settling, Stream, Subscribing, Subscription,
+    SubscriptionStore, Terms,
 };
 
 /// What another thread does while a journal is read.
@@ -225,6 +226,10 @@ impl MembershipStore for HalfDown {
 
     fn credential_entry(&self, credential: &str) -> String {
         self.inner.credential_entry(credential)
+    }
+
+    fn settle(&self, settling: &[Settling<'_>]) -> Result<Settlement, Failure> {
+        self.inner.settle(settling)
     }
 }
 

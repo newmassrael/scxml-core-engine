@@ -36,9 +36,10 @@ use sce_rust_mesh::served::Served;
 use sce_rust_mesh::tls::{authorities, ServerConfig};
 use sce_rust_metrics::openmetrics::OpenMetrics;
 use sce_rust_metrics::Metrics;
-use sce_rust_runtime::json::Value;
+use sce_rust_runtime::json::{self, Value};
 use sce_rust_runtime::saved_state::PersistentPolicy;
 use sce_rust_runtime::StatePolicy;
+use sce_rust_session_store::{Settlement, Settling};
 use sce_rust_tls::default_provider;
 use sha2::{Digest, Sha256};
 use tokio::net::TcpListener;
@@ -48,7 +49,10 @@ use crate::configuration::{
     Configuration, IdentityConfiguration, ListenerConfiguration, SecretSource, KEY_BYTES,
 };
 use crate::credentials;
-use crate::declaration::{Accepts, Declaration, Destination, Destinations, KeyPinning, Listener};
+use crate::declaration::{
+    Accepts, Declaration, Destination, Destinations, KeyPinning, Listener, IDENTITY_ISSUER,
+    IDENTITY_SUBJECT,
+};
 use crate::exchange::{Exchange, Hosts};
 use crate::exit::{self, Refusal};
 use crate::identity::{OpenIdConnect, Settings};
@@ -80,6 +84,17 @@ pub(crate) struct Standing {
     pub(crate) machine: Arc<dyn Serving>,
     pub(crate) pace: Arc<Pace>,
     pub(crate) runs: Arc<Runs>,
+}
+
+/// A value a start brings for the store to hold the server to (docs/adr/0116, the amendment of
+/// 2026-12-27).
+struct Brought {
+    name: &'static str,
+    value: String,
+    /// The machine whose sessions are made under it.
+    machine: &'static str,
+    /// Where the operator stated it, as a refusal says it.
+    stated: String,
 }
 
 /// An address the server takes, and what serves it.
@@ -141,6 +156,8 @@ pub struct Assembly {
     queues: Arc<Queues>,
     /// What judges the proofs of a person, for every address: one server has one identity provider.
     proofs: Option<Arc<dyn IdentityProof>>,
+    /// The values the store is to hold the server to, as the machines were put together.
+    brought: Vec<Brought>,
     pub(crate) calls: Option<SeamCallThreads>,
     pub(crate) standing: Vec<Standing>,
     pub(crate) doors: Vec<Door>,
@@ -195,6 +212,7 @@ impl Assembly {
             queues: Queues::observed(Arc::clone(&metrics)),
             metrics,
             proofs,
+            brought: Vec::new(),
             calls: declared
                 .seam_threads
                 .and_then(NonZeroUsize::new)
@@ -232,25 +250,52 @@ impl Assembly {
     }
 
     /// The values a deployment supplies the machine `machine` (docs/adr/0109, D12), read by
-    /// `read` from the text its build embedded (deploy.yaml's `config:`).
+    /// `read` from the text its build embedded (deploy.yaml's `config:`). Those its document settles
+    /// (`sce:settled`) are what the store is to hold the server to, before it serves.
     pub fn deployment<D, E: Display>(
-        &self,
+        &mut self,
         machine: &str,
         text: &str,
         read: impl FnOnce(&str) -> Result<D, E>,
     ) -> Result<D, Refusal> {
-        read(text).map_err(|refusal| {
+        let unread = |reason: &dyn Display| {
             Refusal::new(
                 exit::CONFIG,
-                format!("the deployment's values of {machine} were not read: {refusal}"),
+                format!("the deployment's values of {machine} were not read: {reason}"),
             )
-        })
+        };
+        let values = read(text).map_err(|refusal| unread(&refusal))?;
+        let settled = self.declared.settled.iter();
+        let mut settled = settled
+            .filter(|settled| settled.machine == machine)
+            .peekable();
+        if settled.peek().is_some() {
+            let given = json::parse(text).map_err(|error| unread(&error))?;
+            for settled in settled {
+                let value = match given.member(settled.value) {
+                    Some(Value::Text(value)) if !value.is_empty() => value.clone(),
+                    _ => {
+                        return Err(unread(&format_args!(
+                            "`/{}` is empty, and the store holds the server to it",
+                            settled.value
+                        )))
+                    }
+                };
+                self.brought.push(Brought {
+                    name: settled.name,
+                    value,
+                    machine: settled.machine,
+                    stated: format!("`{}` of {machine}", settled.value),
+                });
+            }
+        }
+        Ok(values)
     }
 
     /// [`Self::deployment`], from the file `path` (deploy.yaml's `config_file:`), a relative path
     /// taken from the directory of the server's configuration.
     pub fn deployment_file<D, E: Display>(
-        &self,
+        &mut self,
         machine: &str,
         path: &str,
         read: impl FnOnce(&str) -> Result<D, E>,
@@ -429,6 +474,7 @@ impl Assembly {
                     }
                     if let Some((proofs, logins)) = self.people_of(&machine) {
                         server.keep_principals(proofs, logins);
+                        self.settle_identity(machine.name);
                     }
                     if let Some(values) = pool.values() {
                         server.keep_subscriptions(Arc::clone(values), &machine);
@@ -491,6 +537,101 @@ impl Assembly {
             })
             .collect();
         (!logins.is_empty()).then_some((Arc::clone(self.proofs.as_ref()?), logins))
+    }
+
+    /// Have the store hold the server to the provider its persons are proved by and the claim that
+    /// names them: `machine` is one whose sessions they are proved to.
+    fn settle_identity(&mut self, machine: &'static str) {
+        let Some(identity) = &self.configuration.identity else {
+            return;
+        };
+        for (name, value, member) in [
+            (IDENTITY_ISSUER, &identity.issuer, "issuer"),
+            (IDENTITY_SUBJECT, &identity.subject, "subject"),
+        ] {
+            self.brought.push(Brought {
+                name,
+                value: value.clone(),
+                machine,
+                stated: format!("`/identity/{member}` of the configuration"),
+            });
+        }
+    }
+
+    /// Hold the store to what the machines were put together with (docs/adr/0116, the amendment of
+    /// 2026-12-27), all of it or none, before anything is served: a value the store holds another of
+    /// is the operator's to change by saying which it replaces.
+    pub(crate) fn settle(&self) -> Result<(), Refusal> {
+        let mut settled: BTreeMap<&str, (&Brought, Vec<&str>)> = BTreeMap::new();
+        for brought in &self.brought {
+            let (first, machines) = settled
+                .entry(brought.name)
+                .or_insert_with(|| (brought, Vec::new()));
+            if first.value != brought.value {
+                return Err(Refusal::new(
+                    exit::CONFIG,
+                    format!(
+                        "{} is \"{}\" and {} is \"{}\", and the two are one value, `{}`",
+                        first.stated, first.value, brought.stated, brought.value, brought.name
+                    ),
+                ));
+            }
+            if !machines.contains(&brought.machine) {
+                machines.push(brought.machine);
+            }
+        }
+        if settled.is_empty() {
+            return Ok(());
+        }
+        let settling: Vec<Settling<'_>> = settled
+            .iter()
+            .map(|(name, (brought, machines))| Settling {
+                name,
+                value: &brought.value,
+                machines,
+                replaces: self.configuration.settled.get(*name).map(String::as_str),
+            })
+            .collect();
+        let settlement = self.stores.of("").settle(&settling).map_err(|failure| {
+            Refusal::new(
+                exit::IO_ERROR,
+                format!("the store was not held to the values of its deployment: {failure}"),
+            )
+        })?;
+        match settlement {
+            Settlement::Kept { ended } if ended.is_empty() => Ok(()),
+            Settlement::Kept { ended } => {
+                note(
+                    Level::Info,
+                    &format_args!(
+                        "{}: a value of the store was replaced, and {} instances act for their \
+                         persons no more: each signs in again",
+                        self.declared.name,
+                        ended.len()
+                    ),
+                );
+                Ok(())
+            }
+            Settlement::Refused { name, held } => {
+                let stated = settled
+                    .get(name.as_str())
+                    .map_or_else(String::new, |(brought, _)| {
+                        format!("{} is \"{}\"", brought.stated, brought.value)
+                    });
+                Err(Refusal::new(
+                    exit::CONFIG,
+                    format!(
+                        "{stated}, and what the store holds was made under \"{held}\": `{name}` is \
+                         settled by the first server that opens a store. If this start's value is a \
+                         mistake, state \"{held}\" again, and nothing is lost. If it is to change \
+                         for good, state `\"settled\": {{\"{name}\": {{\"replaces\": {}}}}}` beside \
+                         it in the configuration: every instance that acts for a person ends, and \
+                         each of them signs in again (docs/SCE_SERVER_DEPLOY.md, section 2.7)",
+                        json::quote(&held)
+                    ),
+                ))
+            }
+        }
     }
 
     /// What the configuration states of the address `listen`.
@@ -861,7 +1002,10 @@ fn network(block: &str) -> Option<IpNetwork> {
 mod tests {
     use super::*;
     use sce_rust_host_features::destination::Scheme;
-    use sce_rust_session_store::MemoryCredentials;
+    use sce_rust_session_store::{MemoryCredentials, SessionStore, SqliteStore, Write};
+
+    use crate::declaration::SettledValue;
+    use crate::testing::Scratch;
 
     /// Red if a registered key is written over the pin a client already proves itself by.
     #[test]
@@ -953,6 +1097,122 @@ mod tests {
             assert!(refused.text().contains(says), "{says}: {refused}");
         }
         std::fs::remove_dir_all(directory).expect("the scratch directory");
+    }
+
+    /// A server of one machine that keeps a directory, whose document settles the issuer of its
+    /// persons.
+    const DIRECTORY: Declaration = Declaration {
+        name: "desk",
+        lease_ttl_ms: 1_500,
+        renew_every_ms: 500,
+        sealed: false,
+        keyring: false,
+        stop_within_ms: 5_000,
+        read_every_ms: None,
+        listeners: &[],
+        people: &[],
+        settled: &[SettledValue {
+            name: IDENTITY_ISSUER,
+            machine: "provider",
+            value: "issuer",
+        }],
+        destinations: None,
+        exchanges: None,
+        credentials: &[],
+        audit: &[],
+        keys: false,
+        seams: &[],
+        seam_threads: None,
+    };
+
+    /// The server over the store of `scratch`, once the values `given` were read, with `settled` in
+    /// its configuration.
+    fn brought(scratch: &Scratch, settled: &str, given: &str) -> Result<Assembly, Refusal> {
+        static DECLARED: Declaration = DIRECTORY;
+        let text = format!(r#"{{"owner": "a", "store": "s.db", "settled": {settled}}}"#);
+        let configuration = Configuration::read(&text, scratch.directory(), &DECLARED)
+            .unwrap_or_else(|error| panic!("{error}"));
+        let mut assembly = Assembly::open(&DECLARED, configuration, scratch.directory())?;
+        assembly.deployment("provider", given, |_| Ok::<(), String>(()))?;
+        Ok(assembly)
+    }
+
+    /// Keep a session of the machine in the store of `scratch`.
+    fn serve_once(scratch: &Scratch) {
+        let store = SqliteStore::open(scratch.path("s.db"))
+            .expect("the store")
+            .of_machine("provider");
+        let lease = store.acquire("k", "a", 60_000, 0).expect("a lease");
+        store
+            .write("k", &Write::put(b"kept", None, 0, lease.fence))
+            .expect("a session");
+    }
+
+    /// docs/adr/0116, the amendment of 2026-12-27: the store holds every later start to the values
+    /// its machines' documents settle, and an operator changes one by the one it replaces. Red if a
+    /// server serves over a store made under another value, if the refusal leaves out either value or
+    /// what to write, or if the same configuration is refused once the change is made.
+    #[test]
+    fn a_store_holds_a_server_to_the_values_its_documents_settle() {
+        let scratch = Scratch::new("settled");
+        let of = |issuer: &str| format!(r#"{{"address": "a", "issuer": "{issuer}"}}"#);
+        let start = |settled: &str, given: &str| brought(&scratch, settled, given)?.settle();
+        start("{}", &of("https://id.example/a")).expect("the first start");
+        start("{}", &of("https://id.example/typo")).expect("nothing was made under it");
+        start("{}", &of("https://id.example/a")).expect("nothing was made under it");
+        serve_once(&scratch);
+        start("{}", &of("https://id.example/a")).expect("the value the store holds");
+        let refused = start("{}", &of("https://id.example/b")).expect_err("another value");
+        assert_eq!(refused.status(), exit::CONFIG);
+        for says in [
+            "`issuer` of provider is \"https://id.example/b\"",
+            "under \"https://id.example/a\"",
+            "state \"https://id.example/a\" again",
+            r#""settled": {"identity.issuer": {"replaces": "https://id.example/a"}}"#,
+            "every instance that acts for a person ends",
+        ] {
+            assert!(refused.text().contains(says), "{says}: {refused}");
+        }
+        let replacing = r#"{"identity.issuer": {"replaces": "https://id.example/a"}}"#;
+        start(replacing, &of("https://id.example/b")).expect("a change on purpose");
+        start(replacing, &of("https://id.example/b")).expect("the same configuration again");
+        let refused = start("{}", &of("")).expect_err("no value");
+        assert_eq!(refused.status(), exit::CONFIG);
+        assert!(refused.text().contains("`/issuer` is empty"), "{refused}");
+    }
+
+    /// The issuer a server judges proofs by and the one its directory is of are one. Red if a server
+    /// starts with two, which ends nobody the directory says is gone and says nothing of it.
+    #[test]
+    fn a_server_whose_proofs_and_directory_name_two_issuers_is_refused() {
+        let scratch = Scratch::new("two-issuers");
+        let given = r#"{"address": "a", "issuer": "https://id.example/a"}"#;
+        let mut assembly = brought(&scratch, "{}", given).expect("a server");
+        let mut proves = |issuer: &str| {
+            assembly.brought.truncate(1);
+            assembly.configuration.identity = Some(IdentityConfiguration {
+                issuer: issuer.to_string(),
+                client_id: "desk".to_string(),
+                client_secret: SecretSource::Variable("NONE".to_string()),
+                redirect: "https://desk.example/in".to_string(),
+                max_age_s: 1,
+                person_ttl_ms: 1,
+                subject: "sub".to_string(),
+                authorities: None,
+                reaching: Vec::new(),
+            });
+            assembly.settle_identity("rooms");
+            assembly.settle()
+        };
+        let refused = proves("https://id.example/b").expect_err("two issuers");
+        assert_eq!(refused.status(), exit::CONFIG);
+        for says in [
+            "`issuer` of provider",
+            "`/identity/issuer` of the configuration",
+        ] {
+            assert!(refused.text().contains(says), "{says}: {refused}");
+        }
+        proves("https://id.example/a").expect("one issuer");
     }
 
     #[test]

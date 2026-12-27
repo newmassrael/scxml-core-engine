@@ -34,6 +34,8 @@ use crate::outbox::{
 };
 use crate::queue::{Enqueue, Queue, QueueEntry, QueueName, QueuePage, QueueStore, Queued};
 use crate::rules::{self, Holding};
+use crate::settled::rules::{self as settled_rules, Held as HeldValue, Settled};
+use crate::settled::{Settlement, Settling};
 use crate::subscriptions::rules as subscription_rules;
 use crate::subscriptions::{Named, Subscribing, Subscription, SubscriptionStore};
 use crate::tables::{
@@ -225,6 +227,9 @@ struct Records {
     /// (module [`crate::membership`]), by the member's name.
     members: BTreeMap<String, Member>,
     offers: BTreeMap<String, Offer>,
+    /// The values of the deployment the store holds its servers to (module [`crate::settled`]), by
+    /// their names.
+    settled: BTreeMap<String, HeldValue>,
     /// The live subscriptions of members (module [`crate::subscriptions`]) by their incarnation
     /// and number, and the highest number each incarnation made.
     subscriptions: BTreeMap<(u64, u64), Subscription>,
@@ -513,6 +518,24 @@ impl Records {
             incarnation,
             undelivered,
         }
+    }
+
+    /// Whether anything was made under `settling` or the value `held` under its name: a session or
+    /// an entry of the journal of a machine either is settled for, or a member that acts for a
+    /// person.
+    fn relies_on(&self, held: Option<&HeldValue>, settling: &Settling<'_>) -> bool {
+        let of = |machine: &str| {
+            settling.machines.contains(&machine)
+                || held.is_some_and(|held| held.machines.contains(machine))
+        };
+        self.members
+            .values()
+            .any(|member| member.delegation.is_some())
+            || self.sessions.keys().any(|(machine, _)| of(machine))
+            || self.journal_streams.iter().any(|(stream, _)| match stream {
+                StreamName::Session { machine, .. } => of(machine),
+                StreamName::Observed { .. } => false,
+            })
     }
 
     /// What [`SessionStore::write`] does to the session of `machine` that `key` names, on these
@@ -1913,6 +1936,54 @@ impl MembershipStore for MemoryStore {
 
     fn credential_entry(&self, credential: &str) -> String {
         credential.to_string()
+    }
+
+    fn settle(&self, settling: &[Settling<'_>]) -> Result<Settlement, Failure> {
+        let mut records = self.records();
+        let mut replaced = false;
+        for settling in settling {
+            let held = records.settled.get(settling.name);
+            let relied_on = records.relies_on(held, settling);
+            match settled_rules::settle(held, settling, relied_on) {
+                Settled::Keep => {}
+                Settled::Replace => replaced = true,
+                Settled::Refuse { held } => {
+                    return Ok(Settlement::Refused {
+                        name: settling.name.to_string(),
+                        held,
+                    })
+                }
+            }
+        }
+        for settling in settling {
+            let held = records
+                .settled
+                .entry(settling.name.to_string())
+                .or_insert_with(|| HeldValue {
+                    value: String::new(),
+                    machines: BTreeSet::new(),
+                });
+            held.value = settling.value.to_string();
+            held.machines.extend(
+                settling
+                    .machines
+                    .iter()
+                    .map(|machine| (*machine).to_string()),
+            );
+        }
+        let mut ended = Vec::new();
+        if replaced {
+            for (name, held) in &mut records.members {
+                if let Some(revoked) = judge::proved_under_another(held) {
+                    *held = revoked;
+                    ended.push(RevokedMember {
+                        member: name.clone(),
+                        incarnation: held.incarnation,
+                    });
+                }
+            }
+        }
+        Ok(Settlement::Kept { ended })
     }
 }
 

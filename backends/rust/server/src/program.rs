@@ -67,6 +67,7 @@ fn served(
     let (configuration, directory) = configured(&path, declared)?;
     let mut assembly = Assembly::open(declared, configuration, &directory)?;
     assemble(&mut assembly)?;
+    assembly.settle()?;
     serve(assembly)
 }
 

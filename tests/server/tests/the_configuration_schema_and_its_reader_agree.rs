@@ -47,8 +47,18 @@ macro_rules! servers {
 
 /// A server for each thing a declaration may ask of a configuration beside another: an address
 /// alone, a seam's world, the credential its requests present, the tokens of an API, the keys its
-/// documents name, the identity provider it is proved persons by, and all the rest at once.
-const SERVERS: [Server; 7] = servers![ledger, outside, pulling, register, upgrade_2, club, whole];
+/// documents name, the identity provider it is proved persons by, the values its store holds it to,
+/// and all the rest at once.
+const SERVERS: [Server; 8] = servers![
+    ledger,
+    outside,
+    pulling,
+    register,
+    upgrade_2,
+    club,
+    provisioning,
+    whole
+];
 
 /// A configuration that states everything `declared` lets one state.
 fn whole(declared: &Declaration) -> Value {
@@ -134,6 +144,14 @@ fn whole(declared: &Declaration) -> Value {
             "authorities": "ca.pem",
             "reaching": ["10.0.0.0/8"],
         });
+    }
+    let settled: Map<String, Value> = declared
+        .settles()
+        .into_iter()
+        .map(|name| (name.to_string(), json!({ "replaces": "a" })))
+        .collect();
+    if !settled.is_empty() {
+        configuration["settled"] = Value::Object(settled);
     }
     if !declared.seams.is_empty() {
         let seams: Map<String, Value> = declared

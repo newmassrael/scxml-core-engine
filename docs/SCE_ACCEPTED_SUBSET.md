@@ -9707,7 +9707,16 @@ declaration takes no `expr`, no `<sce:set>` and no in-line content, since the do
 gives it no initial value, and no `sce:direction="out"`, since it is the host's input
 and not the machine's output; a test component, which the test system starts with the
 suite's module parameters, declares none (`scxml/static-datamodel-rule` for each).
-Under any other data model the attribute is read by nothing and refused as unread. The
+Under any other data model the attribute is read by nothing and refused as unread.
+`sce:settled="<name>"` beside it (docs/adr/0116, the amendment of 2026-12-27) says that
+what the machine keeps is of this value: the store of a generated server holds every
+later start to the one its first start brought, under that name (docs/SCE_SERVER_DEPLOY.md,
+section 2.7). The name is words of `a-z`, `0-9` and `_` that begin with a letter, parted
+by dots, and two machines of one store that settle one name hold one value; the value is
+a text or a variant of an enum, which a store compares and a refusal says
+(`scxml/static-datamodel-rule` for either). It is refused as unread on a value the
+deployment does not give. It changes nothing of the machine, so a program that is
+written by hand holds its store to the value itself (`MembershipStore::settle`). The
 machine reads the value, in a guard, an expression and an initial value of a variable
 declared after it, and never writes it: an `<assign>`, an `<sce:append>`, an
 `<sce:clear>`, an `<sce:render>` or an `<sce:lift>` whose place is the value or inside

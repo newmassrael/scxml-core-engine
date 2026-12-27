@@ -4356,6 +4356,11 @@ fn render_variable_body(v: &crate::model::Variable, out: &mut Out<'_>) {
     if v.from_deployment {
         line.push_str(" from deployment");
     }
+    // docs/adr/0116, the amendment of 2026-12-27: the name a server's store
+    // holds the value under.
+    if let Some(name) = &v.settled {
+        let _ = write!(line, " settled {name}");
+    }
     // docs/adr/0114, D1: a value held to the journal's facts, which keeps its
     // `= <expr>`.
     if v.from_journal {

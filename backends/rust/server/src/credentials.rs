@@ -212,6 +212,7 @@ mod tests {
             read_every_ms: None,
             listeners: &[],
             people: &[],
+            settled: &[],
             destinations: None,
             exchanges: None,
             credentials,

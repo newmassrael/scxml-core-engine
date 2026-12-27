@@ -78,6 +78,15 @@ pub static DECLARED: Declaration = Declaration {
         },
 {%- endfor %}
     ],
+    settled: &[
+{%- for value in settled %}
+        sce_rust_server::declaration::SettledValue {
+            name: "{{ value.name | escape_rust }}",
+            machine: "{{ value.machine | escape_rust }}",
+            value: "{{ value.value | escape_rust }}",
+        },
+{%- endfor %}
+    ],
 {%- if public_internet %}
     destinations: Some(sce_rust_server::declaration::Destinations::PublicInternet),
 {%- elif destinations is none %}

@@ -100,11 +100,13 @@
   <datamodel>
     <!-- What the deployment says (`config:`): the address a client reaches
          the endpoint by, up to and without a slash at its end, the issuer the
-         persons are of, and the attributes that name a person and a group. -->
+         persons are of, and the attributes that name a person and a group. What
+         the endpoint has taken in is of the last three, so the store holds a
+         server to the ones it was begun with (`sce:settled`). -->
     <data id="address" sce:type="string[scim_address=512]" sce:from="deployment"/>
-    <data id="issuer" sce:type="string[directory_issuer=1024]" sce:from="deployment"/>
-    <data id="subject" sce:type="enum:scim_subject" sce:from="deployment"/>
-    <data id="group_key" sce:type="enum:scim_group_key" sce:from="deployment"/>
+    <data id="issuer" sce:type="string[directory_issuer=1024]" sce:from="deployment" sce:settled="identity.issuer"/>
+    <data id="subject" sce:type="enum:scim_subject" sce:from="deployment" sce:settled="scim.subject"/>
+    <data id="group_key" sce:type="enum:scim_group_key" sce:from="deployment" sce:settled="scim.group_key"/>
 
     <!-- What the endpoint has taken in, each by its id and in the order of
          the ids: the accounts, the groups and who is a member of which. -->

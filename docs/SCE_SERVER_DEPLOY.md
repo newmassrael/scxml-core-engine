@@ -633,6 +633,7 @@ program reads it once at its start, from the JSON file its one argument names:
 | `key_encryption_key` | the server holds a key ring: its store is sealed, a binding names `sign`, or a machine makes, imports, derives, exports or retires a key, issues an access token, sends a request by `sce-host-http-exchange` or by the world of a seam (`exchanges: true`), or appends to the audit log | where the key is kept |
 | `listeners.<listen>` | for each address of the bindings, by its `listen` | `address`, taken in its place; `certificate`, `chain` and `key`; under `mtls`, `client_authorities` and `certificates`, the SHA-256 thumbprint each client's certificate has; under `key_pins: registered`, `registered_keys`, each client's Ed25519 public key; and the settings of section 2.1. For an address of `http_api`, `tokens` beside `address` and `certificate`: where each token its client is taken with is kept, at least one; and `max_requests`, the most requests in flight at once, with the settings of section 2.1 that bound connections and time |
 | `identity` | a machine of the server is proved the person an instance acts for (section 2.5) | the identity provider, below |
+| `settled` | as wished, where the store holds the server to a value | each value changed for good, by its name, and the one it `replaces`, below |
 | `metrics.address` | as wished | where the metrics and the health checks are read (section 10) |
 | `keys` | as wished, when a binding names `sign` or a machine signs, verifies, seals, opens, tags or derives | the keys the documents name by id: `signing`, `symmetric` and `mac`, each where a secret is kept, and `trust`, each set a list of `id` and `public_key` |
 | `credentials.<name>` | for each credential of the deployment | `secret`, and for `oauth2-refresh` `refresh_token`: where each is kept |
@@ -676,6 +677,26 @@ program reads it once at its start, from the JSON file its one argument names:
     do is said on the server's standard error, once a minute at most, and counted (section 10.3).
   - A page reads where to send the person, and with what, from `GET <base_path>/sce-mesh/login/<machine>` (SCE_MESH.md
     section 22.4).
+- **Some values are settled by the first start** (ADR 0116, the amendment of 2026-12-27): what the store keeps is of
+  them, so a later start that brings another is refused with the status 78, which says both and the two ways out: the old
+  value again, or the new one for good. They are the `issuer` and
+  the `subject` of `identity`, by the names `identity.issuer` and `identity.subject`, and each value of a machine's
+  `config:` whose document names it with `sce:settled` (docs/SCE_ACCEPTED_SUBSET.md section 2.15). The issuer of an
+  endpoint for provisioning is `identity.issuer` too (section 2.8), so proofs and directory cannot be of two issuers.
+  - Until something was made under a value, a session, an entry of a journal or an instance that acts for a person, the
+    server it was settled for changes it by bringing another: a mistyped one is corrected and no more.
+  - From then on an operator changes it on purpose, by the old value:
+
+    ```json
+    "settled": { "identity.issuer": { "replaces": "https://login.example/tenant" } }
+    ```
+
+    The start that finds the old value in the store ends every instance that acts for a person, each of whom signs in
+    again, and keeps the new one. The same file is taken by every start after it. What the sessions and the journal of
+    the store hold is left as it is: whether a document's state may go on under another value is the document's to say,
+    and an endpoint's may not (section 2.8).
+  - A store that servers of two deployments share holds both to one value by one name. A value is judged as a server
+    starts, so stop every server of the store before a change: one that runs goes on with the value it started with.
 - **What it may hold is closed.** The schema and the program follow one declaration: a member it asks for and the file
   leaves out is refused, and so is one nobody reads, by its JSON pointer. Check a file against
   `<server>.config.schema.json` before a start.
@@ -745,8 +766,11 @@ the client is changed over. Both forms of a patch are read, so a client needs no
 - The attribute chosen is unique, as `userName` is: two accounts of one subject would be one person, so the second is
   refused `409`. An account without the attribute is an account of no subject, and the fact says none.
 - **`subject`, `group_key` and `issuer` are chosen once.** What a stream has said is not said again when a choice
-  changes, and the endpoint compares a change with what the present choice reads. A deployment that chooses otherwise
-  later starts an endpoint of an empty store and a new stream, and has the client write everything anew.
+  changes, and the endpoint compares a change with what the present choice reads. So the store holds a server to the
+  three (section 2.7, by the names `scim.subject`, `scim.group_key` and `identity.issuer`), and refuses a start that
+  brings another. A deployment that chooses otherwise later starts an endpoint of an empty store and a new stream, and
+  has the client write everything anew: `replaces` would leave the accounts kept under the identifiers of the choice
+  before.
 
 **What the program of the consumer reads** is the stream, and nothing of SCIM. Each entry is one fact, in the write
 that keeps the endpoint's own state, so a client that has an answer has what it says:
@@ -866,8 +890,8 @@ with `SqliteStore::open(path)`, which makes the file when it is not there.
 - **Many saves and many leases at a stop** (ADR 0248, D6). `Pool::stop` saves up to 250 sessions in one transaction and
   gives their leases back in the next (`SessionStore::release_many`), each lease judged alone. Section 4.1 says when it
   ends.
-- **Its layout.** The database's `user_version` names the layout, `26` today. A file of layout `1` to `25` is brought to
-  `26` when it is opened, in one transaction, its sessions, leases, keys, credentials, outboxes, values, audit log,
+- **Its layout.** The database's `user_version` names the layout, `27` today. A file of layout `1` to `26` is brought to
+  `27` when it is opened, in one transaction, its sessions, leases, keys, credentials, outboxes, values, audit log,
   journal and members kept; layout 12 keeps a session by its machine and its key (ADR 0114, D2), and the sessions of an
   earlier file are the one machine's the empty name stands for, which `SqliteStore::open` gives a handle of; layout 13
   keeps who each fact of the journal was said for (ADR 0116, D7), and an entry of an earlier file was said for nobody;
@@ -890,9 +914,11 @@ with `SqliteStore::open(path)`, which makes the file when it is not there.
   layout 25 keeps what a sealing store kept beside a published value's row and beside a subscription (ADR 0109, D8), and
   a row and a subscription of an earlier file have nothing beside them;
   layout 26 counts the proofs of a person judged for an offer in the offer's row (ADR 0116, the amendment of
-  2026-12-27), and none is counted for an offer of an earlier file.
+  2026-12-27), and none is counted for an offer of an earlier file;
+  layout 27 keeps the values of the deployment the store holds its servers to (the same amendment), and an earlier file
+  holds none, so the first start over it keeps its own.
   A file of a layout this build does not know, or one that holds tables the store did not make, is refused. A later
-  build that changes the layout makes a rollback to an earlier build refuse the file: a build before layout 26 refuses
+  build that changes the layout makes a rollback to an earlier build refuse the file: a build before layout 27 refuses
   a file this one opened.
 - **The tables of a session** (ADR 0249, D3, D4 and D6). A session may keep a table, a `map` or a `set` its document
   declares, by its rows beside its state, so that a write costs what it moved and not what the session holds. What a
@@ -1013,6 +1039,7 @@ value; a column the last column does not name is kept in the clear, since the st
 | 24, the tables a session keeps by their rows (ADR 0249, D6) | `session_tables` (`number`, `machine`, `session`, `name`, `standing`, `fence`), the number a table of a session is given by the write that puts it whole, never given again; `standing` 0 where the session finds the table by it, 1 while rows are staged under it and 2 once nobody has them and they are to be deleted, and `fence` that of the lease it was given under; `session_rows` (`number`, `key`, `place`, `value`), the rows of a table by its number, each an entry's key, its place in the table's order and its value; none for an earlier file | `session` and `key` entries, `value` a record; `machine`, a table's `name` and `place` in the clear; the rows are bound to the session's record (`docs/SCE_SEALED_RECORD.md` section 5) |
 | 25, what seals a published value's row and a subscription (ADR 0109, D8) | `value_rows` gains `sealed_key` and `sealed`, what the write that keeps a row gives beside its key, which a removal's marker keeps, and beside its bytes, which end with them; `subscriptions` gains `sealed`, what the subscriber's write gives beside the names; empty in a store left clear and for a row of an earlier file | each a record: of the row's key, of its bytes and its blobs' addresses, and of a subscription's names, bound to the row or the subscription |
 | 26, the proofs judged for an offer (ADR 0116, the amendment of 2026-12-27) | `member_offers` gains `judged`: how many proofs of a person were judged for the offer, counted before each is; 0 in a row of an earlier file | none: a number |
+| 27, the values of the deployment that are settled (ADR 0116, the amendment of 2026-12-27) | `settled_values` (`name`, `value`), a value of the deployment the store holds every server to by the name it is settled under, and `settled_machines` (`name`, `machine`), each machine whose sessions are made under it, as its sessions and as its stream of the journal are kept | none: the deployment's own values, which name no person, and the names of its machines |
 
 Every moment is milliseconds since the Unix epoch.
 

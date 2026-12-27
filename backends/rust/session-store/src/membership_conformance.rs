@@ -45,6 +45,16 @@
 //! * [`a_batch_judges_each_write_by_its_own_incarnations`]: a batch keeps each write whose
 //!   incarnations stand and refuses each other alone.
 //!
+//! The values of a deployment the store holds its servers to (ADR 0116, the amendment of
+//! 2026-12-27; module [`settled`](crate::settled)):
+//!
+//! * [`a_settled_value_is_changed_by_its_own_before_it_is_used_and_by_name_after`]: the first start
+//!   keeps its values, all or none; another value is refused to every handle, and to its own server
+//!   once something was made under it, unless it names the one it replaces, which ends whoever acts
+//!   for a person and nobody else.
+//! * [`a_settled_value_holds_while_a_fact_was_said_under_it`], for a store that keeps a journal: an
+//!   entry of a session that is gone is enough to refuse another value.
+//!
 //! The person an incarnation acts for (ADR 0116, D1 and D6), held to docs/formal/Principals.tla,
 //! each function named by the configuration of that model that takes its part out:
 //!
@@ -83,12 +93,14 @@
 //! [`Write::under`]: crate::Write::under
 
 use crate::batch::{Batched, Decided};
+use crate::journal::{Fact, FactData, Journal};
 use crate::membership::{
     Admission, Delegation, Ended, Exchange, Holder, Join, Joined, Joining, Judging, Member,
     Membership, MembershipStore, Offer, Offered, Person, PersonKey, Renewal, Revocation,
     RevokedMember, Terms, Under,
 };
 use crate::outbox::{Append, Appended, Expired, OutboxEntry, Write, Written};
+use crate::settled::{Settlement, Settling};
 use crate::{AcquireError, Conflict, Lease, SessionStore, WriteError};
 
 /// What gives the functions of this module their store.
@@ -1929,4 +1941,161 @@ pub fn a_member_acts_for_a_person_where_a_proof_is_required(harness: &impl Membe
         asks(PHONE, waiting.incarnation, 500),
         Admission::Current { mark: 5 }
     );
+}
+
+/// The name and the two values of the functions that settle one.
+const NAME: &str = "identity.issuer";
+const FIRST: &str = "https://id.example/a";
+const SECOND: &str = "https://id.example/b";
+
+fn settle(
+    store: &impl MembershipStore,
+    value: &str,
+    machines: &[&str],
+    replaces: Option<&str>,
+) -> Settlement {
+    store
+        .settle(&[Settling {
+            name: NAME,
+            value,
+            machines,
+            replaces,
+        }])
+        .expect("a start is judged")
+}
+
+fn kept() -> Settlement {
+    Settlement::Kept { ended: Vec::new() }
+}
+
+fn refused(held: &str) -> Settlement {
+    Settlement::Refused {
+        name: NAME.to_string(),
+        held: held.to_string(),
+    }
+}
+
+/// ADR 0116, the amendment of 2026-12-27: a value of the deployment that is settled. Red if a
+/// server that says another is taken, if a refused start leaves one of its values behind, if a
+/// mistyped value nothing was made under cannot be corrected, or if a value replaced on purpose
+/// leaves somebody acting for a person who was proved under the one before.
+pub fn a_settled_value_is_changed_by_its_own_before_it_is_used_and_by_name_after(
+    harness: &impl MembershipHarness,
+) {
+    let store = harness.handle();
+    let other = harness.handle();
+    let machine = store.machine().to_string();
+    let own: &[&str] = &[&machine];
+    let desk: &[&str] = &["desk"];
+
+    assert_eq!(settle(&store, FIRST, own, None), kept());
+    assert_eq!(settle(&other, SECOND, desk, None), refused(FIRST));
+    // Nothing was made under it: the server it was settled for says another, and back.
+    assert_eq!(settle(&other, SECOND, own, None), kept());
+    assert_eq!(settle(&store, FIRST, own, None), kept());
+    // Settled for another server too, it is no longer one server's to change unsaid.
+    assert_eq!(settle(&other, FIRST, desk, None), kept());
+    assert_eq!(settle(&store, SECOND, own, None), refused(FIRST));
+
+    // All of a start is kept, or none: the name it brought first is free yet.
+    let subject = |value| Settling {
+        name: "identity.subject",
+        value,
+        machines: desk,
+        replaces: None,
+    };
+    let another = Settling {
+        name: NAME,
+        value: SECOND,
+        machines: desk,
+        replaces: None,
+    };
+    assert_eq!(
+        store
+            .settle(&[subject("oid"), another])
+            .expect("a start is judged"),
+        refused(FIRST)
+    );
+    assert_eq!(
+        store.settle(&[subject("sub")]).expect("a start is judged"),
+        kept()
+    );
+
+    let both: &[&str] = &[&machine, "desk"];
+    let nobodys = joined(&store, PHONE, "n1", 100);
+    assert_eq!(
+        settle(&store, SECOND, both, None),
+        kept(),
+        "a member that acts for nobody was proved under nothing"
+    );
+    let proved = joined_as(&store, OTHER, "n1", &delegation("alice", 9_000), 100);
+    assert_eq!(settle(&other, FIRST, both, None), refused(SECOND));
+    assert_eq!(settle(&other, FIRST, both, Some(FIRST)), refused(SECOND));
+    let replaced = settle(&other, FIRST, both, Some(SECOND));
+    assert_eq!(
+        replaced,
+        Settlement::Kept {
+            ended: vec![revoked(&store, OTHER, proved)]
+        }
+    );
+    assert_eq!(
+        store.end_expired(0, 10).expect("a sweep"),
+        [ended(&store, OTHER, proved)],
+        "the next sweep finds who was ended, and tells the sessions that bind them"
+    );
+    assert_eq!(
+        held(&store, PHONE).member.map(|member| member.incarnation),
+        Some(nobodys)
+    );
+    // The same start again changes nothing, and neither does it end whoever came since.
+    joined_as(&store, OTHER, "n2", &delegation("alice", 9_000), 200);
+    assert_eq!(settle(&store, FIRST, both, Some(SECOND)), kept());
+    assert!(held(&other, OTHER).member.is_some());
+    store
+        .end_revoked(Revocation::Instance(OTHER))
+        .expect("a revocation");
+
+    // A session is made under it as well.
+    let lease = granted(store.acquire("room", "a", 60_000, 0));
+    store
+        .write("room", &Write::put(b"one", None, 0, lease.fence))
+        .expect("a session's first write");
+    assert_eq!(settle(&store, SECOND, both, None), refused(FIRST));
+    assert_eq!(settle(&store, SECOND, both, Some(FIRST)), kept());
+}
+
+/// ADR 0116, the amendment of 2026-12-27: what a session said stays under the value it was said
+/// under when the session is gone. Red if the journal is not asked, or asked by another name than
+/// the one its entries are kept under.
+pub fn a_settled_value_holds_while_a_fact_was_said_under_it(harness: &impl MembershipHarness) {
+    let store = harness.handle();
+    let machine = store.machine().to_string();
+    let own: &[&str] = &[&machine];
+    assert_eq!(settle(&store, FIRST, own, None), kept());
+    let lease = granted(store.acquire("room", "a", 60_000, 0));
+    let said = [Fact {
+        schema: "said",
+        revision: 1,
+        data: FactData::Bytes(b"one"),
+        valid_ms: None,
+        actor: None,
+        read: &[],
+    }];
+    let written = store
+        .write(
+            "room",
+            &Write {
+                journal: Some(Journal {
+                    machine: &machine,
+                    facts: &said,
+                }),
+                ..Write::put(b"one", None, 0, lease.fence)
+            },
+        )
+        .expect("a write that says a fact");
+    store
+        .write("room", &Write::delete(written.version, lease.fence))
+        .expect("the session is removed");
+    assert_eq!(settle(&store, SECOND, own, None), refused(FIRST));
+    assert_eq!(settle(&store, SECOND, own, Some(FIRST)), kept());
 }

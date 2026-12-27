@@ -1059,6 +1059,56 @@ fn open_value_range(
     }
 }
 
+/// docs/adr/0116, the amendment of 2026-12-27: the name `data` settles the value
+/// of its deployment under (`sce:settled`), where it has one. A store keeps the
+/// value by the name and compares it with the next start's, so the name is
+/// words of lower case parted by dots and the value a text or a variant of an
+/// enum. Whatever else is written there is a rule of the declaration,
+/// `scxml/static-datamodel-rule`, placed on the attribute; and on a `<data>` the
+/// deployment gives no value to, the attribute is read by nothing and refused as
+/// unread.
+fn settled_name(
+    data: &roxmltree::Node,
+    value_type: Option<&crate::forge::model::AlgorithmValueType>,
+    datamodel: Datamodel,
+    source_name: &str,
+) -> Result<Option<String>, crate::forge::error::Located<crate::forge::error::ForgeError>> {
+    use crate::forge::model::{AlgorithmValueType, SceType};
+
+    let Some(written) = crate::sce_attr::read(data, "settled") else {
+        return Ok(None);
+    };
+    let word = |word: &str| {
+        word.starts_with(|c: char| c.is_ascii_lowercase())
+            && word
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+    };
+    let rule = if !written.split('.').all(word) {
+        "sce:settled is the name a server's store keeps the value under, words of a-z, 0-9 and _ \
+         that begin with a letter, parted by dots (`identity.issuer`)"
+    } else if !matches!(
+        value_type,
+        Some(AlgorithmValueType::Text { .. } | AlgorithmValueType::Scalar(SceType::Enum(_)))
+    ) {
+        "a value is settled by comparing it with the one a store holds and saying both, so its \
+         sce:type is a string or an enum"
+    } else {
+        return Ok(Some(written.to_string()));
+    };
+    Err(crate::forge::parser::located(
+        data,
+        source_name,
+        ScxmlSemanticError::StaticDatamodelRule {
+            construct: format!("sce:settled=\"{written}\""),
+            datamodel: datamodel.as_str().to_string(),
+            rule: rule.to_string(),
+            state: owning_state(data),
+            observed: Some(written.to_string()),
+        },
+    ))
+}
+
 /// docs/adr/0206, D1: each open value among `variables`, as `(id, least, most)`
 /// of its range: what a bound naming it is bound to ([`bind_open_bounds`]).
 fn open_values<'v>(variables: impl IntoIterator<Item = &'v Variable>) -> Vec<(String, u32, u32)> {
@@ -5195,6 +5245,11 @@ impl SCXMLParser {
         let from_deployment = model.datamodel == Datamodel::SceStatic
             && crate::sce_attr::read(data, "from")
                 .is_some_and(|text| text.trim() == crate::model::DEPLOYMENT_SOURCE);
+        let settled = if from_deployment {
+            settled_name(data, value_type.as_ref(), model.datamodel, source_name)?
+        } else {
+            None
+        };
         // docs/adr/0114, D1: held to the journal's facts, judged with the
         // transitions that write it.
         let from_journal = model.datamodel == Datamodel::SceStatic
@@ -5312,6 +5367,7 @@ impl SCXMLParser {
             direction,
             input_range,
             from_deployment,
+            settled,
             from_journal,
             from_open,
             open_range,

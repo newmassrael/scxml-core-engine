@@ -178,6 +178,7 @@ pub mod outbox_conformance;
 pub mod queue;
 pub mod queue_conformance;
 mod rules;
+pub mod settled;
 #[cfg(feature = "sqlite")]
 mod sqlite;
 pub mod subscription_conformance;
@@ -219,6 +220,7 @@ pub use outbox::{
     Append, Appended, Change, Expired, Expiry, NoOutbox, Note, Outbox, OutboxEntry, Write, Written,
 };
 pub use queue::{Enqueue, NoQueue, Queue, QueueEntry, QueueName, QueuePage, QueueStore, Queued};
+pub use settled::{Settlement, Settling};
 #[cfg(feature = "sqlite")]
 pub use sqlite::SqliteStore;
 pub use subscriptions::{Named, Subscribing, Subscription, SubscriptionStore};

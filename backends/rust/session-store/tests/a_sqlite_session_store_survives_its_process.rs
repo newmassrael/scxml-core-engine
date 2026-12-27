@@ -45,12 +45,17 @@ const LAYOUT_1_WITH_A_SESSION: &str = "
 ";
 
 /// The layout this build writes, which a file of an earlier one is brought to when it is opened.
-const LAYOUT: i64 = 26;
+const LAYOUT: i64 = 27;
 
 /// What each layout brought a file to, undone in a file this build made, the latest layout first:
 /// undoing every one after a layout leaves the file as a build of that layout left it
 /// ([`left_by_layout`]). A layout that is not here is undone with the one before it.
-const UNDONE: [(i64, &str); 20] = [
+const UNDONE: [(i64, &str); 21] = [
+    // The values of the deployment that are settled (ADR 0116, the amendment of 2026-12-27).
+    (
+        27,
+        "DROP TABLE settled_machines; DROP TABLE settled_values;",
+    ),
     // The count of the proofs judged for an offer (ADR 0116, the amendment of 2026-12-27).
     (26, "ALTER TABLE member_offers DROP COLUMN judged;"),
     // What a sealing store gives beside a row of a published value and beside the names of a
@@ -1809,7 +1814,8 @@ mod members {
     use rusqlite::Connection;
     use sce_rust_session_store::{
         Admission, Conflict, Delegation, Exchange, Holder, Join, Joined, Joining, Judging,
-        MembershipStore, Person, SessionStore, SqliteStore, Terms, Under, Write, WriteError,
+        MembershipStore, Person, SessionStore, Settlement, Settling, SqliteStore, Terms, Under,
+        Write, WriteError,
     };
 
     use super::{left_by_layout, LAYOUT};
@@ -1847,6 +1853,42 @@ mod members {
         INSERT INTO member_offers (member, incarnation, nonce, expires_ms)
             VALUES ('phone/c3', 8, 'n1', 5000);
     ";
+
+    /// docs/adr/0116, the amendment of 2026-12-27: a file a build of layout 26 kept is brought to
+    /// this layout, holds no value of the deployment, takes the one the first start brings though a
+    /// session is kept in it, and holds every later start to it, in a file opened again. Red if such
+    /// a file is refused, or if its first start is.
+    #[test]
+    fn a_file_of_layout_26_is_brought_to_this_layout_and_settles_what_its_first_start_brings() {
+        let scratch = Scratch::new("layout-26");
+        {
+            let store = SqliteStore::open(scratch.database()).expect("making the store");
+            let lease = store.acquire("k", "a", 60_000, 0).expect("a lease");
+            store
+                .write("k", &Write::put(b"kept", None, 0, lease.fence))
+                .expect("a session of a build of layout 26");
+        }
+        left_by_layout(&scratch, 26);
+        let brings = |value| Settling {
+            name: "identity.issuer",
+            value,
+            machines: &[""],
+            replaces: None,
+        };
+        let store = SqliteStore::open(scratch.database()).expect("opening a file of layout 26");
+        assert_eq!(
+            store.settle(&[brings("first")]).expect("a start"),
+            Settlement::Kept { ended: Vec::new() }
+        );
+        let reopened = SqliteStore::open(scratch.database()).expect("opening it again");
+        assert_eq!(
+            reopened.settle(&[brings("second")]).expect("a start"),
+            Settlement::Refused {
+                name: "identity.issuer".to_string(),
+                held: "first".to_string(),
+            }
+        );
+    }
 
     /// docs/adr/0116, the amendment of 2026-12-27: a file a build of layout 25 kept is brought to
     /// this layout, and an offer that waited in it is judged by as many proofs as a new one. Red if

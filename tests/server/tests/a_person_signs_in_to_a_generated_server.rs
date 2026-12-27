@@ -242,6 +242,12 @@ fn configured(scratch: &Scratch, provider: &Provider, authority: &TestAuthority)
     }
 }
 
+/// The process of `options`, which may end before it serves.
+fn started(options: &ServerOptions) -> ServerProcess {
+    ServerProcess::start(options)
+        .unwrap_or_else(|error| panic!("the server did not start: {error}"))
+}
+
 /// The instance: its key, the freshness value it was last given, and how many exchanges it made.
 struct Guest {
     port: HyperTransport,
@@ -365,14 +371,15 @@ fn enter(number: u64) -> Vec<u8> {
 
 /// Red if the generated program is not told its identity provider, tells a page nothing to sign a
 /// person in with, takes a join that announces no proof though its deployment requires one, binds
-/// a person the provider did not say, or does not tell its machine whom an event is said for.
+/// a person the provider did not say, or does not tell its machine whom an event is said for; and
+/// if it goes on with that store once its configuration reads the person from another claim.
 #[test]
 fn an_instance_acts_for_the_person_the_provider_signed_in() {
     let scratch = Scratch::new("club-person");
     let authority = TestAuthority::new("the club's provider");
     let provider = Provider::start(&authority);
-    let server = ServerProcess::start(&configured(&scratch, &provider, &authority))
-        .unwrap_or_else(|error| panic!("the server did not start: {error}"));
+    let options = configured(&scratch, &provider, &authority);
+    let server = started(&options);
     server
         .await_ready(PATIENCE)
         .unwrap_or_else(|why| panic!("{why}"));
@@ -472,4 +479,30 @@ fn an_instance_acts_for_the_person_the_provider_signed_in() {
     let data = json::parse(&entered.data).expect("an event's data");
     assert_eq!(text(&data, "key"), "front");
     assert_eq!(text(&data, "who"), "alice");
+
+    // Whom the members of the store act for was read from one claim, so a server that reads
+    // another is not started over it, until its operator says that it replaces the one before.
+    server.stop(PATIENCE);
+    let mut other = options;
+    for (_, value) in &mut other.members {
+        *value = value.replace(r#""subject": "oid""#, r#""subject": "sub""#);
+    }
+    let refused = started(&other)
+        .await_ready(PATIENCE)
+        .expect_err("a server that reads another claim");
+    assert!(
+        refused.contains("identity.subject") && refused.contains("oid"),
+        "{refused}"
+    );
+    other.members.push((
+        "settled",
+        r#"{"identity.subject": {"replaces": "oid"}}"#.to_string(),
+    ));
+    let server = started(&other);
+    server
+        .await_ready(PATIENCE)
+        .unwrap_or_else(|why| panic!("{why}"));
+    let address = server.address(LISTEN).unwrap_or_else(|why| panic!("{why}"));
+    let ended = Guest::new(address).send(&[], &under);
+    assert_eq!(ended.status, 412, "nobody acts for a person read otherwise");
 }

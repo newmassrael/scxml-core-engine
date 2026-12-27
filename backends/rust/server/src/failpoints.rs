@@ -32,9 +32,9 @@ use sce_rust_session_store::{
     Failure, HeldLease, Join, Joined, JournalPage, JournalStore, Judging, Lease, LeaseError,
     Loaded, Membership, MembershipStore, Named, Note, Observation, Outbox, Owing, PersonKey,
     Published, Queue, QueueName, QueuePage, QueueStore, Renewal, Revocation, RevokedMember,
-    RowPlace, SealedRow, SessionStore, Stage as StagedPiece, Staged, Stored, Stream, Subscribing,
-    Subscription, SubscriptionStore, TableRow, TableRows, Terms, ValueStore, Write, WriteError,
-    Written,
+    RowPlace, SealedRow, SessionStore, Settlement, Settling, Stage as StagedPiece, Staged, Stored,
+    Stream, Subscribing, Subscription, SubscriptionStore, TableRow, TableRows, Terms, ValueStore,
+    Write, WriteError, Written,
 };
 
 use crate::exit::{self, Refusal};
@@ -975,6 +975,10 @@ impl<S: MembershipStore> MembershipStore for Watched<S> {
 
     fn credential_entry(&self, credential: &str) -> String {
         self.store.credential_entry(credential)
+    }
+
+    fn settle(&self, settling: &[Settling<'_>]) -> Result<Settlement, Failure> {
+        self.reach().settle(settling)
     }
 }
 

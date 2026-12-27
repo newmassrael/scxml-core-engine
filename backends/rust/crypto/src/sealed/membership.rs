@@ -24,7 +24,8 @@ use sce_forge_runtime::cbor::{
 };
 use sce_rust_session_store::{
     moment, Admission, Delegation, Ended, Exchange, Failure, Join, Joined, Judging, Member,
-    Membership, MembershipStore, Person, PersonKey, Renewal, Revocation, RevokedMember, Terms,
+    Membership, MembershipStore, Person, PersonKey, Renewal, Revocation, RevokedMember, Settlement,
+    Settling, Terms,
 };
 use zeroize::Zeroizing;
 
@@ -381,5 +382,35 @@ impl<S: MembershipStore> MembershipStore for Sealed<S> {
     /// held by is read by no one who reads the medium.
     fn credential_entry(&self, credential: &str) -> String {
         self.inner.credential_entry(&self.digest_of(credential))
+    }
+
+    /// The values as they are given: each is the deployment's, which names no person, and is said
+    /// back to an operator. A machine is named twice, as its sessions are kept and by the entry its
+    /// stream of the journal is kept under, since the wrapped store finds each by its own name.
+    fn settle(&self, settling: &[Settling<'_>]) -> Result<Settlement, Failure> {
+        let entries: Vec<Vec<String>> = settling
+            .iter()
+            .map(|settling| {
+                let entries = settling.machines.iter().map(|name| self.digest_of(name));
+                entries.collect()
+            })
+            .collect();
+        let machines: Vec<Vec<&str>> = settling
+            .iter()
+            .zip(&entries)
+            .map(|(settling, entries)| {
+                let entries = entries.iter().map(String::as_str);
+                settling.machines.iter().copied().chain(entries).collect()
+            })
+            .collect();
+        let settling: Vec<Settling<'_>> = settling
+            .iter()
+            .zip(&machines)
+            .map(|(settling, machines)| Settling {
+                machines,
+                ..*settling
+            })
+            .collect();
+        self.inner.settle(&settling)
     }
 }

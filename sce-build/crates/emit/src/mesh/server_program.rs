@@ -1136,6 +1136,9 @@ pub struct MachinePart {
     pub waits: bool,
     /// Whether its deployment supplies it values.
     pub configured: bool,
+    /// Those of the values its document settles, each by the name the store holds it under and the
+    /// id of the variable.
+    pub settled: Vec<(String, String)>,
 }
 
 impl MachinePart {
@@ -1247,6 +1250,11 @@ impl MachinePart {
                 .variables
                 .iter()
                 .any(|variable| variable.from_deployment),
+            settled: model
+                .variables
+                .iter()
+                .filter_map(|variable| Some((variable.settled.clone()?, variable.id.clone())))
+                .collect(),
         })
     }
 
@@ -1315,6 +1323,18 @@ struct PeopleContext<'a> {
     machine: &'a str,
     login_ms: u64,
     proof: &'static str,
+}
+
+/// The names the server crate has a store hold a server's identity provider and the claim that names
+/// a person under (`sce_rust_server::declaration::{IDENTITY_ISSUER, IDENTITY_SUBJECT}`).
+const IDENTITY_SETTLED: [&str; 2] = ["identity.issuer", "identity.subject"];
+
+/// A value a machine's document settles (`sce:settled`).
+#[derive(Debug, Serialize)]
+struct SettledContext<'a> {
+    name: &'a str,
+    machine: &'a str,
+    value: &'a str,
 }
 
 #[derive(Debug, Serialize)]
@@ -1662,6 +1682,18 @@ impl<'a> Declared<'a> {
                 },
             })
             .collect();
+        let settled: Vec<SettledContext<'_>> = parts
+            .iter()
+            .flat_map(|part| {
+                part.settled
+                    .iter()
+                    .map(move |(name, value)| SettledContext {
+                        name,
+                        machine: &part.machine,
+                        value,
+                    })
+            })
+            .collect();
         let listeners: Vec<ListenerContext<'_>> = doors
             .iter()
             .map(|(listen, door)| ListenerContext {
@@ -1795,6 +1827,7 @@ impl<'a> Declared<'a> {
                 read_every_ms => self.server.read_every_ms,
                 listeners => listeners,
                 people => people,
+                settled => settled,
                 public_internet =>
                     self.server.destinations == Some(Destinations::PublicInternet),
                 destinations => destinations,
@@ -1810,7 +1843,14 @@ impl<'a> Declared<'a> {
                 bounds => bounds,
             })
             .map_err(|e| CodegenError::TemplateRender(e.to_string()))?;
-        let schema = config_schema(self.name, self.server, &doors, asked);
+        // What the server is held to by its store (docs/adr/0116, the amendment of 2026-12-27): its
+        // documents' values and, where it is proved persons, their provider's.
+        let settles: BTreeSet<&str> = settled
+            .iter()
+            .map(|settled| settled.name)
+            .chain(IDENTITY_SETTLED.into_iter().filter(|_| asked.identity))
+            .collect();
+        let schema = config_schema(self.name, self.server, &doors, asked, &settles);
         let schema = serde_json::to_string_pretty(&schema)
             .map_err(|e| CodegenError::TemplateRender(e.to_string()))?;
         Ok(GeneratedOutput {
@@ -1894,6 +1934,7 @@ fn config_schema(
     server: &ServerProgramConfig,
     doors: &BTreeMap<&str, Door<'_>>,
     asked: Asked,
+    settles: &BTreeSet<&str>,
 ) -> serde_json::Value {
     use serde_json::json;
     let reference = |definition: &str| json!({ "$ref": format!("#/$defs/{definition}") });
@@ -2021,6 +2062,26 @@ fn config_schema(
             ],
         );
         required.push("identity");
+    }
+    if !settles.is_empty() {
+        let change = object(
+            json!({
+                "replaces": {
+                    "description": "The value the store holds.",
+                    "$ref": "#/$defs/text",
+                },
+            }),
+            &["replaces"],
+        );
+        let each: serde_json::Map<String, serde_json::Value> = settles
+            .iter()
+            .map(|name| ((*name).to_string(), change.clone()))
+            .collect();
+        properties["settled"] = object(each.into(), &[]);
+        properties["settled"]["description"] = json!(
+            "The values the store holds this server to that are changed for good, each by the one \
+             it replaces: whoever acts for a person signs in again."
+        );
     }
     if !server.seams.is_empty() {
         let each: serde_json::Map<String, serde_json::Value> = server
@@ -2628,6 +2689,7 @@ topology:
             seams: Vec::new(),
             waits: false,
             configured: false,
+            settled: Vec::new(),
         }
     }
 

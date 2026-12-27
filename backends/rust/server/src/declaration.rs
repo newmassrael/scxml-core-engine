@@ -7,6 +7,8 @@
 //! declaration; what belongs to the one place a process runs in is its configuration's
 //! ([`crate::configuration`]).
 
+use std::collections::BTreeSet;
+
 pub use sce_rust_host_features::audit::Personal;
 pub use sce_rust_host_features::destination::Scheme;
 pub use sce_rust_mesh::https::principal::PersonProof;
@@ -35,6 +37,9 @@ pub struct Declaration {
     /// `members.person` of each open machine whose persons the server is proved: empty for a server
     /// proved none, whose configuration names no identity provider.
     pub people: &'static [People],
+    /// The values of the deployment its machines' documents settle (`sce:settled`): what the store
+    /// holds every later start to.
+    pub settled: &'static [SettledValue],
     /// `destinations:`: where a machine's requests may go; `None` when no machine makes one.
     pub destinations: Option<Destinations>,
     /// `exchanges:`: what the servers a machine's keyed requests reach are held to; `None` when no
@@ -88,6 +93,37 @@ pub struct People {
     pub login_ms: u64,
     /// `proof`: whether an instance may join for nobody.
     pub proof: PersonProof,
+}
+
+/// The name the store holds the issuer of the persons under, for a server that is proved them and
+/// for a machine that keeps a directory of them (docs/adr/0116, the amendment of 2026-12-27): what
+/// ends the acts of a person finds them by it, so the two are one.
+pub const IDENTITY_ISSUER: &str = "identity.issuer";
+/// The name the store holds the claim that names a person under, for a server that is proved them.
+pub const IDENTITY_SUBJECT: &str = "identity.subject";
+
+/// A value a deployment supplies a machine and its document settles (`sce:settled`): the first start
+/// keeps it in the store, and one that brings another is refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SettledValue {
+    /// The name the store holds it under, one for every server of the store.
+    pub name: &'static str,
+    pub machine: &'static str,
+    /// The id of the machine's variable, by which its configuration gives it.
+    pub value: &'static str,
+}
+
+impl Declaration {
+    /// The names of what the store holds the server to: its documents' and, where it is proved
+    /// persons, the issuer's and the claim's.
+    pub fn settles(&self) -> BTreeSet<&'static str> {
+        let identity = [IDENTITY_ISSUER, IDENTITY_SUBJECT];
+        self.settled
+            .iter()
+            .map(|settled| settled.name)
+            .chain(identity.into_iter().filter(|_| !self.people.is_empty()))
+            .collect()
+    }
 }
 
 /// How the `key` authenticator learns the key a name is proved by.

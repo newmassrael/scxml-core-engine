@@ -42,6 +42,8 @@ use crate::outbox::{
 };
 use crate::queue::{Enqueue, Queue, QueueEntry, QueueName, QueuePage, QueueStore, Queued};
 use crate::rules::{self, Holding};
+use crate::settled::rules::{self as settled_rules, Held as HeldValue, Settled};
+use crate::settled::{Settlement, Settling};
 use crate::subscriptions::rules as subscription_rules;
 use crate::subscriptions::{Named, Subscribing, Subscription, SubscriptionStore};
 use crate::tables::{self, Loaded, Stage, Staged, TableChange, TableRow, TableRows, TablesRefused};
@@ -67,7 +69,7 @@ use turns::{Asks, Turn, Turns};
 /// The layout this store writes, kept in the database's `user_version`; a database of a layout a
 /// later build wrote is refused rather than read as this one, and one of an earlier layout is
 /// brought to this one when it is opened, in one transaction.
-const LAYOUT_VERSION: i64 = 26;
+const LAYOUT_VERSION: i64 = 27;
 
 /// The tables of layout 1. A session's state, version and earliest due are one row, so
 /// that the index of dues, which SQLite keeps in the transaction that writes the row, cannot
@@ -627,6 +629,21 @@ const LAYOUT_26: &str = "
     ALTER TABLE member_offers ADD COLUMN judged INTEGER NOT NULL DEFAULT 0;
 ";
 
+/// What layout 27 adds to layout 26: the values of the deployment the store holds its servers to
+/// (module [`crate::settled`]; ADR 0116, the amendment of 2026-12-27), each under its name, and the
+/// machines each was settled for.
+const LAYOUT_27: &str = "
+    CREATE TABLE settled_values (
+        name TEXT PRIMARY KEY NOT NULL,
+        value TEXT NOT NULL
+    ) WITHOUT ROWID;
+    CREATE TABLE settled_machines (
+        name TEXT NOT NULL,
+        machine TEXT NOT NULL,
+        PRIMARY KEY (name, machine)
+    ) WITHOUT ROWID;
+";
+
 /// A session store in one SQLite database file.
 ///
 /// The database is in WAL mode, so that reads go on while a write is made, with
@@ -937,11 +954,11 @@ fn end_read(connection: &Connection) -> rusqlite::Result<()> {
 /// the database is waited for `within` at most.
 fn lay_out(file: &mut SharedFile, within: Duration) -> Result<(), Failure> {
     // Each layout's additions, in order: layout `n` is the first `n` of them.
-    const ADDITIONS: [&str; 26] = [
+    const ADDITIONS: [&str; 27] = [
         LAYOUT_1, LAYOUT_2, LAYOUT_3, LAYOUT_4, LAYOUT_5, LAYOUT_6, LAYOUT_7, LAYOUT_8, LAYOUT_9,
         LAYOUT_10, LAYOUT_11, LAYOUT_12, LAYOUT_13, LAYOUT_14, LAYOUT_15, LAYOUT_16, LAYOUT_17,
         LAYOUT_18, LAYOUT_19, LAYOUT_20, LAYOUT_21, LAYOUT_22, LAYOUT_23, LAYOUT_24, LAYOUT_25,
-        LAYOUT_26,
+        LAYOUT_26, LAYOUT_27,
     ];
     let transaction = file.begin(within)?;
     let layout: i64 = transaction.pragma_query_value(None, "user_version", |row| row.get(0))?;
@@ -1906,6 +1923,77 @@ fn revoke_in(
         }
     }
     Ok(ended)
+}
+
+/// End every member of `connection` that acts for a person, as [`revoke_in`] ends one, since the
+/// value each was proved under was replaced, and answer those it ended, by name.
+fn end_the_proved(connection: &Connection) -> rusqlite::Result<Vec<RevokedMember>> {
+    let proved: Vec<String> = connection
+        .prepare_cached(
+            "SELECT member FROM members WHERE person_subject IS NOT NULL ORDER BY member",
+        )?
+        .query_map((), |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut ended = Vec::new();
+    for name in proved {
+        let Some(held) = member_of(connection, &name)? else {
+            continue;
+        };
+        if let Some(revoked) = judge::proved_under_another(&held) {
+            put_member(connection, &name, &revoked)?;
+            ended.push(RevokedMember {
+                member: name,
+                incarnation: held.incarnation,
+            });
+        }
+    }
+    Ok(ended)
+}
+
+/// The value of the deployment `connection` holds under `name`, if it holds one.
+fn settled_value(connection: &Connection, name: &str) -> rusqlite::Result<Option<HeldValue>> {
+    let value: Option<String> = connection
+        .prepare_cached("SELECT value FROM settled_values WHERE name = ?1")?
+        .query_row((name,), |row| row.get(0))
+        .optional()?;
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let mut statement =
+        connection.prepare_cached("SELECT machine FROM settled_machines WHERE name = ?1")?;
+    let machines = statement
+        .query_map((name,), |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(Some(HeldValue { value, machines }))
+}
+
+/// Whether anything was made under `settling` or the value `held` under its name: a session or an
+/// entry of the journal of a machine either is settled for, or a member that acts for a person.
+fn relies_on(
+    connection: &Connection,
+    held: Option<&HeldValue>,
+    settling: &Settling<'_>,
+) -> rusqlite::Result<bool> {
+    let proved: bool = connection
+        .prepare_cached("SELECT EXISTS (SELECT 1 FROM members WHERE person_subject IS NOT NULL)")?
+        .query_row((), |row| row.get(0))?;
+    if proved {
+        return Ok(true);
+    }
+    let mut made = connection.prepare_cached(
+        "SELECT EXISTS (SELECT 1 FROM sessions WHERE machine = ?1) \
+         OR EXISTS (SELECT 1 FROM journal_entries WHERE name = ?1 AND key IS NOT NULL)",
+    )?;
+    let machines = held
+        .into_iter()
+        .flat_map(|held| held.machines.iter().map(String::as_str))
+        .chain(settling.machines.iter().copied());
+    for machine in machines {
+        if made.query_row((machine,), |row| row.get(0))? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// What [`SessionStore::acknowledge`] does, in the transaction (or the savepoint of one)
@@ -3342,6 +3430,46 @@ impl MembershipStore for SqliteStore {
 
     fn credential_entry(&self, credential: &str) -> String {
         credential.to_string()
+    }
+
+    fn settle(&self, settling: &[Settling<'_>]) -> Result<Settlement, Failure> {
+        let mut connection = self.writing()?;
+        let transaction = begin(&mut connection)?;
+        let mut replaced = false;
+        for settling in settling {
+            let held = settled_value(&transaction, settling.name)?;
+            let relied_on = relies_on(&transaction, held.as_ref(), settling)?;
+            match settled_rules::settle(held.as_ref(), settling, relied_on) {
+                Settled::Keep => {}
+                Settled::Replace => replaced = true,
+                Settled::Refuse { held } => {
+                    return Ok(Settlement::Refused {
+                        name: settling.name.to_string(),
+                        held,
+                    })
+                }
+            }
+        }
+        for settling in settling {
+            transaction
+                .prepare_cached(
+                    "INSERT OR REPLACE INTO settled_values (name, value) VALUES (?1, ?2)",
+                )?
+                .execute((settling.name, settling.value))?;
+            let mut settled_for = transaction.prepare_cached(
+                "INSERT OR IGNORE INTO settled_machines (name, machine) VALUES (?1, ?2)",
+            )?;
+            for machine in settling.machines {
+                settled_for.execute((settling.name, machine))?;
+            }
+        }
+        let ended = if replaced {
+            end_the_proved(&transaction)?
+        } else {
+            Vec::new()
+        };
+        transaction.commit()?;
+        Ok(Settlement::Kept { ended })
     }
 }
 

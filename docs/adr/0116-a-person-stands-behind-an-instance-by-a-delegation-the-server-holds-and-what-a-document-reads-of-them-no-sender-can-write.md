@@ -662,12 +662,21 @@ document marks it (`sce:settled="<name>"` beside `sce:from="deployment"`), the f
 store under that name, and a start that brings another is refused, saying both (exit 78). The endpoint settles its
 `issuer`, `subject` and `group_key`; the proof settles its issuer under the endpoint's name for it, so the two are held
 to each other whether one server runs both or two servers share the store. The proof settles its claim too, under a name
-of its own (`identity.subject`): with `sub` today and an object id tomorrow the same person would be another. Where only one of them is configured there
-is nothing to compare and the start is taken: proofs alone, a person who leaves is out when `person_ttl_ms` ends;
-an endpoint alone, nobody is proved. A store that keeps no person yet, no member acting for one and no fact of the
-endpoint's, takes any value. An operator changes one on purpose by `settled: { "<name>": { "replaces": "<the old
-value>" } }` in the configuration: the start that finds the old value there ends every incarnation that acts for a person
-and keeps the new one, and the directory is provisioned again in full. The same file on a store already changed is taken.
+of its own (`identity.subject`): with `sub` today and an object id tomorrow the same person would be another. Where only
+one of them is configured there is nothing to compare and the start is taken: proofs alone, a person who leaves is out
+when `person_ttl_ms` ends; an endpoint alone, nobody is proved.
+
+The store keeps with a value the machines it was settled for, and a value is *relied on* once one of them has a session
+or an entry of its journal, or any member acts for a person. Until then the machines it was settled for, all of them,
+may bring another: a value mistyped at the first start is corrected, and a server the value was not settled for corrects
+nobody else's. From then on an operator changes one on purpose by `settled: { "<name>": { "replaces": "<the old value>" } }`
+in the configuration: the start that finds the old value there ends every incarnation that acts for a person and keeps
+the new one. The same file on a store already changed is taken. The values of one start are kept together or not at all.
+
+Ending the incarnations is all the store can do: what a document kept under the old value is the document's. An endpoint
+finds an account by the attribute it was kept with, so it is not carried over; it begins again on an empty store, which
+holds nobody to anything. A value is judged as a server starts, and a server that runs is not told of a change: an
+operator stops every server of the store first.
 
 **Not in it**: whether the person stands in the directory (the document's to judge), groups and names of the token, a
 second provider, a renewal without a login.

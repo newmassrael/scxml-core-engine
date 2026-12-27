@@ -238,6 +238,58 @@ fn a_declaration_of_a_deployment_value_holds_its_rules() {
     );
 }
 
+/// `sce:settled` (docs/adr/0116, the amendment of 2026-12-27): the name a server's store holds a
+/// value of the deployment under, whose value it compares and says. A text or an enum's variant is
+/// both; a record is neither; the name is words parted by dots; and on a value the deployment does
+/// not give, nothing reads it. Red if a value no store compares is taken, or a name on a value the
+/// document gives itself is passed over.
+#[test]
+fn a_settled_value_is_a_text_or_an_enum_under_a_name() {
+    let declared = |ty: &str, attributes: &str| {
+        statechart("sce-static", "", READS).replace(
+            r#"<data id="rows""#,
+            &format!(r#"<data id="held" sce:type="{ty}" {attributes}/><data id="rows""#),
+        )
+    };
+    let settled = |ty: &str, name: &str| {
+        declared(
+            ty,
+            &format!(r#"sce:from="deployment" sce:settled="{name}""#),
+        )
+    };
+    for name in ["identity.issuer", "tenant", "a.b_2.c"] {
+        let (ok, out) = check(&["check"], &settled("string[64]", name));
+        assert!(ok, "{name} is a name:\n{out}");
+    }
+    for (ty, name, says) in [
+        ("string[64]", "", "parted by dots"),
+        ("string[64]", "Identity", "parted by dots"),
+        ("string[64]", "identity..issuer", "parted by dots"),
+        ("string[64]", "2nd", "parted by dots"),
+        ("string[64]", "an issuer", "parted by dots"),
+        ("record:Limits", "limits", "a string or an enum"),
+        ("uint32", "rows", "a string or an enum"),
+        ("list&lt;string[32]&gt;[4]", "hosts", "a string or an enum"),
+    ] {
+        let (ok, out) = check(&["check"], &settled(ty, name));
+        assert!(!ok, "{ty} settled as \"{name}\" is refused:\n{out}");
+        assert!(
+            out.contains("\"code\":\"scxml/static-datamodel-rule\"") && out.contains(says),
+            "{ty} settled as \"{name}\":\n{out}"
+        );
+    }
+    let own = declared("string[64]", r#"expr="'a'" sce:settled="tenant""#);
+    let (ok, out) = check(&["check"], &own);
+    assert!(
+        !ok,
+        "a value of the document's own is settled by nobody:\n{out}"
+    );
+    assert!(
+        out.contains("\"code\":\"validation/sce-attribute-unread\"") && out.contains("settled"),
+        "{out}"
+    );
+}
+
 /// Under any other data model the attribute is read by nothing, and refused so.
 #[test]
 fn a_deployment_value_under_another_data_model_is_unread() {

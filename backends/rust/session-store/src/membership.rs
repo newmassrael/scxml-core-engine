@@ -63,6 +63,7 @@ use std::error::Error;
 use std::fmt;
 
 use crate::outbox::Expired;
+use crate::settled::{Settlement, Settling};
 use crate::{Failure, SessionStore};
 
 /// What a deployment holds the members of an open machine to (ADR 0113, D4 and D6). No number of
@@ -571,6 +572,21 @@ pub trait MembershipStore: SessionStore {
     /// name ([`Membership::holder`]). A store that wraps another answers what that one does: no
     /// text is given here, since one that left it out would refuse every holder of a name.
     fn credential_entry(&self, credential: &str) -> String;
+
+    /// Hold the store to `settling`, the values a server starts under, each of a name of its own
+    /// (module [`settled`](crate::settled); ADR 0116, the amendment of 2026-12-27). Each is judged by
+    /// what the store holds before the call. All are kept, or none:
+    ///
+    /// * a name the store holds nothing under keeps the value, and one it holds the same under keeps
+    ///   its machines too;
+    /// * another value is kept in place of the one held while nothing relies on it: the call speaks
+    ///   for every machine it was settled for, the store holds no session and no entry of the
+    ///   journal of any of them, and no member acts for a person;
+    /// * past that it is kept only when [`Settling::replaces`](crate::Settling::replaces) is the value
+    ///   held, and every incarnation that acts for a person ends in the same write, as
+    ///   [`Self::end_revoked`] ends one;
+    /// * or else [`Settlement::Refused`](crate::Settlement::Refused), nothing written.
+    fn settle(&self, settling: &[Settling<'_>]) -> Result<Settlement, Failure>;
 }
 
 /// The refusal of a store that keeps no members, given a write made under an incarnation: it
@@ -896,6 +912,12 @@ pub(crate) mod judge {
             }),
             ..member.clone()
         }
+    }
+
+    /// The member `held` once the value its person was proved under was replaced ([`crate::settled`]):
+    /// ended as a revocation ends one, or `None` where it acts for nobody or one ended it before.
+    pub(crate) fn proved_under_another(held: &Member) -> Option<Member> {
+        (held.delegation.is_some() && !held.revoked()).then(|| revoked(held))
     }
 
     /// What a renewal of the delegation of `incarnation` for `person` until `until_ms`, at

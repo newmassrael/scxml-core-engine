@@ -158,6 +158,33 @@ fn a_provisioning_endpoint_takes_its_issuer_from_the_operators_file() {
         !written.contains("provider.config.json"),
         "the build writes no value it was not given: {written:?}"
     );
+    // What the endpoint keeps is of these values, so the store holds the program to them
+    // (docs/adr/0116, the amendment of 2026-12-27), and its configuration has a place to say a
+    // change of one.
+    let schema = std::fs::read_to_string(out.join("provisioning.config.schema.json"))
+        .expect("the schema of its configuration");
+    let schema: serde_json::Value = serde_json::from_str(&schema).expect("JSON");
+    let changed = &schema["properties"]["settled"]["properties"];
+    for (name, value) in [
+        ("identity.issuer", "issuer"),
+        ("scim.subject", "subject"),
+        ("scim.group_key", "group_key"),
+    ] {
+        let settled = format!(
+            "SettledValue {{\n            name: \"{name}\",\n            \
+             machine: \"provider\",\n            value: \"{value}\",\n        }}"
+        );
+        assert!(root.contains(&settled), "{settled}: {root}");
+        assert_eq!(
+            changed[name]["required"][0], "replaces",
+            "{name}: {changed}"
+        );
+    }
+    assert_eq!(
+        changed.as_object().map(serde_json::Map::len),
+        Some(3),
+        "{changed}"
+    );
     for file in &written {
         let text = std::fs::read_to_string(out.join(file)).expect("a file of text");
         assert!(
@@ -198,6 +225,15 @@ fn a_server_proved_its_persons_asks_its_operator_for_their_provider() {
     );
     let asked = &schema["properties"]["identity"]["required"];
     assert_eq!(asked.as_array().map(Vec::len), Some(7), "{asked}");
+    // The store holds the server to that provider and to the claim it reads the person from.
+    let changed = &schema["properties"]["settled"]["properties"];
+    assert_eq!(
+        changed
+            .as_object()
+            .map(|names| names.keys().map(String::as_str).collect::<Vec<_>>()),
+        Some(vec!["identity.issuer", "identity.subject"]),
+        "{changed}"
+    );
 }
 
 /// The deployment names its documents as `../../documents/<name>.scxml`. Red if

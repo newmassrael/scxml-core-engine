@@ -2130,6 +2130,16 @@ pub struct Variable {
     /// value. `false` for every other variable.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub from_deployment: bool,
+    /// `sce:settled="<name>"` beside `sce:from="deployment"` (docs/adr/0116, the
+    /// amendment of 2026-12-27): what the machine keeps is of this value, so
+    /// the store of a server holds every later start to the one its first
+    /// start brought, under the name. The value is a text or a variant of an
+    /// enum, which a store compares and a refusal says. `None` for every other
+    /// variable. Not part of the IR: a machine is built from the value as from
+    /// any other, and the program of a server is what reads the name
+    /// (`crate::mesh::server_program`).
+    #[serde(skip)]
+    pub settled: Option<String>,
     /// `sce:from="journal"` under `datamodel="sce-static"` (docs/adr/0114,
     /// D1): the variable is held to the facts of the session's journal, written
     /// only by its initial value and by a transition whose event is an entry's,

@@ -2008,6 +2008,8 @@ mod members_in_memory {
             a_write_that_revokes_a_person_ends_whom_it_names_with_its_state,
             a_renewal_moves_until_alone_and_only_for_its_person,
             a_delegations_bytes_are_replaced_only_from_what_they_hold,
+            a_settled_value_is_changed_by_its_own_before_it_is_used_and_by_name_after,
+            a_settled_value_holds_while_a_fact_was_said_under_it,
         ]
     );
 }
@@ -2041,6 +2043,8 @@ mod members_on_sqlite {
             a_write_that_revokes_a_person_ends_whom_it_names_with_its_state,
             a_renewal_moves_until_alone_and_only_for_its_person,
             a_delegations_bytes_are_replaced_only_from_what_they_hold,
+            a_settled_value_is_changed_by_its_own_before_it_is_used_and_by_name_after,
+            a_settled_value_holds_while_a_fact_was_said_under_it,
         ]
     );
 }
