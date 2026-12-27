@@ -81,17 +81,20 @@ export interface Snapshot {
 /**
  * The machine the page holds, as the surface reaches it: raise hands it the event name with
  * data, the JSON text of its payload or null for an event that carries none, and subscribe
- * calls listener with the JSON text of each snapshot and answers a function that stops it.
+ * calls listener with the JSON text of each snapshot and answers a function that stops it. The
+ * listener is given null when there is no machine to show any more, as when the person it acted
+ * for signed out (docs/adr/0117).
  */
 export interface MachinePort {
   raise(name: EventName, data: string | null): void | Promise<void>;
-  subscribe(listener: (snapshot: string) => void): () => void;
+  subscribe(listener: (snapshot: string | null) => void): () => void;
 {% if values %}
   /**
    * Call listener with the JSON text of the whole value name each time its version moves, as
-   * the server gives it to the node (docs/adr/0152, D7); answers a function that stops it.
+   * the server gives it to the node (docs/adr/0152, D7), and with null as subscribe's is given it;
+   * answers a function that stops it.
    */
-  subscribeValue(name: ValueName, listener: (value: string) => void): () => void;
+  subscribeValue(name: ValueName, listener: (value: string | null) => void): () => void;
 {% endif %}
 }
 
@@ -103,14 +106,19 @@ export interface Surface {
    * anything reaches the port.
    */
   raise(event: Event): Promise<void>;
-  /** Call listener with each snapshot the machine publishes; answers a function that stops it. */
-  subscribe(listener: (snapshot: Snapshot) => void): () => void;
+  /**
+   * Call listener with each snapshot the machine publishes, and with null when there is nothing to
+   * show from now on: the machine is over, with whoever it acted for (docs/adr/0117). Answers a
+   * function that stops it.
+   */
+  subscribe(listener: (snapshot: Snapshot | null) => void): () => void;
 {% if values %}
   /**
    * Call listener with the whole value name each time its version moves, in the shape a snapshot
-   * reaches the page (docs/adr/0152, D7); answers a function that stops it.
+   * reaches the page (docs/adr/0152, D7), and with null when there is nothing of it to show from now
+   * on; answers a function that stops it.
    */
-  subscribeValue<N extends ValueName>(name: N, listener: (value: Subscribed[N]) => void): () => void;
+  subscribeValue<N extends ValueName>(name: N, listener: (value: Subscribed[N] | null) => void): () => void;
 {% endif %}
 }
 

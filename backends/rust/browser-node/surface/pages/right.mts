@@ -21,7 +21,7 @@ const port: MachinePort = {
     void name;
     void data;
   },
-  subscribe: (listener: (snapshot: string) => void) => {
+  subscribe: (listener: (snapshot: string | null) => void) => {
     void listener;
     return () => {};
   },
@@ -43,7 +43,8 @@ const held: Event = { name: "relay" };
 const names: readonly EventName[] = EVENTS;
 const machine: "static_optional" = MACHINE;
 
-const stop = surface.subscribe((snapshot: Snapshot) => {
+const stop = surface.subscribe((snapshot: Snapshot | null) => {
+  if (snapshot === null) return;
   const where: readonly StateId[] = snapshot.configuration;
   const tracking: StateId = "tracking";
   const due: string | null = snapshot.variables.due;

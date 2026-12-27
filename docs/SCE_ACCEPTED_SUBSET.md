@@ -10863,7 +10863,10 @@ No rule of the document is in it: the machine the page holds is reached
 through a port the page's node gives (`MachinePort`: `raise(name, data)` with
 the JSON text of the payload, `subscribe(listener)` with the JSON text of each
 snapshot, and `subscribeValue(name, listener)` with the JSON text of each value
-the machine subscribes to). The node hosts the machine in its module and serves
+the machine subscribes to). Either listener is given `null` when there is
+nothing to show any more, as when the person the machine acted for is over (ADR
+0117, the amendment of 2026-12-27, point 8), which the declaration says, so a
+page that does not provide for it does not compile. The node hosts the machine in its module and serves
 that port, `node.port()` (ADR 0117, D11): the surface binds to it, and the
 machine's requests and subscriptions go through the node. A page in TypeScript that raises an event the machine does not
 take, or data its payload does not hold, does not compile; a page in

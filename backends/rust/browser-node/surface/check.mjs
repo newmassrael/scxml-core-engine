@@ -12,7 +12,7 @@
 //     payload of each event it admits, its keys in the order the schema declares
 //     them, and refuses every event a page in JavaScript can hand it wrong, naming
 //     where, before anything reaches the port;
-//   - a snapshot the port gives reaches the page parsed, and read-only.
+//   - a snapshot the port gives reaches the page parsed, and read-only, and null as null.
 //
 //   node check.mjs <the directory sce-codegen surface wrote> <the TypeScript package>
 //
@@ -245,6 +245,8 @@ async function runtime() {
       Object.isFrozen(seen[0].variables.items),
     "a page can change the snapshot it was told",
   );
+  for (const listener of port.listeners) listener(null);
+  check(seen.length === 2 && seen[1] === null, "the page was told " + seen[1] + " of a machine that is over");
   stop();
   check(port.listeners.size === 0, "stopping the subscription left the port listening");
 }

@@ -325,9 +325,9 @@ fn the_surface_tells_the_page_each_value_the_machine_subscribes_to() {
     );
     assert!(
         declaration.contains(
-            "subscribeValue<N extends ValueName>(name: N, listener: (value: Subscribed[N]) => void)"
+            "subscribeValue<N extends ValueName>(name: N, listener: (value: Subscribed[N] | null) => void)"
         ) && declaration
-            .contains("subscribeValue(name: ValueName, listener: (value: string) => void)"),
+            .contains("subscribeValue(name: ValueName, listener: (value: string | null) => void)"),
         "neither the surface nor its port subscribes to a value:\n{declaration}"
     );
     assert!(
@@ -338,9 +338,7 @@ fn the_surface_tells_the_page_each_value_the_machine_subscribes_to() {
     );
     assert!(
         module.contains("export const VALUES = Object.freeze([\n  \"board\",\n]);")
-            && module.contains(
-                "port.subscribeValue(name, (text) => listener(frozen(JSON.parse(text))))"
-            )
+            && module.contains("port.subscribeValue(name, (text) => listener(told(text)))")
             && module.contains("typeof port.subscribeValue !== \"function\""),
         "the module does not hand the page the value its port gives:\n{module}"
     );

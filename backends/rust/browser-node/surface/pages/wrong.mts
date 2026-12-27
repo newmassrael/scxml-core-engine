@@ -22,7 +22,8 @@ void surface.raise({ name: "due.set", data: { id: 1, due: null, title: null, sta
 void surface.raise({ name: "due.set", data: { id: 1, due: null, title: null, status: "closed" } }); // wrong: a value the enum does not declare
 void surface.raise({ name: "due.set", data: { id: 1, due: 5, title: null, status: null } }); // wrong: a 64-bit integer as a number, not the text of its digits
 void surface.raise({ name: "due.sent", data: { id: 1, due: null, title: null, status: null } }); // wrong: the payload of another event
-surface.subscribe((snapshot) => { const days: number = snapshot.variables.days; void days; }); // wrong: a 64-bit integer read as a number
-surface.subscribe((snapshot) => { void snapshot.variables.huge; }); // wrong: a variable the machine keeps to itself
+surface.subscribe((snapshot) => { if (snapshot) { const days: number = snapshot.variables.days; void days; } }); // wrong: a 64-bit integer read as a number
+surface.subscribe((snapshot) => { if (snapshot) void snapshot.variables.huge; }); // wrong: a variable the machine keeps to itself
+surface.subscribe((snapshot) => { void snapshot.truncated; }); // wrong: a machine that may be over, read as one that runs
 const waiting: StateId = "waiting"; // wrong: a state the machine does not have
 void waiting;

@@ -58,7 +58,8 @@ export const VALUES = Object.freeze([
 /**
  * The surface over port, the machine the page holds: port.raise(name, data) hands it the
  * event name with data, the JSON text of its payload or null for an event that carries none,
- * and port.subscribe(listener) calls listener with the JSON text of each snapshot and answers
+ * and port.subscribe(listener) calls listener with the JSON text of each snapshot, or with null
+ * when there is no machine to show any more (docs/adr/0117), and answers
 {% if values %}
  * a function that stops it. The machine subscribes to values, so port.subscribeValue(name,
  * listener) calls listener with the JSON text of the whole value name each time its version
@@ -90,7 +91,7 @@ export function bind(port) {
       if (typeof listener !== "function") {
         throw new TypeError("a subscription is given a function to call with each snapshot");
       }
-      return port.subscribe((text) => listener(frozen(JSON.parse(text))));
+      return port.subscribe((text) => listener(told(text)));
     },
 {% if values %}
     subscribeValue(name, listener) {
@@ -100,10 +101,15 @@ export function bind(port) {
       if (typeof listener !== "function") {
         throw new TypeError("a subscription is given a function to call with each value");
       }
-      return port.subscribeValue(name, (text) => listener(frozen(JSON.parse(text))));
+      return port.subscribeValue(name, (text) => listener(told(text)));
     },
 {% endif %}
   });
+}
+
+/** What the port gave as text, read-only; null where it gives nothing to show. */
+function told(text) {
+  return text === null ? null : frozen(JSON.parse(text));
 }
 
 /** The name of event and the JSON text of its data, held to the payload schema of its name. */
