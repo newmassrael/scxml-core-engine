@@ -6435,6 +6435,10 @@
         {
           "file": "sce-build/crates/emit/src/transition_table.rs",
           "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/facade/cli/ttcn3.rs",
+          "kind": "references"
         }
       ]
     },

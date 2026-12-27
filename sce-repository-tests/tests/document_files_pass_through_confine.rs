@@ -701,13 +701,6 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
             // document names. Every such command reads them in the one function
             // that judges the files of a kind.
             ("judge_history_files", 1),
-            // The verdicts a formal properties run is told were recorded (`--recorded`):
-            // the operator's record of a judgement, not a document a document names. It
-            // is read inside the judge the arm hands to `judged`, and the nearest `fn`
-            // above it is `say_runs`, the nested function that writes what became of each
-            // run of TLC, so the scan finds it there. So is the look of `formal grandfather
-            // --write` for the list it is named, which it writes afresh where none is there.
-            ("say_runs", 2),
             // The replay scenario a command is named: the operator's own
             // argument, as `cmd_scenarios` reads it. (The document a command is
             // named is read through `confine`, so a plan run can answer for a
@@ -723,6 +716,19 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
             // The tables a `view eval` run evaluates a view over, named on its
             // command line: the operator's input, not a document a document names.
             ("cmd_view_eval", 1),
+        ],
+    ),
+    (
+        "crates/facade/cli/formal.rs",
+        Why::Operator,
+        &[
+            // The verdicts a formal properties run is told were recorded (`--recorded`):
+            // the operator's record of a judgement, not a document a document names. It
+            // is read inside the judge the arm hands to `judged`, and the nearest `fn`
+            // above it is `say_runs`, the nested function that writes what became of each
+            // run of TLC, so the scan finds it there. So is the look of `formal grandfather
+            // --write` for the list it is named, which it writes afresh where none is there.
+            ("say_runs", 2),
         ],
     ),
     (
