@@ -21,9 +21,11 @@
 //! gate parses that table and asks the tree what each row claims:
 //!
 //!   * `derive:expression-alphabet=<n>` re-counts the alphabet the row
-//!     reports, from the two enums the document names. A row saying 15
-//!     stops being true the day a sixteenth `ExprError` variant lands,
-//!     and this is what says so.
+//!     reports: the variants of `ExprError` and the codes they are
+//!     given. A row saying 15 stops being true the day a sixteenth
+//!     variant lands, and this is what says so. The document says the
+//!     number there and nowhere else: it said it in six places, and
+//!     each new variant left some of them behind.
 //!   * `census:<Token>` requires the row's evidence to exist, to be
 //!     tracked, and requires some tracked file to actually PRINT
 //!     `<Token> census:`. A closure resting on a probe nobody can run
@@ -249,11 +251,16 @@ fn expr_error_variants(src: &str) -> usize {
     })
 }
 
-/// `DiagnosticCode`s in the `Expression*` family.
-fn expression_codes(src: &str) -> usize {
-    enum_variants(src, "pub enum DiagnosticCode {", |l| {
-        l.starts_with("    Expression") && l.trim_end().ends_with(',')
-    })
+/// The `DiagnosticCode`s the variants of `ExprError` are given, each once, of
+/// whichever family: a refusal of one lane has a `codegen/` code
+/// (`SCE_ERROR_CONTRACT.md` §10.3.1).
+fn codes_of_expression_errors(src: &str) -> usize {
+    src.lines()
+        .skip_while(|l| !l.starts_with("fn expression_fields("))
+        .take_while(|l| *l != "}")
+        .filter_map(|l| l.trim().strip_prefix("code: DiagnosticCode::"))
+        .collect::<BTreeSet<_>>()
+        .len()
 }
 
 /// The variant names of a fieldless enum, in declaration order.
@@ -1065,7 +1072,7 @@ fn check_row(row: &Row, tracked: &BTreeSet<String>) {
             .parse()
             .unwrap_or_else(|_| panic!("row `{}` declares a non-numeric alphabet size", row.id));
         let variants = expr_error_variants(&read("sce-build/src/forge/error.rs"));
-        let codes = expression_codes(&read("sce-build/src/forge/diagnostic.rs"));
+        let codes = codes_of_expression_errors(&read("sce-build/src/forge/diagnostic.rs"));
         assert_eq!(
             variants, want,
             "row `{}` reports {want} distinguishable failures; \
@@ -1076,10 +1083,10 @@ fn check_row(row: &Row, tracked: &BTreeSet<String>) {
         );
         assert_eq!(
             codes, want,
-            "row `{}` reports {want}; the `Expression*` family of \
-             `DiagnosticCode` now has {codes} members. The row's claim is \
-             that the code a C surface would carry already exists, one per \
-             variant, so these two counts moving apart is the claim failing.",
+            "row `{}` reports {want}; the variants of `ExprError` are given \
+             {codes} distinct codes. The row's claim is that the code a C \
+             surface would carry already exists, one per variant, so these \
+             two counts moving apart is the claim failing.",
             row.id
         );
         return;
@@ -2252,48 +2259,4 @@ fn a_raw_string_body_is_a_literal_to_both_kotlin_readings() {
         kotlin_outside_comments(src).contains(REWRITER),
         "a raw string body was dropped from the detector reading"
     );
-}
-
-/// The number written immediately before `suffix` in `doc`, bold or not.
-fn number_before(doc: &str, suffix: &str) -> usize {
-    let at = doc
-        .find(suffix)
-        .unwrap_or_else(|| panic!("{LEDGER_DOC} no longer says `{suffix}`"));
-    let head = doc[..at].trim_end().trim_end_matches('*');
-    let digits: String = head
-        .chars()
-        .rev()
-        .take_while(char::is_ascii_digit)
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-        .collect();
-    digits
-        .parse()
-        .unwrap_or_else(|_| panic!("no number stands before `{suffix}` in {LEDGER_DOC}"))
-}
-
-/// The error channel's section states the alphabet in prose and in a table as
-/// well as in its ledger row, and only the row was re-counted: the table said
-/// 15 while the enums grew to 23. Every number the section writes for it is now
-/// asked of the two enums, as the row's is.
-#[test]
-fn the_seam_prose_states_the_alphabet_the_enums_hold() {
-    let doc = read(LEDGER_DOC);
-    let variants = expr_error_variants(&read("sce-build/src/forge/error.rs"));
-    let codes = expression_codes(&read("sce-build/src/forge/diagnostic.rs"));
-    for (suffix, held) in [
-        ("`ExprError` variants |", variants),
-        ("distinct `DiagnosticCode`s, one per variant", codes),
-        ("-member `expression/` family", codes),
-        ("codes against 0 — so the FFI", codes),
-        ("codes against 0. ⚠ The OWNERSHIP", codes),
-    ] {
-        assert_eq!(
-            number_before(&doc, suffix),
-            held,
-            "{LEDGER_DOC} states the alphabet before `{suffix}` as a number the \
-             enums no longer hold ({held}); re-derive it and rewrite the sentence"
-        );
-    }
 }
