@@ -7,7 +7,7 @@
 //! deploy.yaml's `sessions:` says where the key of an envelope is read: a
 //! field of its data, or the name of the client whose link it arrived on; or
 //! that none is read, and the pool keeps one session, whose key is the empty
-//! key, which every input is for ([`KeyFrom::One`](crate::peers::KeyFrom::One), docs/adr/0114, D4).
+//! key, which every input is for ([`KeyFrom::One`], docs/adr/0114, D4).
 //! Every key names a session of the machine of its own: a session tree with
 //! its own engine, its own Mesh [`Endpoint`] and its own inbox (docs/adr/0084).
 //! [`Pool::receive`] places an envelope in the inbox of the session its key
