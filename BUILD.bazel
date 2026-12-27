@@ -6,7 +6,14 @@
 # them, and the generated trees declared as targets.
 
 load("//tools/bazel:sce_tree.bzl", "sce_trees")
+load("//tools/bazel/trees:go_round_trip.bzl", "GO_ROUND_TRIP")
+load("//tools/bazel/trees:kotlin_method_size.bzl", "KOTLIN_METHOD_SIZE")
 load("//tools/bazel/trees:link_runtime.bzl", "LINK_RUNTIME")
+load("//tools/bazel/trees:mesh_cpp.bzl", "MESH_CPP")
+load("//tools/bazel/trees:mesh_kotlin.bzl", "MESH_KOTLIN")
+load("//tools/bazel/trees:mesh_rust.bzl", "MESH_RUST")
+load("//tools/bazel/trees:mesh_swift.bzl", "MESH_SWIFT")
+load("//tools/bazel/trees:mesh_swift_wss.bzl", "MESH_SWIFT_WSS")
 load("//tools/bazel/trees:runtime_c.bzl", "RUNTIME_C")
 load("//tools/bazel/trees:runtime_cpp.bzl", "RUNTIME_CPP")
 load("//tools/bazel/trees:runtime_go.bzl", "RUNTIME_GO")
@@ -15,6 +22,7 @@ load("//tools/bazel/trees:runtime_python.bzl", "RUNTIME_PYTHON")
 load("//tools/bazel/trees:runtime_rust.bzl", "RUNTIME_RUST")
 load("//tools/bazel/trees:runtime_swift.bzl", "RUNTIME_SWIFT")
 load("//tools/bazel/trees:seam_conformance.bzl", "SEAM_CONFORMANCE")
+load("//tools/bazel/trees:specs.bzl", "SPECS")
 
 # The members of the generator's witness that are in this package
 # (`WITNESS_FILES` and `WITNESS_TREES` of sce-build/src/generator_witness.rs),
@@ -120,9 +128,16 @@ filegroup(
 # generates the C11 runtime's headers (runtime-c.toml),
 # `bazel test //:runtime_c_is_the_committed_tree` holds each to the committed
 # file, and `bazel test //:every_tree_is_the_committed_tree` each file of every
-# tree.
+# tree the checkout commits. `bazel build //:every_tree` generates them all.
 sce_trees([
+    GO_ROUND_TRIP,
+    KOTLIN_METHOD_SIZE,
     LINK_RUNTIME,
+    MESH_CPP,
+    MESH_KOTLIN,
+    MESH_RUST,
+    MESH_SWIFT,
+    MESH_SWIFT_WSS,
     RUNTIME_C,
     RUNTIME_CPP,
     RUNTIME_GO,
@@ -131,4 +146,5 @@ sce_trees([
     RUNTIME_RUST,
     RUNTIME_SWIFT,
     SEAM_CONFORMANCE,
+    SPECS,
 ])

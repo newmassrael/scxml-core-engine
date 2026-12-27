@@ -4,8 +4,9 @@
 # The generations of a declared tree under Bazel (docs/adr/0237, D2 and step b).
 #
 # `sce_generation` is one generation: the generator run on one document, in an
-# action whose inputs are that document, the inputs and the tools the declaration
-# adds, and the generator, and whose outputs are the files the declaration names. Nothing else
+# action whose inputs are that document, the documents it imports
+# (document_imports.bzl), the inputs and the tools the declaration adds, and the
+# generator, and whose outputs are the files the declaration names. Nothing else
 # reaches the action: the templates and the schemas are compiled into the binary
 # (`SCE_RUN_TIME_FILES=compiled-in`, docs/adr/0097, the amendment of 2026-11-29),
 # and an `sce:std/...` import is read from the copy the binary carries. An action
@@ -38,6 +39,7 @@
 
 load("@bazel_skylib//rules:diff_test.bzl", "diff_test")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
+load(":document_imports.bzl", "DOCUMENT_IMPORTS")
 
 # The argument the document's path is given as.
 _SOURCE = "{src}"
@@ -289,10 +291,27 @@ def _held_to_the_committed_file(name, tree, target, path):
     )
     return ":" + test
 
+def _is_named_by(pattern, name):
+    """Whether `name` matches `pattern`, a name that may hold one `*`."""
+    head, star, tail = pattern.partition("*")
+    if "*" in tail:
+        fail("a pattern of a tree holds at most one * in a name, and %s holds more" % pattern)
+    if not star:
+        return name == pattern
+    return len(name) >= len(head) + len(tail) and name.startswith(head) and name.endswith(tail)
+
+def _is_directory_of(pattern, directory):
+    """Whether `directory` matches `pattern`, each of whose components may hold one `*`."""
+    patterns = pattern.split("/")
+    names = directory.split("/")
+    return len(patterns) == len(names) and all([_is_named_by(patterns[i], names[i]) for i in range(len(names))])
+
 def _formatter(tree, path):
     """The name of the formatter the file at `path` is kept in, or None."""
     for declared in tree.get("formats", []):
-        if path.rpartition("/")[0] in declared["directories"] and path.endswith(_FORMATTED_BY[declared["tool"]].suffix):
+        if not path.endswith(_FORMATTED_BY[declared["tool"]].suffix):
+            continue
+        if any([_is_directory_of(pattern, path.rpartition("/")[0]) for pattern in declared["directories"]]):
             return declared["tool"]
     return None
 
@@ -324,15 +343,6 @@ def _finished(name, tree, target, paths):
         tests = [_held_to_the_committed_file(name, tree, target, path) for path in paths]
     return given, tests
 
-def _is_named_by(pattern, file):
-    """Whether `file` matches `pattern`, a name that may hold one `*`."""
-    head, star, tail = pattern.partition("*")
-    if "*" in tail:
-        fail("the files an index names are given by a pattern with one *, and %s holds more" % pattern)
-    if not star:
-        return file == pattern
-    return len(file) >= len(head) + len(tail) and file.startswith(head) and file.endswith(tail)
-
 def _index_text(declared, files):
     """The text of an index beside `files`: its header, and a line for each module of each of its entries."""
     modules = sorted([file for file in files if file != declared["file"]])
@@ -344,6 +354,11 @@ def _index_text(declared, files):
             if _is_named_by(entry["files"], module):
                 text += entry["line"].replace(_MODULE, module.rpartition(".")[0])
     return text
+
+def _read_beside(generation, document):
+    """The files the generation reads beside `document`: what its arguments name, and what the document imports."""
+    patterns = generation.get("inputs", []) + DOCUMENT_IMPORTS.get(document, [])
+    return native.glob(patterns, allow_empty = False) if patterns else []
 
 def _sce_tree(name, tree):
     """Declares the files of `tree` as `name`, and answers the tests that hold them to the committed ones."""
@@ -361,7 +376,7 @@ def _sce_tree(name, tree):
                 document = document,
                 arguments = generation["arguments"],
                 environment = generation.get("environment", {}),
-                inputs = generation.get("inputs", []),
+                inputs = _read_beside(generation, document),
                 tools = {_TOOLS[tool].program: _TOOLS[tool].variable for tool in generation.get("tools", [])},
                 outs = [_written_at(name, tree, path) for path in paths],
             )
@@ -393,20 +408,21 @@ def sce_trees(trees):
     """Declares every tree of `trees`, each the data of a file of tools/bazel/trees.
 
     A tree is the target of its name with `_` for `-`, and each of its files is at
-    `<target>/<place>/<file>` in this package's output tree. `<target>_is_the_committed_tree`
-    holds a committed tree to the checkout, and `every_tree_is_the_committed_tree`
-    each of them.
+    `<target>/<place>/<file>` in this package's output tree, and `every_tree` is all of
+    them. `<target>_is_the_committed_tree` holds a committed tree to the checkout, and
+    `every_tree_is_the_committed_tree` each of them.
 
     Args:
         trees: the declarations, each with `tree` (its name), `committed` and
             `generations`, each with `documents` (glob patterns), `arguments`,
             `place` and `outputs` (names, `{stem}` or `{pascal}` the document's
             name, which `place` may hold as well), and optionally `environment`,
-            `inputs` and `tools` (the names of those the generator runs); and
-            optionally `indexes`, each the `file` of a `directory` that holds
-            `header` and, for each of its `entries`, the `line` of each module
-            (`{module}` its name) whose file `files` matches; `formats`, each a
-            `tool` and the `directories` whose files it formats; and `packages`, the
+            `inputs` (glob patterns of what its arguments name beside its document) and
+            `tools` (the names of those the generator runs); and optionally
+            `indexes`, each the `file` of a `directory` that holds `header` and,
+            for each of its `entries`, the `line` of each module (`{module}` its
+            name) whose file `files` matches; `formats`, each a `tool` and the
+            `directories` (patterns) whose files it formats; and `packages`, the
             packages below the root that hold the committed files, each of which
             exports them.
     """
@@ -423,6 +439,10 @@ def sce_trees(trees):
                 tests = tests,
             )
             held.append(":" + suite)
+    native.filegroup(
+        name = "every_tree",
+        srcs = [":" + tree["tree"].replace("-", "_") for tree in trees],
+    )
     native.test_suite(
         name = "every_tree_is_the_committed_tree",
         tests = held,

@@ -10,7 +10,8 @@
 # generation of each tree it declares (tools/bazel/sce_tree.bzl, the trees of
 # tools/bazel/trees), and holds every file an action writes to the committed
 # one with a diff_test. The test suite below is those holdings, every committed
-# tree the root package declares.
+# tree the root package declares. A tree no checkout commits is held to nothing
+# here and is built: a file its action does not write as declared ends the build.
 #
 # Bazel is the pinned release (`SCE_BAZEL_VERSION` of scripts/lib/bazel_pins.sh),
 # found by `sce_bazel_select`: the host image's at BAZEL_ROOT, where the gate
@@ -36,18 +37,21 @@ command -v bazel >/dev/null 2>&1 \
 # none is declared and not run.
 BAZEL_TREE_TESTS="//:every_tree_is_the_committed_tree"
 
+# Every tree the root package declares, a committed one and any other.
+BAZEL_TREES="//:every_tree"
+
 sce_gate_on_exit "bazel shutdown >/dev/null 2>&1 || true"
 
-sce_gate_step "Bazel $SCE_BAZEL_VERSION: bazel test $BAZEL_TREE_TESTS"
+sce_gate_step "Bazel $SCE_BAZEL_VERSION: bazel test $BAZEL_TREES $BAZEL_TREE_TESTS"
 status=0
 bazel test --symlink_prefix=/ --lockfile_mode=off --test_output=errors \
-    "$BAZEL_TREE_TESTS" || status=$?
+    "$BAZEL_TREES" "$BAZEL_TREE_TESTS" || status=$?
 
 # Bazel's exit codes: 1 a target did not build, 3 a test failed, 4 the
 # patterns named no test. Each is the tree's failure. Any other is Bazel's own
 # (its command line, its server, its environment), which judged nothing.
 case "$status" in
-    0) sce_gate_step "every file each tree's actions write is the committed one" ;;
+    0) sce_gate_step "every tree is built, and every file of a committed one is the committed file" ;;
     1) sce_gate_fail "a target of the trees did not build (Bazel's output is above)" ;;
     3) sce_gate_fail "an action of a tree wrote a file other than the committed one (the failing diff_test is above)" ;;
     4) sce_gate_fail "$BAZEL_TREE_TESTS names no test the module declares" ;;

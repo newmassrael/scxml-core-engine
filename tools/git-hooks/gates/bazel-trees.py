@@ -37,7 +37,7 @@
                "which shares nothing with the cargo builds of the push's "
                "other gates. bazel-trees.yml runs it after landing.",
     "cost_s": 1500,
-    "summary": "every Bazel-generated tree is its committed tree",
+    "summary": "every tree Bazel generates is built, and is its committed tree",
     # What the run reads, which the workflow's `paths:` lists, as
     # `ci-only-coverage` holds: the module and its settings, every BUILD file
     # and rule, the pins, crate_universe's manifests and lock, the crates the
@@ -73,9 +73,12 @@
               "sce/include/scripting/**",
               "sce/include/static/StaticExecutionEngine.h",
               "sce/src/parsing/scxml_content_model.json",
+              "backends/kotlin/method-size/fixtures/**",
+              "backends/rust/seam-conformance/documents/**",
+              "sce-specs/machines/**", "tests/forge/resources/**",
+              "tests/mesh/wss_loopback/**",
               "backends/rust/link-runtime/src/generated/**",
               "backends/rust/seam-conformance/c11/generated/**",
-              "backends/rust/seam-conformance/documents/**",
               "backends/rust/seam-conformance/src/generated/**",
               "backends/c/runtime/include/sce/generated/**",
               "backends/c/runtime/seams/generated/**",

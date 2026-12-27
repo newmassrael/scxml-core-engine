@@ -3,9 +3,8 @@
 #
 # The seams whose bodies the repository proves, generated for Rust, and the one that
 # has a C11 body for C11 as well, as tools/codegen/trees/seam-conformance.toml
-# declares them. `tx_slot` imports the enumeration beside it, which its action is
-# given. runtime_c.bzl says what a declaration is, and runtime_rust.bzl what stands
-# between the generator and a committed Rust file.
+# declares them. runtime_c.bzl says what a declaration is, and runtime_rust.bzl what
+# stands between the generator and a committed Rust file.
 
 SEAM_CONFORMANCE = json.decode(r"""
 {
@@ -76,8 +75,7 @@ SEAM_CONFORMANCE = json.decode(r"""
             "documents": ["backends/rust/seam-conformance/documents/tx_slot.scxml"],
             "arguments": ["generate", "{src}", "--language", "rust", "--output-dir", "{out}"],
             "place": "backends/rust/seam-conformance/src/generated",
-            "outputs": ["{stem}.rs"],
-            "inputs": ["backends/rust/seam-conformance/documents/slot_outcome.scxml"]
+            "outputs": ["{stem}.rs"]
         },
         {
             "documents": ["backends/rust/seam-conformance/documents/slot_outcome.scxml"],

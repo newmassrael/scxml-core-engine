@@ -2,7 +2,8 @@ name: Bazel Trees
 
 # The criterion of docs/adr/0237, step (b): the gate `bazel-trees`, which runs
 # `bazel test` of the holding of every committed tree the module declares
-# (`//:every_tree_is_the_committed_tree`). Bazel builds the generator from
+# (`//:every_tree_is_the_committed_tree`), and builds every tree it declares
+# (`//:every_tree`). Bazel builds the generator from
 # the BUILD.bazel files beside its crates' manifests, runs one action per
 # generation of the tree, and compares every file an action writes with the
 # committed one (scripts/gates/bazel-trees.sh).
@@ -77,11 +78,15 @@ on:
       - 'sce/include/scripting/**'
       - 'sce/include/static/StaticExecutionEngine.h'
       - 'sce/src/parsing/scxml_content_model.json'
-      # The committed trees the generations are held to, and the documents of the one whose
-      # documents are its own:
+      # The documents the trees are generated from, beside the standard library's:
+      - 'backends/kotlin/method-size/fixtures/**'
+      - 'backends/rust/seam-conformance/documents/**'
+      - 'sce-specs/machines/**'
+      - 'tests/forge/resources/**'
+      - 'tests/mesh/wss_loopback/**'
+      # The committed trees the generations are held to:
       - 'backends/rust/link-runtime/src/generated/**'
       - 'backends/rust/seam-conformance/c11/generated/**'
-      - 'backends/rust/seam-conformance/documents/**'
       - 'backends/rust/seam-conformance/src/generated/**'
       - 'backends/c/runtime/include/sce/generated/**'
       - 'backends/c/runtime/seams/generated/**'

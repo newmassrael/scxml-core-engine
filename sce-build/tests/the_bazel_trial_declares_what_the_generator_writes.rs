@@ -17,6 +17,8 @@
 //   is, writes the files it declares and the committed bytes, and reads nothing
 //   it does not give
 //   (`each_generation_writes_what_it_declares_and_reads_only_what_it_is_given`);
+// - each row of what the documents import is of a document a tree is generated from
+//   (`each_row_of_the_imports_is_of_a_document_a_tree_is_generated_from`);
 // - the root package declares every tree, and the lane of the gate runs where a
 //   file of one moves (`every_declared_tree_is_built_and_judged`);
 // - the module pins what the repository pins
@@ -48,6 +50,9 @@ use serde::Deserialize;
 
 /// Where the trees are declared, one a file.
 const TREES: &str = "tools/bazel/trees";
+
+/// What the documents of the trees import, for every tree.
+const DOCUMENT_IMPORTS: &str = "tools/bazel/document_imports.bzl";
 
 /// What opens and closes the JSON text a declaration decodes: a raw string of
 /// Starlark, so that JSON's own escapes reach the decoder.
@@ -143,6 +148,10 @@ struct Declared {
     declaration: Declaration,
 }
 
+/// The documents each document imports, as [`DOCUMENT_IMPORTS`] gives them: glob
+/// patterns by the path of the document.
+type Imports = BTreeMap<String, Vec<String>>;
+
 /// A generation of a declaration: its documents by glob patterns, the
 /// generator's arguments, where its files are placed and their names.
 #[derive(Debug, Deserialize)]
@@ -154,6 +163,7 @@ struct DeclaredGeneration {
     outputs: Vec<String>,
     #[serde(default)]
     environment: BTreeMap<String, String>,
+    /// What the arguments name beside the document.
     #[serde(default)]
     inputs: Vec<String>,
     /// The tools the generator runs, by the names it runs them by.
@@ -173,6 +183,28 @@ struct Action {
     tools: BTreeSet<String>,
 }
 
+/// The name the file at `path` gives the JSON text it decodes, and that text.
+fn decoded(path: &str) -> (String, String) {
+    let text = read(path);
+    let at = text
+        .find(JSON_OPENS)
+        .unwrap_or_else(|| panic!("{path} decodes no JSON text"));
+    let start = at + JSON_OPENS.len();
+    let end = start
+        + text[start..]
+            .find(JSON_CLOSES)
+            .unwrap_or_else(|| panic!("{path} does not close its JSON text"));
+    let name = text[..at].rsplit('\n').next().unwrap_or_default();
+    (name.to_string(), text[start..end].to_string())
+}
+
+/// What the documents of the trees import.
+fn document_imports() -> Imports {
+    let (_, text) = decoded(DOCUMENT_IMPORTS);
+    serde_json::from_str(&text)
+        .unwrap_or_else(|e| panic!("{DOCUMENT_IMPORTS} holds no table of imports: {e}"))
+}
+
 /// Every declaration of [`TREES`], by the name of its file.
 fn declarations() -> Vec<Declared> {
     let directory = repo_root().join(TREES);
@@ -190,22 +222,10 @@ fn declarations() -> Vec<Declared> {
         .iter()
         .map(|name| {
             let path = format!("{TREES}/{name}");
-            let text = read(&path);
-            let at = text
-                .find(JSON_OPENS)
-                .unwrap_or_else(|| panic!("{path} decodes no JSON text"));
-            let start = at + JSON_OPENS.len();
-            let end = start
-                + text[start..]
-                    .find(JSON_CLOSES)
-                    .unwrap_or_else(|| panic!("{path} does not close its JSON text"));
+            let (constant, text) = decoded(&path);
             Declared {
-                constant: text[..at]
-                    .rsplit('\n')
-                    .next()
-                    .unwrap_or_default()
-                    .to_string(),
-                declaration: serde_json::from_str(&text[start..end])
+                constant,
+                declaration: serde_json::from_str(&text)
                     .unwrap_or_else(|e| panic!("{path} holds no declaration of a tree: {e}")),
                 path,
             }
@@ -277,6 +297,7 @@ fn named(text: &str, document: &str) -> String {
 
 /// Every action the declaration makes `sce_trees` declare.
 fn actions(root: &Path, declared: &Declared) -> Vec<Action> {
+    let imports = document_imports();
     let mut actions = Vec::new();
     for generation in &declared.declaration.generations {
         for pattern in &generation.documents {
@@ -294,7 +315,12 @@ fn actions(root: &Path, declared: &Declared) -> Vec<Action> {
                         .iter()
                         .map(|output| named(output, &document))
                         .collect(),
-                    inputs: generation.inputs.iter().cloned().collect(),
+                    inputs: generation
+                        .inputs
+                        .iter()
+                        .chain(imports.get(&document).into_iter().flatten())
+                        .flat_map(|pattern| matched(root, &declared.path, pattern))
+                        .collect(),
                     tools: generation.tools.iter().cloned().collect(),
                     document,
                 });
@@ -345,11 +371,20 @@ fn wildcard(pattern: &str, text: &str) -> bool {
 /// matches component by component (as `materialize` keeps).
 fn kept(keep: &[String], relative: &str) -> bool {
     keep.is_empty()
-        || keep.iter().any(|pattern| {
-            let p: Vec<&str> = pattern.split('/').collect();
-            let r: Vec<&str> = relative.split('/').collect();
-            p.len() == r.len() && p.iter().zip(&r).all(|(p, r)| wildcard(p, r))
-        })
+        || keep
+            .iter()
+            .any(|pattern| matches_by_component(pattern, relative))
+}
+
+/// Whether `path` matches `pattern` component by component.
+fn matches_by_component(pattern: &str, path: &str) -> bool {
+    let patterns: Vec<&str> = pattern.split('/').collect();
+    let names: Vec<&str> = path.split('/').collect();
+    patterns.len() == names.len()
+        && patterns
+            .iter()
+            .zip(&names)
+            .all(|(pattern, name)| wildcard(pattern, name))
 }
 
 /// Every file under `dir`, by its path from it.
@@ -393,17 +428,11 @@ fn each_tree_declares_what_its_manifest_declares() {
         let formats: Vec<DeclaredFormat> = expanded
             .formats
             .iter()
-            .map(|format| {
-                assert!(
-                    format.directories.iter().all(|directory| !directory.contains('*')),
-                    "the manifest of {name} formats directories by a pattern, which {path} does not declare: {format:?}"
-                );
-                DeclaredFormat {
-                    tool: match format.tool {
-                        FormatTool::Rustfmt => "rustfmt".to_string(),
-                    },
-                    directories: format.directories.clone(),
-                }
+            .map(|format| DeclaredFormat {
+                tool: match format.tool {
+                    FormatTool::Rustfmt => "rustfmt".to_string(),
+                },
+                directories: format.directories.clone(),
             })
             .collect();
         assert_eq!(
@@ -536,7 +565,7 @@ fn formatter_of<'a>(declaration: &'a Declaration, path: &str) -> Option<&'a str>
             format
                 .directories
                 .iter()
-                .any(|formatted| formatted == directory)
+                .any(|pattern| matches_by_component(pattern, directory))
         })
         .map(|format| format.tool.as_str())
         .find(|tool| match *tool {
@@ -727,6 +756,7 @@ fn findings_of_the_actions(declared: &Declared) -> Vec<String> {
         let given: BTreeSet<&str> = std::iter::once(action.document.as_str())
             .chain(action.inputs.iter().map(String::as_str))
             .collect();
+        let mut unread = action.inputs.clone();
         let canonical_out = out
             .path()
             .canonicalize()
@@ -763,6 +793,7 @@ fn findings_of_the_actions(declared: &Declared) -> Vec<String> {
                         .to_str()
                         .expect("a path of text")
                         .replace(std::path::MAIN_SEPARATOR, "/");
+                    unread.remove(&relative);
                     if !given.contains(relative.as_str()) {
                         report.push(format!(
                             "{shown}: reads {relative}, which its action is not given"
@@ -773,6 +804,11 @@ fn findings_of_the_actions(declared: &Declared) -> Vec<String> {
                     "{shown}: reads {line}, outside the checkout, which no action is given"
                 )),
             }
+        }
+        if !unread.is_empty() {
+            report.push(format!(
+                "{shown}: is given {unread:?}, which it does not read"
+            ));
         }
     }
     if declaration.committed {
@@ -791,8 +827,38 @@ fn findings_of_the_actions(declared: &Declared) -> Vec<String> {
     report
 }
 
+/// A row of a document no tree is generated from is given to no action, so nothing
+/// holds it to what the generator reads.
+#[test]
+fn each_row_of_the_imports_is_of_a_document_a_tree_is_generated_from() {
+    let root = repo_root();
+    let generated: BTreeSet<String> = declarations()
+        .iter()
+        .flat_map(|declared| actions(&root, declared))
+        .map(|action| action.document)
+        .collect();
+    let unused: Vec<String> = document_imports()
+        .into_keys()
+        .filter(|document| !generated.contains(document))
+        .collect();
+    assert!(
+        unused.is_empty(),
+        "{DOCUMENT_IMPORTS} says what documents import that no tree is generated from: {unused:?}"
+    );
+}
+
+/// Whether a file moved below `directory` starts the lane `lane`, which then lists
+/// that directory or one above it.
+fn is_started_below(lane: &str, directory: &str) -> bool {
+    Path::new(directory)
+        .ancestors()
+        .filter_map(Path::to_str)
+        .filter(|above| !above.is_empty())
+        .any(|above| lane.contains(&format!("- '{above}/**'\n")))
+}
+
 /// A tree declared in a file no package calls would be built by nothing, and one
-/// whose committed files the gate's lane does not watch could be edited by hand
+/// whose documents or committed files the gate's lane does not watch could be moved
 /// without a run of the gate.
 #[test]
 fn every_declared_tree_is_built_and_judged() {
@@ -818,18 +884,38 @@ fn every_declared_tree_is_built_and_judged() {
                 "{ROOT_BUILD} does not give sce_trees {constant} of {path}"
             ));
         }
+        let read: BTreeSet<String> = actions(&root, declared)
+            .into_iter()
+            .flat_map(|action| std::iter::once(action.document).chain(action.inputs))
+            .collect();
+        // The root package's `glob` reaches no file of a package below it.
+        for file in &read {
+            let package = package_of(&root, file);
+            if !package.is_empty() {
+                report.push(format!(
+                    "{path} reads {file}, which is a file of the package {package}"
+                ));
+            }
+        }
+        let unwatched: Vec<String> = read
+            .into_iter()
+            .filter(|file| {
+                let directory = Path::new(file).parent().and_then(Path::to_str);
+                !lane.contains(&format!("- '{file}'\n"))
+                    && !directory.is_some_and(|directory| is_started_below(&lane, directory))
+            })
+            .collect();
+        if !unwatched.is_empty() {
+            report.push(format!(
+                "{LANE} is not started by {unwatched:?}, which {path} reads"
+            ));
+        }
         if !declaration.committed {
             continue;
         }
         let manifest = tree(&root, &declaration.tree).expect("the declaration names a tree");
         for committed in &manifest.tree.roots {
-            // The lane lists the tree's own directory or one above it.
-            let started = Path::new(committed)
-                .ancestors()
-                .filter_map(Path::to_str)
-                .filter(|directory| !directory.is_empty())
-                .any(|directory| lane.contains(&format!("- '{directory}/**'\n")));
-            if !started {
+            if !is_started_below(&lane, committed) {
                 report.push(format!(
                     "{LANE} is not started by {committed}, which {path} writes"
                 ));
