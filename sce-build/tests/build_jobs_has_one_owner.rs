@@ -156,6 +156,46 @@ fn owner_answer(call: &str, env: &[(&str, &str)]) -> String {
     String::from_utf8_lossy(&out.stdout).trim().to_string()
 }
 
+/// A gate in an image is handed every variable the rule reads. The image starts
+/// from an environment of its own, so one that is not named by the runner is
+/// unset there, and the rule then answers for another machine than the one it
+/// runs on: from the day the hosted lanes ran their gates in images
+/// (2026-11-27) until 2026-12-27 that was `RUNNER_ENVIRONMENT`, and their builds
+/// had the processors the load of their own last step left over.
+#[test]
+fn a_gate_in_an_image_is_handed_what_the_rule_reads() {
+    let root = repo_root();
+    let owner = std::fs::read_to_string(root.join(OWNER)).expect("read the rule");
+    let rule = without_comments(&owner);
+    let body = rule
+        .split_once("sce_build_jobs_value() {")
+        .and_then(|(_, after)| after.split_once("\n}"))
+        .map(|(body, _)| body)
+        .expect("the owner defines sce_build_jobs_value");
+    let read: std::collections::BTreeSet<&str> = body
+        .split("${")
+        .skip(1)
+        .filter_map(|rest| rest.split_once(":-").map(|(name, _)| name))
+        .collect();
+    assert!(
+        read.contains("RUNNER_ENVIRONMENT") && read.contains("BX_GRANT_CORES"),
+        "the variables the rule reads were not found in it: {read:?}"
+    );
+
+    let runner = std::fs::read_to_string(root.join("scripts/gate")).expect("read the runner");
+    let handed: Vec<&str> = runner
+        .split_once("\nRUNNER_ENV=(")
+        .and_then(|(_, after)| after.split_once(')'))
+        .map(|(names, _)| names.split_whitespace().collect())
+        .expect("scripts/gate says what every image is handed");
+    let kept: Vec<&&str> = read.iter().filter(|name| !handed.contains(name)).collect();
+    assert!(
+        kept.is_empty(),
+        "sce_build_jobs_value reads {kept:?}, which RUNNER_ENV in scripts/gate does not \
+         hand into an image, so a gate there sizes its builds without it"
+    );
+}
+
 /// A GitHub-hosted runner is a machine of one job's alone, so the build asks
 /// for every processor it has and not for what the job's own configure left of
 /// them; an override and a bx grant are still asked first.

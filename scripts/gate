@@ -881,6 +881,14 @@ gate_image() {
 #   BX_GRANT_CORES, BX_GRANT_MEM_MB  the share of the machine bx gave the unit,
 #                         which the builds inside size their jobs by
 #                         (scripts/lib/sce_build_jobs.sh).
+#   SCE_BUILD_JOBS, RUNNER_ENVIRONMENT  what else that rule reads: the count a
+#                         caller chose, and that the machine is a hosted runner,
+#                         this job's alone. Inside without the second, the rule
+#                         takes the machine's load for other runs' work, and on
+#                         a hosted runner the load is the job's own last step:
+#                         every first build of a C++ mutation round of the
+#                         sweep of 2026-12-22 (run 51180011917) said "1 job(s)
+#                         at a time" on a runner of four processors.
 #   SCE_GATE_NO_FAIL_FAST the switch a hosted lane sets to have a run of several
 #                         test programs report every failure (scripts/gates/lib.sh).
 #   GITHUB_ACTIONS        that this is a hosted runner, which
@@ -892,7 +900,8 @@ gate_image() {
 # The compile cache's wrappers (RUSTC_WRAPPER, CMAKE_C_COMPILER_LAUNCHER,
 # CMAKE_CXX_COMPILER_LAUNCHER, EM_COMPILER_WRAPPER) cross too, renamed to the
 # sccache mounted inside (`RUNNER_WRAPPERS`, `gate_in_container`).
-RUNNER_ENV=(BX_GRANT_CORES BX_GRANT_MEM_MB SCE_GATE_NO_FAIL_FAST GITHUB_ACTIONS CI)
+RUNNER_ENV=(BX_GRANT_CORES BX_GRANT_MEM_MB SCE_BUILD_JOBS RUNNER_ENVIRONMENT
+            SCE_GATE_NO_FAIL_FAST GITHUB_ACTIONS CI)
 # How much a build leaves for a debugger and for the next build, where this run
 # says so: bx sets it for every remote run and the workspace lane for its own.
 # A gate on this machine builds with it; one in an image would lose it there and
