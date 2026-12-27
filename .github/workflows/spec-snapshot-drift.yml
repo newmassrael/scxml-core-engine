@@ -13,6 +13,9 @@ name: Spec Snapshot Drift (Mnemosyne adoption)
 #       versa) — the license-SSOT pattern applied to the spec mirror.
 #     - unit tests: the converter + drift-checker regression suites. The
 #       closed-loop mnemosyne-cli test self-skips when the CLI is absent.
+#     - lockstep: each design ledger holds the sections of the document it is
+#       made from (the gate `ledger-source-lockstep`, which a commit, a
+#       submission and a landing ask as well).
 #     Deterministic, no network — safe as a normal merge gate.
 #
 #   upstream-drift (online, scheduled only)
@@ -61,6 +64,14 @@ on:
       - 'SCE_MESH.md'
       - '.github/workflows/spec-citations.yml'
       - '.github/workflows/spec-snapshot-drift.yml'
+      # What the gate `ledger-source-lockstep` reads: the document each design
+      # ledger is made from, and the store of its sections.
+      - 'docs/sce-ledger/*/.atomic/workspace.atomic.json'
+      - 'docs/sce-ledger/bytesguard/rfc-eventschema-bytes-guard.md'
+      - 'docs/sce-ledger/wire/rfc-sce-diagnostic-wire-unification.md'
+      - 'docs/spec/synth/.atomic/workspace.atomic.json'
+      - 'docs/spec/synth/rfc-sce-protocol-synthesis.md'
+      - 'scripts/gates/ledger-source-lockstep.sh'
   pull_request:
     branches: [ main ]
     paths:
@@ -90,6 +101,14 @@ on:
       - 'SCE_MESH.md'
       - '.github/workflows/spec-citations.yml'
       - '.github/workflows/spec-snapshot-drift.yml'
+      # What the gate `ledger-source-lockstep` reads: the document each design
+      # ledger is made from, and the store of its sections.
+      - 'docs/sce-ledger/*/.atomic/workspace.atomic.json'
+      - 'docs/sce-ledger/bytesguard/rfc-eventschema-bytes-guard.md'
+      - 'docs/sce-ledger/wire/rfc-sce-diagnostic-wire-unification.md'
+      - 'docs/spec/synth/.atomic/workspace.atomic.json'
+      - 'docs/spec/synth/rfc-sce-protocol-synthesis.md'
+      - 'scripts/gates/ledger-source-lockstep.sh'
   schedule:
     # Weekly upstream re-check (Mondays 04:17 UTC; off the hour to spread load).
     - cron: '17 4 * * 1'
@@ -117,6 +136,12 @@ jobs:
         env:
           SCE_GATE_NO_FAIL_FAST: "1"
         run: scripts/gate spec-snapshot
+
+      # A red above says nothing of the ledgers, and a reader owed both answers
+      # should not have to push twice to get them.
+      - name: The design ledgers hold the sections of their documents
+        if: '!cancelled()'
+        run: scripts/gate ledger-source-lockstep
 
   upstream-drift:
     name: Upstream spec drift (scheduled)

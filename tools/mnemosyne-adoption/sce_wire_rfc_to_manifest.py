@@ -27,7 +27,7 @@ uses only the Python standard library.
 Usage:
     python3 tools/mnemosyne-adoption/sce_wire_rfc_to_manifest.py \\
         [--md docs/sce-ledger/wire/rfc-sce-diagnostic-wire-unification.md] \\
-        [--parent-doc GENERATED.md] \\
+        [--parent-doc wire] \\
         [--manifest out/wire-manifest.json]
 """
 
@@ -93,7 +93,7 @@ def main(argv=None):
     default_md = repo_root / "docs" / "sce-ledger" / "wire" / "rfc-sce-diagnostic-wire-unification.md"
     ap = argparse.ArgumentParser(description="Wire RFC waves -> Mnemosyne manifest")
     ap.add_argument("--md", default=str(default_md))
-    ap.add_argument("--parent-doc", default="GENERATED.md")
+    ap.add_argument("--parent-doc", default="wire")
     ap.add_argument("--manifest", default=None, help="manifest JSON output path")
     args = ap.parse_args(argv)
 

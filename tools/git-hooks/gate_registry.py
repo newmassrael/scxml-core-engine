@@ -431,7 +431,9 @@ def judgment_seconds(costs) -> float:
 # 0.329 -> 0.298 on 2026-12-26, a fall for the reason of the falls before it:
 # `cpp-rule-set-text` joined the push with an estimated 8s, so the denominator is
 # 84s against `codegen-build`'s same 25.
-PACED_BUDGET_SHARE_CEILING = 0.298
+# 0.298 -> 0.291 on 2026-12-27, for the same reason: `ledger-source-lockstep` joined
+# with an estimated 2s, so the denominator is 86s against `codegen-build`'s same 25.
+PACED_BUDGET_SHARE_CEILING = 0.291
 
 # ── When each cost_s was measured ─────────────────────────────────
 #
@@ -758,7 +760,11 @@ COST_MEASURED: dict[str, str] = {
 # 53 -> 54 on 2026-12-26, the same direction: `cpp-rule-set-text` arrived with
 # the text classes of the same rule set, priced as the gates of its kind and with
 # no timing of its script. Its first run reads it.
-UNMEASURED_COST_CEILING = 54
+# 54 -> 55 on 2026-12-27, the same direction: `ledger-source-lockstep` arrived when
+# the check of the design ledgers against their documents left the end of a slow
+# suite for a gate of its own, priced as a gate of its kind reads in the landing
+# queue, with timings of its program on a workstation alone. Its first run reads it.
+UNMEASURED_COST_CEILING = 55
 
 # ── Costs that are deliberately NOT the raw stopwatch reading ─────
 #
@@ -17637,6 +17643,44 @@ def self_test(repo_root: Path) -> int:
                     f"and no {what} of the gate gives {missed[:1]} ({len(missed)} "
                     f"such file(s))")
 
+    # the-ledger-lockstep-gate-is-asked-for-every-file-it-opens.
+    # `ledger-source-lockstep` is keyed on the documents and the stores its program
+    # names of its own table (`reads_declared_by`), so a ledger added there is in
+    # the key. Its workflow's `paths:`, written by hand, is what selects it, and a
+    # document missing there drifts from its store with no gate asked. The program
+    # is run here under `RUN_TRACER`: what it opens is what it declares, and each
+    # of those is an input of the unit and a trigger of the gate. Whether the tree
+    # is in lockstep is the gate's to say and not this case's.
+    cases += 1
+    ledger_gate = "ledger-source-lockstep"
+    ledger_program = GATES[ledger_gate]["reads_declared_by"]
+    ledger_loaded = loaded_program(repo_root, ledger_program)
+    ledger_declared = set(ledger_loaded[0].reads()) if ledger_loaded else set()
+    if not ledger_declared:
+        failures.append(f"{ledger_gate}: {ledger_program} says it reads nothing, or "
+                        f"could not be loaded")
+    ledger_inputs = unit_inputs({ledger_gate}, None, triggers_of_inputs,
+                                reads_of_inputs)
+    _, ledger_reads = traced_reads(repo_root, repo_root / ledger_program, [])
+    ledger_opened = {path for kind, path in ledger_reads if kind == "open"}
+    if ledger_declared - ledger_opened:
+        failures.append(f"{ledger_gate}: a run of {ledger_program} opened none of "
+                        f"{sorted(ledger_declared - ledger_opened)}, which it says "
+                        f"it reads")
+    if ledger_inputs is None:
+        failures.append(f"{ledger_gate}: its unit is keyed on the whole tree, and its "
+                        f"entry keys it on what its program reads")
+    else:
+        for kind, path in reads_not_given(ledger_inputs, ledger_reads, tracked_now):
+            failures.append(f"{ledger_gate}: a run of {ledger_program} reads {path} "
+                            f"({kind}), which no input of its unit gives; name it in "
+                            f"the program's `reads()`")
+    for path in sorted(ledger_opened & set(tracked_now)):
+        if not any(pattern_gives(glob, path) for glob in triggers_now[ledger_gate]):
+            failures.append(f"{ledger_gate}: its program opens {path}, and a change of "
+                            f"it does not select the gate; add it to the `paths:` of "
+                            f"spec-snapshot-drift.yml, twice")
+
     # the-plan-is-the-selection. The push used to run exactly the gates
     # `select` chose; it now hands bx the units `plan_units` makes of that
     # choice. Each path set below must come back as units that cover every
@@ -20369,7 +20413,10 @@ def self_test(repo_root: Path) -> int:
             ("sce-build/tests/common/executable.rs",
              {"http-endpoint-ssot", "crate-layers"}),
             ("tools/crate-layers/layers.toml", {"crate-layers"}),
-            ("LICENSE-THIRD-PARTY.md", {"web-vendor-licenses"})):
+            ("LICENSE-THIRD-PARTY.md", {"web-vendor-licenses"}),
+            ("SCE_MESH.md", {"http-endpoint-ssot", "ledger-source-lockstep"}),
+            ("docs/spec/synth/.atomic/workspace.atomic.json",
+             {"ledger-source-lockstep"})):
         if not (repo_root / changed).is_file():
             failures.append(f"{submitted}: {changed}, which the case names, is no file")
         found = set(submission_selection(repo_root, [changed]))

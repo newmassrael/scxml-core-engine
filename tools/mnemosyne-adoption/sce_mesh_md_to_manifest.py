@@ -37,7 +37,7 @@ Fenced code blocks are skipped so that shell/yaml comment lines inside ```...```
 Usage:
     python3 tools/mnemosyne-adoption/sce_mesh_md_to_manifest.py \\
         [--md SCE_MESH.md] \\
-        [--parent-doc GENERATED.md] \\
+        [--parent-doc mesh] \\
         [--manifest out/mesh-manifest.json]
 
 With no --manifest the JSON is written to stdout and a human summary to stderr.
@@ -147,7 +147,7 @@ def main(argv=None):
     repo_root = here.parent.parent
     ap = argparse.ArgumentParser(description="SCE_MESH.md -> Mnemosyne manifest")
     ap.add_argument("--md", default=str(repo_root / "SCE_MESH.md"))
-    ap.add_argument("--parent-doc", default="GENERATED.md")
+    ap.add_argument("--parent-doc", default="mesh")
     ap.add_argument("--manifest", default=None, help="manifest JSON output path")
     args = ap.parse_args(argv)
 

@@ -29,7 +29,8 @@ network-touching step isolated to a dedicated CI job.
 | `migrate_citations.py` | **R3**: rewrite prose `W3C SCXML <n>.<m>` citations in source comments to the `§scxml-<id>` form |
 | `sce_mesh_md_to_manifest.py` | **C**: SCE_MESH.md markdown headings -> Mnemosyne manifest for the `mesh` design-ledger namespace |
 | `sce_wire_rfc_to_manifest.py` | **C**: Wire RFC milestone waves (W0..W5) -> Mnemosyne manifest for the `wire` design-ledger namespace |
-| `apply_source_headings.py` | **C (edit path)**: carry a changed source heading into the store — the half `import-sections` does not do |
+| `ledger_source_lockstep.py` | **C (check)**: each design ledger holds the sections of its document; the gate `ledger-source-lockstep` |
+| `apply_source_headings.py` | **C (edit path)**: carry what a document gained or reworded into the store, by the CLI |
 | `spec-snapshot/tosa/` | Vendored TOSA specification v1.1.0 (Arm), its `PROVENANCE.json` and its licence (`LICENSE.txt`) |
 | `tosa_toc_to_manifest.py` | TOSA snapshot -> anchor map, manifest with excerpts, and the derived coverage classification of the `tosa` ledger |
 
@@ -243,34 +244,41 @@ those cites their own ledger under `docs/sce-ledger/mesh`.
 
 ```bash
 python3 tools/mnemosyne-adoption/sce_mesh_md_to_manifest.py --manifest out/mesh-manifest.json
-cd docs/sce-ledger/mesh && mnemosyne-cli import-sections --manifest out/mesh-manifest.json
+(cd docs/sce-ledger/mesh && mnemosyne-cli import-sections --manifest ../../../out/mesh-manifest.json)
 ```
 
-### Editing a heading afterwards
+This is how the ledger was first made. For a ledger in use the import is refused, and
+`apply_source_headings.py` below does it.
 
-`import-sections` only **creates**. It refuses an existing section with
-`already exists with DIVERGENT content` — deliberately, so nothing silently
-overwrites a curated store — which means a re-run carries no edit. Changing a
-heading's text is the other half:
+### Editing the document afterwards
+
+A heading added, reworded or moved in the document is carried into the store in the
+same commit:
 
 ```bash
-python3 tools/mnemosyne-adoption/apply_source_headings.py            # report
-python3 tools/mnemosyne-adoption/apply_source_headings.py --apply    # carry
+python3 tools/mnemosyne-adoption/ledger_source_lockstep.py                      # report
+python3 tools/mnemosyne-adoption/apply_source_headings.py --apply --cli <cli>   # carry
 ```
 
-It converts each markdown-carrier source, compares the fields the converter
-derives (`title`, `parent_doc`, `parent_section`), and applies each difference
-with the matching `set-section-<field>` command. `--cli` points it at the
-revision-pinned binary so an edit cannot be applied by a different revision
-than the one that validates it.
+`<cli>` is the revision-pinned `mnemosyne-cli`, so that no other revision writes a store
+than the one that validates it. `scripts/install_mnemosyne_cli.sh` puts it at
+`~/.local/share/mnemosyne-rev/<revision>/bin/mnemosyne-cli`, where `<revision>` is the
+first eight digits of `MNEMOSYNE_REV` in `.github/workflows/spec-citations.yml`.
 
-Without this the two drift silently: `mesh-8.3` sat in the store as
-`Realization Status (2026-04-13)` while `SCE_MESH.md` had read `Realization
-Status` for long enough that no round remembered dropping the date, and every
-validator stayed green — the store is the SSOT they check, and it was
-internally consistent. `test_store_source_lockstep.py` now compares those
-fields and names this tool in its failure message; the table of what is carried
-lives in the tool, so the check and the repair cannot disagree about it.
+`import-sections` only **creates**. It takes a manifest whole or not at all, and refuses
+one that names an existing section with `already exists with DIVERGENT content`, which any
+section a binding was added to is. So the tool imports a manifest of the new sections
+alone, and sets each field that changed (`title`, `parent_doc`, `parent_section`) with
+the matching `set-section-<field>` command. A heading that was removed is reported and
+left, since code may cite its section.
+
+Without this the two drift silently, because the store is all the validators read:
+`mesh-8.3` sat in the store as `Realization Status (2026-04-13)` while `SCE_MESH.md` had
+read `Realization Status` for long enough that no round remembered dropping the date, and
+chapter 23 stood in the document without a section in the store. The gate
+`ledger-source-lockstep` holds the two together, at the commit, the submission and the
+landing. The table of the ledgers and of the fields is in `ledger_source_lockstep.py`, and
+the repair imports it, so the check and the repair cannot disagree about it.
 
 The converter is the markdown sibling of A1. Differences that follow from the
 source being an internal markdown doc rather than a vendored HTML standard:
@@ -303,7 +311,7 @@ namespace gives those cites their own ledger under `docs/sce-ledger/wire`.
 
 ```bash
 python3 tools/mnemosyne-adoption/sce_wire_rfc_to_manifest.py --manifest out/wire-manifest.json
-cd docs/sce-ledger/wire && mnemosyne-cli import-sections --manifest out/wire-manifest.json
+(cd docs/sce-ledger/wire && mnemosyne-cli import-sections --manifest ../../../out/wire-manifest.json)
 ```
 
 `sce_wire_rfc_to_manifest.py` extracts the `### W<n>` wave headings (skipping the
