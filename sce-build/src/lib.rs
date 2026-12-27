@@ -14405,6 +14405,7 @@ pub fn apply_deploy_model_mutations(
     model.stack_budget = platform
         .and_then(|platform| platform.stack_budget)
         .map(std::num::NonZeroU64::get);
+    model.deployed_as = Some(cfg.machine_key_for(&model.name));
     // docs/adr/0169, D2 item 5: the deadline of a reaction the deployment
     // declares, which the machine's macrostep is held to where it is written.
     model.reaction_budget = cfg.reaction_budget_ticks.map(std::num::NonZeroU64::get);

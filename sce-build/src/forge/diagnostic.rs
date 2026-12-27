@@ -17073,13 +17073,20 @@ fn generate_fields(e: &GenerateError) -> DiagnosticPayload {
             bytes: _,
             budget: _,
             inline: _,
+            unplaced,
             at: _,
         } => DiagnosticPayload {
             code: DiagnosticCode::CodegenInlineValueOverStackBudget,
             stage: Stage::Generate,
             expected: None,
             actual: None,
-            fix: None,
+            // Only a machine nothing places has a repair that is no choice: its
+            // platform is missing. A bound to lower or a stack to state is the
+            // author's, and the message names both.
+            fix: unplaced.as_ref().map(|machine| Fix::AddAttribute {
+                element: format!("machines.{machine}"),
+                attr: "platform".to_string(),
+            }),
             key_fragments: vec![document.clone(), value.clone()],
         },
         // docs/adr/0086, section 16.12: the parts name each value that stands in the
@@ -23441,10 +23448,11 @@ mod tests {
                     bytes: 16_777_220,
                     budget: 2_097_152,
                     inline: true,
+                    unplaced: Some("demo".into()),
                     at: None,
                 }
                 .into(),
-                r#"{"v":1,"id":"fnv1a:1f7735f721829f0a","code":"codegen/inline-value-over-stack-budget","stage":"generate","spec":"ADR 0086 §16.11","message":"Rust machine 'demo' keeps its collections in itself (`Inline`), and the payload of `frame.arrived` (its largest part `chunks`, of type `list<string[4096]>[4096]`, at least 16777216 bytes) reserves at least 16777220 bytes in place, past the stack budget of 2097152 bytes: a frame that holds it whole overflows the stack. Keep its collections on the heap (in deploy.yaml the line `platform: { class: ap, os: linux }` of the machine, `os` the system it runs on; `--platform-class ap`; or `compile_scxml_for_class(.., PlatformClass::Ap)` in a build script), lower the bounds it holds, or state the stack its threads are given (`platform.stack_budget`) (ADR 0086 §16.11)"}"#,
+                r#"{"v":1,"id":"fnv1a:1f7735f721829f0a","code":"codegen/inline-value-over-stack-budget","stage":"generate","spec":"ADR 0086 §16.11","message":"Rust machine 'demo' keeps its collections in itself (`Inline`), and the payload of `frame.arrived` (its largest part `chunks`, of type `list<string[4096]>[4096]`, at least 16777216 bytes) reserves at least 16777220 bytes in place, past the stack budget of 2097152 bytes: a frame that holds it whole overflows the stack. Keep its collections on the heap (in deploy.yaml the line `platform: { class: ap, os: linux }` of the machine, `os` the system it runs on; `--platform-class ap`; or `compile_scxml_for_class(.., PlatformClass::Ap)` in a build script), lower the bounds it holds, or state the stack its threads are given (`platform.stack_budget`) (ADR 0086 §16.11)","fix":{"kind":"add_attribute","element":"machines.demo","attr":"platform"}}"#,
             ),
             (
                 // What a C++ machine holds on one stack at once past the stack budget
