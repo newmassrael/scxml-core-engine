@@ -1,9 +1,9 @@
 {
   "clang_version": "Ubuntu clang version 19.1.1 (1ubuntu1~24.04.2)",
-  "embed_version": "094d870",
+  "embed_version": "9cbece8",
   "non_self_contained_headers": [],
   "schema": "sce-embed-manifest.v1",
-  "symbol_count": 971,
+  "symbol_count": 976,
   "symbols": [
     {
       "header": "GuardUtils.h",
@@ -6116,7 +6116,19 @@
       "header": "sce/forge/membership.h",
       "kind": "class",
       "members": [],
+      "name": "SCE::Forge::ChainEntries<T>"
+    },
+    {
+      "header": "sce/forge/membership.h",
+      "kind": "class",
+      "members": [],
       "name": "SCE::Forge::Placed<T>"
+    },
+    {
+      "header": "sce/forge/membership.h",
+      "kind": "function",
+      "name": "SCE::Forge::Detail::entries_view<T>",
+      "signature": "Span<const E> SCE::Forge::Detail::entries_view<T>(const L &) noexcept"
     },
     {
       "header": "sce/forge/membership.h",
@@ -6129,6 +6141,24 @@
       "kind": "function",
       "name": "SCE::Forge::Detail::first_of_kind<T>",
       "signature": "std::optional<std::size_t> SCE::Forge::Detail::first_of_kind<T>(const std::optional<L> &)"
+    },
+    {
+      "header": "sce/forge/membership.h",
+      "kind": "function",
+      "name": "SCE::Forge::entries_of<T>",
+      "signature": "ChainEntries<E> SCE::Forge::entries_of<T>(const C &) noexcept"
+    },
+    {
+      "header": "sce/forge/membership.h",
+      "kind": "function",
+      "name": "SCE::Forge::entries_of<T>",
+      "signature": "ChainEntries<E> SCE::Forge::entries_of<T>(const Placed<L, K, Max> &) noexcept"
+    },
+    {
+      "header": "sce/forge/membership.h",
+      "kind": "function",
+      "name": "SCE::Forge::entries_of<T>",
+      "signature": "ChainEntries<E> SCE::Forge::entries_of<T>(const std::optional<C> &) noexcept"
     },
     {
       "header": "sce/forge/membership.h",
