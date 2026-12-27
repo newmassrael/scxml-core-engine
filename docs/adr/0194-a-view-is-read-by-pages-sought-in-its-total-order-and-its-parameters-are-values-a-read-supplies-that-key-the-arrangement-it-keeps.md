@@ -339,7 +339,8 @@ declares `at` and `id`; `EventPage` declares `rows`, `total` and `next`.
   values, `Q[a]`, and its page as `Page(a, after, limit)`: the rows of `Q[a]` as a sequence sorted by ADR 0151 D2's
   comparison, those after `after`, cut. A machine that reads pages therefore has a model, and ADR 0115 D8's replay
   holds every page a lane answers to it.
-- **The model's domains.** TLC explores finite sets, and a parameter of `string[36]` or `uint64` has none it can
+- **The model's domains** (as decided while building, item 34: the arguments are drawn from the rows of the two copies a
+  statement compares, and beside them, in place of the constants this paragraph names). TLC explores finite sets, and a parameter of `string[36]` or `uint64` has none it can
   enumerate, so the per-document model names each argument's domain as a constant of its configuration, which
   `sce-codegen model` writes:
   - a lookup parameter: the values the model's configuration gives its column, the finite set the model's rows draw
@@ -644,7 +645,12 @@ Step 6, on Rust, everyone (A3 of the amendment below, 2026-12-27):
     events, not the values a column comes to hold, and the rows of the two copies a statement of two runs compares tell
     every argument apart: a parameter stands once against one column, so each value no row holds there selects what
     every other does, one stands for all of them; a bound is met at a row's value, before it and after it; and a key
-    read after stands at a row of the binding or between two. The limits are D9's. `Page` is of the query with the
+    read after stands at a row of the binding or between two. A parameter stands once because D2 admits it once
+    (`view/parameter-not-keyed`): it is a key of the arrangement, one lookup's column or one end of a range, and in two
+    conjuncts it would be two keys that must hold one value, which one descent does not seek. Were it to stand twice, a
+    value drawn from one column could be told apart by the other, and this reading would lose cases, so the translation
+    refuses such a plan by the parameter's name rather than rest on the build. A column that holds no row yet is asked
+    of too, with a value no row holds. The limits are D9's. `Page` is of the query with the
     values in place, as the reference is, so a machine's model does not rest on T3.
 35. **A statement of a view read by pages compares every page** a viewer reads of the two copies, in place of the one
     value such a view has not, and what the viewer may name (A4) is of what it may read, held fixed as the rest of it

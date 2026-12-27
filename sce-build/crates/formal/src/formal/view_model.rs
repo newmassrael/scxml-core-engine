@@ -556,6 +556,7 @@ impl Writer<'_> {
         if query.parameters.is_empty() {
             return Ok(String::new());
         }
+        stand_once(&query.parameters)?;
         let mut places = Vec::new();
         for (place, parameter) in query.parameters.iter().enumerate() {
             let of = format!("{name}_Values{}", place + 1);
@@ -1073,6 +1074,25 @@ fn arguments(query: &Query) -> &'static str {
     }
 }
 
+/// That each of `parameters` stands against one column, once (docs/adr/0194, D2): the
+/// values a page is asked with are drawn from that column, and a second one would
+/// tell apart values the first does not.
+fn stand_once(parameters: &[Parameter]) -> Result<(), String> {
+    for (place, parameter) in parameters.iter().enumerate() {
+        if parameters[..place]
+            .iter()
+            .any(|before| before.name == parameter.name)
+        {
+            return Err(format!(
+                "the parameter {} stands against its columns more than once, and the model draws \
+                 the values it is read with from one (docs/adr/0194, D2 and D9)",
+                parameter.name
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// A value of the type of `parameter`, its least where the type has one, and whether
 /// the type holds the absent value too.
 fn least_of(parameter: &Parameter, records: &Records) -> Result<(String, bool), String> {
@@ -1373,4 +1393,33 @@ fn dotted(path: &[String], table: &str) -> String {
         .chain([table])
         .collect::<Vec<&str>>()
         .join(".")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// docs/adr/0194, D2 and D9: the values a page is asked with are drawn from the
+    /// one column a parameter stands against. Turns red if a plan that names one
+    /// twice is written, whose second column nothing would draw from.
+    #[test]
+    fn a_parameter_that_stands_twice_is_refused_by_name() {
+        let parameter = |name: &str, column: &str| Parameter {
+            name: name.to_string(),
+            ty: Type::Text,
+            at: 1,
+            column: Expr::name(column),
+            op: BinaryOp::Eq,
+            carried: format!("_param_{name}"),
+            visible: None,
+        };
+        stand_once(&[parameter("owner", "a"), parameter("kind", "b")]).expect("each stands once");
+        let refused = stand_once(&[
+            parameter("owner", "a"),
+            parameter("kind", "b"),
+            parameter("owner", "c"),
+        ])
+        .expect_err("one stands twice");
+        assert!(refused.contains("the parameter owner stands"), "{refused}");
+    }
 }
