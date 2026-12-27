@@ -3473,6 +3473,42 @@ mod tables_sealed {
         );
     }
 
+    /// docs/adr/0249, D7: what a row is bound by is told apart by the lengths of its parts and by no
+    /// byte between them, which a key or a value could hold. Red when an entry is of the table's name
+    /// and the key joined, or a record of the key and the value joined: two rows would then be one, or
+    /// one would open as the other.
+    #[test]
+    fn the_parts_a_row_is_bound_by_are_told_apart_by_their_lengths() {
+        let store = sealed();
+        let mut run = Running::of(&store, "k");
+        run.keep(
+            "state",
+            &[
+                whole("a", &[row("bc", 1, "one")]),
+                whole("ab", &[row("c", 1, "two")]),
+                whole("t", &[row("x", 1, "yz"), row("xy", 2, "z")]),
+                whole("t:x", &[row("\u{0}", 1, ":\u{0}\",")]),
+            ],
+        );
+        assert_ne!(run.on_medium("a")[0].key, run.on_medium("ab")[0].key);
+        for (table, key, place, value) in [
+            ("a", "bc", 1, "one"),
+            ("ab", "c", 1, "two"),
+            ("t", "x", 1, "yz"),
+            ("t", "xy", 2, "z"),
+            ("t:x", "\u{0}", 1, ":\u{0}\","),
+        ] {
+            assert_eq!(
+                store
+                    .rows_of("k", table, &[key.as_bytes().to_vec()])
+                    .expect("the row alone"),
+                [Some(row(key, place, value))],
+                "{table}, {key:?}"
+            );
+        }
+        assert_eq!(run.values("t"), ["yz", "z"]);
+    }
+
     /// Red when one digest is of every table of a session: the rows are all its own, and as many.
     #[test]
     fn two_rows_of_two_tables_exchanged_are_refused() {

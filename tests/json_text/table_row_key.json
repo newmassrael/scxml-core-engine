@@ -1,0 +1,68 @@
+{
+  "about": [
+    "The key of a row a store keeps a session's table by (docs/adr/0249, D3), written out by",
+    "hand: the JSON text of what a saved state holds the key as.",
+    "",
+    "A store finds a row by the bytes of its key, and those bytes outlive the build that wrote",
+    "them. One key is therefore one text for ever: a build that wrote a key another way would",
+    "put a second row beside the one an earlier build left, for one entry of the table. So a",
+    "text here is not changed with the writer; a change of the writer that moves one is wrong,",
+    "or needs a new form of the saved state that every session is written in again.",
+    "",
+    "A key is a whole number, a truth value, a text, a byte string, a variant of an enum, or a",
+    "record of those, and never a number with a fraction, so no row is found by the spelling of",
+    "one. A whole number has its digits and no other form: a sign only below zero, no exponent,",
+    "no fraction. One of 64 bits is a text, exact past 2^53. A text is escaped in the one form of",
+    "string_escape.json and compared by its code points: nothing is normalised, so two texts",
+    "that look alike and are of other code points are two keys. A record has its members in the",
+    "order of their names, whatever order its schema declares them in: a build whose schema only",
+    "orders them otherwise reads what an earlier one wrote, and writes the same bytes.",
+    "",
+    "Each case gives the key's `type`, the `key` (a whole number as the text it is parsed from, a",
+    "byte string as its bytes, a record as its members, each its name, type and key) and the",
+    "`text` of its row."
+  ],
+  "cases": [
+    { "name": "zero", "type": "int32", "key": "0", "text": "0" },
+    { "name": "a zero written with a sign is zero", "type": "int32", "key": "-0", "text": "0" },
+    { "name": "one", "type": "int32", "key": "1", "text": "1" },
+    { "name": "a number written with a plus sign and leading zeros", "type": "int32", "key": "+007", "text": "7" },
+    { "name": "the least of 32 bits", "type": "int32", "key": "-2147483648", "text": "-2147483648" },
+    { "name": "the greatest of 32 bits", "type": "uint32", "key": "4294967295", "text": "4294967295" },
+    { "name": "a power of ten has no exponent", "type": "uint32", "key": "1000000000", "text": "1000000000" },
+    { "name": "one of 64 bits is a text", "type": "uint64", "key": "1", "text": "\"1\"" },
+    { "name": "past 2^53", "type": "uint64", "key": "9007199254740993", "text": "\"9007199254740993\"" },
+    { "name": "the greatest of 64 bits", "type": "uint64", "key": "18446744073709551615", "text": "\"18446744073709551615\"" },
+    { "name": "the least of 64 bits", "type": "int64", "key": "-9223372036854775808", "text": "\"-9223372036854775808\"" },
+    { "name": "true", "type": "bool", "key": true, "text": "true" },
+    { "name": "false", "type": "bool", "key": false, "text": "false" },
+    { "name": "the empty text", "type": "string", "key": "", "text": "\"\"" },
+    { "name": "a text that reads as a number", "type": "string", "key": "1.0", "text": "\"1.0\"" },
+    { "name": "quotation mark and reverse solidus", "type": "string", "key": "q\"b\\s", "text": "\"q\\\"b\\\\s\"" },
+    { "name": "solidus is not escaped", "type": "string", "key": "a/b", "text": "\"a/b\"" },
+    { "name": "controls", "type": "string", "key": "\t\n\u0001\u001f\u007f", "text": "\"\\t\\n\\u0001\\u001f\u007f\"" },
+    { "name": "a line separator is written as it is", "type": "string", "key": "\u2028", "text": "\"\u2028\"" },
+    { "name": "past the basic plane", "type": "string", "key": "\ud83d\ude00", "text": "\"\ud83d\ude00\"" },
+    { "name": "a composed letter", "type": "string", "key": "\u00e9", "text": "\"\u00e9\"" },
+    { "name": "the same letter decomposed is another key", "type": "string", "key": "e\u0301", "text": "\"e\u0301\"" },
+    { "name": "a byte string is its bytes as code points", "type": "bytes", "key": [0, 34, 127, 128, 255], "text": "\"\\u0000\\\"\u007f\u0080\u00ff\"" },
+    {
+      "name": "a record in the order of its members' names",
+      "type": "record",
+      "key": [["group", "string", "g1"], ["account", "uint64", "42"], ["at", "uint32", "7"]],
+      "text": "{\"account\":\"42\",\"at\":7,\"group\":\"g1\"}"
+    },
+    {
+      "name": "the same record, declared in another order",
+      "type": "record",
+      "key": [["at", "uint32", "7"], ["account", "uint64", "42"], ["group", "string", "g1"]],
+      "text": "{\"account\":\"42\",\"at\":7,\"group\":\"g1\"}"
+    },
+    {
+      "name": "a record in a record",
+      "type": "record",
+      "key": [["of", "record", [["b", "bool", true], ["a", "int32", "-1"]]], ["name", "string", ""]],
+      "text": "{\"name\":\"\",\"of\":{\"a\":-1,\"b\":true}}"
+    }
+  ]
+}

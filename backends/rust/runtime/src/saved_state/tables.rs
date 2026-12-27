@@ -12,9 +12,15 @@
 //! ([`table_of_rows`]). That is what lets a build that keeps its session whole, and the migration a
 //! later version of the document declares (docs/adr/0109, D11), read the rows an earlier build kept.
 //!
-//! The text of one key is one text: a saved form writes a value one way, a record's members in the
-//! order its schema declares them. A version that writes a value another way is of another shape or
-//! names another revision, and its first write gives each table whole ([`settled_places`]).
+//! A store finds a row by the bytes of its key, which outlive the build that wrote them, so **the text
+//! of one key is one text**: `key_text` alone writes it, by [`json::write`] of the one form a saved state
+//! holds the key in, whose texts are of the one writer of every JSON text
+//! (`sce_json_text::write_quoted`), a record's members in the order of their names and not in the one
+//! its schema declares them in: a saved state is read by the names, so a schema that only orders them
+//! otherwise reads what a build before it wrote, and must write the same bytes.
+//! `tests/json_text/table_row_key.json` holds them. A version of the document that gives an entry
+//! another key is carried there by its migration, and its first write gives each table whole
+//! ([`settled_places`]), which takes away every row of the version before.
 
 use sce_portable_bytes::{Row, Rows, RowsRefused};
 
@@ -90,13 +96,13 @@ pub fn map_rows_to_saved<K: MapKey, V, const N: usize, O>(
     value: impl Fn(&V) -> Value,
 ) -> SavedTable {
     let row = |row: Row<'_, K, V>| SavedRow {
-        key: text_of(&key(row.key)),
+        key: key_text(key(row.key)),
         place: row.place,
         value: text_of(&value(row.value)),
     };
     let saved = if map.is_settled() {
         SavedRows::Moved {
-            removed: map.rows_removed().map(|k| text_of(&key(k))).collect(),
+            removed: map.rows_removed().map(|k| key_text(key(k))).collect(),
             put: map.rows_put().map(row).collect(),
         }
     } else {
@@ -112,13 +118,13 @@ pub fn set_rows_to_saved<K: MapKey, const N: usize, O>(
     key: impl Fn(&K) -> Value,
 ) -> SavedTable {
     let row = |row: Row<'_, K, ()>| SavedRow {
-        key: text_of(&key(row.key)),
+        key: key_text(key(row.key)),
         place: row.place,
         value: Vec::new(),
     };
     let saved = if set.is_settled() {
         SavedRows::Moved {
-            removed: set.rows_removed().map(|k| text_of(&key(k))).collect(),
+            removed: set.rows_removed().map(|k| key_text(key(k))).collect(),
             put: set.rows_put().map(row).collect(),
         }
     } else {
@@ -127,9 +133,30 @@ pub fn set_rows_to_saved<K: MapKey, const N: usize, O>(
     SavedTable::of(table, set.len(), saved)
 }
 
-/// The bytes of a row's key or value.
+/// The bytes of a row's value.
 fn text_of(value: &Value) -> Vec<u8> {
     json::write(value).into_bytes()
+}
+
+/// The bytes a store finds a row by: the text of `key`, what a saved state holds the entry's key as,
+/// with every record's members in the order of their names. The one writer of a key.
+fn key_text(mut key: Value) -> Vec<u8> {
+    order_by_name(&mut key);
+    text_of(&key)
+}
+
+/// Put the members of every object `value` holds in the order of their names' UTF-8 bytes.
+fn order_by_name(value: &mut Value) {
+    match value {
+        Value::Object(members) => {
+            members.sort_by(|(one, _), (other, _)| one.cmp(other));
+            for (_, member) in members {
+                order_by_name(member);
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(order_by_name),
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::Text(_) => {}
+    }
 }
 
 /// The table `table` as a saved state holds it, put together from its rows, each its key and its
@@ -311,6 +338,92 @@ mod tests {
     use super::super::{SavedInvokes, SavedRevision, SavedValue};
     use super::*;
     use crate::{PutOutcome, RemoveOutcome};
+
+    /// The key `key` of the type `ty` of a case of tests/json_text/table_row_key.json, as a saved state
+    /// holds it.
+    fn saved_key(ty: &str, key: &Value) -> Value {
+        fn whole<T: core::str::FromStr + SavedValue>(key: &Value) -> Value {
+            let Value::Text(text) = key else {
+                panic!("a whole number is given as a text: {key:?}");
+            };
+            let Ok(number) = text.parse::<T>() else {
+                panic!("{text} is no number of its type");
+            };
+            number.to_saved()
+        }
+        match (ty, key) {
+            ("int32", _) => whole::<i32>(key),
+            ("uint32", _) => whole::<u32>(key),
+            ("int64", _) => whole::<i64>(key),
+            ("uint64", _) => whole::<u64>(key),
+            ("bool", Value::Bool(truth)) => truth.to_saved(),
+            ("string", Value::Text(text)) => text.to_saved(),
+            ("bytes", Value::Array(bytes)) => {
+                let bytes: Vec<u8> = bytes
+                    .iter()
+                    .map(|byte| u8::from_saved(byte, "a byte").expect("a byte"))
+                    .collect();
+                super::super::bytes_to_saved(&bytes)
+            }
+            ("record", Value::Array(members)) => Value::Object(
+                members
+                    .iter()
+                    .map(|member| match member {
+                        Value::Array(member) => match member.as_slice() {
+                            [Value::Text(name), Value::Text(ty), key] => {
+                                (name.clone(), saved_key(ty, key))
+                            }
+                            other => panic!("no member: {other:?}"),
+                        },
+                        other => panic!("no member: {other:?}"),
+                    })
+                    .collect(),
+            ),
+            other => panic!("no key of the table: {other:?}"),
+        }
+    }
+
+    /// docs/adr/0249, D3: the bytes a row is found by are the ones of
+    /// tests/json_text/table_row_key.json, and read back as the key. Red if the writer of a key, or
+    /// the form a saved state holds one in, moves a byte: the store would then hold two rows for one
+    /// key of a table, and no other test would say so.
+    #[test]
+    fn a_key_is_one_text_for_ever() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../tests/json_text/table_row_key.json"
+        );
+        let table = std::fs::read_to_string(path).expect("the table of row keys");
+        let table = json::parse(&table).expect("the table is JSON");
+        let Some(Value::Array(cases)) = table.member("cases") else {
+            panic!("the table has cases");
+        };
+        assert!(cases.len() >= 26, "the table lost cases: {}", cases.len());
+        for case in cases {
+            let (
+                Some(Value::Text(name)),
+                Some(Value::Text(ty)),
+                Some(key),
+                Some(Value::Text(text)),
+            ) = (
+                case.member("name"),
+                case.member("type"),
+                case.member("key"),
+                case.member("text"),
+            )
+            else {
+                panic!("a case has a name, a type, a key and a text: {case:?}");
+            };
+            let mut key = saved_key(ty, key);
+            assert_eq!(
+                core::str::from_utf8(&key_text(key.clone())),
+                Ok(text.as_str()),
+                "{name}"
+            );
+            order_by_name(&mut key);
+            assert_eq!(json::parse(text), Ok(key), "{name}, read back");
+        }
+    }
 
     type Seats = BoundedMap<u32, i32, 3, Rows>;
 

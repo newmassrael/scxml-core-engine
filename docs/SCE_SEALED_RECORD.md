@@ -133,7 +133,10 @@ of is refused whole, before any of it reaches a machine.
 
 - **The item of a row** is the HMAC-SHA-256 of its entry (32 bytes), its place as an unsigned 64-bit big-endian integer
   and its record, under the digest key of the sealing key the record names. It is of the sealed record and not of the
-  value in it: a record is sealed under a nonce of its own, so no two writes add the same item.
+  value in it: a record is sealed under a nonce of its own, so no two writes add the same item. Its three parts need no
+  separator: the entry is of one length, the place is of one length, and the record is what is left. The entry is itself
+  a digest of its session, its table and its key each after its length, and the record holds the key and the value as two
+  byte strings of a CBOR array, so no part can be read as the end of another.
 - **The digest of a table under one sealing key** is how many of its rows are sealed under that key, and the sum of
   their items as unsigned 256-bit big-endian integers, modulo 2^256 (the additive multiset hash of Clarke, Devadas, van
   Dijk, Gassend and Suh, 2003). A table has a digest for each sealing key that has rows of it, and a digest that counts

@@ -35,7 +35,7 @@ pub(super) fn told(write: &TableWrite<'_>) -> String {
 }
 
 /// A build of the directory's document.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy)]
 enum Build {
     /// Its first version, whose deployment keeps a session whole.
     Whole,
@@ -46,6 +46,8 @@ enum Build {
     Second,
     /// Its second version with no migration from the first.
     Unmigrated,
+    /// Its second version, whose migration gives each person another key, by this rule.
+    Rekeyed(fn(u32) -> u32),
 }
 
 impl Build {
@@ -53,7 +55,7 @@ impl Build {
     fn shape(self) -> &'static str {
         match self {
             Build::Whole | Build::Rows => "directory-1",
-            Build::Second | Build::Unmigrated => "directory-2",
+            Build::Second | Build::Unmigrated | Build::Rekeyed(_) => "directory-2",
         }
     }
 }
@@ -159,7 +161,7 @@ impl SessionMachine for Directory {
                 self.state(Vec::new()),
                 vec![rows("people", &self.people), rows("teams", &self.teams)],
             ),
-            Build::Second | Build::Unmigrated => {
+            Build::Second | Build::Unmigrated | Build::Rekeyed(_) => {
                 (self.state(Vec::new()), vec![rows("people", &self.people)])
             }
         })
@@ -216,23 +218,24 @@ impl SessionFactory<Wire, Clock> for Directories {
     ) -> Result<Directory, String> {
         let mut machine = self.start(tenure, endpoint, wall_now_ms)?;
         let own = state.shape == self.0.shape();
-        if !own && self.0 == Build::Unmigrated {
+        if !own && matches!(self.0, Build::Unmigrated) {
             return Err("no migration reads its state".to_string());
         }
+        let key = |held: &Value, what: &str| {
+            u32::from_saved(held, what).map(|key| match self.0 {
+                Build::Rekeyed(to) if !own => to(key),
+                _ => key,
+            })
+        };
         let read = |table: &mut Table, name: &str| {
             let saved = state
                 .variable(name)
                 .map_err(|refusal| refusal.reason().to_string())?;
             match places.of(name) {
-                Some(places) if own => map_rows_read_into(
-                    table,
-                    saved,
-                    name,
-                    Some(places),
-                    u32::from_saved,
-                    u32::from_saved,
-                ),
-                _ => map_read_into(table, saved, name, u32::from_saved, u32::from_saved),
+                Some(places) if own => {
+                    map_rows_read_into(table, saved, name, Some(places), key, u32::from_saved)
+                }
+                _ => map_read_into(table, saved, name, key, u32::from_saved),
             }
             .map_err(|refusal| refusal.reason().to_string())
         };
@@ -482,4 +485,53 @@ fn a_session_is_written_in_the_form_its_build_keeps() {
     );
     assert_eq!(text(&store), before);
     assert_eq!(stored(&store), (of_first("[[7,1],[3,5]]"), true));
+}
+
+/// D3 and D5: a later version whose migration gives an entry another key writes the table whole, so
+/// the write that puts the row under its new key is the one that takes the old one away. One whose
+/// migration makes two keys one is no table: the session is refused, by the table and the entry, and
+/// the store keeps what it held.
+///
+/// Red if the rows of the version before are taken for settled, which leaves an entry under both
+/// keys, or if the later of two entries takes the place of the other, which loses one unsaid.
+#[test]
+fn a_migration_that_moves_a_key_moves_its_row_and_one_that_joins_two_is_refused() {
+    let (store, clock) = (Arc::new(Flaky::default()), Clock::new());
+    let (pool, wire) = directories(Build::Rows, &store, &clock);
+    ask(&pool, &wire, r#","put":[7,1]"#, 1);
+    ask(&pool, &wire, r#","put":[3,5]"#, 2);
+    drop(pool);
+    let before = text(&store);
+
+    let (pool, wire) = directories(Build::Rekeyed(|key| key % 4), &store, &clock);
+    ask(&pool, &wire, r#","put":[4,6]"#, 3);
+    let errors = pool.take_errors();
+    assert!(
+        errors.iter().any(|error| matches!(
+            error,
+            PoolError::NotBuilt { reason, .. }
+                if reason == "'people[1]' holds a key an entry before it holds"
+        )),
+        "{errors:?}"
+    );
+    assert_eq!(text(&store), before);
+    assert_eq!(
+        stored(&store),
+        (r#"{"people":[[7,1],[3,5]],"teams":[]}"#.to_string(), true)
+    );
+    drop(pool);
+
+    let (pool, wire) = directories(Build::Rekeyed(|key| key + 100), &store, &clock);
+    ask(&pool, &wire, r#","put":[4,6]"#, 4);
+    assert_eq!(
+        moved(&store).last(),
+        Some(&vec![
+            "people of 3: whole 107=1@0 103=5@1 4=6@2".to_string(),
+            "teams of 0: dropped".to_string()
+        ])
+    );
+    assert_eq!(
+        stored(&store),
+        (r#"{"people":[[107,1],[103,5],[4,6]]}"#.to_string(), true)
+    );
 }

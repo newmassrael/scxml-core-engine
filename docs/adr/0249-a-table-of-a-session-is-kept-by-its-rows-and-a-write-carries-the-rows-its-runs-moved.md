@@ -135,6 +135,29 @@ that wrote it: a later version reads it through the document's migration (D5), w
 has no description of the version before. So a value has one saved form, in a checkpoint and in a row, and a table read
 from its rows is the variable a session kept whole holds, by the same reader.
 
+**A key is one text for ever** (added 2026-12-27, a condition of that amendment). The store finds a row by the bytes of
+its key, and those outlive the build that wrote them, so a build that wrote a key another way would put a second row
+beside the first for one entry. One function of the runtime writes it (`key_text`), over the saved form of the key's
+type, never over bytes it read:
+
+- a key is a whole number, a `bool`, a text, a byte string, a variant of an enum or a record of those (ADR 0108 D1), so no
+  number with a fraction is ever one, and 1, 1.0 and 1e0 are not three keys. A whole number is its decimal digits, with a
+  sign only below zero; one of 64 bits is the text of them, exact past 2^53;
+- a text is escaped in the one form of every JSON text here, and written as its code points are: nothing is normalised,
+  so two texts that look alike and are of other code points are two keys, as they are to the map;
+- a record has its members in the order of their names, not in the one its schema declares them in. A saved state is read
+  by the names, and the shape of a document does not say in which order a record inside a record declares its own, so the
+  order declared is no part of what outlives a build.
+
+`tests/json_text/table_row_key.json` states the bytes of each, and a change of the writer that moves one is red there. The
+canonical writer of a JSON object of no schema (ADR 0163) is not the one used: it writes an object, and most keys are
+none.
+
+**A migration that gives an entry another key moves its row**, and needs no rule of its own: the rows of another version
+are never taken for settled, so the first write gives the table whole, and the row under the old key goes in the
+transaction that puts the one under the new (D5). Two old keys that a migration makes one are no table: the session is
+refused, by the name of the table and the entry that holds the key again, and what the store holds stays.
+
 ### D4. What a checkpoint holds
 
 For a session kept by rows, `sce-mesh-checkpoint` **format 2**. It is format 1 with two differences:
@@ -206,7 +229,8 @@ loss of power is the medium's contract, as it is for the checkpoint today.
 
 A row is a sealed record of its own (ADR 0109 D8), sealed for the name `session_rows` and for its **entry**: the keyed
 digest, under the store's index key, of what the session's own record is bound to, the table's name and the row's key,
-each under its length. The record holds the key and the value. The place is beside it in the clear, as a session's
+each under its length. The record holds the key and the value, each a byte string that says its length too. So no key and
+no value is told from what stands beside it by a separator it could hold. The place is beside it in the clear, as a session's
 version is, since a restore reads by it.
 
 **The rows are bound to the checkpoint they are of.** A record says which row it is, and not when that was true. With
