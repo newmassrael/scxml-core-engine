@@ -182,6 +182,10 @@ scan_exclusions = [
     # citation, §synth-5-O, and none in this workspace's namespace — so
     # excluding it swallows no section from this gate.
     "sce-build-wasm/",
+    # The tests of the validator of a test suite's TTCN-3 export, whose source
+    # `paths` scans. Measured 2026-12-28: they carry no citation, so excluding
+    # them swallows no section from this gate.
+    "sce-ttcn3-validator/tests/",
     # Build-time generator-identity resolution. Measured: it carries exactly
     # one citation, §synth-6.2.6, and none in this workspace's namespace —
     # so excluding it swallows no section from this gate.
