@@ -566,6 +566,24 @@ person to the provider with the offer's challenge as the `nonce`; the exchange t
 object of `code` and `code_verifier`, and `iss` where the provider answered it (RFC 9207), and nothing else. The server
 redeems the code as the confidential client, and drops every token once it is judged.
 
+**How often one is judged.** Each judgement has the server call the provider with its own credentials, so whoever holds an
+offer could have it beat on the provider until the client is locked out. So:
+
+- What costs nothing is judged first, without a call: an object of other members, a `code` that is empty or past 4096
+  bytes, a `code_verifier` that is not 43 to 128 of the characters RFC 7636 allows, an `iss` that is not the issuer or is
+  missing where the provider says it states one.
+- An offer is good for 5 judgements. Each is counted in the store before it is made, whatever comes of it, so a crash or
+  a second server of the store gives none back. An exchange past the fifth ends the offer and is answered `412`, as one
+  under any incarnation that does not stand; the page joins again, which its rate of joins bounds.
+- 16 calls are under way at once in a server; a proof past them is answered `503`, and so is one whose code is being
+  judged, since its first answer is on its way.
+
+**An exchange repeated because its answer was lost.** The store is asked before the provider: an incarnation that stands
+takes the exchange as one of its own, answers `200`, and its body, a proof already judged, is dropped. A provider that
+refuses a code asks the store once more before the refusal is said, for the server beside this one that redeemed it
+meanwhile. A server that ends between the redemption and the write has lost the code, which is redeemed once: the
+repeat is refused, the offer stands, and the person signs in again under the same challenge.
+
 **What is verified**, in this order, all of it or nothing is bound:
 
 - The token is a compact JWS whose `alg` is one of `RS256`, `PS256`, `ES256` and `EdDSA` (never `none`, never a MAC; RFC
@@ -581,11 +599,23 @@ redeems the code as the confidential client, and drops every token once it is ju
 
 **By which key.** The one the provider publishes: `<issuer>/.well-known/openid-configuration`, whose `issuer` is the
 configured one, names the key set and the token endpoint. Nothing is pinned in the deployment. An unknown `kid` reads the
-key set again, at most once a minute whoever asks, so a forged one costs the provider nothing. Only the issuer's origin
+key set again, at most once a minute whoever asks, so a forged one costs the provider nothing. What was read is held as
+long as the answer's `Cache-Control: max-age` says (RFC 9111), never less than a minute nor more than a day, and an hour
+where it says nothing; past that nothing is judged by it. A key withdrawn is thus taken for that long at most. In an
+emergency the operator starts the server again: keys are kept in memory alone, so the start holds none. Whoever was
+bound by the key before that is ended by the directory's revocation, or by `person_ttl_ms`. Only the issuer's origin
 and the origins of the addresses that document names are reached, over TLS; no redirect is followed; an answer is at most
 256 KiB and 10 s. A provider within the operator's own network is reached where the configuration says so, its authority
-beside it. The document and the keys are read at the first proof and once a day, never at the start: a provider that is
-away stops no server.
+beside it. The document and the keys are read at the first proof, never at the start: a provider that is away stops no
+server.
+
+**What the provider must be able to do** is judged as its document is read: `S256` among its
+`code_challenge_methods_supported` where it states them; one of the four algorithms among
+`id_token_signing_alg_values_supported`; the client authenticated at the token endpoint by `client_secret_basic`, or by
+`client_secret_post` where the document offers that and not the first; addresses that are `https`. A provider that lacks
+one, or whose token states no `auth_time` though `max_age` was asked for, judges nobody: it is counted as
+`provider_invalid` and the server's log says which it was, once a minute at most, and never a secret, a code or a token. The
+missing `auth_time` is the likeliest fault of an installation, since some providers state it only for a client set up to.
 
 **Where each value stands** (ADR 0238, step 7, item 3). No key has a default, and one nothing reads is refused.
 
@@ -607,13 +637,14 @@ generated for it. One server has one provider.
 |---|---|
 | a join that announces no proof, where one is `required` | `401`, `SCE-Signature error="proof_required"`; no offer is made |
 | an exchange that names an offer and carries no proof, or one refused | `401`, `error="invalid_proof"`, as today; the offer stands |
+| one past the 5 of its offer | `412`, and the offer ends |
 | one the provider did not answer for, or refused this server's own credentials for | `503` with `Retry-After`, as today |
 | an exchange under an incarnation that acts for nobody, where a proof is `required` | `412`: the store renews no such member |
 
 Why a proof was refused is not told to who sent it. `sce_server_person_proofs_total` counts each by `outcome`: `accepted`,
 `required`, one for each reason of `ProofRefused` (a code the provider refused is a new one, `code`), and apart from them
-`unreachable`, `client_refused` (a secret that ran out) and `provider_invalid` (an answer that is not the protocol's),
-which are the operator's to mend. No count names a person.
+`busy` (a bound of the server's own), `unreachable`, `client_refused` (a secret that ran out) and `provider_invalid` (a
+provider that cannot do what is asked, or an answer that is not the protocol's), the last three the operator's to mend. No count names a person.
 
 **What the page is given.** `GET <base_path>/sce-mesh/login/<machine>` answers the authorization address and the
 parameters the server will judge by: `response_type`, `client_id`, `redirect_uri`, `scope` (`openid`), `max_age` and
@@ -629,7 +660,8 @@ so, and with one changed later the persons already said are nobody's. So a value
 document marks it (`sce:settled="<name>"` beside `sce:from="deployment"`), the first start that brings it keeps it in the
 store under that name, and a start that brings another is refused, saying both (exit 78). The endpoint settles its
 `issuer`, `subject` and `group_key`; the proof settles its issuer under the endpoint's name for it, so the two are held
-to each other whether one server runs both or two servers share the store. Where only one of them is configured there
+to each other whether one server runs both or two servers share the store. The proof settles its claim too, under a name
+of its own (`identity.subject`): with `sub` today and an object id tomorrow the same person would be another. Where only one of them is configured there
 is nothing to compare and the start is taken: proofs alone, a person who leaves is out when `person_ttl_ms` ends;
 an endpoint alone, nobody is proved. A store that keeps no person yet, no member acting for one and no fact of the
 endpoint's, takes any value. An operator changes one on purpose by `settled: { "<name>": { "replaces": "<the old
