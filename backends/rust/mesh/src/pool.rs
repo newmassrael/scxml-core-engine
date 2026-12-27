@@ -968,6 +968,24 @@ impl Input {
         }
     }
 
+    /// The receipt of the input when it is a row of a stream a reader reads, of which its session
+    /// keeps one position (module `reader`): a session that takes one in takes none before it
+    /// afterwards. `None` for every other input.
+    fn row(&self) -> Option<&Receipt> {
+        match self {
+            Input::Followed(entry) => Some(&entry.receipt),
+            Input::Queued(queued) => Some(&queued.receipt),
+            Input::Envelope { .. }
+            | Input::Stand(..)
+            | Input::EndMember(..)
+            | Input::Ready(_)
+            | Input::NotReady(_)
+            | Input::Tick
+            | Input::Wake
+            | Input::Notes => None,
+        }
+    }
+
     /// The position of the journals the machine follows that the input, an envelope received or
     /// read from a queue, waits for the pool's reader to pass (docs/adr/0116, D5 and its
     /// "Amendment of 2026-12-25"); `None` for one that waits for none.
@@ -998,16 +1016,38 @@ struct Inbox {
     held: usize,
     /// Whether an [`Input::Tick`] waits in it.
     ticked: bool,
+    /// What names what it holds of the streams a reader reads, apart from what any other inbox of
+    /// the pool holds and from what this one held before its rows were taken back
+    /// ([`Inbox::rows_back`]): a row behind one that is out goes into the inbox that one went to
+    /// only while it is still named as it was then (module `reader`). Drawn from
+    /// [`Pool::serials`]; read and moved with the pool's table held.
+    serial: u64,
 }
 
 impl Inbox {
-    fn new() -> Self {
+    fn new(serial: u64) -> Self {
         Self {
             queue: VecDeque::new(),
             door: Door::open(),
             held: 0,
             ticked: false,
+            serial,
         }
+    }
+
+    /// Take back every row of a stream a reader reads that waits in it, for the reader to hand
+    /// again, and name what it takes of them from here on by `serial`. Its other inputs keep
+    /// their order.
+    fn rows_back(&mut self, serial: u64) -> Vec<Input> {
+        self.serial = serial;
+        let (rows, kept): (Vec<Input>, Vec<Input>) = core::mem::take(&mut self.queue)
+            .into_iter()
+            .partition(|input| input.row().is_some());
+        self.queue = kept.into();
+        for row in &rows {
+            self.door.took(row.waits_as_an_envelope());
+        }
+        rows
     }
 
     /// Count again the entries of followed journals it holds, once a run of its session took
@@ -1137,8 +1177,7 @@ struct Slot<M, T, E> {
     key: String,
     /// What names this slot apart from every other the pool made, before or since
     /// (`Pool::new_slot`): a removal takes the slot the table holds for the key out only when
-    /// it is this one, and the reader of the journals hands an entry of a key into the slot an
-    /// earlier one went to only while the table still holds that slot (module `follow`).
+    /// it is this one.
     serial: u64,
     /// The entry the store indexes the key under ([`SessionStore::indexed`]):
     /// what its listing of dues names the session by.
@@ -1154,7 +1193,7 @@ impl<M, T, E> Slot<M, T, E> {
             key: key.to_string(),
             serial,
             indexed,
-            inbox: sync::Mutex::new(Inbox::new()),
+            inbox: sync::Mutex::new(Inbox::new(serial)),
             live: sync::Mutex::new(None),
             lease: sync::Mutex::new(KeyLease::unheld()),
         }
@@ -1311,6 +1350,21 @@ enum Served {
     /// A write of it was refused for an incarnation the store no longer holds (docs/adr/0113,
     /// D5): it is restored from what the store keeps.
     Fenced,
+}
+
+/// Why a session is let go before a durable checkpoint held all it took in ([`Pool::let_go`]).
+/// `pool/tests/dropping.rs` runs each and holds what is handed again to its order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LetGo {
+    /// A write of it was refused for an incarnation that ended (docs/adr/0113, D5).
+    Fenced,
+    /// Its machine finished, and its removal was not made: the store failed or refused it, or the
+    /// lease it is made under was gone.
+    NotRemoved,
+    /// Its key is no longer this process's to serve.
+    KeyLost,
+    /// The pool stopped, and its clean checkpoint was not kept.
+    Stopped,
 }
 
 /// Which checkpoint of a session the pool takes (SCE_MESH.md section 10.11).
@@ -1572,8 +1626,8 @@ where
     stopping: sync::AtomicBool,
     /// Set once [`Pool::stop`] ended.
     stopped: sync::AtomicBool,
-    /// The serial of the last slot the pool made (`Pool::new_slot`).
-    slots_made: AtomicU64,
+    /// The last serial the pool gave (`Pool::new_serial`).
+    serials: AtomicU64,
     /// How much of the rows of tables it writes at once (docs/adr/0249, D10).
     extents: staging::Extents,
     /// Held by the one pass over the leases there is ([`Pool::renew_leases`]).
@@ -1866,7 +1920,7 @@ where
             to_start: AtomicBool::new(sessions.key_from == KeyFrom::One),
             stopping: sync::AtomicBool::new(false),
             stopped: sync::AtomicBool::new(false),
-            slots_made: AtomicU64::new(0),
+            serials: AtomicU64::new(0),
             renewing: sync::Mutex::new(()),
             extents: staging::Extents::SHARED,
             left_off: Mutex::new(LeftOff::default()),
@@ -2550,7 +2604,8 @@ where
     /// Let go of `slot`'s session with its lease, a write of it having been
     /// refused for an incarnation the store no longer holds (docs/adr/0113,
     /// D5): nothing of the run since the last durable checkpoint is kept, and
-    /// the key's next run goes on from what the store keeps. Answers what
+    /// the key's next run goes on from what the store keeps, the rows of the
+    /// streams the pool reads handed again. Answers what
     /// [`Self::release`] does.
     fn fence(
         &self,
@@ -2559,7 +2614,7 @@ where
     ) -> Option<String> {
         if let Some(mut fenced) = live.take() {
             self.metrics().adjust(Gauge::LiveSessions, -1);
-            self.let_go(&mut fenced);
+            self.let_go(slot, &mut fenced, LetGo::Fenced);
         }
         self.forget_session(&slot.key);
         self.release(slot)
@@ -3195,14 +3250,17 @@ where
         }
     }
 
-    /// A slot for the session `key`, which the store indexes as `indexed`, under a serial no
-    /// other slot of the pool is given: the count of the slots made, raised by one in a single
-    /// atomic step, so that two slots made at once never share it. It only rises, and a `u64`
-    /// does not wrap at any rate a pool makes slots, so a serial is never given again, and a slot
-    /// made for a key that left the table is never taken for the one it left.
+    /// A slot for the session `key`, which the store indexes as `indexed`, under a serial of its
+    /// own, so that a slot made for a key that left the table is never taken for the one it left.
     fn new_slot(&self, key: &str, indexed: String) -> SharedSlot<F::Machine, T, E> {
-        let serial = self.slots_made.fetch_add(1, Ordering::SeqCst) + 1;
-        sync::Arc::new(Slot::new(key, serial, indexed))
+        sync::Arc::new(Slot::new(key, self.new_serial(), indexed))
+    }
+
+    /// A serial the pool gave nothing else: the count of those given, raised by one in a single
+    /// atomic step, so that two given at once are never one. It only rises, and a `u64` does not
+    /// wrap at any rate a pool gives them, so none is given again.
+    fn new_serial(&self) -> u64 {
+        self.serials.fetch_add(1, Ordering::SeqCst) + 1
     }
 
     /// Save and drop the session that has gone longest without an event and
@@ -3647,7 +3705,7 @@ where
             };
             self.metrics().adjust(Gauge::LiveSessions, -1);
             if unsaved.is_some() {
-                self.let_go(&mut session);
+                self.let_go(slot, &mut session, LetGo::Stopped);
             }
             self.forget_session(&slot.key);
             if let Some(fence) = hold(&slot.lease).give_up() {
@@ -4122,16 +4180,6 @@ where
                 .router
                 .unreleased
                 .retain(|unreleased| !answered.contains(&unreleased.peer.as_str()));
-        }
-    }
-
-    /// Give back the places `outbound` took in their clients' outbox windows: envelopes no write
-    /// will append, their session dropped before one held them.
-    fn unreserve(&self, outbound: &[Unreleased]) {
-        if let Some(outboxes) = &self.outboxes {
-            for unreleased in outbound {
-                outboxes.unreserve(&unreleased.peer, 1);
-            }
         }
     }
 
@@ -5088,37 +5136,24 @@ where
                     ended = true;
                 }
                 Ok(_) => {}
-                Err(WriteError::Conflict(conflict)) => {
-                    self.unreserve(&outbound);
-                    self.unreserve_outgoing(&outgoing);
-                    self.error(PoolError::LeaseLost {
-                        key: key.to_string(),
-                        reason: alloc::format!("its end was refused: {conflict}"),
-                    })
-                }
+                Err(WriteError::Conflict(conflict)) => self.error(PoolError::LeaseLost {
+                    key: key.to_string(),
+                    reason: alloc::format!("its end was refused: {conflict}"),
+                }),
                 Err(WriteError::Failed(failure)) => {
                     failed = Some(failure.kind());
-                    self.unreserve(&outbound);
-                    self.unreserve_outgoing(&outgoing);
                     self.error(PoolError::Store {
                         key: Some(key.to_string()),
                         failure,
                     })
                 }
             }
-        } else {
-            // No lease, no write: what it held for a durable client or for a session of a peer
-            // bound over the store is let go.
-            if let Some(outboxes) = &self.outboxes {
-                let endpoint = lock(&finished.endpoint);
-                for client in outboxes.clients() {
-                    outboxes.unreserve(&client, endpoint.held_for(&client));
-                }
-            }
-            self.unreserve_held(|peer| lock(&finished.endpoint).held_over_store(peer));
         }
-        let fate = if ended { Fate::Settled } else { Fate::Lost };
-        settle_all(&mut finished.unsaved, fate);
+        if ended {
+            settle_all(&mut finished.unsaved, Fate::Settled);
+        } else {
+            self.let_go(slot, finished, LetGo::NotRemoved);
+        }
         self.forget_session(key);
         match failed {
             Some(kind) => {
@@ -5143,24 +5178,41 @@ where
     ) {
         if let Some(mut dropped) = live.take() {
             self.metrics().adjust(Gauge::LiveSessions, -1);
-            self.let_go(&mut dropped);
+            self.let_go(slot, &mut dropped, LetGo::KeyLost);
         }
         hold(&slot.lease).forget();
         self.forget_session(&slot.key);
         self.abandon(slot, &Refusal::unavailable(reason));
     }
 
-    /// What `dropped`, a session let go unsaved, held since its last durable checkpoint is lost
-    /// with it: the envelopes and journal entries it took in, which their senders and readers hand
-    /// again; what it produced for a durable client that no write appended, which gives its window
-    /// places back (docs/adr/0109, D10), as what it sent the sessions of a peer bound over the
-    /// store does (docs/adr/0182, D6); and the facts its runs said that no write appended
-    /// (docs/adr/0114, D1). Those facts are not kept for a next write, as a failed write keeps
+    /// What `dropped`, the session of `slot` let go unsaved for `why`, held since its last durable
+    /// checkpoint is lost with it: the envelopes and journal entries it took in, which their senders
+    /// and readers hand again; what it produced for a durable client that no write appended, which
+    /// gives its window places back (docs/adr/0109, D10), as what it sent the sessions of a peer
+    /// bound over the store does (docs/adr/0182, D6); and the facts its runs said that no write
+    /// appended (docs/adr/0114, D1). Those facts are not kept for a next write, as a failed write keeps
     /// them: the session is restored from its last durable checkpoint, whose state said none of
     /// them, and an entry exists exactly when the state that said it does. The run that said them
     /// runs again from what is handed again, and says them again.
-    fn let_go(&self, dropped: &mut Live<F::Machine, T, E>) {
+    ///
+    /// Every session let go before a durable checkpoint held what it took in is let go of here: it
+    /// is the action `Drop` of docs/formal/StoreQueue.tla, whose part `InOrder` has the key handed
+    /// again from the mark. So no row a reader handed it stays for the key's next session, which
+    /// would take one in before the lost one and drop that one as a repeat: where the key stays,
+    /// its inbox gives the rows back ([`Self::rows_back`]), and where it leaves, all the inbox
+    /// holds is answered ([`Self::abandon`]).
+    fn let_go(
+        &self,
+        slot: &Slot<F::Machine, T, E>,
+        dropped: &mut Live<F::Machine, T, E>,
+        why: LetGo,
+    ) {
         settle_all(&mut dropped.unsaved, Fate::Lost);
+        match why {
+            LetGo::Fenced | LetGo::NotRemoved => self.rows_back(slot),
+            // The caller abandons the slot.
+            LetGo::KeyLost | LetGo::Stopped => {}
+        }
         if let Some(outboxes) = &self.outboxes {
             let endpoint = lock(&dropped.endpoint);
             for client in outboxes.clients() {
@@ -5168,6 +5220,25 @@ where
             }
         }
         self.unreserve_held(|peer| lock(&dropped.endpoint).held_over_store(peer));
+    }
+
+    /// Lose every row of a stream the pool reads that waits in `slot`'s inbox, so that its reader
+    /// hands it again behind the one the key's session was let go with. The inbox is named anew
+    /// with the table held, as the reader posts: one that found the lost row still out hands no
+    /// later one into it.
+    fn rows_back(&self, slot: &Slot<F::Machine, T, E>) {
+        let (rows, moved) = {
+            let _table = hold(&self.table);
+            let mut inbox = hold(&slot.inbox);
+            let rows = inbox.rows_back(self.new_serial());
+            (rows, inbox.count_held())
+        };
+        if moved != 0 {
+            self.metrics().adjust(Gauge::HeldEntries, moved);
+        }
+        for receipt in rows.iter().filter_map(Input::row) {
+            receipt.settle(Fate::Lost);
+        }
     }
 
     /// Hand the host what the endpoint of the session `key` reported to it.
@@ -5803,6 +5874,7 @@ mod tests {
     mod asking;
     mod away;
     mod carrying;
+    mod dropping;
     mod exchanges;
     mod following;
     mod journal;
@@ -9794,27 +9866,29 @@ mod tests {
         };
 
         /// A store that answers every call as `inner` does but the reading of a membership while
-        /// `unread` is set, the save of a session while `unsaved` is, the giving back of a lease
-        /// while `unreleased` is, the sweep of members while `unswept` is and the reading of a
-        /// changelog while `unlisted` is, each of which then fails as a medium that is down fails
-        /// it. What `swept` holds is done to `inner` once, after a sweep's write and before the
-        /// sweep answers, as another process or another thread does something then.
+        /// `unread` is set, the save of a session while `unsaved` is, its removal while
+        /// `unremoved` is, the giving back of a lease while `unreleased` is, the sweep of members
+        /// while `unswept` is and the reading of a changelog while `unlisted` is, each of which
+        /// then fails as a medium that is down fails it. What `swept` holds is done to `inner`
+        /// once, after a sweep's write and before the sweep answers, as another process or another
+        /// thread does something then.
         #[derive(Default)]
-        struct HalfDown {
-            inner: MemoryStore,
-            unread: AtomicBool,
-            unsaved: AtomicBool,
-            unreleased: AtomicBool,
-            unswept: AtomicBool,
-            swept: Mutex<Option<Meanwhile>>,
-            unlisted: AtomicBool,
+        pub(super) struct HalfDown {
+            pub(super) inner: MemoryStore,
+            pub(super) unread: AtomicBool,
+            pub(super) unsaved: AtomicBool,
+            pub(super) unremoved: AtomicBool,
+            pub(super) unreleased: AtomicBool,
+            pub(super) unswept: AtomicBool,
+            pub(super) swept: Mutex<Option<Meanwhile>>,
+            pub(super) unlisted: AtomicBool,
         }
 
         /// What is done to a store while a call of it goes on.
         type Meanwhile = Box<dyn FnOnce(&MemoryStore) + Send>;
 
         /// A pool of [`OPEN_ROOMS`] over `store`, which keeps the members of `phone` too.
-        fn open_pool_over(
+        pub(super) fn open_pool_over(
             store: &Arc<HalfDown>,
             clock: &Clock,
             probe: &Arc<Probe>,
@@ -9848,8 +9922,11 @@ mod tests {
             }
 
             fn write(&self, key: &str, write: &Write<'_>) -> Result<Written, WriteError> {
-                let kept = matches!(write.change, Change::Keep { .. });
-                if kept && self.unsaved.load(Ordering::SeqCst) {
+                let fails = match write.change {
+                    Change::Keep { .. } => &self.unsaved,
+                    Change::Remove => &self.unremoved,
+                };
+                if fails.load(Ordering::SeqCst) {
                     return Err(WriteError::Failed(Failure::new("the medium is down")));
                 }
                 self.inner.write(key, write)

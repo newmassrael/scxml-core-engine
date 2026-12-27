@@ -10,8 +10,11 @@ use super::*;
 use crate::peers::{FollowedEntry, Follows, KeyFrom};
 use sce_rust_session_store::{Fact, FactData, JournalStore};
 
+/// The fact that ends the view that takes it in.
+pub(super) const CLOSES: &str = "closes";
+
 /// A view of the tellers: for each room, the facts it took in, in the order taken, and the origin
-/// of the first.
+/// of the first. It is over once it took in [`CLOSES`].
 pub(super) struct Viewer {
     taken: Vec<String>,
     first_origin: String,
@@ -76,7 +79,7 @@ impl SessionMachine for Viewer {
     }
 
     fn finished(&self) -> bool {
-        false
+        self.taken.last().is_some_and(|fact| fact == CLOSES)
     }
 }
 
@@ -148,7 +151,7 @@ const FOLLOWS: Follows = Follows {
 
 /// The views, keyed by the `room` field of the entries they follow, holding at most `max_inbox`
 /// inputs in one session's inbox.
-fn views_machine(max_inbox: u32) -> Machine {
+pub(super) fn views_machine(max_inbox: u32) -> Machine {
     Machine {
         name: "views",
         sessions: Some(Sessions {
@@ -197,7 +200,7 @@ pub(super) fn say(store: &MemoryStore, clock: &Clock, said: &[(&str, &str)]) {
 }
 
 /// Follow until the reader hands nothing more, running each session it names.
-fn follow_all(pool: &Pool<Viewers, Wire, Clock>) {
+pub(super) fn follow_all(pool: &Pool<Viewers, Wire, Clock>) {
     for _ in 0..64 {
         let keys = pool.follow();
         if keys.is_empty() {

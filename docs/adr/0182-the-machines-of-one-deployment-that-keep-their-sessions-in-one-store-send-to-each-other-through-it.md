@@ -506,6 +506,14 @@ What building steps 4 to 11 decided that the decisions above leave open, each wi
     nothing. A session of a keyed pool is an actor named as the store names it (`World::add_session`), whose checkpoint
     the world keeps after each drive, the write appending what it sent over the store, and a monitor is shown each
     append and each take as `Fate::Queued` and `Fate::Taken`. D9 said step 11; the connector is step 10's.
+16. **What a dropped session was handed goes back with it** (2026-12-27). The model's `Drop`, with the part `InOrder`,
+    hands a dropped session's key again from the mark. The pool did so for the rows the session had taken in, and left
+    those that waited in its inbox to the session loaded next, which took them in first and dropped the lost ones as
+    repeats, in a queue as in a followed journal. A session is now let go unsaved in one place (`Pool::let_go`), for a
+    reason of a closed set (`LetGo`), and there its inbox gives back the rows it holds, under a new serial, so that a
+    reader that judged the lost row to be out puts none behind it. `pool/tests/dropping.rs` holds each reason to
+    `InOrder`, and does not compile without a case for a new one; the mutation that takes the part out of the code is
+    in `sce-build/tests/mutations/a_dropped_sessions_rows_are_handed_again_in_order_rust.cases`.
 
 ## Open questions
 

@@ -403,20 +403,6 @@ where
         }
     }
 
-    /// No write will append `outgoing`: the session that sent it was dropped, and the places it
-    /// took are given back (D6).
-    pub(super) fn unreserve_outgoing(&self, outgoing: &[Append]) {
-        if let Some(side) = self.queue_side.as_ref() {
-            for (receiver, envelopes) in by_receiver(outgoing) {
-                let queue = Queue {
-                    sender: self.machine.name,
-                    receiver,
-                };
-                side.queues.unreserve(queue, envelopes);
-            }
-        }
-    }
-
     /// A session is dropped unsaved: give back, for each peer bound over the store, the places
     /// taken by what it sent the peer's sessions and no write appended, `held(peer)` of them
     /// (D6).

@@ -450,6 +450,7 @@ fn an_envelope_is_judged_once_the_store_answers_the_horizon() {
     let journal = Arc::new(Outage {
         inner: store.clone(),
         down: AtomicBool::new(true),
+        ..Outage::default()
     });
     let deciders = process
         .pool(asked_deciders(TO_LOBBY), Deciders)
@@ -491,6 +492,7 @@ fn a_journal_that_is_away_is_asked_for_its_horizon_once_a_reading() {
     let journal = Arc::new(Outage {
         inner: store.clone(),
         down: AtomicBool::new(true),
+        ..Outage::default()
     });
     let deciders = process
         .pool(asked_deciders(TO_LOBBY), Deciders)
@@ -516,10 +518,16 @@ fn a_journal_that_is_away_is_asked_for_its_horizon_once_a_reading() {
     assert!(!receipt.store_away());
 }
 
-/// A store whose journal does not answer while it is `down`.
-struct Outage {
-    inner: MemoryStore,
-    down: AtomicBool,
+/// What another thread does while a journal is read.
+type Meanwhile = Box<dyn FnOnce() + Send>;
+
+/// A store whose journal does not answer while it is `down`, and during whose next reading
+/// `meanwhile` runs, as what another thread does then.
+#[derive(Default)]
+pub(super) struct Outage {
+    pub(super) inner: MemoryStore,
+    pub(super) down: AtomicBool,
+    pub(super) meanwhile: Mutex<Option<Meanwhile>>,
 }
 
 impl SessionStore for Outage {
@@ -566,6 +574,10 @@ impl JournalStore for Outage {
     fn after(&self, position: u64, limit: usize) -> Result<JournalPage, Failure> {
         if self.down.load(Ordering::SeqCst) {
             return Err(Failure::new("the journal is unavailable"));
+        }
+        let meanwhile = lock(&self.meanwhile).take();
+        if let Some(meanwhile) = meanwhile {
+            meanwhile();
         }
         JournalStore::after(&self.inner, position, limit)
     }

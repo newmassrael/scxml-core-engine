@@ -17,8 +17,9 @@
 //!   takes effect once.
 //! * The reader hands a session the rows of its key in the order of their positions, so a session
 //!   that took a row took every one of its key below it: a row handed and lost (its session
-//!   dropped before a durable checkpoint held it) is handed again before any later row of its key,
-//!   and none of those is handed to a session the key no longer runs in while it is out.
+//!   dropped before a durable checkpoint held it) is handed again before any later row of its key.
+//!   Those handed behind it are lost with it (`Pool::rows_back`), and none is handed to a session
+//!   the key no longer runs in while it is out.
 //! * The reader's mark, kept in the store ([`Stream::keep_read`]), is the position through which
 //!   every row it read was taken in by a durable checkpoint; a reader that starts reads on from it
 //!   ([`Stream::read_through`]). A mark kept late repeats rows, which their sessions drop.
@@ -114,8 +115,8 @@ impl<I> Open<I> {
 struct Handed {
     /// What tells whether the session took the row in.
     receipt: Receipt,
-    /// The serial of the slot the row was put in.
-    slot: u64,
+    /// The serial of the inbox the row was put in, as it was then.
+    inbox: u64,
 }
 
 /// What a reader holds between its calls.
@@ -160,8 +161,8 @@ struct Pass {
     run: BTreeSet<String>,
     /// The keys whose later rows wait behind one not handed now.
     held: BTreeSet<String>,
-    /// For each key with a row out, the serial of the slot its last one went to: a later row of
-    /// the key goes into that slot or waits.
+    /// For each key with a row out, the serial of the inbox its last one went to: a later row of
+    /// the key goes into that inbox, still under that serial, or waits.
     out: BTreeMap<String, u64>,
     /// The pool holds its most sessions, and none can be dropped to make room.
     full: bool,
@@ -199,8 +200,8 @@ pub(super) enum Unhanded {
     StoreAway,
     /// Its item has no input yet, for a reason of its own ([`Item::input`]).
     NotNow,
-    /// An earlier row of its key is out in a slot the key's session is no longer in: the row
-    /// waits until that one is settled or lost.
+    /// An earlier row of its key is out in an inbox the key no longer has, or whose rows were
+    /// taken back since: the row waits until that one is settled or lost.
     Moved,
 }
 
@@ -301,10 +302,10 @@ where
             return;
         };
         let key = open.key.clone();
-        if let Some(Handed { slot, .. }) = &open.handed {
-            // Out: the key's later rows follow it into its slot, or wait until its receipt is
+        if let Some(Handed { inbox, .. }) = &open.handed {
+            // Out: the key's later rows follow it into its inbox, or wait until its receipt is
             // settled or lost.
-            pass.out.insert(key, *slot);
+            pass.out.insert(key, *inbox);
             return;
         }
         if pass.held.contains(&key) {
@@ -331,19 +332,19 @@ where
         let posted = input.and_then(|input| {
             let after = input.awaited();
             self.post_read(&key, input, pass.out.get(&key).copied())
-                .map(|slot| (slot, after))
+                .map(|inbox| (inbox, after))
         });
         match posted {
-            Ok((slot, after)) => {
+            Ok((inbox, after)) => {
                 // Noted once it waits in its inbox, before the host runs its session, as an
                 // envelope received is (docs/adr/0116, D5).
                 if let Some(after) = after {
                     hold(&self.awaiting).insert((after, key.clone()));
                 }
                 if let Some(open) = reader.open.get_mut(&position) {
-                    open.handed = Some(Handed { receipt, slot });
+                    open.handed = Some(Handed { receipt, inbox });
                 }
-                pass.out.insert(key.clone(), slot);
+                pass.out.insert(key.clone(), inbox);
                 pass.run.insert(key);
             }
             Err(Unhanded::NotNow | Unhanded::Moved | Unhanded::Full(Full::Inbox)) => {
@@ -355,12 +356,13 @@ where
     }
 
     /// Put `input`, a row a reader read, in the inbox of the session `key` within the pool's
-    /// bounds, making room as an envelope's post does, and answer the serial of the slot it was
-    /// put in: when `after` is given, the serial of the slot an earlier row of the key is out in,
-    /// only if the key's session is still in that slot, judged under the one lock of the table
-    /// the post is made under, so that no row of a key reaches a session before an earlier one.
-    /// A slot's serial is never given to another, so a session the key runs in again, in a slot
-    /// made since, is never read as the one the earlier row went to.
+    /// bounds, making room as an envelope's post does, and answer the serial of the inbox it was
+    /// put in: when `after` is given, the serial of the inbox an earlier row of the key is out in,
+    /// only if the key's inbox still has that serial, judged under the one lock of the table the
+    /// post is made under, so that no row of a key reaches a session before an earlier one. A
+    /// serial is never given again, and an inbox takes a new one as its rows are taken back
+    /// (`Pool::rows_back`), so neither a session the key runs in again, in a slot made since, nor
+    /// the next one of the same slot is read as the one the earlier row went to.
     fn post_read(&self, key: &str, input: Input, after: Option<u64>) -> Result<u64, Unhanded> {
         let mut input = input;
         let mut room_made = false;
@@ -372,13 +374,13 @@ where
             if let Some(after) = after {
                 let same = table
                     .get(key)
-                    .is_some_and(|current| current.serial == after);
+                    .is_some_and(|current| hold(&current.inbox).serial == after);
                 if !same {
                     return Err(Unhanded::Moved);
                 }
             }
             match self.post_in(&mut table, key, input) {
-                Ok(slot) => return Ok(slot.serial),
+                Ok(slot) => return Ok(hold(&slot.inbox).serial),
                 Err((back, Full::Inbox)) => return self.post_past_waiting(&table, key, back),
                 Err((back, Full::Live)) if !room_made => {
                     drop(table);
@@ -400,7 +402,7 @@ where
     /// of the journals to pass a position (docs/adr/0116, D5): the inbox's bound does not count
     /// it, since the mark that envelope waits for may wait for it, and the session takes it past
     /// what waits. The reader's window bounds what is handed so. Otherwise it waits, as any row
-    /// of a full inbox does. Answers the serial of the slot it was put in.
+    /// of a full inbox does. Answers the serial of the inbox it was put in.
     fn post_past_waiting(
         &self,
         table: &Table<F::Machine, T, E>,
@@ -417,7 +419,7 @@ where
         let mut input = input;
         input.uncount();
         inbox.tell(input);
-        Ok(slot.serial)
+        Ok(inbox.serial)
     }
 
     /// Whether another process holds the lease on `key` now.

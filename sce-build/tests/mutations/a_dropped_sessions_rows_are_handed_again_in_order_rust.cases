@@ -1,0 +1,58 @@
+# Mutation cases for the rows of a stream a pool reads, when the session they
+# were handed to is let go before a durable checkpoint held it (docs/adr/0114,
+# D4; docs/adr/0182, D3): all of them are handed again, the lost one first. It is
+# the action `Drop` of docs/formal/StoreQueue.tla with its part `InOrder`, which
+# the run StoreQueue_without_in_order takes out: a lost row is then passed.
+#
+# Run with
+# `scripts/mutate sce-build/tests/mutations/a_dropped_sessions_rows_are_handed_again_in_order_rust.cases`.
+#
+# The oracle runs every reason a pool lets a session go unsaved for, the reader
+# racing one of them, and the places of what such a session sent. The first case
+# is the pool as it was, which is the part `InOrder` taken out of the code; the
+# next two take it out for one reason alone. The fourth takes the rows back and
+# leaves the inbox its name, so that a reader that judged the lost row to be out
+# puts the next one into it. The last lets go of a session whose removal failed
+# without its places.
+#
+# Anchors are literal slices of the source; an edit that moves one is
+# reported INCONCLUSIVE with the anchor quoted, never as a pass.
+
+mutation_tests -p sce-rust-mesh --lib pool::tests::dropping
+mutation_targets backends/rust/mesh/src/pool.rs
+mutation_oracles backends/rust/mesh/src/pool/tests/dropping.rs
+
+mutation_case "InOrder taken out: a dropped session's rows stay in its inbox" <<'PY'
+edit("backends/rust/mesh/src/pool.rs",
+     r'''            LetGo::Fenced | LetGo::NotRemoved => self.rows_back(slot),''',
+     r'''            LetGo::Fenced | LetGo::NotRemoved => {}''')
+PY
+
+mutation_case "the rows behind a fenced run stay in its inbox" <<'PY'
+edit("backends/rust/mesh/src/pool.rs",
+     r'''            LetGo::Fenced | LetGo::NotRemoved => self.rows_back(slot),''',
+     r'''            LetGo::Fenced => {}
+            LetGo::NotRemoved => self.rows_back(slot),''')
+PY
+
+mutation_case "the rows behind a removal that failed stay in its inbox" <<'PY'
+edit("backends/rust/mesh/src/pool.rs",
+     r'''            LetGo::Fenced | LetGo::NotRemoved => self.rows_back(slot),''',
+     r'''            LetGo::NotRemoved => {}
+            LetGo::Fenced => self.rows_back(slot),''')
+PY
+
+mutation_case "an inbox whose rows were taken back keeps its name" <<'PY'
+edit("backends/rust/mesh/src/pool.rs",
+     r'''        self.serial = serial;
+''',
+     r'''        let _ = serial;
+''')
+PY
+
+mutation_case "a removal that failed keeps the places of what its session sent" <<'PY'
+edit("backends/rust/mesh/src/pool.rs",
+     r'''            self.let_go(slot, finished, LetGo::NotRemoved);''',
+     r'''            settle_all(&mut finished.unsaved, Fate::Lost);
+            self.rows_back(slot);''')
+PY
