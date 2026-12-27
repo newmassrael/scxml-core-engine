@@ -10055,11 +10055,17 @@ topology:
                     r##"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" version="1.0"
        datamodel="{datamodel}" name="rooms" initial="open">
-  <datamodel>{variables}</datamodel>
+  {variables}
   <state id="open"/>
 </scxml>"##
                 ),
                 "rooms",
+            )
+        };
+        let of_static = |variables: &str| {
+            document(
+                "sce-static",
+                &format!("<datamodel>{COUNT}{variables}</datamodel>"),
             )
         };
         const COUNT: &str = r#"<data id="count" sce:type="uint32" expr="0"/>"#;
@@ -10067,7 +10073,7 @@ topology:
         const NAMES: &str = r#"<data id="names" sce:type="set&lt;string[8]&gt;[4]"/>"#;
         const LOG: &str = r#"<data id="log" sce:type="list&lt;uint32&gt;[4]"/>"#;
         for table in [SEATS, NAMES] {
-            let model = document("sce-static", &format!("{COUNT}{table}"));
+            let model = of_static(table);
             let pool =
                 resolve_keyed_pool("rooms", &by_rows, &model).expect("a document of a table");
             assert!(pool.tables_by_rows, "{table}");
@@ -10075,10 +10081,7 @@ topology:
             assert!(!pool.tables_by_rows, "{table}");
         }
         for (model, said) in [
-            (
-                document("sce-static", &format!("{COUNT}{LOG}")),
-                "declares no `map` and no `set` variable",
-            ),
+            (of_static(LOG), "declares no `map` and no `set` variable"),
             (document("null", ""), "data model is 'null'"),
         ] {
             match resolve_keyed_pool("rooms", &by_rows, &model) {
