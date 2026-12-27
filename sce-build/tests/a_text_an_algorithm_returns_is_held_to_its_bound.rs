@@ -298,6 +298,39 @@ fn a_text_returned_whole_is_held_on_each_lane() {
     }
 }
 
+/// The failure a Go body records is declared where a statement of it names it,
+/// and an author's parameter of that name, which the unit spells `sceFailure_`,
+/// is no such statement: Go refuses a variable nothing uses. Turns red where
+/// the declaration asks the body for the letters
+/// (`std_imports::names_variable`, `sce-build/src/std_imports.rs`).
+#[test]
+fn an_authors_name_declares_no_failure_that_nothing_records() {
+    let go = |name: &str, document: &str| unit(name, document, Language::Go, ".go").1;
+    let counted = algorithm(
+        "failure_counted",
+        r#"<sce:param name="sceFailure" type="uint32"/>"#,
+        r#"<sce:return type="uint32"/>"#,
+        r#"<sce:return expr="sceFailure"/>"#,
+    );
+    let text = go("failure_counted", &counted);
+    assert!(text.contains("sceFailure_ uint32"), "{text}");
+    assert!(!text.contains("var sceFailure "), "{text}");
+
+    let named = algorithm(
+        "failure_named",
+        r#"<sce:param name="sceFailure" type="string[16]"/>"#,
+        r#"<sce:return type="string[8]"/>"#,
+        r#"<sce:return expr="sceFailure"/>"#,
+    );
+    let text = go("failure_named", &named);
+    for held in [
+        "var sceFailure scealgorithm.Failure",
+        "scealgorithm.Bounded(&sceFailure, sceFailure_, 8)",
+    ] {
+        assert!(text.contains(held), "no `{held}` in the unit:\n{text}");
+    }
+}
+
 /// The runtime of `backend` in this tree.
 fn forge_runtime(backend: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))

@@ -275,7 +275,7 @@ const C_FORGE_ALGORITHM_PREFIXES: &[&str] = &[
 pub fn cpp_uses_forge_algorithm(source: &str) -> bool {
     let mut used = false;
     scan(source, |name| {
-        if let Name::Path { path } = name {
+        if let Name::Path { path, .. } = name {
             let member = path
                 .strip_prefix("SCE::Forge::")
                 .map(|rest| rest.split("::").next().unwrap_or(rest));
@@ -293,7 +293,7 @@ pub fn cpp_uses_forge_algorithm(source: &str) -> bool {
 pub fn c_uses_forge_algorithm(source: &str) -> bool {
     let mut used = false;
     scan(source, |name| {
-        if let Name::Path { path } = name {
+        if let Name::Path { path, .. } = name {
             if C_FORGE_ALGORITHM_PREFIXES
                 .iter()
                 .any(|p| path.starts_with(p))
@@ -303,6 +303,25 @@ pub fn c_uses_forge_algorithm(source: &str) -> bool {
         }
     });
     used
+}
+
+/// Whether `source` names the variable `name`: as a whole identifier that no
+/// other qualifies and that is no member of a value, in code and in neither a
+/// literal nor a comment. A name of the generator's own is asked for so, since
+/// an author's may begin with it (`sceFailure` is spelled `sceFailure_`,
+/// [`crate::forge::local_spelling`]) and a text may hold it.
+pub fn names_variable(source: &str, name: &str) -> bool {
+    let mut named = false;
+    scan(source, |found| {
+        if let Name::Path {
+            path,
+            after_dot: false,
+        } = found
+        {
+            named |= path == name;
+        }
+    });
+    named
 }
 
 /// What the scan reports: a name followed by `.` (a candidate Go package), the
@@ -316,8 +335,9 @@ enum Name<'a> {
     Std { member: &'a str },
     /// An identifier and the identifiers it is qualified by, as written:
     /// `SCE::Forge::Wrapping` at `Wrapping`, `sce_forge_wrapping_sub_u32` for a
-    /// name written alone.
-    Path { path: &'a str },
+    /// name written alone. `after_dot` says whether a `.` came just before it,
+    /// which makes it a member.
+    Path { path: &'a str, after_dot: bool },
 }
 
 /// Walk `source` once, calling `report` for each name of interest, with string
@@ -387,6 +407,7 @@ fn scan<'a>(source: &'a str, mut report: impl FnMut(Name<'a>)) {
                 }
                 report(Name::Path {
                     path: &source[path_start..i],
+                    after_dot,
                 });
                 if after_std {
                     report(Name::Std { member: name });
@@ -449,8 +470,34 @@ fn skip_raw(bytes: &[u8], open: usize) -> usize {
 mod tests {
     use super::{
         c_uses_forge_algorithm, cpp_used_in, cpp_uses_forge_algorithm, go_imports_named_in,
-        go_unimported_in, go_used_in, go_uses_forge_runtime,
+        go_unimported_in, go_used_in, go_uses_forge_runtime, names_variable,
     };
+
+    /// The failure a body records is named by the statement that hands it to the
+    /// runtime, and by nothing that only begins with its letters, holds them as
+    /// a member or writes them in a literal or a comment.
+    #[test]
+    fn a_variable_is_named_by_its_whole_name_in_code_alone() {
+        for named in [
+            "sceReturned := scealgorithm.Bounded(&sceFailure, name, 8)",
+            "if sceFailure.Failed() {",
+        ] {
+            assert!(names_variable(named, "sceFailure"), "{named}");
+        }
+        assert!(names_variable(
+            "SCE::Forge::Checked::appendText(sce_failure_, out, name);",
+            "sce_failure_"
+        ));
+        for apart in [
+            "return sceFailure_ + 1",
+            "return row.sceFailure",
+            "return \"sceFailure\" // sceFailure",
+            "return probe::sceFailure",
+            "",
+        ] {
+            assert!(!names_variable(apart, "sceFailure"), "{apart}");
+        }
+    }
 
     /// An import is kept when the text calls into its package under the name
     /// the import binds — its alias, or the last element of its path — and

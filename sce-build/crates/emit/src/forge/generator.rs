@@ -57659,8 +57659,8 @@ fn render_algorithm(
     ctx.insert(
         "records_failure".into(),
         match lang {
-            Language::Cpp => may_fail || body.contains("sce_failure_"),
-            Language::Go => may_fail || body.contains("sceFailure"),
+            Language::Cpp => may_fail || crate::std_imports::names_variable(&body, "sce_failure_"),
+            Language::Go => may_fail || crate::std_imports::names_variable(&body, "sceFailure"),
             Language::Rust
             | Language::Kotlin
             | Language::Python
