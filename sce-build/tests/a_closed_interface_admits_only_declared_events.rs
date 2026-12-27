@@ -63,6 +63,22 @@ const KEEPS_TO_IT: &str = r##"
   </state>
 "##;
 
+/// The output [`KEEPS_TO_IT`] sends its parent, whole.
+const OUTPUT: &str =
+    r##"<send event="product.dispense" target="#_parent"><param name="product" expr="1"/></send>"##;
+
+/// [`KEEPS_TO_IT`] with `text`, which it holds once, written as `other`. A text
+/// it does not hold would leave the document as it is, and a test would then
+/// judge the one that keeps to its interface.
+fn with_replaced(text: &str, other: &str) -> String {
+    assert_eq!(
+        KEEPS_TO_IT.matches(text).count(),
+        1,
+        "{text} is no longer a text of the document"
+    );
+    KEEPS_TO_IT.replace(text, other)
+}
+
 fn document(interface: Option<&str>, body: &str) -> String {
     let declared = interface
         .map(|v| format!(r#" sce:interface="{v}""#))
@@ -150,7 +166,7 @@ fn a_statechart_that_keeps_to_its_interface_builds() {
 
 #[test]
 fn an_event_taken_that_no_schema_declares_is_refused() {
-    let body = KEEPS_TO_IT.replace(r#"event="coin""#, r#"event="coin.insert""#);
+    let body = with_replaced(r#"event="coin""#, r#"event="coin.insert""#);
     assert_eq!(
         crossing(&body),
         (
@@ -163,7 +179,7 @@ fn an_event_taken_that_no_schema_declares_is_refused() {
 
 #[test]
 fn an_event_sent_out_that_no_schema_declares_is_refused() {
-    let body = KEEPS_TO_IT.replace(
+    let body = with_replaced(
         r##"event="product.dispense" target="#_parent""##,
         r##"event="product.dispensed" target="#_parent""##,
     );
@@ -179,7 +195,7 @@ fn an_event_sent_out_that_no_schema_declares_is_refused() {
 
 #[test]
 fn a_computed_event_name_cannot_be_checked_and_is_refused() {
-    let body = KEEPS_TO_IT.replace(
+    let body = with_replaced(
         r##"event="product.dispense" target="#_parent""##,
         r##"eventexpr="'product.' + 'dispense'" target="#_parent""##,
     );
@@ -190,10 +206,7 @@ fn a_computed_event_name_cannot_be_checked_and_is_refused() {
 fn an_output_sent_to_itself_that_nothing_takes_is_refused() {
     // The measured shape: an output written as a send with no target, which
     // W3C SCXML 6.2.4 delivers to the session's own queue.
-    let body = KEEPS_TO_IT.replace(
-        r##"<send event="product.dispense" target="#_parent"/>"##,
-        r#"<send event="display.price"/>"#,
-    );
+    let body = with_replaced(OUTPUT, r#"<send event="display.price"/>"#);
     assert_eq!(
         crossing(&body),
         (
@@ -214,7 +227,7 @@ fn an_output_sent_to_itself_that_nothing_takes_is_refused() {
 /// statechart's own".
 #[test]
 fn a_timer_sent_to_the_external_queue_is_an_event_a_caller_can_send_and_is_refused() {
-    let body = KEEPS_TO_IT.replace(
+    let body = with_replaced(
         r##"event="credit.timeout" delay="30s" target="#_internal""##,
         r#"event="credit.timeout" delay="30s""#,
     );
@@ -235,7 +248,7 @@ fn a_timer_sent_to_the_external_queue_is_an_event_a_caller_can_send_and_is_refus
 #[test]
 fn the_timer_is_admitted_once_it_is_declared_or_kept_on_the_internal_queue() {
     // Its schema gives every delivery of it the field `value`, so the send says it.
-    let external = KEEPS_TO_IT.replace(
+    let external = with_replaced(
         r##"event="credit.timeout" delay="30s" target="#_internal"/>"##,
         r#"event="credit.timeout" delay="30s"><param name="value" expr="30"/></send>"#,
     );
@@ -289,7 +302,7 @@ fn the_timer_is_admitted_once_it_is_declared_or_kept_on_the_internal_queue() {
 /// transition is the ordinary W3C statechart it always was.
 #[test]
 fn an_open_interface_admits_the_timer_sent_to_the_external_queue() {
-    let body = KEEPS_TO_IT.replace(
+    let body = with_replaced(
         r##"event="credit.timeout" delay="30s" target="#_internal""##,
         r#"event="credit.timeout" delay="30s""#,
     );
@@ -300,7 +313,7 @@ fn an_open_interface_admits_the_timer_sent_to_the_external_queue() {
 fn the_same_document_with_an_open_interface_is_accepted() {
     // The schemaless fallback is the default and stays it: an undeclared
     // input is accepted when open.
-    let body = KEEPS_TO_IT.replace(r#"event="coin""#, r#"event="coin.insert""#);
+    let body = with_replaced(r#"event="coin""#, r#"event="coin.insert""#);
     compile(&document(None, &body)).expect("an open interface admits undeclared events");
 }
 
@@ -308,10 +321,7 @@ fn the_same_document_with_an_open_interface_is_accepted() {
 fn an_open_document_is_refused_the_output_it_sends_itself_by_the_lint() {
     // The same lost output, open: not an interface crossing, since nothing
     // was declared, but a message the machine sends itself and discards.
-    let body = KEEPS_TO_IT.replace(
-        r##"<send event="product.dispense" target="#_parent"/>"##,
-        r#"<send event="display.price"/>"#,
-    );
+    let body = with_replaced(OUTPUT, r#"<send event="display.price"/>"#);
     let err = compile(&document(None, &body)).expect_err("the lint refuses it");
     match &err.error {
         ForgeError::Scxml(semantic) => match semantic.as_ref() {
