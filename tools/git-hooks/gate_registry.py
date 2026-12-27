@@ -49,6 +49,7 @@ import argparse
 import ast
 import calendar
 import contextlib
+import fnmatch
 import hashlib
 import importlib.util
 import io
@@ -5923,15 +5924,20 @@ def traced_reads(root: Path, program: Path,
     """The status of the Python program `program` run with `args` from
     `root` under `RUN_TRACER`, and what the run read of `root`: `(kind,
     path)`, `kind` "open", "list" or, for a path it asks after, "look", the
-    path relative to `root` ("." for `root` itself)."""
+    path relative to `root` ("." for `root` itself).
+
+    A module it imports is read from its source: Python looks for a compiled one in
+    an empty directory (`pycache_prefix`), since a copy of the tree a unit runs in
+    holds no `__pycache__/`, and one found here would stand for a source nobody
+    names as read."""
     import tempfile
 
     root = root.resolve()
     with tempfile.TemporaryDirectory() as scratch:
         log = Path(scratch) / "reads"
         done = subprocess.run(
-            [sys.executable, "-I", "-c", RUN_TRACER, str(log), str(program),
-             *args],
+            [sys.executable, "-I", "-B", "-X", f"pycache_prefix={scratch}/compiled",
+             "-c", RUN_TRACER, str(log), str(program), *args],
             cwd=root, capture_output=True, text=True, check=False)
         lines = log.read_text(encoding="utf-8").splitlines() \
             if log.is_file() else []
@@ -5992,6 +5998,86 @@ def python_programs_in(text: str) -> list[tuple[str, list[str]]]:
         if not any("$" in a or '"' in a or "'" in a for a in args):
             programs.append((found.group("program"), args))
     return programs
+
+
+# A suite of cases a gate script runs, by the directory it is discovered in.
+_PYTHON_SUITE = re.compile(r"\bpython3\s+-m\s+unittest\s+discover\s+-s\s+([^\s$\"']+)")
+
+
+def globbed_directories(directories, pattern: str) -> list[str]:
+    """The directories a `Path.glob` of `pattern` from the root lists, of
+    `directories` (paths from the root, "" the root itself): each one a part with
+    a wildcard is matched in. `**` is no part this reads."""
+    if "**" in pattern:
+        raise ValueError(f"{pattern!r} lists at any depth")
+    listed, here = set(), {""}
+    for part in pattern.split("/"):
+        if any(sign in part for sign in "*?["):
+            listed |= here
+        here = {d for d in directories if d and posixpath.dirname(d) in here
+                and fnmatch.fnmatchcase(posixpath.basename(d), part)}
+    return sorted(listed)
+
+
+def tree_listings_in(source: str) -> tuple[list[str], list[str]]:
+    """How the Python `source` lists the checkout, which its programs name
+    `REPO_ROOT`: `(patterns, unread)`, the literal patterns it hands
+    `REPO_ROOT.glob`, and every other listing of a path made of that name, as it is
+    written, whose directories no reader of the text knows."""
+    patterns, unread = [], []
+    for node in ast.walk(ast.parse(source)):
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
+            continue
+        call = ast.unparse(node)
+        if node.func.attr in ("glob", "rglob", "iterdir"):
+            of = ast.unparse(node.func.value)
+        elif node.func.attr in ("listdir", "scandir", "walk", "iglob"):
+            of = " ".join(map(ast.unparse, node.args))
+        else:
+            continue
+        if not re.search(r"\bREPO_ROOT\b", of):
+            continue
+        handed = node.args[0] if len(node.args) == 1 else None
+        if (node.func.attr == "glob" and re.fullmatch(r"(\w+\.)?REPO_ROOT", of)
+                and isinstance(handed, ast.Constant) and isinstance(handed.value, str)
+                and "**" not in handed.value):
+            patterns.append(handed.value)
+        else:
+            unread.append(call)
+    return patterns, unread
+
+
+def suite_listing_failures(suites, inputs, tracked, text_of, lists_in) -> list[str]:
+    """What the cases of `suites` (directories a gate's script runs
+    `unittest discover` in) list of the checkout and no pattern of `inputs` gives,
+    a failure each, naming `lists_in` as the place to add it. `tracked` are the
+    paths of the tree and `text_of` reads one. A directory counts where an input
+    stands under it: the copy a unit runs in holds no other.
+
+    The cases are read and not run: they start programs, and the self-test runs
+    before every plan."""
+    files = sorted(set(tracked))
+    here = trigger_globs.tracked_directories(paths_given_by(
+        files, [p for p in inputs if not p.endswith("/")])) | {""}
+    failures = []
+    for suite in suites:
+        for path in files:
+            if posixpath.dirname(path) != suite or not path.endswith(".py"):
+                continue
+            patterns, unread = tree_listings_in(text_of(path))
+            for call in unread:
+                failures.append(f"{path} lists the checkout by `{call}`, whose "
+                                f"directories this does not read; hand "
+                                f"`REPO_ROOT.glob` a literal pattern without `**`")
+            for pattern in patterns:
+                for directory in globbed_directories(here, pattern):
+                    given = f"{directory}/" if directory else "./"
+                    if not any(pattern_gives(p, given) for p in inputs):
+                        failures.append(
+                            f"{path} lists {given} (`{pattern}`), which no input "
+                            f"of the unit gives, so its run in the copy bx makes is "
+                            f"no verdict; add it to {lists_in}")
+    return failures
 
 
 def unit_read_failures(repo_root: Path, table=None) -> list[str]:
@@ -17438,8 +17524,11 @@ def self_test(repo_root: Path) -> int:
     # the entries the program builds as well, whether each is there or not. Its
     # tooling suite reads the ledgers'
     # directories, the trees they enrol and the files the workflow names, which
-    # the triggers hold; the copy bx runs the unit in is where a read beside
-    # them shows.
+    # the triggers hold. What its cases list of the checkout is read off their
+    # source and held to the same inputs (`suite_listing_failures`): a landing of
+    # 2026-12-27 lost the unit's verdict to the listing of `docs/` that finds the
+    # ledgers, which no input named. What the programs its cases start read shows
+    # in the copy bx runs the unit in, and there alone.
     cases += 1
     snapshot_gate = "spec-snapshot"
     snapshot_inputs = unit_inputs({snapshot_gate} | transitive_deps(snapshot_gate),
@@ -17493,6 +17582,77 @@ def self_test(repo_root: Path) -> int:
             failures.append(f"{snapshot_gate}: no catalog of its programs named "
                             f"a file, so the check of the files they name read "
                             f"nothing")
+        suites = _PYTHON_SUITE.findall(
+            shell_code(snapshot_sh.read_text(encoding="utf-8")))
+        if not suites:
+            failures.append(f"{snapshot_gate}: no suite of cases was read from its "
+                            f"script, which runs its tooling's")
+        failures.extend(
+            f"{snapshot_gate}: {told}" for told in suite_listing_failures(
+                suites, snapshot_inputs, tracked_now,
+                lambda path: (repo_root / path).read_text(encoding="utf-8"),
+                "`lists` of its entry"))
+
+    # a-suite-lists-what-its-unit-is-given. The reading above, of sources written
+    # here: a pattern lists each directory a part with a wildcard is matched in and
+    # an input stands under, a listing no literal pattern says is refused, and one
+    # of a directory that is not the checkout's is none of ours.
+    cases += 1
+    suite_paths = ["t/tests/test_a.py", "t/tests/deep/test_b.py", "t/a.py",
+                   "d/one/x/conf", "d/two/y/conf", "d/bare/z/other"]
+    suite_inputs = ["t/**", "d/one/x/**", "d/two/y/**"]
+    for text, lists, want in (
+            ('for c in REPO_ROOT.glob("d/*/*/conf"): pass', [],
+             ["d/", "d/one/", "d/two/"]),
+            ('m.REPO_ROOT.glob("d/*/*/conf")', ["d/", "d/one/"], ["d/two/"]),
+            ('REPO_ROOT.glob("d/one/x/conf")', [], []),
+            ('REPO_ROOT.glob("*/one")', [], ["./"]),
+            ('REPO_ROOT.glob("t/tests/*.py")', [], []),
+            ('(REPO_ROOT / "d").iterdir()', ["d/"], ["lists the checkout by"]),
+            ('os.walk(os.path.join(REPO_ROOT, "d"))', ["d/"], ["lists the checkout by"]),
+            ('REPO_ROOT.glob("d/**/conf")', ["d/"], ["lists the checkout by"]),
+            ('REPO_ROOT.glob(PATTERN)', ["d/"], ["lists the checkout by"]),
+            ('scratch.glob("*"); os.listdir(made)', [], [])):
+        told = suite_listing_failures(
+            ["t/tests"], suite_inputs + lists, suite_paths,
+            {"t/tests/test_a.py": text}.__getitem__, "`lists`")
+        if len(told) != len(want) or not all(
+                any(part in line for line in told) for part in want):
+            failures.append(f"suite-listings: {text!r} with {lists} read as {told}, "
+                            f"and what is not given is {want}")
+
+    # a-program's-modules-are-its-own-whoever-loaded-first. The modules a program
+    # imports are read off what its load leaves behind, so one another reader of
+    # this process imported before it, and a directory that one left on the import
+    # path, are set aside for the load and put back after it.
+    cases += 1
+    with tempfile.TemporaryDirectory() as scratch:
+        load_root = Path(scratch).resolve()
+        (load_root / "p" / "lib").mkdir(parents=True)
+        (load_root / "p/lib/_sce_shared_part.py").write_text("HELD = 1\n",
+                                                             encoding="utf-8")
+        (load_root / "p/asks.py").write_text(
+            "import sys\nfrom pathlib import Path\n"
+            "sys.path.insert(0, str(Path(__file__).parent / 'lib'))\n"
+            "import _sce_shared_part\n"
+            "def reads():\n    return ['p/asks.py']\n", encoding="utf-8")
+        load_path, load_writes = list(sys.path), sys.dont_write_bytecode
+        sys.dont_write_bytecode = True
+        sys.path.insert(0, str(load_root / "p/lib"))
+        left = importlib.import_module("_sce_shared_part")
+        try:
+            loaded = loaded_program(load_root, "p/asks.py")
+            if loaded is None or loaded[1:] != (["p/lib"], ["p/lib/_sce_shared_part.py"]):
+                failures.append(f"loaded-program: a module another reader had imported "
+                                f"is not among those of the program that imports it: "
+                                f"{loaded and loaded[1:]}")
+            if sys.modules.get("_sce_shared_part") is not left \
+                    or sys.path[0] != str(load_root / "p/lib"):
+                failures.append("loaded-program: a load did not leave the modules and "
+                                "the import path of this process as they were")
+        finally:
+            sys.modules.pop("_sce_shared_part", None)
+            sys.path[:], sys.dont_write_bytecode = load_path, load_writes
 
     # the-crate-layers-key-holds-what-its-reader-reads. `crate-layers` reads the
     # sources of the generator by following its modules, and where one stands is

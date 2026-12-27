@@ -57,6 +57,11 @@
     # was lost at the next change of any tracked file.
     "inputs": INPUTS_ARE_TRIGGERS,
     "lists": [
+        # What the case of the lockstep tooling lists to find the ledgers
+        # (`docs/*/*/mnemosyne.toml`): a ledger new in one of these is in the key.
+        "docs/",
+        "docs/sce-ledger/",
+        "docs/spec/",
         "resources/",
         "backends/rust/mesh/tests/",
         "backends/swift/mesh-wss/Tests/SceMeshWssTests/",

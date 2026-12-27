@@ -223,14 +223,12 @@ _ENROLLED: dict[tuple[str, str], list[str] | None] = {}
 def _read_enrolled(repo_root: Path, configs: str):
     """`enrolled_globs` without the cache."""
     found = sorted(repo_root.glob(configs))
-    reader = repo_root / "tools" / "mnemosyne-adoption" / "migrate_citations.py"
-    if not found or not reader.is_file():
+    loaded = (loaded_program(repo_root, "tools/mnemosyne-adoption/migrate_citations.py")
+              if found else None)
+    if loaded is None:
         return None
+    module = loaded[0]
     try:
-        spec = importlib.util.spec_from_file_location(
-            "_sce_enrolment_reader", reader)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
         globs: list[str] = []
         for config in found:
             # The ledger's own directory: the config, its store and the
@@ -1887,8 +1885,20 @@ def _load_program(root: Path, program: str):
         except (OSError, ValueError, TypeError):
             return None
 
+    # What another load left of the tree in this process, a module or a directory
+    # on the import path, would be found there and not seen as a read of this
+    # program: it is set aside. On 2026-12-27 a landing ran the unit of
+    # `ledger-source-lockstep` again in the whole tree for one converter its
+    # program imports, which the reader of the enrolled trees had imported first.
+    aside = {name: module for name, module in list(sys.modules.items())
+             if name != "__main__"
+             and inside(getattr(module, "__file__", None)) is not None}
+    for name in aside:
+        del sys.modules[name]
     path_before, modules_before = list(sys.path), set(sys.modules)
     writes_before = sys.dont_write_bytecode
+    sys.path[:] = [p for p in path_before if inside(p or ".") is None]
+    path_kept = list(sys.path)
     sys.dont_write_bytecode = True
     try:
         spec = importlib.util.spec_from_file_location(
@@ -1898,7 +1908,7 @@ def _load_program(root: Path, program: str):
         # dataclass looks up the module it is written in there.
         sys.modules[spec.name] = module
         spec.loader.exec_module(module)
-        directories = [inside(p) for p in sys.path if p not in path_before]
+        directories = [inside(p) for p in sys.path if p not in path_kept]
         modules = [inside(getattr(sys.modules[name], "__file__", None))
                    for name in sys.modules
                    if name not in modules_before and name != spec.name]
@@ -1910,6 +1920,7 @@ def _load_program(root: Path, program: str):
         for name in set(sys.modules) - modules_before:
             if inside(getattr(sys.modules[name], "__file__", None)) is not None:
                 del sys.modules[name]
+        sys.modules.update(aside)
     return (module, sorted({d for d in directories if d}),
             sorted({m for m in modules if m}))
 
