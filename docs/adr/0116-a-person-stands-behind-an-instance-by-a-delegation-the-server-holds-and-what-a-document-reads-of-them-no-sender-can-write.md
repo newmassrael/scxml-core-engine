@@ -14,6 +14,8 @@
   item 14).
 - Amended (2026-12-27): the write that confirms an incarnation is what ends the outbox of the one before it, and an
   envelope for an instance names the incarnation it is written for (D1).
+- Amended (2026-12-27): a generated server judges the proof of a person itself, by OpenID Connect (D2, D8 and D10;
+  section "Amendment of 2026-12-27").
 - Written under the owner's standing rule (the most long-term correct structure, textbook in its foundations, cost
   ignored) and the owner's scope rule of 2026-11-22: built on the backend a consumer needs, Rust first; the contract is
   general; what is special to one application stays in the application.
@@ -192,7 +194,7 @@ one. Erasing a person is a record of its own (ADR 0114 D8).
 
 ### D8. What is the application's
 
-The identity providers and their adapters, the pages a person sees, linking accounts, what a group means, who may do
+The identity providers and their adapters (amended 2026-12-27: but for the one of OpenID Connect), the pages a person sees, linking accounts, what a group means, who may do
 what. SCE has the port, the record, the delegation and its store, the conformance kit a proof adapter runs (a proof of
 another challenge, key, audience, issuer, or time, each refused), and a proof for tests that no deployment may name.
 
@@ -549,6 +551,97 @@ and Evolution of C++*, 1994, section 4.5: what you do not use, you do not pay fo
 5. **A journal entry holds the person in the machine's type.** A document's send makes an entry said for nobody
    (`JournalEntry<NoPrincipal>`), the engine keeps it with the run's slot, and a host takes the record of it, an
    optional person, where it keeps it (`JournalEntry::into_record`, `ServedMachine::take_journal`).
+
+## Amendment of 2026-12-27: a generated server judges the proof of a person itself
+
+D8 left the identity provider's adapter to the application, so `sce-codegen orchestrate --server` refused a machine that
+reads `sce:principal`: only a program written by hand could be asked. The check is the same for every application, and
+one left out of it is a hole in all of them. So SCE has one adapter, of OpenID Connect, behind the port as any other. A
+passkey, SAML, or a provider of another protocol stays the application's, with the kit. ADR 0212's seam is not this: its
+document signs a person in for an answer it holds, its host draws the `nonce`, and here the `nonce` is the challenge of
+the offer (D2). Its table of refusals and OpenID Connect Core 3.1.3.7 are the measure of what follows.
+
+**What is a proof.** The authorization code grant with PKCE (RFC 6749 section 4.1; RFC 7636, `S256`). The page sends the
+person to the provider with the offer's challenge as the `nonce`; the exchange that confirms the offer carries a JSON
+object of `code` and `code_verifier`, and `iss` where the provider answered it (RFC 9207), and nothing else. The server
+redeems the code as the confidential client, and drops every token once it is judged.
+
+**What is verified**, in this order, all of it or nothing is bound:
+
+- The token is a compact JWS whose `alg` is one of `RS256`, `PS256`, `ES256` and `EdDSA` (never `none`, never a MAC; RFC
+  8725 sections 3.1 and 3.2), signed by a key the provider publishes whose type is that algorithm's and whose `use` and
+  `alg`, where stated, allow it. A header that names a `crit` is refused.
+- `iss` is the configured issuer, byte for byte. `aud` is the client id and no other audience, and `azp`, where stated,
+  is the client id. `nonce` is the challenge, so the proof is of this server, instance, key and incarnation.
+- `exp` is not past and `iat` not to come, and neither `nbf`; `auth_time` is stated and no older than `max_age_s`: each
+  against the server's clock with a skew of 60 s.
+- The claim the configuration names as the subject is a text of 1 to 255 bytes. `sub` is the only one the standard
+  promises; a provider whose `sub` differs from application to application has another (its directory's object id),
+  and choosing it is the operator's promise that it is never given to a second person.
+
+**By which key.** The one the provider publishes: `<issuer>/.well-known/openid-configuration`, whose `issuer` is the
+configured one, names the key set and the token endpoint. Nothing is pinned in the deployment. An unknown `kid` reads the
+key set again, at most once a minute whoever asks, so a forged one costs the provider nothing. Only the issuer's origin
+and the origins of the addresses that document names are reached, over TLS; no redirect is followed; an answer is at most
+256 KiB and 10 s. A provider within the operator's own network is reached where the configuration says so, its authority
+beside it. The document and the keys are read at the first proof and once a day, never at the start: a provider that is
+away stops no server.
+
+**Where each value stands** (ADR 0238, step 7, item 3). No key has a default, and one nothing reads is refused.
+
+| Where | Key | What it says |
+|---|---|---|
+| deploy.yaml, the open machine | `members.person.login_ms` | how long an offer waits for its proof (D2) |
+| | `members.person.proof` | `required`: every instance joins with a proof; `accepted`: one may join for nobody |
+| the configuration file, `identity` | `issuer`, `client_id`, `client_secret`, `redirect` | the application as the provider knows it; the secret by `file` or `variable` |
+| | `max_age_s`, `person_ttl_ms` | the oldest authentication taken, and how long an incarnation acts for the person |
+| | `subject` | the claim that is the person's subject |
+| | `authorities`, `reaching` | as wished: the authority of an intranet's provider, and the networks it may stand in |
+
+`members.person` stands exactly where a binding of the open machine proves a person (D10's predicate) and a server is
+generated for it. One server has one provider.
+
+**What an unverified request gets.** Nothing of it reaches a machine or a store in any of these.
+
+| The request | The answer |
+|---|---|
+| a join that announces no proof, where one is `required` | `401`, `SCE-Signature error="proof_required"`; no offer is made |
+| an exchange that names an offer and carries no proof, or one refused | `401`, `error="invalid_proof"`, as today; the offer stands |
+| one the provider did not answer for, or refused this server's own credentials for | `503` with `Retry-After`, as today |
+| an exchange under an incarnation that acts for nobody, where a proof is `required` | `412`: the store renews no such member |
+
+Why a proof was refused is not told to who sent it. `sce_server_person_proofs_total` counts each by `outcome`: `accepted`,
+`required`, one for each reason of `ProofRefused` (a code the provider refused is a new one, `code`), and apart from them
+`unreachable`, `client_refused` (a secret that ran out) and `provider_invalid` (an answer that is not the protocol's),
+which are the operator's to mend. No count names a person.
+
+**What the page is given.** `GET <base_path>/sce-mesh/login/<machine>` answers the authorization address and the
+parameters the server will judge by: `response_type`, `client_id`, `redirect_uri`, `scope` (`openid`), `max_age` and
+`code_challenge_method`. The page adds its `nonce`, `state` and `code_challenge`. None is a secret. `503` while the
+provider's document has not been read.
+
+**What the machine reads** is D3's and no more: `_x.principal`, the issuer, the subject as chosen, `auth_time`, and the
+method, the first of the token's `amr`, or `oidc` where it states none.
+
+**One issuer in one store.** A directory that is provisioned (`sce:std/scim/provider.scxml`) ends the incarnations of a
+person by the issuer and the subject it was given. With another issuer than the proof's it ends nobody and nothing says
+so, and with one changed later the persons already said are nobody's. So a value of the deployment may be *settled*: a
+document marks it (`sce:settled="<name>"` beside `sce:from="deployment"`), the first start that brings it keeps it in the
+store under that name, and a start that brings another is refused, saying both (exit 78). The endpoint settles its
+`issuer`, `subject` and `group_key`; the proof settles its issuer under the endpoint's name for it, so the two are held
+to each other whether one server runs both or two servers share the store. Where only one of them is configured there
+is nothing to compare and the start is taken: proofs alone, a person who leaves is out when `person_ttl_ms` ends;
+an endpoint alone, nobody is proved. A store that keeps no person yet, no member acting for one and no fact of the
+endpoint's, takes any value. An operator changes one on purpose by `settled: { "<name>": { "replaces": "<the old
+value>" } }` in the configuration: the start that finds the old value there ends every incarnation that acts for a person
+and keeps the new one, and the directory is provisioned again in full. The same file on a store already changed is taken.
+
+**Not in it**: whether the person stands in the directory (the document's to judge), groups and names of the token, a
+second provider, a renewal without a login.
+
+Order of work: (1) the verifier behind the port, with the kit and a provider of the test's; (2) `members.person`, the
+configuration, the generated program and the page's address; (3) `proof_required` and the counts; (4) settled values. The
+wire of (2) and (3) is entered in SCE_MESH.md sections 22.4 and 22.5 and in docs/SCE_WIRE_CONTRACTS.md with the step.
 
 ## Open questions
 
