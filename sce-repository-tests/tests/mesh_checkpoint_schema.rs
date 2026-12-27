@@ -100,8 +100,14 @@ type Breakage = (&'static str, fn(&mut serde_json::Value));
 fn the_checkpoint_schema_rejects_what_the_core_does_not_write() {
     let checkpoint = checkpoint_schema();
     let (_, valid) = instances().remove(0);
-    let broken: [Breakage; 13] = [
-        ("another format", |v| v["format"] = serde_json::json!(2)),
+    let broken: [Breakage; 15] = [
+        ("another format", |v| v["format"] = serde_json::json!(3)),
+        ("a session kept by its rows with no count of them", |v| {
+            v["format"] = serde_json::json!(2)
+        }),
+        ("a session kept whole with a count of rows", |v| {
+            v["tables"] = serde_json::json!({ "users": "1" })
+        }),
         ("a number as a JSON number", |v| {
             v["checkpoint"] = serde_json::json!(7)
         }),
@@ -160,4 +166,14 @@ fn the_checkpoint_schema_rejects_what_the_core_does_not_write() {
             "the schema accepts {what}"
         );
     }
+    // The member that tells one format from the other, broken where it belongs.
+    let (_, mut by_rows) = instances()
+        .into_iter()
+        .find(|(_, instance)| instance["format"] == serde_json::json!(2))
+        .expect("an instance of a session kept by its rows");
+    by_rows["tables"]["users"] = serde_json::json!(16384);
+    assert!(
+        !errors(&checkpoint, &by_rows).is_empty(),
+        "the schema accepts a count of rows as a JSON number"
+    );
 }

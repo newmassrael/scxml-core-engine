@@ -3,14 +3,14 @@
   "$id": "https://github.com/newmassrael/scxml-core-engine/blob/main/schemas/sce-mesh-checkpoint.v1.schema.json",
   "x-sce-schema-status": "pre-release",
   "title": "SCE Mesh checkpoint (wire schema v1)",
-  "description": "A machine's checkpoint on a Mesh host core (SCE_MESH.md section 10.11; docs/adr/0045, section 4; docs/adr/0107, D5): the machine's saved tree and the state of every endpoint in it, one document a host writes in one durable write and a restore reads back. The saved tree is an sce-saved-state text (sce-saved-state.v5.schema.json), held as its JSON value. Every 64-bit number is the text of its digits, every envelope and id the lowercase hexadecimal of its bytes, and every moment milliseconds since the Unix epoch. A checkpoint holds no key, credential or trust state; a host stores it encrypted at rest. The producer and reader is sce-rust-mesh (backends/rust/mesh/src/checkpoint.rs). The stability status of this surface lives in this header alone — see SCE_WIRE_CONTRACTS.md.",
+  "description": "A machine's checkpoint on a Mesh host core (SCE_MESH.md section 10.11; docs/adr/0045, section 4; docs/adr/0107, D5): the machine's saved tree and the state of every endpoint in it, one document a host writes in one durable write and a restore reads back. The saved tree is an sce-saved-state text (sce-saved-state.v5.schema.json), held as its JSON value. Every 64-bit number is the text of its digits, every envelope and id the lowercase hexadecimal of its bytes, and every moment milliseconds since the Unix epoch. The checkpoint of a session whose tables its store keeps by their rows is of format 2 (docs/adr/0249, D4): its state holds none of them, and it names how many rows each has. A checkpoint holds no key, credential or trust state; a host stores it encrypted at rest. The producer and reader is sce-rust-mesh (backends/rust/mesh/src/checkpoint.rs). The stability status of this surface lives in this header alone — see SCE_WIRE_CONTRACTS.md.",
   "type": "object",
   "required": ["format", "checkpoint", "clean", "state", "endpoints"],
   "additionalProperties": false,
   "properties": {
     "format": {
-      "description": "The format version: 1. A reader refuses a format it does not read, before it reads anything else.",
-      "const": 1
+      "description": "The format version: 1 for a session kept whole, 2 for one whose tables its store keeps by their rows, which has 'tables' (docs/adr/0249, D4). A reader refuses a format it does not read, before it reads anything else.",
+      "enum": [1, 2]
     },
     "checkpoint": {
       "description": "Which checkpoint of the machine this is, counted by its host from 1: what each endpoint was sealed with.",
@@ -44,8 +44,16 @@
       "description": "For each observed stream the session's calls pull (docs/adr/0243, D2), by its name, the cursor the session keeps for it, written by the write that appends the page that moved it. Absent for a session no page moved.",
       "type": "object",
       "additionalProperties": { "$ref": "#/definitions/bytes" }
+    },
+    "tables": {
+      "description": "For a session whose tables its store keeps by their rows (docs/adr/0249, D4), how many rows each table has, by its name, a table that has none included. The state holds none of these variables: each row's key and value are the JSON texts of what a state holds the entry as, and the rows in the order of their places, read at the session's version, are the variable. Absent for a session kept whole.",
+      "type": "object",
+      "additionalProperties": { "$ref": "#/definitions/count" }
     }
   },
+  "if": { "properties": { "format": { "const": 2 } }, "required": ["format"] },
+  "then": { "required": ["tables"] },
+  "else": { "not": { "required": ["tables"] } },
   "definitions": {
     "count": {
       "description": "A whole number of 64 bits, as the text of its digits.",

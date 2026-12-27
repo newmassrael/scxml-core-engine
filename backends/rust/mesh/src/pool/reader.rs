@@ -432,8 +432,8 @@ where
     /// its rows in; `0` when the store holds none, or one it or this core cannot read, and `None`
     /// when the store was away.
     fn stored_position<I: Item>(&self, key: &str, item: &I) -> Option<u64> {
-        match checkpoint::load(&*self.store, key) {
-            Ok(loaded) => Some(loaded.map_or(0, |loaded| item.taken_in(&loaded.checkpoint))),
+        match checkpoint::last(&*self.store, key) {
+            Ok(last) => Some(last.map_or(0, |checkpoint| item.taken_in(&checkpoint))),
             Err(LoadError::Store(failure)) => match self.away(Some(key), failure) {
                 Some(_) => None,
                 None => Some(0),

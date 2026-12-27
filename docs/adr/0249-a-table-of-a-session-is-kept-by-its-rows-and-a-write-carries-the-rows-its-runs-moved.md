@@ -127,8 +127,13 @@ its version, and the session is let go and restored from the store.
 A run that moved a row is a run that changed something: it is never answered without a write (ADR 0238 item 18), though
 the state beside the rows be equal to the last one kept.
 
-A row's key and value are the deterministic CBOR (ADR 0101) of the entry's key and value under the description the build
-writes, the form ADR 0152 D2 writes a published value's row in. The store reads neither.
+A row's key and value are the JSON texts of what a saved state holds the entry's key and value as, and a set's row has an
+empty value. The store reads neither. **Amended 2026-12-27, when it was built**: the record as accepted wrote them as the
+deterministic CBOR (ADR 0101) of the entry under the description the build writes. That description has no form for
+every type a table may hold (a number with a fraction, an open enum, a map inside a value), and a row outlives the build
+that wrote it: a later version reads it through the document's migration (D5), which is written for the saved form and
+has no description of the version before. So a value has one saved form, in a checkpoint and in a row, and a table read
+from its rows is the variable a session kept whole holds, by the same reader.
 
 ### D4. What a checkpoint holds
 

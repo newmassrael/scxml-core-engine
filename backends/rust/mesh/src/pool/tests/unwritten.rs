@@ -27,15 +27,27 @@ pub(super) const ISSUER: &str = "https://id.example";
 
 impl Board {
     fn send(&self, peer: &str, event: &str, data: &str, invoke_id: &str) {
-        lock(&self.endpoint).send(&HostSendRequest {
-            processor_type: MESH_PROCESSOR_TYPE.to_string(),
-            event_name: event.to_string(),
-            target: alloc::format!("#{peer}"),
-            event_data: data.to_string(),
-            invoke_id: invoke_id.to_string(),
-            ..HostSendRequest::default()
-        });
+        send(&self.endpoint, peer, event, data, invoke_id);
     }
+}
+
+/// Send `peer` the event `event` with `data` through `endpoint`, under `invoke_id` when it answers
+/// a request.
+pub(super) fn send(
+    endpoint: &SessionEndpoint<Wire, Clock>,
+    peer: &str,
+    event: &str,
+    data: &str,
+    invoke_id: &str,
+) {
+    lock(endpoint).send(&HostSendRequest {
+        processor_type: MESH_PROCESSOR_TYPE.to_string(),
+        event_name: event.to_string(),
+        target: alloc::format!("#{peer}"),
+        event_data: data.to_string(),
+        invoke_id: invoke_id.to_string(),
+        ..HostSendRequest::default()
+    });
 }
 
 impl SessionMachine for Board {
@@ -215,6 +227,16 @@ pub(super) fn boards(
     store: Arc<dyn SessionStore>,
     clock: &Clock,
 ) -> (Pool<Boards, Wire, Clock>, Wire) {
+    sessions_of(Boards, owner, store, clock)
+}
+
+/// [`boards`], whose sessions `factory` builds.
+pub(super) fn sessions_of<F: SessionFactory<Wire, Clock>>(
+    factory: F,
+    owner: &str,
+    store: Arc<dyn SessionStore>,
+    clock: &Clock,
+) -> (Pool<F, Wire, Clock>, Wire) {
     let wire = Wire::default();
     let pool = Pool::new(
         BOARDS,
@@ -223,7 +245,7 @@ pub(super) fn boards(
             lease_ttl_ms: LEASE_TTL_MS,
             renew_every_ms: 3_000,
         },
-        Boards,
+        factory,
         store,
         wire.clone(),
         clock.clone(),
@@ -236,7 +258,7 @@ pub(super) fn boards(
 
 /// Ask the board of `r1` what `asked`, the members of an object after `room`, says, as the `n`th
 /// request, and run it: what became of the request.
-fn put(pool: &Pool<Boards, Wire, Clock>, asked: &str, n: u32) -> Fate {
+fn put<F: SessionFactory<Wire, Clock>>(pool: &Pool<F, Wire, Clock>, asked: &str, n: u32) -> Fate {
     let data = alloc::format!(r#"{{"room":"r1"{asked}}}"#);
     let bytes = Envelope {
         id: (&id(0x33, n)).into(),
@@ -264,8 +286,8 @@ fn answers(wire: &Wire) -> Vec<String> {
 }
 
 /// [`put`], and [`answers`].
-pub(super) fn ask(
-    pool: &Pool<Boards, Wire, Clock>,
+pub(super) fn ask<F: SessionFactory<Wire, Clock>>(
+    pool: &Pool<F, Wire, Clock>,
     wire: &Wire,
     asked: &str,
     n: u32,

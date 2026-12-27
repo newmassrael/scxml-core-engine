@@ -239,19 +239,19 @@ use sce_forge_runtime::codec::SceCursor;
 use sce_rust_metrics::{Counter, Eviction, Gauge, Metrics, PoolShed, RestoredFrom};
 use sce_rust_runtime::journal::JournalEntry;
 use sce_rust_runtime::json::{self, Value};
-use sce_rust_runtime::saved_state::{SavedInvokes, SavedState};
+use sce_rust_runtime::saved_state::{SavedInvokes, SavedState, SavedTable, TablePlaces};
 use sce_rust_runtime::{Follower, ObservedChange, Principal, RevokedPerson};
 use sce_rust_session_store::{
     AcquireError, Actor, Append, Appended, Change, Conflict, Due, Ended, Enqueue, Expired, Fact,
     FactData, Failure, FailureKind, Held, HeldLease, Journal, JournalStore, KeptIdentity,
     LeaseError, MembershipStore, Observed, OperationIdentity, PersonKey, Published,
-    PublishingStore, QueueStore, Read, SessionStore, Tenure, Under, Write, WriteError, Written,
-    LATEST_MOMENT,
+    PublishingStore, QueueStore, Read, SessionStore, TableWrite, Tenure, Under, Write, WriteError,
+    Written, LATEST_MOMENT,
 };
 use sha2::{Digest, Sha256};
 
-use crate::checkpoint::{self, Checkpoint, EndpointSection, LoadError, Unreleased};
-use crate::commit::{Committer, HeldWrite};
+use crate::checkpoint::{self, Checkpoint, EndpointSection, LoadError, Loaded, Unreleased};
+use crate::commit::{Committer, HeldTable, HeldWrite};
 use crate::endpoint::{
     Endpoint, EngineCall, Environment, Sending, SharedEndpoint, Transport, TransportFailure,
 };
@@ -309,6 +309,19 @@ pub trait SessionMachine: Send {
     /// the machine. Refused, with the reason, for a machine that cannot be
     /// saved now.
     fn save(&self, wall_now_ms: u64) -> Result<SavedState, String>;
+
+    /// [`Self::save`] of a machine whose tables the store keeps by their rows (docs/adr/0249): its
+    /// state without them, and what moved of each since the last [`Self::settle_tables`], every
+    /// table named. The generated machine's `PersistentPolicy::save_rows_at`. A machine kept whole
+    /// has none.
+    fn save_rows(&self, wall_now_ms: u64) -> Result<(SavedState, Vec<SavedTable>), String> {
+        self.save(wall_now_ms).map(|state| (state, Vec::new()))
+    }
+
+    /// The store keeps what [`Self::save_rows`] last answered: what moves from now on is what the
+    /// next one names (docs/adr/0249, D3). Told between two runs, and only once the write that
+    /// carried it was answered as made.
+    fn settle_tables(&mut self) {}
 
     /// Whether the machine reached a top-level final state: its session is
     /// over, and the next input for its key starts a new one.
@@ -439,6 +452,22 @@ pub trait SessionFactory<T, E>: Send + Sync {
         endpoint: &SessionEndpoint<T, E>,
         wall_now_ms: u64,
     ) -> Result<Self::Machine, String>;
+
+    /// [`Self::restore`] from a state whose tables the store keeps by their rows, which stand at
+    /// `places` there (docs/adr/0249, D4): `state` holds the tables put together, and a machine
+    /// that keeps them so settles each at its places, so that its next save names what moved
+    /// alone. A machine kept whole has no use for them.
+    fn restore_rows(
+        &self,
+        tenure: &Arc<Tenure>,
+        state: &SavedState,
+        places: &TablePlaces,
+        endpoint: &SessionEndpoint<T, E>,
+        wall_now_ms: u64,
+    ) -> Result<Self::Machine, String> {
+        let _ = places;
+        self.restore(tenure, state, endpoint, wall_now_ms)
+    }
 }
 
 /// How a pool holds its keys' leases.
@@ -1151,6 +1180,12 @@ struct Live<M, T, E> {
     /// What the store is known to keep of the session: what the last write of it kept, and nothing
     /// before the first, or once a save was not answered as made, until one is.
     kept: Option<Kept>,
+    /// The tables of the session the store holds by their rows, by name (docs/adr/0249): those the
+    /// last write of it answered as made left there, or the load found.
+    held_tables: Vec<String>,
+    /// What the store said binds those rows, at that write or load, which the next write is handed
+    /// ([`Write::bound`]).
+    bound: Vec<u8>,
     /// The receipts of the envelopes taken in since the last durable
     /// checkpoint, settled by the next one.
     unsaved: Vec<Receipt>,
@@ -1317,6 +1352,8 @@ struct SealedCheckpoint {
     outbound: Vec<Unreleased>,
     /// What its write appends to the queues of machines bound over the store.
     outgoing: Vec<checkpoint::Append>,
+    /// The tables its write leaves in the store by their rows.
+    tables: Vec<String>,
     /// What its write keeps, by which the next checkpoint tells whether it would keep anything else.
     keeping: Kept,
     /// The entries of the journals it carries out that its write leaves.
@@ -3695,7 +3732,7 @@ where
             self.append_held(key, &loaded.checkpoint, now)?;
         }
         let mut machine = match &loaded {
-            Some(loaded) => self.restore(tenure, &loaded.checkpoint, &endpoint, now),
+            Some(loaded) => self.restore(tenure, loaded, &endpoint, now),
             None => self.factory.start(tenure, &endpoint, now),
         }
         .map_err(not_built)?;
@@ -3763,6 +3800,14 @@ where
             dirty: loaded.is_none() || notes_through > 0 || unbound,
             // The store holds what was loaded, and the restore moved it on from there.
             kept: None,
+            held_tables: loaded
+                .as_ref()
+                .map(|loaded| loaded.tables.clone())
+                .unwrap_or_default(),
+            bound: loaded
+                .as_ref()
+                .map(|loaded| loaded.bound.clone())
+                .unwrap_or_default(),
             unsaved: Vec::new(),
             provisional: loaded.is_none(),
             notes_through,
@@ -4044,7 +4089,7 @@ where
         }
     }
 
-    /// The machine of the session `key` restored from `checkpoint` at `now`,
+    /// The machine of the session `key` restored from `loaded` at `now`,
     /// and `endpoint`, the session's new endpoint, restored from the same
     /// checkpoint: what it held unreleased leaves, what it released for the
     /// machine and the machine had not applied is queued for it again, and,
@@ -4053,13 +4098,14 @@ where
     fn restore(
         &self,
         tenure: &Arc<Tenure>,
-        checkpoint: &Checkpoint,
+        loaded: &Loaded,
         endpoint: &SessionEndpoint<T, E>,
         now: u64,
     ) -> Result<F::Machine, String> {
-        let machine = self
-            .factory
-            .restore(tenure, &checkpoint.state, endpoint, now)?;
+        let checkpoint = &loaded.checkpoint;
+        let machine =
+            self.factory
+                .restore_rows(tenure, &checkpoint.state, &loaded.places, endpoint, now)?;
         lock(endpoint).restore(checkpoint).map_err(|error| {
             alloc::format!("the session's endpoint cannot be restored: {error}")
         })?;
@@ -4563,8 +4609,8 @@ where
         // Known again once this save is answered as made (docs/adr/0248, D2): until then the store
         // may hold this checkpoint or the one before it.
         let kept = session.kept.take();
-        let state = match session.machine.save(now) {
-            Ok(state) => state,
+        let (state, saved_tables) = match session.machine.save_rows(now) {
+            Ok(saved) => saved,
             Err(reason) => return Err(not_made(reason)),
         };
         // docs/adr/0152, D2: what the write does to the changelog of each value the session
@@ -4612,6 +4658,31 @@ where
         // docs/adr/0243, D2: the cursor of each stream pulled is written with the changes its
         // pages took in.
         taken.pulled = session.machine.cursors();
+        // docs/adr/0249, D3 to D5: the tables a machine keeps by their rows are written as what
+        // moved of them, each named with its count in the checkpoint, and one the store holds that
+        // the machine keeps no longer goes.
+        if !saved_tables.is_empty() {
+            taken.tables = Some(
+                saved_tables
+                    .iter()
+                    .map(|saved| (saved.table.to_string(), saved.rows))
+                    .collect(),
+            );
+        }
+        let keeps: Vec<String> = saved_tables
+            .iter()
+            .map(|saved| saved.table.to_string())
+            .collect();
+        let gone = session
+            .held_tables
+            .iter()
+            .filter(|held| !keeps.contains(held))
+            .map(|held| HeldTable::dropped(held));
+        let moved: Vec<HeldTable> = saved_tables
+            .into_iter()
+            .filter_map(HeldTable::of_saved)
+            .chain(gone)
+            .collect();
         // Sealed: the endpoint is never sealed with this number again, whether
         // or not the write lands, and a later checkpoint holds what this one
         // holds.
@@ -4657,6 +4728,7 @@ where
             let under = unders(&session.under);
             let rows = values::rows_of(&planned);
             let changelogs = values::writes_of(&planned, &rows);
+            let tables: Vec<TableWrite<'_>> = moved.iter().map(HeldTable::table).collect();
             let write = Write {
                 change: Change::Keep {
                     state: document.as_bytes(),
@@ -4676,8 +4748,8 @@ where
                 values: &changelogs,
                 queue: &enqueues,
                 revoked: &revoked,
-                tables: &[],
-                bound: &[],
+                tables: &tables,
+                bound: &session.bound,
             };
             // docs/adr/0238, step 8, item 18: a write that would make nothing durable that is not
             // so already is left out, while this process may answer for the key without asking the
@@ -4706,6 +4778,7 @@ where
             planned,
             outbound,
             outgoing,
+            tables: keeps,
             keeping,
             left,
             over,
@@ -4731,6 +4804,9 @@ where
         match written {
             Ok(written) => {
                 session.version = written.version;
+                session.machine.settle_tables();
+                session.held_tables = sealed.tables;
+                session.bound = written.bound;
                 self.published(key, session, sealed.planned, written.version);
                 session.facts.clear();
                 session.observed.clear();
@@ -5450,7 +5526,8 @@ fn sessions_with_host_starts<M: SessionMachine>(machine: &M, wall_now_ms: u64) -
         }
     }
     let mut ids = Vec::new();
-    if let Ok(state) = machine.save(wall_now_ms) {
+    // Without the tables a store keeps by their rows, which name no session.
+    if let Ok((state, _)) = machine.save_rows(wall_now_ms) {
         gather(&state, &mut ids);
     }
     ids
@@ -5657,6 +5734,7 @@ mod tests {
     mod following;
     mod journal;
     mod keeping;
+    mod keeping_rows;
     mod opening;
     mod pulling;
     mod queuing;
@@ -7779,6 +7857,9 @@ mod tests {
         failing: AtomicBool,
         failing_removals: AtomicBool,
         unanswered: AtomicBool,
+        /// What each save it was asked for did to the tables of its session (docs/adr/0249), one
+        /// that failed included, in the order asked.
+        tables: Mutex<Vec<Vec<String>>>,
     }
 
     impl SessionStore for Flaky {
@@ -7786,9 +7867,16 @@ mod tests {
             self.inner.get(key)
         }
 
+        fn load(&self, key: &str) -> Result<Option<sce_rust_session_store::Loaded>, Failure> {
+            self.inner.load(key)
+        }
+
         fn write(&self, key: &str, write: &Write<'_>) -> Result<Written, WriteError> {
             let fails = match write.change {
-                Change::Keep { .. } => &self.failing,
+                Change::Keep { .. } => {
+                    lock(&self.tables).push(write.tables.iter().map(keeping_rows::told).collect());
+                    &self.failing
+                }
                 Change::Remove => &self.failing_removals,
             };
             if !fails.load(Ordering::SeqCst) {

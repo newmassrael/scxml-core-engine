@@ -46,7 +46,10 @@
 //! a recovery that ends the incarnation the checkpoint's contents were said under, ends each with
 //! an unknown outcome and carries none of it under the next (docs/adr/0113, D4).
 //!
-//! The document is JSON, `sce-mesh-checkpoint` format [`FORMAT`]
+//! The document is JSON, `sce-mesh-checkpoint` format [`FORMAT`], or [`FORMAT_ROWS`] for a session
+//! whose tables the store keeps by their rows (docs/adr/0249, D4): its state holds none of them,
+//! and names how many rows each has, and a load puts the rows of the same version together into the
+//! state again ([`load`]). Both are of one schema
 //! (`schemas/sce-mesh-checkpoint.v1.schema.json`). Every 64-bit number is the text of its digits,
 //! as a saved state writes one, every envelope and id the lowercase hexadecimal of its bytes, and
 //! every moment milliseconds since the Unix epoch, so a checkpoint is read on a host whose
@@ -63,16 +66,21 @@ use alloc::vec::Vec;
 use core::fmt;
 
 use sce_rust_runtime::json::{self, Value};
-use sce_rust_runtime::saved_state::{SavedState, StateRefusal};
-use sce_rust_session_store::{Failure, SessionStore, WriteError, LATEST_MOMENT};
+use sce_rust_runtime::saved_state::{table_of_rows, SavedState, StateRefusal, TablePlaces};
+use sce_rust_session_store::{Failure, SessionStore, TableRows, WriteError, LATEST_MOMENT};
 use sha2::{Digest, Sha256};
 
 use crate::endpoint::Told;
 use crate::peers::store_session_of;
 use crate::router::RouterError;
 
-/// The format of the checkpoint this core writes and reads.
+/// The format of the checkpoint of a session kept whole.
 pub const FORMAT: u32 = 1;
+
+/// The format of the checkpoint of a session whose tables the store keeps by their rows
+/// (docs/adr/0249, D4). A core that reads [`FORMAT`] alone refuses it by its number, and starts no
+/// session with its tables empty.
+pub const FORMAT_ROWS: u32 = 2;
 
 /// The containers a checkpoint's `state` stands in below the checkpoint's root: its own object.
 const STATE_WITHIN: usize = 1;
@@ -110,6 +118,11 @@ pub struct Checkpoint {
     /// so the changes and the cursor past them are durable together or not at all. Empty for a
     /// session no page moved, and then not written.
     pub pulled: BTreeMap<String, Vec<u8>>,
+    /// For a session whose tables the store keeps by their rows (docs/adr/0249, D4), how many rows
+    /// each table has, by its name, one that has none among them, so that a table that lost a row is
+    /// told from one that never had it: [`Self::state`] holds none of them, and the checkpoint is
+    /// of [`FORMAT_ROWS`]. `None` for a session kept whole, whose checkpoint is of [`FORMAT`].
+    pub tables: Option<BTreeMap<String, u64>>,
 }
 
 /// What one endpoint holds at a checkpoint, under the machine name it speaks for.
@@ -389,10 +402,18 @@ impl Checkpoint {
             .min()
     }
 
+    /// The format it is written in.
+    fn format(&self) -> u32 {
+        match self.tables {
+            Some(_) => FORMAT_ROWS,
+            None => FORMAT,
+        }
+    }
+
     /// The checkpoint as `sce-mesh-checkpoint` JSON.
     pub fn to_json(&self) -> String {
         let mut members = alloc::vec![
-            ("format", Value::Number(FORMAT.to_string())),
+            ("format", Value::Number(self.format().to_string())),
             ("checkpoint", count(self.sequence)),
             ("clean", Value::Bool(self.clean)),
             ("state", saved_state_value(&self.state)),
@@ -409,11 +430,11 @@ impl Checkpoint {
         // docs/adr/0114, D4: written only for a session that follows a journal, so the
         // checkpoint of one that follows none is what it was.
         if !self.followed.is_empty() {
-            members.push(("followed", positions(&self.followed)));
+            members.push(("followed", counts(&self.followed)));
         }
         // docs/adr/0182, D3: written only for a session that took in an envelope of a queue.
         if !self.queues.is_empty() {
-            members.push(("queues", positions(&self.queues)));
+            members.push(("queues", counts(&self.queues)));
         }
         // docs/adr/0243, D2: written only for a session a page moved the cursor of.
         if !self.pulled.is_empty() {
@@ -427,6 +448,10 @@ impl Checkpoint {
                 ),
             ));
         }
+        // docs/adr/0249, D4: written only for a session whose tables are kept by their rows.
+        if let Some(tables) = &self.tables {
+            members.push(("tables", counts(tables)));
+        }
         json::write(&object(members))
     }
 
@@ -436,7 +461,8 @@ impl Checkpoint {
     pub(crate) fn written(&self) -> (String, [u8; 32]) {
         let text = self.to_json();
         let numbered = format!(
-            "{{\"format\":{FORMAT},\"checkpoint\":{},",
+            "{{\"format\":{},\"checkpoint\":{},",
+            self.format(),
             json::write(&count(self.sequence))
         );
         // The number stands before all else, so what comes after it is the rest. A text that
@@ -452,15 +478,30 @@ impl Checkpoint {
         // machine may save, so a checkpoint this core wrote is one it reads.
         let value = json::parse_around(text, STATE_WITHIN)
             .map_err(|error| CheckpointError::Malformed(format!("the text is {error}")))?;
-        match member(&value, "format", "checkpoint")? {
-            Value::Number(written) if *written == FORMAT.to_string() => {}
+        let by_rows = match member(&value, "format", "checkpoint")? {
+            Value::Number(written) if *written == FORMAT.to_string() => false,
+            Value::Number(written) if *written == FORMAT_ROWS.to_string() => true,
             other => {
                 return Err(CheckpointError::Malformed(format!(
-                    "it is format {}, and this core reads format {FORMAT}",
+                    "it is format {}, and this core reads formats {FORMAT} and {FORMAT_ROWS}",
                     json::write(other)
                 )))
             }
-        }
+        };
+        let tables = match (value.member("tables"), by_rows) {
+            (Some(tables), true) => Some(as_counts(Some(tables), "tables")?),
+            (None, false) => None,
+            (None, true) => {
+                return Err(CheckpointError::Malformed(format!(
+                    "it is format {FORMAT_ROWS} and has no 'tables'"
+                )))
+            }
+            (Some(_), false) => {
+                return Err(CheckpointError::Malformed(format!(
+                    "it is format {FORMAT} and has 'tables'"
+                )))
+            }
+        };
         let state = SavedState::from_json(&json::write(member(&value, "state", "checkpoint")?))
             .map_err(CheckpointError::State)?;
         Ok(Self {
@@ -474,10 +515,49 @@ impl Checkpoint {
                     EndpointSection::from_value(section, &format!("endpoints[{i}]"))
                 })
                 .collect::<Result<_, _>>()?,
-            followed: as_positions(value.member("followed"), "followed")?,
-            queues: as_positions(value.member("queues"), "queues")?,
+            followed: as_counts(value.member("followed"), "followed")?,
+            queues: as_counts(value.member("queues"), "queues")?,
             pulled: as_cursors(value.member("pulled"))?,
+            tables,
         })
+    }
+
+    /// Put `held`, the rows the store holds of the session's tables, together into
+    /// [`Self::state`], which then holds each table as a session kept whole does, and answer the
+    /// places the rows have in the store (docs/adr/0249, D4). Refused where the store holds not
+    /// the tables the checkpoint names, each with as many rows as it says: a row was lost, or is
+    /// of another version.
+    fn put_together(&mut self, held: Vec<TableRows>) -> Result<TablePlaces, CheckpointError> {
+        let mut held: BTreeMap<_, _> = held.into_iter().map(|of| (of.table, of.rows)).collect();
+        let mut places = TablePlaces::new();
+        for (table, count) in self.tables.take().unwrap_or_default() {
+            let rows = held.remove(&table).unwrap_or_default();
+            if rows.len() as u64 != count {
+                return Err(CheckpointError::Malformed(format!(
+                    "its table '{table}' has {count} rows, and the store holds {}",
+                    rows.len()
+                )));
+            }
+            if self.state.variable(&table).is_ok() {
+                return Err(CheckpointError::Malformed(format!(
+                    "its table '{table}' is kept by its rows, and stands in its state too"
+                )));
+            }
+            let together = table_of_rows(
+                &table,
+                rows.iter()
+                    .map(|row| (row.key.as_slice(), row.value.as_slice())),
+            )
+            .map_err(CheckpointError::State)?;
+            places.set(table.clone(), rows.iter().map(|row| row.place).collect());
+            self.state.variables.push((table, together));
+        }
+        if let Some(table) = held.keys().next() {
+            return Err(CheckpointError::Malformed(format!(
+                "the store holds rows of the table '{table}', which it does not name"
+            )));
+        }
+        Ok(places)
     }
 }
 
@@ -498,28 +578,25 @@ fn as_cursors(member: Option<&Value>) -> Result<BTreeMap<String, Vec<u8>>, Check
     }
 }
 
-/// A map of positions by the name of what they are positions of (`followed`, `queues`), as the
-/// checkpoint writes it.
-fn positions(positions: &BTreeMap<String, u64>) -> Value {
+/// A map of numbers by the name of what they are of (the positions of `followed` and `queues`, the
+/// rows of `tables`), as the checkpoint writes it.
+fn counts(counts: &BTreeMap<String, u64>) -> Value {
     Value::Object(
-        positions
+        counts
             .iter()
-            .map(|(name, position)| (name.clone(), count(*position)))
+            .map(|(name, number)| (name.clone(), count(*number)))
             .collect(),
     )
 }
 
-/// The map of positions `member` holds, the checkpoint's member `name`: empty when it is absent.
-fn as_positions(
-    member: Option<&Value>,
-    name: &str,
-) -> Result<BTreeMap<String, u64>, CheckpointError> {
+/// The map of numbers `member` holds, the checkpoint's member `name`: empty when it is absent.
+fn as_counts(member: Option<&Value>, name: &str) -> Result<BTreeMap<String, u64>, CheckpointError> {
     match member {
         None => Ok(BTreeMap::new()),
-        Some(Value::Object(positions)) => positions
+        Some(Value::Object(counts)) => counts
             .iter()
-            .map(|(of, position)| {
-                as_count(position, &format!("{name}.{of}")).map(|position| (of.clone(), position))
+            .map(|(of, number)| {
+                as_count(number, &format!("{name}.{of}")).map(|number| (of.clone(), number))
             })
             .collect(),
         Some(_) => Err(CheckpointError::Malformed(format!(
@@ -592,7 +669,17 @@ pub struct Loaded {
     pub key: String,
     /// The version the store holds it at: what the next write of it is made over.
     pub version: u64,
+    /// The checkpoint, its state whole: the tables the store keeps by their rows are put together
+    /// into it, so it names none ([`Checkpoint::tables`]).
     pub checkpoint: Checkpoint,
+    /// The tables the store keeps by their rows (docs/adr/0249), by name.
+    pub tables: Vec<String>,
+    /// The places the rows of those tables have in the store, which a machine restored from the
+    /// checkpoint settles them at.
+    pub places: TablePlaces,
+    /// What the store binds the rows by, for the next write of the session
+    /// ([`sce_rust_session_store::Loaded::bound`]).
+    pub bound: Vec<u8>,
 }
 
 /// Why sessions could not be loaded.
@@ -615,26 +702,57 @@ impl fmt::Display for LoadError {
 
 impl std::error::Error for LoadError {}
 
-/// The last durable checkpoint of the session `key`, or `None` when `store` holds none.
+/// The last durable checkpoint of the session `key`, or `None` when `store` holds none: read with
+/// the rows of its tables in one transaction of the store, so that both are of one version
+/// (docs/adr/0249, D4).
 pub fn load<S: SessionStore + ?Sized>(store: &S, key: &str) -> Result<Option<Loaded>, LoadError> {
-    let Some(stored) = store.get(key).map_err(LoadError::Store)? else {
+    let Some(loaded) = store.load(key).map_err(LoadError::Store)? else {
         return Ok(None);
     };
-    let unreadable = |error| LoadError::Unreadable {
-        key: key.to_string(),
-        error,
-    };
-    let text = core::str::from_utf8(&stored.state).map_err(|_| {
-        unreadable(CheckpointError::Malformed(
-            "the stored bytes are not UTF-8".to_string(),
-        ))
-    })?;
-    let checkpoint = Checkpoint::from_json(text).map_err(unreadable)?;
+    let mut checkpoint = read(key, &loaded.stored.state)?;
+    let tables = checkpoint
+        .tables
+        .iter()
+        .flat_map(|tables| tables.keys().cloned())
+        .collect();
+    let places = checkpoint
+        .put_together(loaded.tables)
+        .map_err(|error| LoadError::Unreadable {
+            key: key.to_string(),
+            error,
+        })?;
     Ok(Some(Loaded {
         key: key.to_string(),
-        version: stored.version,
+        version: loaded.stored.version,
         checkpoint,
+        tables,
+        places,
+        bound: loaded.bound,
     }))
+}
+
+/// The last durable checkpoint of the session `key` as it was written, or `None` when `store` holds
+/// none: for a caller that asks what it says beside the state, and restores nothing, so no row of
+/// a table is read.
+pub(crate) fn last<S: SessionStore + ?Sized>(
+    store: &S,
+    key: &str,
+) -> Result<Option<Checkpoint>, LoadError> {
+    match store.get(key).map_err(LoadError::Store)? {
+        Some(stored) => read(key, &stored.state).map(Some),
+        None => Ok(None),
+    }
+}
+
+/// The checkpoint `state`, the bytes a store holds for the session `key`, is.
+fn read(key: &str, state: &[u8]) -> Result<Checkpoint, LoadError> {
+    core::str::from_utf8(state)
+        .map_err(|_| CheckpointError::Malformed("the stored bytes are not UTF-8".to_string()))
+        .and_then(Checkpoint::from_json)
+        .map_err(|error| LoadError::Unreadable {
+            key: key.to_string(),
+            error,
+        })
 }
 
 /// The sessions of `store` whose earliest delayed send is due at or before `now_wall_ms`, at most
@@ -1386,7 +1504,7 @@ mod tests {
         SavedAct, SavedChild, SavedHostInvoke, SavedHostSend, SavedInvokes, SavedSend,
     };
     use sce_rust_runtime::{HostInvokeRequest, HostSendRequest, SEAM_INVOKE_TYPE};
-    use sce_rust_session_store::MemoryStore;
+    use sce_rust_session_store::{MemoryStore, TableChange, TableRow, TableWrite, Write};
 
     type Host = Endpoint<Recorder, Fixed>;
 
@@ -1862,6 +1980,7 @@ mod tests {
                 followed: BTreeMap::new(),
                 queues: BTreeMap::new(),
                 pulled: BTreeMap::new(),
+                tables: None,
             };
             sink(&store, key, 0).write(&checkpoint).unwrap();
         }
@@ -1906,6 +2025,7 @@ mod tests {
             followed: BTreeMap::new(),
             queues: BTreeMap::new(),
             pulled: BTreeMap::new(),
+            tables: None,
         };
         assert_eq!(checkpoint.earliest_due(), Some(400));
     }
@@ -2564,6 +2684,7 @@ mod tests {
             followed: BTreeMap::new(),
             queues: BTreeMap::new(),
             pulled: BTreeMap::new(),
+            tables: None,
         };
         let (text, digest) = checkpoint.written();
         assert_eq!(text, checkpoint.to_json());
@@ -2590,8 +2711,160 @@ mod tests {
                 queues: BTreeMap::from([("lobby".to_string(), 5)]),
                 ..checkpoint.clone()
             },
+            Checkpoint {
+                tables: Some(BTreeMap::from([("users".to_string(), 5)])),
+                ..checkpoint.clone()
+            },
         ] {
             assert_ne!(changed.written().1, digest, "{}", changed.to_json());
+        }
+        // One of a session kept by its rows, whose text begins with another format.
+        let by_rows = Checkpoint {
+            tables: Some(BTreeMap::new()),
+            ..checkpoint
+        };
+        let later = Checkpoint {
+            sequence: 1_000,
+            ..by_rows.clone()
+        };
+        assert_eq!(later.written().1, by_rows.written().1);
+    }
+
+    /// The text a kept session's row holds a value as.
+    fn row(key: &str, place: u64, value: &str) -> TableRow {
+        TableRow {
+            key: key.as_bytes().to_vec(),
+            place,
+            value: value.as_bytes().to_vec(),
+        }
+    }
+
+    /// The checkpoint of a session whose tables `counts` a store keeps by their rows.
+    fn by_rows(counts: &[(&str, u64)]) -> Checkpoint {
+        Checkpoint {
+            sequence: 3,
+            clean: false,
+            state: saved(&[], Vec::new()),
+            endpoints: Vec::new(),
+            followed: BTreeMap::from([("directory".to_string(), 7)]),
+            queues: BTreeMap::new(),
+            pulled: BTreeMap::new(),
+            tables: Some(
+                counts
+                    .iter()
+                    .map(|(table, count)| (table.to_string(), *count))
+                    .collect(),
+            ),
+        }
+    }
+
+    /// Keep `checkpoint` as the session `key` of `store`, with the rows `tables`, each table's whole.
+    fn keep(
+        store: &MemoryStore,
+        key: &str,
+        checkpoint: &Checkpoint,
+        tables: &[(&str, Vec<TableRow>)],
+    ) {
+        let fence = store.acquire(key, "host", 60_000, 0).unwrap().fence;
+        let version = store.get(key).unwrap().map_or(0, |stored| stored.version);
+        let text = checkpoint.to_json();
+        let tables: Vec<TableWrite<'_>> = tables
+            .iter()
+            .map(|(table, rows)| TableWrite {
+                table,
+                rows: rows.len() as u64,
+                change: TableChange::Whole { rows },
+            })
+            .collect();
+        let write = Write {
+            tables: &tables,
+            ..Write::put(text.as_bytes(), None, version, fence)
+        };
+        store.write(key, &write).unwrap();
+    }
+
+    /// docs/adr/0249, D4: a session whose tables the store keeps by their rows is loaded as one kept
+    /// whole, each table in its state in the order of its rows' places, a table that has no row
+    /// among them, with the places the rows have and the names of the tables; what it says beside
+    /// its state is read with no row. Red if a table with no row is left out of the state, which
+    /// its machine would refuse, or if the rows are put together in the order of their keys.
+    #[test]
+    fn a_session_kept_by_its_rows_is_loaded_with_its_tables_put_together() {
+        let store = MemoryStore::new();
+        let checkpoint = by_rows(&[("groups", 2), ("tags", 0), ("users", 1)]);
+        let rows = [
+            ("groups", vec![row("9", 0, "[1,2]"), row("3", 4, "[]")]),
+            ("tags", Vec::new()),
+            ("users", vec![row(r#""ann""#, 2, "")]),
+        ];
+        keep(&store, "k", &checkpoint, &rows);
+        let loaded = load(&store, "k").unwrap().expect("kept");
+        assert_eq!(loaded.tables, ["groups", "tags", "users"]);
+        assert_eq!(loaded.places.of("groups"), Some(&[0, 4][..]));
+        assert_eq!(loaded.places.of("tags"), Some(&[][..]));
+        assert_eq!(loaded.places.of("seen"), None);
+        let held = |table: &str| json::write(loaded.checkpoint.state.variable(table).unwrap());
+        assert_eq!(held("groups"), "[[9,[1,2]],[3,[]]]");
+        assert_eq!(held("tags"), "[]");
+        assert_eq!(held("users"), r#"["ann"]"#);
+        assert_eq!(held("seen"), "[]", "the rest of the state is as it was");
+        assert_eq!(loaded.checkpoint.tables, None, "its state is whole");
+        assert_eq!(last(&store, "k").unwrap(), Some(checkpoint));
+
+        sink(&store, "whole", 0)
+            .write(&Checkpoint {
+                tables: None,
+                ..by_rows(&[])
+            })
+            .unwrap();
+        let whole = load(&store, "whole").unwrap().expect("kept");
+        assert!(whole.tables.is_empty());
+        assert_eq!(whole.places, TablePlaces::new());
+    }
+
+    /// docs/adr/0249, D4: a session whose rows are not the ones its checkpoint was written with is
+    /// refused, and says which table: a row is missing or is one too many, a table is named by
+    /// nothing, or stands in the state too, or a row holds what no save writes. Red if such a
+    /// session is restored, whose table would be one no run left.
+    #[test]
+    fn a_session_whose_rows_are_not_its_checkpoints_is_refused() {
+        type Rows = Vec<(&'static str, Vec<TableRow>)>;
+        let cases: [(Checkpoint, Rows, &str); 5] = [
+            (
+                by_rows(&[("users", 2)]),
+                vec![("users", vec![row("1", 0, "1")])],
+                "its table 'users' has 2 rows, and the store holds 1",
+            ),
+            (
+                by_rows(&[("users", 0)]),
+                vec![("users", vec![row("1", 0, "1")])],
+                "its table 'users' has 0 rows, and the store holds 1",
+            ),
+            (
+                by_rows(&[]),
+                vec![("users", vec![row("1", 0, "1")])],
+                "rows of the table 'users', which it does not name",
+            ),
+            (
+                by_rows(&[("seen", 1)]),
+                vec![("seen", vec![row("1", 0, "")])],
+                "its table 'seen' is kept by its rows, and stands in its state too",
+            ),
+            (
+                by_rows(&[("users", 1)]),
+                vec![("users", vec![row("{", 0, "1")])],
+                "the key of the row 'users[0]'",
+            ),
+        ];
+        for (checkpoint, rows, why) in cases {
+            let store = MemoryStore::new();
+            keep(&store, "k", &checkpoint, &rows);
+            let refused = load(&store, "k").expect_err("no session");
+            assert!(
+                matches!(&refused, LoadError::Unreadable { key, .. } if key == "k"),
+                "{refused:?}"
+            );
+            assert!(refused.to_string().contains(why), "{refused}");
         }
     }
 
@@ -2609,6 +2882,7 @@ mod tests {
                 ("tickets".to_string(), vec![0x00, 0x7f, 0xff]),
                 ("empty".to_string(), Vec::new()),
             ]),
+            tables: None,
             endpoints: vec![EndpointSection {
                 machine: "server".to_string(),
                 router: RouterState {
@@ -2891,6 +3165,20 @@ mod tests {
         let checkpoint = Checkpoint::from_json(text).unwrap();
         assert_eq!(checkpoint.endpoints.len(), 1);
         assert_eq!(checkpoint.to_json(), text);
+        // docs/adr/0249, D4: and the one of a session whose tables are kept by their rows.
+        let text = include_str!(
+            "../../../../sce-build/tests/fixtures/mesh_checkpoint/checkpoint_by_rows.json"
+        )
+        .trim_end();
+        let checkpoint = Checkpoint::from_json(text).unwrap();
+        assert_eq!(
+            checkpoint.tables,
+            Some(BTreeMap::from([
+                ("groups".to_string(), 0),
+                ("users".to_string(), 16_384),
+            ]))
+        );
+        assert_eq!(checkpoint.to_json(), text);
     }
 
     /// `SCHEMA_STATUS` and the schema's header move together
@@ -2929,6 +3217,7 @@ mod tests {
                 followed: BTreeMap::new(),
                 queues: BTreeMap::new(),
                 pulled: BTreeMap::new(),
+                tables: None,
             }
         };
         let deepest = checkpoint(json::MAX_DEPTH);
@@ -2966,12 +3255,26 @@ mod tests {
             followed: BTreeMap::new(),
             queues: BTreeMap::new(),
             pulled: BTreeMap::new(),
+            tables: None,
         };
         let text = checkpoint.to_json();
-        assert!(matches!(
-            Checkpoint::from_json(&text.replacen(r#""format":1"#, r#""format":2"#, 1)),
-            Err(CheckpointError::Malformed(_))
-        ));
+        // Another format; the one of a session kept by its rows with no table named; and that of
+        // one kept whole with some.
+        let named = by_rows(&[]).to_json();
+        for other in [
+            text.replacen(r#""format":1"#, r#""format":3"#, 1),
+            text.replacen(r#""format":1"#, r#""format":2"#, 1),
+            named.replacen(r#""format":2"#, r#""format":1"#, 1),
+        ] {
+            assert!(
+                matches!(
+                    Checkpoint::from_json(&other),
+                    Err(CheckpointError::Malformed(_))
+                ),
+                "{other}"
+            );
+        }
+        assert_eq!(Checkpoint::from_json(&named), Ok(by_rows(&[])));
         assert!(matches!(
             Checkpoint::from_json(&text.replacen(r#""checkpoint":"1""#, r#""checkpoint":"+1""#, 1)),
             Err(CheckpointError::Malformed(_))

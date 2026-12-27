@@ -30,7 +30,7 @@
 //!    under the session's lease and deleted with the checkpoint that holds
 //!    their end.
 //! 3. A restore carries the saved state into this version of the document
-//!    (`PersistentPolicy::restore_boxed`, which applies the migration the
+//!    (`PersistentPolicy::restore_rows_boxed`, which applies the migration the
 //!    document declares), and registers the endpoint and the host's operations
 //!    before the machine takes any event: an invocation the saved state held
 //!    running starts again at the top of the first macrostep it drives. A state
@@ -44,7 +44,10 @@
 //!    handed calls. A host that registers something that posts installs a waker
 //!    on the inbox (`EngineInbox::wake_with`) and runs the key it wakes for.
 //! 5. A save is the generated `save_at` at the engine's own instant, which its last run moved
-//!    to the wall clock, so a delayed send is saved as the moment it comes due.
+//!    to the wall clock, so a delayed send is saved as the moment it comes due. For a machine
+//!    whose tables the store keeps by their rows (docs/adr/0249) it is `save_rows_at`, which
+//!    gives what moved of each table beside the state, and the pool settles them once the write
+//!    that carried it is answered as made.
 
 use alloc::boxed::Box;
 use alloc::format;
@@ -54,7 +57,9 @@ use alloc::vec::Vec;
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 
-use sce_rust_runtime::saved_state::{PersistentPolicy, SavedState, StateRefusal};
+use sce_rust_runtime::saved_state::{
+    PersistentPolicy, SavedState, SavedTable, StateRefusal, TablePlaces,
+};
 use sce_rust_runtime::{Engine, SceClock};
 use sce_rust_session_store::Tenure;
 
@@ -164,13 +169,27 @@ where
         endpoint: &SessionEndpoint<T, E>,
         wall_now_ms: u64,
     ) -> Result<ServedMachine<P>, String> {
-        let mut engine = P::restore_boxed(
+        self.restore_rows(tenure, state, &TablePlaces::new(), endpoint, wall_now_ms)
+    }
+
+    /// The module's step 3, whose machine settles its tables at `places` when it keeps them by
+    /// their rows and the state is of its own version (docs/adr/0249, D4 and D5).
+    fn restore_rows(
+        &self,
+        tenure: &Arc<Tenure>,
+        state: &SavedState,
+        places: &TablePlaces,
+        endpoint: &SessionEndpoint<T, E>,
+        wall_now_ms: u64,
+    ) -> Result<ServedMachine<P>, String> {
+        let mut engine = P::restore_rows_boxed(
             |slot| {
                 self.host
                     .build_policy(tenure, slot)
                     .map_err(StateRefusal::new)
             },
             state,
+            places,
             SceClock::Manual(wall_now_ms.saturating_mul(1_000)),
             wall_now_ms,
         )
@@ -272,6 +291,16 @@ where
     fn save(&self, _wall_now_ms: u64) -> Result<SavedState, String> {
         P::save_at(&self.engine, self.engine.now_ms())
             .map_err(|refusal| refusal.reason().to_string())
+    }
+
+    /// The generated `save_rows_at` at the instant [`Self::save`] saves at.
+    fn save_rows(&self, _wall_now_ms: u64) -> Result<(SavedState, Vec<SavedTable>), String> {
+        P::save_rows_at(&self.engine, self.engine.now_ms())
+            .map_err(|refusal| refusal.reason().to_string())
+    }
+
+    fn settle_tables(&mut self) {
+        P::settle_tables(&mut self.engine);
     }
 
     fn finished(&self) -> bool {

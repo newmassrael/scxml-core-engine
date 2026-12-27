@@ -41,6 +41,7 @@ use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use sce_rust_metrics::{Histogram, Metrics};
+use sce_rust_runtime::saved_state::{SavedRow, SavedRows, SavedTable};
 use sce_rust_session_store::{
     ActorName, Address, Append, Batched, Change, Committed, Decided, Edit, Enqueue, Fact, FactData,
     Failure, FailureKind, Generation, Journal, KeptIdentity, Markers, Observed, PersonKey,
@@ -136,7 +137,7 @@ pub(crate) struct HeldWrite {
 }
 
 /// A [`TableWrite`] as the committer holds it (docs/adr/0249, D3).
-struct HeldTable {
+pub(crate) struct HeldTable {
     table: String,
     rows: u64,
     change: HeldTableChange,
@@ -172,8 +173,43 @@ impl HeldTable {
         }
     }
 
+    /// What a write that keeps the machine that saved `table` does to it (docs/adr/0249, D3):
+    /// nothing, when no row of it moved since the store kept the last.
+    pub(crate) fn of_saved(table: SavedTable) -> Option<Self> {
+        fn rows(saved: Vec<SavedRow>) -> Vec<TableRow> {
+            saved
+                .into_iter()
+                .map(|SavedRow { key, place, value }| TableRow { key, place, value })
+                .collect()
+        }
+        if !table.has_moved() {
+            return None;
+        }
+        Some(HeldTable {
+            table: table.table.to_string(),
+            rows: table.rows,
+            change: match table.saved {
+                SavedRows::Moved { removed, put } => HeldTableChange::Moved {
+                    removed,
+                    put: rows(put),
+                },
+                SavedRows::Whole(whole) => HeldTableChange::Whole { rows: rows(whole) },
+            },
+        })
+    }
+
+    /// The table `table` the store holds of a session whose machine keeps none by that name
+    /// (docs/adr/0249, D5): its rows go.
+    pub(crate) fn dropped(table: &str) -> Self {
+        HeldTable {
+            table: table.to_string(),
+            rows: 0,
+            change: HeldTableChange::Dropped,
+        }
+    }
+
     /// What the write does to the table, as a [`Write`] names it.
-    fn table(&self) -> TableWrite<'_> {
+    pub(crate) fn table(&self) -> TableWrite<'_> {
         TableWrite {
             table: &self.table,
             rows: self.rows,
