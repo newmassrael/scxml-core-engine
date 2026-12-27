@@ -1389,11 +1389,12 @@ if(NOT EMSCRIPTEN)
 endif()
 
 # The programs of the suites as a test manager runs them (docs/adr/0247), held to the
-# exchanges every backend is held to by the driver every backend is held by, which the
-# Rust twin runs too
-# (backends/rust/suite-runners/tests/a_suites_program_holds_the_exchanges_of_a_test_manager.rs).
-# Beside the suites' own programs stands one linked with system adapters, each of which
-# does what a script says.
+# exchanges every backend is held to by the driver every backend is held by, and run by
+# the example of a manager, which does with them what it does with every backend's. The
+# Rust twins do both too
+# (backends/rust/suite-runners/tests/a_suites_program_holds_the_exchanges_of_a_test_manager.rs
+# and the_example_of_a_manager_runs_a_suites_program.rs beside it). Beside the suites' own
+# programs stands one linked with system adapters, each of which does what a script says.
 # On a system that is no POSIX one, and in a module of Emscripten, a program refuses a
 # test manager (D11).
 if(UNIX AND NOT EMSCRIPTEN)
@@ -1419,6 +1420,27 @@ if(UNIX AND NOT EMSCRIPTEN)
                 --backend cpp ${_MANAGED_PROGRAMS} --owed steps_over_octets_no_codec_reads
     )
     set_tests_properties(suite_programs_hold_the_exchanges_of_a_test_manager PROPERTIES TIMEOUT 300)
+
+    # The example is a Rust program, and what it does with a backend's programs is that of
+    # sce-test-manager-suite (tests/test_manager), so it is registered where the build found
+    # cargo as cmake/SCEBuildLowering.cmake finds it.
+    if(SCE_CARGO)
+        add_test(NAME the_example_of_a_manager_runs_the_programs_of_the_suites
+            COMMAND "${CMAKE_COMMAND}"
+                    "-DSCE_SOURCE_ROOT=${CMAKE_SOURCE_DIR}"
+                    "-DSCE_CARGO=${SCE_CARGO}"
+                    "-DSCE_RUST_RELEASE=${SCE_RUST_RELEASE}"
+                    "-DSCE_RUNTIME_SUITE=$<TARGET_FILE:runtime_suite_runner>"
+                    "-DSCE_BENCH_SUITE=$<TARGET_FILE:bench_suite_runner>"
+                    "-DSCE_SCRIPTED=$<TARGET_FILE:scripted_adapter_runner>"
+                    -P "${CMAKE_CURRENT_SOURCE_DIR}/test_manager/run.cmake"
+        )
+        # Its first run builds the example.
+        set_tests_properties(the_example_of_a_manager_runs_the_programs_of_the_suites PROPERTIES TIMEOUT 1800)
+    else()
+        message(STATUS "SCE: the_example_of_a_manager_runs_the_programs_of_the_suites is not registered: it needs "
+                       "the cargo cmake/SCEBuildLowering.cmake finds")
+    endif()
 endif()
 
 # docs/adr/0233, D4 to D6: a C++ machine that imports a link, held to what the

@@ -114,6 +114,9 @@
         # The example of a test manager (docs/adr/0247, order step 4), another
         # member outside `backends/rust/**`.
         "examples/test_manager/**",
+        # What it does with the programs of the suites, which the suite runners'
+        # tests hold them to.
+        "tests/test_manager/**",
         # The policy documents `forge_conformance` compiles into its
         # per-language run tests.
         "tests/forge/resources/**",

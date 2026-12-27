@@ -218,6 +218,9 @@ scan_exclusions = [
     # The example of a test manager (`sce-example-test-manager`, ADR 0247). Measured 2026-12-27
     # over its 11 Rust sources: no citation of any ledger.
     "examples/test_manager/",
+    # What that example does with the programs of the suites (`sce-test-manager-suite`, ADR 0247).
+    # Measured 2026-12-28 over its 2 Rust sources: no citation of any ledger.
+    "tests/test_manager/",
     # The standard engine documents the Forge generator writes into the Rust runtime
     # (`sce:std/engine`). Measured 2026-11-19 over its 2 Rust sources: no citation of
     # any ledger; a section mark in them would come from the generator's templates.

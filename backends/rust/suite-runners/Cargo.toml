@@ -31,12 +31,10 @@ sce-rust-scenarios = { path = "../scenarios" }
 sce-rust-runtime = { path = "../runtime", default-features = false, features = ["std", "test-component"] }
 
 [dev-dependencies]
-# The example of a test manager, which runs the programs here
-# (`tests/the_example_of_a_manager_runs_a_suites_program.rs`), what that test reads
-# of them, and the directories it writes to.
-sce-example-test-manager = { path = "../../../examples/test_manager" }
-serde_json = "1"
-tempfile = "3"
+# What the example of a test manager does with the programs here
+# (`tests/the_example_of_a_manager_runs_a_suites_program.rs`), written once for every
+# backend.
+sce-test-manager-suite = { path = "../../../tests/test_manager" }
 
 [lints]
 workspace = true

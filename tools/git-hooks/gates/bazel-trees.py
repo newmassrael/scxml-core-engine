@@ -53,6 +53,7 @@
               "sce-ttcn3-validator/Cargo.toml",
               "backends/rust/**/Cargo.toml", "tests/server/Cargo.toml",
               "examples/test_manager/Cargo.toml",
+              "tests/test_manager/Cargo.toml",
               "sce-build/**", "sce-codegen-build/**",
               "backends/rust/runtime/**", "backends/rust/portable-bytes/**",
               "backends/rust/decimal/**", "backends/rust/regexp/**",

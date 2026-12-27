@@ -1647,6 +1647,9 @@ inputs = [
     "examples/test_manager/Cargo.toml",
     "examples/test_manager/src/lib.rs",
     "examples/test_manager/src/main.rs",
+    "tests/test_manager/Cargo.toml",
+    "tests/test_manager/src/lib.rs",
+    "tests/test_manager/src/main.rs",
     # one target of a package that has no library and names none, which cargo loads no workspace without
     "backends/rust/suite-runners/src/bin/bench_suite_runner.rs",
     # the targets a manifest names without a path
@@ -2291,6 +2294,7 @@ inputs = [
     "backends/rust/browser-node/kit/machine/Cargo.toml",
     "tests/server/Cargo.toml",
     "examples/test_manager/Cargo.toml",
+    "tests/test_manager/Cargo.toml",
     "sce-repository-tests/src/**",
     "sce-ttcn3-validator/src/**",
     "backends/go/forge-runtime/conformance/**",

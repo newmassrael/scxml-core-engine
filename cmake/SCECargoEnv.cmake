@@ -2,9 +2,10 @@
 # The environment every cargo this tree runs is run in: the rustc of the
 # release the cargo is of, named by its path, and that release named to a
 # rustup proxy. Read by SCEBuildLoweringRun.cmake, which builds the lowering
-# staticlib, and by tests/mesh/open_instances/run.cmake, which builds and runs
-# the programs of a cross-language test. It defines a function and runs
-# nothing, so it is read at a configure and in script mode alike.
+# staticlib, and by the scripts of the tests that build and run a Rust program
+# (tests/mesh/open_instances/run.cmake, tests/test_manager/run.cmake). It
+# defines a function and runs nothing, so it is read at a configure and in
+# script mode alike.
 #
 #   sce_cargo_env(<out> <cargo> <release>)
 #

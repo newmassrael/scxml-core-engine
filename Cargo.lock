@@ -4593,11 +4593,9 @@ dependencies = [
 name = "sce-rust-suite-runners"
 version = "0.1.0"
 dependencies = [
- "sce-example-test-manager",
  "sce-rust-runtime",
  "sce-rust-scenarios",
- "serde_json",
- "tempfile",
+ "sce-test-manager-suite",
 ]
 
 [[package]]
@@ -4713,6 +4711,15 @@ dependencies = [
 [[package]]
 name = "sce-tensor-graph-reference"
 version = "0.1.0"
+
+[[package]]
+name = "sce-test-manager-suite"
+version = "0.1.0"
+dependencies = [
+ "sce-example-test-manager",
+ "serde_json",
+ "tempfile",
+]
 
 [[package]]
 name = "sce-ttcn3-names"

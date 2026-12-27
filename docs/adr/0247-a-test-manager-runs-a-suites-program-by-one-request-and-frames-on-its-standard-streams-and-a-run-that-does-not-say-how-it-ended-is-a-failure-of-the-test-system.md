@@ -1085,10 +1085,12 @@ Each step is one landing or a few, and is done when its test is green.
    another C++ type under a type's name, by the name.
    Then the recorder and `--record-dir`, then `--managed`, then the scripted adapters and the example. Of the exchanges
    the one over octets no codec reads needs the codec door of step 6 of docs/adr/0102, which C++ does not have. It is
-   named by the test that runs the others and is played once that door is in place.
+   named by the test that runs the others and is played once that door is in place, and is all that this step owes.
    One driver holds the programs of every backend, Rust's among them (2026-12-28):
    `tools/test-run/hold_exchanges.py`, which starts each program, feeds it, and asks of it what step 3 names. The test
-   of a backend says which programs it built and what it does not hold yet, by name.
+   of a backend says which programs it built and what it does not hold yet, by name. What the example of step 4 does
+   with the programs of a backend is written once too, in `tests/test_manager`, a package of its own beside the example,
+   which stays the one a reader is to read and takes no test of a backend.
 6. **Kotlin, Go, Python, Swift and C11**, one at a time, each with the exchanges. C11 is last: its runtime has no
    thread, and the writer of D9 and the reader of D5 need one from its platform's tier.
 

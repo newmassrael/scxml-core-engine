@@ -48,8 +48,8 @@ be run.
 
 ## What a manager has to do
 
-Each of these is a decision of ADR 0247, held by a test here or by the one of
-[the suites SCE generates in Rust](../../backends/rust/suite-runners/tests/the_example_of_a_manager_runs_a_suites_program.rs).
+Each of these is a decision of ADR 0247, held by a test here or by what this manager does with
+[the programs of the suites SCE generates](../../tests/test_manager/src/lib.rs), in Rust and in C++.
 
 - **One process for each test case.** A test case that crashes takes no other with it.
 - **Three ends, counted apart.** A test case has a verdict; or it was stopped; or the test system failed, and nothing is

@@ -122,7 +122,8 @@ if(NOT _sce_cargo_found STREQUAL _sce_rust_release)
 endif()
 
 # The release SCE_CARGO is of, for every other cargo this tree runs: the
-# cross-language test of tests/cmake/mesh_https.cmake runs one, in the
+# cross-language test of tests/cmake/mesh_https.cmake runs one, and so does the
+# one tests/CMakeLists.txt has the example of a test manager run by, each in the
 # environment cmake/SCECargoEnv.cmake gives it.
 set(SCE_RUST_RELEASE "${_sce_rust_release}" CACHE INTERNAL
     "The Rust release rust-toolchain.toml pins, which SCE_CARGO is of")

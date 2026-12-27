@@ -95,6 +95,9 @@ members = [
     # A test manager that runs the program of any test suite (docs/adr/0247, order step 4). It links
     # nothing of this repository.
     "examples/test_manager",
+    # What that manager does with the programs of the generated suites, for every backend
+    # (docs/adr/0247, order step 5).
+    "tests/test_manager",
     # The tests that judge this repository and not its generator (docs/adr/0245, D7), which link
     # nothing of it, and what they share with the generator's own.
     "sce-repository-tests",

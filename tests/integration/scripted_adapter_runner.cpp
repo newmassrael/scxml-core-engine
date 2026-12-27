@@ -4,8 +4,9 @@
 // The program of a generated suite linked with a system adapter (docs/adr/0247, D1),
 // which does what a script says: what an exchange of the protocol `sce-test-run.v1`
 // says its adapter does, or what a live link and a process of its own do to a run.
-// tests/CMakeLists.txt registers the test that starts it,
-// `suite_programs_hold_the_exchanges_of_a_test_manager`.
+// tests/CMakeLists.txt registers the two tests that start it:
+// `suite_programs_hold_the_exchanges_of_a_test_manager` and
+// `the_example_of_a_manager_runs_the_programs_of_the_suites`.
 //
 // A command line has `--managed` alone, so the variable `SCE_SCRIPTED_ADAPTER` names
 // the script. The script says the suite too. Where it opens a test link,
