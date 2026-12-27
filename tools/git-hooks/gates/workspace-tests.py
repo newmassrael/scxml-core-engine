@@ -368,6 +368,9 @@
         "backends/kotlin/runtime/src/commonMain/kotlin/generated/**",
         "backends/python/runtime/sce_runtime/generated/**",
         "backends/swift/runtime/Sources/SceRuntime/Generated/**",
+        "sce/include/generated/**",
+        # The clang-format the module's pin is held to.
+        "tools/interface-standard/python-requirements.txt",
         # The one package the Bazel trial builds a crate of that no other
         # trigger names: `the_bazel_crates_are_the_crates_cargo_builds`
         # reads its BUILD.bazel and Cargo.toml, and the suite runs its tests.

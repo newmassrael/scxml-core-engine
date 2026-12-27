@@ -8,6 +8,7 @@
 load("//tools/bazel:sce_tree.bzl", "sce_trees")
 load("//tools/bazel/trees:link_runtime.bzl", "LINK_RUNTIME")
 load("//tools/bazel/trees:runtime_c.bzl", "RUNTIME_C")
+load("//tools/bazel/trees:runtime_cpp.bzl", "RUNTIME_CPP")
 load("//tools/bazel/trees:runtime_go.bzl", "RUNTIME_GO")
 load("//tools/bazel/trees:runtime_kotlin.bzl", "RUNTIME_KOTLIN")
 load("//tools/bazel/trees:runtime_python.bzl", "RUNTIME_PYTHON")
@@ -123,6 +124,7 @@ filegroup(
 sce_trees([
     LINK_RUNTIME,
     RUNTIME_C,
+    RUNTIME_CPP,
     RUNTIME_GO,
     RUNTIME_KOTLIN,
     RUNTIME_PYTHON,

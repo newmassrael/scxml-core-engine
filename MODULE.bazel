@@ -137,6 +137,32 @@ crate.from_cargo(
 )
 use_repo(crate, "crates")
 
+# The clang-format the generator formats C++ with, of its one major
+# (`CLANG_FORMAT_MAJOR` of sce-build/crates/emit/src/formatter.rs): the program alone,
+# from the wheel PyPI serves of the release
+# tools/interface-standard/python-requirements.txt pins, checked against the SHA-256
+# PyPI publishes for it, for the two hosts a build machine is. An action that runs it is
+# given it as //tools/bazel:clang_format.
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+CLANG_FORMAT_PROGRAM = """exports_files(["clang_format/data/bin/clang-format"])"""
+
+http_archive(
+    name = "clang_format_x86_64",
+    build_file_content = CLANG_FORMAT_PROGRAM,
+    sha256 = "f4906fb463dd2033032978f56962caab268c9428a384126b9400543eb667f11c",
+    type = "zip",
+    url = "https://files.pythonhosted.org/packages/3c/e7/0e526915a3a4a23100cc721c24226a192fa0385d394019d06920dc83fe6c/clang_format-19.1.7-py2.py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+)
+
+http_archive(
+    name = "clang_format_aarch64",
+    build_file_content = CLANG_FORMAT_PROGRAM,
+    sha256 = "dac394c83a9233ab6707f66e1cdbd950f8b014b58604142a5b6f7998bf0bcc8c",
+    type = "zip",
+    url = "https://files.pythonhosted.org/packages/b1/7d/002aa5571351ee7f00f87aae5104cdd30cad1a46f25936226f7d2aed06bf/clang_format-19.1.7-py2.py3-none-manylinux_2_17_aarch64.manylinux2014_aarch64.whl",
+)
+
 # What the judge of seams runs and reads beside the tree (docs/adr/0238, order step
 # 3): the pinned Kani, Verus and CBMC with the Rust releases they run on, and the
 # archives of the packages the bodies are built from. Each is fetched where a target

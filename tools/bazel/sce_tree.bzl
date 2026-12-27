@@ -4,8 +4,8 @@
 # The generations of a declared tree under Bazel (docs/adr/0237, D2 and step b).
 #
 # `sce_generation` is one generation: the generator run on one document, in an
-# action whose inputs are that document, the inputs the declaration adds, and the
-# generator, and whose outputs are the files the declaration names. Nothing else
+# action whose inputs are that document, the inputs and the tools the declaration
+# adds, and the generator, and whose outputs are the files the declaration names. Nothing else
 # reaches the action: the templates and the schemas are compiled into the binary
 # (`SCE_RUN_TIME_FILES=compiled-in`, docs/adr/0097, the amendment of 2026-11-29),
 # and an `sce:std/...` import is read from the copy the binary carries. An action
@@ -60,6 +60,15 @@ _MODULE = "{module}"
 _BASE_ENVIRONMENT = {
     "SCE_RUN_TIME_FILES": "compiled-in",
     "SCE_WORKSPACE_ROOT": ".",
+}
+
+# The tools a generation may run, each with the program and the variable the
+# generator is told it by (`override_var_for` of
+# sce-build/crates/toolchain/src/toolchain.rs), so that it looks for none on the
+# machine. The path is from the directory the action runs in, where the generator
+# runs it.
+_TOOLS = {
+    "clang-format": struct(program = "//tools/bazel:clang_format", variable = "SCE_TOOL_CLANG_FORMAT"),
 }
 
 # Runs the generator into a directory of its own and copies out the files the
@@ -136,12 +145,19 @@ def _sce_generation_impl(ctx):
 
     environment = dict(_BASE_ENVIRONMENT)
     environment.update(ctx.attr.environment)
+    programs = []
+    for tool, variable in ctx.attr.tools.items():
+        program = tool.files.to_list()
+        if len(program) != 1:
+            fail("%s: the tool %s is one program, and %s is %d files" % (ctx.label, variable, tool.label, len(program)))
+        environment[variable] = program[0].path
+        programs.extend(program)
 
     ctx.actions.run_shell(
         command = _RUN,
         arguments = [args],
         inputs = [document] + ctx.files.inputs,
-        tools = [ctx.attr._generator[DefaultInfo].files_to_run],
+        tools = [ctx.attr._generator[DefaultInfo].files_to_run] + programs,
         outputs = outputs,
         env = environment,
         use_default_shell_env = True,
@@ -173,6 +189,11 @@ sce_generation = rule(
         "outs": attr.output_list(
             doc = "The files the generation writes, each in one directory.",
             mandatory = True,
+        ),
+        "tools": attr.label_keyed_string_dict(
+            doc = "The programs the generator runs, each by the variable it is told it by.",
+            allow_files = True,
+            cfg = "exec",
         ),
         "_generator": attr.label(
             default = Label("//sce-build:sce-codegen"),
@@ -341,6 +362,7 @@ def _sce_tree(name, tree):
                 arguments = generation["arguments"],
                 environment = generation.get("environment", {}),
                 inputs = generation.get("inputs", []),
+                tools = {_TOOLS[tool].program: _TOOLS[tool].variable for tool in generation.get("tools", [])},
                 outs = [_written_at(name, tree, path) for path in paths],
             )
             given, held = _finished(name, tree, target, paths)
@@ -379,12 +401,13 @@ def sce_trees(trees):
         trees: the declarations, each with `tree` (its name), `committed` and
             `generations`, each with `documents` (glob patterns), `arguments`,
             `place` and `outputs` (names, `{stem}` or `{pascal}` the document's
-            name, which `place` may hold as well), and optionally `environment` and
-            `inputs`; and optionally `indexes`, each the `file` of a `directory`
-            that holds `header` and, for each of its `entries`, the `line` of each
-            module (`{module}` its name) whose file `files` matches; `formats`, each
-            a `tool` and the `directories` whose files it formats; and `packages`,
-            the packages below the root that hold the committed files, each of which
+            name, which `place` may hold as well), and optionally `environment`,
+            `inputs` and `tools` (the names of those the generator runs); and
+            optionally `indexes`, each the `file` of a `directory` that holds
+            `header` and, for each of its `entries`, the `line` of each module
+            (`{module}` its name) whose file `files` matches; `formats`, each a
+            `tool` and the `directories` whose files it formats; and `packages`, the
+            packages below the root that hold the committed files, each of which
             exports them.
     """
     if native.package_name() != "":

@@ -89,6 +89,7 @@ on:
       - 'backends/kotlin/runtime/src/commonMain/kotlin/generated/**'
       - 'backends/python/runtime/sce_runtime/generated/**'
       - 'backends/swift/runtime/Sources/SceRuntime/Generated/**'
+      - 'sce/include/generated/**'
       # The gate, the runner and the library it runs through, this file, the Rust release mounted
       # into the image, the image, and the action that signs the job in to the registry it is pulled
       # from.

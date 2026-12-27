@@ -20,7 +20,8 @@
 // - the root package declares every tree, and the lane of the gate runs where a
 //   file of one moves (`every_declared_tree_is_built_and_judged`);
 // - the module pins what the repository pins
-//   (`the_module_pins_the_releases_the_repository_pins`);
+//   (`the_module_pins_the_releases_the_repository_pins`,
+//   `the_module_pins_the_clang_format_the_repository_pins`);
 // - crate_universe is given every member of the Cargo workspace by a label of
 //   the package that holds it
 //   (`crate_universe_is_given_every_member_of_the_cargo_workspace`);
@@ -37,10 +38,12 @@ use std::process::{Command, Stdio};
 
 use sce_build::action::generation::{OUTPUT_PLACEHOLDER, READS_FLAG};
 use sce_build::action::tree::{tree, FormatTool, PlacedGeneration};
+use sce_build::formatter::{CLANG_FORMAT, CLANG_FORMAT_MAJOR};
 use sce_build::generator_witness::{
     Library, RUN_TIME_SCHEMAS, RUN_TIME_TREE, WITNESS_FILES, WITNESS_TREES,
 };
 use sce_build::run_time_files::{COMPILED_IN, VARIABLE};
+use sce_build::toolchain::{override_var_for, require_or_skip};
 use serde::Deserialize;
 
 /// Where the trees are declared, one a file.
@@ -153,6 +156,9 @@ struct DeclaredGeneration {
     environment: BTreeMap<String, String>,
     #[serde(default)]
     inputs: Vec<String>,
+    /// The tools the generator runs, by the names it runs them by.
+    #[serde(default)]
+    tools: Vec<String>,
 }
 
 /// One action `sce_trees` declares: a generation on one document.
@@ -164,6 +170,7 @@ struct Action {
     place: String,
     outputs: BTreeSet<String>,
     inputs: BTreeSet<String>,
+    tools: BTreeSet<String>,
 }
 
 /// Every declaration of [`TREES`], by the name of its file.
@@ -288,6 +295,7 @@ fn actions(root: &Path, declared: &Declared) -> Vec<Action> {
                         .map(|output| named(output, &document))
                         .collect(),
                     inputs: generation.inputs.iter().cloned().collect(),
+                    tools: generation.tools.iter().cloned().collect(),
                     document,
                 });
             }
@@ -541,7 +549,7 @@ fn formatter_of<'a>(declaration: &'a Declaration, path: &str) -> Option<&'a str>
 /// from its standard input, with no configuration of the machine's. `None` where
 /// there is no rustfmt to run.
 fn rustfmt(text: &[u8]) -> Option<Vec<u8>> {
-    let formatter = sce_build::toolchain::require_or_skip(
+    let formatter = require_or_skip(
         "rustfmt",
         "hold a formatted file of a tree to the committed one",
     )?;
@@ -725,13 +733,21 @@ fn findings_of_the_actions(declared: &Declared) -> Vec<String> {
             .expect("the output directory resolves");
         let listed = fs::read_to_string(&reads_file)
             .unwrap_or_else(|e| panic!("{shown}: no read set ({e})"));
-        for line in listed.lines().filter(|line| !line.is_empty()) {
-            if let Some(tool) = line.strip_prefix('!') {
-                report.push(format!(
-                    "{shown}: runs the tool {tool}, which no action is given"
-                ));
-                continue;
-            }
+        let ran: BTreeSet<String> = listed
+            .lines()
+            .filter_map(|line| line.strip_prefix('!'))
+            .map(str::to_string)
+            .collect();
+        if ran != action.tools {
+            report.push(format!(
+                "{shown}: is given the tools {:?} and runs {ran:?}",
+                action.tools
+            ));
+        }
+        for line in listed
+            .lines()
+            .filter(|line| !line.is_empty() && !line.starts_with('!'))
+        {
             // A file the run found absent is absent in the action's sandbox too.
             if line.starts_with('?') {
                 continue;
@@ -911,6 +927,69 @@ fn the_module_pins_the_releases_the_repository_pins() {
             "MODULE.bazel's digest of {archive} is no SHA-256: {digest}"
         );
     }
+}
+
+/// The clang-format an action is given is of the major the generator formats with, and
+/// the release the repository installs elsewhere: the program of one wheel of PyPI's,
+/// whose digest tools/interface-standard pins for the machine its image runs on. The
+/// variable the action names it by is the one the generator looks the tool up by.
+#[test]
+fn the_module_pins_the_clang_format_the_repository_pins() {
+    const REQUIREMENTS: &str = "tools/interface-standard/python-requirements.txt";
+    let requirements = read(REQUIREMENTS);
+    let pinned =
+        regex::Regex::new(r"(?m)^clang-format==(\S+) \\\n\s*--hash=sha256:([0-9a-f]{64})$")
+            .expect("a pattern")
+            .captures(&requirements)
+            .unwrap_or_else(|| panic!("{REQUIREMENTS} pins no clang-format"));
+    let release = pinned[1].to_string();
+    assert_eq!(
+        release.split('.').next(),
+        Some(CLANG_FORMAT_MAJOR.to_string().as_str()),
+        "{REQUIREMENTS} pins a clang-format of another major than the generator formats with"
+    );
+
+    let module = read("MODULE.bazel");
+    let archive = regex::Regex::new(
+        r#"name = "clang_format_(\w+)",\n\s*build_file_content = CLANG_FORMAT_PROGRAM,\n\s*sha256 = "([0-9a-f]{64})",\n\s*type = "zip",\n\s*url = "([^"]+)""#,
+    )
+    .expect("a pattern");
+    let archives: BTreeMap<String, (String, String)> = archive
+        .captures_iter(&module)
+        .map(|found| {
+            (
+                found[1].to_string(),
+                (found[2].to_string(), found[3].to_string()),
+            )
+        })
+        .collect();
+    assert_eq!(
+        archives.keys().collect::<Vec<_>>(),
+        ["aarch64", "x86_64"],
+        "MODULE.bazel fetches a clang-format for each host a build machine is"
+    );
+    for (machine, (_, url)) in &archives {
+        let wheel = url.rsplit('/').next().unwrap_or(url);
+        assert!(
+            wheel.starts_with(&format!("clang_format-{release}-"))
+                && wheel.ends_with(&format!("_{machine}.whl")),
+            "MODULE.bazel fetches {wheel} as the clang-format {release} of {machine}"
+        );
+    }
+    assert_eq!(
+        archives["x86_64"].0, pinned[2],
+        "MODULE.bazel's digest of the wheel for x86_64 is not the one {REQUIREMENTS} pins"
+    );
+
+    let rule = read("tools/bazel/sce_tree.bzl");
+    let named = format!(
+        "\"{CLANG_FORMAT}\": struct(program = \"//tools/bazel:clang_format\", variable = \"{}\"),",
+        override_var_for(CLANG_FORMAT)
+    );
+    assert!(
+        rule.contains(&named),
+        "tools/bazel/sce_tree.bzl does not give a generation the tool as {named}"
+    );
 }
 
 /// The path a label of a file of this module names, and the package it is in.
