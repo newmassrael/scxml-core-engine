@@ -891,6 +891,9 @@ type Replies = Arc<Mutex<BTreeMap<[u8; 16], String>>>;
 /// A session's slot as the table and each call that acts on it share it.
 type SharedSlot<M, T, E> = sync::Arc<Slot<M, T, E>>;
 
+/// A slot and the fence its lease is held by, as leases are renewed together.
+type HeldSlot<'a, M, T, E> = (u64, &'a Slot<M, T, E>);
+
 /// Every session the pool holds, in memory or about to be, by key.
 type Table<M, T, E> = BTreeMap<String, SharedSlot<M, T, E>>;
 
@@ -2751,7 +2754,7 @@ where
         due.sort_by_key(|(since, ..)| *since);
         let mut lost = Vec::new();
         for together in due.chunks(RENEWED_TOGETHER) {
-            let held: Vec<(u64, &Slot<F::Machine, T, E>)> = together
+            let held: Vec<HeldSlot<'_, F::Machine, T, E>> = together
                 .iter()
                 .map(|(_, fence, slot)| (*fence, &**slot))
                 .collect();
@@ -2768,7 +2771,7 @@ where
     /// was, told to the host.
     fn renew_together(
         &self,
-        held: &[(u64, &Slot<F::Machine, T, E>)],
+        held: &[HeldSlot<'_, F::Machine, T, E>],
     ) -> Result<Vec<String>, String> {
         let asked: Vec<HeldLease<'_>> = held
             .iter()
@@ -7916,6 +7919,9 @@ mod tests {
         assert_eq!(pool.tick(), keys);
     }
 
+    /// What a store is given to do as a piece is asked for, told how many were before it.
+    type AtPiece = Mutex<Option<Box<dyn Fn(usize) + Send>>>;
+
     /// A store whose saves fail while `failing` is set, and whose removals fail
     /// while `failing_removals` is, as a medium that is down fails them: nothing is
     /// written. While `unanswered` is set too, what failed was written all the
@@ -7932,7 +7938,7 @@ mod tests {
         /// stage, as a save of its own.
         tables: Mutex<Vec<Vec<String>>>,
         /// What is done as a piece is asked for, before it is staged, by how many were before it.
-        at_piece: Mutex<Option<Box<dyn Fn(usize) + Send>>>,
+        at_piece: AtPiece,
         pieces: AtomicU64,
         /// The rows of a table are the least work to it from the last to the first.
         backwards: bool,
