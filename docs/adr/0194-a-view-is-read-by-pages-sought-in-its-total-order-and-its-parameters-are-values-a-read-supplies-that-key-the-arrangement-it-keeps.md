@@ -543,6 +543,44 @@ Steps 2 and 3 (2026-12-05), each fork the record left open decided by the textbo
     read, a walk while the last page has a `next`. `view_cases.json` is unchanged, so no lane that replays it reads
     a case it does not know.
 
+Step 5, on Rust (2026-12-27):
+
+11. **The arrangement is a weight-balanced tree** (Nievergelt and Reingold 1973; Adams 1993). D5 asks each node for the
+    count of its subtree, and this tree balances by that count, so a node keeps one number and not two. Its pair of
+    parameters is (3, 2): with the weight of a subtree its count and one more, of two siblings neither weighs over
+    3 times the other, and a sibling that does is lifted by one rotation where its inner subtree weighs under 2 times
+    its outer one, and by two otherwise. Hirai and Yamamoto 2011 give (3, 2) as the one pair of integers that restores
+    the balance after a put and after a take alike, and Adams's first choice as one that does not. What this record
+    rests on is not the citation: the contracts of T2 state the balance of every node, and the test asserts it.
+12. **The depth is bounded, and no recursion is deeper.** A child weighs at most three quarters of its parent, so a tree
+    of `n` rows is at most `1 + log(4/3) ((n + 1) / 2)` deep: 74 for the 2^32 - 1 rows of the greatest bound of one
+    table, each weight a whole number. Every operation goes down one path, or for a run of rows the two paths to its
+    ends, by recursion, so its stack is bounded by that depth. The test asserts the bound itself at every step.
+13. **The tree knows places and no keys** (`view_maintenance::Ranked`). It puts a row at a place, takes one from a place
+    and reads a run of places; one descent finds the count of the rows a condition holds of a first run of. So T2 is
+    stated of sequences alone: a put is `insert`, a take `remove`, a read `subrange`, and the order is the
+    arrangement's. A change makes two descents where one would do, and only the first compares keys.
+14. **A node is one allocation.** An arena of nodes named by their indices, sized by the bound, would hold the memory of
+    a full table for one that is nearly empty, and one that grows would move every row in the one change that fills it,
+    which is work D5's bound does not admit. Beside that a node owned by its parent has no other name, so the proof
+    needs no statement that two indices are apart. The arrangement allocates as the other operators' maps do, and a run
+    out of memory ends as it does for each of them: the process stops, no state is half changed on disk, and the next
+    run builds the arrangement again from its tables, which are what is saved (D5).
+15. **One arrangement holds every binding of every viewer**, their rows apart by the first keys of the order. A read
+    makes one descent to each end of its rows, a seek bound's in place of the binding's where it says that end, and one
+    more to the key it is read after: `total` is the count between the two ends. Both ends are sought by keys that
+    begin with the viewer, so neither the rows nor the count of a page has in it a row of another viewer or of another
+    binding. A descent counts one row read in `ViewWork`, as the lookup of a place does for a cut, so a read's work is
+    the same whatever the other bindings hold.
+16. **A step takes every row out of its place before it puts one.** One step may give the place of one row to another
+    where an operator's key is not the result's, so the two are not done row by row.
+17. **What a change gives.** A view without parameters has its first page as its value (D4), and the arrangement gives
+    the change of the first rows of each viewer, as a cut does. One with parameters has no value a subscription or
+    another view reads (D10), and it gives the change of its rows.
+18. **An optional column takes no seek bound**, and needs no rule here: the expression language orders no value that may
+    be absent (ADR 0055), so the conjunct is refused before D2 reads it. A seek bound's rows are then one run whatever
+    place an order gives its absent values.
+
 ## Sources
 
 ISO/IEC 9075-2:2016 (SQL Part 2: Foundation; dynamic parameters); McSherry, Lattuada, Schwarzkopf and Roscoe 2020
@@ -551,7 +589,10 @@ Araujo, Ek, Kohler, Kaashoek and Morris 2018 ("Noria: dynamic, partially-statefu
 applications", OSDI); Levy, Mumick and Sagiv 1994 ("Query optimization by predicate move-around", VLDB); Selinger,
 Astrahan, Chamberlin, Lorie and Price 1979 ("Access path selection in a relational database management system",
 SIGMOD); Winand 2012 (*SQL Performance Explained*, and its web edition "Use The Index, Luke", chapters 2 and 7, "Paging
-Through Results"); Cormen, Leiserson, Rivest and Stein 2009 (*Introduction to Algorithms*, third edition, chapter 14).
+Through Results"); Cormen, Leiserson, Rivest and Stein 2009 (*Introduction to Algorithms*, third edition, chapter 14);
+Nievergelt and Reingold 1973 ("Binary search trees of bounded balance", SIAM Journal on Computing 2); Adams 1993
+("Efficient sets: a balancing act", Journal of Functional Programming 3); Hirai and Yamamoto 2011 ("Balancing
+weight-balanced trees", Journal of Functional Programming 21).
 They are cited from the texts as known and were not read again for this record; the passages D3, D4 and D5 rest on
 (the commutation of a selection with a join and a grouping, the seek method's statement of stability, the rank in an
 augmented tree) are to be checked against the texts in the step that builds each.
