@@ -233,10 +233,9 @@ jobs:
         cmake: true
 
     # The gate runs in the host image (`container` of its registry entry),
-    # which holds the compilers, CMake and Ninja, the libraries the tree links
-    # and clang-format 19, which `sce-codegen` formats the lowered machines'
-    # C++ with (docs/SCE_CODEGEN_DETERMINISM.md §9). The runner inside builds
-    # `sce-codegen` first, through its `codegen-build` gate.
+    # which holds the compilers, CMake and Ninja and the libraries the tree
+    # links. The runner inside builds `sce-codegen` first, through its
+    # `codegen-build` gate.
     - name: Sign in to the gate images' registry
       uses: ./.github/actions/gate-image
 

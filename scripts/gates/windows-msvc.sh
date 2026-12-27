@@ -77,7 +77,7 @@ part_standard_host() {
         -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" \
         -DVCPKG_TARGET_TRIPLET="$TRIPLET" \
         -DSCE_HOST_COSE=ON \
-        -DSCE_FORMAT_GENERATED=OFF \
+        "${SCE_GATE_GENERATED_CXX[@]}" \
         -DSCE_TEST_FAMILIES=standard_host \
         -DBUILD_EXAMPLES=OFF ||
         sce_gate_fail "the configure with MSVC failed"

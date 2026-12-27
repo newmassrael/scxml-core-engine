@@ -638,6 +638,7 @@ sce_gate_build() {
         printf '  [%s] build failed; last 60 lines of its output:\n' "$SCE_GATE_SLUG" >&2
         tail -60 "$log" >&2
     fi
+    _sce_gate_say_generated_cxx "$dir"
     return 1
 }
 
@@ -780,9 +781,37 @@ sce_gate_build_cache() {
         "Regenerable; bx links it into the copies narrowed checks run in."
 }
 
+# ── The C++ a gate's tree generates is compiled as the generator writes it ──
+#
+# `sce-codegen` runs clang-format over the C++ it writes, for whoever reads it
+# (docs/SCE_CODEGEN_DETERMINISM.md §9), and in the trees the gates build nobody
+# does: a tree compiles its generated C++, and none of its tests compares the
+# text. On 2026-12-27 the formatter was 29.5 of the 48.9 seconds that generating
+# 253 of a tree's documents took, and 55.5 of 55.9 for the slowest. So every tree
+# a gate configures here takes this argument, and so does the build of bx.toml,
+# which configures `build` as well: where the two differed, each would write
+# every generated file again after the other. A gate that judges what a consumer
+# is given leaves the default (`install-consumer`, the embedded package).
+# `every_tree_the_gates_configure_generates_without_the_formatter`
+# (sce-repository-tests/tests/ctest_lane_partition.rs) holds each configure to
+# one of the two.
+#
+# A tree configured before is not told: its verdict is the same either way, and
+# another text would have it compile everything again.
+SCE_GATE_GENERATED_CXX=(-DSCE_FORMAT_GENERATED=OFF)
+
+# What a person reads who has a compiler's message about a line of it: how to see
+# that file formatted. Said by `sce_gate_build` when a build fails.
+_sce_gate_say_generated_cxx() {
+    [[ -f "$1/CMakeCache.txt" ]] || return 0
+    [[ "$(_sce_gate_cache_value "$1" SCE_FORMAT_GENERATED)" == OFF ]] || return 0
+    printf '  [%s] the C++ this tree generated is as the generator writes it, not formatted; to read a file of it formatted: clang-format-19 --style=file:tools/codegen/default.clang-format <file>\n' \
+        "${SCE_GATE_SLUG:-gate}" >&2
+}
+
 # Configure `<source>` into the kept build tree `<dir>` with Ninja where it is
-# installed (the platform default otherwise) and the further cmake arguments
-# given. A tree an earlier configure made with the other generator is emptied
+# installed (the platform default otherwise), `SCE_GATE_GENERATED_CXX` (above) and
+# the further cmake arguments given. A tree an earlier configure made with the other generator is emptied
 # first: CMake refuses to change a tree's generator ("Does not match the
 # generator used previously"), and the tree is a cache (above). The configure's
 # output goes to `<dir>/sce_gate_configure.log`; the status is cmake's.
@@ -812,6 +841,7 @@ sce_gate_configure_tree() {
     sce_gate_build_cache "$dir" || return 1
     local args=(-S "$source" -B "$dir")
     [[ -n "$generator" ]] && args+=(-G "$generator")
+    args+=("${SCE_GATE_GENERATED_CXX[@]}")
     _sce_gate_tree_register "$dir" cmake "${args[@]}" "$@"
     cmake "${args[@]}" "$@" >"$dir/sce_gate_configure.log" 2>&1
 }
@@ -1401,7 +1431,7 @@ sce_main_build_dir() {
         # nothing of them. Its end is shown when it fails.
         if ! cmake -B "$SCE_MAIN_BUILD_DIR" -DCMAKE_BUILD_TYPE=RelWithDebInfo \
               -DBUILD_TESTS=ON -DSCE_ENABLE_MESH=ON -DSCE_DISPATCHER_GLIB=ON \
-              -DSCE_ENABLE_NETNS_TESTS=ON \
+              -DSCE_ENABLE_NETNS_TESTS=ON "${SCE_GATE_GENERATED_CXX[@]}" \
               ${GENERATOR+"${GENERATOR[@]}"} -Wno-dev \
               >"$SCE_MAIN_BUILD_DIR/sce_gate_configure.log" 2>&1; then
             tail -40 "$SCE_MAIN_BUILD_DIR/sce_gate_configure.log" >&2
@@ -1994,10 +2024,10 @@ sce_gate_configure_wasm_build_dir() {
     local codegen
     codegen="$(sce_gate_codegen)" || return 1
     _sce_gate_tree_register "$dir" emcmake cmake -S . -B "$dir" -DCMAKE_BUILD_TYPE=Release \
-        -DSCE_WASM_THREADS="$threads" -DSCE_CODEGEN="$codegen" \
+        -DSCE_WASM_THREADS="$threads" -DSCE_CODEGEN="$codegen" "${SCE_GATE_GENERATED_CXX[@]}" \
         ${GENERATOR+"${GENERATOR[@]}"} -Wno-dev
     emcmake cmake -S . -B "$dir" -DCMAKE_BUILD_TYPE=Release \
-        -DSCE_WASM_THREADS="$threads" -DSCE_CODEGEN="$codegen" \
+        -DSCE_WASM_THREADS="$threads" -DSCE_CODEGEN="$codegen" "${SCE_GATE_GENERATED_CXX[@]}" \
         ${GENERATOR+"${GENERATOR[@]}"} -Wno-dev >/dev/null || return 1
     printf '%s\n' "$toolchain" >"$dir/sce_gate_toolchain"
 }

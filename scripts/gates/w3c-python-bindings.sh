@@ -36,6 +36,7 @@ cmake -B "$BUILD_DIR" \
       -DCMAKE_BUILD_TYPE=Release \
       -DBUILD_TESTS=OFF \
       -DBUILD_EXAMPLES=OFF \
+      "${SCE_GATE_GENERATED_CXX[@]}" \
       -G Ninja -Wno-dev >/dev/null \
     || sce_gate_fail "python bindings configure"
 sce_gate_build "$BUILD_DIR" --target _sce \

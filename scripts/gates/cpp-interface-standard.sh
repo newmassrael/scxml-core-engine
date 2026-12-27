@@ -77,7 +77,7 @@ sce_gate_step "configuring $BUILD_DIR (tests, mesh, GLib dispatcher)"
 if ! cmake -S . -B "$BUILD_DIR" -G Ninja \
         -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
         -DBUILD_TESTS=ON -DSCE_ENABLE_MESH=ON -DSCE_DISPATCHER_GLIB=ON \
-        -DSCE_CODEGEN="$CODEGEN" \
+        -DSCE_CODEGEN="$CODEGEN" "${SCE_GATE_GENERATED_CXX[@]}" \
         -Wno-dev >"$WORK/configure.log" 2>&1; then
     tail -60 "$WORK/configure.log" >&2
     sce_gate_fail "configure"

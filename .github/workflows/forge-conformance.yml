@@ -638,9 +638,7 @@ jobs:
 
     # Delegates to the gate runner rather than restating configure, build
     # and ctest. The gate carries this job's build type (RelWithDebInfo)
-    # and uses Ninja, which the image holds, as it holds the clang-format of
-    # major 19 the generator formats the C++ it writes with
-    # (docs/SCE_CODEGEN_DETERMINISM.md §9). The reason this lane kept its own
+    # and uses Ninja, which the image holds. The reason this lane kept its own
     # copy was that the gate built something else, so a local pass said
     # nothing about this job.
     #

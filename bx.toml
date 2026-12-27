@@ -1031,6 +1031,11 @@ needed_by = ["c11-mcu"]
 # differently configured binary is not the one CI judges. A remote tree
 # configured without it produces a build the local gates then reject.
 #
+# `-DSCE_FORMAT_GENERATED=OFF` is what every tree a gate configures is given
+# (`SCE_GATE_GENERATED_CXX` in scripts/gates/lib.sh, which says why): nobody
+# reads the C++ this tree generates, and formatting it was three fifths of the
+# time that took.
+#
 # The generator is built first because CMake *configure* looks for it —
 # `cmake/SCEFindCodegen.cmake` fails the configure outright when it is
 # absent, so the obvious order (configure, then build everything) does not
@@ -1043,7 +1048,7 @@ needed_by = ["c11-mcu"]
 # :<module>:recordProduct`, gradle/sce-product-record.gradle.kts). A jar left
 # here would be this tree's today and another's after the next checkout.
 [commands.build]
-run = "cargo build --bin sce-codegen --features cli -p sce-build && cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo && cmake --build build && cargo test --workspace --features cli --no-run"
+run = "cargo build --bin sce-codegen --features cli -p sce-build && cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DSCE_FORMAT_GENERATED=OFF && cmake --build build && cargo test --workspace --features cli --no-run"
 
 # The echo server is started here rather than assumed: a bare workspace run
 # reports failures that look like backend defects and are not.

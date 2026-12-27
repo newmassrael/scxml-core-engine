@@ -221,6 +221,112 @@ fn the_build_dir_resolver_survives_a_tree_that_does_not_exist_yet() {
     );
 }
 
+/// The gates that configure a tree which formats the C++ it generates, and why.
+const FORMATTED: [(&str, &str); 1] = [(
+    "install-consumer",
+    "it judges the tree a consumer installs, at the settings a consumer gets",
+)];
+
+/// Every tree a gate configures compiles the C++ it generates as the generator
+/// wrote it.
+///
+/// The formatter was three fifths of the time a tree's generations took
+/// (`SCE_GATE_GENERATED_CXX` in scripts/gates/lib.sh), and no test of such a tree
+/// reads the text. A configure of its own that leaves the argument out pays for
+/// it again in silence. The build of bx.toml configures `build`, the tree three
+/// gates judge, so it names the same setting.
+#[test]
+fn every_tree_the_gates_configure_generates_without_the_formatter() {
+    let gates = repo_root().join("scripts/gates");
+    let mut names: Vec<String> = fs::read_dir(&gates)
+        .expect("list scripts/gates")
+        .map(|entry| entry.expect("read an entry of scripts/gates").path())
+        .filter(|path| path.extension().is_some_and(|e| e == "sh"))
+        .map(|path| path.file_stem().unwrap().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+
+    let mut given = Vec::new();
+    let mut formatted = Vec::new();
+    for name in &names {
+        for line in logical_lines(&code_of(name)) {
+            // Outside a string: a gate's message names the command that would
+            // configure a tree another way.
+            let configures = ["cmake -S ", "cmake -B "].iter().any(|command| {
+                line.match_indices(command)
+                    .any(|(at, _)| line[..at].matches('"').count() % 2 == 0)
+            });
+            if !configures {
+                continue;
+            }
+            if line.contains("\"${SCE_GATE_GENERATED_CXX[@]}\"") {
+                given.push(name.as_str());
+            } else {
+                formatted.push(name.as_str());
+            }
+        }
+    }
+    let allowed: Vec<&str> = FORMATTED.iter().map(|(gate, _)| *gate).collect();
+    assert_eq!(
+        formatted, allowed,
+        "a gate configures a tree without \"${{SCE_GATE_GENERATED_CXX[@]}}\" and is not \
+         in FORMATTED with a reason, or one that is there no longer does"
+    );
+    assert!(
+        given.contains(&"lib"),
+        "no configure of scripts/gates/lib.sh was read, so this judged nothing: {given:?}"
+    );
+
+    let actions = fs::read_to_string(repo_root().join("bx.toml")).expect("read bx.toml");
+    let builds: Vec<&str> = actions
+        .lines()
+        .filter(|line| !line.trim_start().starts_with('#') && line.contains("cmake -S . -B build "))
+        .collect();
+    assert_eq!(builds.len(), 1, "bx.toml configures `build` in one place");
+    assert!(
+        builds[0].contains("-DSCE_FORMAT_GENERATED=OFF"),
+        "the build of bx.toml formats the C++ that the gates' trees do not: {}",
+        builds[0]
+    );
+}
+
+/// The helper that configures the trees gates name themselves hands cmake the
+/// argument, whatever else its caller gives, and a caller's own word comes last.
+/// It passes cmake an array, which the text above cannot be read for.
+#[test]
+fn a_tree_a_gate_names_is_configured_without_the_formatter() {
+    let root = repo_root();
+    let scratch = tempfile::tempdir().expect("a scratch directory");
+    let tree = scratch.path().join("build_probe");
+    let probe = format!(
+        "set -euo pipefail\n\
+         SCE_GATE_SLUG=probe\n\
+         source scripts/gates/lib.sh\n\
+         cmake() {{ printf '%s\\n' \"$@\"; }}\n\
+         sce_gate_configure_tree . '{}' -DCMAKE_BUILD_TYPE=Debug\n",
+        tree.display()
+    );
+    let out = std::process::Command::new("bash")
+        .arg("-c")
+        .arg(&probe)
+        .current_dir(&root)
+        .output()
+        .expect("run the configure probe");
+    assert!(
+        out.status.success(),
+        "sce_gate_configure_tree ended {:?}: {}",
+        out.status.code(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let log = fs::read_to_string(tree.join("sce_gate_configure.log")).expect("the configure's log");
+    let words: Vec<&str> = log.lines().collect();
+    assert_eq!(
+        &words[words.len() - 2..],
+        ["-DSCE_FORMAT_GENERATED=OFF", "-DCMAKE_BUILD_TYPE=Debug"],
+        "what cmake was given: {words:?}"
+    );
+}
+
 /// Both halves clear the log temporaries their own runs leak.
 ///
 /// ctest renames `Testing/Temporary/LastTest.log.tmpNNNNN` to `LastTest.log`

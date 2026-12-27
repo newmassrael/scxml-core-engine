@@ -465,9 +465,17 @@ header: the bytes may depend only on inputs a reader can name.
   found. It hands the build's choice to `sce-codegen` instead:
   `SCE_FORMAT_GENERATED=OFF` becomes `--no-format`, and `SCE_CLANG_FORMAT_STYLE`
   becomes `--format-style` (`sce_codegen_format_args`).
-- **Where it must be installed.** Every CI lane that generates C++ installs
-  `clang-format-19`, and the build machines declare it in
-  `bx.toml` `needs`.
+- **The gates' own trees take OFF.** A tree a gate configures compiles its
+  generated C++ and compares it with nothing, so the formatter's work there was
+  read by nobody: 29.5 of the 48.9 seconds of generating 253 documents, on
+  2026-12-27. Every such tree, and the build of `bx.toml`, is configured with
+  `SCE_FORMAT_GENERATED=OFF` (`SCE_GATE_GENERATED_CXX` in
+  `scripts/gates/lib.sh`), and a build that fails there says how to read a file
+  of it formatted. The default stays ON for whoever consumes SCE, and
+  `install-consumer` and the embedded package's lane judge that default.
+- **Where it must be installed.** Every CI lane that writes a committed C++ tree
+  or judges what a consumer is given has `clang-format-19`, and the build
+  machines declare it in `bx.toml` `needs`.
 - **Other backends.** Go, Kotlin, Python and C11 are emitted as the templates
   write them, with no formatter. The committed Rust trees are rustfmt's output
   applied after generation (§8), the one committed form that is not yet the

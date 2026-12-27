@@ -248,9 +248,7 @@ jobs:
     # green over the remainder. The gate runs in the host image (`container`
     # of its registry entry), which holds the three SDKs at the versions
     # scripts/install_mesh_transports.sh names, beside the compilers, CMake and
-    # Ninja, the libraries the tree links and clang-format 19, which
-    # `sce-codegen` formats the generated C++ with
-    # (docs/SCE_CODEGEN_DETERMINISM.md §9). Nothing is installed on this
+    # Ninja and the libraries the tree links. Nothing is installed on this
     # runner.
     - name: Setup Problem Matchers
       run: |
@@ -468,10 +466,9 @@ jobs:
     # The gate runs in the host image (`container` of its registry entry),
     # which holds emsdk at the release scripts/install_emsdk.sh pins (the
     # registry's self-test holds the two to one), CMake and Ninja (a shard
-    # reads what its tests need built from ninja's graph), and clang-format 19,
-    # which `sce-codegen` formats the C++ it generates with
-    # (docs/SCE_CODEGEN_DETERMINISM.md §9). The gate finds the SDK itself
-    # (`sce_gate_activate_emsdk` in scripts/gates/lib.sh), and the runner inside
+    # reads what its tests need built from ninja's graph). The gate finds
+    # the SDK itself (`sce_gate_activate_emsdk` in scripts/gates/lib.sh), and
+    # the runner inside
     # the image builds `sce-codegen` first, through its `codegen-build` gate.
     - name: Sign in to the gate images' registry
       uses: ./.github/actions/gate-image
