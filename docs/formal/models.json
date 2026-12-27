@@ -1198,6 +1198,12 @@
           "without": "MatchAtConfirmed"
         },
         {
+          "config": "BrowserPerson_without_match_at_confirmed_person.cfg",
+          "expect": "violates",
+          "invariant": "RightPerson",
+          "without": "MatchAtConfirmed"
+        },
+        {
           "config": "BrowserPerson_without_store_before_provider.cfg",
           "expect": "violates",
           "invariant": "ToldTrue",

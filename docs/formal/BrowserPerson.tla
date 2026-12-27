@@ -162,11 +162,12 @@ PProof(p) ==
 
 Mine(p, m) == p \in alive /\ m \in net /\ m.p = p /\ m.run = run[p]
 
-\* The confirmation, in one transaction: the incarnation is the store's, and the one before is over.
+\* The confirmation, in one transaction: the incarnation is the store's, for the person the trip came
+\* back with, and the one before is over.
 PConfirmed(p, m) ==
     /\ Mine(p, m) /\ m.kind = "ok" /\ sinc # m.inc
     /\ MatchAtConfirmed => trip[Row(p)].inc = m.inc
-    /\ sinc' = m.inc /\ sfor' = m.code.who /\ left' = FALSE
+    /\ sinc' = m.inc /\ sfor' = trip[Row(p)].code.who /\ left' = FALSE
     /\ view' = (IF DeleteOld THEN {} ELSE view) \cup {m.code.who}
     /\ status' = Let("handed")
     /\ trip' = [trip EXCEPT ![Row(p)] = NoTrip] /\ open' = 0
@@ -336,7 +337,8 @@ LiveSpec == Spec /\ Fair
 \* What is shown was made for who is there.
 RightReader == \A s \in seen : s[1] = s[2]
 
-\* The incarnation the store holds acts, at the server, for who came back for it.
+\* The incarnation the store holds acts, at the server, for who came back for it: whose code the trip held
+\* when it was confirmed.
 RightPerson == (sinc # 0 /\ member = sinc) => mcode.who = sfor
 
 \* A code the store keeps, and so every person it stands for, came of a trip from this browser.
