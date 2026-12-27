@@ -150,15 +150,19 @@ fn asked(needed: &Needed) -> io::Result<String> {
     if let Some(description) = needed.description {
         eprintln!("{description}");
     }
-    eprint!("{} ({}): ", needed.name, needed.form);
-    io::stderr().flush()?;
-    let hides = needed.is_secret && io::stdin().is_terminal();
-    let line = if hides {
-        let line = terminal::without_echo(read_line);
+    let answered = || {
+        eprint!("{} ({}): ", needed.name, needed.form);
+        io::stderr().flush()?;
+        read_line()
+    };
+    let line = if needed.is_secret && io::stdin().is_terminal() {
+        // It is asked for once nothing typed is shown, so that whoever answers at
+        // once is not seen to.
+        let line = terminal::without_echo(answered);
         eprintln!();
         line?
     } else {
-        read_line()?
+        answered()?
     };
     line.ok_or_else(|| {
         let why = format!("no value is given for {}", needed.name);
@@ -178,29 +182,120 @@ fn read_line() -> io::Result<Option<String>> {
 mod terminal {
     use std::io;
     use std::mem::MaybeUninit;
+    use std::ptr;
+    use std::sync::OnceLock;
+
+    use libc::{c_int, sigaction, sighandler_t, termios};
 
     /// What `read` reads, which the terminal of the standard input does not show as
-    /// it is typed.
+    /// it is typed. The terminal is put back on every way out of this: a panic, and
+    /// a signal that ends the program, which a person who presses Ctrl-C raises. A
+    /// program that is killed (`SIGKILL`) has no way out to put it back on.
     pub(super) fn without_echo<T>(read: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
-        let mut shown = MaybeUninit::<libc::termios>::uninit();
-        // SAFETY: `shown` is a place for one `termios`, which the call fills where it
-        // answers 0.
-        if unsafe { libc::tcgetattr(libc::STDIN_FILENO, shown.as_mut_ptr()) } != 0 {
-            return Err(io::Error::last_os_error());
-        }
-        // SAFETY: the call above answered 0.
-        let shown = unsafe { shown.assume_init() };
-        let mut hidden = shown;
-        hidden.c_lflag &= !libc::ECHO;
-        set(&hidden)?;
-        let read = read();
-        set(&shown)?;
-        read
+        let _hidden = Hidden::from_now()?;
+        read()
     }
 
-    fn set(how: &libc::termios) -> io::Result<()> {
+    /// The terminal as it was before this program changed it, where a signal finds
+    /// it: a handler is told of nothing but the signal.
+    static SHOWN: OnceLock<termios> = OnceLock::new();
+
+    /// The signals that ask a program to end, and end one that does not handle them.
+    const ENDING: [c_int; 4] = [libc::SIGHUP, libc::SIGINT, libc::SIGQUIT, libc::SIGTERM];
+
+    /// A terminal that does not show what is typed, for as long as this lives.
+    struct Hidden {
+        shown: termios,
+        /// What each signal did before.
+        before: Vec<(c_int, sigaction)>,
+    }
+
+    impl Hidden {
+        fn from_now() -> io::Result<Self> {
+            let mut shown = MaybeUninit::<termios>::uninit();
+            // SAFETY: `shown` is a place for one `termios`, which the call fills
+            // where it answers 0.
+            answered(unsafe { libc::tcgetattr(libc::STDIN_FILENO, shown.as_mut_ptr()) })?;
+            // SAFETY: the call above answered 0.
+            let shown = *SHOWN.get_or_init(|| unsafe { shown.assume_init() });
+            // From here on a return, too, is by way of its end.
+            let mut hidden = Hidden {
+                shown,
+                before: Vec::new(),
+            };
+            let put_back: extern "C" fn(c_int) = put_back;
+            for signal in ENDING {
+                hidden.on(signal, put_back as *const () as sighandler_t)?;
+            }
+            // Ctrl-Z does nothing while a secret is typed: a program that goes on
+            // after it would find the terminal as the shell left it.
+            hidden.on(libc::SIGTSTP, libc::SIG_IGN)?;
+            let mut silent = shown;
+            silent.c_lflag &= !libc::ECHO;
+            set(&silent)?;
+            Ok(hidden)
+        }
+
+        /// Has `signal` do `action`, once. One the program was started to ignore
+        /// stays ignored.
+        fn on(&mut self, signal: c_int, action: sighandler_t) -> io::Result<()> {
+            let mut before = MaybeUninit::<sigaction>::uninit();
+            // SAFETY: `before` is a place for one `sigaction`, which the call fills
+            // where it answers 0. It changes nothing.
+            answered(unsafe { sigaction(signal, ptr::null(), before.as_mut_ptr()) })?;
+            // SAFETY: the call above answered 0.
+            let before = unsafe { before.assume_init() };
+            if before.sa_sigaction == libc::SIG_IGN {
+                return Ok(());
+            }
+            // SAFETY: every member of a `sigaction` is a number, or an address that
+            // may be none.
+            let mut now = unsafe { MaybeUninit::<sigaction>::zeroed().assume_init() };
+            now.sa_sigaction = action;
+            now.sa_flags = libc::SA_RESETHAND;
+            // SAFETY: `now` is a whole `sigaction`, whose handler calls nothing that a
+            // handler may not. The mask is a member of it.
+            answered(unsafe { libc::sigemptyset(&mut now.sa_mask) })?;
+            // SAFETY: as above.
+            answered(unsafe { sigaction(signal, &now, ptr::null_mut()) })?;
+            self.before.push((signal, before));
+            Ok(())
+        }
+    }
+
+    impl Drop for Hidden {
+        fn drop(&mut self) {
+            // Nothing is left to try where the terminal does not take what it had.
+            let _ = set(&self.shown);
+            for (signal, before) in &self.before {
+                // SAFETY: `before` is what the system said the signal did.
+                unsafe { sigaction(*signal, before, ptr::null_mut()) };
+            }
+        }
+    }
+
+    /// Puts the terminal back and lets `signal` do what it does to a program that
+    /// does not handle it, so that a shell sees this one ended by it. The handler is
+    /// taken off as it is called (`SA_RESETHAND`), and the signal raised here comes
+    /// once it returns. Both calls are ones a handler may make.
+    extern "C" fn put_back(signal: c_int) {
+        if let Some(shown) = SHOWN.get() {
+            let _ = set(shown);
+        }
+        // SAFETY: the call takes a number.
+        unsafe { libc::raise(signal) };
+    }
+
+    /// Sets the terminal, once what is written is shown; what is typed and not read
+    /// is dropped, so no part of a secret is left for the next one who reads.
+    fn set(how: &termios) -> io::Result<()> {
         // SAFETY: `how` is a whole `termios`, which the call reads.
-        match unsafe { libc::tcsetattr(libc::STDIN_FILENO, libc::TCSAFLUSH, how) } {
+        answered(unsafe { libc::tcsetattr(libc::STDIN_FILENO, libc::TCSAFLUSH, how) })
+    }
+
+    /// The error of a call that did not answer 0.
+    fn answered(answer: c_int) -> io::Result<()> {
+        match answer {
             0 => Ok(()),
             _ => Err(io::Error::last_os_error()),
         }

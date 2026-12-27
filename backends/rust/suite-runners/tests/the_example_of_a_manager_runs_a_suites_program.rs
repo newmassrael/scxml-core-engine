@@ -176,6 +176,10 @@ fn an_adapter_that_does_not_come_back_is_killed() {
 /// A test case that crashes and leaves a child on the test link takes nothing from
 /// the next one, which opens the same link and passes (docs/adr/0247, D13). While
 /// the child had it, the link could not be opened.
+///
+/// The link is a port this test was given and lets go of, so for a moment it is
+/// nobody's, and another process of the machine may be given it. The run that opens
+/// it then ends with `test-link-unavailable`, and the manager is not at fault.
 #[test]
 fn a_test_case_that_crashes_leaves_its_link_to_the_next() {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a free port");

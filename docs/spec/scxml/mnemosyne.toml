@@ -348,7 +348,7 @@ scan_exclusions = [
     "sce-repository-tests/",
     "tests/",
     # The example of a test manager (`sce-example-test-manager`, ADR 0247), which knows of no
-    # statechart. Measured 2026-12-27 over its 10 Rust sources: not one carries a `§` citation, so
+    # statechart. Measured 2026-12-27 over its 11 Rust sources: not one carries a `§` citation, so
     # excluding them swallows no section from this gate.
     "examples/test_manager/",
     # The works folder (`sce-specs/`), which the workbench (a repository of its

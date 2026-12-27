@@ -7,8 +7,11 @@
 
 #![cfg(unix)]
 
+use std::io;
+use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::Command;
+use std::ptr;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
@@ -35,19 +38,25 @@ fn passes() -> String {
     path.to_str().expect("a path in text").to_string()
 }
 
+/// The program that is the shell script `script`, where `$frames` is the file of
+/// [`passes`].
+fn program(script: &str) -> Command {
+    let mut command = Command::new("sh");
+    command.args(["-c", script]).env("frames", passes());
+    command
+}
+
 /// What the manager concludes of the program that is the shell script `script`, and
-/// the frames it heard. In the script `$frames` is the file of [`passes`].
+/// the frames it heard.
 fn concludes(
     script: &str,
     asked: Asked,
     request: &Value,
     patience: Patience,
 ) -> (Conclusion, Vec<Value>) {
-    let mut command = Command::new("sh");
-    command.args(["-c", script]).env("frames", passes());
     let mut frames = Vec::new();
     let heard = &mut |frame: &Value| frames.push(frame.clone());
-    let conclusion = exchange(command, asked, request, patience, heard);
+    let conclusion = exchange(program(script), asked, request, patience, heard);
     (conclusion, frames)
 }
 
@@ -185,11 +194,38 @@ fn a_child_left_behind_holds_nobody_up() {
         grace: Duration::from_secs(2),
         ..PATIENT
     };
+    let mut command = program("cat \"$frames\"");
+    // SAFETY: `leave_the_group` calls only what a child of a fork may.
+    unsafe { command.pre_exec(leave_the_group) };
     let begins = Instant::now();
-    let conclusion = ran(
-        "setsid sh -c 'sleep 60' & sleep 1; cat \"$frames\"",
-        patience,
-    );
+    let request = json!({ "request": "run" });
+    let conclusion = exchange(command, Asked::Run, &request, patience, &mut |_| {});
     assert!(conclusion.passed(), "{conclusion:?}");
-    assert!(begins.elapsed() < Duration::from_secs(50));
+    let took = begins.elapsed();
+    // A child that was still of the group would have been ended at once, and this
+    // would have waited for nothing.
+    assert!(took >= patience.grace, "it held the output: {took:?}");
+    assert!(took < Duration::from_secs(50), "{took:?}");
+}
+
+/// Starts, from the process that is to be the program, a child that holds its output
+/// for a minute in a session and so a group of its own. No tool does it: a system
+/// need not have one (`setsid`), and the test would then hold nothing.
+fn leave_the_group() -> io::Result<()> {
+    // SAFETY: the calls are ones a child of a fork may make, and the texts end in the
+    // zero they are read up to. A call that fails leaves no child, which the test
+    // says.
+    unsafe {
+        match libc::fork() {
+            -1 => Err(io::Error::last_os_error()),
+            0 => {
+                if libc::setsid() != -1 {
+                    let name = c"sleep".as_ptr();
+                    libc::execlp(name, name, c"60".as_ptr(), ptr::null::<libc::c_char>());
+                }
+                libc::_exit(1)
+            }
+            _ => Ok(()),
+        }
+    }
 }
