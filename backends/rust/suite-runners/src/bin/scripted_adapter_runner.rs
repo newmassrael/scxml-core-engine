@@ -4,8 +4,9 @@
 //! The program of a generated suite linked with a system adapter
 //! (docs/adr/0247, D1), which does what a script says: what an exchange of the
 //! protocol `sce-test-run.v1` says its adapter does, or what a live link and a
-//! process of its own do to a run. The tests that start it are
-//! `tests/a_suites_program_holds_the_exchanges_of_a_test_manager.rs` and
+//! process of its own do to a run. What starts it is
+//! `tools/test-run/hold_exchanges.py`, for
+//! `tests/a_suites_program_holds_the_exchanges_of_a_test_manager.rs`, and
 //! `tests/the_example_of_a_manager_runs_a_suites_program.rs`.
 //!
 //! A command line has `--managed` alone, so the variable

@@ -87,6 +87,10 @@
         "docs/SCE_ACCEPTED_SUBSET.md",
         "schemas/**",
         "apis/**",
+        # The driver that holds the programs of the Rust test suites to the
+        # exchanges of a test manager (docs/adr/0247), which
+        # `a_suites_program_holds_the_exchanges_of_a_test_manager` runs.
+        "tools/test-run/hold_exchanges.py",
         # The authoring tools' schemas and the tests of theirs that
         # `wire_surface_stability` walks and reads each named test from.
         "tools/authoring/schema/**",
