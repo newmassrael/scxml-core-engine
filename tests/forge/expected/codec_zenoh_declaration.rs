@@ -1706,22 +1706,8 @@ impl<'a> CodecZenohDeclarationView<'a> {
                     CodecZenohUndeclKexprView::read_into_with(cursor, _b, _hook);
                 }
             }
-            2u8 => {
-                if !matches!(_out.body, CodecZenohDeclarationViewVariant::CodecZenohDeclSubscriber(_)) {
-                    _out.body = CodecZenohDeclarationViewVariant::CodecZenohDeclSubscriber(CodecZenohDeclSubscriberView::default());
-                }
-                if let CodecZenohDeclarationViewVariant::CodecZenohDeclSubscriber(_b) = &mut _out.body {
-                    CodecZenohDeclSubscriberView::read_into_with(cursor, _b, (header >> 5) & 0x1, _hook);
-                }
-            }
-            3u8 => {
-                if !matches!(_out.body, CodecZenohDeclarationViewVariant::CodecZenohUndeclSubscriber(_)) {
-                    _out.body = CodecZenohDeclarationViewVariant::CodecZenohUndeclSubscriber(CodecZenohUndeclSubscriberView::default());
-                }
-                if let CodecZenohDeclarationViewVariant::CodecZenohUndeclSubscriber(_b) = &mut _out.body {
-                    CodecZenohUndeclSubscriberView::read_into_with(cursor, _b, (header >> 7) & 0x1, _hook);
-                }
-            }
+            2u8 => _out.body = CodecZenohDeclarationViewVariant::CodecZenohDeclSubscriber(CodecZenohDeclSubscriberView::read_with(cursor, (header >> 5) & 0x1, _hook)),
+            3u8 => _out.body = CodecZenohDeclarationViewVariant::CodecZenohUndeclSubscriber(CodecZenohUndeclSubscriberView::read_with(cursor, (header >> 7) & 0x1, _hook)),
             4u8 => {
                 if !matches!(_out.body, CodecZenohDeclarationViewVariant::CodecZenohDeclQueryable(_)) {
                     _out.body = CodecZenohDeclarationViewVariant::CodecZenohDeclQueryable(CodecZenohDeclQueryableView::default());
@@ -1730,30 +1716,9 @@ impl<'a> CodecZenohDeclarationView<'a> {
                     CodecZenohDeclQueryableView::read_into_with(cursor, _b, (header >> 5) & 0x1, (header >> 7) & 0x1, _hook);
                 }
             }
-            5u8 => {
-                if !matches!(_out.body, CodecZenohDeclarationViewVariant::CodecZenohUndeclQueryable(_)) {
-                    _out.body = CodecZenohDeclarationViewVariant::CodecZenohUndeclQueryable(CodecZenohUndeclQueryableView::default());
-                }
-                if let CodecZenohDeclarationViewVariant::CodecZenohUndeclQueryable(_b) = &mut _out.body {
-                    CodecZenohUndeclQueryableView::read_into_with(cursor, _b, (header >> 7) & 0x1, _hook);
-                }
-            }
-            6u8 => {
-                if !matches!(_out.body, CodecZenohDeclarationViewVariant::CodecZenohDeclToken(_)) {
-                    _out.body = CodecZenohDeclarationViewVariant::CodecZenohDeclToken(CodecZenohDeclTokenView::default());
-                }
-                if let CodecZenohDeclarationViewVariant::CodecZenohDeclToken(_b) = &mut _out.body {
-                    CodecZenohDeclTokenView::read_into_with(cursor, _b, (header >> 5) & 0x1, _hook);
-                }
-            }
-            7u8 => {
-                if !matches!(_out.body, CodecZenohDeclarationViewVariant::CodecZenohUndeclToken(_)) {
-                    _out.body = CodecZenohDeclarationViewVariant::CodecZenohUndeclToken(CodecZenohUndeclTokenView::default());
-                }
-                if let CodecZenohDeclarationViewVariant::CodecZenohUndeclToken(_b) = &mut _out.body {
-                    CodecZenohUndeclTokenView::read_into_with(cursor, _b, (header >> 7) & 0x1, _hook);
-                }
-            }
+            5u8 => _out.body = CodecZenohDeclarationViewVariant::CodecZenohUndeclQueryable(CodecZenohUndeclQueryableView::read_with(cursor, (header >> 7) & 0x1, _hook)),
+            6u8 => _out.body = CodecZenohDeclarationViewVariant::CodecZenohDeclToken(CodecZenohDeclTokenView::read_with(cursor, (header >> 5) & 0x1, _hook)),
+            7u8 => _out.body = CodecZenohDeclarationViewVariant::CodecZenohUndeclToken(CodecZenohUndeclTokenView::read_with(cursor, (header >> 7) & 0x1, _hook)),
             26u8 => _out.body = CodecZenohDeclarationViewVariant::CodecZenohDeclFinal(CodecZenohDeclFinalView::read_with(cursor, _hook)),
             other => _out.body = CodecZenohDeclarationViewVariant::Default {
                 tag: CodecZenohDeclarationUnknownTag(other),

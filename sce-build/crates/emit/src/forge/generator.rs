@@ -14769,7 +14769,18 @@ fn rust_view_shared(
     own: crate::forge::body_reads::BodyReadForms,
 ) -> bool {
     let read_by_table = own.table && rust_table::why_not_a_table(m, imports).is_none();
-    if m.group_feature().is_some() || read_by_table || own.every {
+    !read_by_table && rust_view_has_mates(m, options, own)
+}
+
+/// Whether the view of `m` is one of a shape's that this build reads by one
+/// body wherever it prints them ([`rust_view_shared`]), `own` saying how the
+/// body reads of `m` are printed.
+fn rust_view_has_mates(
+    m: &CodecModel,
+    options: &crate::ForgeCompileOptions,
+    own: crate::forge::body_reads::BodyReadForms,
+) -> bool {
+    if m.group_feature().is_some() || own.every {
         return false;
     }
     let Some(group) = options.body_reads.view_shape_group(&m.name) else {
@@ -14777,6 +14788,33 @@ fn rust_view_shared(
     };
     let alike = |name: &str| rust_body_forms(name, options).prints_alike(own);
     rust_shares_with(group, options, alike, &m.name)
+}
+
+/// Whether this build reads the view of the codec imported as `alias` by its
+/// value read, which the place that holds such a body stores whole, with no
+/// default of it made there first (docs/adr/0227, amendments of 2026-12-18 and
+/// 2026-12-27): by what the codec is ([`rust_view::read_by_value`]), or by its
+/// set, where the views of its shape are read by one body and it keeps no
+/// entry of a chain. That body answers each field it read, and so does the
+/// table a build may read the codec by (docs/adr/0180, D4), so the read into
+/// place of such a view stores a value read whole however the build prints it.
+/// One that keeps an entry of a chain is read into its place, where the walk
+/// keeps the entry (docs/adr/0225, D4, amendment of 2026-12-26).
+fn rust_read_by_value(
+    imports: &[ImportContext],
+    alias: &str,
+    options: &crate::ForgeCompileOptions,
+) -> bool {
+    let by_its_set = |held: &CodecModel| {
+        !held.keeps_chain_entries()
+            && rust_view_has_mates(held, options, rust_body_forms(&held.name, options))
+    };
+    rust_view::read_by_value(imports, alias)
+        || imports
+            .iter()
+            .find(|i| i.alias == alias && i.kind == "codec")
+            .and_then(|i| i.codec_model.as_deref())
+            .is_some_and(by_its_set)
 }
 
 /// How this build prints the functions that read the body of the codec `codec`
@@ -16795,7 +16833,7 @@ fn render_codec(
                                         thread_arg: &embed_thread.decode_arg,
                                         fields: &m.fields,
                                         into: EmbedDecodeInto::ViewInPlace {
-                                            by_value: rust_view::read_by_value(imports, alias),
+                                            by_value: rust_read_by_value(imports, alias, options),
                                         },
                                         derived: &c11_derived_numbers,
                                         site,
@@ -18510,12 +18548,12 @@ fn render_codec(
                     // body's view, read with a hook its hook trait names
                     // (docs/adr/0171).
                     obj.insert("view_body_type".into(), format!("{body_type}View").into());
-                    // docs/adr/0227, amendment of 2026-12-18: a body whose view is
-                    // read by its value read is made the arm by that read, with no
-                    // default of it made first.
+                    // docs/adr/0227, amendments of 2026-12-18 and 2026-12-27: a
+                    // body whose view is read by its value read is made the arm by
+                    // that read, with no default of it made first.
                     obj.insert(
                         "view_body_by_value".into(),
-                        rust_view::read_by_value(imports, &held).into(),
+                        rust_read_by_value(imports, &held, options).into(),
                     );
                     obj.insert("view_hook".into(), rust_view::hook_path(arm_import).into());
                     obj.insert(
@@ -18692,7 +18730,7 @@ fn render_codec(
                     obj.insert("view_body_type".into(), format!("{body_type}View").into());
                     obj.insert(
                         "view_body_by_value".into(),
-                        rust_view::read_by_value(imports, &d.body_alias).into(),
+                        rust_read_by_value(imports, &d.body_alias, options).into(),
                     );
                     obj.insert(
                         "view_body_lifetime".into(),

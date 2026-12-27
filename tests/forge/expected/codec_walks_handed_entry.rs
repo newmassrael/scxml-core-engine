@@ -1240,14 +1240,7 @@ impl<'a> CodecWalksHandedEntryView<'a> {
         // can round-trip it back onto the wire.
         match (header >> 5) & 0x03 {
             0u8 => _out.body = CodecWalksHandedEntryViewVariant::CodecWalksUnit(CodecWalksUnitView::read_with(cursor, _hook)),
-            1u8 => {
-                if !matches!(_out.body, CodecWalksHandedEntryViewVariant::CodecWalksCount(_)) {
-                    _out.body = CodecWalksHandedEntryViewVariant::CodecWalksCount(CodecWalksCountView::default());
-                }
-                if let CodecWalksHandedEntryViewVariant::CodecWalksCount(_b) = &mut _out.body {
-                    CodecWalksCountView::read_into_with(cursor, _b, _hook);
-                }
-            }
+            1u8 => _out.body = CodecWalksHandedEntryViewVariant::CodecWalksCount(CodecWalksCountView::read_with(cursor, _hook)),
             2u8 => _out.body = CodecWalksHandedEntryViewVariant::CodecWalksRunHanded(CodecWalksRunHandedView::read_with(cursor, after_marker, _hook)),
             other => _out.body = CodecWalksHandedEntryViewVariant::Default {
                 tag: CodecWalksHandedEntryUnknownTag(other),

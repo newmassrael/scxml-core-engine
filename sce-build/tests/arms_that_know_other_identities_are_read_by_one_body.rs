@@ -535,8 +535,10 @@ const PRINTED: [Build; 2] = [
 /// of a shape, where `SetViewReads::count` asks a chain that hands its
 /// identities for an admission another chain states or for no body, where
 /// `SetViewReads::hands_the_keep_of` answers by each arm's own chain and not by
-/// the shape's, or where `generator.rs` prints the keep of a chain no arm keeps
-/// an entry of as a parameter.
+/// the shape's, where `generator.rs` prints the keep of a chain no arm keeps
+/// an entry of as a parameter, or where `rust_read_by_value` of `generator.rs`
+/// answers alike for an arm that keeps a body and one of its shape that does
+/// not.
 #[test]
 fn arms_that_know_other_identities_are_read_by_one_body() {
     let documents = documents(true);
@@ -621,7 +623,34 @@ fn arms_that_know_other_identities_are_read_by_one_body() {
                 "{name} keeps otherwise than its document says ({build}):\n{code}"
             );
         }
+        // An arm that keeps nothing is made of its shape's read whole; one that
+        // keeps a body is read where the declaration's view holds it, for the
+        // walk keeps the body there (docs/adr/0227, amendment of 2026-12-27).
+        let parent = flat(set.code(DECLARE));
+        for (name, _) in UNDECLARATIONS.into_iter().chain(DECLARATIONS) {
+            let keeps = names(&UNDECLARATIONS[1..]).contains(&name);
+            let view = format!("{}View", pascal(name));
+            assert_eq!(
+                (
+                    parent.contains(&format!("({view}::read_with(cursor, _hook)),")),
+                    parent.contains(&format!("({view}::default());")),
+                ),
+                (!keeps, keeps),
+                "the arm of {name} is not made as its shape's read answers it \
+                 ({build}):\n{parent}"
+            );
+        }
     }
+}
+
+/// The type a codec named `name` is generated as.
+fn pascal(name: &str) -> String {
+    name.split('_')
+        .map(|word| {
+            let (first, rest) = word.split_at(1);
+            first.to_ascii_uppercase() + rest
+        })
+        .collect()
 }
 
 /// The reads each lane shares among the arms of the set, counted: Rust prints

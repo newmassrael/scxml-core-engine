@@ -27,6 +27,8 @@
 - Amended 2026-12-26 (section "Amendment of 2026-12-26" below): the scan of a chain reads each entry into one place
   of its own and lends it from there; the header's "the entry of a walk" is now the entry a walk of a list yields, and
   no longer the one a scan reads. ADR 0171's `ListWalkWith` reads into a place where it answered a value.
+- Amended 2026-12-27 (section "Amendment of 2026-12-27" below): a body whose view its set reads by the one body of its
+  shape, and that keeps no entry of a chain, is made where it stands of that read, with no default of it made first.
 - Related: ADR 0049 (a decoded codec is a view over its wire bytes), ADR 0081 (a codec is planned once and each
   backend prints the plan), ADR 0130 (a view's chain hook), ADR 0137 (a body read is placed by its sites), ADR 0140
   (hotness is a property of a site; forms held in place), ADR 0195 (a view no read of which reaches a chain is read by
@@ -319,7 +321,7 @@ reads a struct in place and an enum as a value.
   the body what the body's generation reads its view by. A view its set reads by its value read only for a fact of
   the set (a table, docs/adr/0180, D4; a body shared with views read alike, docs/adr/0225, D4) is read as before, its
   arm made holding its default and its read into place, a store of its value read, called: sound, and no larger than
-  it was.
+  it was. (Amended 2026-12-27 for a body shared with views read alike: section "Amendment of 2026-12-27" below.)
 - **A body read in place keeps the default on an arm change**, as the amendment of 2026-12-13 decided, for the reasons
   above. The declare bodies the consumer measured are such bodies: each embeds a wire expression, which makes its view
   read in place.
@@ -479,3 +481,47 @@ Refused:
   value its form builds.
 - That the compiler keeps no copy is no test's to say: the size budget of the codec frame probe
   (`scripts/codec_frame_probe.sh`) moves with one.
+
+## Amendment of 2026-12-27: an arm its shape's one body reads is made of that read, with no default made first
+
+### Context
+
+The amendment of 2026-12-18 left a view its set reads by value for a fact of the set as it was: the place that holds it
+makes its default first and calls its read into place, "sound, and no larger than it was". Its read into place stores a
+value read whole over that default, so the default is looked at by nothing. Since docs/adr/0225, D4, amendments of
+2026-12-20 and 2026-12-26, the arms of a dispatcher that are one shape are such views, whatever the build makes of them
+and whatever identities each knows; of the nine arms of a declaration, seven are, and four of those keep no entry.
+
+A downstream consumer's image with no heap grew by 1,056 bytes from one base to another, and one of three causes was
+this one. On an image of the same form (docs/adr/0225, D4, amendment of 2026-12-27) three arms' defaults and the tests
+of the arm before them were 154 to 167 bytes of the dispatcher's read.
+
+### Decision
+
+- **A body its shape's one body reads is made where it stands of that read**, as the amendment of 2026-12-18 decided for
+  a body of a value read by its model: an arm `_out.body = V::Arm(BodyView::read_with(cursor, .., _hook))`, the default
+  arm with its tag beside the body, a gated body `_out.x.set(BodyView::read_with(cursor, .., _hook))`. The one body
+  answers every field of the view, so no field is left to a default.
+- **One that keeps an entry of a chain is read where its place stands**, as before: the walk keeps the entry in the
+  view's own field (amendment of 2026-12-22), and a value read would move it once more.
+- **It is a fact of the build, so the build is asked** (`rust_read_by_value` of `generator.rs`): whether the set prints
+  another view of the shape alike. `CodecModel::view_is_read_by_value` stays the answer of the model alone, and a body
+  the walk of a chain keeps is stored by that answer, as before: no document of the tree keeps a body whose codec is one
+  of a shape.
+- A codec read by its own body, alone in its shape, in its set or by a document generated alone, prints as before.
+
+### Consequences
+
+- What each read accepts, its refusals and their order are unchanged. A destination that holds the arm already has its
+  body stored whole, as its read into place stored it.
+- Every committed tree and every golden of generated Rust views whose dispatcher, or whose view with a gated body, holds
+  a body of a shape is generated again.
+
+### How the result is held
+
+- `sce-build/tests/a_set_reads_the_arms_of_one_shape_by_one_body.rs`: an arm and a gated body of a shape are made of
+  the one read, one of a shape of its own by its read into place, and each of them by its read into place where every
+  document is generated alone (`a_place_that_holds_a_body_of_a_shape_is_made_of_its_one_read`); an arm that keeps an
+  entry is read where it stands in every build (`the_arms_of_one_shape_share_one_body_in_every_build`).
+- `sce-build/tests/arms_that_know_other_identities_are_read_by_one_body.rs`: of four arms of one shape the three that
+  keep a body are read where they stand and the fourth is made of the read; every arm's frames are read as before.

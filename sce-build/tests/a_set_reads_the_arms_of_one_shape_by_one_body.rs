@@ -28,7 +28,9 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use common::shared_set::{compile_alone, flat, generated_with, rustc_present, GeneratedSet};
+use common::shared_set::{
+    compile_alone, flat, generated, generated_with, rustc_present, GeneratedSet,
+};
 use sce_build::forge::body_reads::{BodyReadSites, ColdCodecs, InlineDecode};
 use sce_build::ForgeCompileOptions;
 
@@ -374,6 +376,117 @@ fn the_declaration_set_compiles_with_its_arms_read_by_one_body() {
     }
 }
 
+/// A codec that holds two declarations of the tree where it stands, each where a
+/// flag of its header says: a token's, one of a shape the set reads by one body,
+/// and a queryable's, of a shape of its own.
+const HOLDER: &str = "codec_arm_holder";
+
+/// The document of [`HOLDER`].
+fn holder() -> (String, String) {
+    (
+        HOLDER.to_string(),
+        format!(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="{HOLDER}">
+  <sce:import src="codec_zenoh_decl_token.scxml" kind="codec" as="codec_zenoh_decl_token">
+    <sce:flag-bind input="N" source="header.N"/>
+  </sce:import>
+  <sce:import src="codec_zenoh_decl_queryable.scxml" kind="codec" as="codec_zenoh_decl_queryable">
+    <sce:flag-bind input="N" source="header.M"/>
+    <sce:flag-bind input="Z" source="header.Z"/>
+  </sce:import>
+  <datamodel>
+    <sce:flags id="header" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="T" bit="0"/>
+      <sce:flag name="Q" bit="1"/>
+      <sce:flag name="N" bit="5"/>
+      <sce:flag name="M" bit="6"/>
+      <sce:flag name="Z" bit="7"/>
+    </sce:flags>
+    <sce:embed id="token" type="codec_zenoh_decl_token" sce:byte="1" sce:present-if="header.T"/>
+    <sce:embed id="queryable" type="codec_zenoh_decl_queryable" sce:byte="2"
+               sce:present-if="header.Q"/>
+  </datamodel>
+</scxml>"#
+        ),
+    )
+}
+
+/// A place that holds a body of a shape its set reads by one body, and that
+/// keeps no entry of a chain, is made of that read once: an arm with no default
+/// of its body made first, whatever arm the place held, and a gated body made
+/// present holding it, since the one body answers every field of the view
+/// (docs/adr/0227, amendment of 2026-12-27). A body of a shape of its own is
+/// read into its place as before, and so is every one of them where each
+/// document is generated alone, whose views their own bodies read into place.
+///
+/// Turns red where `rust_read_by_value` of `generator.rs` answers by the codec's
+/// model alone (`rust_view::read_by_value`), so an arm of a shape is made
+/// holding a default its read overwrites whole, or where it answers for a codec
+/// no other of the set is read with.
+#[test]
+fn a_place_that_holds_a_body_of_a_shape_is_made_of_its_one_read() {
+    let documents: Vec<(String, String)> = DECLARATION_SET
+        .iter()
+        .copied()
+        .map(fixture)
+        .chain(std::iter::once(holder()))
+        .collect();
+    let shaped = [
+        "DeclSubscriber",
+        "DeclToken",
+        "UndeclSubscriber",
+        "UndeclQueryable",
+        "UndeclToken",
+    ];
+    let alone = ["DeclKexpr", "UndeclKexpr", "DeclQueryable"];
+    for as_a_set in [true, false] {
+        let dir = tempfile::tempdir().expect("a scratch folder");
+        let set = generated(dir.path(), &documents, as_a_set);
+        let parent = flat(set.code("codec_zenoh_declaration"));
+        for name in shaped.into_iter().chain(alone) {
+            let whole = format!(
+                "=> _out.body = CodecZenohDeclarationViewVariant::CodecZenoh{name}(\
+                 CodecZenoh{name}View::read_with(cursor,"
+            );
+            let first = format!(
+                "_out.body = CodecZenohDeclarationViewVariant::CodecZenoh{name}(\
+                 CodecZenoh{name}View::default());"
+            );
+            let by_value = as_a_set && shaped.contains(&name);
+            assert_eq!(
+                (parent.contains(&whole), parent.contains(&first)),
+                (by_value, !by_value),
+                "the arm of CodecZenoh{name} is not made as its read answers it \
+                 (as a set: {as_a_set}):\n{parent}"
+            );
+        }
+        let held = flat(set.code(HOLDER));
+        assert_eq!(
+            (
+                held.contains("_out.token.set(CodecZenohDeclTokenView::read_with(cursor,"),
+                held.contains("_out.token.get_or_insert_with(CodecZenohDeclTokenView::default)"),
+            ),
+            (as_a_set, !as_a_set),
+            "the gated body of a shape is not made present as its read answers it \
+             (as a set: {as_a_set}):\n{held}"
+        );
+        assert!(
+            held.contains(
+                "_out.queryable.get_or_insert_with(CodecZenohDeclQueryableView::default)"
+            ),
+            "the gated body of a shape of its own is not read where it stands \
+             (as a set: {as_a_set}):\n{held}"
+        );
+        if as_a_set && rustc_present() {
+            let names: Vec<&str> = documents.iter().map(|(name, _)| name.as_str()).collect();
+            if let Err(refusal) = compile_alone(&dir.path().join("build"), &set, &names) {
+                panic!("the set does not compile:\n{refusal}");
+            }
+        }
+    }
+}
+
 /// The call of the extension entry's one walk, which a body that scans a chain
 /// of it by the rule of its site makes.
 const SCANS_BY_THE_ONE_WALK: &str =
@@ -456,6 +569,22 @@ fn the_arms_of_one_shape_share_one_body_in_every_build() {
             assert!(
                 !holds_its_chains_loop(&code),
                 "{name} holds the loop of its chain ({build}):\n{code}"
+            );
+        }
+        // Each arm keeps an entry in its own place, so the dispatcher reads it
+        // there and never as a value (docs/adr/0227, amendment of 2026-12-22).
+        let parent = flat(set.code(DISPATCHER));
+        for arm in [
+            "UndeclSubscriber",
+            "UndeclQueryable",
+            "UndeclToken",
+            "UndeclKexpr",
+        ] {
+            assert!(
+                parent.contains(&format!("CodecArm{arm}View::read_into_with(cursor, _b,"))
+                    && !parent.contains(&format!("CodecArm{arm}View::read_with(cursor,")),
+                "the arm of CodecArm{arm}, which keeps an entry, is not read where it stands \
+                 ({build}):\n{parent}"
             );
         }
         let narrow = flat(set.code("codec_arm_undecl_kexpr"));

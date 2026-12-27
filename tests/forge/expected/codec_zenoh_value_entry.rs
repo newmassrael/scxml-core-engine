@@ -1238,14 +1238,7 @@ impl<'a> CodecZenohValueEntryView<'a> {
         // can round-trip it back onto the wire.
         match (header >> 5) & 0x03 {
             0u8 => _out.body = CodecZenohValueEntryViewVariant::CodecZenohExtUnit(CodecZenohExtUnitView::read_with(cursor, _hook)),
-            1u8 => {
-                if !matches!(_out.body, CodecZenohValueEntryViewVariant::CodecZenohExtZint(_)) {
-                    _out.body = CodecZenohValueEntryViewVariant::CodecZenohExtZint(CodecZenohExtZintView::default());
-                }
-                if let CodecZenohValueEntryViewVariant::CodecZenohExtZint(_b) = &mut _out.body {
-                    CodecZenohExtZintView::read_into_with(cursor, _b, _hook);
-                }
-            }
+            1u8 => _out.body = CodecZenohValueEntryViewVariant::CodecZenohExtZint(CodecZenohExtZintView::read_with(cursor, _hook)),
             2u8 => _out.body = CodecZenohValueEntryViewVariant::CodecZenohValueZbuf(CodecZenohValueZbufView::read_with(cursor, after_shm, _hook)),
             other => _out.body = CodecZenohValueEntryViewVariant::Default {
                 tag: CodecZenohValueEntryUnknownTag(other),

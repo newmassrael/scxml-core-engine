@@ -6249,8 +6249,10 @@ impl CodecModel {
     /// codec that is its own view), from its model alone. A view that rule
     /// reads by its value read only for a fact of its set, a table or a body
     /// shared with views read alike (docs/adr/0180, D4; docs/adr/0225, D4), is
-    /// answered `false` here: such a body is read into its place, which is
-    /// sound for every view.
+    /// answered `false` here, since the model says nothing of its set: a build
+    /// that knows the set asks it as well (`rust_read_by_value` of
+    /// `generator.rs`; docs/adr/0227, amendment of 2026-12-27), and a body read
+    /// into its place without that answer is read soundly, as every view is.
     pub fn view_is_read_by_value(&self) -> bool {
         if self.has_own_view() {
             self.variant.is_none()

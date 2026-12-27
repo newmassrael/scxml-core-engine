@@ -1221,22 +1221,8 @@ impl<'a> CodecZenohExtEntryView<'a> {
         // can round-trip it back onto the wire.
         match (header >> 5) & 0x03 {
             0u8 => _out.body = CodecZenohExtEntryViewVariant::CodecZenohExtUnit(CodecZenohExtUnitView::read_with(cursor, _hook)),
-            1u8 => {
-                if !matches!(_out.body, CodecZenohExtEntryViewVariant::CodecZenohExtZint(_)) {
-                    _out.body = CodecZenohExtEntryViewVariant::CodecZenohExtZint(CodecZenohExtZintView::default());
-                }
-                if let CodecZenohExtEntryViewVariant::CodecZenohExtZint(_b) = &mut _out.body {
-                    CodecZenohExtZintView::read_into_with(cursor, _b, _hook);
-                }
-            }
-            2u8 => {
-                if !matches!(_out.body, CodecZenohExtEntryViewVariant::CodecZenohExtZbuf(_)) {
-                    _out.body = CodecZenohExtEntryViewVariant::CodecZenohExtZbuf(CodecZenohExtZbufView::default());
-                }
-                if let CodecZenohExtEntryViewVariant::CodecZenohExtZbuf(_b) = &mut _out.body {
-                    CodecZenohExtZbufView::read_into_with(cursor, _b, _hook);
-                }
-            }
+            1u8 => _out.body = CodecZenohExtEntryViewVariant::CodecZenohExtZint(CodecZenohExtZintView::read_with(cursor, _hook)),
+            2u8 => _out.body = CodecZenohExtEntryViewVariant::CodecZenohExtZbuf(CodecZenohExtZbufView::read_with(cursor, _hook)),
             other => _out.body = CodecZenohExtEntryViewVariant::Default {
                 tag: CodecZenohExtEntryUnknownTag(other),
                 body: CodecZenohExtUnitView::read_with(cursor, _hook),

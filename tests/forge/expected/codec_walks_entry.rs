@@ -1221,22 +1221,8 @@ impl<'a> CodecWalksEntryView<'a> {
         // can round-trip it back onto the wire.
         match (header >> 5) & 0x03 {
             0u8 => _out.body = CodecWalksEntryViewVariant::CodecWalksUnit(CodecWalksUnitView::read_with(cursor, _hook)),
-            1u8 => {
-                if !matches!(_out.body, CodecWalksEntryViewVariant::CodecWalksCount(_)) {
-                    _out.body = CodecWalksEntryViewVariant::CodecWalksCount(CodecWalksCountView::default());
-                }
-                if let CodecWalksEntryViewVariant::CodecWalksCount(_b) = &mut _out.body {
-                    CodecWalksCountView::read_into_with(cursor, _b, _hook);
-                }
-            }
-            2u8 => {
-                if !matches!(_out.body, CodecWalksEntryViewVariant::CodecWalksRun(_)) {
-                    _out.body = CodecWalksEntryViewVariant::CodecWalksRun(CodecWalksRunView::default());
-                }
-                if let CodecWalksEntryViewVariant::CodecWalksRun(_b) = &mut _out.body {
-                    CodecWalksRunView::read_into_with(cursor, _b, _hook);
-                }
-            }
+            1u8 => _out.body = CodecWalksEntryViewVariant::CodecWalksCount(CodecWalksCountView::read_with(cursor, _hook)),
+            2u8 => _out.body = CodecWalksEntryViewVariant::CodecWalksRun(CodecWalksRunView::read_with(cursor, _hook)),
             other => _out.body = CodecWalksEntryViewVariant::Default {
                 tag: CodecWalksEntryUnknownTag(other),
                 body: CodecWalksUnitView::read_with(cursor, _hook),
