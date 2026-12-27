@@ -357,6 +357,11 @@ struct ModuleParameter {
     /// Its default, in the canonical form of its type; none where whoever runs a
     /// test case that reads it gives it one.
     std::optional<SCE::Saved::JsonValue> defaultValue;
+    /// What it is, for whoever fills it in; none where its document does not say.
+    std::optional<std::string> description = std::nullopt;
+    /// Whether a value of it is a secret, which whoever asks for one neither shows
+    /// nor keeps in the clear (docs/adr/0247, D4 and D12).
+    bool secret = false;
 
     /// What a run hands the components that read the parameter, as they read it:
     /// the value given where @p given has one, and the default where it has none;

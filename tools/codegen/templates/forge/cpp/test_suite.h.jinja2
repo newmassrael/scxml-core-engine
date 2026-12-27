@@ -29,18 +29,22 @@
 namespace SCE::Generated::{{ namespace }} {
 
 /// The test suite `{{ suite_name }}` (docs/SCE_TEST_PROFILE.md §11.8) as the runner reads it
-/// (`SCE::Test::runSuite`): the features its test cases are selected by, each with what it
-/// requires; its module parameters, each with the type a value of it is judged by and its
-/// default, in the canonical form of that type; and each `<sce:execute>` in run order, with its
-/// test case, its guard and the selection that runs it in a world of the features.
+/// (`SCE::Test::runSuite`): its version, and the digest of the documents this unit is generated
+/// from (docs/adr/0247, D3); the features its test cases are selected by, each with what it
+/// requires; its module parameters, each with the type a value of it is judged by, its default,
+/// in the canonical form of that type, what its document says of it and whether it is a secret;
+/// and each `<sce:execute>` in run order, with its test case, its guard and the selection that
+/// runs it in a world of the features.
 inline ::SCE::Test::Suite suite() {
     ::SCE::Test::Suite suite;
     suite.name = {{ name_literal }};
+    suite.version = {{ version }};
+    suite.sourceHash = {{ source_hash }};
 {% for feature in features %}
     suite.features.push_back(::SCE::Test::Feature{ {{- feature.name }}, ::std::vector<::std::string>{ {{- feature.required -}} }});
 {% endfor %}
 {% for parameter in parameters %}
-    suite.moduleParameters.push_back(::SCE::Test::ModuleParameter{ {{- parameter.id }}, {{ parameter.reader }}, {% if parameter.value is none %}::std::nullopt{% else %}{{ parameter.value }}{% endif -%} });
+    suite.moduleParameters.push_back(::SCE::Test::ModuleParameter{ {{- parameter.id }}, {{ parameter.reader }}, {% if parameter.value is none %}::std::nullopt{% else %}{{ parameter.value }}{% endif %}, {{ parameter.description }}, {{ parameter.secret -}} });
 {% endfor %}
 {% for execute in executes %}
     suite.executes.push_back(::SCE::Test::Execute{ {{- execute.test_case }}, {{ execute.guard }}, {{ execute.selection -}} });

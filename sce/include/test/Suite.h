@@ -80,6 +80,9 @@ struct TestCase {
     /// is read with (runSuiteWithTraces()): which records each system port
     /// takes, and each record's value from its canonical form.
     InputReader inputs = noInputs;
+    /// What it is to show, for whoever chooses it; none where its document does not
+    /// say.
+    std::optional<std::string> description = std::nullopt;
 
     /// The ids of the module parameters a run of it needs a value of, each once,
     /// by name: those its components read, and those the maps of its configuration
@@ -131,10 +134,18 @@ struct Execute {
 
 /**
  * @brief A `test-suite` (§11.8): the features its test cases are selected by,
- *        its module parameters, and its test cases in run order
+ *        its module parameters, and its test cases in run order; and what tells
+ *        it from another of its name
  */
 struct Suite {
     std::string name;
+    /// The version its author gave it; none where its document gives none.
+    std::optional<std::string> version;
+    /// The digest of the documents its unit was generated from (docs/adr/0094), in
+    /// lower-case hex, which tells two suites of one version and two contents
+    /// apart; none where the tables are no generator's, or the generator was given
+    /// no digest.
+    std::optional<std::string> sourceHash;
     /// The features of its feature model, in the model's order; none where it
     /// imports no model.
     std::vector<Feature> features;

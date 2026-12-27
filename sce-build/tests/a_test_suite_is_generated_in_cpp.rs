@@ -293,7 +293,8 @@ fn a_test_case_names_its_configurations_tables() {
         "::SCE::Generated::AskingConfiguration::configuration()",
         "&::SCE::Generated::AskingConfiguration::machine",
         "::SCE::Generated::AskingConfiguration::moduleParameters()",
-        "&::SCE::Generated::AskingConfiguration::input};",
+        "&::SCE::Generated::AskingConfiguration::input,",
+        "::std::nullopt};",
     ] {
         assert!(case.contains(needle), "answers_the_job holds `{needle}`");
     }
@@ -310,11 +311,23 @@ fn feature(name: &str, requires: &str) -> String {
 
 /// The entry of the module parameter `id` in a suite's table: its type
 /// `parameter_type`, of the runtime's `ParameterType`, and its default, the
-/// expression of an optional.
+/// expression of an optional; its document says nothing of it.
 fn parameter(id: &str, parameter_type: &str, default: &str) -> String {
+    parameter_saying(id, parameter_type, default, "::std::nullopt", false)
+}
+
+/// [`parameter`], whose document says of it what `description` holds, the
+/// expression of an optional, and whether it is a `secret`.
+fn parameter_saying(
+    id: &str,
+    parameter_type: &str,
+    default: &str,
+    description: &str,
+    secret: bool,
+) -> String {
     format!(
         "suite.moduleParameters.push_back(::SCE::Test::ModuleParameter{{\"{id}\", \
-         ::SCE::Test::ParameterType::{parameter_type}, {default}}});"
+         ::SCE::Test::ParameterType::{parameter_type}, {default}, {description}, {secret}}});"
     )
 }
 
@@ -395,6 +408,57 @@ fn a_suite_holds_its_cases_in_order_with_guards_and_selections() {
     }
 }
 
+/// docs/adr/0247, D3 and D12: what a test manager tells a person of a suite is
+/// in its tables: the version its author gave it, the digest of the documents
+/// its unit is generated from, where the run of the generator has one, what
+/// each module parameter is and whether it is a secret, and what a test case is
+/// to show. What a document does not say is none, and no empty text.
+#[test]
+fn a_suite_says_what_its_documents_tell_a_person() {
+    let bench = runtime_dir().with_file_name("bench");
+    let digest = "5e".repeat(32);
+    let options = ForgeCompileOptions {
+        source_hash: Some(digest.clone()),
+        ..options()
+    };
+    let path = bench.join("bench_suite.scxml");
+    let output = sce_build::compile_forge_file(&path, Language::Cpp, &[], &options)
+        .unwrap_or_else(|e| panic!("bench_suite generates on C++: {e:?}"));
+    let suite = &output.files[0].1;
+    for needle in [
+        "suite.version = \"1.2.0\";".to_string(),
+        format!("suite.sourceHash = \"{digest}\";"),
+        parameter_saying(
+            "access_key",
+            "Bytes{16u}",
+            "::std::nullopt",
+            "\"The key the device was given.\"",
+            true,
+        ),
+        parameter_saying(
+            "answer_limit_ms",
+            "Integer::Uint32",
+            &written("integer", "uint32_t{500}"),
+            "\"The longest an answer may take, in milliseconds.\"",
+            false,
+        ),
+    ] {
+        at(suite, &needle);
+    }
+    let unversioned = header("runtime_suite");
+    for needle in [
+        "suite.version = ::std::nullopt;",
+        "suite.sourceHash = ::std::nullopt;",
+    ] {
+        at(&unversioned, needle);
+    }
+    at(
+        &header_at(&bench.join("answers_in_time.scxml")),
+        "\"The device answers a request within the limit while it stays in the mode it is \
+         expected in.\"};",
+    );
+}
+
 /// §11.8, §12.2, §12.5: each module parameter has its type, by which the runtime
 /// judges every value of it, an enum with the names of its variants in the
 /// order its document declares them; and its default in the canonical form of
@@ -470,9 +534,15 @@ fn a_module_parameter_with_no_default_has_none_in_the_table() {
     let files = generate(&path).unwrap_or_else(|e| panic!("the suite generates on C++: {e:?}"));
     let text = &files[0].1;
     for needle in [
-        parameter("job", "Integer::Uint32", "::std::nullopt"),
+        parameter_saying(
+            "job",
+            "Integer::Uint32",
+            "::std::nullopt",
+            "\"The job the device is asked for.\"",
+            false,
+        ),
         parameter("run_label", "Text{8u}", &written("text", "\"nightly\"")),
-        parameter("key", "Bytes{2u}", "::std::nullopt"),
+        parameter_saying("key", "Bytes{2u}", "::std::nullopt", "::std::nullopt", true),
     ] {
         assert!(
             text.contains(&needle),

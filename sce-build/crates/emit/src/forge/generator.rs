@@ -1476,7 +1476,9 @@ pub fn generate_cpp_with_imports_and_externs(
             cpp_test_tables::render_test_configuration_cpp(&env, m, imports)?
         }
         ForgeDocument::TestCase(m) => cpp_test_tables::render_test_case_cpp(&env, m, imports)?,
-        ForgeDocument::TestSuite(m) => cpp_test_tables::render_test_suite_cpp(&env, m, imports)?,
+        ForgeDocument::TestSuite(m) => {
+            cpp_test_tables::render_test_suite_cpp(&env, m, imports, options)?
+        }
     };
 
     let filename = format!("{}.h", filters::to_snake_case(doc.name().to_string()));
