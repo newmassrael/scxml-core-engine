@@ -38,19 +38,11 @@
 // the decision is made in the runner's own loop and a parser test would only
 // show that the words are spelled right.
 
-use std::fs;
-use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use sce_gen_toolchain::toolchain;
-use tempfile::{tempdir, TempDir};
-
-fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("the package has a parent directory")
-        .to_path_buf()
-}
+use sce_repository_tests::mutation_probe::{account_after, verdict_of, Probe};
+use sce_repository_tests::repository::root;
 
 // ── The sentence ───────────────────────────────────────────────────
 
@@ -61,7 +53,7 @@ fn exit_account(status: u32) -> String {
         .arg(format!(
             "source scripts/lib/mutation_failures.sh; mutation_exit_account {status}"
         ))
-        .current_dir(repo_root())
+        .current_dir(root())
         .output()
         .expect("run the helper");
     assert!(
@@ -102,102 +94,33 @@ const ORACLE: &str = "#[test]\n\
      #[test]\n\
      fn a_second_test_so_the_header_counts_two() {}\n";
 
-/// A probe crate under a gitignored path, since `scripts/mutate` derives its
-/// root from `git rev-parse --show-toplevel` and the casefile names paths
-/// relative to it. Outside the workspace (`[workspace]` in its own manifest),
-/// so cargo builds it on its own and the repository's lockfile never sees it.
-struct Probe {
-    root: PathBuf,
-    rel: String,
-    casefile: PathBuf,
-    _ledger: TempDir,
-}
-
-impl Drop for Probe {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.root);
-    }
-}
-
+/// The probe `name`, whose subject is `lib`.
 fn probe(name: &str, lib: &str) -> Probe {
-    let rel = format!("tmp/dies-{name}");
-    let root = repo_root().join(&rel);
-    let _ = fs::remove_dir_all(&root);
-    fs::create_dir_all(root.join("src")).expect("create src");
-    fs::create_dir_all(root.join("tests")).expect("create tests");
-    fs::write(root.join("Cargo.toml"), MANIFEST).expect("write the manifest");
-    fs::write(root.join("src/lib.rs"), lib).expect("write the subject");
-    fs::write(root.join("tests/oracle.rs"), ORACLE).expect("write the oracle");
-
-    Probe {
-        casefile: root.join("probe.cases"),
-        root,
-        rel,
-        _ledger: tempdir().expect("temp ledger"),
-    }
+    Probe::new(
+        &format!("dies-{name}"),
+        &[
+            ("Cargo.toml", MANIFEST),
+            ("src/lib.rs", lib),
+            ("tests/oracle.rs", ORACLE),
+        ],
+    )
 }
 
-impl Probe {
-    /// The casefile: the selector, then one case per `(label, body)`, each of
-    /// which replaces the `1` in `value()` with `body`. The body is the text
-    /// of a Python string literal, so a newline in it is written `\n` and a
-    /// quote `\"`, as two characters each.
-    fn write_cases(&self, cases: &[(&str, &str)]) {
-        let mut casefile = format!(
-            "mutation_tests --manifest-path {rel}/Cargo.toml --test oracle\n\
-             mutation_targets {rel}/src/lib.rs\n\
-             mutation_oracles {rel}/tests/oracle.rs\n\n",
-            rel = self.rel
-        );
-        for (label, body) in cases {
-            casefile.push_str(&format!(
-                "mutation_case \"{label}\" <<'PY'\n\
-                 edit(\"{rel}/src/lib.rs\", \"    1\\n}}\", \"{body}\\n}}\")\n\
-                 PY\n\n",
-                rel = self.rel
-            ));
-        }
-        fs::write(&self.casefile, casefile).expect("write the casefile");
+/// The casefile: one case per `(label, body)`, each of which replaces the `1` in
+/// `value()` with `body`.
+fn casefile(probe: &Probe, cases: &[(&str, &str)]) -> String {
+    let mut casefile = format!(
+        "mutation_tests --manifest-path {} --test oracle\n\
+         mutation_targets {}\n\
+         mutation_oracles {}\n\n",
+        probe.path("Cargo.toml"),
+        probe.path("src/lib.rs"),
+        probe.path("tests/oracle.rs"),
+    );
+    for (label, body) in cases {
+        casefile.push_str(&probe.case(label, "src/lib.rs", "    1\n}", &format!("{body}\n}}")));
     }
-
-    /// Run the round; stdout and stderr together, in the order they arrived.
-    ///
-    /// `SCE_MUTATION_LEDGER_DIR` keeps the round out of the real corpus.
-    fn round(&self) -> String {
-        let out = Command::new(repo_root().join("scripts/mutate"))
-            .arg(&self.casefile)
-            .current_dir(repo_root())
-            .env("SCE_MUTATION_LEDGER_DIR", self._ledger.path())
-            .output()
-            .expect("run scripts/mutate");
-        format!(
-            "{}{}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
-        )
-    }
-}
-
-/// The verdict line of the case named `label`, which starts with its verdict.
-fn verdict_of<'a>(round: &'a str, label: &str) -> &'a str {
-    round
-        .lines()
-        .find(|line| line.contains(label) && !line.trim_start().starts_with("red:"))
-        .unwrap_or_else(|| panic!("the round printed no verdict for {label:?}:\n{round}"))
-        .trim_start()
-}
-
-/// The round's account of the lines that follow a verdict, up to the next one.
-fn account_after(round: &str, label: &str) -> String {
-    let mut lines = round.lines().skip_while(|line| !line.contains(label));
-    let _ = lines.next();
-    lines
-        .take_while(|line| {
-            let word = line.split_whitespace().next().unwrap_or("");
-            !matches!(word, "CAUGHT" | "SURVIVED" | "INCONCLUSIVE")
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+    casefile
 }
 
 #[test]
@@ -211,17 +134,17 @@ fn a_mutant_that_kills_the_test_binary_is_caught_unless_something_outside_did() 
     let killed = "the subject is killed from outside";
 
     let p = probe("round", LIB);
-    p.write_cases(&[
+    let round = p.round(&casefile(
+        &p,
+        &[
         (aborts, "    std::process::abort()"),
         (exits, "    std::process::exit(3)"),
         (
             killed,
-            "    let pid = std::process::id().to_string();\\n    \
-             std::process::Command::new(\\\"kill\\\").args([\\\"-KILL\\\", pid.as_str()]).status().unwrap();\\n    1",
+            "    let pid = std::process::id().to_string();\n    \
+             std::process::Command::new(\"kill\").args([\"-KILL\", pid.as_str()]).status().unwrap();\n    1",
         ),
-    ]);
-
-    let round = p.round();
+    ]));
     assert!(
         round.contains("baseline: 2 tests, 0 failing"),
         "the probe's baseline did not run the two tests it should, so nothing below measures \
@@ -265,9 +188,7 @@ fn a_mutant_that_kills_the_test_binary_is_caught_unless_something_outside_did() 
 #[test]
 fn a_baseline_that_dies_is_not_green() {
     let p = probe("baseline", LIB_THAT_ABORTS);
-    p.write_cases(&[("any mutation", "    2")]);
-
-    let round = p.round();
+    let round = p.round(&casefile(&p, &[("any mutation", "    2")]));
     assert!(
         round.contains("baseline is not green (1 failing)"),
         "a baseline whose binary aborts must not start a round over nothing:\n{round}"

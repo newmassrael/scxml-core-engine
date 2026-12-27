@@ -338,6 +338,8 @@ MUTATION_ORACLE_FILES=()
 MUTATION_REGEN_CMDS=()
 MUTATION_NEEDS=()
 MUTATION_ARTIFACTS=()
+# The directory of the package each cargo artifact tests, by the artifact's path.
+declare -A MUTATION_ARTIFACT_PACKAGE=()
 # Executables a test EXECUTES rather than is: the package's own binaries,
 # built by the same invocation that builds the test binaries and reached from
 # a test through `CARGO_BIN_EXE_<name>`. Hashed beside the artifacts above,
@@ -1710,8 +1712,15 @@ mutation_cargo_tests_of_files() {
 # then running the binaries directly, is what lets the run hold each binary
 # to the tests it was meant to run: one that the selector's filter leaves
 # with none is refused instead of reporting `ok`.
+#
+# With each executable, the directory of the package it tests, which is where
+# `cargo test` runs it and so where this harness does. Until 2026-12-27 it ran
+# them all from the repository root, and a test that opens a file by a path
+# relative to its package (`../../tests/forge/resources`) was red in the
+# baseline of every round that ran it and green in every gate: eight casefiles
+# judged nothing for it.
 mutation_cargo_resolve() {
-    local json exe root word
+    local json exe root package word
     mutation_cargo_selector || exit 2
     mapfile -t MUTATION_TEST_ARGS < <(mutation_cargo_test_args "${MUTATION_RUNNER_ARGS[@]}")
     if (( ${#MUTATION_CARGO_FILES[@]} )); then
@@ -1734,12 +1743,14 @@ mutation_cargo_resolve() {
     }
     MUTATION_ARTIFACTS=()
     MUTATION_ARTIFACT_ROOT=()
-    while IFS=$'\t' read -r exe root; do
+    MUTATION_ARTIFACT_PACKAGE=()
+    while IFS=$'\t' read -r exe root package; do
         [[ -n "$exe" ]] || continue
         MUTATION_ARTIFACTS+=("$exe")
         MUTATION_ARTIFACT_ROOT[$exe]="$root"
+        MUTATION_ARTIFACT_PACKAGE[$exe]="$package"
     done < <(printf '%s\n' "$json" | python3 -c '
-import json, sys
+import json, os, sys
 for line in sys.stdin:
     line = line.strip()
     if not line.startswith("{"):
@@ -1749,7 +1760,7 @@ for line in sys.stdin:
     except ValueError:
         continue
     if rec.get("reason") == "compiler-artifact" and rec.get("executable") and rec.get("profile", {}).get("test"):
-        print("%s\t%s" % (rec["executable"], rec["target"]["src_path"]))
+        print(rec["executable"], rec["target"]["src_path"], os.path.dirname(rec["manifest_path"]), sep="\t")
 ')
     if [[ ${#MUTATION_ARTIFACTS[@]} -eq 0 ]]; then
         red "the selector matched no test executables: ${MUTATION_RUNNER_ARGS[*]}"
@@ -1814,7 +1825,7 @@ mutation_hash_artifacts() {
 
 # Run every executable; print "<tests_run> <failed>" totalled across them.
 mutation_cargo_run() {
-    local exe out rc run failed total_run=0 total_failed=0 timed_out=0 files
+    local exe package out rc run failed total_run=0 total_failed=0 timed_out=0 files
     local -a chosen=()
     if [[ -n "$MUTATION_UNDER_MIRI" ]]; then
         mutation_miri_run
@@ -1842,8 +1853,12 @@ mutation_cargo_run() {
         else
             chosen=(${MUTATION_TEST_ARGS[@]+"${MUTATION_TEST_ARGS[@]}"})
         fi
+        # In its package's directory and told of it, as `cargo test` runs it
+        # (`mutation_cargo_resolve`).
         rc=0
-        out="$(timeout "$MUTATION_ARTIFACT_TIMEOUT" "$exe" \
+        package="${MUTATION_ARTIFACT_PACKAGE[$exe]}"
+        out="$(cd "$package" && CARGO_MANIFEST_DIR="$package" \
+            timeout "$MUTATION_ARTIFACT_TIMEOUT" "$exe" \
             ${chosen[@]+"${chosen[@]}"} 2>&1)" || rc=$?
         if [[ "$rc" == "124" ]]; then
             # Reported as a field rather than a global: this function runs in a

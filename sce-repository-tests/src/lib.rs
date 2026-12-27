@@ -30,6 +30,7 @@ pub mod kotlin;
 pub mod kotlin_product;
 pub mod lane_corpus;
 pub mod ledger;
+pub mod mutation_probe;
 pub mod probe_crate;
 pub mod probe_gate;
 pub mod repository;
