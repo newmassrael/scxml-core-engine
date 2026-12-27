@@ -339,6 +339,18 @@ pub trait SessionStore: Send + Sync {
         Err(Failure::refused(NoTables).into())
     }
 
+    /// Put `rows`, every row of the table `table` of the session `key` names, in the order this store
+    /// writes them in with the least work: what a caller asks before it cuts a table into the pieces
+    /// it stages ([`Self::stage`]). A store that finds rows by an index fills it page after page so,
+    /// where any other order writes most of its pages again with every piece.
+    ///
+    /// It is of the medium alone. The order of the table is in the rows' places, and one staged in
+    /// another order is the same table. As it stands the rows are left as they are: right for a
+    /// store to which no order is less work.
+    fn arrange(&self, key: &str, table: &str, rows: &mut [TableRow]) {
+        let _ = (key, table, rows);
+    }
+
     /// Delete at most `limit` rows that no session names, of every machine of the store, in one
     /// transaction: those a table had before a write replaced, dropped or removed it, and those of a
     /// staging whose lease is no longer held at `now_ms` ([`Self::stage`]). Whether more may be

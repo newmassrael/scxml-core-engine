@@ -196,6 +196,74 @@ fn kilobytes(first: u64, count: u64) -> Vec<TableRow> {
         .collect()
 }
 
+/// The pages the log of the store in `scratch` is given while `rows` are staged as the table
+/// `accounts` of the session `k`, a hundred to a piece. The log is not written back meanwhile, so that
+/// every page a commit wrote stands in it.
+fn pages_logged(scratch: &Scratch, store: &SqliteStore, fence: u64, rows: &[TableRow]) -> u64 {
+    store
+        .writer
+        .file
+        .lock()
+        .expect("the connection that writes")
+        .database
+        .pragma_update_and_check(None, "wal_autocheckpoint", 0, |_| Ok(()))
+        .expect("a log that is not written back");
+    let log = scratch.path().join("sessions.db-wal");
+    let length = || std::fs::metadata(&log).expect("the log").len();
+    let before = length();
+    let mut number = None;
+    for rows in rows.chunks(100) {
+        let staged = store.stage(
+            "k",
+            &Stage {
+                fence,
+                table: "accounts",
+                number,
+                rows,
+                bound: &[],
+            },
+        );
+        number = Some(staged.expect("a piece").number);
+    }
+    // A page of the log stands after 24 bytes of its own.
+    (length() - before) / (4_096 + 24)
+}
+
+/// docs/adr/0249, D10: the rows of a table come in the order of the map, which is none of their keys,
+/// and the index they are found by is of the keys. So a piece of a table that is staged as it comes
+/// writes most pages of the index again, and one arranged beforehand the last alone. Red if the store
+/// leaves the rows as they come, or arranges them by anything but what it finds them by.
+///
+/// Less than half, and no figure of one build of SQLite: a piece writes the pages its rows fill
+/// either way, and only those of the index it opens again are saved. 466 pages for 1,551 were seen.
+#[test]
+fn a_table_is_staged_by_its_keys_with_less_than_half_the_pages() {
+    // The keys in an order of no kind: 7919 has no divisor in common with 4096.
+    let given: Vec<TableRow> = (0..4_096_u64)
+        .map(|place| TableRow {
+            key: format!("{:064}", (place * 7_919) % 4_096).into_bytes(),
+            place,
+            value: vec![7; 16],
+        })
+        .collect();
+    let mut pages = Vec::new();
+    for arranged in [false, true] {
+        let scratch = Scratch::new(if arranged { "arranged" } else { "as-given" });
+        let (store, _, lease) = holding_one(&scratch);
+        let mut rows = given.clone();
+        if arranged {
+            store.arrange("k", "accounts", &mut rows);
+        }
+        pages.push(pages_logged(&scratch, &store, lease.fence, &rows));
+    }
+    assert!(
+        pages[0] > 2 * pages[1],
+        "{} pages as the rows are given, {} arranged",
+        pages[0],
+        pages[1]
+    );
+}
+
 /// Leave the file of `store` room for `more` pages past those it has.
 fn leave_pages(store: &SqliteStore, more: i64) {
     let file = store

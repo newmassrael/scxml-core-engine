@@ -612,6 +612,11 @@ impl SessionStore for Watched {
         self.reach().stage(key, stage)
     }
 
+    /// Asks nothing of the medium, so it is no call that could find it away.
+    fn arrange(&self, key: &str, table: &str, rows: &mut [TableRow]) {
+        self.store.arrange(key, table, rows);
+    }
+
     fn let_go(&self, now_ms: u64, limit: usize) -> Result<bool, Failure> {
         self.reach().let_go(now_ms, limit)
     }

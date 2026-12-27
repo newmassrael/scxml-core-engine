@@ -515,6 +515,12 @@ impl<S: SessionStore> Sealed<S> {
         Ok(digests.0.into_values().next().unwrap_or_default())
     }
 
+    /// Put `rows` of the table `table` of the session `session` in the order of the entries the
+    /// wrapped store finds them by, which says nothing of that of their keys.
+    pub(super) fn arrange_rows(&self, session: &OfSession<'_>, table: &str, rows: &mut [TableRow]) {
+        rows.sort_by_cached_key(|row| self.row_entry(session, table, &row.key));
+    }
+
     /// Stage the piece `stage` of a table of the session `session`, sealed: the wrapped store's
     /// number, and the digest of the rows staged so far.
     pub(super) fn stage_rows(

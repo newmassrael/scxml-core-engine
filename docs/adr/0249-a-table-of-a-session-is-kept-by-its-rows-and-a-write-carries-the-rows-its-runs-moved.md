@@ -372,6 +372,12 @@ is a shadow page and its root (Lorie 1977): until the root is written, a restore
 - **A piece is no promise, so it need not be synced.** What the last write names is durable with it, because the medium
   syncs what stands in its log before it. That is so of a log alone (WAL), so a store that finds another journal mode
   syncs each piece. No other write is ever made without its sync.
+- **The rows go in by what the store finds them by.** A map gives its rows in its own order, and a store finds a row by
+  an index of the keys, which is another: each piece then writes most pages of the index again, and the table is written
+  many times over, whatever the size of a piece. So the pool has the store put a table's rows in the order it finds them
+  by before it cuts them in pieces (`SessionStore::arrange`), the sealed store by its entries, whose order is not the
+  keys'. The index grows at its end alone, as in every bulk load. The order of the table is in the places of the rows
+  and is not touched.
 - **What no session names is let go of**, in pieces too: the number a session named before, a staging given up, by a
   stop, a failed write or a lost lease, and the tables of a session that was removed or is kept whole again. The rows
   are marked in the transaction that takes the name from them. A staging is given up when its medium has no room for its

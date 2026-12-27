@@ -92,22 +92,43 @@ where
             .unwrap_or(Extent::NONE);
         let mut given = Vec::with_capacity(moved.len());
         for table in moved {
-            let staged = match table.whole() {
-                None => None,
+            let within = match table.whole() {
+                None => true,
                 Some(rows) => match room.less(Extent::of(rows)) {
                     Some(less) => {
                         room = less;
-                        None
+                        true
                     }
-                    None => self.stage_rows(slot, fence, table.name(), rows, in_time)?,
+                    None => false,
                 },
             };
-            given.push(match staged {
-                Some(staged) => table.staged(staged),
-                None => table,
+            given.push(if within {
+                table
+            } else {
+                self.stage_table(slot, fence, table, in_time)?
             });
         }
         Ok(given)
+    }
+
+    /// `table`, which is given whole, staged, and named by the write of the checkpoint. Its rows are
+    /// put in the store in the order that is the least work to it: the order they are in is that of
+    /// the machine's map, by which a store writes most of what it finds them by again with each piece.
+    fn stage_table(
+        &self,
+        slot: &Slot<F::Machine, T, E>,
+        fence: u64,
+        mut table: HeldTable,
+        in_time: &dyn Fn() -> bool,
+    ) -> Result<HeldTable, Checkpointed> {
+        table.arrange(|name, rows| self.store.arrange(&slot.key, name, rows));
+        let rows = table.whole().unwrap_or(&[]);
+        Ok(
+            match self.stage_rows(slot, fence, table.name(), rows, in_time)? {
+                Some(staged) => table.staged(staged),
+                None => table,
+            },
+        )
     }
 
     /// Stage `rows`, every row of the table `table`, a piece at a time: what the store said of the

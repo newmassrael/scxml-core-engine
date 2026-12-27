@@ -570,6 +570,15 @@ impl<S: SessionStore> SessionStore for Sealed<S> {
         self.stage_rows(&session, stage)
     }
 
+    fn arrange(&self, key: &str, table: &str, rows: &mut [TableRow]) {
+        let entry = self.digest_of(key);
+        let session = OfSession {
+            entry: &entry,
+            binding: &self.session_binding(&entry),
+        };
+        self.arrange_rows(&session, table, rows);
+    }
+
     fn let_go(&self, now_ms: u64, limit: usize) -> Result<bool, Failure> {
         self.inner.let_go(now_ms, limit)
     }

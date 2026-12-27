@@ -1119,6 +1119,11 @@ impl SessionStore for SqliteStore {
         staged
     }
 
+    /// By their keys, which is the order of the index they are found by.
+    fn arrange(&self, _key: &str, _table: &str, rows: &mut [TableRow]) {
+        rows.sort_by(|a, b| a.key.cmp(&b.key));
+    }
+
     /// It asks for no turn when there is nothing to delete. Nor does the commit sync the log: rows
     /// that a loss of power brings back are nobody's still.
     fn let_go(&self, now_ms: u64, limit: usize) -> Result<bool, Failure> {
@@ -4820,13 +4825,16 @@ fn let_go_in(connection: &Connection, now_ms: u64, limit: usize) -> rusqlite::Re
     Ok(())
 }
 
-/// Put `rows` in the table `number`, each in place of the row of its key.
+/// Put `rows` in the table `number`, each in place of the row of its key. They go in by the order of
+/// their keys, so that the pages of the index they are found by are each written once.
 fn put_rows(connection: &Connection, number: u64, rows: &[TableRow]) -> rusqlite::Result<()> {
     let mut statement = connection.prepare_cached(
         "INSERT OR REPLACE INTO session_rows (number, key, place, value) \
          VALUES (?1, ?2, ?3, ?4)",
     )?;
-    for row in rows {
+    let mut by_key: Vec<&TableRow> = rows.iter().collect();
+    by_key.sort_by(|a, b| a.key.cmp(&b.key));
+    for row in by_key {
         statement.execute((number, row.key.as_slice(), row.place, row.value.as_slice()))?;
     }
     Ok(())

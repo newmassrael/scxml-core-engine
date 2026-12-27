@@ -643,6 +643,32 @@ fn a_table_larger_than_a_write_is_staged_before_it() {
     assert!(pool.take_errors().is_empty());
 }
 
+/// D10: a table is staged in the order its store has the least work with, and is the same table: the
+/// order of a map is in the places of its rows. Red if the store is not asked, or if the order it
+/// gives is taken for the map's.
+#[test]
+fn a_table_is_staged_in_the_order_its_store_asks_for() {
+    let store = Arc::new(Flaky {
+        backwards: true,
+        ..Flaky::default()
+    });
+    let clock = Clock::new();
+    let n = five_kept_whole(&store, &clock);
+    let (pool, wire) = in_pieces(3, &store, &clock);
+    assert_eq!(ask(&pool, &wire, r#","put":[6,6]"#, n + 1), holds(6));
+    assert_eq!(
+        moved(&store),
+        [
+            &["people begins: 6 5"][..],
+            &["people goes on: 4 3"],
+            &["people goes on: 2 1"],
+            &["people of 6: staged", "teams of 1: whole 1=9@0"],
+        ]
+    );
+    assert_eq!(stored(&store), (SIX.to_string(), true));
+    assert!(pool.take_errors().is_empty());
+}
+
 /// D10: the lease is renewed between two pieces once it is due, by the run that writes them, so a
 /// staging that takes longer than a lease lasts is named under it. Red if the run leaves its lease to
 /// a pass of its host that does not come: it is then taken over before the last piece.

@@ -3726,6 +3726,41 @@ mod tables_sealed {
         assert_eq!(sealed_under(&run.on_medium("accounts"), ID_2), 2);
     }
 
+    /// docs/adr/0249, D10: the medium finds a row by its entry, and the entries of keys that follow
+    /// each other are far apart, so it is by them that the rows of a table are put in order before it
+    /// is staged. The table itself is as it was, since each row keeps its place. Red if the rows are
+    /// arranged by their keys, or left as they are given.
+    #[test]
+    fn a_table_is_arranged_by_the_entries_the_medium_finds_its_rows_by() {
+        let store = sealed();
+        let mut run = Running::of(&store, "k");
+        run.keep("whole", &[]);
+        let names: Vec<String> = (0..16).map(|n| format!("name-{n:02}")).collect();
+        let given: Vec<TableRow> = names
+            .iter()
+            .zip(1..)
+            .map(|(name, place)| row(name, place, name))
+            .collect();
+        let mut arranged = given.clone();
+        store.arrange("k", "accounts", &mut arranged);
+        assert_eq!(arranged.len(), given.len());
+        assert!(given.iter().all(|row| arranged.contains(row)));
+
+        let staged = run.stage(None, &arranged[..9]).expect("a piece");
+        let staged = run.stage(Some(&staged), &arranged[9..]).expect("a piece");
+        run.keep("by rows", &[named(16, &staged)]);
+        assert_eq!(run.values("accounts"), names);
+        let held = run.on_medium("accounts");
+        let entries: Vec<&[u8]> = arranged
+            .iter()
+            .map(|row| {
+                let held = held.iter().find(|held| held.place == row.place);
+                held.expect("the row of the place").key.as_slice()
+            })
+            .collect();
+        assert!(entries.windows(2).all(|two| two[0] < two[1]), "{entries:?}");
+    }
+
     /// The machine counts the rows of a table staged as it does those of any write: one whose pieces
     /// gave another number of them is not named. Red if the digest of the pieces is taken uncounted.
     #[test]

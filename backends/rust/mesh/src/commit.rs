@@ -233,6 +233,14 @@ impl HeldTable {
         }
     }
 
+    /// Have `arrange` put the rows of the table, which is given its name, in another order, when the
+    /// write gives it whole.
+    pub(crate) fn arrange(&mut self, arrange: impl FnOnce(&str, &mut [TableRow])) {
+        if let HeldTableChange::Whole { rows } = &mut self.change {
+            arrange(&self.table, rows);
+        }
+    }
+
     /// How much the write moves of the table's rows: none by naming them, or by taking them from the
     /// session.
     pub(crate) fn extent(&self) -> Extent {

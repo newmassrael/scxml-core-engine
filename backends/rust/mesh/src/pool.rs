@@ -5790,7 +5790,8 @@ mod tests {
     use sce_rust_runtime::saved_state::{SavedAct, SavedHostSend, SavedInvokes, SavedSend};
     use sce_rust_runtime::{HostInvokeRequest, HostSendRequest};
     use sce_rust_session_store::{
-        Change, Due, Lease, MemoryStore, Stage, Staged, Stored, ValueStore, Write, Written,
+        Change, Due, Lease, MemoryStore, Stage, Staged, Stored, TableRow, ValueStore, Write,
+        Written,
     };
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use std::sync::Condvar;
@@ -7933,6 +7934,8 @@ mod tests {
         /// What is done as a piece is asked for, before it is staged, by how many were before it.
         at_piece: Mutex<Option<Box<dyn Fn(usize) + Send>>>,
         pieces: AtomicU64,
+        /// The rows of a table are the least work to it from the last to the first.
+        backwards: bool,
     }
 
     impl SessionStore for Flaky {
@@ -7954,6 +7957,12 @@ mod tests {
                 return Err(Failure::new("the medium is down").into());
             }
             self.inner.stage(key, stage)
+        }
+
+        fn arrange(&self, _key: &str, _table: &str, rows: &mut [TableRow]) {
+            if self.backwards {
+                rows.reverse();
+            }
         }
 
         fn let_go(&self, now_ms: u64, limit: usize) -> Result<bool, Failure> {
