@@ -29,7 +29,13 @@ sce_gate_requires_subject
 read -r -a RANGES <<<"$SCE_GATE_CHANGE_RANGES"
 
 # The generator `codegen-build` left, which the registry names as this gate's
-# dependency.
+# dependency. It runs here and in no image, so the libxml2 it is linked with is
+# this machine's: the package libxml2-dev, which the entry asks bx for. Asked
+# before the generator is looked for: that search takes a given one that does not
+# start for one of other sources, and builds another.
+if [[ -z "${LIBXML2:-}" ]] && ! pkg-config --exists libxml-2.0 2>/dev/null; then
+    sce_gate_cannot_run "this machine has no libxml2 that pkg-config finds (libxml-2.0), which sce-codegen is linked with. A build machine has it as the package libxml2-dev, one of the packages bx.toml declares for [platform.linux]; anywhere else: apt-get install libxml2-dev pkg-config, or brew install libxml2 pkg-config (README.md)"
+fi
 codegen="$(sce_gate_codegen)" \
     || sce_gate_fail "could not provide sce-codegen, which judges the commits"
 status=0

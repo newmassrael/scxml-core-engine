@@ -19,6 +19,13 @@
     # budget bounds ("The push budget" in gate_registry.py). It read
     # 0s warm on a developer's tree.
     "cost_s": 4,
+    # Hosted: a landing would pull or build an image for four seconds of work
+    # (docs/adr/0196, "a landing starts no image").
+    "ci_only": "it runs in the host image, and a landing starts none "
+               "(docs/adr/0196, the amendment of 2026-12-28). A landing whose "
+               "change moves the manifest has the queue emit it by "
+               "regen-embed-manifest, and embed-vendor-smoke.yml runs this "
+               "case on every push of main that touches the emitter.",
     "summary": "emit_embed_manifest fail-fast case",
     # It runs in the host image wherever it runs (ADR 0145): the runner runs
     # `scripts/gate` inside the image its Containerfile addresses, so the

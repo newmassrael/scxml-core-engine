@@ -15,11 +15,12 @@
     "runner_workflow": True,
     # The judge is `sce-codegen formal` (docs/adr/0146).
     "deps": ["codegen-build"],
-    # Runs in the host image (tools/ci-images/host, docs/adr/0145), which carries
-    # the libxml2 the generator is linked against, whether it is built inside or
-    # given to the unit.
-    "container": "tools/ci-images/host/Containerfile",
-    "needs": ["docker"],
+    # In no image, since a landing judges it and starts none (docs/adr/0196, "a
+    # landing starts no image"). What the image held for it is the libxml2 the
+    # generator is linked with, given to the unit or built by it, which is the
+    # machine's: bx.toml names the package among those every build machine has,
+    # and the script says so where it is missing.
+    "packages": ["libxml2-dev"],
     # A commit that changes what a check says changes a file of docs/formal, a
     # file docs/formal/proofs.json declares proved, or a seam document an
     # implementation of docs/formal/seams.json is held to, so those select it; a
@@ -73,11 +74,11 @@
     },
     # Its own script's, which reads git. Its unit asks for the largest figure of
     # what it runs (`unit_peak_gb` in gate_registry.py), and it is given the
-    # generator, so that is the build of its image and no build of the generator.
+    # generator, so no build of the generator is among them.
     "peak_gb": 1,
     "parallelism": PARALLELISM_SCRIPT,
     # The judge is the one the landing built once: its own script does the same
-    # with it, and `codegen-build` inside the image builds none.
+    # with it, and `codegen-build` beside it builds none.
     "uses": {"sce-codegen": {}},
     # What its unit does that could write, and why no other unit on the machine
     # sees it ("The gates that run beside others on a machine" in
@@ -85,5 +86,6 @@
     "beside_others": {
         "$codegen": "`formal isolation` asks git for the commits and prints what it "
                     "found, and writes no file",
+        "pkg-config": "it reads where libxml2 is, and writes no file",
     },
 }

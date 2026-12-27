@@ -51,6 +51,11 @@ docker to what it needs and nothing to what it reads. `embed-manifest-stamp` was
 its lane and, in a bx copy of the tree, found no commit inside the container on every build machine, so every
 landing that selected it came back unmeasured; it runs on the runner again.
 
+**A gate a landing judges (amended 2026-12-28).** It names no image either: a landing that judged one would pull the
+image, or build it where its address is new, before it judged anything (docs/adr/0196, the amendment of the same day,
+"a landing starts no image"). What its script needs beyond the tools every machine has is a package or a tool bx.toml
+gives a build machine, and the script says in words where one is missing. Every other gate runs in its image.
+
 ## Measured
 
 - Three hosted runs ended red on the package archive alone (above); none of them said anything about the tree.

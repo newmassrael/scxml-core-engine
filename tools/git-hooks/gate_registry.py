@@ -435,7 +435,10 @@ def judgment_seconds(costs) -> float:
 # 84s against `codegen-build`'s same 25.
 # 0.298 -> 0.291 on 2026-12-27, for the same reason: `ledger-source-lockstep` joined
 # with an estimated 2s, so the denominator is 86s against `codegen-build`'s same 25.
-PACED_BUDGET_SHARE_CEILING = 0.291
+# 0.291 -> 0.305 on 2026-12-28, a rise for the reason of 2026-12-07: nothing became
+# paced, `embed-manifest-failfast` left a landing with its 4 measured seconds
+# (docs/adr/0196), and the denominator is 82s against `codegen-build`'s same 25.
+PACED_BUDGET_SHARE_CEILING = 0.305
 
 # ── When each cost_s was measured ─────────────────────────────────
 #
@@ -1574,7 +1577,9 @@ BX_PLATFORM_HEADER = re.compile(r"^\[platform\.([A-Za-z0-9_-]+)\]\s*$")
 # `a-gate-in-an-image-is-handed-what-its-lane-sets` holds every name to a
 # gate in an image, to a variable's spelling, and to a lane that sets it.
 #
-# Every gate that runs on Linux names an image (ADR 0145, D1), one of a few
+# Every gate that runs on Linux and that hosted CI judges after a landing names
+# an image (ADR 0145, D1); one a landing judges names none
+# (`a-landing-starts-no-image`, docs/adr/0196). It is one of a few
 # shared by environment (D4): `tools/ci-images/host/Containerfile` for the C,
 # C++, Rust, JVM, Go and Python lanes, `tools/ci-images/swift/Containerfile`
 # for Swift, and `tools/interface-standard/Containerfile` for the newest GCC.
@@ -1701,6 +1706,18 @@ def seccomp_profile_failures(key: str, base: bytes, profile: bytes) -> list[str]
             f"{more!r}, lacks {fewer!r}, or differs in its order or outside "
             f"its rules")
     return failures
+
+
+def landing_image_failures(table) -> list[str]:
+    """The gates of `table` that a landing judges and that run in an image,
+    each said with the two ways out."""
+    return [f"container: {slug} runs in the image {spec['container']} builds and "
+            f"a landing judges it, so the landing would pull or build that image "
+            f"before it is judged (docs/adr/0196). Leave it to hosted CI "
+            f"(`ci_only`, with why), or run it in no image, on the packages and "
+            f"tools bx.toml gives a build machine"
+            for slug, spec in sorted(table.items())
+            if spec.get("container") and not spec.get("ci_only")]
 
 
 def container_seccomp_failures(table, runner_body):
@@ -12039,6 +12056,23 @@ def self_test(repo_root: Path) -> int:
         failures.append(
             "container: no gate runs in an image, so this case read nothing; "
             "cpp-interface-standard does")
+
+    # a-landing-starts-no-image. The image of a gate is pulled, or built where
+    # its address is new, in the unit that judges the gate, so a landing that
+    # judged one would wait for it whatever the gate itself takes
+    # (docs/adr/0196, the amendment of 2026-12-28). Such a gate is hosted CI's
+    # (`ci_only`), or it takes what it needs from the machine.
+    cases += 1
+    failures.extend(landing_image_failures(GATES))
+    fixture_images = landing_image_failures({
+        "judged": {"container": "x/Containerfile"},
+        "hosted": {"container": "x/Containerfile", "ci_only": "it is slow"},
+        "on-the-machine": {"packages": ["pkg-a"]}})
+    if len(fixture_images) != 1 or "judged" not in fixture_images[0]:
+        failures.append(
+            f"landing-image-fixture: of a gate a landing judges in an image, one "
+            f"hosted CI judges in an image and one in none, the first alone is "
+            f"refused; got {fixture_images}")
 
     # a-gate-image-builds-on-the-selected-rust. No image installs Rust: a
     # toolchain installed in the image is no release the unit's key names. The

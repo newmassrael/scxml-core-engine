@@ -21,10 +21,13 @@ name: Formal Isolation
 # to judge and wrong for a lane: until 2026-12-24 such a run ended green having
 # judged nothing. Its error says how to judge the commits it could not name.
 #
-# ## Why it runs in the host image
+# ## Why it runs in no image
 #
-# The judge is the generator, which builds with the libxml2 the host image
-# carries (tools/ci-images/host, docs/adr/0145).
+# A landing judges this gate and starts no image (docs/adr/0196, the amendment of
+# 2026-12-28), and the lane runs what the landing runs. The judge is the
+# generator, which is linked with the libxml2 of the machine it is built on. The
+# runner's own image holds it, as it does for nl-ir-closure.yml, and the gate says
+# so in words where a machine has none.
 
 on:
   push:
@@ -63,7 +66,6 @@ on:
       - 'backends/rust/seam-conformance/documents/measure.scxml'
       - 'backends/rust/seam-conformance/documents/badge.scxml'
       - 'backends/rust/seam-conformance/documents/tx_slot.scxml'
-      - 'tools/ci-images/host/**'
       - 'scripts/gate'
       - 'scripts/gates/lib.sh'
       - 'scripts/gates/formal-isolation.sh'
@@ -104,7 +106,6 @@ on:
       - 'backends/rust/seam-conformance/documents/measure.scxml'
       - 'backends/rust/seam-conformance/documents/badge.scxml'
       - 'backends/rust/seam-conformance/documents/tx_slot.scxml'
-      - 'tools/ci-images/host/**'
       - 'scripts/gate'
       - 'scripts/gates/lib.sh'
       - 'scripts/gates/formal-isolation.sh'
@@ -128,12 +129,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     # `actions: read` lists this workflow's earlier runs to find the last one
-    # that reached a verdict; `packages: read` pulls the gate's image
-    # (.github/actions/gate-image); `contents: read` is what checkout needs.
+    # that reached a verdict; `contents: read` is what checkout needs.
     permissions:
       contents: read
       actions: read
-      packages: read
 
     steps:
       # `fetch-depth: 0`: the judge reads every commit of the range and its
@@ -196,12 +195,6 @@ jobs:
       - name: Compile through the shared compile cache
         id: compile-cache
         uses: ./.github/actions/compile-cache
-
-      # The registry's credentials, so the runner pulls the gate's image by the
-      # digest of its build context and a run on main pushes one it built
-      # (.github/actions/gate-image).
-      - name: Pull the gate's image
-        uses: ./.github/actions/gate-image
 
       # The range goes in as `--change-set`, as a push's plan hands it to the
       # unit, and the runner hands it on to the gate. There always is one here:

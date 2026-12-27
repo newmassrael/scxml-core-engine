@@ -714,3 +714,31 @@ makes by its reader (`CHECK_MADE_WITH`). Beside the action stands `forge-goldens
 
 **Not measured yet**: the unit in a landing. It was 490.4 s on 2026-12-25; its entry holds an estimate of 240 until the
 first landing has run it.
+
+## Amendment, 2026-12-28: a landing starts no image
+
+Two gates a landing judged ran in the host image (ADR 0145): `embed-manifest-failfast`, four seconds of work, and
+`formal-isolation`, which reads the commits with a generator it is given. An image is pulled in the unit that judges
+the gate, and built there where no image stands at its address yet, which is the case of every landing that moves its
+context. In the judgment of item 828 the first of the two spent some 4,000 seconds on that and judged nothing
+(docs/adr/0215).
+
+**A gate that a landing judges names no image.** The self-test refuses one (`a-landing-starts-no-image`): it is hosted
+CI's, with `ci_only` and why, or it runs on the machine, with what bx.toml gives every build machine.
+
+- **`embed-manifest-failfast` is hosted CI's.** It holds that the emitter of the public headers' manifest ends red on a
+  header clang cannot read, and does not write a manifest of half of it. A landing does not rest on that case: where a
+  change moves the manifest, the queue emits it itself, by `regen-embed-manifest`, and an emitter that fails there
+  stops the landing. embed-vendor-smoke.yml runs the case on every push of main that touches the emitter or the image,
+  and a red is repaid by a follow-up commit.
+- **`formal-isolation` stays judged, on the machine.** No later commit repays it, since it judges how commits are cut.
+  What the image held for it was libxml2, which the generator is linked with. bx.toml declares the package
+  (`libxml2-dev`, in `packages` of `[platform.linux]`), so every build machine has it, and it has to: the landing
+  compiles the generator there. The entry asks bx for it as well, and the script says which package is missing, and how
+  to get it, before it looks for a generator. The hosted lane runs the same script on the runner, whose image holds the
+  library, as nl-ir-closure.yml has all along.
+
+What is given up: the generator `formal-isolation` runs with is linked with the libxml2 of each machine, where it was
+the image's. It reads commits and manifests and validates no document, so no answer of it comes from that library.
+
+**Not measured yet**: both units in a landing. The first landing without them says what the image cost.
