@@ -9,8 +9,8 @@
 //!   * a run that ended in no answer is not kept, and a record that is not whole is not read;
 //!   * a run made again that answers otherwise is red and drops the store;
 //!   * what a pull request's run left is not read, and what the parts of a run of main left that
-//!     never joined them is;
-//!   * the lane's one writer of the store runs on main and for no pull request.
+//!     never joined them is. That only a run of main writes the store is read of the workflows
+//!     (`only_a_run_of_main_writes_a_store_of_runs` in ci_supersession_policy.rs).
 #![cfg(unix)]
 
 use sce_repository_tests as common;
@@ -645,37 +645,4 @@ fn only_what_a_run_of_main_left_is_read() {
         "{said}"
     );
     assert!(!checkout.dir.path().join("tmp/from/003").exists(), "{said}");
-}
-
-/// The one job of each lane that leaves an artifact under the store's name runs on main, for no pull
-/// request, and whatever the parts ended with.
-#[test]
-fn only_a_run_of_main_writes_the_store() {
-    for lane in ["genmc-queue", "formal-models"] {
-        only_a_run_of_main_writes_the_store_of(lane);
-    }
-}
-
-fn only_a_run_of_main_writes_the_store_of(lane: &str) {
-    let workflow = common::repository::root().join(format!(".github/workflows/{lane}.yml"));
-    let text = std::fs::read_to_string(workflow).expect("the lane");
-    let (_, jobs) = common::workflow::split_workflow(&text);
-    let writers: Vec<&common::workflow::Job> = jobs
-        .iter()
-        .filter(|job| {
-            job.steps.iter().any(|step| {
-                let says = |what: &str| step.body.iter().any(|(_, line)| line.contains(what));
-                says("actions/upload-artifact@") && says(&format!("name: {lane}-kept"))
-            })
-        })
-        .collect();
-    assert_eq!(writers.len(), 1, "the store of {lane} has one writer");
-    let when = writers[0]
-        .prelude
-        .lines()
-        .find_map(|line| line.trim().strip_prefix("if: "));
-    assert_eq!(
-        when,
-        Some("${{ always() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}")
-    );
 }

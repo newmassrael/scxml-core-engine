@@ -1603,6 +1603,69 @@ fn every_matrix_declares_how_many_of_its_jobs_run_at_once() {
     );
 }
 
+/// The words after `option` in a command line, or nothing where it has none.
+fn argument<'a>(command: &'a str, option: &str) -> Option<&'a str> {
+    let mut words = command.split_whitespace();
+    words.find(|word| *word == option)?;
+    words.next()
+}
+
+/// A lane that reads the runs an earlier run of it kept (docs/adr/0250) takes
+/// them from the last run of `main`, so what a pull request or a branch made
+/// must never stand under that name. In each such lane one job leaves the
+/// store, and it runs on `main`, for no pull request, and whatever the jobs
+/// before it ended with.
+///
+/// The lanes are those that fetch a store, read of every workflow, so the next
+/// one is held to this on the day it is written.
+#[test]
+fn only_a_run_of_main_writes_a_store_of_runs() {
+    let mut lanes = 0;
+    for (file, text) in workflow_texts() {
+        let Some(fetch) = text
+            .lines()
+            .find(|line| line.contains("scripts/lib/kept_runs.py fetch "))
+        else {
+            continue;
+        };
+        lanes += 1;
+        assert_eq!(
+            argument(fetch, "--workflow"),
+            Some(file.as_str()),
+            "{file} reads the runs another workflow kept"
+        );
+        let lane = argument(fetch, "--lane").expect("a fetch names its lane");
+        let store = format!("name: {lane}-kept");
+        let (_, jobs) = common::workflow::split_workflow(&text);
+        let writers: Vec<&common::workflow::Job> = jobs
+            .iter()
+            .filter(|job| {
+                job.steps.iter().any(|step| {
+                    let says = |what: &str| step.body.iter().any(|(_, line)| line.contains(what));
+                    says("actions/upload-artifact@") && says(&store)
+                })
+            })
+            .collect();
+        assert_eq!(writers.len(), 1, "the store of {file} has one writer");
+        let when = writers[0]
+            .prelude
+            .lines()
+            .find_map(|line| line.trim().strip_prefix("if: "));
+        assert_eq!(
+            when,
+            Some(
+                "${{ always() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}"
+            ),
+            "{file}"
+        );
+    }
+    assert!(
+        lanes >= 2,
+        "only {lanes} workflow(s) read as fetching a store of runs; the checkers of \
+         the queues and of the formal models each keep one, so the reader lost them"
+    );
+}
+
 #[test]
 fn the_job_readers_tell_their_cases_apart() {
     let workflow = "\
