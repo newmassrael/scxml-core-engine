@@ -10356,32 +10356,10 @@ pub enum GenerateError {
     /// would have been written. (A machine past the stack as a value is not
     /// refused: it is written with no constructor that returns it by value.)
     /// Producer: the Rust generator, from
-    /// [`crate::forge::inline_size::first_payload_over_budget`]. `document` is the
-    /// machine's name; `value` the value and its largest part, by name, type
-    /// and bytes; `bytes` what the value reserves at least; `budget` the
-    /// stack; `inline` whether the machine keeps its collections in itself;
-    /// `unplaced` the machine by its key in the deployment (its name, where
-    /// there is none), where it does so only because nothing states its
-    /// platform and the heap would hold the payload, so a `platform:` of the
-    /// machine is what repairs it, and `None` otherwise;
-    /// `at` the document's `<scxml>` element, when the model knows where it is
-    /// written.
-    #[error(
-        "Rust machine '{document}' keeps its collections {}, and {value} reserves at least \
-         {bytes} bytes in place, past the stack budget of {budget} bytes: a frame that holds it \
-         whole overflows the stack. {} (ADR 0086 §16.11)",
-        collections_kept(*.inline),
-        stack_repairs(*.inline)
-    )]
-    CodegenInlineValueOverStackBudget {
-        document: String,
-        value: String,
-        bytes: u64,
-        budget: u64,
-        inline: bool,
-        unplaced: Option<String>,
-        at: Option<SourceLocation>,
-    },
+    /// [`crate::forge::inline_size::first_payload_over_budget`].
+    /// Boxed, so that every result carrying a generation error stays small.
+    #[error("{0}")]
+    CodegenInlineValueOverStackBudget(Box<InlineValueOverStackBudget>),
 
     /// docs/adr/0086, section 16.12, item 4: what a C++ machine or algorithm holds on
     /// one stack at once, each bounded value of it in place, is more than the stack its
@@ -10513,6 +10491,36 @@ pub enum GenerateError {
         first: String,
         second: String,
     },
+}
+
+/// The payload of an event a Rust machine carries, past the stack its threads are
+/// given ([`GenerateError::CodegenInlineValueOverStackBudget`]).
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "Rust machine '{document}' keeps its collections {}, and {value} reserves at least \
+     {bytes} bytes in place, past the stack budget of {budget} bytes: a frame that holds it \
+     whole overflows the stack. {} (ADR 0086 §16.11)",
+    collections_kept(*.inline),
+    stack_repairs(*.inline)
+)]
+pub struct InlineValueOverStackBudget {
+    /// The machine, by its name.
+    pub document: String,
+    /// The value and its largest part, by name, type and bytes.
+    pub value: String,
+    /// What the value reserves at least.
+    pub bytes: u64,
+    /// The stack.
+    pub budget: u64,
+    /// Whether the machine keeps its collections in itself.
+    pub inline: bool,
+    /// The machine by its key in the deployment (its name, where there is none),
+    /// where it keeps them so only because nothing states its platform and the
+    /// heap would hold the payload, so a `platform:` of the machine is what
+    /// repairs it; `None` otherwise.
+    pub unplaced: Option<String>,
+    /// The document's `<scxml>` element, when the model knows where it is written.
+    pub at: Option<SourceLocation>,
 }
 
 /// What a C++ machine or algorithm holds on one stack at once, past the stack its

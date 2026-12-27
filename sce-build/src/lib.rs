@@ -1971,8 +1971,8 @@ fn locate_codegen_error<E: Into<forge::error::ForgeError>>(
             | GenerateError::CodegenStandardHostBoundRelation { at, .. }
             | GenerateError::CodegenNoStdSchedulerUnbounded { at, .. }
             | GenerateError::CodegenNoStdInternalQueueUnbounded { at, .. }
-            | GenerateError::CodegenInlineValueOverStackBudget { at, .. }
             | GenerateError::Migration { at, .. } => at.clone(),
+            GenerateError::CodegenInlineValueOverStackBudget(payload) => payload.at.clone(),
             GenerateError::CodegenStackSumOverBudget(sum) => sum.at.clone(),
             _ => None,
         },

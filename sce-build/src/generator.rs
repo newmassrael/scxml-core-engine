@@ -6273,15 +6273,17 @@ fn render_rust(
                 crate::mesh::deploy::PlatformClass::Ap | crate::mesh::deploy::PlatformClass::Mcu,
             ) => None,
         };
-        return Err(GenerateError::CodegenInlineValueOverStackBudget {
-            document: model.name.clone(),
-            value,
-            bytes: held.bytes,
-            budget,
-            inline: keeps_inline,
-            unplaced,
-            at: model.source_location.clone(),
-        });
+        return Err(GenerateError::CodegenInlineValueOverStackBudget(Box::new(
+            crate::forge::error::InlineValueOverStackBudget {
+                document: model.name.clone(),
+                value,
+                bytes: held.bytes,
+                budget,
+                inline: keeps_inline,
+                unplaced,
+                at: model.source_location.clone(),
+            },
+        )));
     }
     // Under `sce-static` the static lowering wrote every guard; the typed
     // guards lowered here would be a second writer of the same slot.
