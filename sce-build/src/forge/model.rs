@@ -11737,12 +11737,16 @@ pub enum RewriteCombine {
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(tag = "term", rename_all = "kebab-case")]
 pub enum RewriteTerm {
-    /// `<sce:direct subjects>`: the subjects of the tuples of this relation
-    /// on the object, a principal, or a set of principals expanded through
-    /// one of the relations `subjects` names.
+    /// `<sce:direct subjects everyone>`: the subjects of the tuples of this
+    /// relation on the object, a principal, or a set of principals expanded
+    /// through one of the relations `subjects` names; and, where `everyone`,
+    /// every principal there is, of a tuple whose subject says so
+    /// (docs/adr/0194, the amendment of 2026-12-27, A3).
     Direct {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         subjects: Vec<SubjectSet>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        everyone: bool,
     },
     /// `<sce:computed relation>`: the subjects of another relation of the
     /// same object.

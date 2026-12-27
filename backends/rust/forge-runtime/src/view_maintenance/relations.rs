@@ -31,6 +31,13 @@
 //! reach them, and nothing else: a deleted tuple costs what it reaches, which
 //! may be much of a fixed point, and nothing it does not reach (D4).
 //!
+//! A tuple whose subject is of the type `everyone`, its identity the zero or the
+//! empty value of its type, names every principal there is (docs/adr/0194, the
+//! amendment of 2026-12-27, A3), where the direct term that reads it admits it. What
+//! it derives is a fact of one principal that no viewer is, carried by the rules
+//! as any other; the build refuses the rule that would read it other than as a
+//! member of a union, so no fact of everyone takes one of a principal away.
+//!
 //! A fact is decided at one object and one principal by the rules of its
 //! relation read at that point, so the rederivation reads the tuples on that
 //! object and the facts they name, no relation whole.
@@ -40,6 +47,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::atom::Atom;
+use super::viewers::KeptViewers;
 use super::work::ViewWork;
 
 /// A principal: its type and its identity.
@@ -49,6 +57,40 @@ pub type Principal = (String, Atom);
 /// names a viewer of the type its view names (`person` or `instance`).
 pub fn principal(ty: &str, id: &Atom) -> Principal {
     (String::from(ty), id.clone())
+}
+
+/// The type of the subject that is every principal there is.
+const EVERYONE: &str = "everyone";
+
+/// Every principal there is, as a fact names it.
+fn everyone() -> Principal {
+    (String::from(EVERYONE), Atom::Absent)
+}
+
+/// Whether `principal`, of a fact, is every principal there is.
+fn is_everyone(principal: &Principal) -> bool {
+    principal.0 == EVERYONE
+}
+
+/// The principal a tuple names by the type `ty` and the identity `id`: itself,
+/// or everyone; `None` where it says everyone with an identity that is not the
+/// blank one, which names nobody.
+fn subject(ty: &str, id: &Atom) -> Option<Principal> {
+    if ty != EVERYONE {
+        return Some((String::from(ty), id.clone()));
+    }
+    let blank = match id {
+        Atom::Integer(number) => *number == 0,
+        Atom::Text(text) => text.is_empty(),
+        Atom::Bytes(bytes) => bytes.is_empty(),
+        Atom::Absent
+        | Atom::Truth(_)
+        | Atom::Float32(_)
+        | Atom::Float64(_)
+        | Atom::List(_)
+        | Atom::Record(_) => false,
+    };
+    blank.then(everyone)
 }
 
 /// The changes of what the relations derive one change of their tuples gives.
@@ -90,9 +132,10 @@ pub struct Rewrite {
 pub enum RewriteTerm {
     /// The subjects of the relation's own tuples on the object, a set of
     /// principals expanded through one of `subjects`, each an object type
-    /// and a relation.
+    /// and a relation, and everyone where `everyone` admits it.
     Direct {
         subjects: &'static [(&'static str, &'static str)],
+        everyone: bool,
     },
     /// The subjects of another relation of the same object.
     Computed { relation: &'static str },
@@ -155,7 +198,7 @@ impl Reads {
     fn add(&mut self, rewrite: &Rewrite) {
         for term in rewrite.terms {
             match term {
-                RewriteTerm::Direct { subjects } => {
+                RewriteTerm::Direct { subjects, .. } => {
                     self.direct = true;
                     for set in subjects.iter() {
                         if !self.sets.contains(set) {
@@ -239,20 +282,63 @@ impl Relations {
             .is_some_and(|held| held.contains(principal))
     }
 
-    /// Every object `principal` stands in the relation at `relation` to, in
-    /// the order of D2; each counted as read.
+    /// Every object `principal`, or everyone, stands in the relation at
+    /// `relation` to, those of the principal first and each side in the order of
+    /// D2; an object of both comes twice. Each is counted as read.
     pub fn objects(
         &self,
         relation: usize,
         principal: &Principal,
         work: &mut ViewWork,
     ) -> Vec<Atom> {
-        let objects: Vec<Atom> = self.principals[relation]
-            .get(principal)
-            .map(|held| held.iter().cloned().collect())
-            .unwrap_or_default();
+        let of = |principal: &Principal| {
+            self.principals[relation]
+                .get(principal)
+                .into_iter()
+                .flatten()
+                .cloned()
+        };
+        let objects: Vec<Atom> = of(principal).chain(of(&everyone())).collect();
         work.count_read(objects.len() as u64);
         objects
+    }
+
+    /// The viewers kept, principals of the type `ty`, that `change` may have
+    /// given an object or taken it from, each with whether it, or everyone, stands
+    /// in the change's relation to the object now: the principal of the change
+    /// where it is one of `viewers`, and every one of them where the change is of
+    /// everyone. Each is counted as read.
+    pub fn standing(
+        &self,
+        change: &PairChange,
+        ty: &str,
+        viewers: &KeptViewers,
+        work: &mut ViewWork,
+    ) -> Vec<(Atom, bool)> {
+        let everyone = is_everyone(&change.principal);
+        let to_everyone = if everyone {
+            change.holds
+        } else {
+            self.holds(change.relation, &change.object, &self::everyone())
+        };
+        let one = Some(&change.principal.1)
+            .filter(|viewer| !everyone && change.principal.0 == ty && viewers.contains(viewer));
+        let all = everyone.then(|| viewers.iter());
+        let reached: Vec<(Atom, bool)> = one
+            .into_iter()
+            .chain(all.into_iter().flatten())
+            .map(|viewer| {
+                let stands = to_everyone
+                    || self.holds(
+                        change.relation,
+                        &change.object,
+                        &(String::from(ty), viewer.clone()),
+                    );
+                (viewer.clone(), stands)
+            })
+            .collect();
+        work.count_read(reached.len() as u64);
+        reached
     }
 
     /// Take in one step's change of the tuples: `removed` leave and `added`
@@ -402,11 +488,9 @@ impl Relations {
             let reads = &self.reads[r];
             if reads.direct && rule.name == tuple.relation.as_str() {
                 if tuple.subject_relation.is_empty() {
-                    out.insert((
-                        r,
-                        tuple.object_id.clone(),
-                        (tuple.subject_type.clone(), tuple.subject_id.clone()),
-                    ));
+                    if let Some(principal) = subject(&tuple.subject_type, &tuple.subject_id) {
+                        out.insert((r, tuple.object_id.clone(), principal));
+                    }
                 } else if reads.sets.iter().any(|&(object, name)| {
                     object == tuple.subject_type.as_str() && name == tuple.subject_relation.as_str()
                 }) {
@@ -557,14 +641,19 @@ impl Relations {
         let rule = &self.rules[r];
         match term {
             RewriteTerm::All(inner) => self.rewrite_holds(r, inner, object, principal, work),
-            RewriteTerm::Direct { subjects } => {
+            RewriteTerm::Direct { subjects, everyone } => {
                 let Some(ends) = self.by_object.get(&side(rule.object, object, rule.name)) else {
                     return false;
                 };
                 ends.iter().any(|(subject_type, subject_id, set)| {
                     work.count_read(1);
                     if set.is_empty() {
-                        return *subject_type == principal.0 && *subject_id == principal.1;
+                        return if is_everyone(principal) {
+                            *everyone
+                                && subject(subject_type, subject_id).as_ref() == Some(principal)
+                        } else {
+                            *subject_type == principal.0 && *subject_id == principal.1
+                        };
                     }
                     subjects
                         .iter()
@@ -683,11 +772,19 @@ pub fn name_of(atom: &Atom, names: &[(i128, &str)]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{PairChange, RelationRule, Relations, Rewrite, RewriteTerm, Tuple};
-    use crate::view_maintenance::{Atom, ViewWork};
+    use super::{
+        everyone, PairChange, Principal, RelationRule, Relations, Rewrite, RewriteTerm, Tuple,
+    };
+    use crate::view_maintenance::{Atom, KeptViewers, ViewWork};
     use alloc::string::String;
     use alloc::vec;
     use alloc::vec::Vec;
+
+    /// The subjects of a relation's own tuples, no set of them and not everyone.
+    const DIRECT: RewriteTerm = RewriteTerm::Direct {
+        subjects: &[],
+        everyone: false,
+    };
 
     // The relations of the board of docs/adr/0151, D5, held to the reference
     // evaluator's test of the same rules (`sce-view-reference`, relations.rs):
@@ -701,6 +798,7 @@ mod tests {
                 intersect: false,
                 terms: &[RewriteTerm::Direct {
                     subjects: &[("group", "member")],
+                    everyone: false,
                 }],
                 excluded: None,
             },
@@ -710,7 +808,7 @@ mod tests {
             name: "parent",
             rewrite: Rewrite {
                 intersect: false,
-                terms: &[RewriteTerm::Direct { subjects: &[] }],
+                terms: &[DIRECT],
                 excluded: None,
             },
         },
@@ -719,7 +817,7 @@ mod tests {
             name: "banned",
             rewrite: Rewrite {
                 intersect: false,
-                terms: &[RewriteTerm::Direct { subjects: &[] }],
+                terms: &[DIRECT],
                 excluded: None,
             },
         },
@@ -731,6 +829,7 @@ mod tests {
                 terms: &[
                     RewriteTerm::Direct {
                         subjects: &[("group", "member")],
+                        everyone: false,
                     },
                     RewriteTerm::Through {
                         relation: "parent",
@@ -791,6 +890,142 @@ mod tests {
                 "project {project}"
             );
         }
+    }
+
+    /// `product#open` admits everyone and `product#owner` does not; an asset is read by
+    /// whom its product is open to, its owner, or a member of a group. The same rules
+    /// and tuples as the reference evaluator's test (`sce-view-reference`,
+    /// relations.rs), changed as they stand.
+    #[test]
+    fn everyone_is_carried_by_the_rules_and_only_from_where_it_is_admitted() {
+        const OPEN: &[RewriteTerm] = &[RewriteTerm::Direct {
+            subjects: &[],
+            everyone: true,
+        }];
+        const fn union(terms: &'static [RewriteTerm]) -> Rewrite {
+            Rewrite {
+                intersect: false,
+                terms,
+                excluded: None,
+            }
+        }
+        const RULES: &[RelationRule] = &[
+            RelationRule {
+                object: "group",
+                name: "member",
+                rewrite: union(OPEN),
+            },
+            RelationRule {
+                object: "product",
+                name: "open",
+                rewrite: union(OPEN),
+            },
+            RelationRule {
+                object: "product",
+                name: "owner",
+                rewrite: union(&[DIRECT]),
+            },
+            RelationRule {
+                object: "asset",
+                name: "product",
+                rewrite: union(&[DIRECT]),
+            },
+            RelationRule {
+                object: "asset",
+                name: "reader",
+                rewrite: union(&[
+                    RewriteTerm::Direct {
+                        subjects: &[("group", "member")],
+                        everyone: false,
+                    },
+                    RewriteTerm::Through {
+                        relation: "product",
+                        then: "open",
+                    },
+                    RewriteTerm::Through {
+                        relation: "product",
+                        then: "owner",
+                    },
+                ]),
+            },
+        ];
+        const READER: usize = 4;
+        let mut relations = Relations::new(RULES, &[&[0, 1, 2, 3, 4]]);
+        let mut work = ViewWork::default();
+        let open = tuple(("product", 5), "open", ("everyone", 0), "");
+        let tuples = [
+            open.clone(),
+            tuple(("product", 6), "owner", ("everyone", 0), ""),
+            tuple(("product", 7), "open", ("everyone", 3), ""),
+            tuple(("asset", 1), "product", ("product", 5), ""),
+            tuple(("asset", 2), "product", ("product", 6), ""),
+            tuple(("asset", 3), "product", ("product", 7), ""),
+            tuple(("asset", 4), "reader", ("person", 7), ""),
+            tuple(("asset", 5), "reader", ("everyone", 0), ""),
+            tuple(("group", 1), "member", ("everyone", 0), ""),
+            tuple(("asset", 6), "reader", ("group", 1), "member"),
+        ];
+        relations.apply(&[], &tuples, &mut work);
+        let readers = |relations: &Relations, principal: &Principal| -> Vec<i128> {
+            (1..=6)
+                .filter(|asset| relations.holds(READER, &Atom::Integer(*asset), principal))
+                .collect()
+        };
+        assert_eq!(readers(&relations, &everyone()), [1, 6]);
+        assert_eq!(
+            readers(&relations, &person(7)),
+            [4],
+            "a fact of its own alone"
+        );
+        // A viewer's objects are its own and everyone's.
+        assert_eq!(
+            relations.objects(READER, &person(7), &mut work),
+            [4, 1, 6].map(Atom::Integer)
+        );
+        // Person 7 is made a reader of asset 1 itself, then the product closes:
+        // of the viewers kept, 7 still stands there and 8 does not.
+        let own = tuple(("asset", 1), "reader", ("person", 7), "");
+        let mut kept = KeptViewers::new();
+        for viewer in [7, 8] {
+            kept.insert(Atom::Integer(viewer));
+        }
+        let changes = relations.apply(&[], core::slice::from_ref(&own), &mut work);
+        assert_eq!(changes.len(), 1, "{changes:?}");
+        assert_eq!(
+            relations.standing(&changes[0], "person", &kept, &mut work),
+            [(Atom::Integer(7), true)]
+        );
+        let changes = relations.apply(&[open], &[], &mut work);
+        let closed = changes
+            .iter()
+            .find(|change| change.relation == READER)
+            .expect("the asset is no longer everyone's");
+        assert_eq!(
+            relations.standing(closed, "person", &kept, &mut work),
+            [(Atom::Integer(7), true), (Atom::Integer(8), false)]
+        );
+        // And everyone's fact outlives the viewer's own.
+        assert_eq!(
+            relations.standing(
+                &PairChange {
+                    relation: READER,
+                    object: Atom::Integer(6),
+                    principal: person(8),
+                    holds: false,
+                },
+                "person",
+                &kept,
+                &mut work
+            ),
+            [(Atom::Integer(8), true)]
+        );
+        assert_eq!(readers(&relations, &everyone()), [6]);
+        assert!(changes.contains(&PairChange {
+            relation: READER,
+            object: Atom::Integer(1),
+            principal: everyone(),
+            holds: false,
+        }));
     }
 
     #[test]

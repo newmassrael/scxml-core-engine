@@ -561,7 +561,7 @@ fn rewrite(rewrite: &RelationRewrite) -> reference::Rewrite {
             .terms
             .iter()
             .map(|term| match term {
-                RewriteTerm::Direct { subjects } => reference::Term::Direct {
+                RewriteTerm::Direct { subjects, everyone } => reference::Term::Direct {
                     subjects: subjects
                         .iter()
                         .map(|s| reference::RelationId {
@@ -569,6 +569,7 @@ fn rewrite(rewrite: &RelationRewrite) -> reference::Rewrite {
                             name: s.relation.clone(),
                         })
                         .collect(),
+                    everyone: *everyone,
                 },
                 RewriteTerm::Computed { relation } => reference::Term::Computed {
                     relation: relation.clone(),

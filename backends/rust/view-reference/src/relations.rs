@@ -11,6 +11,14 @@
 //! principal (`subject_type:subject_id`) or a set of them
 //! (`subject_type:subject_id#subject_relation`). A viewer is the principal of
 //! the type its view names (`person` or `instance`) and of its identity.
+//!
+//! A tuple whose subject is of the type [`EVERYONE`], its identity the zero or
+//! the empty value of its type, names every principal there is
+//! (docs/adr/0194, the amendment of 2026-12-27, A3), where the term that reads
+//! it admits it. What it derives is a fact of one principal that no viewer is,
+//! carried by the rules as any other, and a viewer stands in a relation where
+//! it or that principal does. No intersection and no exclusion reads one: the
+//! build refuses the document, since neither is a union of facts.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -20,6 +28,30 @@ use crate::value::Value;
 
 /// A principal: its type and its identity.
 type Principal = (String, Value);
+
+/// The type of the subject that is every principal there is.
+pub const EVERYONE: &str = "everyone";
+
+/// Every principal there is, as a fact names it.
+fn everyone() -> Principal {
+    (EVERYONE.to_string(), Value::Absent)
+}
+
+/// Whether `id` is the identity `everyone` is written with: the zero or the
+/// empty value of its type.
+fn is_blank(id: &Value) -> bool {
+    match id {
+        Value::Int(number) => *number == 0,
+        Value::Text(text) => text.is_empty(),
+        Value::Bytes(bytes) => bytes.is_empty(),
+        Value::Absent
+        | Value::Bool(_)
+        | Value::F32(_)
+        | Value::F64(_)
+        | Value::List(_)
+        | Value::Record(_) => false,
+    }
+}
 
 /// What one relation derives: each object, by its identity, with a principal
 /// that stands in the relation to it.
@@ -43,8 +75,9 @@ pub struct Derived {
 }
 
 impl Derived {
-    /// Whether the principal `(viewer_type, viewer)` stands in the relation
-    /// `relation` to the object `object_type:object`.
+    /// Whether the principal `(viewer_type, viewer)`, or every principal there
+    /// is, stands in the relation `relation` to the object
+    /// `object_type:object`.
     pub fn stands(
         &self,
         viewer_type: &str,
@@ -59,6 +92,7 @@ impl Derived {
         };
         self.relations.get(&id).is_some_and(|pairs| {
             pairs.contains(&(object.clone(), (viewer_type.to_string(), viewer.clone())))
+                || pairs.contains(&(object.clone(), everyone()))
         })
     }
 }
@@ -167,16 +201,23 @@ fn term(id: &RelationId, term: &Term, tuples: &[Tuple], derived: &Derived) -> Pa
     let mut pairs = Pairs::new();
     match term {
         Term::All(inner) => return rewrite(id, inner, tuples, derived),
-        Term::Direct { subjects } => {
+        Term::Direct {
+            subjects,
+            everyone: admitted,
+        } => {
             for t in tuples
                 .iter()
                 .filter(|t| t.object_type == id.object && t.relation == id.name)
             {
                 if t.subject_relation.is_empty() {
-                    pairs.insert((
-                        t.object_id.clone(),
-                        (t.subject_type.clone(), t.subject_id.clone()),
-                    ));
+                    if t.subject_type != EVERYONE {
+                        pairs.insert((
+                            t.object_id.clone(),
+                            (t.subject_type.clone(), t.subject_id.clone()),
+                        ));
+                    } else if *admitted && is_blank(&t.subject_id) {
+                        pairs.insert((t.object_id.clone(), everyone()));
+                    }
                     continue;
                 }
                 let named = subjects
@@ -252,6 +293,108 @@ mod tests {
         }
     }
 
+    /// The subjects of a relation's own tuples, no set of them and not everyone.
+    fn direct() -> Term {
+        Term::Direct {
+            subjects: vec![],
+            everyone: false,
+        }
+    }
+
+    /// `product#open` admits everyone, `product#owner` does not, and an asset is
+    /// read by whom its product is open to, its owner, or a member of a group.
+    #[test]
+    fn everyone_is_carried_by_the_rules_and_only_from_where_it_is_admitted() {
+        let member = id("group", "member");
+        let plan = Relations {
+            tuples: "tuples".into(),
+            record: "Tuple".into(),
+            names: BTreeMap::new(),
+            rules: vec![
+                Rule {
+                    id: member.clone(),
+                    rewrite: union(vec![Term::Direct {
+                        subjects: vec![],
+                        everyone: true,
+                    }]),
+                },
+                Rule {
+                    id: id("product", "open"),
+                    rewrite: union(vec![Term::Direct {
+                        subjects: vec![],
+                        everyone: true,
+                    }]),
+                },
+                Rule {
+                    id: id("product", "owner"),
+                    rewrite: union(vec![direct()]),
+                },
+                Rule {
+                    id: id("asset", "product"),
+                    rewrite: union(vec![direct()]),
+                },
+                Rule {
+                    id: id("asset", "reader"),
+                    rewrite: union(vec![
+                        Term::Direct {
+                            subjects: vec![member.clone()],
+                            everyone: false,
+                        },
+                        Term::Through {
+                            relation: "product".into(),
+                            then: "open".into(),
+                        },
+                        Term::Through {
+                            relation: "product".into(),
+                            then: "owner".into(),
+                        },
+                    ]),
+                },
+            ],
+            strata: vec![vec![
+                member,
+                id("product", "open"),
+                id("product", "owner"),
+                id("asset", "product"),
+                id("asset", "reader"),
+            ]],
+        };
+        let rows = vec![
+            // Product 5 is open; product 6 says it is owned by everyone, which its
+            // rule does not admit; product 7 is open to an identity that is not the
+            // blank one, which names nobody.
+            tuple(("product", 5), "open", ("everyone", 0), ""),
+            tuple(("product", 6), "owner", ("everyone", 0), ""),
+            tuple(("product", 7), "open", ("everyone", 3), ""),
+            tuple(("asset", 1), "product", ("product", 5), ""),
+            tuple(("asset", 2), "product", ("product", 6), ""),
+            tuple(("asset", 3), "product", ("product", 7), ""),
+            // Asset 4 is read by one person alone, asset 5 names everyone where its
+            // own rule does not, and asset 6 by a group everyone is a member of.
+            tuple(("asset", 4), "reader", ("person", 7), ""),
+            tuple(("asset", 5), "reader", ("everyone", 0), ""),
+            tuple(("group", 1), "member", ("everyone", 0), ""),
+            tuple(("asset", 6), "reader", ("group", 1), "member"),
+        ];
+        let derived = derive(&plan, &rows).expect("the relations derive");
+        let read = |kind: &str, who: i128| -> Vec<i128> {
+            (1..=6)
+                .filter(|asset| {
+                    derived.stands(
+                        kind,
+                        &Value::Int(who),
+                        "asset",
+                        &Value::Int(*asset),
+                        "reader",
+                    )
+                })
+                .collect()
+        };
+        assert_eq!(read("person", 7), [1, 4, 6]);
+        assert_eq!(read("person", 8), [1, 6], "a person no tuple names");
+        assert_eq!(read("license", 7), [1, 6], "whatever its kind");
+    }
+
     #[test]
     fn nested_groups_a_parent_and_an_exclusion_are_derived() {
         let member = id("group", "member");
@@ -265,15 +408,16 @@ mod tests {
                     id: member.clone(),
                     rewrite: union(vec![Term::Direct {
                         subjects: vec![member.clone()],
+                        everyone: false,
                     }]),
                 },
                 Rule {
                     id: id("project", "parent"),
-                    rewrite: union(vec![Term::Direct { subjects: vec![] }]),
+                    rewrite: union(vec![direct()]),
                 },
                 Rule {
                     id: id("project", "banned"),
-                    rewrite: union(vec![Term::Direct { subjects: vec![] }]),
+                    rewrite: union(vec![direct()]),
                 },
                 Rule {
                     id: viewer.clone(),
@@ -282,6 +426,7 @@ mod tests {
                         terms: vec![
                             Term::Direct {
                                 subjects: vec![member.clone()],
+                                everyone: false,
                             },
                             Term::Through {
                                 relation: "parent".into(),

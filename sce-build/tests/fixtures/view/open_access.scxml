@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The relations of a board some of whose projects are open to everyone
+     (docs/adr/0194, the amendment of 2026-12-27, A3): a tuple may say that everyone
+     may view a project, or see it listed, and every person there is then may, with
+     no tuple of its own. An owner is always one principal. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="view"
+       name="open_access">
+  <sce:import kind="event-schema" src="tuple.scxml" as="Tuple"/>
+  <sce:table name="tuples" type="set&lt;record:Tuple&gt;[tuples_max=4000]"/>
+  <sce:relation name="viewer" object="project">
+    <sce:direct subjects="group#member" everyone="true"/>
+    <sce:computed relation="owner"/>
+    <sce:through relation="parent" then="viewer"/>
+  </sce:relation>
+  <sce:relation name="lister" object="project">
+    <sce:direct everyone="true"/>
+    <sce:computed relation="viewer"/>
+  </sce:relation>
+  <sce:relation name="owner" object="project">
+    <sce:direct/>
+  </sce:relation>
+  <sce:relation name="parent" object="project">
+    <sce:direct/>
+  </sce:relation>
+  <sce:relation name="member" object="group">
+    <sce:direct subjects="group#member"/>
+  </sce:relation>
+</scxml>

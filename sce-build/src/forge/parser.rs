@@ -6711,7 +6711,23 @@ fn read_view_rewrite(
                         relation: relation.to_string(),
                     });
                 }
-                RewriteTerm::Direct { subjects }
+                let everyone = match child.attribute("everyone").map(str::trim) {
+                    None => false,
+                    Some("true") => true,
+                    Some(other) => {
+                        return Err(located(
+                            &child,
+                            doc,
+                            ValidationError::InvalidAttribute {
+                                element: "<sce:direct>".into(),
+                                attr: "everyone".into(),
+                                value: other.to_string(),
+                                allowed: vec!["true".into()],
+                            },
+                        ))
+                    }
+                };
+                RewriteTerm::Direct { subjects, everyone }
             }
             "computed" => RewriteTerm::Computed {
                 relation: required_text(&child, "<sce:computed>", "relation", doc)?,

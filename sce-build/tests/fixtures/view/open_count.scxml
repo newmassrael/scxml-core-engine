@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A project by its key and its tasks counted. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="open_count"
+       sce:event-name="board.open_count">
+  <datamodel>
+    <data id="project" sce:type="uint64" sce:direction="in"/>
+    <data id="tasks" sce:type="uint32" sce:direction="in"/>
+  </datamodel>
+</scxml>

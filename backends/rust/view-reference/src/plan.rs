@@ -293,8 +293,13 @@ pub struct Rewrite {
 #[derive(Debug, Clone)]
 pub enum Term {
     /// The subjects of this relation's tuples on the object, a set of
-    /// principals expanded through one of `subjects`.
-    Direct { subjects: Vec<RelationId> },
+    /// principals expanded through one of `subjects`, and, where `everyone`,
+    /// every principal there is, of a tuple whose subject says so
+    /// (docs/adr/0194, the amendment of 2026-12-27, A3).
+    Direct {
+        subjects: Vec<RelationId>,
+        everyone: bool,
+    },
     /// The subjects of another relation of the same object.
     Computed { relation: String },
     /// The subjects of the relation `then` of each object the tuples of

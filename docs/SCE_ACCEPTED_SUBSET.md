@@ -839,10 +839,13 @@ one `<sce:group by>` of `<sce:field>`, `<sce:count>`, `<sce:sum>`, `<sce:min>`,
 `asc` or `desc` or neither and, on a key that may be absent, by `absent first` or
 `absent last`. A nest's column is a record that declares exactly `rows`, a list of the
 nest's row record at its bound, and `total`, an unsigned integer. A relation's rewrite is
-united from `<sce:direct subjects>`, `<sce:computed relation>`,
+united from `<sce:direct subjects everyone>`, `<sce:computed relation>`,
 `<sce:through relation then>` and `<sce:all>` terms, less what
 one `<sce:but-not>` derives; `subjects` names the sets of principals
-(`object#relation`) a tuple's subject is expanded through. The document of relations
+(`object#relation`) a tuple's subject is expanded through, and `everyone="true"`
+admits a tuple whose subject is every principal there is (`subject_type` `everyone`,
+ADR 0194, the amendment of 2026-12-27, A3), which a relation reads as a member of a
+union alone. The document of relations
 reads one `set<record:Tuple>[B]` whose record declares `object_type`, `object_id`,
 `relation`, `subject_type`, `subject_id` and `subject_relation`, a text empty for a
 principal. The parser

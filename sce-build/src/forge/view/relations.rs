@@ -26,7 +26,7 @@
 use std::collections::BTreeMap;
 
 use super::plan::{PlanBound, RelationId, RelationRule, RelationsPlan, SizeTerm, TuplesTable};
-use crate::forge::error::{ForgeError, Located, ValidationError};
+use crate::forge::error::{ForgeError, GenerateError, Located, ValidationError};
 use crate::forge::model::{
     ForgeKind, RelationRewrite, RewriteTerm, SceType, ViewModel, ViewRelation, ViewTableSource,
 };
@@ -41,6 +41,11 @@ pub(super) const TUPLE_FIELDS: &[&str] = &[
     "subject_id",
     "subject_relation",
 ];
+
+/// The type of the subject that is every principal there is (docs/adr/0194, the
+/// amendment of 2026-12-27, A3). No object is of it, so no tuple names a set of its
+/// subjects.
+pub(crate) const EVERYONE: &str = "everyone";
 
 /// One dependency of a relation on another: whether it is read through an
 /// exclusion.
@@ -91,6 +96,22 @@ pub(super) fn plan(
             name: r.name.clone(),
         })
         .collect();
+    if let Some(relation) = relations.iter().find(|r| r.object == EVERYONE) {
+        return Err(Located::new(
+            ValidationError::AttributeRuleViolated {
+                element: "<sce:relation>".into(),
+                attr: "object".into(),
+                value: relation.object.clone(),
+                rule: "a tuple's subject of the type 'everyone' is every principal there is \
+                       (docs/adr/0194), so no object is of that type"
+                    .into(),
+            }
+            .into(),
+            document,
+            relation.line,
+            None,
+        ));
+    }
     let mut edges: Vec<Edge> = Vec::new();
     for (from, relation) in relations.iter().enumerate() {
         let mut reads: Vec<(RelationId, bool)> = Vec::new();
@@ -141,6 +162,8 @@ pub(super) fn plan(
             }
         }
     }
+
+    refuse_everyone_out_of_a_union(relations, document)?;
 
     let component = components(ids.len(), &edges);
     if let Some(edge) = edges
@@ -213,7 +236,107 @@ pub(super) fn plan(
     })
 }
 
-/// Why the record `alias` is no relation tuple, where it is not one.
+/// The relations a tuple may say everyone stands in, by their places: those a
+/// `<sce:direct everyone="true">` is a term of, and those that read one of them as
+/// a term, a through's `then` every relation of that name.
+fn holding_for_everyone(relations: &[ViewRelation]) -> Vec<bool> {
+    let mut may = vec![false; relations.len()];
+    loop {
+        let grown: Vec<bool> = relations
+            .iter()
+            .map(|relation| {
+                relation
+                    .rewrite
+                    .terms
+                    .iter()
+                    .any(|term| term_for_everyone(term, &relation.object, relations, &may))
+            })
+            .collect();
+        if grown == may {
+            return may;
+        }
+        may = grown;
+    }
+}
+
+/// Whether the term `term` of a relation of `object` may hold for everyone, by
+/// which of `relations` `may` says do so far.
+fn term_for_everyone(
+    term: &RewriteTerm,
+    object: &str,
+    relations: &[ViewRelation],
+    may: &[bool],
+) -> bool {
+    let any = |of: &dyn Fn(&ViewRelation) -> bool| {
+        relations.iter().zip(may).any(|(r, may)| *may && of(r))
+    };
+    match term {
+        RewriteTerm::Direct { subjects, everyone } => {
+            *everyone
+                || subjects
+                    .iter()
+                    .any(|set| any(&|r| r.object == set.object && r.name == set.relation))
+        }
+        RewriteTerm::Computed { relation } => any(&|r| r.object == object && r.name == *relation),
+        RewriteTerm::Through { then, .. } => any(&|r| r.name == *then),
+        RewriteTerm::All(inner) => inner
+            .terms
+            .iter()
+            .any(|term| term_for_everyone(term, object, relations, may)),
+    }
+}
+
+/// Refuse a rewrite that reads a relation a tuple may say everyone stands in
+/// other than as a member of a union: "everyone but the banned", and everyone
+/// intersected with a list, are sets with no finite list of members, which the
+/// fact that carries everyone does not say.
+fn refuse_everyone_out_of_a_union(
+    relations: &[ViewRelation],
+    document: &str,
+) -> Result<(), Located<ForgeError>> {
+    let may = holding_for_everyone(relations);
+    for relation in relations {
+        let everyone =
+            |term: &RewriteTerm| term_for_everyone(term, &relation.object, relations, &may);
+        let Some(element) = everyone_out_of_a_union(&relation.rewrite, &everyone) else {
+            continue;
+        };
+        let refusal = GenerateError::unsupported(format!(
+            "<sce:relation name=\"{}\" object=\"{}\">: a tuple may say that everyone stands in what \
+             its {element} reads, and a relation that holds for everyone is read as a member of a \
+             union alone (docs/adr/0194, the amendment of 2026-12-27, A3)",
+            relation.name, relation.object
+        ));
+        return Err(Located::new(refusal.into(), document, relation.line, None));
+    }
+    Ok(())
+}
+
+/// The element of `rewrite` that reads a term `everyone` says may hold for
+/// everyone, where it is no union: an exclusion, on either side of it, or an
+/// intersection.
+fn everyone_out_of_a_union(
+    rewrite: &RelationRewrite,
+    everyone: &dyn Fn(&RewriteTerm) -> bool,
+) -> Option<&'static str> {
+    let reads = |rewrite: &RelationRewrite| rewrite.terms.iter().any(everyone);
+    if let Some(excluded) = &rewrite.excluded {
+        if reads(rewrite) || reads(excluded) {
+            return Some("<sce:but-not>");
+        }
+        if let Some(element) = everyone_out_of_a_union(excluded, everyone) {
+            return Some(element);
+        }
+    }
+    rewrite.terms.iter().find_map(|term| match term {
+        RewriteTerm::All(inner) if reads(inner) => Some("<sce:all>"),
+        RewriteTerm::All(inner) => everyone_out_of_a_union(inner, everyone),
+        RewriteTerm::Direct { .. } | RewriteTerm::Computed { .. } | RewriteTerm::Through { .. } => {
+            None
+        }
+    })
+}
+
 /// The names of the values of each field of the tuple record `alias` that names
 /// a type or a relation as a value of an enum, by the numbers the enum declares.
 fn tuple_names(types: &TypeScope, alias: &str) -> BTreeMap<String, Vec<(i128, String)>> {
@@ -243,6 +366,7 @@ fn tuple_names(types: &TypeScope, alias: &str) -> BTreeMap<String, Vec<(i128, St
         .collect()
 }
 
+/// Why the record `alias` is no relation tuple, where it is not one.
 fn tuple_shape_refusal(types: &TypeScope, alias: &str) -> Option<String> {
     let Some(record) = types.records.get(alias) else {
         return Some(format!(
@@ -339,7 +463,7 @@ fn reads_of(
 ) {
     for term in &rewrite.terms {
         match term {
-            RewriteTerm::Direct { subjects } => {
+            RewriteTerm::Direct { subjects, .. } => {
                 for set in subjects {
                     reads.push((
                         RelationId {

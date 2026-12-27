@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use sce_build::forge::standard_host::HostLane;
-use sce_build::formal::document_model;
+use sce_build::formal::{document_model, self_composed};
 use sce_build::generator::Language;
 use tempfile::tempdir;
 
@@ -510,5 +510,54 @@ fn the_formal_model_refuses_a_view_held() {
     assert!(
         refused.contains("`board` holds the value of a view with no viewer"),
         "the model names the view held:\n{refused}"
+    );
+}
+
+/// docs/adr/0194, the amendment of 2026-12-27, A3: `docs/formal/View.tla` states no
+/// principal that is everyone, so a machine whose view reads a relation that admits
+/// it is refused by the relation's name, and the same machine without it is
+/// written. Red if the model writes the relation's rule as one of principals alone.
+#[test]
+fn the_formal_model_refuses_a_relation_that_admits_everyone() {
+    let from = repo_root().join("sce-build/tests/fixtures/formal_properties");
+    let dir = tempdir().expect("tempdir");
+    let modelled = |admitted: bool| {
+        for name in [
+            "view_desk",
+            "view_desk_task",
+            "view_desk_project",
+            "view_desk_tuple",
+            "view_desk_row",
+            "view_desk_tasks",
+            "view_desk_access",
+        ] {
+            let file = format!("{name}.scxml");
+            let mut text = std::fs::read_to_string(from.join(&file)).expect("a fixture reads");
+            if admitted && name == "view_desk_access" {
+                let edited = text.replacen("<sce:direct", "<sce:direct everyone=\"true\"", 1);
+                assert_ne!(edited, text, "the edit applies");
+                text = edited;
+            }
+            std::fs::write(dir.path().join(&file), text).expect("a copy is written");
+        }
+        let desk = dir.path().join("view_desk.scxml");
+        let model = document_model::read_document(
+            desk.to_str().expect("a UTF-8 path"),
+            document_model::Reading::default(),
+        )
+        .unwrap_or_else(|e| panic!("the machine reads: {e:?}"));
+        let options = document_model::Options {
+            events: &["setup".to_string()],
+            ..Default::default()
+        };
+        let written = document_model::write(&model, "view_desk.scxml", options)
+            .unwrap_or_else(|e| panic!("the machine is written: {e:?}"));
+        self_composed::write(&written, "view_desk.scxml").map_err(|refused| refused.to_string())
+    };
+    modelled(false).expect("the view of the desk is written");
+    let refused = modelled(true).expect_err("everyone has no translation");
+    assert!(
+        refused.contains("project#viewer admits everyone"),
+        "the model names the relation:\n{refused}"
     );
 }

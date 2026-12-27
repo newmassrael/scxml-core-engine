@@ -312,8 +312,8 @@ fn rewrite_code(rewrite: &RelationRewrite) -> String {
 fn term_code(term: &RewriteTerm) -> String {
     let quoted = |text: &str| format!("\"{}\"", literal_escape::escape_rust(text.to_string()));
     match term {
-        RewriteTerm::Direct { subjects } => format!(
-            "vm::RewriteTerm::Direct {{ subjects: &[{}] }}",
+        RewriteTerm::Direct { subjects, everyone } => format!(
+            "vm::RewriteTerm::Direct {{ subjects: &[{}], everyone: {everyone} }}",
             subjects
                 .iter()
                 .map(|set| format!("({}, {})", quoted(&set.object), quoted(&set.relation)))
@@ -1960,25 +1960,28 @@ impl<'a> Circuit<'a> {
             lines.extend(self.filter_rule(f, &f.to_string())?);
             lines.push(format!("let mut out{f} = vm::Changes::new();"));
         }
+        // A change of everyone's reaches every viewer kept, and one of a viewer's
+        // own takes nothing everyone may read (docs/adr/0194, the amendment of
+        // 2026-12-27, A3).
+        let field = &self.read(alias)?.field;
         lines.push("for change in changes {".to_string());
-        lines.push(format!(
-            "    if change.principal.0 != \"{viewer_type}\" || !self.viewers.contains(&change.principal.1) {{"
-        ));
-        lines.push("        continue;".to_string());
-        lines.push("    }".to_string());
         for (place, filters) in &by_relation {
             lines.push(format!("    if change.relation == {place} {{"));
+            lines.push(format!(
+                "        for (viewer, stands) in self.{field}.relations().standing(&change, \"{viewer_type}\", &self.viewers, &mut self.work) {{"
+            ));
             for f in filters {
-                lines.push("        if change.holds {".to_string());
+                lines.push("            if stands {".to_string());
                 lines.push(format!(
-                    "            self.op{f}.grant(change.object.clone(), change.principal.1.clone(), &rule{f}, &mut out{f}, &mut self.work);"
+                    "                self.op{f}.grant(change.object.clone(), viewer.clone(), &rule{f}, &mut out{f}, &mut self.work);"
                 ));
-                lines.push("        } else {".to_string());
+                lines.push("            } else {".to_string());
                 lines.push(format!(
-                    "            self.op{f}.revoke(&change.object, &change.principal.1, &rule{f}, &mut out{f}, &mut self.work);"
+                    "                self.op{f}.revoke(&change.object, &viewer, &rule{f}, &mut out{f}, &mut self.work);"
                 ));
-                lines.push("        }".to_string());
+                lines.push("            }".to_string());
             }
+            lines.push("        }".to_string());
             lines.push("    }".to_string());
         }
         lines.push("}".to_string());

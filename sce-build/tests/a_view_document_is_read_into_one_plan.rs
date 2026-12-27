@@ -517,6 +517,82 @@ fn a_relation_that_depends_on_its_own_exclusion_is_refused() {
     );
 }
 
+/// docs/adr/0194, the amendment of 2026-12-27, A3: a relation a tuple may say everyone
+/// stands in is read as a member of a union alone, wherever in the document it is
+/// named, and everyone is the type of no object.
+#[test]
+fn a_relation_that_may_hold_for_everyone_is_read_by_a_union_alone() {
+    let path = fixture("open_access.scxml");
+    let text = std::fs::read_to_string(&path).expect("the fixture reads");
+    read_text(&text, &path).unwrap_or_else(|e| panic!("open_access.scxml is planned: {e:?}"));
+
+    let owner = "<sce:relation name=\"owner\" object=\"project\">\n    <sce:direct/>";
+    let but_not = |term: &str| format!("{owner}\n    <sce:but-not>{term}</sce:but-not>");
+    for (rewrite, element) in [
+        // The excluded side reads one, of its own or through what it reads.
+        (but_not("<sce:direct everyone=\"true\"/>"), "<sce:but-not>"),
+        (
+            but_not("<sce:computed relation=\"lister\"/>"),
+            "<sce:but-not>",
+        ),
+        (
+            but_not("<sce:through relation=\"parent\" then=\"viewer\"/>"),
+            "<sce:but-not>",
+        ),
+        // The side it is excluded from does.
+        (
+            owner.replace("<sce:direct/>", "<sce:direct everyone=\"true\"/>")
+                + "<sce:but-not><sce:computed relation=\"parent\"/></sce:but-not>",
+            "<sce:but-not>",
+        ),
+        // An intersection does.
+        (
+            format!("{owner}<sce:all><sce:direct/><sce:computed relation=\"viewer\"/></sce:all>"),
+            "<sce:all>",
+        ),
+    ] {
+        let edited = text.replacen(owner, &rewrite, 1);
+        assert_ne!(edited, text, "the edit applies");
+        let refusal = read_text(&edited, &path).expect_err(&rewrite);
+        assert_eq!(
+            refusal.error.to_diagnostics()[0].code,
+            DiagnosticCode::GenerateUnsupportedFeature,
+            "{rewrite}: {}",
+            refusal.error
+        );
+        let said = refusal.error.to_string();
+        assert!(said.contains(element), "{rewrite}: {said}");
+        assert_eq!(
+            refusal.location.line,
+            Some(row("open_access.scxml", "<sce:relation name=\"owner\"")),
+            "{rewrite}: {said}"
+        );
+    }
+
+    let kind = text.replacen(
+        "name=\"member\" object=\"group\"",
+        "name=\"member\" object=\"everyone\"",
+        1,
+    );
+    let refusal = read_text(&kind, &path).expect_err("no object is of the type everyone");
+    assert!(
+        refusal
+            .error
+            .to_string()
+            .contains("every principal there is"),
+        "{}",
+        refusal.error
+    );
+
+    let word = text.replacen("everyone=\"true\"", "everyone=\"yes\"", 1);
+    let refusal = read_text(&word, &path).expect_err("the attribute has one value");
+    assert!(
+        refusal.error.to_string().contains("everyone"),
+        "{}",
+        refusal.error
+    );
+}
+
 #[test]
 fn a_table_that_says_nobody_may_read_it_is_refused() {
     let (code, refusal) = refused("table_without_visibility.scxml");

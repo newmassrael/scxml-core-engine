@@ -3085,13 +3085,17 @@ fn order_keys(keys: &[ViewOrderKey]) -> String {
 fn render_rewrite(out: &mut Out<'_>, rewrite: &RelationRewrite) {
     for term in &rewrite.terms {
         match term {
-            RewriteTerm::Direct { subjects } if subjects.is_empty() => out.line("direct"),
-            RewriteTerm::Direct { subjects } => {
+            RewriteTerm::Direct { subjects, everyone } => {
+                let everyone = if *everyone { " everyone" } else { "" };
                 let sets: Vec<String> = subjects
                     .iter()
                     .map(|s| format!("{}#{}", s.object, s.relation))
                     .collect();
-                out.line(&format!("direct subjects {}", text(&sets.join(" "))));
+                let subjects = match sets.as_slice() {
+                    [] => String::new(),
+                    sets => format!(" subjects {}", text(&sets.join(" "))),
+                };
+                out.line(&format!("direct{everyone}{subjects}"));
             }
             RewriteTerm::Computed { relation } => out.line(&format!("computed {}", text(relation))),
             RewriteTerm::Through { relation, then } => {

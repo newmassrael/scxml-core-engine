@@ -609,6 +609,20 @@ Step 6, on Rust, the host's read (2026-12-27):
 24. **The model still refuses a view read by pages by name** (D9 is step 4 of the order): a first page would be the
     value it judges, and a host now reads every other one.
 
+Step 6, on Rust, everyone (A3 of the amendment below, 2026-12-27):
+
+25. **Everyone is one principal of the derivation.** A tuple that names it, where a direct term admits it, derives a
+    fact of a principal no viewer is, and `<sce:computed>` and `<sce:through>` carry the fact as any other. Nothing is
+    subtracted from it or intersected with it, which the build sees to, so a viewer stands in a relation where a fact
+    of its own or one of everyone says so, and no rule asks which of the two it was. So the strata, the maintenance
+    under a change of a tuple and the reference evaluator stay as they were.
+26. **What a tuple says that no term admits, it does not say.** Everyone named to a relation that does not admit it,
+    or by an identity that is not the blank one, derives nothing and is not refused: tuples are data, and a relation
+    that does not know a subject has always read past it.
+27. **No object is of the type `everyone`.** The build refuses a relation of such objects, in every document, since a
+    tuple's subject of that type would mean two things.
+28. **The model refuses a relation that admits everyone by its name**, until `docs/formal/View.tla` states the principal.
+
 ## Measured
 
 On Rust, 2026-12-27, a debug build on one machine shared with other work; bytes are counted by the allocator the
@@ -644,8 +658,8 @@ environment, the newest first, and in its second form through a join with a tabl
 ## Amendment of 2026-12-27: whose a read is, and what a request reaches
 
 Accepted on 2026-12-27 by the main session, to which the owner has delegated the decisions of this line, after the
-deployment it is written for held its own cases to it. Not built yet: step 6 builds it, "everyone" (A3) before
-`readable:`.
+deployment it is written for held its own cases to it. Step 6 builds it, "everyone" (A3) before
+`readable:`; what of it is built stands under "Decided while building", from item 25 on.
 
 Written before step 6 builds `readable:`, for a deployment whose readers are not persons alone: a server is asked by a
 gate that judged the caller's credential itself, and the caller is a user, a license, a product, an environment, or

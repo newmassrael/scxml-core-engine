@@ -146,7 +146,7 @@ fn rust_prints_the_circuit_of_a_view_lifted_over_its_viewers() {
             "pub fn follow_access(&mut self, position: u64) -> vm::Updates {",
             "pub fn access_tuples",
             "let changes = self.read_access.tuples(",
-            "if change.principal.0 != \"person\" || !self.viewers.contains(&change.principal.1) {",
+            "for (viewer, stands) in self.read_access.relations().standing(&change, \"person\", &self.viewers, &mut self.work) {",
             "pub fn viewer_atom(viewer: &u64) -> Atom {",
             "(&self, viewer: &Atom) -> BoardValue<SceStorage> {",
             "rows: vm::list_in(self.op",
@@ -173,7 +173,7 @@ fn rust_prints_the_unit_of_a_document_of_relations() {
         &unit,
         &[
             "const RULES: &[vm::RelationRule] = &[",
-            "vm::RelationRule { object: \"project\", name: \"viewer\", rewrite: vm::Rewrite { intersect: false, terms: &[vm::RewriteTerm::Direct { subjects: &[(\"group\", \"member\")] }, vm::RewriteTerm::Computed { relation: \"editor\" }, vm::RewriteTerm::Through { relation: \"parent\", then: \"viewer\" }], excluded: Some(&vm::Rewrite { intersect: false, terms: &[vm::RewriteTerm::Computed { relation: \"banned\" }], excluded: None }) } }",
+            "vm::RelationRule { object: \"project\", name: \"viewer\", rewrite: vm::Rewrite { intersect: false, terms: &[vm::RewriteTerm::Direct { subjects: &[(\"group\", \"member\")], everyone: false }, vm::RewriteTerm::Computed { relation: \"editor\" }, vm::RewriteTerm::Through { relation: \"parent\", then: \"viewer\" }], excluded: Some(&vm::Rewrite { intersect: false, terms: &[vm::RewriteTerm::Computed { relation: \"banned\" }], excluded: None }) } }",
             "vm::RewriteTerm::All(vm::Rewrite { intersect: true,",
             "const STRATA: &[&[usize]] = &[&[",
             "pub struct Access {",

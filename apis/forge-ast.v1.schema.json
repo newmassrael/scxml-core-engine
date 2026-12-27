@@ -10389,8 +10389,11 @@
       "description": "One term of a rewrite (Zanzibar's `_this`, computed userset and tuple to userset, and an intersection of terms).",
       "oneOf": [
         {
-          "description": "`<sce:direct subjects>`: the subjects of the tuples of this relation on the object, a principal, or a set of principals expanded through one of the relations `subjects` names.",
+          "description": "`<sce:direct subjects everyone>`: the subjects of the tuples of this relation on the object, a principal, or a set of principals expanded through one of the relations `subjects` names; and, where `everyone`, every principal there is, of a tuple whose subject says so (docs/adr/0194, the amendment of 2026-12-27, A3).",
           "properties": {
+            "everyone": {
+              "type": "boolean"
+            },
             "subjects": {
               "items": {
                 "$ref": "#/definitions/SubjectSet"

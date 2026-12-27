@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0194, the amendment of 2026-12-27, A3: for each person, each project with
+     how many of its tasks the person, or everyone, may view. A count is of the rows
+     of one viewer, so a task everyone may view is counted for each. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="view"
+       name="open_counts">
+  <sce:import kind="event-schema" src="task.scxml" as="Task"/>
+  <sce:import kind="event-schema" src="open_count.scxml" as="OpenCount"/>
+  <sce:import kind="view" src="open_access.scxml" as="Access"/>
+  <sce:viewer of="person"/>
+  <sce:table name="tasks" type="map&lt;uint64, record:Task&gt;[tasks_max=10000]">
+    <sce:visible relations="Access" relation="viewer" object="row.project"/>
+  </sce:table>
+  <sce:query>
+    <sce:from table="tasks" as="t"/>
+    <sce:group by="t.row.project">
+      <sce:field name="project" expr="t.row.project"/>
+      <sce:count name="tasks"/>
+    </sce:group>
+    <sce:order by="project asc"/>
+  </sce:query>
+  <sce:result type="record:OpenCount" key="project" bound="projects_shown=8"/>
+</scxml>

@@ -1182,7 +1182,7 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
                  absent first or absent last; \
                  and one <sce:result type key bound>",
                 "a document of relations holds one set of relation tuples and one \
-                 <sce:relation name object> per relation, its children <sce:direct subjects>, \
+                 <sce:relation name object> per relation, its children <sce:direct subjects everyone>, \
                  <sce:computed relation>, <sce:through relation then>, <sce:all> and \
                  <sce:but-not>",
                 "no backend lowers a view yet: Rust is its lane, and every other backend \

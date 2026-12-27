@@ -1677,6 +1677,9 @@
       <xs:element name="direct">
         <xs:complexType>
           <xs:attribute name="subjects" type="xs:string"/>
+          <!-- docs/adr/0194, the amendment of 2026-12-27, A3: "true" where
+               a tuple may name every principal there is. -->
+          <xs:attribute name="everyone" type="xs:string"/>
         </xs:complexType>
       </xs:element>
       <xs:element name="computed">
