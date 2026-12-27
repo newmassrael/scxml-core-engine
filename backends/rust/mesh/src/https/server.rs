@@ -2505,7 +2505,7 @@ async fn exchange(shared: Arc<Shared>, request: Request<Incoming>, came: Came) -
                         // docs/adr/0116, D8: the port could not judge the proof, since the
                         // identity provider it asks did not answer. That is no refusal: it is load
                         // the server cannot take now, and the offer stands, as after a refusal.
-                        Ok(Ok((Proved::Unavailable, _, _))) => {
+                        Ok(Ok((Proved::Unavailable(_), _, _))) => {
                             return shared.shed(
                                 ServerShed::IdentityProvider,
                                 ResponseStatus::ServiceUnavailable,
@@ -5710,7 +5710,7 @@ mod tests {
         );
     }
 
-    use super::super::principal::{Challenge, Offering, ProofError};
+    use super::super::principal::{Challenge, Offering, ProofError, Unjudged};
     use super::super::principal_conformance::TestProof;
 
     /// The key the identity provider a server's [`TestProof`] trusts signs its proofs under, and
@@ -5928,7 +5928,7 @@ mod tests {
             now_ms: u64,
         ) -> Result<sce_rust_session_store::Person, ProofError> {
             if !self.answers.load(Ordering::SeqCst) {
-                return Err(ProofError::Unavailable);
+                return Err(ProofError::Unavailable(Unjudged::Unreachable));
             }
             self.proofs.verify(proof, challenge, now_ms)
         }

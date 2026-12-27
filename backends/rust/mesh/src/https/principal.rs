@@ -128,6 +128,8 @@ pub enum ProofRefused {
     Issuer,
     /// It is not good at the moment it was judged: made later, or no longer good.
     Time,
+    /// The identity provider did not redeem the code it carries: spent, run out, or never given.
+    Code,
 }
 
 impl fmt::Display for ProofRefused {
@@ -139,11 +141,38 @@ impl fmt::Display for ProofRefused {
             Self::Audience => "the proof was made for another audience",
             Self::Issuer => "the proof's issuer is not trusted",
             Self::Time => "the proof is not good at this moment",
+            Self::Code => "the identity provider did not redeem the proof's code",
         })
     }
 }
 
 impl std::error::Error for ProofRefused {}
+
+/// Why a port judged no proof (docs/adr/0116, the amendment of 2026-12-27). None says anything of
+/// the proof, and all but [`Self::Busy`] are for the operator to mend.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unjudged {
+    /// The port judges as many proofs as it may at once, or this very one.
+    Busy,
+    /// The identity provider did not answer.
+    Unreachable,
+    /// The identity provider refused the server's own credentials.
+    ClientRefused,
+    /// The identity provider cannot do what the port asks of it, or its answer is not the
+    /// protocol's.
+    ProviderInvalid,
+}
+
+impl fmt::Display for Unjudged {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Busy => "it judges as many proofs as it may at once",
+            Self::Unreachable => "its identity provider did not answer",
+            Self::ClientRefused => "its identity provider refused the server's credentials",
+            Self::ProviderInvalid => "its identity provider does not do what is asked of it",
+        })
+    }
+}
 
 /// Why a port answered no person for a proof (docs/adr/0116, D8): it judged the proof and refused
 /// it, or it could not judge it. Nothing is written either way: the offer stands, until it runs
@@ -152,9 +181,9 @@ impl std::error::Error for ProofRefused {}
 pub enum ProofError {
     /// The port judged the proof and refused it.
     Refused(ProofRefused),
-    /// The port could not judge the proof: the identity provider it asks did not answer. This is
-    /// no judgement of the proof, and the exchange is answered as load the server cannot take now.
-    Unavailable,
+    /// The port could not judge the proof, and why. This is no judgement of the proof, and the
+    /// exchange is answered as load the server cannot take now.
+    Unavailable(Unjudged),
 }
 
 impl From<ProofRefused> for ProofError {
@@ -165,12 +194,10 @@ impl From<ProofRefused> for ProofError {
 
 impl fmt::Display for ProofError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::Refused(_) => "the port refused the proof",
-            Self::Unavailable => {
-                "the port could not judge the proof: its identity provider did not answer"
-            }
-        })
+        match self {
+            Self::Refused(_) => f.write_str("the port refused the proof"),
+            Self::Unavailable(why) => write!(f, "the port could not judge the proof: {why}"),
+        }
     }
 }
 
@@ -178,7 +205,7 @@ impl std::error::Error for ProofError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Refused(refused) => Some(refused),
-            Self::Unavailable => None,
+            Self::Unavailable(_) => None,
         }
     }
 }
@@ -237,10 +264,9 @@ pub enum Proved {
     /// The port refused the proof: nothing was written, and the offer stands, until it runs out,
     /// for a good one.
     Refused(ProofRefused),
-    /// The port could not judge the proof (docs/adr/0116, D8): the identity provider it asks did
-    /// not answer. Nothing was written, and the offer stands, until it runs out, for a proof
-    /// judged good.
-    Unavailable,
+    /// The port could not judge the proof (docs/adr/0116, D8), and why. Nothing was written, and
+    /// the offer stands, until it runs out, for a proof judged good.
+    Unavailable(Unjudged),
 }
 
 /// The edge of a server machine whose open machine's instances act for people: the store its
@@ -297,7 +323,7 @@ impl<S: MembershipStore + ?Sized, P: IdentityProof + ?Sized> Edge<'_, S, P> {
         let person = match self.port.verify(exchange.proof, &challenge, now_ms) {
             Ok(person) => person,
             Err(ProofError::Refused(refused)) => return Ok(Proved::Refused(refused)),
-            Err(ProofError::Unavailable) => return Ok(Proved::Unavailable),
+            Err(ProofError::Unavailable(why)) => return Ok(Proved::Unavailable(why)),
         };
         let delegation = Delegation {
             person,
@@ -515,7 +541,7 @@ mod tests {
 
     impl IdentityProof for Unanswered {
         fn verify(&self, _: &[u8], _: &Challenge, _: u64) -> Result<Person, ProofError> {
-            Err(ProofError::Unavailable)
+            Err(ProofError::Unavailable(Unjudged::Unreachable))
         }
     }
 
@@ -539,7 +565,7 @@ mod tests {
             unanswered
                 .confirm(&confirming(offered.incarnation, &good), 200)
                 .expect("judged"),
-            Proved::Unavailable
+            Proved::Unavailable(Unjudged::Unreachable)
         );
         let membership = store.membership("phone/a1").expect("reading");
         assert!(membership.member.is_none(), "nothing was written");
